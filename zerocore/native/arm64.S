@@ -229,4 +229,30 @@ ZeroRootCertificate:
 ZeroFcntl:
     b       fcntl
 
+// ZeroEnviron(), for lib/ProcessNative.cs: the environment as execve takes it
+// (environ, through the GOT).
+    .text
+    .globl ZeroEnviron
+    .type ZeroEnviron, %function
+ZeroEnviron:
+    adrp    x0, :got:environ
+    ldr     x0, [x0, :got_lo12:environ]
+    ldr     x0, [x0]
+    ret
+
+// ZeroSpawn, ZeroExitCode and ZeroTerminate start and end programs on Windows
+// (win/runtime.c); lib/ProcessNative.cs calls fork and execve here, so these
+// only fail (-1).
+    .globl ZeroSpawn
+    .type ZeroSpawn, %function
+    .globl ZeroExitCode
+    .type ZeroExitCode, %function
+    .globl ZeroTerminate
+    .type ZeroTerminate, %function
+ZeroSpawn:
+ZeroExitCode:
+ZeroTerminate:
+    mov     w0, #-1
+    ret
+
     .section .note.GNU-stack, "", %progbits

@@ -95,7 +95,7 @@ public static class Program
 
         // A generic list in an arena, filled with Fibonacci numbers.
         Arena arena = Arena.Create(1024);
-        List<int> fib = List<int>.Create(arena, 16);
+        ArenaList<int> fib = ArenaList<int>.Create(arena, 16);
         int a = 0, b = 1;
         for (int i = 0; i < 16; i++)
         {

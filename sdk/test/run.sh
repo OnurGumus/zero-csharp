@@ -262,6 +262,7 @@ test_payload_complete() {
              native/osx-arm64/start.o native/osx-arm64/runtime.o native/osx-arm64/library.o native/osx-arm64/zerocore.o \
              native/osx-arm64/libSystem.tbd VERSIONS.txt \
              native/iossimulator-arm64/{start,runtime,zerocore,launch}.o native/iossimulator-arm64/{libSystem.tbd,boot.sh} \
+             native/android-arm64/{zerocore,runtime}.o native/android-arm64/dotnet-run.sh \
              native/uefi-x64/{start,runtime,machine,stack,zerocore}.obj native/uefi-x64/libm.lib \
              native/uefi-arm64/{start,runtime,machine,stack,zerocore}.obj native/uefi-arm64/libm.lib \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
@@ -386,6 +387,32 @@ test_cross_targets() {
         if ! run_in "$dir" cross-uefi-$other build -p:ZeroTarget=uefi-$other; then fail "$name" "uefi-$other build failed"; return; fi
         if ! is_efi_app "$dir/bin/Debug/$TFM/uefi-$other/native.efi" $other; then fail "$name" "native.efi isn't a UEFI application for $other"; return; fi
     done
+    pass "$name"
+}
+
+# ZeroTarget=android-arm64: an arm64 ELF that Android's loader starts
+# (/system/bin/linker64), position-independent (e_type 3, ET_DYN). Built on
+# every host; on a Linux arm64 host with Docker it also runs, in a container
+# with Android's loader and C library from the repository's android/sysroot,
+# as the repository's tests run Android programs on CI.
+test_android_target() {
+    local name="android target" dir program out
+    can_build "$name" || return
+    dir=$(fixture native android)
+    if ! run_in "$dir" android build -p:ZeroTarget=android-arm64; then fail "$name" "android-arm64 build failed"; return; fi
+    program=$dir/bin/Debug/$TFM/android-arm64/native
+    if ! is_elf "$program" aarch64; then fail "$name" "not an arm64 ELF"; return; fi
+    if [ "$(byte_at "$program" 16)" != 3 ]; then fail "$name" "not position-independent"; return; fi
+    if ! grep -aq /system/bin/linker64 "$program"; then fail "$name" "doesn't ask for Android's loader"; return; fi
+    if [ "$HOST_OS" = Linux ] && [ "$HOST_ARCH_NAME" = arm64 ] && command -v docker > /dev/null 2>&1; then
+        docker image inspect ubuntu:24.04 > /dev/null 2>&1 || docker pull -q ubuntu:24.04 > /dev/null
+        out=$(docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$ROOT/android/sysroot/system:/system:ro" -v "$ROOT/android/sysroot/linkerconfig:/linkerconfig:ro" \
+            -v "$(dirname "$program"):/zero:ro" ubuntu:24.04 /zero/native 2>&1)
+        if [ "$out" != hi ]; then fail "$name" "printed '$out' in the Android container"; return; fi
+        pass "$name (ran in the Android container)"
+        return
+    fi
     pass "$name"
 }
 
@@ -2549,7 +2576,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets c64_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs cross_targets android_target c64_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import inherited_settings clean_and_rebuild
@@ -2561,7 +2588,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads failure_keeps_output
+    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
@@ -3117,6 +3144,49 @@ test_simd_instruction_set() {
     if ! grep -qE "Path: (NEON|AVX)" <<< "$out"; then fail "$name" "not the SIMD path: $(grep Path: <<< "$out")"; return; fi
     if ! grep -q "Results match: True" <<< "$out"; then fail "$name" "the results don't match"; return; fi
     if ! run_in "$dir" simd-mac build -p:ZeroTarget=osx-arm64; then fail "$name" "the osx-arm64 build failed"; return; fi
+    pass "$name"
+}
+
+# [Comptime]: types whose static constructors ILC runs while compiling build
+# and run (a namespace, a nested type, a generic one), on the host and cross
+# to Linux, whose program is named differently (after its output file), and
+# bflat's verbose output (ILC's reasons) stays out of a normal build's log.
+# One whose constructor shifts (ILC's interpreter has no >>) fails with ZERO017
+# at its line, with ILC's reason, and again on the next build: the program was
+# deleted. Release: ILC runs no static constructor while compiling unoptimized
+# code, so Debug isn't checked (and builds with the shift). F# static values
+# never fold (fsc sets them from the file's startup class, which ILC doesn't
+# run), and the error says so.
+test_comptime() {
+    local name="[Comptime] check" dir out
+    can_build "$name" || return
+    dir=$(fixture comptime)
+    if ! run_in "$dir" comptime build -c Release; then fail "$name" "dotnet build failed"; return; fi
+    if grep -q 'ILC: ' "$LOG"; then fail "$name" "bflat's verbose output is in a normal build's log"; return; fi
+    out=$("$(exe "$dir/bin/Release/$TFM/comptime")" | tr -d '\r' | tr '\n' ' ')
+    if [ "$out" != "65025 500500 6 " ]; then fail "$name" "printed: $out"; return; fi
+    if ! run_in "$dir" comptime-linux build -c Release -p:ZeroTarget=linux-x64; then fail "$name" "the linux-x64 build failed"; return; fi
+    sed -i.bak 's|t\[i\] = i \* i;|t[i] = i >> 1;|' "$dir/Program.cs" && rm -f "$dir/Program.cs.bak"
+    if run_in "$dir" comptime-shift build -c Release; then fail "$name" "built with a shift in a [Comptime] constructor"; return; fi
+    if ! grep -q 'Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\]' "$LOG"; then fail "$name" "no ZERO017 for Squares at line 10"; return; fi
+    if ! grep -q "ZERO017: Tables.Inside.Squares.*ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.*no ^, >>, >>> or ~" "$LOG"; then fail "$name" "ZERO017 without ILC's reason and the hint"; return; fi
+    if grep -q 'ZERO017: Tables.Inside.Outer\|ZERO017: Tables.Inside.Sized' "$LOG"; then fail "$name" "ZERO017 for a type that folded"; return; fi
+    if run_in "$dir" comptime-shift-again build -c Release; then fail "$name" "the second build passed"; return; fi
+    if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second build"; return; fi
+    if run_in "$dir" comptime-shift-linux build -c Release -p:ZeroTarget=linux-x64; then fail "$name" "the linux-x64 build with a shift passed"; return; fi
+    if ! grep -q "error ZERO017: Tables.Inside.Squares.*opcode 'shr'" "$LOG"; then fail "$name" "no ZERO017 with ILC's reason on linux-x64"; return; fi
+    if ! run_in "$dir" comptime-debug build; then fail "$name" "the Debug build failed"; return; fi
+    dir=$(fixture fsapp fscomptime)
+    cat > "$dir/Shapes.fs" <<'EOF'
+module Shapes
+[<Comptime>]
+type Squares() =
+    static let table = Array.init 64 (fun i -> i * i)
+    static member Table = table
+EOF
+    printf 'printfn "%%d" Shapes.Squares.Table.[63]\n' > "$dir/Program.fs"
+    if run_in "$dir" fscomptime build -c Release; then fail "$name" "the F# build with a static let passed"; return; fi
+    if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*Store into other static.*F# sets" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
     pass "$name"
 }
 

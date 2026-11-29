@@ -103,7 +103,7 @@ and leaves out `Console` (`lib/` has it).
 zero mode gets what .NET's base class library would otherwise provide:
 
 - `Arena`, the allocator for everything short-lived (see [Memory without a GC](memory.html));
-- collections that live in an arena: `List`, `Dict`, `HashSet`, `Queue`, `Stack`, `PriorityQueue`,
+- collections that live in an arena: `ArenaList`, `Dict`, `ArenaHashSet`, `ArenaQueue`, `ArenaStack`, `ArenaPriorityQueue`,
   `RefList`, `StrDict`, `RefDict`;
 - `Regex`, regular expressions matched in linear time;
 - `Console`, `Str`, `StrBuilder`, `Out` and `In` for text, input and output (see

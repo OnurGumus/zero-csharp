@@ -15,7 +15,7 @@ while it runs. `samples/Queries.cs` uses all of them and checks the allocation c
 
 ## Write a query
 
-Queries start from a span, an array, a `List<T>` (through `AsSpan()`) or `Seq.Range`, and chain like
+Queries start from a span, an array, an `ArenaList<T>` (through `AsSpan()`) or `Seq.Range`, and chain like
 LINQ's:
 
 <!-- sample: samples/Queries.cs operators -->
@@ -136,12 +136,12 @@ memory.
 ## Group items by a key
 
 `GroupBy` has to see every item before it can return a group, so it takes an arena, like `ToList`,
-and builds the groups there: a `List` of `Group<TKey, T>`, each a `Key` and the `Items` that have it,
+and builds the groups there: an `ArenaList` of `Group<TKey, T>`, each a `Key` and the `Items` that have it,
 in the order the keys first appear. Resetting the arena frees them all:
 
 <!-- sample: samples/Queries.cs group-by -->
 ```csharp
-List<Group<int, Order>> byCustomer =
+ArenaList<Group<int, Order>> byCustomer =
     s_orders.GroupBy(arena, static o => o.Customer);
 foreach (Group<int, Order> group in byCustomer.AsQuery())
 {
@@ -151,8 +151,8 @@ foreach (Group<int, Order> group in byCustomer.AsQuery())
 }
 ```
 
-The keys and the items must be unmanaged types, as in `List` and `Dict`, and keys are compared by
-their bytes, as in `Dict`. `AsQuery()` turns a `List`, here each group's items, into a query.
+The keys and the items must be unmanaged types, as in `ArenaList` and `Dict`, and keys are compared by
+their bytes, as in `Dict`. `AsQuery()` turns an `ArenaList`, here each group's items, into a query.
 
 ## Check that a loop allocates nothing
 

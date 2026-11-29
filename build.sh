@@ -51,7 +51,7 @@
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
-#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS),
+#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -99,11 +99,13 @@ ALL_SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams
     Catches
     Network
+    Processes
     Directories
     Dice
     Pipe
@@ -155,7 +157,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -321,7 +323,7 @@ R4_SAMPLES=(
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Https "
+NOT_UEFI=" Directories Network Processes Https "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -489,6 +491,22 @@ build_lib() {
     done
 }
 
+# ZERO_PREINIT_LOG=<file>: native samples are built with bflat --verbose, where
+# ILC says which static constructors it couldn't run while compiling; the ones
+# of lib/ and zerocore are appended to the file, after the sample's name, for
+# scripts/preinit-check/check.sh. bflat's other output is shown as usual.
+preinit_log() {
+    local name=$1 line
+    while IFS= read -r line; do
+        case "$line" in
+            "ILC: Could not preinitialize '[S.P.CoreLib]"* | "ILC: Could not preinitialize '[BflatLib]"*)
+                echo "$name: ${line#ILC: }" >> "$ZERO_PREINIT_LOG" ;;
+            "ILC: "*) ;;
+            *) echo "$line" ;;
+        esac
+    done
+}
+
 build_native() {
     local name
     check_bflat
@@ -497,9 +515,16 @@ build_native() {
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/$name"
-        # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-            "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
+                | preinit_log "$name"
+        else
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        fi
     done
 }
 
@@ -1522,6 +1547,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 
@@ -1609,6 +1635,15 @@ case "$TARGET" in
             # for ZeroTarget=dotnet on a Mac.
             echo "Warning: no libzerocompat.dylib in the payload (not on a Mac): ZeroTarget=dotnet won't build on macOS with it." >&2
         fi
+        # Android (arm64): bflat links as for Linux, against the layout's
+        # Bionic (--libc bionic), with the Linux arm64 zerocore and
+        # android/runtime.c, the glibc names lib/ uses that Bionic lacks.
+        mkdir -p "$PAYLOAD_DIR/native/android-arm64"
+        echo "[clang] android/runtime.c -> $PAYLOAD_DIR/native/android-arm64"
+        cp "$PAYLOAD_DIR/native/linux-arm64/zerocore.o" "$PAYLOAD_DIR/native/android-arm64/"
+        "$WIN_CLANG" -target aarch64-linux-android21 -O2 -ffreestanding -fPIC -Wall -Wextra -c android/runtime.c -o "$PAYLOAD_DIR/native/android-arm64/runtime.o"
+        # dotnet run's launcher, which quotes the arguments for adb shell.
+        cp android/dotnet-run.sh "$PAYLOAD_DIR/native/android-arm64/"
         # zero-bitcode, which builds C64 programs from the IL (a .NET program,
         # the same on every host).
         echo "[dotnet] sdk/ZeroCSharp.Bitcode -> $PAYLOAD_DIR/tools/zero-bitcode"

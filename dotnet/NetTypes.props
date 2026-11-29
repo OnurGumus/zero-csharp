@@ -11,5 +11,7 @@
     <ZeroLibOwnTypes Include="Cancellation;Console;Monitor;Net;SemaphoreSlim;Sockets;SocketsAsync;Streams;ThreadTasks;TimeProvider;Timers;ValueTasks;Tasks" />
     <!-- Built on lib/Tasks.cs's continuations. -->
     <ZeroLibOwnTypes Include="ChannelAsync;ThreadCompletion;FileAsync" />
+    <!-- Process and what it's made of (.NET's SafeFileHandle, StreamReader, PosixSignal...). -->
+    <ZeroLibOwnTypes Include="Process;ProcessNative;SafeHandles;TextStreams;PosixSignal;Win32Exception;Collection" />
   </ItemGroup>
 </Project>

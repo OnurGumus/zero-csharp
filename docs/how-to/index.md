@@ -30,6 +30,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   buffers of a size you choose, from an arena.
 - [Use the network](use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber per connection.
+- [Start programs](start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
+  .NET 11: arguments, standard streams, timeouts, signals and pipes between programs.
 - [Use cryptography](use-cryptography.html): SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM and
   X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection, and
   checking signatures and certificate chains.
@@ -46,7 +48,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 
 ## Memory and collections
 
-- [Choose a collection](choose-a-collection.html): `List`, `Dict`, `RefList`, `StrDict` or `RefDict`,
+- [Choose a collection](choose-a-collection.html): `ArenaList`, `Dict`, `RefList`, `StrDict` or `RefDict`,
   keys for objects, and copying a collection into another arena.
 - [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax over
   spans with `lib/Seq.cs`, tuples instead of anonymous types, and checking that a loop allocates

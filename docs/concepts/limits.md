@@ -465,7 +465,7 @@ Check("IEquatable<T> struct, compared without allocating",
 
 Every primitive and `string` implements `IComparable<T>`; strings compare by character code (see
 [Coming from .NET](../get-started/coming-from-dotnet.html#what-compiles-but-behaves-differently)).
-Enums compare by their value, and `Nullable<T>` puts null first. Spans, `List<T>` and `RefList<T>`
+Enums compare by their value, and `Nullable<T>` puts null first. Spans, `ArenaList<T>` and `RefList<T>`
 sort with these comparers ([Choose a collection](../how-to/choose-a-collection.html#sort-and-iterate)).
 
 ### Caller information and Debug.Assert
@@ -535,7 +535,7 @@ Check("Index and Range print as written",
 Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 ```
 
-`lib/`'s `List<T>` has no indexer, so `list[^1]` doesn't compile; `list.AsSpan()[^1]` does.
+`lib/`'s `ArenaList<T>` has no indexer, so `list[^1]` doesn't compile; `list.AsSpan()[^1]` does.
 
 ### NativeMemory
 
@@ -658,7 +658,7 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   only compares), no `Thread`, and no boxing of `Nullable<T>`.
 - **A struct's default `Equals` compares bytes.** A reference field compares by reference, where .NET
   would call its `Equals`. Records and `IEquatable<T>` compare field by field. `EqualityComparer<T>`,
-  and so `Dict` and `HashSet` keys, compare such a struct by its bytes even if it overrides
+  and so `Dict` and `ArenaHashSet` keys, compare such a struct by its bytes even if it overrides
   `Equals(object)`: implement `IEquatable<T>` to have yours used.
 - **Reflection.** Builds need `--no-reflection`.
 - **Run-time CPU detection.** Instruction sets beyond the baseline are available only when the build

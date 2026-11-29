@@ -1,9 +1,9 @@
-// Example: Generic List<T> and Dict<K,V> (lib/List.cs, lib/Dict.cs) in --stdlib:zero,
+// Example: Generic ArenaList<T> and Dict<K,V> (lib/List.cs, lib/Dict.cs) in --stdlib:zero,
 // and their versions for references: RefList<T>, StrDict<TValue> (string keys
 // compared by text) and RefDict<TKey, TValue> (lib/RefList.cs, StrDict.cs, RefDict.cs).
 // Build: ./build.sh Collections
 //
-// All of them take their memory from the Arena. List and Dict work with any
+// All of them take their memory from the Arena. ArenaList and Dict work with any
 // unmanaged element type.
 
 using System;
@@ -54,8 +54,8 @@ public static class Program
         Console.WriteLine("=== Collections Demo ===");
         Console.WriteLine();
 
-        Console.WriteLine("--- List<int> ---");
-        var numbers = List<int>.Create(arena, 0); // capacity is clamped to a minimum of 4
+        Console.WriteLine("--- ArenaList<int> ---");
+        var numbers = ArenaList<int>.Create(arena, 0); // capacity is clamped to a minimum of 4
         for (int i = 1; i <= 10; i++)
             numbers.Add(i * 10);
         Console.WriteLine($"Count: {numbers.Count} | Capacity: {numbers.Capacity}");
@@ -65,18 +65,18 @@ public static class Program
         Console.WriteLine("After RemoveAt(5):");
         PrintList(numbers);
 
-        // List is a handle: the callee's Adds are visible to the caller.
+        // ArenaList is a handle: the callee's Adds are visible to the caller.
         AddMore(numbers, 3);
         Console.WriteLine($"After AddMore(numbers, 3) in another method, Count: {numbers.Count}");
 
-        List<int> notCreated = default;
+        ArenaList<int> notCreated = default;
         Console.Write("Add on default(List) returns ");
         Console.Write(notCreated.Add(1));
         Console.WriteLine();
         Console.WriteLine();
 
-        Console.WriteLine("--- List<Point> ---");
-        var points = List<Point>.Create(arena);
+        Console.WriteLine("--- ArenaList<Point> ---");
+        var points = ArenaList<Point>.Create(arena);
         points.Add(new Point { X = 1, Y = 2 });
         points.Add(new Point { X = 10, Y = 20 });
         points.Add(new Point { X = 100, Y = 200 });
@@ -139,7 +139,7 @@ public static class Program
         Console.WriteLine();
 
         Console.WriteLine("--- Sort, Remove, foreach ---");
-        var unsorted = List<int>.Create(arena);
+        var unsorted = ArenaList<int>.Create(arena);
         int[] values = { 42, 7, 19, 3, 88, 7, 61 };
         foreach (int v in values)
             unsorted.Add(v);
@@ -219,9 +219,9 @@ public static class Program
         Console.WriteLine($"100 lookups by a struct key: {hits} found, {GC.GetTotalAllocatedBytes() - allocated} bytes allocated");
         Console.WriteLine();
 
-        Console.WriteLine("--- HashSet<int> ---");
+        Console.WriteLine("--- ArenaHashSet<int> ---");
         // docs:hashset
-        var seen = HashSet<int>.Create(more);
+        var seen = ArenaHashSet<int>.Create(more);
         int duplicates = 0;
         foreach (int id in new[] { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5 })
         {
@@ -230,7 +230,7 @@ public static class Program
         }
         Console.WriteLine($"{seen.Count} distinct, {duplicates} duplicates");
 
-        var odds = HashSet<int>.Create(more);
+        var odds = ArenaHashSet<int>.Create(more);
         for (int i = 1; i < 10; i += 2)
             odds.Add(i);
         var both = seen.Clone(more);
@@ -241,8 +241,8 @@ public static class Program
         Console.WriteLine($"Intersect: {both.Count} items summing to {Sum(both)}; except: {evens.Count} summing to {Sum(evens)}");
         odds.UnionWith(seen);
         Console.WriteLine($"Union: {odds.Count} items summing to {Sum(odds)}");
-        var thousand = HashSet<int>.Create(more);
-        var everyThird = HashSet<int>.Create(more);
+        var thousand = ArenaHashSet<int>.Create(more);
+        var everyThird = ArenaHashSet<int>.Create(more);
         for (int i = 0; i < 1000; i++)
         {
             thousand.Add(i);
@@ -261,7 +261,7 @@ public static class Program
 
         Console.WriteLine("--- Queue, Stack, PriorityQueue ---");
         // docs:queue
-        var queue = Queue<int>.Create(more);
+        var queue = ArenaQueue<int>.Create(more);
         for (int i = 1; i <= 40; i++)
             queue.Enqueue(i);
         int expected = 1;
@@ -279,7 +279,7 @@ public static class Program
         // docs:end
         Console.WriteLine($"Queue: front was {front}, 50 out in order: {inOrder && expected == 51}, empty: {!queue.TryDequeue(out _)}");
 
-        var stack = Stack<int>.Create(more);
+        var stack = ArenaStack<int>.Create(more);
         for (int i = 1; i <= 5; i++)
             stack.Push(i);
         Console.Write("Stack, top first:");
@@ -290,7 +290,7 @@ public static class Program
         Console.WriteLine($"; popped {top}, then {next} on top");
 
         // docs:priority-queue
-        var tasks = PriorityQueue<char, int>.Create(more);
+        var tasks = ArenaPriorityQueue<char, int>.Create(more);
         tasks.Enqueue('c', 3);
         tasks.Enqueue('a', 1);
         tasks.Enqueue('d', 4);
@@ -302,7 +302,7 @@ public static class Program
         // docs:end
 
         var largestFirst =
-            PriorityQueue<int, int, Descending>.Create(more);
+            ArenaPriorityQueue<int, int, Descending>.Create(more);
         uint seed = 12345;
         for (int i = 0; i < 200; i++)
         {
@@ -323,7 +323,7 @@ public static class Program
 
         // Collections are handles, so `var b = a` shares contents. Clone makes a
         // real copy, in any arena: here one that outlives the original's.
-        // List<T> takes only unmanaged types; RefList<T> holds references.
+        // ArenaList<T> takes only unmanaged types; RefList<T> holds references.
         Console.WriteLine("--- RefList<string> ---");
         var names = RefList<string>.Create(arena, 0);
         string[] words = { "delta", "alpha", "charlie", "bravo" };
@@ -436,7 +436,7 @@ public static class Program
         // docs:clone
         Arena keep = Arena.Create(4096);
         StrDict<int> countsCopy = counts.Clone(keep); // keys are copied into keep too
-        List<int> snapshot = numbers.Clone(keep);
+        ArenaList<int> snapshot = numbers.Clone(keep);
         Dict<int, int> scoresCopy = scores.Clone(keep);
         // docs:end
         numbers.Set(0, -1);
@@ -462,7 +462,7 @@ public static class Program
         return 0;
     }
 
-    static void AddMore(List<int> list, int n)
+    static void AddMore(ArenaList<int> list, int n)
     {
         for (int i = 0; i < n; i++)
             list.Add(1000 + i);
@@ -474,7 +474,7 @@ public static class Program
 
     static int ByName(string a, string b) => Str.Compare(a, b);
 
-    static int Sum(HashSet<int> set)
+    static int Sum(ArenaHashSet<int> set)
     {
         int total = 0;
         foreach (int item in set)
@@ -498,7 +498,7 @@ public static class Program
         Console.WriteLine($"] ({names.Count} items)");
     }
 
-    static void PrintList(List<int> list)
+    static void PrintList(ArenaList<int> list)
     {
         Console.Write("[");
         for (int i = 0; i < list.Count; i++)

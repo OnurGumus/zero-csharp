@@ -264,4 +264,29 @@ ZeroFcntl:
     xor     eax, eax
     jmp     fcntl@PLT
 
+// ZeroEnviron(), for lib/ProcessNative.cs: the environment as execve takes it
+// (environ, through the GOT).
+    .text
+    .global ZeroEnviron
+    .type ZeroEnviron, @function
+ZeroEnviron:
+    mov     rax, qword ptr [rip + environ@GOTPCREL]
+    mov     rax, qword ptr [rax]
+    ret
+
+// ZeroSpawn, ZeroExitCode and ZeroTerminate start and end programs on Windows
+// (win/runtime.c); lib/ProcessNative.cs calls fork and execve here, so these
+// only fail (-1).
+    .global ZeroSpawn
+    .type ZeroSpawn, @function
+    .global ZeroExitCode
+    .type ZeroExitCode, @function
+    .global ZeroTerminate
+    .type ZeroTerminate, @function
+ZeroSpawn:
+ZeroExitCode:
+ZeroTerminate:
+    mov     eax, -1
+    ret
+
     .section .note.GNU-stack, "", @progbits

@@ -97,15 +97,16 @@ public struct Pool<T> where T : unmanaged
     {
         public Arena Arena;
         public int Id;            // carried by the pool's handles
-        public List<nint> Chunks; // Slot* each, ChunkSize slots; they never move
+        public ArenaList<nint> Chunks; // Slot* each, ChunkSize slots; they never move
         public int Shift;         // ChunkSize == 1 << Shift
         public int Count;         // items in the pool
         public int Used;          // slots ever handed out; the rest are untouched
         public int Capacity;      // slots in all chunks
         public int FreeHead;      // a removed item's slot, or -1
-        public List<nint> Items;  // GuardOverruns: each slot's item, on pages
-                                  // of its own (0 once removed); else not created
-        public bool Poison;       // DebugChecks: removed items are 0xDD bytes
+        public ArenaList<nint> Items; // GuardOverruns: each slot's item, on
+                                      // pages of its own (0 once removed);
+                                      // else not created
+        public bool Poison;           // DebugChecks: removed items are 0xDD bytes
     }
 
     Header* _header;
@@ -128,13 +129,13 @@ public struct Pool<T> where T : unmanaged
         Header* header = arena.Alloc<Header>();
         if (header == null)
             return default;
-        List<nint> chunks = List<nint>.Create(arena, 4);
+        ArenaList<nint> chunks = ArenaList<nint>.Create(arena, 4);
         if (!chunks.IsCreated)
             return default;
-        List<nint> items = default;
+        ArenaList<nint> items = default;
         if (Arena.GivesOwnPages(arena))
         {
-            items = List<nint>.Create(arena, 4);
+            items = ArenaList<nint>.Create(arena, 4);
             if (!items.IsCreated)
                 return default;
         }
@@ -162,7 +163,7 @@ public struct Pool<T> where T : unmanaged
         {
             if (_header == null)
                 return 0;
-            unsafe { return _header->Count; } // SAFETY: a live header (see List<T>).
+            unsafe { return _header->Count; } // SAFETY: a live header (see ArenaList<T>).
         }
     }
 

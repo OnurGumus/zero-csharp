@@ -5,7 +5,7 @@
 //   sb.Append($"{count} items, {price:F2} each");
 //   Console.WriteLine(sb.AsSpan());
 //
-// Like List<T>, a StrBuilder is a handle to a header in the arena, so copies
+// Like ArenaList<T>, a StrBuilder is a handle to a header in the arena, so copies
 // share the same contents, and default(StrBuilder) is "not created": it reads
 // as empty and Append returns false. Append also returns false when the arena
 // is full. Growing extends the buffer in place while it is still the arena's
@@ -61,7 +61,7 @@ public struct StrBuilder
         {
             if (_header == null)
                 return 0;
-            unsafe { return _header->Length; } // SAFETY: a live header (see List<T>).
+            unsafe { return _header->Length; } // SAFETY: a live header (see ArenaList<T>).
         }
     }
 

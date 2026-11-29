@@ -2,7 +2,7 @@
 // structures a struct can't hold by itself: a doubly linked list, which is
 // full of cycles, and a tree. Then Pool<T> and Handle<T> (lib/Pool.cs), for
 // items removed one by one, handed over with Move, and kept from a
-// ScratchPool, and LinkedList<T> (lib/LinkedList.cs), which is built on them.
+// ScratchPool, and ArenaLinkedList<T> (lib/LinkedList.cs), which is built on them.
 // Exit code = number of failed checks.
 // Build: ./build.sh Links
 //
@@ -304,7 +304,7 @@ public static class Program
     }
 
     // The values as pairs of digits, first to last.
-    static int Digits(LinkedList<int> list)
+    static int Digits(ArenaLinkedList<int> list)
     {
         int digits = 0;
         foreach (int item in list)
@@ -457,7 +457,7 @@ public static class Program
         Section("a scratch pool");
 
         // docs:linked-list
-        var list = LinkedList<int>.Create(arena);
+        var list = ArenaLinkedList<int>.Create(arena);
         var two = list.AddLast(2);
         list.AddFirst(1);
         var four = list.AddAfter(two, 4);

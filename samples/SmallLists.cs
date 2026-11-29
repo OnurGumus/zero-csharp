@@ -1,4 +1,4 @@
-// Test: List<T> in an arena, and spans over arrays, sized for a small machine. Collections.cs
+// Test: ArenaList<T> in an arena, and spans over arrays, sized for a small machine. Collections.cs
 // checks more and doesn't fit in a Commodore 64 (./build.sh --c64).
 // It runs on every target. Exit code = number of failed checks.
 // Build: ./build.sh SmallLists
@@ -57,7 +57,7 @@ public static class Program
     public static int Main()
     {
         Arena arena = Arena.Create(1024);
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
         for (int i = 0; i < 20; i++)
             list.Add((i * 7) % 20);
         Check("Add past the first capacity", list.Count == 20 && list.Capacity >= 20 && list.Get(3) == 1);
@@ -72,13 +72,13 @@ public static class Program
         list.Clear();
         Check("Clear", list.Count == 0 && !list.RemoveAt(0));
 
-        List<Item> items = List<Item>.Create(arena);
+        ArenaList<Item> items = ArenaList<Item>.Create(arena);
         items.Add(new Item { Id = 1, Weight = 30 });
         items.Add(new Item { Id = 2, Weight = -5 });
         items.Add(new Item { Id = 3, Weight = 12 });
         unsafe { items.Sort(&ByWeight); } // SAFETY: a static method's address.
         Check("list of structs, sorted by a field", items.Get(0).Id == 2 && items.Get(1).Id == 3 && items.Get(2).Id == 1);
-        List<int> none = default;
+        ArenaList<int> none = default;
         Check("a list that wasn't created", none.Count == 0 && !none.Add(1));
         End("List");
 

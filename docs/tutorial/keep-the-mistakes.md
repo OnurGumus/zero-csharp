@@ -40,7 +40,7 @@ if not mistakes.IsCreated then
 
 `Arena.Create` makes the arena, with a first block of 4 KB that grows if needed.
 `RefList<string>.Create(keep)` makes an empty list in it. The list holds references, which the plain
-`List<T>` can't: `List<T>` stores items by value and only takes types without references.
+`ArenaList<T>` can't: `ArenaList<T>` stores items by value and only takes types without references.
 
 If the arena couldn't be created, nothing built on it can be either, so checking the list is enough.
 C# returns 1 from `Main`; F# calls `exit 1`.
@@ -116,7 +116,7 @@ if mistakes.Count > 0 then
 ```
 
 `foreach` (F#'s `for ... in`) works on `RefList`, as it does on `Dict`, `StrDict` and `RefDict`; a
-`List` is looped over with `Count` and `Get`. When the program ends, the operating system takes back
+`ArenaList` is looped over with `Count` and `Get`. When the program ends, the operating system takes back
 its memory, arena included. A program that kept running would free it once it no longer needs the
 mistakes, with `keep.Destroy()`, or call `Reset()` to reuse the memory for the next round. Both are
 `unsafe`: they leave every pointer into the arena dangling, so the call has to say why nothing uses

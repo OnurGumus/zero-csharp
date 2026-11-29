@@ -73,11 +73,11 @@ namespace System.Numerics.Tensors
     {
         private static class FloatOnly<T>
         {
-            private static readonly bool s_isFloat = typeof(T) == typeof(float);
-
+            // Not cached in a static: the JIT works the comparison out for each
+            // T, and a static would need a static constructor run at startup.
             public static void Check()
             {
-                if (!s_isFloat)
+                if (typeof(T) != typeof(float))
                     throw new NotSupportedException("zerocore's Tensor math is for float tensors only.");
             }
         }

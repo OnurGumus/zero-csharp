@@ -98,3 +98,50 @@ void *readdir64(void *dir)
     out.d_name[length] = 0;
     return &out;
 }
+
+// pipe2, for lib/ProcessNative.cs: macOS has only pipe. O_CLOEXEC and
+// O_NONBLOCK in macOS's numbers (0x1000000, 4), set right after; nothing
+// can fork in between unless another thread starts a program at that moment.
+int pipe(int fds[2]);
+int fcntl(int fd, int command, ...);
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+
+int pipe2(int fds[2], int flags)
+{
+    if (pipe(fds) != 0)
+        return -1;
+    for (int i = 0; i < 2; i++) {
+        if (flags & 0x1000000)
+            fcntl(fds[i], F_SETFD, 1);
+        if (flags & 4)
+            fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | 4);
+    }
+    return 0;
+}
+
+// readlink, for zerocore's Environment.ProcessPath, which asks Linux's
+// /proc/self/exe: macOS answers that with _NSGetExecutablePath (made
+// absolute and resolved by realpath). Any other path goes to readlinkat.
+int _NSGetExecutablePath(char *buffer, unsigned *size);
+char *realpath(const char *path, char *resolved);
+long readlinkat(int fd, const char *path, char *buffer, unsigned long size);
+int strcmp(const char *a, const char *b);
+unsigned long strlen(const char *s);
+
+long readlink(const char *path, char *buffer, unsigned long size)
+{
+    if (strcmp(path, "/proc/self/exe") != 0)
+        return readlinkat(-2, path, buffer, size); // AT_FDCWD
+    char raw[4096], resolved[4096];
+    unsigned length = sizeof raw;
+    if (_NSGetExecutablePath(raw, &length) != 0 || !realpath(raw, resolved))
+        return -1;
+    unsigned long n = strlen(resolved);
+    if (n > size)
+        n = size;
+    memcpy(buffer, resolved, n);
+    return (long)n;
+}
+

@@ -170,7 +170,7 @@ check "null-terminated like a literal" (terminator s = '\000')
 ```
 
 For text built up in pieces, `StrBuilder.Create(arena)` is the counterpart of `StringBuilder`, with
-`Append($"...")`. Like a `List`, it is a handle to a header in the arena, so copies share the same
+`Append($"...")`. Like an `ArenaList`, it is a handle to a header in the arena, so copies share the same
 contents, and it grows its buffer in place while that buffer is still the arena's newest allocation.
 Its buffer is laid out like a string object, which is how `Str.Format` turns its finished buffer into
 a string without copying. `sb.ToArenaString()` copies the text into a new string.

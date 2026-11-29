@@ -132,7 +132,7 @@ static bool GrowsAndFrees(int count)
 
 Two things to keep in mind:
 
-- **`AsSpan` is `unsafe`**, like `List<T>.AsSpan` in `lib/`. `Realloc` may move the block and free
+- **`AsSpan` is `unsafe`**, like `ArenaList<T>.AsSpan` in `lib/`. `Realloc` may move the block and free
   the old one, so a span taken before `Resize` may point at freed memory. Take a new span after
   every `Resize`.
 - **Don't copy the struct.** Assigning it, or passing it by value, gives two structs with the same

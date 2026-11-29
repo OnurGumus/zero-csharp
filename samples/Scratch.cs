@@ -25,7 +25,7 @@ public ref struct Job
 
 public struct Growing
 {
-    public List<int> Items;
+    public ArenaList<int> Items;
 }
 
 // docs:own-collection
@@ -190,7 +190,7 @@ public static class Program
         // arena, so the scratch memory going away doesn't touch it.
         Arena arena = Arena.Create(4096);
         Arena.DebugChecks = true;
-        var growing = new Growing { Items = List<int>.Create(arena, 4) };
+        var growing = new Growing { Items = ArenaList<int>.Create(arena, 4) };
         Arena.Scratch(ref growing,
             static (scoped ScratchScope scratch, scoped ref Growing state) =>
             {

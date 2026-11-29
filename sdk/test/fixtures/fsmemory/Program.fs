@@ -11,7 +11,7 @@ Arena.DebugChecks <- true
 // docs:arena
 // One arena per lifetime: this one holds a list for as long as it lives.
 let level = Arena.Create(1024un, "level")
-let scores = List<int>.Create(level)
+let scores = ArenaList<int>.Create(level)
 for s in [ 30; 10; 20 ] do
     scores.Add s |> ignore
 printfn "%d scores, first %d" scores.Count (scores.Get 0)

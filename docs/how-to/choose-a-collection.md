@@ -12,22 +12,22 @@ values, and three hold references. Which one you need depends on what you store 
 
 | You store | You find it by | Use | Notes |
 |---|---|---|---|
-| numbers, structs (unmanaged) | position | `List<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
-| strings, objects, arrays | position | `RefList<T>` | same API as `List`, plus `foreach` |
+| numbers, structs (unmanaged) | position | `ArenaList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
+| strings, objects, arrays | position | `RefList<T>` | same API as `ArenaList`, plus `foreach` |
 | unmanaged values | an unmanaged key | `Dict<TKey, TValue>` | keys compared as .NET's `Dictionary` does |
-| unmanaged values | whether it's there | `HashSet<T>` | `Add`, `Contains`, `UnionWith`, `IntersectWith`, `ExceptWith` |
-| unmanaged values | first in, first out | `Queue<T>` | `Enqueue`, `TryDequeue`, `TryPeek` |
-| unmanaged values | last in, first out | `Stack<T>` | `Push`, `TryPop`, `TryPeek` |
-| unmanaged values | smallest priority | `PriorityQueue<TElement, TPriority>` | a binary heap, as .NET's |
+| unmanaged values | whether it's there | `ArenaHashSet<T>` | `Add`, `Contains`, `UnionWith`, `IntersectWith`, `ExceptWith` |
+| unmanaged values | first in, first out | `ArenaQueue<T>` | `Enqueue`, `TryDequeue`, `TryPeek` |
+| unmanaged values | last in, first out | `ArenaStack<T>` | `Push`, `TryPop`, `TryPeek` |
+| unmanaged values | smallest priority | `ArenaPriorityQueue<TElement, TPriority>` | a binary heap, as .NET's |
 | any value | a string's text | `StrDict<TValue>` | keys copied into the map's arena |
 | strings, objects, arrays | an unmanaged key | `RefDict<TKey, TValue>` | values stored as references |
 | structs that point at each other | following a link | `Ptr<T>` from `arena.New` | linked lists, trees, graphs; see below |
 | structs removed one by one | a handle | `Pool<T>` and `Handle<T>` | reuses removed slots; refuses out-of-date handles |
-| unmanaged values in order | a node's handle | `LinkedList<T>` | `AddFirst`, `AddLast`, `AddAfter`, `AddBefore`, `Remove`, `Find` |
+| unmanaged values in order | a node's handle | `ArenaLinkedList<T>` | `AddFirst`, `AddLast`, `AddAfter`, `AddBefore`, `Remove`, `Find` |
 
-`List<T>` and `Dict` take only unmanaged types because they keep items in arena memory through a `T*`.
+`ArenaList<T>` and `Dict` take only unmanaged types because they keep items in arena memory through a `T*`.
 A reference in zero mode is just an address (no garbage collector moves or tracks objects), so
-`RefList` and `RefDict` store each one as an `nint` in a `List` or `Dict` underneath.
+`RefList` and `RefDict` store each one as an `nint` in an `ArenaList` or `Dict` underneath.
 
 ## Create it in an arena
 
@@ -61,7 +61,7 @@ The same rules hold for all five:
   return false. `IsCreated` tells you which you have.
 - **Out of memory returns false.** `Add` and `Set` return false when the arena is full, unless the
   arena was created with `stopOnOutOfMemory: true`.
-- **Out of range stops the program.** `Get` and `Set` on a `List` or `RefList` with a bad index end it
+- **Out of range stops the program.** `Get` and `Set` on an `ArenaList` or `RefList` with a bad index end it
   with `List: index out of range`. `RemoveAt` returns false instead.
 - **Freed with the arena.** `Reset`, `Restore` or `Destroy` on the arena frees the collection.
 
@@ -424,13 +424,13 @@ is gone when the scratch block ends.
 
 ### A linked list you can remove from
 
-`LinkedList<T>` is a pool underneath, with .NET's names. Each `Add` returns the node's handle, so
+`ArenaLinkedList<T>` is a pool underneath, with .NET's names. Each `Add` returns the node's handle, so
 `AddAfter`, `AddBefore` and `Remove` take O(1), and a removed node's handle is refused rather than
 unlinking whatever took its slot. `list[node]` is the node: its `Value`, `Previous` and `Next`.
 
 <!-- sample: samples/Links.cs linked-list -->
 ```csharp
-var list = LinkedList<int>.Create(arena);
+var list = ArenaLinkedList<int>.Create(arena);
 var two = list.AddLast(2);
 list.AddFirst(1);
 var four = list.AddAfter(two, 4);
@@ -445,7 +445,7 @@ foreach (ref int item in list)
 
 <!-- sample: samples/Collections.fs linked-list -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let list = LinkedList<int>.Create(arena)
+let list = ArenaLinkedList<int>.Create(arena)
 let two = list.AddLast(2)
 list.AddFirst(1) |> ignore
 let four = list.AddAfter(two, 4)
@@ -899,13 +899,13 @@ otherwise answer for the new object with the same id.
 
 ## Compare keys your way
 
-`Dict` and `HashSet` compare keys as .NET's `Dictionary` and `HashSet` do, with
+`Dict` and `ArenaHashSet` compare keys as .NET's `Dictionary` and `HashSet` do, with
 `EqualityComparer<T>.Default`: a type's own `Equals(T)` if it implements `IEquatable<T>` (every
 primitive does, so `0.0` and `-0.0` are one key), an enum's value, and otherwise a struct's bytes.
 None of it boxes. A struct that overrides `Equals(object)` without implementing `IEquatable<T>` is
 still compared by its bytes: implement `IEquatable<T>` to have your `Equals` used.
 
-For other rules, name a comparer: `Dict<TKey, TValue, TComparer>` and `HashSet<T, TComparer>` take an
+For other rules, name a comparer: `Dict<TKey, TValue, TComparer>` and `ArenaHashSet<T, TComparer>` take an
 unmanaged struct that implements `IEqualityComparer<T>`. It is kept with the collection, so it can
 carry state, and its methods are called directly. `ByteEqualityComparer<T>` compares raw bytes:
 
@@ -974,11 +974,11 @@ let _, atThree = lastDigit.TryGet(3)
 printfn "Modulo 10: %d key, [3] = %d" lastDigit.Count atThree
 ```
 
-A `HashSet` is a `Dict` without values. `Add` returns false for an item that is already there:
+An `ArenaHashSet` is a `Dict` without values. `Add` returns false for an item that is already there:
 
 <!-- sample: samples/Collections.cs hashset -->
 ```csharp
-var seen = HashSet<int>.Create(more);
+var seen = ArenaHashSet<int>.Create(more);
 int duplicates = 0;
 foreach (int id in new[] { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5 })
 {
@@ -987,7 +987,7 @@ foreach (int id in new[] { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5 })
 }
 Console.WriteLine($"{seen.Count} distinct, {duplicates} duplicates");
 
-var odds = HashSet<int>.Create(more);
+var odds = ArenaHashSet<int>.Create(more);
 for (int i = 1; i < 10; i += 2)
     odds.Add(i);
 var both = seen.Clone(more);
@@ -1000,14 +1000,14 @@ evens.ExceptWith(odds);        // in seen, not odds: 2, 4, 6
 
 <!-- sample: samples/Collections.fs hashset -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let seen = HashSet<int>.Create(more)
+let seen = ArenaHashSet<int>.Create(more)
 let mutable duplicates = 0
 for id in [| 3; 1; 4; 1; 5; 9; 2; 6; 5; 3; 5 |] do
     if not (seen.Add id) then
         duplicates <- duplicates + 1
 printfn "%d distinct, %d duplicates" seen.Count duplicates
 
-let odds = HashSet<int>.Create(more)
+let odds = ArenaHashSet<int>.Create(more)
 for i in 1 .. 2 .. 9 do
     odds.Add(i) |> ignore
 let both = seen.Clone(more)
@@ -1018,14 +1018,14 @@ evens.ExceptWith(odds) |> ignore      // in seen, not odds: 2, 4, 6
 
 ## Queues, stacks and priorities
 
-`Queue<T>`, `Stack<T>` and `PriorityQueue<TElement, TPriority>` have .NET's names, with `Try` in front
+`ArenaQueue<T>`, `ArenaStack<T>` and `ArenaPriorityQueue<TElement, TPriority>` have .NET's names, with `Try` in front
 of the methods that take an item out, since there is no exception to say the collection is empty.
 A queue reuses the memory of items already dequeued, so one that is fed as fast as it is drained
 doesn't keep growing:
 
 <!-- sample: samples/Collections.cs queue -->
 ```csharp
-var queue = Queue<int>.Create(more);
+var queue = ArenaQueue<int>.Create(more);
 for (int i = 1; i <= 40; i++)
     queue.Enqueue(i);
 int expected = 1;
@@ -1046,7 +1046,7 @@ while (queue.TryDequeue(out int item))
 
 <!-- sample: samples/Collections.fs queue -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let queue = Queue<int>.Create(more)
+let queue = ArenaQueue<int>.Create(more)
 for i in 1 .. 40 do
     queue.Enqueue(i) |> ignore
 let mutable expected = 1
@@ -1064,13 +1064,13 @@ while queue.TryDequeue(&item) do
     expected <- expected + 1
 ```
 
-A `PriorityQueue` gives the smallest priority first, by its `IComparable<T>`, or by a comparer struct
-named as a third type argument (`PriorityQueue<TElement, TPriority, TComparer>`). Elements with equal
+An `ArenaPriorityQueue` gives the smallest priority first, by its `IComparable<T>`, or by a comparer struct
+named as a third type argument (`ArenaPriorityQueue<TElement, TPriority, TComparer>`). Elements with equal
 priorities come out in no particular order:
 
 <!-- sample: samples/Collections.cs priority-queue -->
 ```csharp
-var tasks = PriorityQueue<char, int>.Create(more);
+var tasks = ArenaPriorityQueue<char, int>.Create(more);
 tasks.Enqueue('c', 3);
 tasks.Enqueue('a', 1);
 tasks.Enqueue('d', 4);
@@ -1085,7 +1085,7 @@ Console.WriteLine();
 
 <!-- sample: samples/Collections.fs priority-queue -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let tasks = PriorityQueue<char, int>.Create(more)
+let tasks = ArenaPriorityQueue<char, int>.Create(more)
 tasks.Enqueue('c', 3) |> ignore
 tasks.Enqueue('a', 1) |> ignore
 tasks.Enqueue('d', 4) |> ignore
@@ -1100,7 +1100,7 @@ printfn ""
 
 ## Sort and iterate
 
-- `Sort()` on a `List`, a `RefList` or a span orders the items by their `IComparable<T>`, as
+- `Sort()` on an `ArenaList`, a `RefList` or a span orders the items by their `IComparable<T>`, as
   `Comparer<T>.Default` does: numbers by value, strings by character code (capitals first).
 - `Sort(comparer)` takes anything that implements `IComparer<T>`. Make it a struct and the sort is
   compiled for it, with a direct call to its `Compare`. A lambda (on a span) or the address of a
@@ -1109,7 +1109,7 @@ printfn ""
   finds an item, or the bitwise complement of where it would go.
 - `foreach` works on `RefList`, `Dict`, `StrDict` and `RefDict`. Maps yield their pairs in no
   particular order. Don't `Set` or `Remove` during the loop: entries move, so some may be skipped or
-  seen twice. For a `List`, loop over `Count` with `Get`, or over `AsSpan()`.
+  seen twice. For an `ArenaList`, loop over `Count` with `Get`, or over `AsSpan()`.
 
 <!-- sample: samples/Collections.cs descending -->
 ```csharp
@@ -1175,7 +1175,7 @@ Use it to keep a result past the life of a scratch arena:
 ```csharp
 Arena keep = Arena.Create(4096);
 StrDict<int> countsCopy = counts.Clone(keep); // keys are copied into keep too
-List<int> snapshot = numbers.Clone(keep);
+ArenaList<int> snapshot = numbers.Clone(keep);
 Dict<int, int> scoresCopy = scores.Clone(keep);
 ```
 
@@ -1190,13 +1190,13 @@ let scoresCopy = scores.Clone(keep)
 ```
 
 After this, the sample changes the originals, destroys their arena, and keeps using the clones. A
-cloned `List` has just enough capacity for its items.
+cloned `ArenaList` has just enough capacity for its items.
 
 What a clone copies:
 
 | Collection | Copied into the target arena | Shared with the original |
 |---|---|---|
-| `List`, `Dict` | the items, byte for byte | whatever a pointer inside an item points at |
+| `ArenaList`, `Dict` | the items, byte for byte | whatever a pointer inside an item points at |
 | `StrDict` | the entries and the key strings | reference values |
 | `RefList`, `RefDict` | the references | the objects themselves |
 
@@ -1215,7 +1215,7 @@ So a `RefList<string>` clone still points at the original strings. Copy them too
   [Catch arena mistakes](catch-arena-mistakes.html).
 
 See also: [Memory and arenas](../concepts/memory.html), and the reference pages for
-[`List`](../reference/list.html), [`Dict`](../reference/dict.html),
-[`HashSet`](../reference/hashset.html), [`Queue`, `Stack` and `PriorityQueue`](../reference/queue.html),
+[`ArenaList`](../reference/list.html), [`Dict`](../reference/dict.html),
+[`ArenaHashSet`](../reference/hashset.html), [`ArenaQueue`, `ArenaStack` and `ArenaPriorityQueue`](../reference/queue.html),
 [`RefList`](../reference/reflist.html), [`StrDict`](../reference/strdict.html) and
 [`RefDict`](../reference/refdict.html).

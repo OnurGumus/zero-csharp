@@ -41,7 +41,7 @@
 //   live exactly as long as a using block.
 // - Not thread-safe: use one arena per thread.
 // - Arena.DebugChecks = true (set it first thing in Main) makes arenas created
-//   afterwards fill freed memory with 0xDD bytes, and makes List, Dict and
+//   afterwards fill freed memory with 0xDD bytes, and makes ArenaList, Dict and
 //   StrBuilder stop the program when used after their memory was freed. See
 //   DebugChecks for what that does and doesn't catch.
 // - Arena.GuardPages = true (ArenaGuard.cs) goes further on a system with
@@ -155,7 +155,7 @@ public partial struct Arena
     ///   (Restore, Reset, Destroy) and when a block is first obtained. A stale
     ///   pointer then reads 0xDDDDDDDD instead of plausible old data, and so does
     ///   memory allocated with zero: false and never written.
-    /// - List, Dict and StrBuilder check on every use that their buffer is still
+    /// - ArenaList, Dict and StrBuilder check on every use that their buffer is still
     ///   allocated, all of it, and end the program with a message if it isn't.
     ///   That catches a collection used after its arena was reset, and one that
     ///   grew after a Save() (into a new buffer or in place) and was used after
@@ -328,7 +328,7 @@ public partial struct Arena
     /// the reference, so pass a string that outlives it, such as a literal.
     /// With <paramref name="stopOnOutOfMemory"/>, running out of memory ends the
     /// program with a message, here and in every later allocation, instead of
-    /// returning null (and instead of List.Add and the like returning false).
+    /// returning null (and instead of ArenaList.Add and the like returning false).
     /// Use it wherever the program couldn't carry on anyway. Requests that are
     /// wrong in themselves (a bad alignment, a negative count) still return null.
     /// A nonzero <paramref name="maxCapacity"/> caps Capacity, the bytes of all
@@ -829,7 +829,7 @@ public partial struct Arena
     /// </summary>
     /// <safety>
     /// Every pointer, span and collection allocated since the mark becomes
-    /// dangling. That includes the buffer of an older List, Dict or StrBuilder
+    /// dangling. That includes the buffer of an older ArenaList, Dict or StrBuilder
     /// that grew after the mark: its new buffer is freed here while the
     /// collection still points at it, and later allocations overwrite it without
     /// any error. So between Save() and Restore(), only add to collections

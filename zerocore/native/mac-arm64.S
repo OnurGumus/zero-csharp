@@ -249,3 +249,30 @@ _ZeroFcntl:
     ldp     x29, x30, [sp, #16]
     add     sp, sp, #32
     ret
+
+// ZeroEnviron(), for lib/ProcessNative.cs: the environment as execve takes it.
+// A program linked without crt1 has no _environ of its own: libSystem's
+// _NSGetEnviron() points at it.
+    .text
+    .globl _ZeroEnviron
+    .p2align 2
+_ZeroEnviron:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      __NSGetEnviron
+    ldr     x0, [x0]
+    ldp     x29, x30, [sp], #16
+    ret
+
+// ZeroSpawn, ZeroExitCode and ZeroTerminate start and end programs on Windows
+// (win/runtime.c); lib/ProcessNative.cs calls fork and execve here, so these
+// only fail (-1).
+    .globl _ZeroSpawn
+    .globl _ZeroExitCode
+    .globl _ZeroTerminate
+    .p2align 2
+_ZeroSpawn:
+_ZeroExitCode:
+_ZeroTerminate:
+    mov     w0, #-1
+    ret

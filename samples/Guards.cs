@@ -206,7 +206,7 @@ public static class Program
         // docs:list-after-reset
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256);
-        List<int> list = List<int>.Create(arena);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
         list.Add(1);
         unsafe { arena.Reset(); }
         list.Add(2);
@@ -217,7 +217,7 @@ public static class Program
     {
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256, "lists");
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
         Arena.Scope temp;
         unsafe { temp = arena.OpenScope(); }
@@ -235,7 +235,7 @@ public static class Program
         // docs:grew-in-place
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256, "in place");
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
         Arena.Scope temp;
         unsafe { temp = arena.OpenScope(); }
@@ -269,7 +269,7 @@ public static class Program
     static void ListIndex()
     {
         Arena arena = Arena.Create(256);
-        List<int> list = List<int>.Create(arena);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
         list.Add(1);
         list.Get(1);
     }

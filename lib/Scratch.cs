@@ -17,7 +17,7 @@
 // nested Arena.Scratch, stops the program instead (see below).
 //
 // The memory comes from a scratch arena of the thread's own, not from one of
-// yours, so a List or StrBuilder of yours that grows during the callback grows
+// yours, so an ArenaList or StrBuilder of yours that grows during the callback grows
 // in its own arena and is unaffected (with Arena.OpenScope it would grow into
 // memory the scope then frees). Scratch calls nest. Each thread keeps its
 // scratch arena for its whole life, but only the arena's first block (16 KB,
@@ -130,7 +130,7 @@ public ref struct ScratchScope
 
     /// <summary>An empty list whose items live until the callback returns.</summary>
     public ScratchList<T> List<T>(int initialCapacity = 16) where T : unmanaged
-        => new ScratchList<T>(global::List<T>.Create(Allocator(), initialCapacity), _thread, _depth);
+        => new ScratchList<T>(global::ArenaList<T>.Create(Allocator(), initialCapacity), _thread, _depth);
 
     /// <summary>An empty dictionary whose entries live until the callback returns.</summary>
     public ScratchDict<TKey, TValue> Dict<TKey, TValue>(int capacity = 32)
@@ -140,7 +140,7 @@ public ref struct ScratchScope
 
     /// <summary>An empty set whose items live until the callback returns.</summary>
     public ScratchHashSet<T> HashSet<T>(int capacity = 32) where T : unmanaged
-        => new ScratchHashSet<T>(global::HashSet<T>.Create(Allocator(), capacity), _thread, _depth);
+        => new ScratchHashSet<T>(global::ArenaHashSet<T>.Create(Allocator(), capacity), _thread, _depth);
 
     /// <summary>An empty pool whose items live until the callback returns.</summary>
     public ScratchPool<T> Pool<T>(int chunkSize = 64) where T : unmanaged
@@ -157,11 +157,11 @@ public ref struct ScratchScope
 /// </summary>
 public ref struct ScratchList<T> where T : unmanaged
 {
-    readonly List<T> _list;
+    readonly ArenaList<T> _list;
     readonly ScratchThread* _thread;
     readonly int _depth;
 
-    internal ScratchList(List<T> list, ScratchThread* thread, int depth)
+    internal ScratchList(ArenaList<T> list, ScratchThread* thread, int depth)
     {
         _list = list;
         _thread = thread;
@@ -295,16 +295,16 @@ public ref struct ScratchDict<TKey, TValue>
 
 /// <summary>
 /// A set from <see cref="ScratchScope.HashSet{T}"/>, freed when the
-/// Arena.Scratch callback returns; items are compared as HashSet's are. Clone
+/// Arena.Scratch callback returns; items are compared as ArenaHashSet's are. Clone
 /// copies it into an arena you keep. Copies share the same items.
 /// </summary>
 public ref struct ScratchHashSet<T> where T : unmanaged
 {
-    readonly HashSet<T> _set;
+    readonly ArenaHashSet<T> _set;
     readonly ScratchThread* _thread;
     readonly int _depth;
 
-    internal ScratchHashSet(HashSet<T> set, ScratchThread* thread, int depth)
+    internal ScratchHashSet(ArenaHashSet<T> set, ScratchThread* thread, int depth)
     {
         _set = set;
         _thread = thread;
@@ -338,10 +338,10 @@ public ref struct ScratchHashSet<T> where T : unmanaged
     public void Clear() => _set.Clear();
 
     /// <summary>For foreach: every item, in no particular order.</summary>
-    public HashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
+    public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
 
     /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
-    public HashSet<T> Clone(Arena target) => _set.Clone(target);
+    public ArenaHashSet<T> Clone(Arena target) => _set.Clone(target);
 }
 
 /// <summary>

@@ -34,9 +34,9 @@ While it is on:
   is freed (`Restore`, `Reset`, `Destroy`) and when a block is first obtained. A stale pointer then
   reads `0xDDDDDDDD` instead of the old value, and so does memory allocated with `zero: false` and never
   written. Arenas created before the line aren't poisoned, which is why it goes first.
-- **Collections check themselves.** `List`, `Dict`, `StrBuilder`, `StrDict`, and `RefList` and
+- **Collections check themselves.** `ArenaList`, `Dict`, `StrBuilder`, `StrDict`, and `RefList` and
   `RefDict` through the collections under them, check on every use that their memory is still
-  allocated, and stop the program if it isn't. `List`, `Dict` and `StrBuilder` check their whole
+  allocated, and stop the program if it isn't. `ArenaList`, `Dict` and `StrBuilder` check their whole
   buffer; `StrDict` checks only that its table's start is still allocated.
 
 Here a list is used after its arena was reset:
@@ -45,7 +45,7 @@ Here a list is used after its arena was reset:
 ```csharp
 Arena.DebugChecks = true;
 Arena arena = Arena.Create(256);
-List<int> list = List<int>.Create(arena);
+ArenaList<int> list = ArenaList<int>.Create(arena);
 list.Add(1);
 unsafe { arena.Reset(); }
 list.Add(2);
@@ -227,7 +227,7 @@ allocation, so it grows in place, past the scope's mark:
 ```csharp
 Arena.DebugChecks = true;
 Arena arena = Arena.Create(256, "in place");
-List<int> list = List<int>.Create(arena, 4);
+ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
 Arena.Scope temp;
 unsafe { temp = arena.OpenScope(); }

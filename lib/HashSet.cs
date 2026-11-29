@@ -1,26 +1,26 @@
-// HashSet<T>: a set of unmanaged values, backed by an Arena.
+// ArenaHashSet<T>: a set of unmanaged values, backed by an Arena.
 //
-//   var seen = HashSet<int>.Create(arena);
+//   var seen = ArenaHashSet<int>.Create(arena);
 //   if (!seen.Add(id)) Console.WriteLine($"duplicate: {id}");
 //
 // A Dict without values underneath, so it behaves like one: a handle whose
-// copies share contents, default(HashSet) is "not created", and items are
+// copies share contents, default(ArenaHashSet) is "not created", and items are
 // compared as .NET's HashSet compares them (EqualityComparer<T>.Default).
-// HashSet<T, TComparer> takes a comparer of your own, as
+// ArenaHashSet<T, TComparer> takes a comparer of your own, as
 // Dict<TKey, TValue, TComparer> does; ByteEqualityComparer<T> compares raw bytes.
 
 using System;
 using System.Collections.Generic;
 
-public struct HashSet<T, TComparer>
+public struct ArenaHashSet<T, TComparer>
     where T : unmanaged
     where TComparer : unmanaged, IEqualityComparer<T>
 {
     Dict<T, byte, TComparer> _map;
 
     /// <summary>Returns a new set in <paramref name="arena"/>, or a not-created set if it is out of memory.</summary>
-    public static HashSet<T, TComparer> Create(Arena arena, int capacity = 32, TComparer comparer = default)
-        => new HashSet<T, TComparer> { _map = Dict<T, byte, TComparer>.Create(arena, capacity, comparer) };
+    public static ArenaHashSet<T, TComparer> Create(Arena arena, int capacity = 32, TComparer comparer = default)
+        => new ArenaHashSet<T, TComparer> { _map = Dict<T, byte, TComparer>.Create(arena, capacity, comparer) };
 
     public bool IsCreated => _map.IsCreated;
 
@@ -40,7 +40,7 @@ public struct HashSet<T, TComparer>
     public void Clear() => _map.Clear();
 
     /// <summary>Adds every item of <paramref name="other"/>. Returns false if the arena filled up first.</summary>
-    public bool UnionWith(HashSet<T, TComparer> other)
+    public bool UnionWith(ArenaHashSet<T, TComparer> other)
     {
         foreach (T item in other)
         {
@@ -51,13 +51,13 @@ public struct HashSet<T, TComparer>
     }
 
     /// <summary>Keeps only the items that are also in <paramref name="other"/>.</summary>
-    public void IntersectWith(HashSet<T, TComparer> other)
+    public void IntersectWith(ArenaHashSet<T, TComparer> other)
     {
         unsafe { _map.RemoveWhere(other, &IsMissingFrom); }
     }
 
     /// <summary>Removes every item that is in <paramref name="other"/>.</summary>
-    public void ExceptWith(HashSet<T, TComparer> other)
+    public void ExceptWith(ArenaHashSet<T, TComparer> other)
     {
         // Removing while looping over the same table would skip items.
         if (_map.SameAs(other._map))
@@ -69,7 +69,7 @@ public struct HashSet<T, TComparer>
             _map.Remove(item);
     }
 
-    static bool IsMissingFrom(HashSet<T, TComparer> other, T item) => !other.Contains(item);
+    static bool IsMissingFrom(ArenaHashSet<T, TComparer> other, T item) => !other.Contains(item);
 
     /// <summary>For foreach: every item, in no particular order. Don't Add or Remove during the loop.</summary>
     public Enumerator GetEnumerator() => new Enumerator(_map.GetEnumerator());
@@ -89,17 +89,17 @@ public struct HashSet<T, TComparer>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// set if this one isn't created or the target is out of memory.
     /// </summary>
-    public HashSet<T, TComparer> Clone(Arena target) => new HashSet<T, TComparer> { _map = _map.Clone(target) };
+    public ArenaHashSet<T, TComparer> Clone(Arena target) => new ArenaHashSet<T, TComparer> { _map = _map.Clone(target) };
 }
 
-// HashSet<T>: a HashSet whose items are compared by EqualityComparer<T>.Default.
-public struct HashSet<T> where T : unmanaged
+// ArenaHashSet<T>: a set whose items are compared by EqualityComparer<T>.Default.
+public struct ArenaHashSet<T> where T : unmanaged
 {
-    HashSet<T, DefaultEqualityComparer<T>> _set;
+    ArenaHashSet<T, DefaultEqualityComparer<T>> _set;
 
     /// <summary>Returns a new set in <paramref name="arena"/>, or a not-created set if it is out of memory.</summary>
-    public static HashSet<T> Create(Arena arena, int capacity = 32)
-        => new HashSet<T> { _set = HashSet<T, DefaultEqualityComparer<T>>.Create(arena, capacity) };
+    public static ArenaHashSet<T> Create(Arena arena, int capacity = 32)
+        => new ArenaHashSet<T> { _set = ArenaHashSet<T, DefaultEqualityComparer<T>>.Create(arena, capacity) };
 
     public bool IsCreated => _set.IsCreated;
 
@@ -119,20 +119,20 @@ public struct HashSet<T> where T : unmanaged
     public void Clear() => _set.Clear();
 
     /// <summary>Adds every item of <paramref name="other"/>. Returns false if the arena filled up first.</summary>
-    public bool UnionWith(HashSet<T> other) => _set.UnionWith(other._set);
+    public bool UnionWith(ArenaHashSet<T> other) => _set.UnionWith(other._set);
 
     /// <summary>Keeps only the items that are also in <paramref name="other"/>.</summary>
-    public void IntersectWith(HashSet<T> other) => _set.IntersectWith(other._set);
+    public void IntersectWith(ArenaHashSet<T> other) => _set.IntersectWith(other._set);
 
     /// <summary>Removes every item that is in <paramref name="other"/>.</summary>
-    public void ExceptWith(HashSet<T> other) => _set.ExceptWith(other._set);
+    public void ExceptWith(ArenaHashSet<T> other) => _set.ExceptWith(other._set);
 
     /// <summary>For foreach: every item, in no particular order. Don't Add or Remove during the loop.</summary>
-    public HashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
+    public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
 
     /// <summary>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// set if this one isn't created or the target is out of memory.
     /// </summary>
-    public HashSet<T> Clone(Arena target) => new HashSet<T> { _set = _set.Clone(target) };
+    public ArenaHashSet<T> Clone(Arena target) => new ArenaHashSet<T> { _set = _set.Clone(target) };
 }

@@ -93,7 +93,7 @@ public struct StrDict<TValue>
         int index = Find(key, hash);
         unsafe
         {
-            // SAFETY: _header points at a live header (see List<T>.Add); Find
+            // SAFETY: _header points at a live header (see ArenaList<T>.Add); Find
             // returns an index below Capacity.
             if (index >= 0)
             {

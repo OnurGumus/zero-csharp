@@ -1,9 +1,9 @@
-// Queue<T>, Stack<T> and PriorityQueue<TElement, TPriority>: first in first
+// ArenaQueue<T>, ArenaStack<T> and ArenaPriorityQueue<TElement, TPriority>: first in first
 // out, last in first out, and smallest priority first, for unmanaged items,
 // backed by an Arena. Each is a handle whose copies share contents, and
 // default(...) is "not created": it is empty, and adding fails.
 //
-//   var work = Queue<int>.Create(arena);
+//   var work = ArenaQueue<int>.Create(arena);
 //   work.Enqueue(start);
 //   while (work.TryDequeue(out int next)) { ... work.Enqueue(neighbor); ... }
 //
@@ -13,30 +13,30 @@
 using System;
 using System.Collections.Generic;
 
-public struct Queue<T> where T : unmanaged
+public struct ArenaQueue<T> where T : unmanaged
 {
-    // The items are a List; the ones before Head have been dequeued. When
+    // The items are an ArenaList; the ones before Head have been dequeued. When
     // they're half the list, the rest move to the front, so each item moves
     // about once, and the list's memory is used again.
     struct Header
     {
-        public List<T> Items;
+        public ArenaList<T> Items;
         public int Head;
     }
 
     Header* _header;
 
     /// <summary>Returns a new queue in <paramref name="arena"/>, or a not-created queue if it is out of memory.</summary>
-    public static Queue<T> Create(Arena arena, int initialCapacity = 16)
+    public static ArenaQueue<T> Create(Arena arena, int initialCapacity = 16)
     {
         Header* header = arena.Alloc<Header>();
         if (header == null)
             return default;
-        List<T> items = List<T>.Create(arena, initialCapacity);
+        ArenaList<T> items = ArenaList<T>.Create(arena, initialCapacity);
         if (!items.IsCreated)
             return default;
         unsafe { header->Items = items; } // SAFETY: header was just allocated and zeroed.
-        return new Queue<T> { _header = header };
+        return new ArenaQueue<T> { _header = header };
     }
 
     public bool IsCreated => _header != null;
@@ -115,10 +115,10 @@ public struct Queue<T> where T : unmanaged
 
     public struct Enumerator
     {
-        readonly Queue<T> _queue;
+        readonly ArenaQueue<T> _queue;
         int _index;
 
-        internal Enumerator(Queue<T> queue)
+        internal Enumerator(ArenaQueue<T> queue)
         {
             _queue = queue;
             _index = -1;
@@ -136,12 +136,12 @@ public struct Queue<T> where T : unmanaged
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// queue if this one isn't created or the target is out of memory.
     /// </summary>
-    public Queue<T> Clone(Arena target)
+    public ArenaQueue<T> Clone(Arena target)
     {
         int count = Count;
         if (_header == null)
             return default;
-        Queue<T> copy = Create(target, count);
+        ArenaQueue<T> copy = Create(target, count);
         if (!copy.IsCreated)
             return default;
         foreach (T item in this)
@@ -150,14 +150,14 @@ public struct Queue<T> where T : unmanaged
     }
 }
 
-public struct Stack<T> where T : unmanaged
+public struct ArenaStack<T> where T : unmanaged
 {
     // The top is the end of the list.
-    List<T> _items;
+    ArenaList<T> _items;
 
     /// <summary>Returns a new stack in <paramref name="arena"/>, or a not-created stack if it is out of memory.</summary>
-    public static Stack<T> Create(Arena arena, int initialCapacity = 16)
-        => new Stack<T> { _items = List<T>.Create(arena, initialCapacity) };
+    public static ArenaStack<T> Create(Arena arena, int initialCapacity = 16)
+        => new ArenaStack<T> { _items = ArenaList<T>.Create(arena, initialCapacity) };
 
     public bool IsCreated => _items.IsCreated;
 
@@ -200,10 +200,10 @@ public struct Stack<T> where T : unmanaged
 
     public struct Enumerator
     {
-        readonly List<T> _items;
+        readonly ArenaList<T> _items;
         int _index;
 
-        internal Enumerator(List<T> items)
+        internal Enumerator(ArenaList<T> items)
         {
             _items = items;
             _index = items.Count;
@@ -218,15 +218,15 @@ public struct Stack<T> where T : unmanaged
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// stack if this one isn't created or the target is out of memory.
     /// </summary>
-    public Stack<T> Clone(Arena target) => new Stack<T> { _items = _items.Clone(target) };
+    public ArenaStack<T> Clone(Arena target) => new ArenaStack<T> { _items = _items.Clone(target) };
 }
 
 // Smallest priority first, by TComparer, an unmanaged struct that implements
-// IComparer<TPriority>; PriorityQueue<TElement, TPriority> uses TPriority's own
+// IComparer<TPriority>; ArenaPriorityQueue<TElement, TPriority> uses TPriority's own
 // order (IComparable<TPriority>). A binary heap, as .NET's: Enqueue and
 // TryDequeue take log n steps. Elements with equal priorities come out in no
 // particular order.
-public struct PriorityQueue<TElement, TPriority, TComparer>
+public struct ArenaPriorityQueue<TElement, TPriority, TComparer>
     where TElement : unmanaged
     where TPriority : unmanaged
     where TComparer : unmanaged, IComparer<TPriority>
@@ -239,12 +239,12 @@ public struct PriorityQueue<TElement, TPriority, TComparer>
 
     // The heap: each node's priority is at most its children's (at 2i+1 and
     // 2i+2). The comparer is a value, so the handle's copies carry the same one.
-    List<Node> _nodes;
+    ArenaList<Node> _nodes;
     TComparer _comparer;
 
     /// <summary>Returns a new queue in <paramref name="arena"/>, or a not-created queue if it is out of memory.</summary>
-    public static PriorityQueue<TElement, TPriority, TComparer> Create(Arena arena, int initialCapacity = 16, TComparer comparer = default)
-        => new PriorityQueue<TElement, TPriority, TComparer> { _nodes = List<Node>.Create(arena, initialCapacity), _comparer = comparer };
+    public static ArenaPriorityQueue<TElement, TPriority, TComparer> Create(Arena arena, int initialCapacity = 16, TComparer comparer = default)
+        => new ArenaPriorityQueue<TElement, TPriority, TComparer> { _nodes = ArenaList<Node>.Create(arena, initialCapacity), _comparer = comparer };
 
     public bool IsCreated => _nodes.IsCreated;
 
@@ -328,21 +328,21 @@ public struct PriorityQueue<TElement, TPriority, TComparer>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// queue if this one isn't created or the target is out of memory.
     /// </summary>
-    public PriorityQueue<TElement, TPriority, TComparer> Clone(Arena target)
-        => new PriorityQueue<TElement, TPriority, TComparer> { _nodes = _nodes.Clone(target), _comparer = _comparer };
+    public ArenaPriorityQueue<TElement, TPriority, TComparer> Clone(Arena target)
+        => new ArenaPriorityQueue<TElement, TPriority, TComparer> { _nodes = _nodes.Clone(target), _comparer = _comparer };
 }
 
-// PriorityQueue<TElement, TPriority>: smallest priority first, by TPriority's
+// ArenaPriorityQueue<TElement, TPriority>: smallest priority first, by TPriority's
 // own order (IComparable<TPriority>), as .NET's PriorityQueue.
-public struct PriorityQueue<TElement, TPriority>
+public struct ArenaPriorityQueue<TElement, TPriority>
     where TElement : unmanaged
     where TPriority : unmanaged
 {
-    PriorityQueue<TElement, TPriority, DefaultComparer<TPriority>> _queue;
+    ArenaPriorityQueue<TElement, TPriority, DefaultComparer<TPriority>> _queue;
 
     /// <summary>Returns a new queue in <paramref name="arena"/>, or a not-created queue if it is out of memory.</summary>
-    public static PriorityQueue<TElement, TPriority> Create(Arena arena, int initialCapacity = 16)
-        => new PriorityQueue<TElement, TPriority> { _queue = PriorityQueue<TElement, TPriority, DefaultComparer<TPriority>>.Create(arena, initialCapacity) };
+    public static ArenaPriorityQueue<TElement, TPriority> Create(Arena arena, int initialCapacity = 16)
+        => new ArenaPriorityQueue<TElement, TPriority> { _queue = ArenaPriorityQueue<TElement, TPriority, DefaultComparer<TPriority>>.Create(arena, initialCapacity) };
 
     public bool IsCreated => _queue.IsCreated;
 
@@ -363,6 +363,6 @@ public struct PriorityQueue<TElement, TPriority>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// queue if this one isn't created or the target is out of memory.
     /// </summary>
-    public PriorityQueue<TElement, TPriority> Clone(Arena target)
-        => new PriorityQueue<TElement, TPriority> { _queue = _queue.Clone(target) };
+    public ArenaPriorityQueue<TElement, TPriority> Clone(Arena target)
+        => new ArenaPriorityQueue<TElement, TPriority> { _queue = _queue.Clone(target) };
 }

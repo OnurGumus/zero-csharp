@@ -1,13 +1,13 @@
-// RefList<T>: a List<T> for references (string, classes, arrays), in an Arena.
+// RefList<T>: an ArenaList<T> for references (string, classes, arrays), in an Arena.
 //
 //   RefList<string> names = RefList<string>.Create(keep);
 //   names.Add(Str.ToArenaString(keep, line));   // the string itself must live on
 //   foreach (string name in names) Console.WriteLine(name);
 //
-// List<T> takes only unmanaged types, because it stores items in arena memory
+// ArenaList<T> takes only unmanaged types, because it stores items in arena memory
 // through a T*. A reference is just an address in zero mode (there is no GC to
 // move objects or to find them), so this stores each one as an nint in a
-// List<nint> and converts it back when read. It has List's behavior: a handle
+// ArenaList<nint> and converts it back when read. It has ArenaList's behavior: a handle
 // whose copies share contents, safe to use when not created, growth in place.
 //
 // The list holds references, not the objects: the objects stay wherever they
@@ -21,14 +21,14 @@ using System.Runtime.CompilerServices;
 
 public struct RefList<T> where T : class
 {
-    List<nint> _items;
+    ArenaList<nint> _items;
 #if ZERO_DOTNET
     SpareHandles* _spare;
 
     /// <summary>Returns a new list in <paramref name="arena"/>, or a not-created list if it is out of memory.</summary>
     public static RefList<T> Create(Arena arena, int initialCapacity = 16)
     {
-        var list = new RefList<T> { _items = List<nint>.Create(arena, initialCapacity) };
+        var list = new RefList<T> { _items = ArenaList<nint>.Create(arena, initialCapacity) };
         if (list._items.IsCreated)
             unsafe { list._spare = SpareHandles.Create(arena, list._items.Capacity); } // SAFETY: in the list's arena
         return list;
@@ -37,7 +37,7 @@ public struct RefList<T> where T : class
 
     /// <summary>Returns a new list in <paramref name="arena"/>, or a not-created list if it is out of memory.</summary>
     public static RefList<T> Create(Arena arena, int initialCapacity = 16)
-        => new RefList<T> { _items = List<nint>.Create(arena, initialCapacity) };
+        => new RefList<T> { _items = ArenaList<nint>.Create(arena, initialCapacity) };
 #endif
 
     public bool IsCreated => _items.IsCreated;
@@ -72,7 +72,7 @@ public struct RefList<T> where T : class
     {
         if ((uint)index >= (uint)Count)
         {
-            _items.Set(index, 0); // as List.Set: out of range ends the program
+            _items.Set(index, 0); // as ArenaList.Set: out of range ends the program
             return;
         }
         unsafe { _items.Set(index, SpareHandles.Replace(_spare, _items.HomeArena, _items.Get(index), value)); }
@@ -104,7 +104,7 @@ public struct RefList<T> where T : class
 #endif
 
     /// <summary>
-    /// Sorts the items in place, like List.Sort: <paramref name="compare"/> returns
+    /// Sorts the items in place, like ArenaList.Sort: <paramref name="compare"/> returns
     /// a negative number if its first argument goes before its second, a positive
     /// one if after, and zero if either order will do. Heapsort, not stable.
     /// <code>

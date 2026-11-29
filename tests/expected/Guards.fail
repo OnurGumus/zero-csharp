@@ -5,7 +5,7 @@ list-after-reset|Arena.DebugChecks: collection used after its arena was reset or
 list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was freed
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
-list-index|List: index out of range
+list-index|ArenaList: index out of range
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)

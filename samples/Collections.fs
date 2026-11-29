@@ -162,7 +162,7 @@ check "move" (move ())
 
 let linkedList () =
     // docs:linked-list
-    let list = LinkedList<int>.Create(arena)
+    let list = ArenaLinkedList<int>.Create(arena)
     let two = list.AddLast(2)
     list.AddFirst(1) |> ignore
     let four = list.AddAfter(two, 4)
@@ -337,14 +337,14 @@ printfn "Modulo 10: %d key, [3] = %d" lastDigit.Count atThree
 // docs:end
 
 // docs:hashset
-let seen = HashSet<int>.Create(more)
+let seen = ArenaHashSet<int>.Create(more)
 let mutable duplicates = 0
 for id in [| 3; 1; 4; 1; 5; 9; 2; 6; 5; 3; 5 |] do
     if not (seen.Add id) then
         duplicates <- duplicates + 1
 printfn "%d distinct, %d duplicates" seen.Count duplicates
 
-let odds = HashSet<int>.Create(more)
+let odds = ArenaHashSet<int>.Create(more)
 for i in 1 .. 2 .. 9 do
     odds.Add(i) |> ignore
 let both = seen.Clone(more)
@@ -356,7 +356,7 @@ check "set operations" (both.Count = 4 && evens.Count = 3 && evens.Contains 4)
 
 let queueInOrder () =
     // docs:queue
-    let queue = Queue<int>.Create(more)
+    let queue = ArenaQueue<int>.Create(more)
     for i in 1 .. 40 do
         queue.Enqueue(i) |> ignore
     let mutable expected = 1
@@ -377,7 +377,7 @@ let queueInOrder () =
 check "queue" (queueInOrder ())
 
 // docs:priority-queue
-let tasks = PriorityQueue<char, int>.Create(more)
+let tasks = ArenaPriorityQueue<char, int>.Create(more)
 tasks.Enqueue('c', 3) |> ignore
 tasks.Enqueue('a', 1) |> ignore
 tasks.Enqueue('d', 4) |> ignore
@@ -398,13 +398,13 @@ type Descending =
         member _.Compare(a, b) = b.CompareTo(a)
 // docs:end
 
-let printList (list: List<int>) =
+let printList (list: ArenaList<int>) =
     for i in 0 .. list.Count - 1 do
         printf "%d " (list.Get(i))
     printfn ""
 
 let values = [| 42; 7; 19; 3; 25 |]
-let unsorted = List<int>.Create(more)
+let unsorted = ArenaList<int>.Create(more)
 for v in values do
     unsorted.Add(v) |> ignore
 
@@ -427,7 +427,7 @@ search values
 
 let counts = StrDict<int>.Create(more)
 counts.Set("apple", 3) |> ignore
-let numbers = List<int>.Create(more)
+let numbers = ArenaList<int>.Create(more)
 numbers.Add(1) |> ignore
 
 // docs:clone

@@ -21,7 +21,7 @@ dotnet new zerolib -o Geometry
 The project file names the SDK and says it's a library:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.16.0">
+<Project Sdk="ZeroCSharp.Sdk/0.16.1">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <Version>1.0.0</Version>
@@ -55,7 +55,7 @@ public record struct Rect(double Width, double Height) : IShape
 }
 ```
 
-A library can use everything a program can: zerocore, `lib/` (`Arena`, `List`, `Console` and the rest),
+A library can use everything a program can: zerocore, `lib/` (`Arena`, `ArenaList`, `Console` and the rest),
 and other zero libraries it references. `dotnet build` checks it and makes `Geometry.dll`, optimized:
 programs compile from its IL, so the SDK always optimizes a library, in Debug too. Whether the
 native code made from it is optimized is up to the program's build: not in Debug, yes in Release.
@@ -65,7 +65,7 @@ native code made from it is optimized is up to the program's build: not in Debug
 Reference the library's project:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.16.0">
+<Project Sdk="ZeroCSharp.Sdk/0.16.1">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -90,7 +90,7 @@ Console.WriteLine($"Table: area {table.Area:F2}, "
     + $"perimeter {table.Perimeter:F2}");
 
 Arena arena = Arena.Create(1024, "shapes");
-List<Point> corners = Measure.Corners(rooms[0], arena);
+ArenaList<Point> corners = Measure.Corners(rooms[0], arena);
 for (int i = 0; i < corners.Count; i++)
     Console.WriteLine(corners.Get(i).ToString());
 unsafe { arena.Destroy(); } // SAFETY: corners isn't used after this.
@@ -152,7 +152,7 @@ Within one framework, a newer SDK may add to zerocore and `lib/`, so a library r
 that packed it, and a program built with an older SDK refuses it:
 
 ```text
-error ZERO002: Acme.Geometry was built with ZeroCSharp.Sdk 0.16.2, newer than this project's 0.16.0:
+error ZERO002: Acme.Geometry was built with ZeroCSharp.Sdk 0.16.2, newer than this project's 0.16.1:
 update ZeroCSharp.Sdk in the project's Sdk attribute.
 ```
 
@@ -197,9 +197,9 @@ the caller knows how long a result must live. So a function whose result outlive
 ```csharp
 // The corners of a rectangle with its lower left corner at the origin,
 // counter-clockwise, in a list that lives in the caller's arena.
-public static List<Point> Corners(Rect rect, Arena arena)
+public static ArenaList<Point> Corners(Rect rect, Arena arena)
 {
-    List<Point> corners = List<Point>.Create(arena, 4);
+    ArenaList<Point> corners = ArenaList<Point>.Create(arena, 4);
     corners.Add(new Point(0, 0));
     corners.Add(new Point(rect.Width, 0));
     corners.Add(new Point(rect.Width, rect.Height));

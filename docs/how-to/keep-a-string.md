@@ -88,7 +88,7 @@ target arena is out of memory.
 
 ## Collect the strings
 
-`List<T>` takes only unmanaged types, so strings go in a `RefList<string>`, and `foreach` gives them
+`ArenaList<T>` takes only unmanaged types, so strings go in a `RefList<string>`, and `foreach` gives them
 back:
 
 <!-- sample: samples/Quiz.cs report -->

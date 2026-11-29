@@ -23,9 +23,9 @@ public static class Measure
     // docs:arena
     // The corners of a rectangle with its lower left corner at the origin,
     // counter-clockwise, in a list that lives in the caller's arena.
-    public static List<Point> Corners(Rect rect, Arena arena)
+    public static ArenaList<Point> Corners(Rect rect, Arena arena)
     {
-        List<Point> corners = List<Point>.Create(arena, 4);
+        ArenaList<Point> corners = ArenaList<Point>.Create(arena, 4);
         corners.Add(new Point(0, 0));
         corners.Add(new Point(rect.Width, 0));
         corners.Add(new Point(rect.Width, rect.Height));

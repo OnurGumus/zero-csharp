@@ -348,6 +348,25 @@ public partial struct File
     }
 
     /// <summary>
+    /// The null device (/dev/null, Windows' NUL), open for reading and writing: a
+    /// program's standard stream that should read nothing or write nowhere
+    /// (ProcessStartInfo's StandardOutputHandle...). Linux, macOS, Android and Windows.
+    /// </summary>
+    public static Microsoft.Win32.SafeHandles.SafeFileHandle OpenNullHandle()
+    {
+#if ZERO_DOTNET_BCL
+        return System.IO.File.OpenNullHandle(); // .NET's own SafeFileHandle there
+#else
+        if (!ProcessNative.Supported)
+            throw new PlatformNotSupportedException("OpenNullHandle needs Linux, macOS, Android or Windows.");
+        int error = ProcessNative.OpenNull(out int fd);
+        if (error != 0)
+            throw new System.IO.IOException("OpenNullHandle: the system wouldn't open the null device (errno " + error.ToString() + ")");
+        return new Microsoft.Win32.SafeHandles.SafeFileHandle(fd, true);
+#endif
+    }
+
+    /// <summary>
     /// What the system knows about the file or directory: its length, kind and
     /// when it was last written (following symbolic links).
     /// </summary>

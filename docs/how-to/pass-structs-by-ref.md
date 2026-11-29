@@ -168,13 +168,13 @@ The compiler stops a ref from outliving a stack frame. It doesn't stop the two m
 because both are about memory the library frees or moves. Both blocks are wrong on purpose, and the
 sample checks that the mistake happens as described.
 
-**A list moves its items when it grows.** `List<T>.AsSpan()` is a view of the list's buffer. When the
+**A list moves its items when it grows.** `ArenaList<T>.AsSpan()` is a view of the list's buffer. When the
 list is full and its buffer isn't the arena's last allocation, `Add` copies the items to a new buffer.
 A ref taken before then still points at the old buffer:
 
 <!-- sample: samples/Refs.cs stale-list -->
 ```csharp
-List<Point> list = List<Point>.Create(arena, 4);
+ArenaList<Point> list = ArenaList<Point>.Create(arena, 4);
 for (int i = 0; i < 4; i++)
     list.Add(new Point { X = i });
 // WRONG, on purpose: the ref outlives the list's buffer.

@@ -17,7 +17,7 @@
 // Value gives a ref to the item, and a null Ptr (the default) stops the
 // program when used instead of crashing it.
 //
-// Like a List<T>, a Ptr is valid until its arena is reset, destroyed or
+// Like an ArenaList<T>, a Ptr is valid until its arena is reset, destroyed or
 // restored to before the item was made: the unsafe calls whose caller
 // promises that nothing still uses that memory. Under Arena.DebugChecks, a
 // Ptr used after that stops the program. An item lives as long as its arena;
@@ -27,7 +27,7 @@
 // make that check, and copies of it point at the same item.
 //
 // Value hands out a ref into the arena without unsafe, unlike AllocSpan and
-// List.AsSpan. An item never moves (List.AsSpan is unsafe because Add can
+// ArenaList.AsSpan. An item never moves (ArenaList.AsSpan is unsafe because Add can
 // move the items) and only those unsafe calls free it, so a ref from Value
 // is good for as long as the Ptr is. DebugChecks only sees uses of Value,
 // though: a ref kept in a local and used after a Reset goes unnoticed.

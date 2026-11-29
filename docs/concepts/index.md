@@ -28,7 +28,7 @@ Most of what follows comes from three facts about zero mode:
 - **lib** is the library programs use: arenas, collections, string support, input and output.
 - An **arena** hands out memory by moving a pointer forward and frees everything at once. Each arena
   stands for one lifetime.
-- A **handle** is a struct holding one pointer, such as `Arena`, `List<T>` or `StrBuilder`. Copying it
+- A **handle** is a struct holding one pointer, such as `Arena`, `ArenaList<T>` or `StrBuilder`. Copying it
   shares what it points at.
 - A **mark** remembers an arena's position, and a **scope** frees back to it when a `using` block ends.
 - A **span** is a view of characters or elements that someone else owns. Reading through one allocates

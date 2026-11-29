@@ -165,12 +165,12 @@ public static class Program
         Section("tuples");
 
         Arena arena = Arena.Create(1024);
-        List<int> odd = numbers.Where(static x => x % 2 == 1).ToList(arena);
+        ArenaList<int> odd = numbers.Where(static x => x % 2 == 1).ToList(arena);
         Check("ToList", odd.Count == 5 && odd.Get(0) == 5 && odd.Get(4) == 7);
         Section("keeping results");
 
         // docs:group-by
-        List<Group<int, Order>> byCustomer =
+        ArenaList<Group<int, Order>> byCustomer =
             s_orders.GroupBy(arena, static o => o.Customer);
         foreach (Group<int, Order> group in byCustomer.AsQuery())
         {

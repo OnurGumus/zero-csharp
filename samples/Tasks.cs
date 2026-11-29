@@ -97,8 +97,12 @@ public static class Program
     // docs:end
 
     // When a delay was over, by the clock.
-    static async Task<long> DoneAt(int delay)
+    // When a delay started, by the clock (s_started, one slot per call).
+    static long[] s_started = new long[3];
+
+    static async Task<long> DoneAt(int delay, int slot)
     {
+        s_started[slot] = Clock.Monotonic;
         await Task.Delay(delay);
         return Clock.Monotonic;
     }
@@ -487,20 +491,28 @@ public static class Program
         early.Cancel();
         long runStart = Clock.Monotonic;
         Fiber.Run();
-        bool runDidntWait = Milliseconds(runStart) < 1000 && longDelay.IsCanceled;
+        // (Half the delay, not "at once": a busy machine or .NET's GC under
+        // dotnet/test.sh --gc-stress can stop the program for a second.)
+        bool runDidntWait = Milliseconds(runStart) < 2500 && longDelay.IsCanceled;
 
         s_log = "";
+        long orderStart = Clock.Monotonic;
         // docs:await
         // Each call runs until its first await, then returns, and the
         // caller goes on: a and b wait at the same time, on fibers.
         Task<int> a = Twice("a", 1, 30), b = Twice("b", 2, 10);
         s_log += "main ";
         // docs:end
+        // b is surely due first when the two calls took under 20 ms. After
+        // a longer pause (a busy machine, or .NET's GC under --gc-stress)
+        // either may be due first, so either order is right.
+        bool bDueFirst = Milliseconds(orderStart) < 20;
         Check("caller goes on at the first await", s_log == "a1 b1 main ");
         Check("not done yet", !a.IsCompleted && !b.IsCompleted);
         int sum = await a + await b;
         Check("results", sum == 6);
-        Check("b finishes first", s_log == "a1 b1 main b2 a2 ");
+        Check("b finishes first", s_log == "a1 b1 main b2 a2 "
+            || (!bDueFirst && s_log == "a1 b1 main a2 b2 "));
         End("Order");
 
         // A method that doesn't wait completes before it returns, with no fiber.
@@ -523,14 +535,16 @@ public static class Program
         long ms = Milliseconds(start);
         Check("WhenAll results in order", all.Length == 3 && all[0] == 2 && all[1] == 4 && all[2] == 6);
         Check($"WhenAll took {ms} ms, at least 50", ms >= 49);
-        // Side by side, not one after another: the three are done at the
-        // same moment. (Not "in under 140 ms": a busy machine can deliver a
-        // timer 100 ms late, as macOS does to a throttled process, and all
-        // three are then late together.)
-        long[] done = await Task.WhenAll(DoneAt(50), DoneAt(50), DoneAt(50));
-        long spread = (Math.Max(done[0], Math.Max(done[1], done[2]))
-            - Math.Min(done[0], Math.Min(done[1], done[2]))) / 1_000_000;
-        Check($"side by side: done within {spread} ms of each other, under 40", spread < 40);
+        // Side by side, not one after another: all three have started
+        // before the first is done. (Not "in under 140 ms" or "done within
+        // 40 ms of each other": a busy machine can deliver a timer 100 ms
+        // late, as macOS does to a throttled process, and a pause between
+        // the calls, such as .NET's GC under --gc-stress, spreads them out.
+        // One after another, a delay would start only after the last ended.)
+        long[] done = await Task.WhenAll(DoneAt(50, 0), DoneAt(50, 1), DoneAt(50, 2));
+        long lastStart = Math.Max(s_started[0], Math.Max(s_started[1], s_started[2]));
+        long firstDone = Math.Min(done[0], Math.Min(done[1], done[2]));
+        Check("side by side: all three started before the first was done", lastStart < firstDone);
         Task first = await Task.WhenAny(Task.Delay(200), Task.Delay(20));
         Check("WhenAny", first.IsCompleted);
         Task<int> slow = Twice("s", 1, 200), fast = Twice("f", 5, 10);
@@ -654,7 +668,9 @@ public static class Program
             await pause.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             Check("delay canceled", pause.IsCanceled && pause.Status == TaskStatus.Canceled && !pause.IsCompletedSuccessfully);
         }
-        Check($"canceled in {Milliseconds(start)} ms, under 1000", Milliseconds(start) < 1000);
+        // Half the 10 s, as for Run above: proves it didn't wait, and
+        // allows for a program stopped for a second.
+        Check($"canceled in {Milliseconds(start)} ms, under 5000", Milliseconds(start) < 5000);
 
         Check("Run doesn't wait for a canceled delay", runDidntWait);
         var tokens = new CancellationTokenSource();
@@ -726,11 +742,24 @@ public static class Program
         End("Fibers and tokens");
 
         // ValueTask: a method that doesn't wait allocates nothing.
-        long allocated = GC.GetTotalAllocatedBytes();
+        // GetTotalAllocatedBytes counts every thread. On .NET, once anything
+        // has used ArrayPool<T>.Shared, every full collection makes the
+        // finalizer thread trim the pool, which allocates 336 bytes; under
+        // dotnet/test.sh --gc-stress (a full collection every 2 ms) one can
+        // land inside the loop. So a few tries: a loop that allocates never
+        // reads 0, and one disturbed from outside reads 0 on the next try.
+        long allocated, valueTaskBytes = 0;
         int quick = 0;
-        for (int i = 0; i < 100; i++)
-            quick += await Quick(i);
-        long valueTaskBytes = GC.GetTotalAllocatedBytes() - allocated;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            allocated = GC.GetTotalAllocatedBytes();
+            quick = 0;
+            for (int i = 0; i < 100; i++)
+                quick += await Quick(i);
+            valueTaskBytes = GC.GetTotalAllocatedBytes() - allocated;
+            if (valueTaskBytes == 0)
+                break;
+        }
         Check($"ValueTask without waiting: {valueTaskBytes} bytes", valueTaskBytes == 0 && quick == 5050);
         Check("ValueTask<T> waiting", await Slow(41) == 42);
         ValueTask paused = Pause();

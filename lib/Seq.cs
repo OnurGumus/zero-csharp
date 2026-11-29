@@ -14,7 +14,7 @@
 // - A lambda that needs a value from outside takes it as a state argument
 //   instead of capturing it: Where(min, static (min, x) => x > min).
 //
-// Queries start from a span (arrays included), a List<T> (AsQuery) or
+// Queries start from a span (arrays included), an ArenaList<T> (AsQuery) or
 // Seq.Range. Query syntax works too: `from x in numbers where x > 2 select x`.
 // ToList(arena) is the way to keep results.
 //
@@ -162,7 +162,7 @@ public static class Seq
         => span.AsQuery().Select(state, selector);
 
     /// <summary>A query over the items of <paramref name="list"/>, read with Get, so adding to the list while the query runs is safe.</summary>
-    public static Query<T, ListSource<T>> AsQuery<T>(this List<T> list) where T : unmanaged
+    public static Query<T, ListSource<T>> AsQuery<T>(this ArenaList<T> list) where T : unmanaged
         => new(new ListSource<T>(list));
 
     /// <summary>The <paramref name="count"/> numbers from <paramref name="start"/> up.</summary>
@@ -202,10 +202,10 @@ public static class Seq
     /// per key, in the order the keys first appear. A not-created list if the
     /// arena is out of memory.
     /// </summary>
-    public static List<Group<TKey, T>> GroupBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+    public static ArenaList<Group<TKey, T>> GroupBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
         where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
     {
-        List<Group<TKey, T>> groups = List<Group<TKey, T>>.Create(arena);
+        ArenaList<Group<TKey, T>> groups = ArenaList<Group<TKey, T>>.Create(arena);
         Dict<TKey, int> indexOf = Dict<TKey, int>.Create(arena);
         foreach (T item in query)
         {
@@ -213,7 +213,7 @@ public static class Seq
             if (!indexOf.TryGet(key, out int index))
             {
                 index = groups.Count;
-                Group<TKey, T> group = new() { Key = key, Items = List<T>.Create(arena, 4) };
+                Group<TKey, T> group = new() { Key = key, Items = ArenaList<T>.Create(arena, 4) };
                 if (!groups.Add(group) || !indexOf.Set(key, index))
                     return default;
             }
@@ -224,14 +224,14 @@ public static class Seq
     }
 
     /// <summary>The items of <paramref name="span"/> grouped by key; see the other GroupBy.</summary>
-    public static List<Group<TKey, T>> GroupBy<T, TKey>(this ReadOnlySpan<T> span, Arena arena, Func<T, TKey> keySelector)
+    public static ArenaList<Group<TKey, T>> GroupBy<T, TKey>(this ReadOnlySpan<T> span, Arena arena, Func<T, TKey> keySelector)
         where T : unmanaged where TKey : unmanaged
         => span.AsQuery().GroupBy(arena, keySelector);
 
     /// <summary>The items in a new list in <paramref name="arena"/> (a not-created list if it is out of memory).</summary>
-    public static List<T> ToList<T, TSource>(this Query<T, TSource> query, Arena arena) where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    public static ArenaList<T> ToList<T, TSource>(this Query<T, TSource> query, Arena arena) where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
     {
-        List<T> list = List<T>.Create(arena);
+        ArenaList<T> list = ArenaList<T>.Create(arena);
         foreach (T item in query)
         {
             if (!list.Add(item))
@@ -248,16 +248,16 @@ public struct Group<TKey, T> where TKey : unmanaged where T : unmanaged
     public TKey Key;
 
     /// <summary>The items, in the arena GroupBy was given.</summary>
-    public List<T> Items;
+    public ArenaList<T> Items;
 }
 
-/// <summary>The items of a List, in order.</summary>
+/// <summary>The items of an ArenaList, in order.</summary>
 public struct ListSource<T> : ISeqSource<T> where T : unmanaged
 {
-    readonly List<T> _list;
+    readonly ArenaList<T> _list;
     int _index;
 
-    internal ListSource(List<T> list)
+    internal ListSource(ArenaList<T> list)
     {
         _list = list;
         _index = -1;

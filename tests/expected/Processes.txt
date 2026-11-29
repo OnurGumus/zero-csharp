@@ -1,0 +1,7 @@
+PASS Run and RunAndCaptureText (13 checks)
+PASS Standard streams (8 checks)
+PASS Environment and working directory (6 checks)
+PASS Timeouts, Kill and signals (12 checks)
+PASS Pipes between programs (3 checks)
+PASS Async (9 checks)
+all passed

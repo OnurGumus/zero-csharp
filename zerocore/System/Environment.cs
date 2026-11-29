@@ -152,7 +152,34 @@ namespace System
             byte* value = Platform.getenv(name);
             if (value == null)
                 return null;
+            return FromCString(value);
+        }
 
+        /// <summary>
+        /// The full path of this program's executable, or null if the system won't
+        /// say. Linux and Android read /proc/self/exe; macOS's and Windows'
+        /// runtime.c answer readlink for that name with the system's own call.
+        /// </summary>
+        public static string ProcessPath
+        {
+            get
+            {
+                const int Room = 4096;
+                byte* link = stackalloc byte[] { (byte)'/', (byte)'p', (byte)'r', (byte)'o', (byte)'c', (byte)'/', (byte)'s', (byte)'e', (byte)'l', (byte)'f', (byte)'/', (byte)'e', (byte)'x', (byte)'e', 0 };
+                byte* buffer = (byte*)Platform.calloc(Room, 1);
+                if (buffer == null)
+                    return null;
+                nint length = Platform.readlink(link, buffer, Room - 1);
+                // Room - 1 bytes may be a path cut short: no answer then.
+                string result = length > 0 && length < Room - 1 ? FromCString(buffer) : null;
+                Platform.free(buffer);
+                return result;
+            }
+        }
+
+        // A string of a null-terminated UTF-8 string.
+        static string FromCString(byte* value)
+        {
             // Two passes over the value: count the chars, then store them.
             int count = 0;
             for (byte* p = value; *p != 0;)

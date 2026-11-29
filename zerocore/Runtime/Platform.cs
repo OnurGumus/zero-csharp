@@ -44,6 +44,11 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int get_nprocs();
 
+        // For Environment.ProcessPath, with "/proc/self/exe": Linux's own;
+        // macOS and Windows get it from their runtime.c.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern nint readlink(byte* path, byte* buffer, nuint size);
+
         [DllImport("*"), SuppressGCTransition]
         internal static extern int clock_gettime(int clock, long* timespec);
 

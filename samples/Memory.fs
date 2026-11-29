@@ -38,7 +38,7 @@ printfn "%s %s" (dog.Sound()) (cat.Sound())
 // Arenas are independent: one per lifetime. Here a second arena holds a
 // list for a while and is dropped without touching the first.
 let frame = Arena.Create(256un)
-let numbers = List<int>.Create(frame)
+let numbers = ArenaList<int>.Create(frame)
 for i in 0 .. 99 do
     numbers.Add(i) |> ignore
 // docs:end
@@ -94,16 +94,16 @@ check "filled by the callback" (squares = [| 1; 4; 9; 16 |])
 
 // docs:growing
 // A list of yours that grows during the callback grows in its own arena,
-// so the scratch memory going away doesn't touch it. A List is a handle:
+// so the scratch memory going away doesn't touch it. An ArenaList is a handle:
 // the callback's copy adds to the same list.
 let fillList =
-    ScratchActionIn<List<int>>(fun scratch items ->
+    ScratchActionIn<ArenaList<int>>(fun scratch items ->
         let temp = scratch.AllocSpan<int>(100)
         for i in 0 .. temp.Length - 1 do
             items.Add(i) |> ignore)
 
 let yours = Arena.Create(4096un)
-let growing = List<int>.Create(yours, 4)
+let growing = ArenaList<int>.Create(yours, 4)
 Arena.Scratch(growing, fillList)
 check "your list is intact" (growing.Count = 100 && growing.Get(99) = 99)
 // docs:end

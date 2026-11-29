@@ -24,7 +24,7 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.16.0">
+<Project Sdk="ZeroCSharp.Sdk/0.16.1">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -426,14 +426,14 @@ its memory a lifetime. F# gets the same three ways as C#, which
 [Memory](../concepts/memory.html) explains in full; this section shows each from F#. `[<Struct>]`
 records, unions and tuples aren't objects, so they need none of it.
 
-An arena holds memory for one lifetime and frees it all at once. Lib's `List`, `Dict` and
+An arena holds memory for one lifetime and frees it all at once. Lib's `ArenaList`, `Dict` and
 `StrBuilder` live in the arena you give them:
 
 <!-- sample: sdk/test/fixtures/fsmemory/Program.fs arena -->
 ```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
 // One arena per lifetime: this one holds a list for as long as it lives.
 let level = Arena.Create(1024un, "level")
-let scores = List<int>.Create(level)
+let scores = ArenaList<int>.Create(level)
 for s in [ 30; 10; 20 ] do
     scores.Add s |> ignore
 printfn "%d scores, first %d" scores.Count (scores.Get 0)
@@ -960,7 +960,7 @@ one with a `bool`) is an error, ZERO005, that names it.
   ([Limits](../concepts/limits.html)). `Catch.result` gets it back
   ([Recover from errors](recover-from-errors.html)). `try ... finally` and `use` work.
 - **`dict`, `HashSet` and .NET's collections.** Use `Map` and `Set`, or the library's `Dict` and
-  `List` ([Choose a collection](choose-a-collection.html)).
+  `ArenaList` ([Choose a collection](choose-a-collection.html)).
 - **Boxing a span**, as `span.GetType()` does: the IL isn't valid, and the build stops with ZERO015
   rather than build a program that would fail when the method runs.
 - **Casting an array of arrays to another array type**, such as `string[][]` to `obj[][]`, ends the

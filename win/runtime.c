@@ -39,9 +39,18 @@ static Handle handle_for(int fd)
 static int is_wake_socket(int fd);
 static i64 wake_send(int fd, const void *buffer, u64 count);
 static i64 wake_recv(int fd, void *buffer, u64 count);
+// Child processes' pipes, null device and processes as fds (see "child
+// processes" below): what kind of handle an fd is, and the handle.
+enum { HANDLE_FREE, HANDLE_READ, HANDLE_WRITE, HANDLE_FILE, HANDLE_PROCESS };
+static int handle_kind(int fd);
+static Handle handle_of(int fd);
+static i64 handle_write(int fd, const void *buffer, u64 count);
+static i64 handle_read(int fd, void *buffer, u64 count);
 
 i64 write(int fd, const void *buffer, u64 count)
 {
+    if (handle_kind(fd))
+        return handle_write(fd, buffer, count);
     if (is_wake_socket(fd))
         return wake_send(fd, buffer, count);
     Handle file = handle_for(fd);
@@ -69,6 +78,8 @@ i64 write(int fd, const void *buffer, u64 count)
 // bytes may not be text (lib/In's Read), and In's ReadLine handles "\r\n".
 i64 read(int fd, void *buffer, u64 count)
 {
+    if (handle_kind(fd))
+        return handle_read(fd, buffer, count);
     if (is_wake_socket(fd))
         return wake_recv(fd, buffer, count);
     Handle file = handle_for(fd);
@@ -498,8 +509,26 @@ zero_tm *localtime_r(const i64 *time, zero_tm *result)
 }
 
 // No symbolic link names the zone here; TimeZoneInfo.Local's Id is then TZ or
-// "Local".
-i64 readlink(const char *path, char *buffer, u64 size) { return -1; }
+// "Local". Linux's /proc/self/exe, which zerocore's Environment.ProcessPath
+// reads, is the program's own file (GetModuleFileNameW).
+IMPORT u32 GetModuleFileNameW(Handle module, wchar *buffer, u32 size);
+
+i64 readlink(const char *path, char *buffer, u64 size)
+{
+    const char *self = "/proc/self/exe";
+    for (int i = 0; ; i++) {
+        if (path[i] != self[i])
+            return -1;
+        if (!path[i])
+            break;
+    }
+    wchar wide[MaxPath];
+    u32 length = GetModuleFileNameW(0, wide, MaxPath);
+    if (length == 0 || length >= MaxPath)
+        return -1;
+    int n = WideCharToMultiByte(CP_UTF8, 0, wide, (int)length, buffer, (int)size, 0, 0);
+    return n > 0 ? n : -1;
+}
 
 // 64-bit file positions for lib/File.cs. POSIX calls these fseeko and ftello;
 // the Universal CRT has them as _fseeki64 and _ftelli64.
@@ -809,8 +838,12 @@ int __wrap_shutdown(int s, int how)
     return shutdown((Socket)(unsigned)s, how) == 0 ? 0 : set_errno_from_winsock();
 }
 
+static int handle_close(int fd);
+
 int __wrap_close(int s)
 {
+    if (handle_kind(s))
+        return handle_close(s);
     WINSOCK(int, closesocket, (Socket));
     return closesocket((Socket)(unsigned)s) == 0 ? 0 : set_errno_from_winsock();
 }
@@ -896,14 +929,27 @@ int __wrap_getpeername(int s, void *address, int *length)
 
 // poll over WSAPoll, whose entries are 16 bytes (a 64-bit SOCKET) and whose
 // event bits differ: POLLIN is POLLRDNORM, POLLOUT is POLLWRNORM.
+typedef struct { int fd; short events, revents; } LinuxPoll;
+static int poll_handles(LinuxPoll *in, unsigned long long count, int timeout);
+static int poll_sockets(LinuxPoll *in, unsigned long long count, int timeout);
+
 int poll(void *fds, unsigned long long count, int timeout)
 {
-    typedef struct { Socket fd; short events, revents; } WinPoll;
-    typedef struct { int fd; short events, revents; } LinuxPoll;
     LinuxPoll *in = fds;
     // Standard input (Console.KeyAvailable) is the console's, not a socket.
     if (count == 1 && in[0].fd == 0)
         return keys_poll(fds, (unsigned long)count, timeout);
+    // Pipes to child processes and the processes themselves (see below)
+    // aren't sockets either.
+    for (unsigned long long i = 0; i < count; i++)
+        if (handle_kind(in[i].fd))
+            return poll_handles(in, count, timeout);
+    return poll_sockets(in, count, timeout);
+}
+
+static int poll_sockets(LinuxPoll *in, unsigned long long count, int timeout)
+{
+    typedef struct { Socket fd; short events, revents; } WinPoll;
     start_winsock();
     WinPoll *out = HeapAlloc(GetProcessHeap(), 0, count * sizeof(WinPoll));
     if (!out) {
@@ -1044,10 +1090,25 @@ failed:
 
 // fcntl's F_GETFL (3) and F_SETFL (4) with O_NONBLOCK (0x800), which is all
 // lib/Sockets.cs asks of it, over ioctlsocket's FIONBIO.
+IMPORT int SetNamedPipeHandleState(Handle pipe, u32 *mode, u32 *maxCollection, u32 *timeout);
+
 int ZeroFcntl(int s, int command, int argument)
 {
     if (command == 3)
         return 0;
+    if (command == 4 && handle_kind(s)) {
+        // lib/ProcessNative.cs: the program's own end of a pipe to a child.
+        // A writing end that mustn't block becomes PIPE_NOWAIT; reads wait
+        // for poll instead, and the null device never blocks.
+        if (handle_kind(s) == HANDLE_WRITE && (argument & 0x800)) {
+            u32 mode = 1; // PIPE_NOWAIT (PIPE_READMODE_BYTE)
+            if (!SetNamedPipeHandleState(handle_of(s), &mode, 0, 0)) {
+                *_errno() = 22;
+                return -1;
+            }
+        }
+        return 0;
+    }
     if (command == 4) {
         u32 on = (argument & 0x800) ? 1 : 0;
         WINSOCK(int, ioctlsocket, (Socket, long, u32 *));
@@ -1128,3 +1189,467 @@ int __wrap_gethostname(char *name, unsigned long long length)
     WINSOCK(int, gethostname, (char *, int));
     return gethostname(name, (int)length) == 0 ? 0 : set_errno_from_winsock();
 }
+
+// ---- child processes --------------------------------------------------------
+//
+// For lib/ProcessNative.cs: starting a program (ZeroSpawn, over
+// CreateProcessW), the pipes to it (pipe2), the null device (open of
+// "/dev/null"), and waiting for it and ending it (ZeroExitCode,
+// ZeroTerminate). The pipes are real anonymous pipes, which a child can have
+// as its standard streams, unlike pipe()'s loopback sockets above.
+//
+// lib/ sees each pipe end, null device and process as an fd: a number from
+// HANDLE_FD_BASE up, an index into this table, far above any socket or C
+// runtime fd. read, write, close and poll above look here first. poll can't
+// wait for a pipe and a socket together (WSAPoll takes only sockets), so with
+// any of these among its fds it looks at each in turn, napping a millisecond
+// or more in between: PeekNamedPipe says whether a pipe has bytes, and a
+// process is ready once its handle is signaled.
+
+IMPORT int CreatePipe(Handle *read, Handle *write, void *security, u32 size);
+IMPORT int PeekNamedPipe(Handle pipe, void *buffer, u32 size, u32 *read, u32 *available, u32 *left);
+IMPORT Handle CreateFileW(const wchar *name, u32 access, u32 share, void *security, u32 creation, u32 flags, Handle model);
+IMPORT Handle GetCurrentProcess(void);
+IMPORT int DuplicateHandle(Handle fromProcess, Handle from, Handle toProcess, Handle *to, u32 access, int inherit, u32 options);
+IMPORT int CreateProcessW(const wchar *application, wchar *commandLine, void *processSecurity, void *threadSecurity,
+                          int inheritHandles, u32 flags, void *environment, const wchar *directory,
+                          void *startupInfo, void *processInformation);
+IMPORT int GetExitCodeProcess(Handle process, u32 *code);
+IMPORT int TerminateProcess(Handle process, u32 code);
+IMPORT int InitializeProcThreadAttributeList(void *list, u32 count, u32 flags, u64 *size);
+IMPORT int UpdateProcThreadAttribute(void *list, u32 flags, u64 attribute, void *value, u64 size, void *previous, u64 *returned);
+IMPORT void DeleteProcThreadAttributeList(void *list);
+IMPORT wchar *GetEnvironmentStringsW(void);
+IMPORT int FreeEnvironmentStringsW(wchar *strings);
+IMPORT u64 GetTickCount64(void);
+IMPORT i64 _get_osfhandle(int fd);
+
+#define HANDLE_FD_BASE 0x40000000
+#define HANDLE_FDS 1024
+static struct { Handle handle; int kind; int full; } handle_fds[HANDLE_FDS];
+static int handle_lock;
+
+static int handle_kind(int fd)
+{
+    if (fd < HANDLE_FD_BASE || fd >= HANDLE_FD_BASE + HANDLE_FDS)
+        return HANDLE_FREE;
+    return __atomic_load_n(&handle_fds[fd - HANDLE_FD_BASE].kind, __ATOMIC_ACQUIRE);
+}
+
+static Handle handle_of(int fd) { return handle_fds[fd - HANDLE_FD_BASE].handle; }
+
+// The handle's new fd, or -1 (EMFILE) if the table is full.
+static int add_handle_fd(Handle handle, int kind)
+{
+    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+    int fd = -1;
+    for (int i = 0; i < HANDLE_FDS; i++)
+        if (handle_fds[i].kind == HANDLE_FREE) {
+            handle_fds[i].handle = handle;
+            handle_fds[i].full = 0;
+            __atomic_store_n(&handle_fds[i].kind, kind, __ATOMIC_RELEASE);
+            fd = HANDLE_FD_BASE + i;
+            break;
+        }
+    __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE);
+    if (fd < 0)
+        *_errno() = 24; // EMFILE
+    return fd;
+}
+
+static int handle_close(int fd)
+{
+    CloseHandle(handle_of(fd));
+    __atomic_store_n(&handle_fds[fd - HANDLE_FD_BASE].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static i64 handle_read(int fd, void *buffer, u64 count)
+{
+    u32 got = 0;
+    u32 chunk = count > 0x40000000 ? 0x40000000 : (u32)count;
+    if (!ReadFile(handle_of(fd), buffer, chunk, &got, 0)) {
+        if (GetLastError() == ERROR_BROKEN_PIPE)
+            return 0; // the writer has gone: the end
+        *_errno() = 5; // EIO
+        return -1;
+    }
+    return got;
+}
+
+// A writing end made PIPE_NOWAIT (ZeroFcntl's O_NONBLOCK) writes what fits
+// and returns at once: nothing fitting is EAGAIN, as on Unix, and the end is
+// marked full for poll (handle_revents).
+static i64 handle_write(int fd, const void *buffer, u64 count)
+{
+    u32 written = 0;
+    u32 chunk = count > 0x40000000 ? 0x40000000 : (u32)count;
+    if (!WriteFile(handle_of(fd), buffer, chunk, &written, 0)) {
+        u32 error = GetLastError();
+        *_errno() = error == ERROR_BROKEN_PIPE || error == 232 ? 32 : 5; // ERROR_NO_DATA: EPIPE; else EIO
+        return -1;
+    }
+    if (written == 0 && chunk > 0) {
+        handle_fds[fd - HANDLE_FD_BASE].full = 1;
+        *_errno() = 11; // EAGAIN
+        return -1;
+    }
+    return written;
+}
+
+// What poll says about one of the table's fds, in Linux's bits.
+static short handle_revents(int fd, short events)
+{
+    Handle handle = handle_of(fd);
+    switch (handle_kind(fd)) {
+    case HANDLE_READ: {
+        if (!(events & 1))
+            return 0;
+        u32 available = 0;
+        if (!PeekNamedPipe(handle, 0, 0, 0, &available, 0))
+            return 1 | 0x10; // POLLIN | POLLHUP: the writer has gone, read says 0
+        return available ? 1 : 0;
+    }
+    case HANDLE_WRITE:
+        // Windows can't say how much room a pipe has. After a write found it
+        // full, the first look says "not yet", so poll_handles naps before
+        // the writer tries again, rather than spinning.
+        if (handle_fds[fd - HANDLE_FD_BASE].full) {
+            handle_fds[fd - HANDLE_FD_BASE].full = 0;
+            return 0;
+        }
+        return events & 4;
+    case HANDLE_FILE:
+        return events & (1 | 4);
+    case HANDLE_PROCESS:
+        return (events & 1) && WaitForSingleObject(handle, 0) == 0 ? 1 : 0;
+    }
+    return 0;
+}
+
+static int poll_handles(LinuxPoll *in, unsigned long long count, int timeout)
+{
+    u64 start = GetTickCount64();
+    u32 nap = 1;
+    LinuxPoll *sockets = 0;
+    unsigned long long socket_count = 0;
+    for (unsigned long long i = 0; i < count; i++)
+        if (!handle_kind(in[i].fd))
+            socket_count++;
+    if (socket_count) {
+        sockets = HeapAlloc(GetProcessHeap(), 0, socket_count * sizeof(LinuxPoll));
+        if (!sockets) {
+            *_errno() = 12; // ENOMEM
+            return -1;
+        }
+    }
+    for (;;) {
+        int ready = 0;
+        unsigned long long k = 0;
+        for (unsigned long long i = 0; i < count; i++) {
+            if (handle_kind(in[i].fd)) {
+                in[i].revents = handle_revents(in[i].fd, in[i].events);
+                if (in[i].revents)
+                    ready++;
+            } else {
+                sockets[k++] = in[i];
+            }
+        }
+        if (socket_count) {
+            int found = poll_sockets(sockets, socket_count, 0);
+            k = 0;
+            for (unsigned long long i = 0; i < count; i++)
+                if (!handle_kind(in[i].fd))
+                    in[i].revents = found < 0 ? 1 : sockets[k++].revents;
+            ready += found < 0 ? (int)socket_count : found;
+        }
+        u64 waited = GetTickCount64() - start;
+        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout)) {
+            if (sockets)
+                HeapFree(GetProcessHeap(), 0, sockets);
+            return ready;
+        }
+        u32 left = timeout < 0 ? 0xFFFFFFFF : (u32)((u64)timeout - waited);
+        if (count == 1 && handle_kind(in[0].fd) == HANDLE_PROCESS) {
+            WaitForSingleObject(handle_of(in[0].fd), left); // nothing else to watch: wait for it
+            continue;
+        }
+        Sleep(nap < left ? nap : left);
+        if (nap < 10)
+            nap++;
+    }
+}
+
+// pipe2: a real anonymous pipe, both ends kept to this program (not
+// inheritable); ZeroSpawn hands a child its end. The flags (O_CLOEXEC,
+// O_NONBLOCK) change nothing here: poll says when a read won't block.
+int pipe2(int fds[2], int flags)
+{
+    (void)flags;
+    Handle reader, writer;
+    if (!CreatePipe(&reader, &writer, 0, 65536)) {
+        *_errno() = 24; // EMFILE
+        return -1;
+    }
+    int r = add_handle_fd(reader, HANDLE_READ);
+    int w = r < 0 ? -1 : add_handle_fd(writer, HANDLE_WRITE);
+    if (w < 0) {
+        if (r >= 0)
+            handle_close(r);
+        else
+            CloseHandle(reader);
+        CloseHandle(writer);
+        return -1;
+    }
+    fds[0] = r;
+    fds[1] = w;
+    return 0;
+}
+
+// open, for File.OpenNullHandle and silent children: only "/dev/null",
+// which is Windows' NUL.
+int open(const char *path, int flags)
+{
+    (void)flags;
+    const char *null = "/dev/null";
+    for (int i = 0; ; i++) {
+        if (path[i] != null[i]) {
+            *_errno() = 2; // ENOENT
+            return -1;
+        }
+        if (!path[i])
+            break;
+    }
+    static const wchar nul[] = { 'N', 'U', 'L', 0 };
+    Handle file = CreateFileW(nul, 0xC0000000, 3, 0, 3, 0, 0); // read and write, shared, OPEN_EXISTING
+    if (file == INVALID_HANDLE_VALUE) {
+        *_errno() = 2;
+        return -1;
+    }
+    int fd = add_handle_fd(file, HANDLE_FILE);
+    if (fd < 0)
+        CloseHandle(file);
+    return fd;
+}
+
+// The Windows handle a child gets for one of lib's fds: the table's, the
+// program's own standard streams, or a C runtime fd's.
+static Handle handle_for_child(int fd)
+{
+    if (handle_kind(fd))
+        return handle_of(fd);
+    if (fd <= 2)
+        return handle_for(fd);
+    i64 handle = _get_osfhandle(fd);
+    return handle == -1 ? 0 : (Handle)handle;
+}
+
+// UTF-8 (length bytes, or up to its '\0' with -1) as UTF-16 from the heap,
+// '\0'-terminated; 0 if it isn't UTF-8 or there's no memory.
+static wchar *to_utf16(const char *text, int length)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, text, length, 0, 0);
+    if (n <= 0)
+        return 0;
+    wchar *wide = HeapAlloc(GetProcessHeap(), 0, ((u64)n + 1) * sizeof(wchar));
+    if (!wide)
+        return 0;
+    MultiByteToWideChar(CP_UTF8, 0, text, length, wide, n);
+    wide[n] = 0;
+    return wide;
+}
+
+typedef struct {
+    u32 cb;
+    wchar *reserved, *desktop, *title;
+    u32 x, y, xSize, ySize, xCountChars, yCountChars, fillAttribute, flags;
+    unsigned short showWindow, reserved2Size;
+    void *reserved2;
+    Handle input, output, error;
+    void *attributes;           // STARTUPINFOEXW's lpAttributeList
+} StartupInfo;
+
+typedef struct { Handle process, thread; u32 processId, threadId; } ProcessInformation;
+
+// ZeroSpawn(commandLine, environment, directory, stdio, flags, exitFd): starts
+// the command line (the program first, quoted as lib/Process.cs does) with
+// the environment ("NAME=value\0...\0\0", or 0 for this program's), in the
+// directory (or 0), its standard streams lib's fds stdio[0..2] (-1: this
+// program's). flags: 1 detached, without a console (DETACHED_PROCESS),
+// 2 no console window (CREATE_NO_WINDOW).
+// Returns the process id, and in *exitFd the process as one of the table's
+// fds; -1 and errno if it couldn't start.
+int ZeroSpawn(const char *commandLine, const char *environment, const char *directory,
+              const int *stdio, int flags, int *exitFd)
+{
+    int result = -1;
+    wchar *line = to_utf16(commandLine, -1);
+    wchar *folder = directory ? to_utf16(directory, -1) : 0;
+    wchar *block = 0;
+    if (environment) {
+        int length = 0;
+        while (environment[length] || environment[length + 1])
+            length++;
+        block = to_utf16(environment, length + 2);
+    }
+    Handle streams[3] = { 0, 0, 0 };
+    Handle self = GetCurrentProcess();
+    for (int i = 0; i < 3; i++) {
+        Handle h = stdio[i] < 0 ? handle_for(i) : handle_for_child(stdio[i]);
+        if (h && h != INVALID_HANDLE_VALUE)
+            DuplicateHandle(self, h, self, &streams[i], 0, 1, 2); // inheritable, DUPLICATE_SAME_ACCESS
+    }
+    StartupInfo info = { 0 };
+    info.cb = sizeof info;
+    info.flags = 0x100; // STARTF_USESTDHANDLES
+    info.input = streams[0];
+    info.output = streams[1];
+    info.error = streams[2];
+    // Only these three are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), not
+    // whatever else in the program happens to be inheritable.
+    Handle inherited[3];
+    u32 count = 0;
+    for (int i = 0; i < 3; i++)
+        if (streams[i] && (i == 0 || streams[i] != streams[i - 1]) && (i < 2 || streams[2] != streams[0]))
+            inherited[count++] = streams[i];
+    u64 size = 0;
+    void *attributes = 0;
+    InitializeProcThreadAttributeList(0, 1, 0, &size);
+    if (count && size && (attributes = HeapAlloc(GetProcessHeap(), 0, size))) {
+        if (InitializeProcThreadAttributeList(attributes, 1, 0, &size)
+            && UpdateProcThreadAttribute(attributes, 0, 0x20002, inherited, count * sizeof(Handle), 0, 0)) {
+            info.attributes = attributes;
+        } else {
+            HeapFree(GetProcessHeap(), 0, attributes);
+            attributes = 0;
+        }
+    }
+    u32 creation = 0x400                                   // CREATE_UNICODE_ENVIRONMENT
+                 | (info.attributes ? 0x80000 : 0)         // EXTENDED_STARTUPINFO_PRESENT
+                 | ((flags & 1) ? 0x8 : 0)                 // DETACHED_PROCESS
+                 | ((flags & 2) && !(flags & 1) ? 0x08000000 : 0); // CREATE_NO_WINDOW
+    ProcessInformation process;
+    int started = line && (!directory || folder) && (!environment || block)
+        && CreateProcessW(0, line, 0, 0, count > 0, creation, block, folder, &info, &process);
+    u32 error = started ? 0 : line ? GetLastError() : 87;
+    if (attributes) {
+        DeleteProcThreadAttributeList(attributes);
+        HeapFree(GetProcessHeap(), 0, attributes);
+    }
+    for (int i = 0; i < 3; i++)
+        if (streams[i])
+            CloseHandle(streams[i]);
+    if (started) {
+        CloseHandle(process.thread);
+        *exitFd = add_handle_fd(process.process, HANDLE_PROCESS);
+        if (*exitFd < 0) {
+            // No room to keep it: a child nobody could wait for or kill
+            // mustn't run on. add_handle_fd said EMFILE.
+            TerminateProcess(process.process, (u32)-1);
+            CloseHandle(process.process);
+        } else {
+            result = (int)process.processId;
+        }
+    } else {
+        int e;
+        switch (error) {
+        case 2: case 3: case 267: e = 2; break;     // not found, path not found, bad directory: ENOENT
+        case 5: e = 13; break;                      // EACCES
+        case 8: case 14: e = 12; break;             // ENOMEM
+        case 193: case 216: e = 8; break;           // not a program: ENOEXEC
+        default: e = 22; break;                     // EINVAL
+        }
+        *_errno() = e;
+    }
+    if (line)
+        HeapFree(GetProcessHeap(), 0, line);
+    if (folder)
+        HeapFree(GetProcessHeap(), 0, folder);
+    if (block)
+        HeapFree(GetProcessHeap(), 0, block);
+    return result;
+}
+
+// 1 and the exit code once the process (a table fd) has ended, 0 while it
+// runs, -1 if exitFd isn't one.
+int ZeroExitCode(int exitFd, int *code)
+{
+    if (handle_kind(exitFd) != HANDLE_PROCESS) {
+        *_errno() = 9; // EBADF
+        return -1;
+    }
+    Handle process = handle_of(exitFd);
+    u32 state = WaitForSingleObject(process, 0);
+    if (state == 258) // WAIT_TIMEOUT: still running
+        return 0;
+    if (state != 0) {
+        *_errno() = 5; // EIO
+        return -1;
+    }
+    u32 exit = 0;
+    GetExitCodeProcess(process, &exit);
+    *code = (int)exit;
+    return 1;
+}
+
+// Ends the process with the exit code: 0, or -1.
+int ZeroTerminate(int exitFd, int code)
+{
+    if (handle_kind(exitFd) != HANDLE_PROCESS || !TerminateProcess(handle_of(exitFd), (u32)code)) {
+        *_errno() = 1; // EPERM
+        return -1;
+    }
+    return 0;
+}
+
+// The environment as execve takes it, in UTF-8: made once, kept.
+char **ZeroEnviron(void)
+{
+    static char **environ;
+    if (environ)
+        return environ;
+    wchar *strings = GetEnvironmentStringsW();
+    if (!strings)
+        return 0;
+    int count = 0;
+    for (wchar *p = strings; *p; p++, count++)
+        while (*p)
+            p++;
+    char **list = HeapAlloc(GetProcessHeap(), 0, ((u64)count + 1) * sizeof(char *));
+    if (!list) {
+        FreeEnvironmentStringsW(strings);
+        return 0;
+    }
+    int n = 0;
+    for (wchar *p = strings; *p && n < count; ) {
+        int length = 0;
+        while (p[length])
+            length++;
+        int size = WideCharToMultiByte(CP_UTF8, 0, p, length + 1, 0, 0, 0, 0);
+        char *entry = size > 0 ? HeapAlloc(GetProcessHeap(), 0, (u64)size) : 0;
+        if (entry) {
+            WideCharToMultiByte(CP_UTF8, 0, p, length + 1, entry, size, 0, 0);
+            if (entry[0] != '=') // "=C:=C:\..." are cmd.exe's, not variables
+                list[n++] = entry;
+        }
+        p += length + 1;
+    }
+    list[n] = 0;
+    FreeEnvironmentStringsW(strings);
+    environ = list;
+    return list;
+}
+
+// What lib/ProcessNative.cs calls only on Linux and macOS (it starts programs
+// with ZeroSpawn here): they fail with ENOSYS.
+static int no_such_call(void) { *_errno() = 40; return -1; }
+int fork(void) { return no_such_call(); }
+int execve(const char *path, char *const *argv, char *const *envp) { (void)path; (void)argv; (void)envp; return no_such_call(); }
+int waitpid(int pid, int *status, int options) { (void)pid; (void)status; (void)options; return no_such_call(); }
+int kill(int pid, int signal) { (void)pid; (void)signal; return no_such_call(); }
+int setsid(void) { return no_such_call(); }
+i64 syscall(i64 number, i64 a, i64 b, i64 c) { (void)number; (void)a; (void)b; (void)c; return no_such_call(); }
+int dup2(int fd, int to) { (void)fd; (void)to; return no_such_call(); }
+int access(const char *path, int mode) { (void)path; (void)mode; return no_such_call(); }
+int getrlimit(int resource, i64 *limits) { (void)resource; (void)limits; return no_such_call(); }

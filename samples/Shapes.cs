@@ -37,7 +37,7 @@ public static class Program
             + $"perimeter {table.Perimeter:F2}");
 
         Arena arena = Arena.Create(1024, "shapes");
-        List<Point> corners = Measure.Corners(rooms[0], arena);
+        ArenaList<Point> corners = Measure.Corners(rooms[0], arena);
         for (int i = 0; i < corners.Count; i++)
             Console.WriteLine(corners.Get(i).ToString());
         unsafe { arena.Destroy(); } // SAFETY: corners isn't used after this.

@@ -42,6 +42,18 @@ namespace System
         public NotSupportedException(string message) : base(message) { }
     }
 
+    public class PlatformNotSupportedException : NotSupportedException
+    {
+        public PlatformNotSupportedException() : base("Operation is not supported on this platform.") { }
+        public PlatformNotSupportedException(string message) : base(message) { }
+    }
+
+    public class TimeoutException : Exception
+    {
+        public TimeoutException() : base("The operation has timed out.") { }
+        public TimeoutException(string message) : base(message) { }
+    }
+
     public class NotImplementedException : Exception
     {
         public NotImplementedException() : base("NotImplementedException") { }
@@ -161,5 +173,14 @@ namespace System
     {
         public FormatException() : base("FormatException") { }
         public FormatException(string message) : base(message) { }
+    }
+}
+
+namespace System.Collections.Generic
+{
+    public class KeyNotFoundException : Exception
+    {
+        public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
+        public KeyNotFoundException(string message) : base(message) { }
     }
 }

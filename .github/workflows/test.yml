@@ -110,7 +110,15 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          ZERO_PREINIT_LOG: bin/preinit.log
         run: ./test.sh
+      # lib/'s and zerocore's static constructors that ILC couldn't run while
+      # compiling, from the build above: each must be in
+      # scripts/preinit-check/allowed.txt. x64 only, as the list is one list.
+      - name: Static constructors run at startup
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/preinit-check/check.sh bin/preinit.log
       # Every sample again with Arena.GuardPages on from the start: memory an
       # arena frees is taken away, so any use of it afterwards stops the
       # program (lib/ArenaGuard.cs). Like page heap on windows-native, for
@@ -226,7 +234,7 @@ jobs:
         timeout-minutes: 60
         run: |
           failed=0
-          for name in Files Paths Directories Streams Network Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
+          for name in Files Paths Directories Streams Network Processes Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
             # Not `out=$(...); status=$?`: under bash -e a failing program
             # would end the loop there, before its output is shown.
             status=0
@@ -484,7 +492,7 @@ jobs:
       - name: Test with the GC moving objects
         env:
           ZERO_TEST_TIMEOUT: 600
-        run: dotnet/test.sh --gc-stress Fibers Tasks Network Timers Catches Streams Files Strings SmallScratchBuffer SmallChannels Pipe
+        run: dotnet/test.sh --gc-stress Fibers Tasks Network Processes Timers Catches Streams Files Strings SmallScratchBuffer SmallChannels Pipe
       - name: TLS against OpenSSL's server
         run: |
           dotnet build dotnet/Faithful -c Release -p:Sample=Https -v q

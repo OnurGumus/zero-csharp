@@ -181,7 +181,7 @@ public static class Program
         // Arenas are independent: one per lifetime. Here a second arena holds a
         // list for a while and is dropped without touching the first.
         Arena frame = Arena.Create(256);
-        List<int> numbers = List<int>.Create(frame);
+        ArenaList<int> numbers = ArenaList<int>.Create(frame);
         for (int i = 0; i < 100; i++)
             numbers.Add(i);
         // docs:end
@@ -350,7 +350,7 @@ public static class Program
                 int offset = round;
                 Func<int, int> shift = x => x + offset;
                 string text = Opaque("round ") + round.ToString();
-                var list = List<int>.Create(guarded);
+                var list = ArenaList<int>.Create(guarded);
                 for (int i = 0; i < 40; i++)
                     list.Add(i);
                 total += shift(cells[round % 16]) + text.Length + list.Get(39);

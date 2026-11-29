@@ -1,8 +1,8 @@
-// List<T>: growable array backed by an Arena.
+// ArenaList<T>: growable array backed by an Arena.
 //
-// List<T> is a handle (one pointer) to a header that lives in the arena, so
-// copies of a List share the same contents, like passing List* in C.
-// A default(List<T>) is "not created": reads see an empty list and Add fails.
+// ArenaList<T> is a handle (one pointer) to a header that lives in the arena, so
+// copies of an ArenaList share the same contents, like passing a pointer in C.
+// A default(ArenaList<T>) is "not created": reads see an empty list and Add fails.
 //
 // Growing extends the buffer in place while it is still the arena's most
 // recent allocation; otherwise it copies into a fresh buffer and the old one
@@ -10,7 +10,7 @@
 
 using System;
 
-public struct List<T> where T : unmanaged
+public struct ArenaList<T> where T : unmanaged
 {
     const int MinCapacity = 4;
 
@@ -30,7 +30,7 @@ public struct List<T> where T : unmanaged
 #endif
 
     /// <summary>Returns a new list in <paramref name="arena"/>, or a not-created list if it is out of memory.</summary>
-    public static List<T> Create(Arena arena, int initialCapacity = 16)
+    public static ArenaList<T> Create(Arena arena, int initialCapacity = 16)
     {
         if (initialCapacity < MinCapacity)
             initialCapacity = MinCapacity;
@@ -47,7 +47,7 @@ public struct List<T> where T : unmanaged
             header->Data = data;
             header->Capacity = initialCapacity;
         }
-        return new List<T> { _header = header };
+        return new ArenaList<T> { _header = header };
     }
 
     public bool IsCreated => _header != null;
@@ -203,14 +203,14 @@ public struct List<T> where T : unmanaged
     /// Items are copied as they are. An item that is, or contains, a pointer still
     /// points wherever it did: into the original's arena, if that's where it led.
     /// </remarks>
-    public List<T> Clone(Arena target)
+    public ArenaList<T> Clone(Arena target)
     {
         if (_header == null)
             return default;
         DebugCheck();
 
         int count = Count;
-        List<T> copy = Create(target, count);
+        ArenaList<T> copy = Create(target, count);
         if (copy._header == null)
             return default;
 
@@ -226,7 +226,7 @@ public struct List<T> where T : unmanaged
         return copy;
     }
 
-    // Removes the first count items, moving the rest to the front (Queue<T>).
+    // Removes the first count items, moving the rest to the front (ArenaQueue<T>).
     internal void RemoveFirst(int count)
     {
         if (_header == null || count <= 0)
@@ -291,7 +291,7 @@ public struct List<T> where T : unmanaged
             if (_header != null)
                 DebugCheck();
             if (_header == null || (uint)index >= (uint)_header->Count)
-                Environment.FailFast("List: index out of range");
+                Environment.FailFast("ArenaList: index out of range");
         }
     }
 }

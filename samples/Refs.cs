@@ -6,7 +6,7 @@
 // the GC. It is a pointer that can't be null, needs no dereference, works for
 // any T, and that the compiler checks: it rejects a ref that outlives the
 // stack frame it points into. It doesn't know when an arena frees memory or
-// when a List copies its items, which the last two sections show. That is why
+// when an ArenaList copies its items, which the last two sections show. That is why
 // the members that hand out arena memory as a span are `unsafe`.
 
 using System;
@@ -138,7 +138,7 @@ public static class Program
         Section("refs to elements");
 
         // docs:stale-list
-        List<Point> list = List<Point>.Create(arena, 4);
+        ArenaList<Point> list = ArenaList<Point>.Create(arena, 4);
         for (int i = 0; i < 4; i++)
             list.Add(new Point { X = i });
         // WRONG, on purpose: the ref outlives the list's buffer.

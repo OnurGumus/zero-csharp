@@ -34,6 +34,13 @@
 // marked [<Safety "...">] or [<RequiresUnsafe>]: C# asks for an unsafe block
 // there, and F# has none to ask for.
 //
+// With ComptimeMap and ComptimeLog, for C# and F# programs alike, it checks
+// that each type marked [Comptime] lost its static constructor: ILC runs a
+// static constructor while compiling when it can, and stores the statics it
+// filled in as data. bflat's --verbose output says why ILC couldn't, and the
+// map (--map) lists every method compiled into the program: ZERO017 for a
+// [Comptime] type in either, with ILC's reason.
+//
 // System.Reflection.Metadata isn't available to inline tasks, so the tables
 // are read here; only what these files need.
 using System;
@@ -75,6 +82,14 @@ public class ZeroFSharpNative : Task
     public string LibraryName { get; set; }
     /// <summary>For Interop: the class the exports go in, Namespace.Class.</summary>
     public string InteropClass { get; set; }
+    // The map bflat wrote with --map: check the [Comptime] types (ZERO017).
+    public string ComptimeMap { get; set; }
+    // The name bflat gave the assembly it compiled, which starts the map's
+    // names: for C#, its output file's (the IL's own name otherwise).
+    public string ComptimeAssemblyName { get; set; }
+    // bflat's output with --verbose, where ILC says why it couldn't run a
+    // static constructor while compiling.
+    public string ComptimeLog { get; set; }
 
     private byte[] _pe;
     private int _strings, _blobs, _stringIndex, _guidIndex, _blobIndex, _sections, _sectionCount;
@@ -180,6 +195,11 @@ public class ZeroFSharpNative : Task
                 Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for unsafe calls (ZERO007) was skipped: " + e.Message);
             }
             return ok;
+        }
+        if (!string.IsNullOrEmpty(ComptimeMap))
+        {
+            CheckComptime();
+            return !Log.HasLoggedErrors;
         }
         if (!string.IsNullOrEmpty(Interop) || !string.IsNullOrEmpty(InteropFSharp))
         {
@@ -503,6 +523,111 @@ public class ZeroFSharpNative : Task
         }
         _attributeParents.Add(attribute, parents);
         return parents;
+    }
+
+    // ---- Check: [Comptime] types (ZERO017) ------------------------------------
+
+    // ILC, with bflat's --verbose, says for each static constructor it tried
+    // to run while compiling either "Preinitialized type '[asm]Ns.Outer+Inner'"
+    // or "Could not preinitialize '[asm]Ns.Outer+Inner': <why>"; a generic
+    // type's instantiation follows its name (Gen`1<int32>). The map is the
+    // backstop: a .cctor compiled into the program with no reason given is
+    // reported too. It names it <asm>_<Ns>_<Outer>_<Inner>___cctor, with
+    // each character a C identifier can't have as '_' (Gen`1 is Gen_1), and
+    // the instantiation after it: Gen_1<Int32>___cctor. System.Private.X is
+    // S.P.X in the log and S_P_X in the map. A type the program doesn't use
+    // is in neither, which passes: it has nothing to run.
+    private void CheckComptime()
+    {
+        HashSet<int> marked = AttributeParents("ComptimeAttribute");
+        if (marked.Count == 0) return;
+        var compiled = new HashSet<string>();
+        string map = File.Exists(ComptimeMap) ? File.ReadAllText(ComptimeMap) : "";
+        const string start = "<MethodCode Name=\"";
+        for (int at = map.IndexOf(start); at >= 0; at = map.IndexOf(start, at))
+        {
+            at += start.Length;
+            int end = map.IndexOf('"', at);
+            string name = map.Substring(at, end - at).Replace("&lt;", "<").Replace("&gt;", ">").Replace("&amp;", "&");
+            if (name.EndsWith("___cctor")) compiled.Add(name.Substring(0, name.Length - "___cctor".Length));
+        }
+        var reasons = new Dictionary<string, string>();
+        const string failed = "Could not preinitialize '";
+        foreach (string logLine in (ComptimeLog ?? "").Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int at = logLine.IndexOf(failed);
+            if (at < 0) continue;
+            at += failed.Length;
+            int end = logLine.IndexOf("': ", at);
+            if (end < 0) continue;
+            string name = logLine.Substring(at, end - at);
+            // Without ILC's [assembly] before each name: the program's is
+            // bflat's output file's (zero-native.osx-arm64 on Apple targets).
+            string why = System.Text.RegularExpressions.Regex.Replace(logLine.Substring(end + 3).Trim(), @"'\[[^\]']*\]", "'");
+            if (!reasons.ContainsKey(name)) reasons.Add(name, why);
+        }
+        string assembly = string.IsNullOrEmpty(ComptimeAssemblyName) ? Str(Cell(AssemblyTable, 1, 7)) : ComptimeAssemblyName;
+        string logAssembly = assembly.StartsWith("System.Private.") ? "S.P." + assembly.Substring("System.Private.".Length) : assembly;
+        int methods = _rows[MethodDef];
+        _methodOwner = Owners(5, methods);
+        Pdb pdb = null;
+        for (int type = 1; type <= _rows[TypeDef]; type++)
+        {
+            if (!marked.Contains(type << 5 | 3)) continue;
+            string runtimeName = RuntimeTypeName(type).Replace("\\", "");
+            string key = "[" + logAssembly + "]" + runtimeName;
+            string reason = null;
+            foreach (KeyValuePair<string, string> entry in reasons)
+                if (entry.Key == key || entry.Key.StartsWith(key + "<")) { reason = entry.Value; break; }
+            string prefix = Mangle(logAssembly) + "_" + Mangle(runtimeName);
+            bool kept = compiled.Contains(prefix);
+            foreach (string name in compiled)
+                if (!kept && name.StartsWith(prefix + "<") && name.EndsWith(">")) kept = true;
+            if (reason == null && !kept) continue;
+            // Where: the static constructor's first line, or (F#, whose
+            // static constructors have none) the type's first method that has one.
+            string file = Assembly;
+            int line = 0, column = 0;
+            if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
+            for (int pass = 0; pass < 2 && line == 0; pass++)
+                for (int m = 1; m <= methods && line == 0; m++)
+                {
+                    if (_methodOwner[m] != type || (MethodName(m) == ".cctor") != (pass == 0)) continue;
+                    if (pdb == null || !pdb.Locate(m, 0, out file, out line, out column)) { file = Assembly; line = 0; column = 0; }
+                }
+            Log.LogError(null, "ZERO017", null, file, line, column, 0, 0,
+                runtimeName.Replace("+", ".") + " is marked [Comptime], but the native compiler couldn't work out its statics"
+                + " while compiling, so its static constructor runs when the program starts. "
+                + (reason != null ? "ILC stopped at: " + reason + "." + ComptimeHint(reason)
+                    : "ILC didn't say why.") + " Rewrite the initializers, or generate the data as a ReadOnlySpan<T> literal.");
+        }
+    }
+
+    // What ILC's reason means, for the ones that come up.
+    private static string ComptimeHint(string reason)
+    {
+        foreach (string op in new[] { "'xor'", "'shr'", "'shr_un'", "'not'" })
+            if (reason.Contains("opcode " + op))
+                return " Its interpreter has no ^, >>, >>> or ~; for an unsigned value, x >> n is x / 2^n, which it runs.";
+        if (reason.Contains("GC pointers") || reason.Contains("Reference field"))
+            return " An array of references (string[], object[]), or an object with a reference field that isn't"
+                + " readonly, can't be stored as data.";
+        if (reason.Contains("Extern method"))
+            return " That is a native call, which it can't make (Math's functions are native calls).";
+        if (reason.Contains("Store into other static"))
+            return " F# sets a type's and a module's static values from its file's startup class, which ILC doesn't run"
+                + " while compiling: write the table out, or put it in a C# library.";
+        if (reason.Contains("Instruction limit"))
+            return " It runs at most 100,000 IL instructions.";
+        return "";
+    }
+
+    private static string Mangle(string name)
+    {
+        var mangled = new StringBuilder(name.Length);
+        foreach (char c in name)
+            mangled.Append(c < 128 && (char.IsLetterOrDigit(c) || c == '_') ? c : '_');
+        return mangled.ToString();
     }
 
     // ---- Check: calls to unsafe members (ZERO007) -----------------------------
