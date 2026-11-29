@@ -47,6 +47,15 @@ namespace System.Runtime
         internal static bool HasAllocate(void* setting)
             => setting != null && ((Setting*)setting)->Allocate != null;
 
+        // Gives back an object that came from calloc (made with no allocator
+        // set). Nothing may use it afterwards: the collections free the arrays
+        // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).
+        internal static void FreeFromHeap(object obj)
+        {
+            if (obj != null)
+                Platform.free((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+        }
+
         private static void CreateKey()
         {
             if (System.Threading.Interlocked.CompareExchange(ref s_keyState, Creating, NoKey) == NoKey)

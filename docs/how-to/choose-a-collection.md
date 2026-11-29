@@ -5,10 +5,31 @@ index: 3
 
 # Choose a collection
 
-zerocore has no collections of its own. `lib/`'s are all built on an arena: most hold unmanaged
-values, and three hold references. Which one you need depends on what you store and how you find it.
+There are two kinds, and most programs can use either.
+
+- **.NET's collections**: `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>` and
+  `Stack<T>`, in zerocore. They take items of any type, and code written for .NET compiles unchanged,
+  with the same results, the same order and the same exceptions. Their arrays come from where the
+  collection was made: the heap, or an arena inside `Arena.AllocateObjectsHere`. A collection on the
+  heap gives back the arrays it outgrows, but the collection itself, like every heap object, is never
+  freed.
+- **`lib/`'s arena collections**, the rest of this page: structs built on an arena you pass, freed with it,
+  which never touch the heap. Most hold unmanaged values, and three hold references. Use them where
+  memory must stay bounded, in a loop that runs for ever, or on a small machine.
+
+```text
+               items       memory from             given back
+List<T>        any type    where it was made       outgrown arrays at once (on
+(.NET's)                   (heap, or an arena)     the heap); the rest never,
+                                                   or with the arena
+ArenaList<T>   unmanaged   the arena you pass      with that arena
+```
 
 ## Pick by what you store and how you look it up
+
+For .NET's collections, the choice is .NET's: `List<T>` by position, `Dictionary<TKey, TValue>` by key,
+`HashSet<T>` for whether it's there, `Queue<T>` and `Stack<T>` for first or last in. For the arena
+collections:
 
 | You store | You find it by | Use | Notes |
 |---|---|---|---|

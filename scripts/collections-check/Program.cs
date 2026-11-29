@@ -1,0 +1,434 @@
+// Compares zerocore's List<T>, Dictionary<TKey, TValue>, HashSet<T>,
+// Queue<T> and Stack<T> (built here in namespace ZeroCollections) with
+// .NET's: random sequences of operations, right and wrong, on both. After
+// each one: its result or its exception (type and message), Count, Capacity,
+// and the items in enumeration order; an enumerator taken before an operation
+// must give the same answer after it (the version rules); and Sort must leave
+// items that compare equal in .NET's order.
+//
+// Usage: dotnet run -- [iterations] [seed]
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+static class Program
+{
+    static Random s_random = new Random(1);
+    static int s_failures;
+    static long s_checks;
+
+    static int Main(string[] args)
+    {
+        int iterations = args.Length > 0 ? int.Parse(args[0]) : 2000;
+        int seed = args.Length > 1 ? int.Parse(args[1]) : 12345;
+        s_random = new Random(seed);
+        for (int i = 0; i < iterations && s_failures < 20; i++)
+        {
+            Run("List<int>", new List<int>(), new ZeroCollections.List<int>(), ListOp, Int);
+            Run("List<string>", new List<string>(), new ZeroCollections.List<string>(), ListOp, Str);
+            Run("List<Pair>", new List<Pair>(), new ZeroCollections.List<Pair>(), ListOp, PairValue);
+            Run("List<double>", new List<double>(), new ZeroCollections.List<double>(), ListOp, Dbl);
+            Run("Dictionary<string,int>", new Dictionary<string, int>(), new ZeroCollections.Dictionary<string, int>(), DictOp, Str);
+            Run("Dictionary<int,string>", new Dictionary<int, string>(), new ZeroCollections.Dictionary<int, string>(), DictOp, Int);
+            Run("HashSet<int>", new HashSet<int>(), new ZeroCollections.HashSet<int>(), SetOp, Int);
+            Run("HashSet<string>", new HashSet<string>(), new ZeroCollections.HashSet<string>(), SetOp, Str);
+            Run("Queue<int>", new Queue<int>(), new ZeroCollections.Queue<int>(), QueueOp, Int);
+            Run("Stack<string>", new Stack<string>(), new ZeroCollections.Stack<string>(), StackOp, Str);
+        }
+        Console.WriteLine($"{s_checks} checks, {s_failures} failures");
+        return s_failures == 0 ? 0 : 1;
+    }
+
+    // A struct that sorts by Key alone, so Sort's order of equal keys shows.
+    public readonly struct Pair : IComparable<Pair>
+    {
+        public readonly int Key, Tag;
+        public Pair(int key, int tag) { Key = key; Tag = tag; }
+        public int CompareTo(Pair other) => Key.CompareTo(other.Key);
+        public override string ToString() => Key + ":" + Tag;
+    }
+
+    static object Int() => s_random.Next(4) == 0 ? s_random.Next(-3, 3) : s_random.Next(40);
+    static object Str() => s_random.Next(12) == 0 ? null : ((char)('a' + s_random.Next(12))).ToString() + (s_random.Next(3) == 0 ? "x" : "");
+    static object PairValue() => new Pair(s_random.Next(6), s_random.Next(1000));
+    static object Dbl()
+    {
+        switch (s_random.Next(8))
+        {
+            case 0: return double.NaN;
+            case 1: return -0.0;
+            case 2: return 0.0;
+            case 3: return BitConverter.Int64BitsToDouble(unchecked((long)0xFFF8000000000123));
+            default: return (double)s_random.Next(-5, 5);
+        }
+    }
+
+    static string Show(object value)
+    {
+        if (value == null) return "null";
+        if (value is double d) return BitConverter.DoubleToInt64Bits(d).ToString("X");
+        if (value is string s) return "\"" + s + "\"";
+        if (value is bool b) return b ? "true" : "false";
+        if (value is IEnumerable e && value is not string)
+        {
+            var sb = new StringBuilder("[");
+            foreach (object item in e) sb.Append(Show(item)).Append(',');
+            return sb.Append(']').ToString();
+        }
+        var t = value.GetType();
+        if (t.IsGenericType && t.Name.StartsWith("KeyValuePair"))
+            return "(" + Show(t.GetProperty("Key").GetValue(value)) + "=" + Show(t.GetProperty("Value").GetValue(value)) + ")";
+        return value.ToString();
+    }
+
+    static string Outcome(Func<object> f)
+    {
+        try
+        {
+            object r = f();
+            return "ok " + Show(r);
+        }
+        catch (Exception e)
+        {
+            return e.GetType().Name + ": " + e.Message;
+        }
+    }
+
+    static string State(dynamic c)
+    {
+        string capacity = Outcome(() => (object)c.Capacity);
+        return $"count {c.Count} capacity {capacity} items {Show((IEnumerable)c)}";
+    }
+
+    delegate object Op(dynamic c, int op, object[] args, Func<object> value);
+
+    static void Run(string name, object netCollection, object zeroCollection, Op op, Func<object> value)
+    {
+        dynamic net = netCollection, zero = zeroCollection;
+        var log = new StringBuilder();
+        int steps = s_random.Next(1, 60);
+        for (int step = 0; step < steps; step++)
+        {
+            int code = s_random.Next(64);
+            int seed = s_random.Next();
+            var args = new object[6];
+            for (int k = 0; k < args.Length; k++)
+                args[k] = s_random.Next(3) == 0 ? s_random.Next(-2, 12) : s_random.Next(0, 8);
+
+            // An enumerator from before the operation, sometimes.
+            bool probe = s_random.Next(5) == 0;
+            IEnumerator netEnum = null, zeroEnum = null;
+            string netFirst = "", zeroFirst = "";
+            if (probe)
+            {
+                netEnum = ((IEnumerable)net).GetEnumerator();
+                zeroEnum = ((IEnumerable)zero).GetEnumerator();
+                netFirst = Outcome(() => netEnum.MoveNext());
+                zeroFirst = Outcome(() => zeroEnum.MoveNext());
+            }
+
+            var rn = new Random(seed);
+            var rz = new Random(seed);
+            log.Append($"[{code} {seed}] ");
+            string a = Outcome(() => op((object)net, code, args, (Func<object>)(() => WithRandom(rn, value))));
+            string b = Outcome(() => op((object)zero, code, args, (Func<object>)(() => WithRandom(rz, value))));
+            s_checks++;
+            if (a != b)
+            {
+                Fail($"{name} step {step} op {code}: .NET {a} / zero {b}\n  before: {log}");
+                return;
+            }
+            string sa = State(net), sb = State(zero);
+            log.Append($"<{Outcome(() => (object)net.Count)}/{Outcome(() => (object)net.Capacity)}> ");
+            s_checks++;
+            if (sa != sb)
+            {
+                Fail($"{name} step {step} op {code} state:\n  .NET {sa}\n  zero {sb}\n  ops: {log}");
+                return;
+            }
+            if (probe)
+            {
+                string na = netFirst + " / " + Outcome(() => netEnum.MoveNext()) + " / " + Outcome(() => netEnum.Current);
+                string nb = zeroFirst + " / " + Outcome(() => zeroEnum.MoveNext()) + " / " + Outcome(() => zeroEnum.Current);
+                s_checks++;
+                if (na != nb)
+                {
+                    Fail($"{name} step {step} op {code} enumerator across it: .NET {na} / zero {nb}\n  ops: {log}");
+                    return;
+                }
+            }
+        }
+    }
+
+    static object WithRandom(Random r, Func<object> value)
+    {
+        Random saved = s_random;
+        s_random = r;
+        try { return value(); }
+        finally { s_random = saved; }
+    }
+
+    static void Fail(string what)
+    {
+        s_failures++;
+        Console.WriteLine("FAIL " + what);
+    }
+
+    static int I(object o) => (int)o;
+
+    // ---- List ----
+
+    static object ListOp(dynamic l, int op, object[] a, Func<object> v)
+    {
+        bool isZero = ((object)l).GetType().Namespace == "ZeroCollections";
+        switch (op % 40)
+        {
+            case 0: case 1: case 2: case 3: case 4: case 5: l.Add((dynamic)v()); return null;
+            case 6: l.Insert(I(a[0]), (dynamic)v()); return null;
+            case 7: return l.Remove((dynamic)v());
+            case 8: l.RemoveAt(I(a[0])); return null;
+            case 9: l.RemoveRange(I(a[0]), I(a[1])); return null;
+            case 10: return l[I(a[0])];
+            case 11: l[I(a[0])] = (dynamic)v(); return null;
+            case 12: return l.IndexOf((dynamic)v());
+            case 13: return l.IndexOf((dynamic)v(), I(a[0]));
+            case 14: return l.IndexOf((dynamic)v(), I(a[0]), I(a[1]));
+            case 15: return l.LastIndexOf((dynamic)v());
+            case 16: return l.LastIndexOf((dynamic)v(), I(a[0]), I(a[1]));
+            case 17: return l.Contains((dynamic)v());
+            case 18: l.Sort(); return null;
+            case 19: l.Reverse(I(a[0]), I(a[1])); return null;
+            case 20: l.Clear(); return null;
+            case 21: return l.GetRange(I(a[0]), I(a[1]));
+            case 22: return l.ToArray();
+            case 23: l.Capacity = I(a[0]); return null;
+            case 24: l.TrimExcess(); return null;
+            case 25: return l.EnsureCapacity(I(a[0]) * 3);
+            case 26: { var items = Items(l, v, a); l.AddRange(items); return null; }
+            case 27: { var items = Items(l, v, a); l.InsertRange(I(a[0]), items); return null; }
+            case 28: return l.BinarySearch((dynamic)v());
+            case 29: l.Sort(I(a[0]), I(a[1]), null); return null;
+            case 30: { object probe = v(); return RemoveAll(l, probe); }
+            case 31: { object probe = v(); return FindIndex(l, probe, I(a[0]), I(a[1])); }
+            case 32: { object probe = v(); return FindLastIndex(l, probe, I(a[0]) - 1, I(a[1])); }
+            case 33: { var dest = MakeArray(l, I(a[0])); l.CopyTo(dest, I(a[1])); return dest; }
+            case 34: l.Reverse(); return null;
+            case 35: { object probe = v(); return l.LastIndexOf((dynamic)probe, I(a[0])); }
+            case 36: SortByComparison(l); return null;
+            case 37: { l.AddRange(l); return null; }
+            case 38: { l.InsertRange(I(a[0]), l); return null; }
+            default: return isZero ? ZeroNew(l, a, v) : NetNew(l, a, v);
+        }
+    }
+
+    // A collection of a few values: a List (an ICollection) or a lazy sequence.
+    static IEnumerable<T> Items<T>(List<T> l, Func<object> v, object[] a) => MakeItems<T>(v, a);
+    static IEnumerable<T> Items<T>(ZeroCollections.List<T> l, Func<object> v, object[] a) => MakeItems<T>(v, a);
+    static IEnumerable<T> MakeItems<T>(Func<object> v, object[] a)
+    {
+        int n = I(a[2]) % 6;
+        var items = new T[Math.Max(n, 0)];
+        for (int i = 0; i < items.Length; i++) items[i] = (T)v();
+        if (I(a[3]) % 2 == 0) return items;
+        return Lazy(items);
+    }
+    static IEnumerable<T> Lazy<T>(T[] items) { foreach (T item in items) yield return item; }
+
+    static T[] MakeArray<T>(List<T> l, int n) => new T[Math.Max(n, 0) + 2];
+    static T[] MakeArray<T>(ZeroCollections.List<T> l, int n) => new T[Math.Max(n, 0) + 2];
+
+    static int RemoveAll<T>(List<T> l, object probe) => l.RemoveAll(x => EqualityComparer<T>.Default.Equals(x, (T)probe) || x?.GetHashCode() % 3 == 0);
+    static int RemoveAll<T>(ZeroCollections.List<T> l, object probe) => l.RemoveAll(x => EqualityComparer<T>.Default.Equals(x, (T)probe) || x?.GetHashCode() % 3 == 0);
+    static int FindIndex<T>(List<T> l, object probe, int s, int c) => l.FindIndex(s, c, x => EqualityComparer<T>.Default.Equals(x, (T)probe));
+    static int FindIndex<T>(ZeroCollections.List<T> l, object probe, int s, int c) => l.FindIndex(s, c, x => EqualityComparer<T>.Default.Equals(x, (T)probe));
+    static int FindLastIndex<T>(List<T> l, object probe, int s, int c) => l.FindLastIndex(s, c, x => EqualityComparer<T>.Default.Equals(x, (T)probe));
+    static int FindLastIndex<T>(ZeroCollections.List<T> l, object probe, int s, int c) => l.FindLastIndex(s, c, x => EqualityComparer<T>.Default.Equals(x, (T)probe));
+
+    // Sorting by a key that has many ties: strings by their first letter,
+    // numbers by their value mod 3.
+    static int TieKey(object x) => x == null ? -1 : x is string s ? (s.Length > 0 ? s[0] : 0) : x is Pair p ? p.Key % 2 : x is double d ? (double.IsNaN(d) ? 9 : (int)Math.Abs(d) % 2) : ((int)x % 3 + 3) % 3;
+    static void SortByComparison<T>(List<T> l) => l.Sort((x, y) => TieKey(x).CompareTo(TieKey(y)));
+    static void SortByComparison<T>(ZeroCollections.List<T> l) => l.Sort((x, y) => TieKey(x).CompareTo(TieKey(y)));
+
+    // Replaces the list's contents through a constructor, as a new list.
+    static object NetNew<T>(List<T> l, object[] a, Func<object> v)
+    {
+        var copy = I(a[4]) % 3 == 0 ? new List<T>(MakeItems<T>(v, a)) : I(a[4]) % 3 == 1 ? new List<T>(I(a[0])) : new List<T>(l);
+        return Show(copy) + " cap " + copy.Capacity;
+    }
+    static object ZeroNew<T>(ZeroCollections.List<T> l, object[] a, Func<object> v)
+    {
+        var copy = I(a[4]) % 3 == 0 ? new ZeroCollections.List<T>(MakeItems<T>(v, a)) : I(a[4]) % 3 == 1 ? new ZeroCollections.List<T>(I(a[0])) : new ZeroCollections.List<T>(l);
+        return Show(copy) + " cap " + copy.Capacity;
+    }
+
+    // ---- Dictionary ----
+
+    static object DictOp(dynamic d, int op, object[] a, Func<object> v)
+    {
+        switch (op % 24)
+        {
+            case 0: case 1: case 2: case 3: d.Add((dynamic)v(), Val(d, a)); return null;
+            case 4: case 5: d[(dynamic)v()] = Val(d, a); return null;
+            case 6: return d[(dynamic)v()];
+            case 7: case 8: case 9: return d.Remove((dynamic)v());
+            case 10: return d.TryAdd((dynamic)v(), Val(d, a));
+            case 11: return d.ContainsKey((dynamic)v());
+            case 12: return d.ContainsValue(Val(d, a));
+            case 13: return TryGet(d, (dynamic)v());
+            case 14: d.Clear(); return null;
+            case 15: return d.EnsureCapacity(I(a[0]) * 5);
+            case 16: d.TrimExcess(); return null;
+            case 17: return Show((IEnumerable)d.Keys) + Show((IEnumerable)d.Values);
+            case 18: return RemoveOut(d, (dynamic)v());
+            case 19: d.TrimExcess(I(a[0]) * 2); return null;
+            case 20: return Copy(d);
+            default: return d.Count;
+        }
+    }
+
+    static string TryGet<TK, TV>(Dictionary<TK, TV> d, TK k) => d.TryGetValue(k, out TV v) + " " + Show(v);
+    static string TryGet<TK, TV>(ZeroCollections.Dictionary<TK, TV> d, TK k) => d.TryGetValue(k, out TV v) + " " + Show(v);
+    static string RemoveOut<TK, TV>(Dictionary<TK, TV> d, TK k) => d.Remove(k, out TV v) + " " + Show(v);
+    static string RemoveOut<TK, TV>(ZeroCollections.Dictionary<TK, TV> d, TK k) => d.Remove(k, out TV v) + " " + Show(v);
+    static string TryDequeue<T>(Queue<T> q) => q.TryDequeue(out T v) + " " + Show(v);
+    static string TryDequeue<T>(ZeroCollections.Queue<T> q) => q.TryDequeue(out T v) + " " + Show(v);
+    static string TryPop<T>(Stack<T> s) => s.TryPop(out T v) + " " + Show(v);
+    static string TryPop<T>(ZeroCollections.Stack<T> s) => s.TryPop(out T v) + " " + Show(v);
+
+    static dynamic Val(dynamic d, object[] a)
+    {
+        Type valueType = ((object)d).GetType().GetGenericArguments()[1];
+        if (valueType == typeof(int)) return I(a[5]);
+        return I(a[5]) % 5 == 0 ? null : "v" + I(a[5]);
+    }
+
+    static string Copy<TK, TV>(Dictionary<TK, TV> d) { var c = new Dictionary<TK, TV>(d); c.Remove(default(TK) ?? c.Keys.GetEnumerator().Current); return Show(c) + " cap " + c.Capacity; }
+    static string Copy<TK, TV>(ZeroCollections.Dictionary<TK, TV> d) { var c = new ZeroCollections.Dictionary<TK, TV>(d); c.Remove(default(TK) ?? c.Keys.GetEnumerator().Current); return Show(c) + " cap " + c.Capacity; }
+
+    // ---- HashSet ----
+
+    static object SetOp(dynamic s, int op, object[] a, Func<object> v)
+    {
+        switch (op % 24)
+        {
+            case 0: case 1: case 2: case 3: case 4: return s.Add((dynamic)v());
+            case 5: case 6: case 7: return s.Remove((dynamic)v());
+            case 8: return s.Contains((dynamic)v());
+            case 9: SetWith(s, "union", v, a); return null;
+            case 10: SetWith(s, "intersect", v, a); return null;
+            case 11: SetWith(s, "except", v, a); return null;
+            case 12: SetWith(s, "symmetric", v, a); return null;
+            case 13: return SetWith(s, "subset", v, a);
+            case 14: return SetWith(s, "superset", v, a);
+            case 15: return SetWith(s, "propersubset", v, a);
+            case 16: return SetWith(s, "propersuperset", v, a);
+            case 17: return SetWith(s, "overlaps", v, a);
+            case 18: return SetWith(s, "equals", v, a);
+            case 19: s.Clear(); return null;
+            case 20: s.TrimExcess(); return null;
+            case 21: return s.EnsureCapacity(I(a[0]) * 4);
+            case 22: return RemoveWhere(s);
+            default: return CopySet(s, a);
+        }
+    }
+
+    static object SetWith<T>(HashSet<T> s, string what, Func<object> v, object[] a) => SetWithCore(s, what, Other<T>(v, a, s), new Wrap<T>(s));
+    static object SetWith<T>(ZeroCollections.HashSet<T> s, string what, Func<object> v, object[] a) => SetWithCore(s, what, OtherZero<T>(v, a, s), new Wrap<T>(s));
+
+    // other: a lazy sequence with repeats, a List, the set itself, or a set of the same kind.
+    static IEnumerable<T> Other<T>(Func<object> v, object[] a, HashSet<T> self)
+    {
+        int kind = I(a[3]) % 4;
+        if (kind == 2) return self;
+        var items = (T[])MakeItems<T>(v, new object[] { 0, 0, I(a[2]) + 2, 0 });
+        if (kind == 3) return new HashSet<T>(items);
+        return kind == 0 ? Lazy(items) : new List<T>(items);
+    }
+    static IEnumerable<T> OtherZero<T>(Func<object> v, object[] a, ZeroCollections.HashSet<T> self)
+    {
+        int kind = I(a[3]) % 4;
+        if (kind == 2) return self;
+        var items = (T[])MakeItems<T>(v, new object[] { 0, 0, I(a[2]) + 2, 0 });
+        if (kind == 3) return new ZeroCollections.HashSet<T>(items);
+        return kind == 0 ? Lazy(items) : new List<T>(items);
+    }
+
+    sealed class Wrap<T>
+    {
+        readonly HashSet<T> _net;
+        readonly ZeroCollections.HashSet<T> _zero;
+        public Wrap(HashSet<T> s) => _net = s;
+        public Wrap(ZeroCollections.HashSet<T> s) => _zero = s;
+        public object Do(string what, IEnumerable<T> other) => what switch
+        {
+            "union" => Void(() => { if (_net != null) _net.UnionWith(other); else _zero.UnionWith(other); }),
+            "intersect" => Void(() => { if (_net != null) _net.IntersectWith(other); else _zero.IntersectWith(other); }),
+            "except" => Void(() => { if (_net != null) _net.ExceptWith(other); else _zero.ExceptWith(other); }),
+            "symmetric" => Void(() => { if (_net != null) _net.SymmetricExceptWith(other); else _zero.SymmetricExceptWith(other); }),
+            "subset" => _net != null ? _net.IsSubsetOf(other) : _zero.IsSubsetOf(other),
+            "superset" => _net != null ? _net.IsSupersetOf(other) : _zero.IsSupersetOf(other),
+            "propersubset" => _net != null ? _net.IsProperSubsetOf(other) : _zero.IsProperSubsetOf(other),
+            "propersuperset" => _net != null ? _net.IsProperSupersetOf(other) : _zero.IsProperSupersetOf(other),
+            "overlaps" => _net != null ? _net.Overlaps(other) : _zero.Overlaps(other),
+            _ => _net != null ? _net.SetEquals(other) : _zero.SetEquals(other),
+        };
+        static object Void(Action a) { a(); return null; }
+    }
+
+    static object SetWithCore<T>(object set, string what, IEnumerable<T> other, Wrap<T> wrap) => wrap.Do(what, other);
+
+    static int RemoveWhere<T>(HashSet<T> s) => s.RemoveWhere(x => x?.GetHashCode() % 3 == 0);
+    static int RemoveWhere<T>(ZeroCollections.HashSet<T> s) => s.RemoveWhere(x => x?.GetHashCode() % 3 == 0);
+
+    // A copy made by the constructor, then added to, shows whether it kept the gaps.
+    static string CopySet<T>(HashSet<T> s, object[] a)
+    {
+        var c = I(a[4]) % 2 == 0 ? new HashSet<T>(s) : new HashSet<T>((IEnumerable<T>)new List<T>(s));
+        foreach (T item in (T[])MakeItems<T>(() => s.Count > 0 ? (object)default(T) : default(T), new object[] { 0, 0, 3, 0 })) c.Add(item);
+        return Show(c) + " cap " + c.Capacity;
+    }
+    static string CopySet<T>(ZeroCollections.HashSet<T> s, object[] a)
+    {
+        var c = I(a[4]) % 2 == 0 ? new ZeroCollections.HashSet<T>(s) : new ZeroCollections.HashSet<T>((IEnumerable<T>)new List<T>(s));
+        foreach (T item in (T[])MakeItems<T>(() => s.Count > 0 ? (object)default(T) : default(T), new object[] { 0, 0, 3, 0 })) c.Add(item);
+        return Show(c) + " cap " + c.Capacity;
+    }
+
+    // ---- Queue and Stack ----
+
+    static object QueueOp(dynamic q, int op, object[] a, Func<object> v)
+    {
+        switch (op % 16)
+        {
+            case 0: case 1: case 2: case 3: case 4: case 5: q.Enqueue((dynamic)v()); return null;
+            case 6: case 7: case 8: return q.Dequeue();
+            case 9: return q.Peek();
+            case 10: return TryDequeue(q);
+            case 11: return q.Contains((dynamic)v());
+            case 12: q.Clear(); return null;
+            case 13: q.TrimExcess(); return null;
+            case 14: return q.EnsureCapacity(I(a[0]) * 3);
+            default: return q.ToArray();
+        }
+    }
+
+    static object StackOp(dynamic s, int op, object[] a, Func<object> v)
+    {
+        switch (op % 16)
+        {
+            case 0: case 1: case 2: case 3: case 4: case 5: s.Push((dynamic)v()); return null;
+            case 6: case 7: case 8: return s.Pop();
+            case 9: return s.Peek();
+            case 10: return TryPop(s);
+            case 11: return s.Contains((dynamic)v());
+            case 12: s.Clear(); return null;
+            case 13: s.TrimExcess(); return null;
+            case 14: return s.EnsureCapacity(I(a[0]) * 3);
+            default: return s.ToArray();
+        }
+    }
+}

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Checks zerocore's List<T>, Dictionary<TKey, TValue>, HashSet<T>, Queue<T>
+# and Stack<T> against .NET's: builds zerocore/System/Collections/Generic/
+# into an ordinary .NET program (in a namespace of its own, with .NET's
+# allocator standing in for CollectionMemory.cs) with Program.cs, which runs
+# random operations on both and compares results, exceptions and their
+# messages, counts, capacities, enumeration order and enumerators kept across
+# changes.
+#
+# Usage:  scripts/collections-check/check-collections.sh [iterations] [seed]
+#         (default 2000 iterations; seed 12345)
+# Needs:  the .NET 11 SDK (or newer): the messages are .NET 11's.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cp "$here/Program.cs" "$work/"
+# Interfaces.cs is left out: the collections implement .NET's own interfaces here,
+# so arrays and .NET's collections are ICollection<T> to them, as in zero mode.
+for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelpers; do
+    perl -0pe 's/namespace System\n\{.*?\n\}\n\n//s;   # Predicate and Converter: .NET has them
+               s/^namespace System\.Collections\.Generic$/namespace ZeroCollections/m;
+               print "using System;\nusing System.Collections;\nusing System.Collections.Generic;\n"' \
+        "$root/zerocore/System/Collections/Generic/$f.cs" > "$work/$f.cs"
+done
+# CollectionMemory without zerocore's allocator: arrays come from .NET's heap.
+cat > "$work/CollectionMemory.cs" <<'EOT'
+namespace ZeroCollections
+{
+    internal readonly struct CollectionHome
+    {
+        internal static CollectionHome Here() => default;
+        internal bool IsHeap => true;
+        internal Scope Enter() => default;
+        internal ref struct Scope { public void Dispose() { } }
+    }
+
+    internal static class CollectionMemory
+    {
+        internal static T[] NewArray<T>(int length, CollectionHome home) => new T[length];
+        internal static void Free(object array, CollectionHome home) { }
+    }
+}
+EOT
+cat > "$work/check.csproj" <<'EOT'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>CS8981;CS0162;CS0414;CS0436</NoWarn>
+  </PropertyGroup>
+</Project>
+EOT
+dotnet run --project "$work/check.csproj" -c Release -- "${1:-2000}" "${2:-12345}"

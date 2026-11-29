@@ -15,6 +15,32 @@ namespace System.Collections
         bool MoveNext();
         void Reset();
     }
+
+    // The untyped collection interfaces, with .NET's members. Arrays implement
+    // them (Array.cs), as in .NET; the C# compiler wants them for collection
+    // expressions passed where an interface is expected (AddRange([1, 2])):
+    // the list it makes for one implements them over an array.
+    public interface ICollection : IEnumerable
+    {
+        int Count { get; }
+        bool IsSynchronized { get; }
+        object SyncRoot { get; }
+        void CopyTo(Array array, int index);
+    }
+
+    public interface IList : ICollection
+    {
+        object this[int index] { get; set; }
+        bool IsFixedSize { get; }
+        bool IsReadOnly { get; }
+        int Add(object value);
+        void Clear();
+        bool Contains(object value);
+        int IndexOf(object value);
+        void Insert(int index, object value);
+        void Remove(object value);
+        void RemoveAt(int index);
+    }
 }
 
 namespace System.Collections.Generic

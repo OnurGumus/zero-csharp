@@ -959,8 +959,9 @@ one with a `bool`) is an error, ZERO005, that names it.
   exception ends the program with its message, as `throw` does in C# zero mode
   ([Limits](../concepts/limits.html)). `Catch.result` gets it back
   ([Recover from errors](recover-from-errors.html)). `try ... finally` and `use` work.
-- **`dict`, `HashSet` and .NET's collections.** Use `Map` and `Set`, or the library's `Dict` and
-  `ArenaList` ([Choose a collection](choose-a-collection.html)).
+- **`dict` and `ResizeArray`.** .NET's `List`, `Dictionary` and `HashSet` are there, through
+  `System.Collections.Generic`; so are `Map`, `Set`, and the library's `Dict` and `ArenaList`
+  ([Choose a collection](choose-a-collection.html)).
 - **Boxing a span**, as `span.GetType()` does: the IL isn't valid, and the build stops with ZERO015
   rather than build a program that would fail when the method runs.
 - **Casting an array of arrays to another array type**, such as `string[][]` to `obj[][]`, ends the

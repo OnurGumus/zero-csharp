@@ -22,7 +22,7 @@ instead, and lists what compiles as usual but behaves differently.
 | `string.Format`, `$"..."` kept as a string | The same, with .NET's format strings, each string never freed; in a loop, `Str.Format(arena, $"...")`, `StrBuilder`, or `TryFormat` into a span | [Format text](../how-to/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
 | `StringBuilder` | The same: `Append`, `AppendFormat`, `Insert`, `Remove`, `Replace`, the indexer, `Length` and `ToString`; it grows with `new` and is never freed, so for text built over and over use `StrBuilder` in an arena or `ScratchText` in `Arena.Scratch`, which have the same edits | [Format text](../how-to/format-text.html) |
 | `char.IsLetter`, `char.ToUpper`, `Encoding.UTF8.GetBytes` | The same, with .NET's results; casing is invariant, and the overloads that return an array or string allocate it, so in a loop encode into a span | [Strings without a GC](../concepts/strings.html#characters-and-encodings) |
-| `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `PriorityQueue<TElement, TPriority>` | `ArenaList<T>`, `Dict<TKey, TValue>`, `ArenaHashSet<T>`, `ArenaQueue<T>`, `ArenaStack<T>`, `ArenaPriorityQueue<TElement, TPriority>`, `StrDict<TValue>`, `RefList<T>`, `RefDict<TKey, TValue>`, each created in an arena; `TryDequeue` and `TryPop` in place of `Dequeue` and `Pop` | [Choose a collection](../how-to/choose-a-collection.html) |
+| `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `PriorityQueue<TElement, TPriority>` | The same for the first five, for items of any type, with .NET's results and order; their arrays come from wherever the collection was made (the heap or an arena), and outgrown ones are given back. Or `lib/`'s arena collections, which allocate nothing outside an arena: `ArenaList<T>`, `Dict<TKey, TValue>`, `ArenaHashSet<T>`, `ArenaQueue<T>`, `ArenaStack<T>`, `ArenaPriorityQueue<TElement, TPriority>` (the only priority queue for now), `StrDict<TValue>`, `RefList<T>`, `RefDict<TKey, TValue>` | [Choose a collection](../how-to/choose-a-collection.html) |
 | `Regex`, `Regex.Match`, `Matches` | `Regex.Create(arena, pattern)`, then the same names; a subset without backreferences or lookaround, matched in linear time | [Match text with regular expressions](../how-to/match-patterns.html) |
 | LINQ | `lib/Seq.cs`: `Where`, `Select`, `Sum`, query syntax, without allocating | [Query data](../how-to/query-data.html) |
 | The garbage collector | Arenas, freed all at once | [Memory without a GC](../concepts/memory.html) |
@@ -110,9 +110,14 @@ comment says why it can't here. [Memory without a GC](../concepts/memory.html) e
 
 ## Collections
 
-`lib/`'s collections are structs holding one pointer, created in an arena and freed with it. `ArenaList<T>`
-and `Dict<TKey, TValue>` hold unmanaged values (numbers, structs of numbers); `RefList`, `StrDict` and
-`RefDict` hold references and strings:
+.NET's `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>` and `Stack<T>` are here, for
+items of any type, and code written for them compiles unchanged. Each keeps its items in arrays that come
+from where the collection was made, the heap or an arena, and gives back the arrays it outgrows when it
+lives on the heap. Removing items doesn't give memory back; `TrimExcess` does.
+
+`lib/`'s arena collections are the other choice: structs holding one pointer, created in an arena and freed
+with it, which never touch the heap. `ArenaList<T>` and `Dict<TKey, TValue>` hold unmanaged values
+(numbers, structs of numbers); `RefList`, `StrDict` and `RefDict` hold references and strings:
 
 <!-- sample: samples/Collections.cs dict -->
 ```csharp
@@ -123,7 +128,7 @@ scores.Set(3, 175);
 scores.Set(-42, 999);
 ```
 
-The names are .NET's, but the API is smaller and shaped by arenas: `Create(arena)` instead of `new`,
+Their API is smaller than .NET's and shaped by arenas: `Create(arena)` instead of `new`,
 `Get` and `Set` instead of an indexer, `TryGet` returning `false` for a missing key instead of throwing.
 `new ArenaList<int>()` compiles, because `ArenaList` is a struct, but gives a list that was never created: its
 `Add` returns `false`.

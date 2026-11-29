@@ -149,6 +149,7 @@ ALL_SAMPLES=(
     TensorsAvx
     Avx2Ops
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
@@ -211,6 +212,7 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -286,6 +288,7 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Blink
 )

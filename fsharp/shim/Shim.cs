@@ -249,52 +249,10 @@ namespace System
 
 namespace System.Collections
 {
-    public interface ICollection : IEnumerable { int Count { get; } }
-    public interface IList : ICollection { object this[int index] { get; set; } }
     public interface IComparer { int Compare(object x, object y); }
     public interface IEqualityComparer { bool Equals(object x, object y); int GetHashCode(object obj); }
     public interface IStructuralEquatable { bool Equals(object other, IEqualityComparer comparer); int GetHashCode(IEqualityComparer comparer); }
     public interface IStructuralComparable { int CompareTo(object other, IComparer comparer); }
-}
-
-namespace System.Collections.Generic
-{
-    public interface ICollection<T> : IEnumerable<T>
-    {
-        int Count { get; }
-        bool IsReadOnly { get; }
-        void Add(T item);
-        void Clear();
-        bool Contains(T item);
-        void CopyTo(T[] array, int arrayIndex);
-        bool Remove(T item);
-    }
-    public interface IList<T> : ICollection<T>
-    {
-        T this[int index] { get; set; }
-        int IndexOf(T item);
-        void Insert(int index, T item);
-        void RemoveAt(int index);
-    }
-    public interface IReadOnlyCollection<out T> : IEnumerable<T> { int Count { get; } }
-    public interface IReadOnlyList<out T> : IReadOnlyCollection<T> { T this[int index] { get; } }
-    public class KeyNotFoundException : Exception
-    {
-        public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
-        public KeyNotFoundException(string message) : base(message) { }
-    }
-    public readonly struct KeyValuePair<TKey, TValue>
-    {
-        public KeyValuePair(TKey key, TValue value) { Key = key; Value = value; }
-        public TKey Key { get; }
-        public TValue Value { get; }
-        public void Deconstruct(out TKey key, out TValue value) { key = Key; value = Value; }
-        public override string ToString()
-        {
-            object key = Key, value = Value;
-            return "[" + (key == null ? "" : key.ToString()) + ", " + (value == null ? "" : value.ToString()) + "]";
-        }
-    }
 }
 
 namespace System.ComponentModel
