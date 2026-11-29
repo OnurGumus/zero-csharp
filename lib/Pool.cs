@@ -27,6 +27,24 @@
 //
 // A handle used with another pool than its own is always refused: each pool
 // gets an id of its own when it is created, and its handles carry it.
+//
+// A ref kept across a Remove is the one mistake handles can't see: it goes
+// straight to the slot, which a later Add may fill with another item. In an
+// arena created with Arena.GuardOverruns on, a pool finds that too: each item
+// gets pages of its own, Remove, MoveTo and Clear take them away for good,
+// and no slot is used twice, so the first use of such a ref stops the
+// program. Handles behave the same either way.
+//
+// Where guard pages can't be had, Arena.DebugChecks catches part of it: a
+// pool in an arena created with it on fills a removed item with 0xDD bytes,
+// and Add, before it puts a new item in that slot, stops the program if
+// anything wrote there since. A ref kept across a Remove then shows if it is
+// written before the slot is used again; reading through it gives 0xDD bytes.
+//
+//   GuardOverruns off:  chunk | gen,next,item | gen,next,item | ...
+//   GuardOverruns on:   chunk | gen,next,-    | gen,next,-    | ...
+//                       items   [hdr][item][guard]   [hdr][item][guard]
+//                                     ^ taken away by Remove
 
 using System;
 using System.Collections.Generic;
@@ -85,6 +103,9 @@ public struct Pool<T> where T : unmanaged
         public int Used;          // slots ever handed out; the rest are untouched
         public int Capacity;      // slots in all chunks
         public int FreeHead;      // a removed item's slot, or -1
+        public List<nint> Items;  // GuardOverruns: each slot's item, on pages
+                                  // of its own (0 once removed); else not created
+        public bool Poison;       // DebugChecks: removed items are 0xDD bytes
     }
 
     Header* _header;
@@ -110,6 +131,13 @@ public struct Pool<T> where T : unmanaged
         List<nint> chunks = List<nint>.Create(arena, 4);
         if (!chunks.IsCreated)
             return default;
+        List<nint> items = default;
+        if (Arena.GivesOwnPages(arena))
+        {
+            items = List<nint>.Create(arena, 4);
+            if (!items.IsCreated)
+                return default;
+        }
         unsafe
         {
             // SAFETY: header was just allocated and zeroed.
@@ -118,6 +146,8 @@ public struct Pool<T> where T : unmanaged
             header->Chunks = chunks;
             header->Shift = shift;
             header->FreeHead = -1;
+            header->Items = items;
+            header->Poison = Arena.Poisons(arena);
         }
         return new Pool<T> { _header = header };
     }
@@ -152,17 +182,21 @@ public struct Pool<T> where T : unmanaged
             if (index >= 0)
             {
                 slot = SlotAt(index);
+                if (_header->Poison)
+                    CheckPoison(slot);
                 _header->FreeHead = slot->NextFree;
             }
             else
             {
                 if (_header->Used == _header->Capacity && !AddChunk())
                     return default;
+                if (OwnPages && !AddOwnPages())
+                    return default;
                 index = _header->Used++;
                 slot = SlotAt(index);
             }
             slot->Generation++; // even (free) to odd (live)
-            slot->Item = item;
+            ItemOf(slot, index) = item;
             _header->Count++;
             return new Handle<T>(_header->Id, index, slot->Generation);
         }
@@ -183,7 +217,7 @@ public struct Pool<T> where T : unmanaged
                 Slot* slot = Find(handle);
                 if (slot == null)
                     Refuse(handle);
-                return ref slot->Item;
+                return ref ItemOf(slot, handle.Index);
             }
         }
     }
@@ -200,7 +234,7 @@ public struct Pool<T> where T : unmanaged
             item = default;
             return false;
         }
-        unsafe { item = slot->Item; } // SAFETY: a live slot.
+        unsafe { item = ItemOf(slot, handle.Index); } // SAFETY: a live slot.
         return true;
     }
 
@@ -217,10 +251,15 @@ public struct Pool<T> where T : unmanaged
         {
             // SAFETY: a live slot of a live header.
             slot->Generation++; // odd to even: free
-            slot->Item = default;
+            _header->Count--;
+            if (OwnPages)
+            {
+                TakeAwayOwnPages(handle.Index); // and the slot is never used again
+                return true;
+            }
+            ClearItem(slot);
             slot->NextFree = _header->FreeHead;
             _header->FreeHead = handle.Index;
-            _header->Count--;
         }
         return true;
     }
@@ -269,6 +308,7 @@ public struct Pool<T> where T : unmanaged
         unsafe
         {
             // SAFETY: a live header; indexes below Used.
+            bool ownPages = OwnPages;
             _header->FreeHead = -1;
             for (int i = _header->Used - 1; i >= 0; i--)
             {
@@ -276,10 +316,16 @@ public struct Pool<T> where T : unmanaged
                 if ((slot->Generation & 1) != 0)
                 {
                     slot->Generation++;
-                    slot->Item = default;
+                    if (ownPages)
+                        TakeAwayOwnPages(i);
+                    else
+                        ClearItem(slot);
                 }
-                slot->NextFree = _header->FreeHead;
-                _header->FreeHead = i;
+                if (!ownPages)
+                {
+                    slot->NextFree = _header->FreeHead;
+                    _header->FreeHead = i;
+                }
             }
             _header->Count = 0;
         }
@@ -355,6 +401,84 @@ public struct Pool<T> where T : unmanaged
                 Environment.FailFast("Pool: the handle is from another pool");
         }
         Environment.FailFast("Pool: the handle's item was removed or moved");
+    }
+
+    // A removed item: zeroed, or with DebugChecks, 0xDD bytes.
+    void ClearItem(Slot* slot)
+    {
+        unsafe
+        {
+            // SAFETY: a slot of a live header; the item is sizeof(T) bytes.
+            if (!_header->Poison)
+            {
+                slot->Item = default;
+                return;
+            }
+            byte* item = (byte*)&slot->Item;
+            for (int i = 0; i < sizeof(T); i++)
+                item[i] = Arena.PoolPoison;
+        }
+    }
+
+    // DebugChecks: a free slot's item must still be the 0xDD bytes Remove
+    // left; anything else was written through a ref kept across the Remove.
+    static void CheckPoison(Slot* slot)
+    {
+        unsafe
+        {
+            // SAFETY: a free slot of a live header; the item is sizeof(T) bytes.
+            byte* item = (byte*)&slot->Item;
+            for (int i = 0; i < sizeof(T); i++)
+            {
+                if (item[i] != Arena.PoolPoison)
+                    Environment.FailFast("Pool: a removed item was written to (a ref kept across Remove, MoveTo or Clear)");
+            }
+        }
+    }
+
+    // Whether each item is on pages of its own (GuardOverruns). A constant
+    // false on a 32-bit or smaller machine, where none of that is compiled in.
+    bool OwnPages
+    {
+        get
+        {
+            unsafe { return sizeof(nuint) == 8 && _header->Items.IsCreated; } // SAFETY: a live header.
+        }
+    }
+
+    // The item of a slot that has one.
+    ref T ItemOf(Slot* slot, int index)
+    {
+        unsafe
+        {
+            // SAFETY: a live slot; with OwnPages, Items holds its item's pages.
+            if (OwnPages)
+                return ref *(T*)_header->Items.Get(index);
+            return ref slot->Item;
+        }
+    }
+
+    // For the slot Add is about to hand out: pages of its own for its item.
+    bool AddOwnPages()
+    {
+        unsafe
+        {
+            // SAFETY: a live header; Items has one entry per slot handed out.
+            void* item = _header->Arena.AllocOwnPages((nuint)sizeof(T));
+            return item != null && _header->Items.Add((nint)item);
+        }
+    }
+
+    // For a removed item: its pages go for good.
+    void TakeAwayOwnPages(int index)
+    {
+        unsafe
+        {
+            // SAFETY: a live header; the item came from AllocOwnPages and
+            // is taken away once (its entry is then 0).
+            Arena.RetireOwnPages(_header->Arena, (void*)_header->Items.Get(index), (nuint)sizeof(T));
+            _header->Items.Set(index, 0);
+        }
     }
 
     Slot* SlotAt(int index)

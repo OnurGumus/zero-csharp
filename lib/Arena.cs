@@ -184,7 +184,7 @@ public partial struct Arena
     static delegate*<State*, byte*, byte*, int, void> s_guardRetire;
     static nuint s_guardPage;
 
-    const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4, PastTheEnd = 5;
+    const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4, PastTheEnd = 5, RemovedFromPool = 6;
 
     // GuardOverruns (ArenaGuard.cs) was on when Create ran: arenas made then
     // give each allocation pages of its own, ending where a page without
@@ -225,6 +225,48 @@ public partial struct Arena
     }
 
     static nuint GuardPageUp(nuint size) => (size + (s_guardPage - 1)) & ~(s_guardPage - 1);
+
+    // For Pool<T>: whether DebugChecks was on when the arena was created, so
+    // the pool fills removed items with PoisonByte as the arena does freed
+    // memory.
+    internal static bool Poisons(Arena arena)
+    {
+        if (arena._state == null)
+            return false;
+        unsafe { return arena._state->Poison; } // SAFETY: a non-null _state is live (see BlockCount).
+    }
+
+    internal const byte PoolPoison = PoisonByte;
+
+    // For Pool<T>: whether the arena gives every allocation pages of its own
+    // (GuardOverruns), so a pool can give each item its own and take them
+    // away when the item is removed. A constant false on a 32-bit or smaller
+    // machine.
+    internal static bool GivesOwnPages(Arena arena)
+    {
+        if (sizeof(nuint) != 8 || arena._state == null)
+            return false;
+        unsafe { return Overruns(arena._state); } // SAFETY: a non-null _state is live (see BlockCount).
+    }
+
+    // For Pool<T>, when GivesOwnPages: size zeroed bytes that start on a page
+    // boundary, so the pages they are on hold nothing else (the block's
+    // header is on the page before), or null.
+    internal void* AllocOwnPages(nuint size) => Alloc(size, s_guardPage);
+
+    // For Pool<T>: takes away for good the pages of an allocation from
+    // AllocOwnPages, so any later use of it stops the program.
+    internal static void RetireOwnPages(Arena arena, void* allocation, nuint size)
+    {
+        unsafe
+        {
+            // SAFETY: the caller gives up an allocation from AllocOwnPages
+            // of this arena, whose pages are its own and end at or before its
+            // block's end, a page boundary.
+            byte* from = (byte*)allocation;
+            s_guardRetire(arena._state, from, from + GuardPageUp(size == 0 ? 1 : size), RemovedFromPool);
+        }
+    }
 
     [DllImport("libc")]
     static safe extern void* malloc(nuint size);

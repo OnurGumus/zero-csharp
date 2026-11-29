@@ -408,6 +408,15 @@ public static class Program
         Check("items don't move as the pool grows", growing[firstNumber] == 42 && growing.Count == 101);
         growing.Clear();
         Check("Clear refuses every handle", growing.Count == 0 && !growing.Contains(firstNumber));
+        Arena.DebugChecks = true;
+        var poisoned = Pool<long>.Create(Arena.Create(1024));
+        Arena.DebugChecks = false;
+        Handle<long> gone = poisoned.Add(1);
+        poisoned.Remove(gone);
+        Handle<long> next = poisoned.Add(2); // the same slot: still 0xDD bytes
+        poisoned.Clear();
+        Handle<long> last = poisoned.Add(3);
+        Check("DebugChecks lets Remove, Clear and Add through", poisoned[last] == 3 && poisoned.Count == 1 && !poisoned.Contains(next));
         Section("a pool");
 
         // docs:move

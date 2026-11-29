@@ -34,6 +34,7 @@ Usage: Guards <case>, where the case is one of:
   pool-moved           a copy of a Pool handle used after Move
   scratch-pool-outer   a ScratchPool added to inside a nested Arena.Scratch
   pool-other           a Pool handle used with another pool
+  pool-ref-written     a ref to a Pool item written after Remove (DebugChecks)
   scratch-dict-outer   a new key in a ScratchDict inside a nested Arena.Scratch
   scratch-set-outer    a new item in a ScratchHashSet inside a nested Arena.Scratch
   builder-index        a StrBuilder index out of range
@@ -58,3 +59,4 @@ Usage: Guards <case>, where the case is one of:
   pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
   pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
   pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)
+  pages-pool-ref             a ref to a Pool item kept across Remove (GuardOverruns)

@@ -163,6 +163,51 @@ It includes `GuardPages`, so freed memory loses all access too. Some things to k
 - **Nothing grows in place.** `TryExtend` always says no, so collections copy when they grow, and an
   arena's `Used`, `Capacity` and `BlockCount` differ from a normal run.
 
+It also catches the one `Pool<T>` mistake that handles can't see. `pool[handle]` checks the handle and
+returns a `ref` straight to the item's slot, and after a `Remove` the next `Add` may put another item
+there: a `ref` kept across the `Remove` then reaches the new item. A pool in an arena created with
+`GuardOverruns` on gives each item pages of its own, takes them away on `Remove`, `MoveTo` and `Clear`,
+and never uses a slot twice:
+
+<!-- sample: samples/Guards.cs pages-pool-ref -->
+```csharp
+Arena.GuardOverruns = true;
+var jobs = Pool<int>.Create(Arena.Create(4096, "jobs"));
+Handle<int> first = jobs.Add(1);
+ref int kept = ref jobs[first];
+jobs.Remove(first);
+jobs.Add(2);       // would reuse first's slot
+kept = 3;          // stops here
+```
+
+```text
+Arena "jobs":
+Arena.GuardOverruns: a Pool item was used after it was removed (a ref kept across Remove, MoveTo or Clear)
+```
+
+Without it, `kept = 3` would quietly change the item `jobs.Add(2)` put in the slot.
+
+On a target without guard pages, `DebugChecks` catches part of this. A pool in an arena created with it
+on fills a removed item with `0xDD` bytes, and the next `Add` into that slot first checks they are still
+there:
+
+<!-- sample: samples/Guards.cs pool-ref-written -->
+```csharp
+Arena.DebugChecks = true;
+var jobs = Pool<int>.Create(Arena.Create(4096));
+Handle<int> first = jobs.Add(1);
+ref int kept = ref jobs[first];
+jobs.Remove(first);
+kept = 3;          // a ref kept across Remove
+jobs.Add(2);       // stops here: the slot was written since
+```
+
+```text
+Pool: a removed item was written to (a ref kept across Remove, MoveTo or Clear)
+```
+
+It sees only a write made before the slot is used again; reading through the `ref` gives `0xDD` bytes.
+
 `ZERO_GUARD_OVERRUNS=1 ./test.sh` builds every sample with it on, and CI runs the arm64 Linux tests that
 way.
 
@@ -224,6 +269,7 @@ repository:
 | `builder-grew-in-place` | the same for a `StrBuilder` | yes |
 | `list-index` | a list index out of range | no |
 | `builder-index` | a `StrBuilder` index out of range | no |
+| `pool-ref-written` | a `ref` to a `Pool` item written after `Remove` | yes |
 | `out-of-memory` | an allocation the system can't satisfy, in a `stopOnOutOfMemory` arena | no |
 | `arena-limit` | an allocation past a `stopOnOutOfMemory` arena's `maxCapacity` | no |
 | `buffer-full` | an allocation that doesn't fit in a `stopOnOutOfMemory` arena from `FromBuffer` | no |
@@ -246,6 +292,7 @@ These need `Arena.GuardPages`, and a system that has it:
 | `pages-overrun-pointer` | a pointer one element past the end of an array (`GuardOverruns`) |
 | `pages-overrun-span` | a byte written past a 10-byte span, through a pointer (`GuardOverruns`) |
 | `pages-overrun-copy` | a copy one byte longer than the buffer it goes to (`GuardOverruns`) |
+| `pages-pool-ref` | a `ref` to a `Pool` item kept across `Remove` (`GuardOverruns`) |
 
 `Guards.fail` holds each case's message. A named arena's name goes to standard output, the message to
 standard error (both to standard output on DOS), and the program aborts with a non-zero exit code.
@@ -347,6 +394,9 @@ arena never has to grow.
 - **Raw pointers and strings,** under `DebugChecks`. Only collections check themselves. A stale pointer
   or string reads `0xDD` bytes, which makes the bug visible, but nothing stops the program.
   `GuardPages` stops it.
+- **A `ref` to a `Pool` item kept across `Remove`,** without `GuardOverruns`. The handle checks
+  see handles, not refs. `DebugChecks` sees a write through the `ref` only if it comes before the slot
+  holds a new item; after that, the `ref` reaches the new item.
 - **Paths that don't run,** under both. Neither check looks at code, only at what it does when it runs.
 - **Small targets,** for `GuardPages`. Run your tests on Linux, macOS or Windows with it on: a mistake
   that shows there is the same mistake on the C64.

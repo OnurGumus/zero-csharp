@@ -393,6 +393,7 @@ public partial struct Arena
             FreedByDestroy => "Arena.GuardPages: memory was used after Arena.Destroy freed it",
             NeverHandedOut => "Arena.GuardPages: memory past the end of an arena's block was used",
             PastTheEnd => "Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)",
+            RemovedFromPool => "Arena.GuardOverruns: a Pool item was used after it was removed (a ref kept across Remove, MoveTo or Clear)",
             _ => "Arena.GuardPages: an arena was used after Arena.Destroy",
         });
     }
