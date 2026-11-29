@@ -183,7 +183,7 @@ public struct Pool<T> where T : unmanaged
             {
                 slot = SlotAt(index);
                 if (_header->Poison)
-                    CheckPoison(slot);
+                    Arena.s_checkRemoved((byte*)&slot->Item, (nuint)sizeof(T));
                 _header->FreeHead = slot->NextFree;
             }
             else
@@ -408,31 +408,13 @@ public struct Pool<T> where T : unmanaged
     {
         unsafe
         {
-            // SAFETY: a slot of a live header; the item is sizeof(T) bytes.
-            if (!_header->Poison)
-            {
+            // SAFETY: a slot of a live header; Poison is set only for an
+            // arena created with DebugChecks on, whose setter filled in
+            // s_poisonRemoved.
+            if (_header->Poison)
+                Arena.s_poisonRemoved((byte*)&slot->Item, (nuint)sizeof(T));
+            else
                 slot->Item = default;
-                return;
-            }
-            byte* item = (byte*)&slot->Item;
-            for (int i = 0; i < sizeof(T); i++)
-                item[i] = Arena.PoolPoison;
-        }
-    }
-
-    // DebugChecks: a free slot's item must still be the 0xDD bytes Remove
-    // left; anything else was written through a ref kept across the Remove.
-    static void CheckPoison(Slot* slot)
-    {
-        unsafe
-        {
-            // SAFETY: a free slot of a live header; the item is sizeof(T) bytes.
-            byte* item = (byte*)&slot->Item;
-            for (int i = 0; i < sizeof(T); i++)
-            {
-                if (item[i] != Arena.PoolPoison)
-                    Environment.FailFast("Pool: a removed item was written to (a ref kept across Remove, MoveTo or Clear)");
-            }
         }
     }
 
