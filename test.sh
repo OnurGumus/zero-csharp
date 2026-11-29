@@ -440,6 +440,9 @@ run_all() {
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        # With GuardOverruns a pool's removed item has no pages left, so the
+        # write stops the program before DebugChecks's Add can report it.
+        [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ "$name" = pool-ref-written ] && continue
         # The pages- cases need Arena.GuardPages, which is there only where
         # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
         # mistakes they make go unnoticed, as they do without it.

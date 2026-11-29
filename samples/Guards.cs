@@ -57,6 +57,7 @@ public static class Program
             Console.WriteLine("  pool-moved           a copy of a Pool handle used after Move");
             Console.WriteLine("  scratch-pool-outer   a ScratchPool added to inside a nested Arena.Scratch");
             Console.WriteLine("  pool-other           a Pool handle used with another pool");
+            Console.WriteLine("  pool-ref-written     a ref to a Pool item written after Remove (DebugChecks)");
             Console.WriteLine("  scratch-dict-outer   a new key in a ScratchDict inside a nested Arena.Scratch");
             Console.WriteLine("  scratch-set-outer    a new item in a ScratchHashSet inside a nested Arena.Scratch");
             Console.WriteLine("  builder-index        a StrBuilder index out of range");
@@ -81,6 +82,7 @@ public static class Program
             Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
             Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
             Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
+            Console.WriteLine("  pages-pool-ref             a ref to a Pool item kept across Remove (GuardOverruns)");
             return 0;
         }
 
@@ -123,6 +125,7 @@ public static class Program
             case "pool-moved": PoolMoved(); break;
             case "scratch-pool-outer": ScratchPoolOuter(); break;
             case "pool-other": PoolOther(); break;
+            case "pool-ref-written": PoolRefWritten(); break;
             case "scratch-dict-outer": ScratchDictOuter(); break;
             case "scratch-set-outer": ScratchSetOuter(); break;
             case "builder-index": BuilderIndex(); break;
@@ -147,6 +150,7 @@ public static class Program
             case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
             case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
             case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "pages-pool-ref": PagesPoolRef(); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -569,6 +573,19 @@ public static class Program
         pool[copy] = 2;
     }
 
+    static void PoolRefWritten()
+    {
+        // docs:pool-ref-written
+        Arena.DebugChecks = true;
+        var jobs = Pool<int>.Create(Arena.Create(4096));
+        Handle<int> first = jobs.Add(1);
+        ref int kept = ref jobs[first];
+        jobs.Remove(first);
+        kept = 3;          // a ref kept across Remove
+        jobs.Add(2);       // stops here: the slot was written since
+        // docs:end
+    }
+
     static void PoolOther()
     {
         Arena arena = Arena.Create(4096);
@@ -772,6 +789,21 @@ public static class Program
         byte* target = buffers.AllocArray<byte>(length);
         // C's memcpy, one byte too many: the fault comes from inside it.
         unsafe { System.Runtime.InteropServices.NativeMemory.Copy(source, target, (nuint)length + 1); }
+    }
+
+    // Without GuardOverruns the write lands in the slot's new item: the
+    // handle checks never see a ref.
+    static void PagesPoolRef()
+    {
+        // docs:pages-pool-ref
+        Arena.GuardOverruns = true;
+        var jobs = Pool<int>.Create(Arena.Create(4096, "jobs"));
+        Handle<int> first = jobs.Add(1);
+        ref int kept = ref jobs[first];
+        jobs.Remove(first);
+        jobs.Add(2);       // would reuse first's slot
+        kept = 3;          // stops here
+        // docs:end
     }
 
     static void PagesArenaAfterDestroy()

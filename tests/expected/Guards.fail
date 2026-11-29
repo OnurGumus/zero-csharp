@@ -35,6 +35,7 @@ pool-removed|Pool: the handle's item was removed or moved
 pool-moved|Pool: the handle's item was removed or moved
 scratch-pool-outer|Arena.Scratch: a ScratchPool added to inside a nested Arena.Scratch
 pool-other|Pool: the handle is from another pool
+pool-ref-written|Pool: a removed item was written to (a ref kept across Remove, MoveTo or Clear)
 scratch-dict-outer|Arena.Scratch: a ScratchDict added to inside a nested Arena.Scratch
 scratch-set-outer|Arena.Scratch: a ScratchHashSet added to inside a nested Arena.Scratch
 builder-index|StrBuilder: index out of range
@@ -59,3 +60,4 @@ pages-arena-after-destroy|Arena "short-lived":|Arena.GuardPages: an arena was us
 pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+pages-pool-ref|Arena "jobs":|Arena.GuardOverruns: a Pool item was used after it was removed (a ref kept across Remove, MoveTo or Clear)
