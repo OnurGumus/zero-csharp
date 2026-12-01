@@ -183,6 +183,10 @@ It allocates nothing, struct operators and the state forms of `Where` and `Selec
 is at least 2048 items, so a small span runs in one piece on the calling thread, as does every query where there
 are no threads (WebAssembly, DOS, UEFI, the C64).
 
+`WithDegreeOfParallelism(n)`, anywhere in the query, caps the threads at `n`, as PLINQ's does: fewer than the
+processors to leave some free, or more. It takes 1 to 512, once per query, and throws .NET's exceptions otherwise.
+The answers stay the query's either way; only how many threads share the chunks changes.
+
 A `List<T>` works too: `list.AsQuery().AsParallel()` reads the list's items when `Sum`, `Count`, `Min` or `Max`
 runs, by index as PLINQ does. A lambda that adds to or removes from the list meanwhile is a mistake, and the
 program stops with the message .NET gives for a changed collection. An `ArenaList<T>` works the same way, from its
