@@ -115,8 +115,8 @@ on WebAssembly and DOS, where 32-bit pointers change the byte counts they print.
 `./test.sh --c64` and `./test.sh --r4` also check each program's size against master's: the `.prg` on
 the C64, flash and RAM before the heap on the R4. One that grew by more than 256 bytes past the master the
 build is based on fails, and so does one more than 2 KB bigger than in the oldest sizes CI keeps (about
-90 days), so growth that comes in small steps stops too (except Guards, which grows with every guard
-case). If the growth is worth it, say what it buys in the pull request and give it the label `size-ok`,
+90 days), so growth that comes in small steps stops too (except Guards and Blink, tests that grow with
+every guard or interrupt case). If the growth is worth it, say what it buys in the pull request and give it the label `size-ok`,
 then rerun the failed job.
 
 There is no file of sizes to update: CI on master saves them as the artifacts `sizes-c64` and

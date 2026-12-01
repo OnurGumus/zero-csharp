@@ -33,9 +33,10 @@
 #                         making them (default 1200 on CI, else 0)
 #   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps
 #                         (default 2048)
-#   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards, which
-#                         grows by design with every guard case added; it
-#                         still has the slack against its master)
+#   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards and
+#                         Blink, tests that grow by design with every case
+#                         added: a guard, an interrupt test; they still have
+#                         the slack against their master)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -118,7 +119,7 @@ if [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
     grep -qx size-ok <<< "$labels" && allowed=yes
 fi
 
-python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards}" "$nearby" <<'PY'
+python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards Blink}" "$nearby" <<'PY'
 import os, struct, sys
 
 target, folder, ext, baseline, mode, slack, allowed, oldest, creep, creep_skip, nearby = sys.argv[1:12]
