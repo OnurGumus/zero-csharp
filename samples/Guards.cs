@@ -55,6 +55,8 @@ public static class Program
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
+            Console.WriteLine("  parallel-degree-zero a WithDegreeOfParallelism of 0");
+            Console.WriteLine("  parallel-degree-twice WithDegreeOfParallelism twice in one query");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
             Console.WriteLine("  null-string-query    a query over a null string");
@@ -136,6 +138,8 @@ public static class Program
             // A chunk per processor (at least 2048 items each), at most 4: the
             // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
             case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsQuery().AsParallel().Where(static x => x > 0).Min(); break;
+            case "parallel-degree-zero": new int[Opaque(4)].AsQuery().AsParallel().WithDegreeOfParallelism(Opaque(0)).Sum(); break;
+            case "parallel-degree-twice": new int[Opaque(4)].AsQuery().AsParallel().WithDegreeOfParallelism(2).WithDegreeOfParallelism(Opaque(3)).Sum(); break;
             case "list-changed":
                 List<int> items = new() { 1, Opaque(2), 3 };
                 foreach (int item in items.AsQuery().Where(static x => x > 1))

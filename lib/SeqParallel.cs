@@ -84,7 +84,8 @@ public interface ISeqTerminal<T, TPartial> where TPartial : unmanaged
 public interface IParallelItems<TIn>
 {
     /// <summary>Runs <paramref name="stage"/> and then <paramref name="terminal"/> over the items, on every processor.</summary>
-    TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    /// <paramref name="degree"/> is WithDegreeOfParallelism's, or 0: as many threads as processors.
+    TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<TIn, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct;
@@ -97,38 +98,54 @@ public ref struct ParallelQuery<TIn, TItems, T, TStage>
 {
     readonly TItems _items;
     readonly TStage _stage;
+    readonly int _degree; // WithDegreeOfParallelism's, or 0
 
-    internal ParallelQuery(TItems items, TStage stage)
+    internal ParallelQuery(TItems items, TStage stage, int degree = 0)
     {
         _items = items;
         _stage = stage;
+        _degree = degree;
+    }
+
+    /// <summary>
+    /// At most <paramref name="degreeOfParallelism"/> threads run the query
+    /// (1 to 512), as PLINQ's: fewer than the processors to leave some free,
+    /// or more. Once per query; a second call throws, as on .NET.
+    /// </summary>
+    public ParallelQuery<TIn, TItems, T, TStage> WithDegreeOfParallelism(int degreeOfParallelism)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(degreeOfParallelism);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(degreeOfParallelism, 512);
+        if (_degree != 0)
+            throw new InvalidOperationException("The WithDegreeOfParallelism operator may be used at most once in a query.");
+        return new(_items, _stage, degreeOfParallelism);
     }
 
     /// <summary>The items <paramref name="predicate"/> accepts. It runs on several threads at once.</summary>
     public ParallelQuery<TIn, TItems, T, WhereStage<TIn, T, TStage>> Where(Func<T, bool> predicate)
-        => new(_items, new WhereStage<TIn, T, TStage>(_stage, predicate));
+        => new(_items, new WhereStage<TIn, T, TStage>(_stage, predicate), _degree);
 
     /// <summary>The items <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it. It runs on several threads at once.</summary>
     public ParallelQuery<TIn, TItems, T, WhereStateStage<TIn, T, TState, TStage>> Where<TState>(TState state, Func<TState, T, bool> predicate)
-        => new(_items, new WhereStateStage<TIn, T, TState, TStage>(_stage, state, predicate));
+        => new(_items, new WhereStateStage<TIn, T, TState, TStage>(_stage, state, predicate), _degree);
 
     /// <summary>The items <paramref name="predicate"/>, a struct, accepts: see <see cref="ISeqPredicate{T}"/>.</summary>
     public ParallelQuery<TIn, TItems, T, WhereStructStage<TIn, T, TPredicate, TStage>> Where<TPredicate>(TPredicate predicate)
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
-        => new(_items, new WhereStructStage<TIn, T, TPredicate, TStage>(_stage, predicate));
+        => new(_items, new WhereStructStage<TIn, T, TPredicate, TStage>(_stage, predicate), _degree);
 
     /// <summary>Each item turned into another by <paramref name="selector"/>. It runs on several threads at once.</summary>
     public ParallelQuery<TIn, TItems, TResult, SelectStage<TIn, T, TResult, TStage>> Select<TResult>(Func<T, TResult> selector)
-        => new(_items, new SelectStage<TIn, T, TResult, TStage>(_stage, selector));
+        => new(_items, new SelectStage<TIn, T, TResult, TStage>(_stage, selector), _degree);
 
     /// <summary>Each item turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it. It runs on several threads at once.</summary>
     public ParallelQuery<TIn, TItems, TResult, SelectStateStage<TIn, T, TState, TResult, TStage>> Select<TState, TResult>(TState state, Func<TState, T, TResult> selector)
-        => new(_items, new SelectStateStage<TIn, T, TState, TResult, TStage>(_stage, state, selector));
+        => new(_items, new SelectStateStage<TIn, T, TState, TResult, TStage>(_stage, state, selector), _degree);
 
     /// <summary>Each item turned into another by <paramref name="selector"/>, a struct: Select&lt;Square, long&gt;(new()).</summary>
     public ParallelQuery<TIn, TItems, TResult, SelectStructStage<TIn, T, TResult, TSelector, TStage>> Select<TSelector, TResult>(TSelector selector)
         where TSelector : struct, ISeqSelector<T, TResult>, allows ref struct
-        => new(_items, new SelectStructStage<TIn, T, TResult, TSelector, TStage>(_stage, selector));
+        => new(_items, new SelectStructStage<TIn, T, TResult, TSelector, TStage>(_stage, selector), _degree);
 
     /// <summary>The number of items.</summary>
     public int Count() => Run<int, CountTerminal<T>>(default);
@@ -136,7 +153,7 @@ public ref struct ParallelQuery<TIn, TItems, T, TStage>
     internal TPartial Run<TPartial, TTerminal>(TTerminal terminal)
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<T, TPartial>, allows ref struct
-        => _items.Run<T, TStage, TPartial, TTerminal>(_stage, terminal);
+        => _items.Run<T, TStage, TPartial, TTerminal>(_stage, terminal, _degree);
 }
 
 // The sources. A span, a List and an ArenaList are cut into one chunk per
@@ -270,11 +287,11 @@ public readonly struct SlotItems<T, TSlots> : IParallelItems<T> where TSlots : s
 
     internal SlotItems(TSlots slots) => _slots = slots;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.RunRanges<T, SlotRanges<T, TSlots>, SlotSource<T, TSlots>, TOut, TStage, TPartial, TTerminal>(new SlotRanges<T, TSlots>(_slots), stage, terminal);
+        => SeqParallel.RunRanges<T, SlotRanges<T, TSlots>, SlotSource<T, TSlots>, TOut, TStage, TPartial, TTerminal>(new SlotRanges<T, TSlots>(_slots), stage, terminal, degree);
 }
 
 /// <summary>The slots of a Dict with a comparer, as pairs.</summary>
@@ -476,12 +493,12 @@ public readonly struct PriorityQueueItems<TElement, TPriority, TComparer> : IPar
 
     internal PriorityQueueItems(ArenaPriorityQueue<TElement, TPriority, TComparer> queue) => _queue = queue;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<(TElement Element, TPriority Priority), TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
         => SeqParallel.RunRanges<(TElement Element, TPriority Priority), PriorityQueueRanges<TElement, TPriority, TComparer>, PriorityQueueSource<TElement, TPriority, TComparer>, TOut, TStage, TPartial, TTerminal>(
-            new PriorityQueueRanges<TElement, TPriority, TComparer>(_queue), stage, terminal);
+            new PriorityQueueRanges<TElement, TPriority, TComparer>(_queue), stage, terminal, degree);
 }
 
 /// <summary>The slots of a Pool, as items.</summary>
@@ -561,11 +578,11 @@ public readonly struct RefListItems<T> : IParallelItems<T> where T : class
 
     internal RefListItems(RefList<T> list) => _list = list;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.RunRanges<T, RefListRanges<T>, RefListSource<T>, TOut, TStage, TPartial, TTerminal>(new RefListRanges<T>(_list), stage, terminal);
+        => SeqParallel.RunRanges<T, RefListRanges<T>, RefListSource<T>, TOut, TStage, TPartial, TTerminal>(new RefListRanges<T>(_list), stage, terminal, degree);
 }
 
 /// <summary>The bits of a BitArray, in chunks.</summary>
@@ -575,11 +592,11 @@ public readonly struct BitArrayItems : IParallelItems<bool>
 
     internal BitArrayItems(BitArray bits) => _bits = bits;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<bool, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.RunRanges<bool, BitArrayRanges, BitArraySource, TOut, TStage, TPartial, TTerminal>(new BitArrayRanges(_bits), stage, terminal);
+        => SeqParallel.RunRanges<bool, BitArrayRanges, BitArraySource, TOut, TStage, TPartial, TTerminal>(new BitArrayRanges(_bits), stage, terminal, degree);
 }
 
 /// <summary>The items of a span, in chunks.</summary>
@@ -589,11 +606,11 @@ public readonly ref struct SpanItems<T> : IParallelItems<T>
 
     internal SpanItems(ReadOnlySpan<T> span) => _span = span;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_span, stage, terminal);
+        => SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_span, stage, terminal, degree);
 }
 
 /// <summary>The items of a List, in chunks, read when the query runs.</summary>
@@ -603,7 +620,7 @@ public readonly struct ListItems<T> : IParallelItems<T>
 
     internal ListItems(List<T> list) => _list = list;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
@@ -617,7 +634,7 @@ public readonly struct ListItems<T> : IParallelItems<T>
         TPartial result;
         // SAFETY: the span is read only while Run runs; the check below
         // catches a lambda that resized the list meanwhile.
-        unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
+        unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal, degree); }
         if (_list.Count != count || _list.Capacity != capacity)
             throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
         return result;
@@ -631,14 +648,14 @@ public readonly struct ArenaListItems<T> : IParallelItems<T> where T : unmanaged
 
     internal ArenaListItems(ArenaList<T> list) => _list = list;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
     {
         // SAFETY: an item a lambda adds meanwhile isn't read, and a grown
         // ArenaList keeps its old buffer until the arena is reset.
-        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_list.AsSpan(), stage, terminal); }
+        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_list.AsSpan(), stage, terminal, degree); }
     }
 }
 
@@ -649,11 +666,11 @@ public readonly struct ArenaQueueItems<T> : IParallelItems<T> where T : unmanage
 
     internal ArenaQueueItems(ArenaQueue<T> queue) => _queue = queue;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal);
+        => SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal, degree);
 }
 
 /// <summary>
@@ -666,14 +683,14 @@ public readonly struct ArenaStackItems<T> : IParallelItems<T> where T : unmanage
 
     internal ArenaStackItems(ArenaStack<T> stack) => _stack = stack;
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
     {
         // SAFETY: as ArenaListItems: an item a lambda pushes meanwhile isn't
         // read, and a grown list keeps its old buffer until the arena's reset.
-        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_stack.Items.AsSpan(), stage, terminal); }
+        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_stack.Items.AsSpan(), stage, terminal, degree); }
     }
 }
 
@@ -694,11 +711,11 @@ public readonly struct CollectionItems<T, TCollection, TEnumerator> : IParallelI
         _items = items;
     }
 
-    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.RunEnumerated<T, TCollection, TEnumerator, TOut, TStage, TPartial, TTerminal>(_collection, _items, stage, terminal);
+        => SeqParallel.RunEnumerated<T, TCollection, TEnumerator, TOut, TStage, TPartial, TTerminal>(_collection, _items, stage, terminal, degree);
 }
 
 /// <summary>A min or max over one chunk, which may have had no items.</summary>
@@ -1069,6 +1086,10 @@ public struct BestLongTerminal : ISeqTerminal<long, SeqBest<long>>
 
 internal static class SeqParallel
 {
+    // The most threads a query uses: WithDegreeOfParallelism's degree, or
+    // one per processor. A chunk still has at least MinChunk items.
+    static int Threads(int degree) => degree > 0 ? degree : Parallel.ProcessorCount;
+
     // The fewest items a chunk gets: below that, starting a thread costs
     // more than it saves.
     internal const int MinChunk = 2048;
@@ -1088,15 +1109,15 @@ internal static class SeqParallel
         public TPartial* Results; // one per chunk
     }
 
-    internal static TPartial Run<TIn, T, TStage, TPartial, TTerminal>(ReadOnlySpan<TIn> span, TStage stage, TTerminal terminal)
+    internal static TPartial Run<TIn, T, TStage, TPartial, TTerminal>(ReadOnlySpan<TIn> span, TStage stage, TTerminal terminal, int degree)
         where TStage : ISeqStage<TIn, T>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<T, TPartial>, allows ref struct
-        => RunRanges<TIn, SpanRanges<TIn>, SpanSource<TIn>, T, TStage, TPartial, TTerminal>(new SpanRanges<TIn>(span), stage, terminal);
+        => RunRanges<TIn, SpanRanges<TIn>, SpanSource<TIn>, T, TStage, TPartial, TTerminal>(new SpanRanges<TIn>(span), stage, terminal, degree);
 
     // Items read by index (a span, a BitArray): cut into one chunk per
     // processor, each run as a query over its range, combined in order.
-    internal static TPartial RunRanges<TIn, TRanges, TSource, T, TStage, TPartial, TTerminal>(TRanges ranges, TStage stage, TTerminal terminal)
+    internal static TPartial RunRanges<TIn, TRanges, TSource, T, TStage, TPartial, TTerminal>(TRanges ranges, TStage stage, TTerminal terminal, int degree)
         where TRanges : ISeqRanges<TIn, TSource>, allows ref struct
         where TSource : ISeqSource<TIn>, allows ref struct
         where TStage : ISeqStage<TIn, T>, allows ref struct
@@ -1104,7 +1125,7 @@ internal static class SeqParallel
         where TTerminal : ISeqTerminal<T, TPartial>, allows ref struct
     {
         int length = ranges.Length;
-        int chunks = Math.Min(Parallel.ProcessorCount, Math.Max(1, length / MinChunk));
+        int chunks = Math.Min(Threads(degree), Math.Max(1, length / MinChunk));
         if (chunks == 1)
             return stage.Run<TSource, TPartial, TTerminal>(new Query<TIn, TSource>(ranges.Range(0, length)), terminal);
         unsafe
@@ -1187,14 +1208,14 @@ internal static class SeqParallel
     // throw or not, as with PLINQ. The enumerator still checks for changes:
     // a lambda that changes the collection stops the program with .NET's
     // message.
-    internal static TPartial RunEnumerated<TIn, TCollection, TEnumerator, T, TStage, TPartial, TTerminal>(TCollection collection, TEnumerator items, TStage stage, TTerminal terminal)
+    internal static TPartial RunEnumerated<TIn, TCollection, TEnumerator, T, TStage, TPartial, TTerminal>(TCollection collection, TEnumerator items, TStage stage, TTerminal terminal, int degree)
         where TCollection : class, IReadOnlyCollection<TIn>
         where TEnumerator : struct, IEnumerator<TIn>
         where TStage : ISeqStage<TIn, T>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<T, TPartial>, allows ref struct
     {
-        int threads = Math.Min(Parallel.ProcessorCount, Math.Max(1, collection.Count / MinChunk));
+        int threads = Math.Min(Threads(degree), Math.Max(1, collection.Count / MinChunk));
         if (threads == 1)
             return stage.Run<CollectionSource<TIn, TCollection, TEnumerator>, TPartial, TTerminal>(
                 new Query<TIn, CollectionSource<TIn, TCollection, TEnumerator>>(new CollectionSource<TIn, TCollection, TEnumerator>(collection, items)), terminal);

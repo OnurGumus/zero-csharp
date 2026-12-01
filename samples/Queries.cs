@@ -444,6 +444,24 @@ public static class Program
             && many.AsQuery().AsParallel().Select(threshold, static (t, x) => (long)x * t).Sum() == many.AsQuery().Sum() * (long)threshold
             && numbers.AsQuery().AsParallel().Where(7, static (min, x) => x >= min).Select(2, static (k, x) => x * k).Sum() == 2 * (8 + 9 + 7));
         Check("parallel over a few items, in one piece", numbers.AsQuery().AsParallel().Sum() == 39);
+        // WithDegreeOfParallelism caps the threads, as PLINQ's: the answers
+        // stay the query's, however many there are (more than the processors
+        // too), also after Where, over a List and over a collection read in
+        // batches.
+        long degreeSum = many.AsQuery().Where(static x => x > 0).Select(static x => (long)x).Sum();
+        bool sameAnswers = true;
+        foreach (int degree in new[] { 1, 2, 16, Parallel.ProcessorCount })
+        {
+            sameAnswers &= many.AsQuery().AsParallel().WithDegreeOfParallelism(degree).Sum() == many.AsQuery().Sum()
+                && many.AsQuery().AsParallel().Where(static x => x > 0).WithDegreeOfParallelism(degree)
+                       .Select(static x => (long)x).Sum() == degreeSum
+                && many.AsQuery().AsParallel().WithDegreeOfParallelism(degree).Min() == -500;
+        }
+        List<int> degreeList = new() { 3, 1, 2 };
+        Dictionary<int, int> degreeDict = new() { [1] = 10, [2] = 20 };
+        Check("parallel WithDegreeOfParallelism", sameAnswers
+            && degreeList.AsQuery().AsParallel().WithDegreeOfParallelism(2).Max() == 3
+            && degreeDict.AsQuery().AsParallel().WithDegreeOfParallelism(3).Select(static p => p.Value).Sum() == 30);
         // Each collection is made in an arena's object scope, and freed
         // by its Reset, so the Pico 2 holds one at a time.
         Arena collections = Arena.Create((nuint)(Parallel.ProcessorCount > 1 ? 128 * 1024 : 16 * 1024));
