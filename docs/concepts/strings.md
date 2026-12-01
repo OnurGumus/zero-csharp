@@ -13,8 +13,15 @@ you chose**.
 
 ## What the core library's string has
 
-zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `IsNullOrEmpty`, `switch` on
-strings, and .NET's casing and comparing (see [Change case and compare](#change-case-and-compare)). String literals, static string fields and static string arrays work. `a + b`
+zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `string.Empty`,
+`IsNullOrEmpty`, `IsNullOrWhiteSpace`, `switch` on strings, and .NET's casing and comparing (see
+[Change case and compare](#change-case-and-compare)). It has .NET 11's searches too, with all their
+overloads for `char`, `string` and `Rune`: `Contains`, `StartsWith`, `EndsWith`, `IndexOf`,
+`LastIndexOf`, `IndexOfAny` and `LastIndexOfAny`, plus `CopyTo`, `TryCopyTo` and `ToCharArray`. As in
+.NET, the ones that take a `string` and no `StringComparison` follow the current culture, which
+compares ordinally until a program sets `CultureInfo.CurrentCulture`; pass
+`StringComparison.Ordinal` to compare char by char whatever the culture. String literals, static
+string fields and static string arrays work. `a + b`
 works too, but it allocates with `calloc` and is never freed, like every allocation the core library
 makes outside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena). Use it for
 strings built once; in a loop, use the arena versions below.

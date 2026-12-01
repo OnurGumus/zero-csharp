@@ -1,6 +1,7 @@
 PASS no arena: allocating calls fail cleanly (4 checks)
 PASS spans: compare, search, slice (27 checks)
 PASS spans: trim and split (9 checks)
+PASS string: search, copy (29 checks)
 PASS parse (10 checks)
 PASS parse: int, ulong, hex (12 checks)
 PASS parse: double (18 checks)
