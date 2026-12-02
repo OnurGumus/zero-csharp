@@ -26,9 +26,36 @@ namespace System.Runtime
         {
             if (length < 0)
                 Environment.FailFast("Negative array length");
-            object array = Allocate(type, type->BaseSize + (nuint)(uint)length * type->ComponentSize);
+            object array = Allocate(type, ArraySize(type, length));
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;
+        }
+
+        // The header plus length elements, in bytes, or a stop as when memory
+        // runs out if that doesn't fit in a nuint: with 32-bit or 16-bit
+        // pointers, BaseSize + length * ComponentSize could wrap to a small
+        // size ("x".PadLeft(int.MaxValue)) and the object be written past
+        // its end. Each pointer size gets the check it needs, decided while
+        // compiling: none with 64 bits, a 64-bit product with 32, and with 16
+        // (the C64) a length limit first, so the product fits in 32 bits.
+        private static nuint ArraySize(MethodTable* type, int length)
+        {
+            uint component = type->ComponentSize;
+            if (sizeof(nuint) == 8)
+                return type->BaseSize + (nuint)(uint)length * component;
+            if (sizeof(nuint) == 4)
+            {
+                ulong size = (ulong)type->BaseSize + (ulong)(uint)length * component;
+                if (size > uint.MaxValue)
+                    Environment.FailFast("Out of memory");
+                return (nuint)size;
+            }
+            if ((uint)length > 0xFFFF)
+                Environment.FailFast("Out of memory");
+            uint small = (uint)type->BaseSize + (uint)length * component;
+            if (small > 0xFFFF)
+                Environment.FailFast("Out of memory");
+            return (nuint)small;
         }
 
         [RuntimeExport("RhpNewArrayFast")]
