@@ -188,6 +188,18 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_FIBER_WATCHDOG: 1
         run: ./test.sh
+      # lib/'s cross-thread close races (sockets, Catch.Run), each forced by a
+      # test hook that only this build has (ZERO_TEST_HOOKS, lib/TestHooks.cs):
+      # samples/NetworkRaces.cs, checked against its expected output.
+      - name: Test the socket close races with the test hooks
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          ZERO_TEST_HOOKS: 1
+        run: |
+          ./build.sh NetworkRaces
+          bin/NetworkRaces | tee bin/NetworkRaces.out
+          diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
       - name: Test with guard pages after every allocation
         if: matrix.arch == 'arm64'
         working-directory: zero-csharp

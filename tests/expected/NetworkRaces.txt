@@ -1,0 +1,5 @@
+PASS Wake pipe: byte between read and clear (1 checks)
+PASS First wait of a thread, closed before its pipe (3 checks)
+PASS First poll of a fiber's thread, closed before its pipe (3 checks)
+PASS Catch.Run takes a socket as a call finishes (3 checks)
+PASS Renew while a Catch.Run takes the socket (6 checks)
