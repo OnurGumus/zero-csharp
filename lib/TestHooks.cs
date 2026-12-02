@@ -1,0 +1,40 @@
+// Test-only hooks (build with ZERO_TEST_HOOKS=1, see build.sh): each is a
+// point in lib/'s cross-thread close code where a test can run something, to
+// force one interleaving of two threads that a stress test only hits now and
+// then. Without the define this file and every call of a hook are compiled
+// out, so no program grows. samples/NetworkRaces.cs uses them.
+#if ZERO_TEST_HOOKS
+namespace System.Net.Sockets;
+
+public static class SocketTestHooks
+{
+    // SocketNative.Wait (outside a fiber) and Fiber.PollIO (with fibers
+    // waiting), on a thread, just before it makes its wake pipe: a Close from
+    // another thread can come now, and writes to no pipe of this thread.
+    public static delegate*<void> BeforeWakePipe;
+
+    // Wakes.Woken, between reading the pipe and clearing its Pending flag.
+    public static delegate*<void> BetweenReadAndClear;
+
+    // Catch.CloseAll, after it has taken the records (their Uses went up,
+    // Taken is set) and before it decides who closes each.
+    public static delegate*<void> AfterTake;
+
+    // Socket.Renew, once the new socket (its number is the argument) exists
+    // and before the old one is replaced.
+    public static delegate*<int, void> AfterRenewCreate;
+
+    // What a test may ask of lib/'s internals.
+    public static void WakeAll() => Wakes.All();
+    public static int WakeFd() => Wakes.Fd();
+    public static void WakeWoken() => Wakes.Woken();
+    public static bool WakeReadable() => SocketNative.Readable(Wakes.Fd());
+    public static int Busy(Socket socket) => socket.BusyCalls;
+    public static SocketError Renew(Socket socket) => socket.Renew();
+}
+
+public partial class Socket
+{
+    internal int BusyCalls => System.Threading.Volatile.Read(ref _busy);
+}
+#endif

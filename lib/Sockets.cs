@@ -500,6 +500,10 @@ public partial class Socket : IDisposable
         SocketError error = SocketNative.Create(AddressFamily, SocketType, ProtocolType, out int fd);
         if (error != SocketError.Success)
             return error;
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.AfterRenewCreate != null)
+            unsafe { SocketTestHooks.AfterRenewCreate(fd); } // SAFETY: a test's static method
+#endif
         SocketNative.CopyOptions(old, fd, AddressFamily == AddressFamily.InterNetworkV6, SocketType == SocketType.Stream);
         if (!Catch.Reopened(_ticket, fd))
         {
@@ -1329,6 +1333,10 @@ static class Wakes
             // which the caller looks at after this.
             byte* buffer = stackalloc byte[16];
             read(wake->Read, buffer, 16);
+#if ZERO_TEST_HOOKS
+            if (SocketTestHooks.BetweenReadAndClear != null)
+                unsafe { SocketTestHooks.BetweenReadAndClear(); } // SAFETY: a test's static method
+#endif
             System.Threading.Volatile.Write(ref wake->Pending, 0);
         }
     }
@@ -1536,6 +1544,10 @@ static class SocketNative
             // fd, and this thread's wake pipe: Close on another thread
             // writes to it (WakeAll).
             long* entries = stackalloc long[2];
+#if ZERO_TEST_HOOKS
+            if (SocketTestHooks.BeforeWakePipe != null)
+                unsafe { SocketTestHooks.BeforeWakePipe(); } // SAFETY: a test's static method
+#endif
             int wake = Wakes.Fd();
             int count = wake >= 0 ? 2 : 1;
             // MillisecondsUntil gives at most 1000 s at a time: poll again
@@ -1569,6 +1581,21 @@ static class SocketNative
             }
         }
     }
+
+#if ZERO_TEST_HOOKS
+    // Whether fd has something to read now (SocketTestHooks).
+    internal static bool Readable(int fd)
+    {
+        unsafe
+        {
+            // SAFETY: one pollfd (8 bytes) on this stack.
+            long entry = 0;
+            *(int*)&entry = fd;
+            *((short*)&entry + 2) = POLLIN;
+            return poll(&entry, 1, 0) > 0 && *((short*)&entry + 3) != 0;
+        }
+    }
+#endif
 
     // Fiber.Run polls through Fiber.Poll: set it before anything waits.
     internal static void UsePoll()

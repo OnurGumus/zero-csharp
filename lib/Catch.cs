@@ -766,6 +766,10 @@ public static class Catch
                 handle->Taken = true;
             }
             Unlock();
+#if ZERO_TEST_HOOKS
+            if (System.Net.Sockets.SocketTestHooks.AfterTake != null)
+                unsafe { System.Net.Sockets.SocketTestHooks.AfterTake(); } // SAFETY: a test's static method
+#endif
             while (taken != null)
             {
                 OpenHandle* next = taken->Next;

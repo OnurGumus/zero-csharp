@@ -695,6 +695,10 @@ public static partial class Fiber
             // SAFETY: the waiters are parked fibers' records; PollFds has
             // room for PollCapacity entries of 8 bytes.
             int n = s->IoWaiting;
+#if ZERO_TEST_HOOKS
+            if (n > 0 && System.Net.Sockets.SocketTestHooks.BeforeWakePipe != null)
+                unsafe { System.Net.Sockets.SocketTestHooks.BeforeWakePipe(); } // SAFETY: a test's static method
+#endif
             // This thread's wake pipe, last in the array: Socket.Close on
             // another thread writes to it (Closing).
             int wake = Closing.WakeFd != null ? Closing.WakeFd() : -1;
