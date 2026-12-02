@@ -134,6 +134,22 @@ public static class Program
     static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
     static readonly double[] s_negativeZeros = { -0.0, -0.0 };
     static readonly int[] s_repeats = { 5, 3, 8, 3, 9, 5, 7, 8 };
+    static readonly Order[] s_sales =
+    {
+        new Order { Id = 1, Customer = 7, Amount = 120 },
+        new Order { Id = 2, Customer = 3, Amount = 40 },
+        new Order { Id = 3, Customer = 7, Amount = 300 },
+        new Order { Id = 4, Customer = 5, Amount = 75 },
+        new Order { Id = 5, Customer = 3, Amount = 210 },
+        new Order { Id = 6, Customer = 5, Amount = 75 },
+    };
+    static readonly (double Value, int Position)[] s_numbered =
+        { (1, 0), (double.NaN, 1), (-0.0, 2), (0.0, 3), (-1, 4), (double.NaN, 5), (0.0, 6), (-0.0, 7) };
+    static int s_keyCalls;
+    static int s_thenCalls;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int[] NoNumbers() => [];
     static readonly double[] s_zeros = { 0.0, -0.0, double.NaN, 1, double.NaN, 1 };
 
     // Whether a query gives exactly these items.
@@ -327,6 +343,331 @@ public static class Program
         return checksum;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    // Gives back its big array, which the List<T> checks read too.
+    static int[] CheckAsParallel(int[] numbers, int threshold)
+    {
+        // AsParallel: chunks on every processor, combined in order; each
+        // answer must be the one-piece query's (these sums don't overflow).
+        // A chunk is at least 2048 items: 8 chunks of ints, 3 of longs and
+        // doubles (160 KB in all, so the Pico 2's 520 KB holds them).
+        int[] many = new int[8 * 2048];
+        long[] manyLongs = new long[3 * 2048];
+        double[] manyDoubles = new double[manyLongs.Length];
+        for (int i = 0; i < many.Length; i++)
+            many[i] = (i * 7919 % 1000 - 500) * Opaque(1);
+        for (int i = 0; i < manyLongs.Length; i++)
+        {
+            manyLongs[i] = many[i] * 3_000_000_000L;
+            manyDoubles[i] = many[i];
+        }
+        Check("parallel Sum", many.AsQuery().AsParallel().Sum() == many.AsQuery().Sum()
+            && manyLongs.AsQuery().AsParallel().Sum() == manyLongs.AsQuery().Sum()
+            && manyDoubles.AsQuery().AsParallel().Sum() == manyDoubles.AsQuery().Sum());
+        // docs:parallel
+        // Each processor runs the query over a chunk of `many`; the chunks'
+        // sums are then added in order.
+        long threes = many.AsQuery().AsParallel()
+                          .Where(static x => x % 3 == 0)
+                          .Select(static x => (long)x * x)
+                          .Sum();
+        // docs:end
+        Check("parallel Where, Select, Sum",
+            threes == many.AsQuery().Where(static x => x % 3 == 0).Select(static x => (long)x * x).Sum());
+        Check("parallel struct operators",
+            many.AsQuery().AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+            == many.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum());
+        Check("parallel Count", many.AsQuery().AsParallel().Count() == many.Length
+            && many.AsQuery().AsParallel().Where(static x => x > 400).Count() == many.AsQuery().Where(static x => x > 400).Count());
+        Check("parallel Min, Max", many.AsQuery().AsParallel().Min() == -500 && many.AsQuery().AsParallel().Max() == 499
+            && manyLongs.AsQuery().AsParallel().Where(static x => x > 0).Min() == 3_000_000_000L
+            && many.AsQuery().AsParallel().Select(static x => -x).Max() == 500);
+        Check("parallel Where and Select with state", many.AsQuery().AsParallel().Where(threshold, static (t, x) => x > t * 100).Count()
+                == many.AsQuery().Where(threshold, static (t, x) => x > t * 100).Count()
+            && many.AsQuery().AsParallel().Select(threshold, static (t, x) => (long)x * t).Sum() == many.AsQuery().Sum() * (long)threshold
+            && numbers.AsQuery().AsParallel().Where(7, static (min, x) => x >= min).Select(2, static (k, x) => x * k).Sum() == 2 * (8 + 9 + 7));
+        Check("parallel over a few items, in one piece", numbers.AsQuery().AsParallel().Sum() == 39);
+        // Each collection is made in an arena's object scope, and freed
+        // by its Reset, so the Pico 2 holds one at a time.
+        Arena collections = Arena.Create((nuint)(Parallel.ProcessorCount > 1 ? 128 * 1024 : 16 * 1024));
+        bool collectionsOk = true;
+        for (int kind = 0; kind < 5; kind++)
+        {
+            Arena.ObjectScope objects;
+            // SAFETY: nothing made inside is kept past the Reset.
+            unsafe { objects = collections.AllocateObjectsHere(); }
+            using (objects)
+                collectionsOk &= ParallelCollection(kind, many);
+            unsafe { collections.Reset(); } // SAFETY: see above.
+        }
+        Check("Dictionary, Keys, Values, HashSet, Queue, Stack AsParallel", collectionsOk);
+        BitArray thirds = new(4 * 2048);
+        for (int i = 0; i < thirds.Length; i += 3)
+            thirds[i] = true;
+        Check("BitArray AsParallel", thirds.AsQuery().AsParallel().Where(static b => b).Count() == 2731
+            && thirds.AsQuery().AsParallel().Count() == 8192 && thirds.AsQuery().AsParallel().Select(static b => b ? 1 : 0).Sum() == 2731);
+        Dictionary<string, int> ages = new() { ["Ada"] = 36, ["Grace"] = 85 };
+        Check("a few items of a collection, in one piece", ages.AsQuery().AsParallel().Select(static p => p.Value).Sum() == 121
+            && new HashSet<long>().AsQuery().AsParallel().Sum() == 0 && new Queue<int>().AsQuery().AsParallel().Count() == 0);
+        long parallelSum = ParallelPositives(many); // allocates the lambdas
+        long beforeParallel = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 100; i++)
+            parallelSum += ParallelPositives(many);
+        long parallelAllocated = GC.GetTotalAllocatedBytes() - beforeParallel;
+        if (parallelAllocated != 0)
+            Console.WriteLine($"  allocated {parallelAllocated} bytes");
+        Check("parallel queries allocate nothing", parallelAllocated == 0
+            && parallelSum == 101 * many.AsQuery().Where(static x => x > 0).Select(static x => (long)x).Sum());
+        Section("AsParallel");
+        return many;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckLists(int[] numbers, int threshold, int[] six, int[] many)
+    {
+
+        // A List<T> is read with its enumerator, as .NET reads it: the
+        // shortcuts and vectors of a span, and (Guards) a change to the list
+        // while a query runs stops it, as on .NET.
+        List<int> sixItems = new();
+        foreach (int x in six)
+            sixItems.Add(x);
+        Check("List Where, Select, Sum", sixItems.AsQuery().Where(static x => x % 2 == 0).Select(static x => x * x).Sum() == 4 + 16 + 36);
+        Check("List with state and structs", sixItems.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 2
+            && sixItems.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 36);
+        Check("List counts", sixItems.AsQuery().Count() == 6 && sixItems.AsQuery().Skip(Opaque(4)).Count() == 2
+            && sixItems.AsQuery().Skip(100).Count() == 0 && sixItems.AsQuery().Skip(2).Take(3).Count() == 3);
+        Check("List Select, Count", Selected(sixItems.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("List Select, Skip", Selected(sixItems.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 2));
+        Check("List Skip then read", sixItems.AsQuery().Skip(Opaque(4)).TryFirst(out int fifthItem) && fifthItem == 5);
+        // The list copies `many` (64 KB) where there are threads for it; on
+        // the microcontrollers, the part that fits beside it.
+        ReadOnlySpan<int> listed = many.AsSpan(0, Parallel.ProcessorCount > 1 ? many.Length : 1024);
+        List<int> manyItems = new(listed.Length);
+        foreach (int x in listed)
+            manyItems.Add(x);
+        Check("List Sum, Min, Max in vectors", manyItems.AsQuery().Sum() == listed.AsQuery().Sum()
+            && manyItems.AsQuery().Min() == listed.AsQuery().Min()
+            && manyItems.AsQuery().Max() == listed.AsQuery().Max()
+            && manyItems.AsQuery().Skip(1).Sum() == listed.AsQuery().Skip(1).Sum());
+        Check("List AsParallel", manyItems.AsQuery().AsParallel().Sum() == listed.AsQuery().Sum()
+            && manyItems.AsQuery().AsParallel().Where(static x => x > 400).Count() == listed.AsQuery().Where(static x => x > 400).Count()
+            && manyItems.AsQuery().AsParallel().Min() == listed.AsQuery().Min()
+            && manyItems.AsQuery().AsParallel().Select(static x => -x).Max() == -listed.AsQuery().Min()
+            && manyItems.AsQuery().AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+                == listed.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+            && sixItems.AsQuery().AsParallel().Sum() == 21);
+        List<string> names = new() { "Ada", "Grace", "Barbara", "Joan" };
+        Check("List of strings", names.AsQuery().Where(static s => s.Length > 3).Count() == 3
+            && names.AsQuery().Select(static s => s.Length).Sum() == 19);
+        List<int> none = new();
+        Check("empty List", none.AsQuery().Count() == 0 && !none.AsQuery().TryFirst(out _) && none.AsQuery().Sum() == 0);
+        int listTotal = 0;
+        foreach (int x in from item in sixItems.AsQuery() where item > 3 select item * 2)
+            listTotal += x;
+        Check("List in query syntax", listTotal == 8 + 10 + 12);
+        long listChecksum = ListQueries(sixItems); // allocates the lambdas
+        long beforeList = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++)
+            listChecksum += ListQueries(sixItems);
+        Check("List queries allocate nothing", GC.GetTotalAllocatedBytes() == beforeList
+            && listChecksum == 1001 * ListQueries(sixItems));
+        Section("List<T>");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckCollections(int[] numbers, int threshold, int[] six)
+    {
+
+        // A Dictionary (and its Keys and Values), a HashSet, a Queue and a
+        // Stack are read with their enumerators. Count is the collection's,
+        // and as on .NET 11 (whose counts these are), Skip over a Select of
+        // one still runs the selector for the items it skips.
+        Dictionary<int, int> byId = new();
+        HashSet<int> sixSet = new();
+        Queue<int> sixQueue = new();
+        Stack<int> sixStack = new();
+        foreach (int x in six)
+        {
+            byId[x] = x;
+            sixSet.Add(x);
+            sixQueue.Enqueue(x);
+            sixStack.Push(7 - x); // 1 on top
+        }
+        Check("Dictionary Where, Select, Sum", byId.AsQuery().Where(static p => p.Key % 2 == 0).Select(static p => p.Value * p.Value).Sum() == 4 + 16 + 36);
+        Check("collections with state and structs", sixSet.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 2
+            && sixQueue.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 36
+            && byId.Values.AsQuery().Select(threshold, static (t, x) => x * t).Sum() == 21 * threshold);
+        Check("collection counts", byId.AsQuery().Count() == 6 && byId.Keys.AsQuery().Skip(Opaque(4)).Count() == 2
+            && sixStack.AsQuery().Skip(100).Count() == 0 && sixQueue.AsQuery().Skip(2).Take(3).Count() == 3);
+        Check("Dictionary Select, Count", Selected(byId.AsQuery().Select(s_valueTimes10).Count(), 6, 6));
+        Check("Dictionary Select, Skip", Selected(byId.AsQuery().Select(s_valueTimes10).Skip(4).Sum(), 110, 6));
+        Check("Keys Select, Skip", Selected(byId.Keys.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 6));
+        Check("Values Select, Count", Selected(byId.Values.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("HashSet Select, Skip", Selected(sixSet.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 6));
+        Check("Queue Select, Count", Selected(sixQueue.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("Stack Select, Take", Selected(sixStack.AsQuery().Select(s_times10).Take(2).Sum(), 30, 2));
+        Check("Stack newest first, Queue oldest first", sixStack.AsQuery().TryFirst(out int top) && top == 1
+            && sixQueue.AsQuery().Skip(5).TryFirst(out int newest) && newest == 6);
+        Dictionary<string, int> born = new() { ["Ada"] = 1815, ["Grace"] = 1906, ["Joan"] = 1937 };
+        Check("Dictionary of strings, Min, Max", born.AsQuery().Where(static p => p.Key.Length > 3).Select(static p => p.Value).Min() == 1906
+            && born.Values.AsQuery().Max() == 1937 && born.Keys.AsQuery().Select(static k => k.Length).Sum() == 12);
+        Check("empty collections", new HashSet<int>().AsQuery().Count() == 0 && !new Queue<long>().AsQuery().TryFirst(out _)
+            && new Dictionary<int, int>().Values.AsQuery().Sum() == 0);
+        int fromSet = 0;
+        foreach (int x in from item in sixSet.AsQuery() where item > 3 select item * 2)
+            fromSet += x;
+        Check("HashSet in query syntax", fromSet == 8 + 10 + 12);
+        long collectionChecksum = CollectionQueries(byId, sixSet); // allocates the lambdas
+        long beforeCollections = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++)
+            collectionChecksum += CollectionQueries(byId, sixSet);
+        Check("collection queries allocate nothing", GC.GetTotalAllocatedBytes() == beforeCollections
+            && collectionChecksum == 1001 * CollectionQueries(byId, sixSet));
+        // A BitArray is read by index: .NET's LINQ reads it through
+        // Cast<bool>(), whose counts these are.
+        BitArray oddBits = new(6);
+        for (int i = 1; i < 6; i += 2)
+            oddBits[i] = true;
+        Check("BitArray Where, Count, Skip", oddBits.AsQuery().Where(static b => b).Count() == 3
+            && oddBits.AsQuery().Count() == 6 && oddBits.AsQuery().Skip(Opaque(4)).Count() == 2
+            && new BitArray(0).AsQuery().Count() == 0 && oddBits.AsQuery().Skip(1).TryFirst(out bool second) && second);
+        Check("BitArray Select, Skip, Count", Selected(oddBits.Select(s_bitTimes10).Skip(4).Sum(), 10, 2)
+            && Selected(oddBits.Select(s_bitTimes10).Count(), 6, 6));
+        Check("BitArray Where and Select with state and structs", oddBits.Where(static b => !b).Count() == 3
+            && oddBits.Where(true, static (want, b) => b == want).Count() == 3
+            && oddBits.Select(threshold, static (t, b) => b ? t : 0).Sum() == 3 * threshold
+            && oddBits.Where(new IsSet()).Count() == 3);
+        string hello = "Hello, World";
+        Check("string AsQuery, Where, Select, AsParallel", hello.AsQuery().Count() == 12
+            && hello.AsQuery().Where(static c => char.IsUpper(c)).Count() == 2 && hello.AsQuery().Select(static c => (int)c).Max() == 'r'
+            && hello.AsQuery().Where(',', static (comma, c) => c == comma).Count() == 1
+            && hello.AsQuery().Select(1, static (k, c) => c == 'l' ? k : 0).Sum() == 3 && hello.AsQuery().Where(new IsLetterO()).Count() == 2
+            && hello.AsQuery().AsParallel().Where(static c => c == 'o').Count() == 2 && "".AsQuery().Count() == 0);
+        Section(".NET collections");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckAggregates(int[] numbers, Arena arena)
+    {
+
+        // The answers are .NET 11's LINQ on the same items.
+        ArenaList<KeyValuePair<int, int>> counts = s_orders.AsQuery().CountBy(arena, static o => o.Customer);
+        Check("CountBy", counts.Count == 3 && counts.Get(0).Key == 7 && counts.Get(0).Value == 2
+            && counts.Get(1).Key == 3 && counts.Get(1).Value == 2 && counts.Get(2).Key == 5 && counts.Get(2).Value == 1);
+        ArenaList<KeyValuePair<int, int>> totals = s_orders.AsQuery().AggregateBy(arena, static o => o.Customer, 0, static (sum, o) => sum + o.Amount);
+        Check("AggregateBy", totals.Count == 3 && totals.Get(0).Value == 420 && totals.Get(1).Value == 250 && totals.Get(2).Value == 75);
+        totals = s_orders.AsQuery().AggregateBy(arena, static o => o.Customer, static key => key * 1000, static (sum, o) => sum + o.Amount);
+        Check("AggregateBy with a seed per key", totals.Count == 3 && totals.Get(0).Value == 7420
+            && totals.Get(1).Value == 3250 && totals.Get(2).Key == 5 && totals.Get(2).Value == 5075);
+        Check("Average", numbers.AsQuery().Average() == 4.875 && numbers.AsQuery().Where(static x => x > 2).Average() == 6
+            && s_longs.AsQuery().Average() == 2.3333333333333335 && s_doubles.AsQuery().Average() == 0);
+        Check("Sum, Min, Max, Average of a selector", s_orders.AsQuery().Sum(static o => o.Amount) == 745
+            && s_orders.AsQuery().Sum(static o => (long)o.Amount * int.MaxValue) == 1599875317015
+            && s_orders.AsQuery().Sum(static o => o.Amount / 3.0) == 248.33333333333334
+            && s_orders.AsQuery().Min(static o => o.Amount) == 40 && s_orders.AsQuery().Max(static o => o.Amount) == 300
+            && s_orders.AsQuery().Min(static o => -(long)o.Amount) == -300
+            && s_orders.AsQuery().Average(static o => o.Amount) == 149
+            && s_orders.AsQuery().Average(static o => o.Amount / 7.0) == 21.285714285714285);
+        Check("NaN in Min and Max of a selector", s_orders.AsQuery().Max(static o => o.Id == 1 ? double.NaN : o.Amount) == 300
+            && double.IsNaN(s_orders.AsQuery().Min(static o => o.Id == 4 ? double.NaN : o.Amount)));
+        Check("MinBy, MaxBy: the first on a tie", s_orders.AsQuery().MinBy(static o => o.Customer).Id == 2
+            && s_orders.AsQuery().MaxBy(static o => o.Customer).Id == 1);
+        Check("MinBy, MaxBy leave out null keys", s_letters.AsQuery().MinBy(static s => s) == "a"
+            && s_letters.AsQuery().MaxBy(static s => s) == "c"
+            && s_letters.AsQuery().MaxBy(static s => (string)null) == "b"
+            && s_letters.AsQuery().Take(0).MinBy(static s => s.Length) == null);
+        Check("Count and LongCount", numbers.AsQuery().Count(static x => x > 4) == 4
+            && numbers.AsQuery().LongCount() == 8 && numbers.AsQuery().LongCount(static x => x % 2 == 0) == 3);
+        Check("Aggregate without a seed, and with a result", Seq.Range(1, 5).Aggregate(static (a, b) => a * b) == 120
+            && numbers.AsQuery().Aggregate(0, static (a, x) => a + x, static a => a * 2) == 78);
+        Check("MinBy, MaxBy with a comparer that answers int.MinValue",
+            s_steep.AsQuery().MinBy(static k => k).Value == 1 && s_steep.AsQuery().MaxBy(static k => k).Value == 5);
+        ArenaList<KeyValuePair<double, int>> zeros = s_signedZeros.AsQuery().CountBy(arena, static x => x);
+        ArenaList<KeyValuePair<double, double>> seeded = s_signedZeros.AsQuery().AggregateBy(arena, static x => x, static k => 1 / k, static (s, x) => s);
+        Check("CountBy and AggregateBy keep a key as it first came", zeros.Count == 1 && 1 / zeros.Get(0).Key < 0
+            && zeros.Get(0).Value == 3 && 1 / seeded.Get(0).Key < 0 && seeded.Get(0).Value == double.NegativeInfinity);
+        Check("Average of -0.0s: 0.0 over a span, -0.0 one by one", 1 / s_negativeZeros.AsQuery().Average() > 0
+            && 1 / s_negativeZeros.AsQuery().Where(static x => true).Average() < 0
+            && 1 / s_negativeZeros.AsQuery().Average(static x => x) < 0);
+        Section("aggregates");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckDistinct(int[] numbers, Arena arena)
+    {
+
+        Check("Distinct", Listed(s_repeats.AsQuery().Distinct(arena), 5, 3, 8, 9, 7)
+            && Listed(s_repeats.AsQuery().Where(static x => x > 4).Distinct(arena).Take(2), 5, 8));
+        var distinct = s_repeats.AsQuery().Distinct(arena);
+        var distinctBy = s_orders.AsQuery().DistinctBy(arena, static o => o.Customer);
+        Check("a Distinct query run twice gives the same items twice", distinct.Sum() == 32 && distinct.Sum() == 32
+            && distinctBy.Sum(static o => o.Amount) == 235 && distinctBy.Sum(static o => o.Amount) == 235);
+        ArenaList<double> oneOfEach = s_zeros.AsQuery().Distinct(arena).ToList(arena);
+        Check("Distinct: 0 and -0 are one, NaNs are one", oneOfEach.Count == 3 && 1 / oneOfEach.Get(0) > 0
+            && double.IsNaN(oneOfEach.Get(1)) && oneOfEach.Get(2) == 1);
+        Check("DistinctBy", Listed(s_orders.AsQuery().DistinctBy(arena, static o => o.Customer).Select(static o => o.Id), 1, 2, 4)
+            && s_orders.AsQuery().DistinctBy(arena, static o => o.Amount > 100).Count() == 2);
+        Check("ToHashSet", s_repeats.AsQuery().ToHashSet(arena).Count == 5);
+        Dict<int, Order> ordersById = s_orders.AsQuery().ToDictionary(arena, static o => o.Id);
+        ordersById.TryGet(3, out Order third);
+        s_orders.AsQuery().ToDictionary(arena, static o => o.Id, static o => o.Amount).TryGet(5, out int fifthAmount);
+        s_orders.AsQuery().CountBy(arena, static o => o.Customer).AsQuery().ToDictionary(arena).TryGet(3, out int customerThrees);
+        s_orders.AsQuery().Select(static o => (o.Id, o.Customer)).ToDictionary(arena).TryGet(4, out int fourthCustomer);
+        Check("ToDictionary", ordersById.Count == 5 && third.Amount == 300 && fifthAmount == 210 && customerThrees == 2 && fourthCustomer == 5);
+        ArenaLookup<int, Order> lookup = s_orders.AsQuery().ToLookup(arena, static o => o.Customer);
+        Check("ToLookup", lookup.Count == 3 && lookup[7].Count == 2 && lookup[9].Count == 0
+            && lookup.Contains(5) && !lookup.Contains(4) && lookup.AsQuery().Skip(2).TryFirst(out Group<int, Order> third3) && third3.Key == 5
+            && lookup[3].Get(0).Id == 2 && lookup[3].Get(1).Id == 5
+            && s_orders.AsQuery().ToLookup(arena, static o => o.Customer, static o => o.Amount)[7].AsQuery().Sum() == 420);
+        ArenaList<Group<int, int>> amounts = s_orders.AsQuery().GroupBy(arena, static o => o.Customer, static o => o.Amount);
+        int lookupKeys = 0;
+        foreach (Group<int, Order> group in lookup)
+            lookupKeys = lookupKeys * 10 + group.Key;
+        Check("a lookup's groups by foreach, keys in first-seen order", lookupKeys == 735);
+        Check("a lookup of no items is made, or reports it isn't", Seq.Range(0, 0).ToLookup(arena, static x => x).IsCreated
+            && !Seq.Range(0, 0).ToLookup(Arena.Create(512, maxCapacity: 512), static x => x).IsCreated);
+        Check("GroupBy with an element selector", amounts.Count == 3 && amounts.Get(0).Items.Get(1) == 300
+            && amounts.Get(1).Items.AsQuery().Sum() == 250 && amounts.Get(2).Items.Get(0) == 75);
+        Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);
+        Section("distinct and lookups");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckOrdering(Arena arena)
+    {
+        // The answers are .NET 11's on the same items.
+        Check("OrderBy, OrderByDescending: stable", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).Select(static o => o.Id), 2, 5, 4, 6, 1, 3)
+            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Customer).Select(static o => o.Id), 1, 3, 4, 6, 2, 5));
+        Check("ThenBy, ThenByDescending", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Select(static o => o.Id), 5, 2, 4, 6, 3, 1)
+            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount > 100).ThenBy(static o => o.Amount).ThenByDescending(static o => o.Id).Select(static o => o.Id), 1, 5, 3, 2, 6, 4));
+        Check("Order, OrderDescending", Listed(s_repeats.AsQuery().Order(arena), 3, 3, 5, 5, 7, 8, 8, 9)
+            && Listed(s_repeats.AsQuery().OrderDescending(arena), 9, 8, 8, 7, 5, 5, 3, 3));
+        Check("doubles: NaN first, 0 and -0 equal and stable", Listed(s_numbered.AsQuery().OrderBy(arena, static p => p.Value).Select(static p => p.Position), 1, 5, 4, 2, 3, 6, 7, 0)
+            && Listed(s_numbered.AsQuery().OrderByDescending(arena, static p => p.Value).Select(static p => p.Position), 0, 2, 3, 6, 7, 4, 1, 5));
+        Check("Take, Skip, Where after ordering", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 2, 4)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Skip(4).Select(static o => o.Id), 5, 3)
+            && s_repeats.AsQuery().Order(arena).Where(static x => x > 4).Sum() == 42);
+        // Read, not counted (Count takes the source's count without sorting):
+        // no items, and no memory taken, so even a full arena gives none.
+        Check("an empty ordered query, in a full arena too", !NoNumbers().AsQuery().Order(arena).TryFirst(out _)
+            && !NoNumbers().AsQuery().OrderBy(Arena.Create(64, maxCapacity: 64), static x => x).TryFirst(out _));
+        var ordered = s_repeats.AsQuery().OrderDescending(arena);
+        Check("an ordered query run twice gives the same items twice", Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3) && Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3));
+        s_keyCalls = 0;
+        s_thenCalls = 0;
+        s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).ThenBy(static o => { s_thenCalls++; return o.Amount; }).ToList(arena);
+        int sortCalls = s_keyCalls * 10 + s_thenCalls;
+        s_keyCalls = 0;
+        int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
+        Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+        Section("ordering");
+    }
+
+    // The bigger sections are methods of their own, not inlined: their
+    // queries are structs on the stack, and in Main they would all take room
+    // in its frame for as long as Main runs (too much for the 16 KB shadow
+    // stack of the microcontrollers and RISC-V).
     public static int Main()
     {
         int[] numbers = { 5, 3, 8, 1, 9, 2, 7, 4 };
@@ -433,194 +774,9 @@ public static class Program
         Check("Min with NaN, as .NET", double.IsNaN(withNaN.AsQuery().Min()));
         Check("Max with NaN, as .NET", withNaN.AsQuery().Max() == 1 && double.IsNaN(new double[] { double.NaN, double.NaN }.AsQuery().Max()));
         Section("Sum, Min and Max in vectors");
-
-        // AsParallel: chunks on every processor, combined in order; each
-        // answer must be the one-piece query's (these sums don't overflow).
-        // A chunk is at least 2048 items: 8 chunks of ints, 3 of longs and
-        // doubles (160 KB in all, so the Pico 2's 520 KB holds them).
-        int[] many = new int[8 * 2048];
-        long[] manyLongs = new long[3 * 2048];
-        double[] manyDoubles = new double[manyLongs.Length];
-        for (int i = 0; i < many.Length; i++)
-            many[i] = (i * 7919 % 1000 - 500) * Opaque(1);
-        for (int i = 0; i < manyLongs.Length; i++)
-        {
-            manyLongs[i] = many[i] * 3_000_000_000L;
-            manyDoubles[i] = many[i];
-        }
-        Check("parallel Sum", many.AsQuery().AsParallel().Sum() == many.AsQuery().Sum()
-            && manyLongs.AsQuery().AsParallel().Sum() == manyLongs.AsQuery().Sum()
-            && manyDoubles.AsQuery().AsParallel().Sum() == manyDoubles.AsQuery().Sum());
-        // docs:parallel
-        // Each processor runs the query over a chunk of `many`; the chunks'
-        // sums are then added in order.
-        long threes = many.AsQuery().AsParallel()
-                          .Where(static x => x % 3 == 0)
-                          .Select(static x => (long)x * x)
-                          .Sum();
-        // docs:end
-        Check("parallel Where, Select, Sum",
-            threes == many.AsQuery().Where(static x => x % 3 == 0).Select(static x => (long)x * x).Sum());
-        Check("parallel struct operators",
-            many.AsQuery().AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
-            == many.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum());
-        Check("parallel Count", many.AsQuery().AsParallel().Count() == many.Length
-            && many.AsQuery().AsParallel().Where(static x => x > 400).Count() == many.AsQuery().Where(static x => x > 400).Count());
-        Check("parallel Min, Max", many.AsQuery().AsParallel().Min() == -500 && many.AsQuery().AsParallel().Max() == 499
-            && manyLongs.AsQuery().AsParallel().Where(static x => x > 0).Min() == 3_000_000_000L
-            && many.AsQuery().AsParallel().Select(static x => -x).Max() == 500);
-        Check("parallel Where and Select with state", many.AsQuery().AsParallel().Where(threshold, static (t, x) => x > t * 100).Count()
-                == many.AsQuery().Where(threshold, static (t, x) => x > t * 100).Count()
-            && many.AsQuery().AsParallel().Select(threshold, static (t, x) => (long)x * t).Sum() == many.AsQuery().Sum() * (long)threshold
-            && numbers.AsQuery().AsParallel().Where(7, static (min, x) => x >= min).Select(2, static (k, x) => x * k).Sum() == 2 * (8 + 9 + 7));
-        Check("parallel over a few items, in one piece", numbers.AsQuery().AsParallel().Sum() == 39);
-        // Each collection is made in an arena's object scope, and freed
-        // by its Reset, so the Pico 2 holds one at a time.
-        Arena collections = Arena.Create((nuint)(Parallel.ProcessorCount > 1 ? 128 * 1024 : 16 * 1024));
-        bool collectionsOk = true;
-        for (int kind = 0; kind < 5; kind++)
-        {
-            Arena.ObjectScope objects;
-            // SAFETY: nothing made inside is kept past the Reset.
-            unsafe { objects = collections.AllocateObjectsHere(); }
-            using (objects)
-                collectionsOk &= ParallelCollection(kind, many);
-            unsafe { collections.Reset(); } // SAFETY: see above.
-        }
-        Check("Dictionary, Keys, Values, HashSet, Queue, Stack AsParallel", collectionsOk);
-        BitArray thirds = new(4 * 2048);
-        for (int i = 0; i < thirds.Length; i += 3)
-            thirds[i] = true;
-        Check("BitArray AsParallel", thirds.AsQuery().AsParallel().Where(static b => b).Count() == 2731
-            && thirds.AsQuery().AsParallel().Count() == 8192 && thirds.AsQuery().AsParallel().Select(static b => b ? 1 : 0).Sum() == 2731);
-        Dictionary<string, int> ages = new() { ["Ada"] = 36, ["Grace"] = 85 };
-        Check("a few items of a collection, in one piece", ages.AsQuery().AsParallel().Select(static p => p.Value).Sum() == 121
-            && new HashSet<long>().AsQuery().AsParallel().Sum() == 0 && new Queue<int>().AsQuery().AsParallel().Count() == 0);
-        long parallelSum = ParallelPositives(many); // allocates the lambdas
-        long beforeParallel = GC.GetTotalAllocatedBytes();
-        for (int i = 0; i < 100; i++)
-            parallelSum += ParallelPositives(many);
-        long parallelAllocated = GC.GetTotalAllocatedBytes() - beforeParallel;
-        if (parallelAllocated != 0)
-            Console.WriteLine($"  allocated {parallelAllocated} bytes");
-        Check("parallel queries allocate nothing", parallelAllocated == 0
-            && parallelSum == 101 * many.AsQuery().Where(static x => x > 0).Select(static x => (long)x).Sum());
-        Section("AsParallel");
-
-        // A List<T> is read with its enumerator, as .NET reads it: the
-        // shortcuts and vectors of a span, and (Guards) a change to the list
-        // while a query runs stops it, as on .NET.
-        List<int> sixItems = new();
-        foreach (int x in six)
-            sixItems.Add(x);
-        Check("List Where, Select, Sum", sixItems.AsQuery().Where(static x => x % 2 == 0).Select(static x => x * x).Sum() == 4 + 16 + 36);
-        Check("List with state and structs", sixItems.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 2
-            && sixItems.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 36);
-        Check("List counts", sixItems.AsQuery().Count() == 6 && sixItems.AsQuery().Skip(Opaque(4)).Count() == 2
-            && sixItems.AsQuery().Skip(100).Count() == 0 && sixItems.AsQuery().Skip(2).Take(3).Count() == 3);
-        Check("List Select, Count", Selected(sixItems.AsQuery().Select(s_times10).Count(), 6, 6));
-        Check("List Select, Skip", Selected(sixItems.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 2));
-        Check("List Skip then read", sixItems.AsQuery().Skip(Opaque(4)).TryFirst(out int fifthItem) && fifthItem == 5);
-        // The list copies `many` (64 KB) where there are threads for it; on
-        // the microcontrollers, the part that fits beside it.
-        ReadOnlySpan<int> listed = many.AsSpan(0, Parallel.ProcessorCount > 1 ? many.Length : 1024);
-        List<int> manyItems = new(listed.Length);
-        foreach (int x in listed)
-            manyItems.Add(x);
-        Check("List Sum, Min, Max in vectors", manyItems.AsQuery().Sum() == listed.AsQuery().Sum()
-            && manyItems.AsQuery().Min() == listed.AsQuery().Min()
-            && manyItems.AsQuery().Max() == listed.AsQuery().Max()
-            && manyItems.AsQuery().Skip(1).Sum() == listed.AsQuery().Skip(1).Sum());
-        Check("List AsParallel", manyItems.AsQuery().AsParallel().Sum() == listed.AsQuery().Sum()
-            && manyItems.AsQuery().AsParallel().Where(static x => x > 400).Count() == listed.AsQuery().Where(static x => x > 400).Count()
-            && manyItems.AsQuery().AsParallel().Min() == listed.AsQuery().Min()
-            && manyItems.AsQuery().AsParallel().Select(static x => -x).Max() == -listed.AsQuery().Min()
-            && manyItems.AsQuery().AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
-                == listed.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
-            && sixItems.AsQuery().AsParallel().Sum() == 21);
-        List<string> names = new() { "Ada", "Grace", "Barbara", "Joan" };
-        Check("List of strings", names.AsQuery().Where(static s => s.Length > 3).Count() == 3
-            && names.AsQuery().Select(static s => s.Length).Sum() == 19);
-        List<int> none = new();
-        Check("empty List", none.AsQuery().Count() == 0 && !none.AsQuery().TryFirst(out _) && none.AsQuery().Sum() == 0);
-        int listTotal = 0;
-        foreach (int x in from item in sixItems.AsQuery() where item > 3 select item * 2)
-            listTotal += x;
-        Check("List in query syntax", listTotal == 8 + 10 + 12);
-        long listChecksum = ListQueries(sixItems); // allocates the lambdas
-        long beforeList = GC.GetTotalAllocatedBytes();
-        for (int i = 0; i < 1000; i++)
-            listChecksum += ListQueries(sixItems);
-        Check("List queries allocate nothing", GC.GetTotalAllocatedBytes() == beforeList
-            && listChecksum == 1001 * ListQueries(sixItems));
-        Section("List<T>");
-
-        // A Dictionary (and its Keys and Values), a HashSet, a Queue and a
-        // Stack are read with their enumerators. Count is the collection's,
-        // and as on .NET 11 (whose counts these are), Skip over a Select of
-        // one still runs the selector for the items it skips.
-        Dictionary<int, int> byId = new();
-        HashSet<int> sixSet = new();
-        Queue<int> sixQueue = new();
-        Stack<int> sixStack = new();
-        foreach (int x in six)
-        {
-            byId[x] = x;
-            sixSet.Add(x);
-            sixQueue.Enqueue(x);
-            sixStack.Push(7 - x); // 1 on top
-        }
-        Check("Dictionary Where, Select, Sum", byId.AsQuery().Where(static p => p.Key % 2 == 0).Select(static p => p.Value * p.Value).Sum() == 4 + 16 + 36);
-        Check("collections with state and structs", sixSet.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 2
-            && sixQueue.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 36
-            && byId.Values.AsQuery().Select(threshold, static (t, x) => x * t).Sum() == 21 * threshold);
-        Check("collection counts", byId.AsQuery().Count() == 6 && byId.Keys.AsQuery().Skip(Opaque(4)).Count() == 2
-            && sixStack.AsQuery().Skip(100).Count() == 0 && sixQueue.AsQuery().Skip(2).Take(3).Count() == 3);
-        Check("Dictionary Select, Count", Selected(byId.AsQuery().Select(s_valueTimes10).Count(), 6, 6));
-        Check("Dictionary Select, Skip", Selected(byId.AsQuery().Select(s_valueTimes10).Skip(4).Sum(), 110, 6));
-        Check("Keys Select, Skip", Selected(byId.Keys.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 6));
-        Check("Values Select, Count", Selected(byId.Values.AsQuery().Select(s_times10).Count(), 6, 6));
-        Check("HashSet Select, Skip", Selected(sixSet.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 6));
-        Check("Queue Select, Count", Selected(sixQueue.AsQuery().Select(s_times10).Count(), 6, 6));
-        Check("Stack Select, Take", Selected(sixStack.AsQuery().Select(s_times10).Take(2).Sum(), 30, 2));
-        Check("Stack newest first, Queue oldest first", sixStack.AsQuery().TryFirst(out int top) && top == 1
-            && sixQueue.AsQuery().Skip(5).TryFirst(out int newest) && newest == 6);
-        Dictionary<string, int> born = new() { ["Ada"] = 1815, ["Grace"] = 1906, ["Joan"] = 1937 };
-        Check("Dictionary of strings, Min, Max", born.AsQuery().Where(static p => p.Key.Length > 3).Select(static p => p.Value).Min() == 1906
-            && born.Values.AsQuery().Max() == 1937 && born.Keys.AsQuery().Select(static k => k.Length).Sum() == 12);
-        Check("empty collections", new HashSet<int>().AsQuery().Count() == 0 && !new Queue<long>().AsQuery().TryFirst(out _)
-            && new Dictionary<int, int>().Values.AsQuery().Sum() == 0);
-        int fromSet = 0;
-        foreach (int x in from item in sixSet.AsQuery() where item > 3 select item * 2)
-            fromSet += x;
-        Check("HashSet in query syntax", fromSet == 8 + 10 + 12);
-        long collectionChecksum = CollectionQueries(byId, sixSet); // allocates the lambdas
-        long beforeCollections = GC.GetTotalAllocatedBytes();
-        for (int i = 0; i < 1000; i++)
-            collectionChecksum += CollectionQueries(byId, sixSet);
-        Check("collection queries allocate nothing", GC.GetTotalAllocatedBytes() == beforeCollections
-            && collectionChecksum == 1001 * CollectionQueries(byId, sixSet));
-        // A BitArray is read by index: .NET's LINQ reads it through
-        // Cast<bool>(), whose counts these are.
-        BitArray oddBits = new(6);
-        for (int i = 1; i < 6; i += 2)
-            oddBits[i] = true;
-        Check("BitArray Where, Count, Skip", oddBits.AsQuery().Where(static b => b).Count() == 3
-            && oddBits.AsQuery().Count() == 6 && oddBits.AsQuery().Skip(Opaque(4)).Count() == 2
-            && new BitArray(0).AsQuery().Count() == 0 && oddBits.AsQuery().Skip(1).TryFirst(out bool second) && second);
-        Check("BitArray Select, Skip, Count", Selected(oddBits.Select(s_bitTimes10).Skip(4).Sum(), 10, 2)
-            && Selected(oddBits.Select(s_bitTimes10).Count(), 6, 6));
-        Check("BitArray Where and Select with state and structs", oddBits.Where(static b => !b).Count() == 3
-            && oddBits.Where(true, static (want, b) => b == want).Count() == 3
-            && oddBits.Select(threshold, static (t, b) => b ? t : 0).Sum() == 3 * threshold
-            && oddBits.Where(new IsSet()).Count() == 3);
-        string hello = "Hello, World";
-        Check("string AsQuery, Where, Select, AsParallel", hello.AsQuery().Count() == 12
-            && hello.AsQuery().Where(static c => char.IsUpper(c)).Count() == 2 && hello.AsQuery().Select(static c => (int)c).Max() == 'r'
-            && hello.AsQuery().Where(',', static (comma, c) => c == comma).Count() == 1
-            && hello.AsQuery().Select(1, static (k, c) => c == 'l' ? k : 0).Sum() == 3 && hello.AsQuery().Where(new IsLetterO()).Count() == 2
-            && hello.AsQuery().AsParallel().Where(static c => c == 'o').Count() == 2 && "".AsQuery().Count() == 0);
-        Section(".NET collections");
+        int[] many = CheckAsParallel(numbers, threshold);
+        CheckLists(numbers, threshold, six, many);
+        CheckCollections(numbers, threshold, six);
 
         int ids = 0;
         foreach (int id in from order in s_orders.AsQuery() where order.Amount > 100 select order.Id)
@@ -658,82 +814,10 @@ public static class Program
         Check("in order of first appearance", byCustomer.Get(0).Key == 7 && byCustomer.Get(2).Key == 5);
         Check("items keep their order", byCustomer.Get(1).Items.Get(0).Id == 2 && byCustomer.Get(1).Items.Get(1).Id == 5);
         Section("grouping");
+        CheckAggregates(numbers, arena);
+        CheckDistinct(numbers, arena);
 
-        // The answers are .NET 11's LINQ on the same items.
-        ArenaList<KeyValuePair<int, int>> counts = s_orders.AsQuery().CountBy(arena, static o => o.Customer);
-        Check("CountBy", counts.Count == 3 && counts.Get(0).Key == 7 && counts.Get(0).Value == 2
-            && counts.Get(1).Key == 3 && counts.Get(1).Value == 2 && counts.Get(2).Key == 5 && counts.Get(2).Value == 1);
-        ArenaList<KeyValuePair<int, int>> totals = s_orders.AsQuery().AggregateBy(arena, static o => o.Customer, 0, static (sum, o) => sum + o.Amount);
-        Check("AggregateBy", totals.Count == 3 && totals.Get(0).Value == 420 && totals.Get(1).Value == 250 && totals.Get(2).Value == 75);
-        totals = s_orders.AsQuery().AggregateBy(arena, static o => o.Customer, static key => key * 1000, static (sum, o) => sum + o.Amount);
-        Check("AggregateBy with a seed per key", totals.Count == 3 && totals.Get(0).Value == 7420
-            && totals.Get(1).Value == 3250 && totals.Get(2).Key == 5 && totals.Get(2).Value == 5075);
-        Check("Average", numbers.AsQuery().Average() == 4.875 && numbers.AsQuery().Where(static x => x > 2).Average() == 6
-            && s_longs.AsQuery().Average() == 2.3333333333333335 && s_doubles.AsQuery().Average() == 0);
-        Check("Sum, Min, Max, Average of a selector", s_orders.AsQuery().Sum(static o => o.Amount) == 745
-            && s_orders.AsQuery().Sum(static o => (long)o.Amount * int.MaxValue) == 1599875317015
-            && s_orders.AsQuery().Sum(static o => o.Amount / 3.0) == 248.33333333333334
-            && s_orders.AsQuery().Min(static o => o.Amount) == 40 && s_orders.AsQuery().Max(static o => o.Amount) == 300
-            && s_orders.AsQuery().Min(static o => -(long)o.Amount) == -300
-            && s_orders.AsQuery().Average(static o => o.Amount) == 149
-            && s_orders.AsQuery().Average(static o => o.Amount / 7.0) == 21.285714285714285);
-        Check("NaN in Min and Max of a selector", s_orders.AsQuery().Max(static o => o.Id == 1 ? double.NaN : o.Amount) == 300
-            && double.IsNaN(s_orders.AsQuery().Min(static o => o.Id == 4 ? double.NaN : o.Amount)));
-        Check("MinBy, MaxBy: the first on a tie", s_orders.AsQuery().MinBy(static o => o.Customer).Id == 2
-            && s_orders.AsQuery().MaxBy(static o => o.Customer).Id == 1);
-        Check("MinBy, MaxBy leave out null keys", s_letters.AsQuery().MinBy(static s => s) == "a"
-            && s_letters.AsQuery().MaxBy(static s => s) == "c"
-            && s_letters.AsQuery().MaxBy(static s => (string)null) == "b"
-            && s_letters.AsQuery().Take(0).MinBy(static s => s.Length) == null);
-        Check("Count and LongCount", numbers.AsQuery().Count(static x => x > 4) == 4
-            && numbers.AsQuery().LongCount() == 8 && numbers.AsQuery().LongCount(static x => x % 2 == 0) == 3);
-        Check("Aggregate without a seed, and with a result", Seq.Range(1, 5).Aggregate(static (a, b) => a * b) == 120
-            && numbers.AsQuery().Aggregate(0, static (a, x) => a + x, static a => a * 2) == 78);
-        Check("MinBy, MaxBy with a comparer that answers int.MinValue",
-            s_steep.AsQuery().MinBy(static k => k).Value == 1 && s_steep.AsQuery().MaxBy(static k => k).Value == 5);
-        ArenaList<KeyValuePair<double, int>> zeros = s_signedZeros.AsQuery().CountBy(arena, static x => x);
-        ArenaList<KeyValuePair<double, double>> seeded = s_signedZeros.AsQuery().AggregateBy(arena, static x => x, static k => 1 / k, static (s, x) => s);
-        Check("CountBy and AggregateBy keep a key as it first came", zeros.Count == 1 && 1 / zeros.Get(0).Key < 0
-            && zeros.Get(0).Value == 3 && 1 / seeded.Get(0).Key < 0 && seeded.Get(0).Value == double.NegativeInfinity);
-        Check("Average of -0.0s: 0.0 over a span, -0.0 one by one", 1 / s_negativeZeros.AsQuery().Average() > 0
-            && 1 / s_negativeZeros.AsQuery().Where(static x => true).Average() < 0
-            && 1 / s_negativeZeros.AsQuery().Average(static x => x) < 0);
-        Section("aggregates");
-
-        Check("Distinct", Listed(s_repeats.AsQuery().Distinct(arena), 5, 3, 8, 9, 7)
-            && Listed(s_repeats.AsQuery().Where(static x => x > 4).Distinct(arena).Take(2), 5, 8));
-        var distinct = s_repeats.AsQuery().Distinct(arena);
-        var distinctBy = s_orders.AsQuery().DistinctBy(arena, static o => o.Customer);
-        Check("a Distinct query run twice gives the same items twice", distinct.Sum() == 32 && distinct.Sum() == 32
-            && distinctBy.Sum(static o => o.Amount) == 235 && distinctBy.Sum(static o => o.Amount) == 235);
-        ArenaList<double> oneOfEach = s_zeros.AsQuery().Distinct(arena).ToList(arena);
-        Check("Distinct: 0 and -0 are one, NaNs are one", oneOfEach.Count == 3 && 1 / oneOfEach.Get(0) > 0
-            && double.IsNaN(oneOfEach.Get(1)) && oneOfEach.Get(2) == 1);
-        Check("DistinctBy", Listed(s_orders.AsQuery().DistinctBy(arena, static o => o.Customer).Select(static o => o.Id), 1, 2, 4)
-            && s_orders.AsQuery().DistinctBy(arena, static o => o.Amount > 100).Count() == 2);
-        Check("ToHashSet", s_repeats.AsQuery().ToHashSet(arena).Count == 5);
-        Dict<int, Order> ordersById = s_orders.AsQuery().ToDictionary(arena, static o => o.Id);
-        ordersById.TryGet(3, out Order third);
-        s_orders.AsQuery().ToDictionary(arena, static o => o.Id, static o => o.Amount).TryGet(5, out int fifthAmount);
-        s_orders.AsQuery().CountBy(arena, static o => o.Customer).AsQuery().ToDictionary(arena).TryGet(3, out int customerThrees);
-        s_orders.AsQuery().Select(static o => (o.Id, o.Customer)).ToDictionary(arena).TryGet(4, out int fourthCustomer);
-        Check("ToDictionary", ordersById.Count == 5 && third.Amount == 300 && fifthAmount == 210 && customerThrees == 2 && fourthCustomer == 5);
-        ArenaLookup<int, Order> lookup = s_orders.AsQuery().ToLookup(arena, static o => o.Customer);
-        Check("ToLookup", lookup.Count == 3 && lookup[7].Count == 2 && lookup[9].Count == 0
-            && lookup.Contains(5) && !lookup.Contains(4) && lookup.AsQuery().Skip(2).TryFirst(out Group<int, Order> third3) && third3.Key == 5
-            && lookup[3].Get(0).Id == 2 && lookup[3].Get(1).Id == 5
-            && s_orders.AsQuery().ToLookup(arena, static o => o.Customer, static o => o.Amount)[7].AsQuery().Sum() == 420);
-        ArenaList<Group<int, int>> amounts = s_orders.AsQuery().GroupBy(arena, static o => o.Customer, static o => o.Amount);
-        int lookupKeys = 0;
-        foreach (Group<int, Order> group in lookup)
-            lookupKeys = lookupKeys * 10 + group.Key;
-        Check("a lookup's groups by foreach, keys in first-seen order", lookupKeys == 735);
-        Check("a lookup of no items is made, or reports it isn't", Seq.Range(0, 0).ToLookup(arena, static x => x).IsCreated
-            && !Seq.Range(0, 0).ToLookup(Arena.Create(512, maxCapacity: 512), static x => x).IsCreated);
-        Check("GroupBy with an element selector", amounts.Count == 3 && amounts.Get(0).Items.Get(1) == 300
-            && amounts.Get(1).Items.AsQuery().Sum() == 250 && amounts.Get(2).Items.Get(0) == 75);
-        Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);
-        Section("distinct and lookups");
+        CheckOrdering(arena);
 
         // docs:allocation-check
         Arena scratch = Arena.Create(1024);

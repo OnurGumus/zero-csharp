@@ -35,6 +35,8 @@ sum-one-by-one|Unhandled exception: Arithmetic operation resulted in an overflow
 sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
 parallel-min-of-none|Unhandled exception: Sequence contains no elements
 distinct-full|Unhandled exception: Insufficient memory to continue the execution of the program.
+order-full|Unhandled exception: Insufficient memory to continue the execution of the program.
+order-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
 list-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')

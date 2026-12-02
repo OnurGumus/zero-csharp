@@ -61,6 +61,8 @@
 // a method. CountBy and AggregateBy take an arena too, but keep only one
 // running result per key, not the items. ToLookup is GroupBy's groups found
 // by key; Distinct and DistinctBy keep the keys seen so far in an arena set.
+// OrderBy, ThenBy and Order copy the items into an arena and sort them there
+// when the query runs, stable as .NET's.
 //
 // A query reads its span as it runs, so the span must stay valid until it
 // ends, and a query can't be stored in a field (it's a ref struct).
@@ -1645,6 +1647,44 @@ public static partial class Seq
         where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
         => new(new DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>(query.Source, arena, new(keySelector)));
 
+    // OrderBy and its kin: on the first MoveNext the items are copied into
+    // the arena, each level's keys computed once per item (as .NET does),
+    // and their positions sorted by key, then by position, so the order is
+    // stable as .NET's. Each run sorts afresh (a run works on a copy of the
+    // query). If the arena runs out, the run throws an OutOfMemoryException.
+    // Unlike .NET's, Count and First of an ordered query run the key
+    // selectors too (never fewer times than .NET, as everywhere in Seq).
+
+    /// <summary>The items ordered by the key <paramref name="keySelector"/> gives, smallest first (Comparer&lt;TKey&gt;.Default), stable; sorted in <paramref name="arena"/> when the query runs.</summary>
+    public static Query<T, OrderSource<T, TSource, SortLevel<T, TKey, FuncSelector<T, TKey>>>> OrderBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+        where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => new(new OrderSource<T, TSource, SortLevel<T, TKey, FuncSelector<T, TKey>>>(query.Source, arena, new(new(keySelector), false)));
+
+    /// <summary>The items ordered by key, largest first, stable; see OrderBy.</summary>
+    public static Query<T, OrderSource<T, TSource, SortLevel<T, TKey, FuncSelector<T, TKey>>>> OrderByDescending<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+        where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => new(new OrderSource<T, TSource, SortLevel<T, TKey, FuncSelector<T, TKey>>>(query.Source, arena, new(new(keySelector), true)));
+
+    /// <summary>The items in order, smallest first (Comparer&lt;T&gt;.Default), stable; see OrderBy.</summary>
+    public static Query<T, OrderSource<T, TSource, SortLevel<T, T, IdentitySelector<T>>>> Order<T, TSource>(this Query<T, TSource> query, Arena arena)
+        where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => new(new OrderSource<T, TSource, SortLevel<T, T, IdentitySelector<T>>>(query.Source, arena, new(default, false)));
+
+    /// <summary>The items in order, largest first, stable; see OrderBy.</summary>
+    public static Query<T, OrderSource<T, TSource, SortLevel<T, T, IdentitySelector<T>>>> OrderDescending<T, TSource>(this Query<T, TSource> query, Arena arena)
+        where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => new(new OrderSource<T, TSource, SortLevel<T, T, IdentitySelector<T>>>(query.Source, arena, new(default, true)));
+
+    /// <summary>Items with equal keys in an ordered query, ordered further by <paramref name="keySelector"/>, smallest first.</summary>
+    public static Query<T, OrderSource<T, TSource, ThenLevel<T, TLevels, SortLevel<T, TKey, FuncSelector<T, TKey>>>>> ThenBy<T, TSource, TLevels, TKey>(this Query<T, OrderSource<T, TSource, TLevels>> query, Func<T, TKey> keySelector)
+        where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct where TLevels : struct, ISortLevel<T>
+        => new(query.Source.Then(new SortLevel<T, TKey, FuncSelector<T, TKey>>(new(keySelector), false)));
+
+    /// <summary>Items with equal keys in an ordered query, ordered further by <paramref name="keySelector"/>, largest first.</summary>
+    public static Query<T, OrderSource<T, TSource, ThenLevel<T, TLevels, SortLevel<T, TKey, FuncSelector<T, TKey>>>>> ThenByDescending<T, TSource, TLevels, TKey>(this Query<T, OrderSource<T, TSource, TLevels>> query, Func<T, TKey> keySelector)
+        where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct where TLevels : struct, ISortLevel<T>
+        => new(query.Source.Then(new SortLevel<T, TKey, FuncSelector<T, TKey>>(new(keySelector), true)));
+
     /// <summary>The items in a new set in <paramref name="arena"/> (a not-created set if it is out of memory).</summary>
     public static ArenaHashSet<T> ToHashSet<T, TSource>(this Query<T, TSource> query, Arena arena)
         where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
@@ -2911,6 +2951,197 @@ public ref struct DistinctSource<T, TKey, TSelector, TSource> : ISeqSource<T>
     }
 
     public bool TrySkip(int count) => false;
+}
+
+/// <summary>One or more levels of an ordered query's keys: see OrderBy and ThenBy.</summary>
+public interface ISortLevel<T>
+{
+    /// <summary>Computes the keys of <paramref name="items"/>, once each, into <paramref name="arena"/>; false if it is out of memory.</summary>
+    bool Prepare(ReadOnlySpan<T> items, Arena arena);
+
+    /// <summary>How the items at two positions compare by these keys: 0 if equal.</summary>
+    int Compare(int a, int b);
+}
+
+/// <summary>A level of an ordered query: a key for each item, ascending or descending.</summary>
+public struct SortLevel<T, TKey, TSelector> : ISortLevel<T>
+    where TKey : unmanaged
+    where TSelector : struct, ISeqSelector<T, TKey>
+{
+    readonly TSelector _selector;
+    readonly bool _descending;
+    TKey* _keys;
+
+    internal SortLevel(TSelector selector, bool descending)
+    {
+        _selector = selector;
+        _descending = descending;
+        _keys = null;
+    }
+
+    public bool Prepare(ReadOnlySpan<T> items, Arena arena)
+    {
+        // At least one, so an empty query isn't taken for an arena out of memory.
+        _keys = arena.AllocArray<TKey>(Math.Max(items.Length, 1));
+        if (_keys == null)
+            return false;
+        unsafe
+        {
+            // SAFETY: _keys holds items.Length keys.
+            for (int i = 0; i < items.Length; i++)
+                _keys[i] = _selector.Invoke(items[i]);
+        }
+        return true;
+    }
+
+    public int Compare(int a, int b)
+    {
+        int order;
+        unsafe { order = Comparer<TKey>.Default.Compare(_keys[a], _keys[b]); } // SAFETY: a and b are positions below Prepare's count
+        // As .NET: the sign only (a comparer may answer int.MinValue).
+        if (order == 0)
+            return 0;
+        return _descending != (order > 0) ? 1 : -1;
+    }
+}
+
+/// <summary>Two levels of an ordered query: the second decides where the first finds keys equal (ThenBy).</summary>
+public struct ThenLevel<T, TFirst, TSecond> : ISortLevel<T>
+    where TFirst : struct, ISortLevel<T>
+    where TSecond : struct, ISortLevel<T>
+{
+    TFirst _first;
+    TSecond _second;
+
+    internal ThenLevel(TFirst first, TSecond second)
+    {
+        _first = first;
+        _second = second;
+    }
+
+    // As .NET: every level's keys, the first level's first.
+    public bool Prepare(ReadOnlySpan<T> items, Arena arena) => _first.Prepare(items, arena) && _second.Prepare(items, arena);
+
+    public int Compare(int a, int b)
+    {
+        int order = _first.Compare(a, b);
+        return order != 0 ? order : _second.Compare(a, b);
+    }
+}
+
+/// <summary>OrderBy's source: the items, sorted when the query first moves.</summary>
+public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
+    where T : unmanaged
+    where TSource : ISeqSource<T>, allows ref struct
+    where TLevels : struct, ISortLevel<T>
+{
+    TSource _source;
+    readonly Arena _arena;
+    TLevels _levels;
+    // Read through Get, whose checks (Arena.DebugChecks) stop a query whose
+    // arena was reset or restored after its first MoveNext.
+    ArenaList<T> _items;
+    ArenaList<int> _order; // the positions of the items, in sorted order
+    int _index;
+    bool _sorted;
+
+    internal OrderSource(TSource source, Arena arena, TLevels levels)
+    {
+        _source = source;
+        _arena = arena;
+        _levels = levels;
+        _items = default;
+        _order = default;
+        _index = -1;
+        _sorted = false;
+    }
+
+    // ThenBy: the same query with one more level, before it has run.
+    internal OrderSource<T, TSource, ThenLevel<T, TLevels, TNext>> Then<TNext>(TNext next) where TNext : struct, ISortLevel<T>
+        => new(_source, _arena, new ThenLevel<T, TLevels, TNext>(_levels, next));
+
+    public bool MoveNext()
+    {
+        if (!_sorted)
+            Sort();
+        return ++_index < _order.Count;
+    }
+
+    public T Current => _items.Get(_order.Get(_index));
+
+    // The lists are kept only once all is done: a key selector that throws
+    // leaves the query with no items, not half-made ones.
+    void Sort()
+    {
+        _sorted = true;
+        // Nothing to sort: no memory taken, as .NET's.
+        if (!_source.MoveNext())
+            return;
+        ArenaList<T> items = _source.TryGetCount(out int left) && left > 0
+            ? ArenaList<T>.Create(_arena, left + 1)
+            : ArenaList<T>.Create(_arena);
+        if (!items.IsCreated || !items.Add(_source.Current))
+            OutOfMemory();
+        while (_source.MoveNext())
+        {
+            if (!items.Add(_source.Current))
+                OutOfMemory();
+        }
+        int count = items.Count;
+        ReadOnlySpan<T> span;
+        unsafe { span = items.AsSpan(); } // SAFETY: the list isn't changed while the span is used
+        if (!_levels.Prepare(span, _arena))
+            OutOfMemory();
+        ArenaList<int> order = ArenaList<int>.Create(_arena, count);
+        if (!order.IsCreated)
+            OutOfMemory();
+        for (int i = 0; i < count; i++)
+            order.Add(i); // made big enough above
+        Span<int> positions;
+        unsafe { positions = order.AsSpan(); } // SAFETY: as span
+        Sorting.HeapSort(positions, new ByPosition<T, TLevels>(_levels));
+        _items = items;
+        _order = order;
+    }
+
+    static void OutOfMemory() => throw new OutOfMemoryException();
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    // Sorting doesn't change how many there are.
+    public bool TryGetCount(out int count)
+    {
+        if (_sorted)
+        {
+            count = Seq.Left(_order.Count, _index);
+            return true;
+        }
+        return _source.TryGetCount(out count);
+    }
+
+    public bool TrySkip(int count)
+    {
+        if (!_sorted)
+            Sort();
+        int end = _order.Count;
+        _index = count >= end - _index ? end : _index + count;
+        return true;
+    }
+}
+
+// Positions compared by the levels' keys, then by position: a total order,
+// so the heapsort gives the order a stable sort would.
+readonly struct ByPosition<T, TLevels>(TLevels levels) : IComparer<int> where TLevels : struct, ISortLevel<T>
+{
+    public int Compare(int a, int b)
+    {
+        int order = levels.Compare(a, b);
+        return order != 0 ? order : a.CompareTo(b);
+    }
 }
 
 /// <summary>Skip's source.</summary>

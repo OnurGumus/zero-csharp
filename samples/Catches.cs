@@ -472,6 +472,11 @@ public static class Program
         Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
         Exception duplicate = Catch.Run(static () => s_amounts.AsQuery().ToDictionary(s_arena, static n => n % 2));
         Check(duplicate is ArgumentException && duplicate.Message == "An item with the same key has already been added. Key: 0", "ToDictionary throws on a key that comes twice");
+        // A key selector that throws while the query sorts: the query is left
+        // with no items, not half-made ones.
+        var sorted = s_amounts.AsQuery().OrderBy(s_arena, static n => n > 100 ? throw new InvalidOperationException("no key") : n);
+        Exception noKey = Catch.Run(ref sorted, static (ref q) => q.MoveNext());
+        Check(noKey is InvalidOperationException && !sorted.MoveNext(), "an OrderBy whose key selector threw has no items left");
 
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;

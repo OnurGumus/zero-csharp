@@ -600,8 +600,8 @@ run_all() {
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
         # Built with guard pages on, the stale list touches freed memory
-        # before DebugChecks gets to report it.
-        [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        # before DebugChecks gets to report it (the guard pages stop it then).
+        [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = list-after-reset ] || [ "$name" = order-after-reset ]; } && continue
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then

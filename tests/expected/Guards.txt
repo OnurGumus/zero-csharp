@@ -36,6 +36,8 @@ Usage: Guards <case>, where the case is one of:
   sum-short            the same, straight over a span too short for lanes
   parallel-min-of-none an AsParallel Min with no items
   distinct-full        a Distinct whose arena runs out of memory
+  order-full           an OrderBy whose arena runs out of memory
+  order-after-reset    an ordered query read after its arena was reset (DebugChecks)
   list-changed         a List changed while a query over it runs
   set-changed          a HashSet changed while a query over it runs
   null-string-query    a query over a null string

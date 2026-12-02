@@ -14,6 +14,7 @@ customer 5: total 75, count 1
 PASS grouping (3 checks)
 PASS aggregates (13 checks)
 PASS distinct and lookups (11 checks)
+PASS ordering (8 checks)
 PASS allocation (4 checks)
 
 All checks passed.
