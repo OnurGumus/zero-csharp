@@ -197,6 +197,17 @@ namespace System
                 return -1;
             if (comparisonType == StringComparison.Ordinal)
                 return LastIndexOf(value, startIndex, count);
+            if (comparisonType == StringComparison.OrdinalIgnoreCase)
+            {
+                // .NET checks this one strictly: no startIndex == Length, which
+                // the culture comparisons take as the last char.
+                if (startIndex < 0 || startIndex >= _stringLength)
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
+                if (count < 0)
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
+                if (startIndex + 1 - count < 0)
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startSearchAt')");
+            }
             return StringOps.LastIndexOf(this, value, startIndex, count, comparisonType);
         }
 
@@ -307,7 +318,7 @@ namespace System
             {
                 if (length < 0)
                     ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'length')");
-                return new char[0];
+                return Array.Empty<char>(); // shared, as .NET's: nothing allocated
             }
             char[] chars = new char[length];
             Slice(startIndex, length).CopyTo(chars);
