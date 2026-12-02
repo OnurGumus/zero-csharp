@@ -49,6 +49,13 @@ namespace System
             _length = length;
         }
 
+        /// <summary>A span of the one item <paramref name="reference"/> refers to, as .NET's.</summary>
+        public Span(ref T reference)
+        {
+            _reference = ref reference;
+            _length = 1;
+        }
+
         public ref T this[int index]
         {
             [Intrinsic]
@@ -180,6 +187,13 @@ namespace System
         {
             _reference = ref reference;
             _length = length;
+        }
+
+        /// <summary>A span of the one item <paramref name="reference"/> refers to, as .NET's.</summary>
+        public ReadOnlySpan(ref readonly T reference)
+        {
+            _reference = ref Unsafe.AsRef(in reference);
+            _length = 1;
         }
 
         public ref readonly T this[int index]

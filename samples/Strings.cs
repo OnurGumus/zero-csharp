@@ -154,6 +154,101 @@ public static class Program
 
         End("spans: trim and split");
 
+        ReadOnlySpan<char> hello = "hello world";
+        Check("IndexOfAny 2", hello.IndexOfAny('w', 'o') == 4 && hello.IndexOfAny('x', 'y') == -1);
+        Check("IndexOfAny 3", hello.IndexOfAny('z', 'w', 'd') == 6);
+        Check("IndexOfAny span", hello.IndexOfAny("dw") == 6 && hello.IndexOfAny("") == -1);
+        Check("LastIndexOfAny 2", hello.LastIndexOfAny('o', 'l') == 9);
+        Check("LastIndexOfAny 3", hello.LastIndexOfAny('h', 'e', 'x') == 1);
+        Check("LastIndexOfAny span", hello.LastIndexOfAny("he") == 1 && hello.LastIndexOfAny("") == -1);
+        Check("ContainsAny", hello.ContainsAny('x', 'w') && !hello.ContainsAny("xyz"));
+        Check("IndexOfAnyExcept 1", hello.IndexOfAnyExcept('h') == 1 && "aaa".AsSpan().IndexOfAnyExcept('a') == -1);
+        Check("IndexOfAnyExcept 2", " \t x".AsSpan().IndexOfAnyExcept(' ', '\t') == 3);
+        Check("IndexOfAnyExcept 3", "abcabc".AsSpan().IndexOfAnyExcept('a', 'b', 'c') == -1);
+        Check("IndexOfAnyExcept none", "xyz".AsSpan().IndexOfAnyExcept("") == 0 && "".AsSpan().IndexOfAnyExcept("") == -1);
+        Check("LastIndexOfAnyExcept", "abc  ".AsSpan().LastIndexOfAnyExcept(' ') == 2 && "xyz".AsSpan().LastIndexOfAnyExcept("") == 2);
+        Check("ContainsAnyExcept", !"aaa".AsSpan().ContainsAnyExcept('a') && "aab".AsSpan().ContainsAnyExcept("a"));
+        ReadOnlySpan<char> mixed = "abc123";
+        Check("IndexOfAnyInRange", mixed.IndexOfAnyInRange('0', '9') == 3 && mixed.LastIndexOfAnyInRange('a', 'z') == 2);
+        Check("IndexOfAnyExceptInRange", mixed.IndexOfAnyExceptInRange('a', 'z') == 3 && mixed.LastIndexOfAnyExceptInRange('0', '9') == 2);
+        Check("backwards range", mixed.IndexOfAnyInRange('9', '0') == -1 && mixed.IndexOfAnyExceptInRange('9', '0') == 0);
+        Check("ContainsAnyInRange", !mixed.ContainsAnyInRange('A', 'Z') && mixed.ContainsAnyExceptInRange('a', 'c'));
+        Span<int> numbers = new int[] { 5, 3, 8, 3 };
+        Check("int span IndexOfAny", numbers.IndexOfAny(8, 3) == 1 && numbers.IndexOfAnyInRange(6, 10) == 2);
+        Check("int span Count", numbers.Count(3) == 2 && numbers.LastIndexOfAnyExcept(3) == 2);
+        Check("Count char", "banana".AsSpan().Count('a') == 3);
+        Check("Count span", "banana".AsSpan().Count("an") == 2 && "aaaa".AsSpan().Count("aa") == 2 && "abc".AsSpan().Count("") == 0);
+        Check("CommonPrefixLength", hello.CommonPrefixLength("help") == 3 && "".AsSpan().CommonPrefixLength("x") == 0
+            && "abc".AsSpan().CommonPrefixLength("abc") == 3);
+        Check("StartsWith/EndsWith char", hello.StartsWith('h') && hello.EndsWith('d') && !"".AsSpan().StartsWith('h'));
+        char[] dashes = { 'a', '-', 'b', '-', 'c' };
+        dashes.AsSpan().Replace('-', '+');
+        Expect("Replace in place", dashes, "a+b+c");
+        Span<char> replaced = stackalloc char[6];
+        "x.y.z".AsSpan().Replace(replaced, '.', '/');
+        Expect("Replace into destination", replaced.Slice(0, 5), "x/y/z");
+        ((ReadOnlySpan<char>)dashes).Replace(dashes, '+', '*');
+        Expect("Replace onto itself", dashes, "a*b*c");
+        Check("IsWhiteSpace", " \t\n".AsSpan().IsWhiteSpace() && "".AsSpan().IsWhiteSpace() && !" x ".AsSpan().IsWhiteSpace());
+        Expect("Trim char", "xxhixx".AsSpan().Trim('x'), "hi");
+        Expect("TrimStart char", "xxhixx".AsSpan().TrimStart('x'), "hixx");
+        Expect("TrimEnd char", "xxhixx".AsSpan().TrimEnd('x'), "xxhi");
+        Expect("Trim only that char", "xxxx".AsSpan().Trim('x'), "");
+        Expect("Trim chars", "-=-hi=-".AsSpan().Trim("-="), "hi");
+        Expect("TrimStart chars", "-=-hi=-".AsSpan().TrimStart("=-"), "hi=-");
+        Expect("TrimEnd chars", "-=-hi=-".AsSpan().TrimEnd("=-"), "-=-hi");
+        Expect("Trim no chars trims whitespace", " \thi ".AsSpan().Trim(""), "hi");
+        char[] padded = { 'x', 'x', 'h', 'i', 'x' };
+        Span<char> inner = padded.AsSpan().Trim('x');
+        inner[0] = 'H';
+        Expect("Span Trim stays writable", padded, "xxHix");
+        char[] spaced = { ' ', 'a', '\t' };
+        Span<char> word = spaced.AsSpan().Trim();
+        Check("Span Trim whitespace", word.Length == 1 && word[0] == 'a'
+            && spaced.AsSpan().TrimStart().Length == 2 && spaced.AsSpan().TrimEnd().Length == 2);
+        ReadOnlySpan<int> zeros = new int[] { 0, 0, 7, 0 };
+        Check("Trim any T", zeros.Trim(0).Length == 1 && zeros.Trim(0)[0] == 7
+            && zeros.TrimStart(0).Length == 2 && zeros.TrimEnd(0).Length == 3);
+        Check("Trim a set of T", zeros.Trim(new int[] { 0, 7 }).Length == 0 && zeros.Trim(new int[0]).Length == 4);
+        Span<int> writable = new int[] { 1, 5, 1 };
+        writable.Trim(1)[0] = 6;
+        Check("Span<T> Trim stays writable", writable[1] == 6 && writable.TrimEnd(new int[] { 1 }).Length == 2);
+
+        End("spans: search any, count, replace, trim chars");
+
+        const string fields = "a,,b, c, , d ,e";
+        Expect("Split", SplitOn(fields, 10, ','), "7:a||b| c| | d |e");
+        Expect("Split RemoveEmptyEntries", SplitOn(fields, 10, ',', StringSplitOptions.RemoveEmptyEntries), "6:a|b| c| | d |e");
+        Expect("Split TrimEntries", SplitOn(fields, 10, ',', StringSplitOptions.TrimEntries), "7:a||b|c||d|e");
+        Expect("Split both options", SplitOn(fields, 10, ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), "5:a|b|c|d|e");
+        Expect("Split last slot takes the rest", SplitOn("a,b,c,d", 3, ','), "3:a|b|c,d");
+        Expect("Split rest skips empty parts", SplitOn("a,,b,,,c,,d", 3, ',', StringSplitOptions.RemoveEmptyEntries), "3:a|b|c,,d");
+        Expect("Split one slot", SplitOn(" x , y ", 1, ',', StringSplitOptions.TrimEntries), "1:x , y");
+        Expect("Split no slots", SplitOn("a,b", 0, ','), "0:");
+        Expect("Split empty source", SplitOn("", 4, ','), "1:");
+        Expect("Split empty source, no empty parts", SplitOn("", 4, ',', StringSplitOptions.RemoveEmptyEntries), "0:");
+        Expect("Split all separators, no empty parts", SplitOn(",,,", 4, ',', StringSplitOptions.RemoveEmptyEntries), "0:");
+        Span<Range> ranges = stackalloc Range[8];
+        int count = "a::b::::c".AsSpan().Split(ranges, "::");
+        Expect("Split on a string", Parts("a::b::::c", ranges, count), "4:a|b||c");
+        count = " ab ".AsSpan().Split(ranges, "", StringSplitOptions.TrimEntries);
+        Expect("Split on an empty string", Parts(" ab ", ranges, count), "1:ab");
+        count = "a,b;c".AsSpan().SplitAny(ranges, ",;");
+        Expect("SplitAny", Parts("a,b;c", ranges, count), "3:a|b|c");
+        count = "a b\tc  d".AsSpan().SplitAny(ranges, "");
+        Expect("SplitAny whitespace", Parts("a b\tc  d", ranges, count), "5:a|b|c||d");
+        count = "a b\tc  d".AsSpan().SplitAny(ranges, "", StringSplitOptions.RemoveEmptyEntries);
+        Expect("SplitAny whitespace, no empty parts", Parts("a b\tc  d", ranges, count), "4:a|b|c|d");
+
+        Expect("EnumerateLines", Lines("a\r\nb\rc\nd\fe\u0085f\u2028g\u2029h"), "8:a|b|c|d|e|f|g|h");
+        Expect("EnumerateLines empty", Lines(""), "1:");
+        Expect("EnumerateLines trailing newline", Lines("a\n"), "2:a|");
+        Expect("EnumerateLines blank lines", Lines("\r\n\r\n"), "3:||");
+        Expect("EnumerateRunes", Runes("a\U0001F389b"), "97|127881|98");
+        Expect("EnumerateRunes lone surrogates", Runes("x\uD800y\uDC00\uD800"), "120|65533|121|65533|65533");
+
+        End("spans: split into ranges, lines, runes");
+
         Check("123", Parses("123", 123));
         Check("-42", Parses("-42", -42));
         Check("+7", Parses("+7", 7));
@@ -438,6 +533,59 @@ public static class Program
     }
 
     static bool ReferenceEquals(string a, string b) => (object)a == (object)b;
+
+    // Split into at most `slots` ranges, as "count:part|part|...".
+    static string SplitOn(string text, int slots, char separator, StringSplitOptions options = StringSplitOptions.None)
+    {
+        Span<Range> ranges = stackalloc Range[slots];
+        int count = text.AsSpan().Split(ranges, separator, options);
+        return Parts(text, ranges, count);
+    }
+
+    static string Parts(ReadOnlySpan<char> source, ReadOnlySpan<Range> ranges, int count)
+    {
+        StrBuilder sb = StrBuilder.Create(s_arena);
+        sb.Append(count);
+        sb.Append(':');
+        for (int i = 0; i < count; i++)
+        {
+            if (i > 0)
+                sb.Append('|');
+            sb.Append(source[ranges[i]]);
+        }
+        return sb.ToArenaString();
+    }
+
+    static string Lines(string text)
+    {
+        StrBuilder sb = StrBuilder.Create(s_arena);
+        int count = 0;
+        foreach (ReadOnlySpan<char> line in text.AsSpan().EnumerateLines())
+        {
+            if (count++ > 0)
+                sb.Append('|');
+            sb.Append(line);
+        }
+        StrBuilder result = StrBuilder.Create(s_arena);
+        result.Append(count);
+        result.Append(':');
+        result.Append(sb.AsSpan());
+        return result.ToArenaString();
+    }
+
+    static string Runes(string text)
+    {
+        StrBuilder sb = StrBuilder.Create(s_arena);
+        bool first = true;
+        foreach (System.Text.Rune rune in text.AsSpan().EnumerateRunes())
+        {
+            if (!first)
+                sb.Append('|');
+            sb.Append(rune.Value);
+            first = false;
+        }
+        return sb.ToArenaString();
+    }
 
     // Split, joined with '|', as a new arena string.
     static string Join(string text)

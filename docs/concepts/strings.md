@@ -54,6 +54,13 @@ Defining `AsSpan(string)` also switches on C# 14's implicit conversion from `str
 null string acts as an empty one. F# converts a string to a span where a method takes one, through
 the same conversion (`op_Implicit`), and `for part in text.Split(',')` loops over the parts there too.
 
+`lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
+`IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
+forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `Trim` with given
+characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
+a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
+provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
+
 Parsing works on spans too. `int.Parse`, `double.TryParse` and the other numbers' `Parse` and
 `TryParse` take a `ReadOnlySpan<char>` as well as a string, and read what .NET reads in the invariant
 culture (see [Read input](../how-to/read-input.html#parse-numbers)). `Str.TryParse` is a stricter
