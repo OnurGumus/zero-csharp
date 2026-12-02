@@ -122,51 +122,65 @@ public static unsafe class Program
 
     // Loads the library, calls each export, unloads it: the four keys each
     // load makes, if left behind, add up to more than a process has (1,088 on
-    // Windows, 1,024 with glibc, 512 on macOS). Then a thread
-    // uses the library and ends after unloading it: a key destructor left
-    // behind would be called with the library gone.
+    // Windows, 1,024 with glibc, 512 on macOS). Then a thread uses the
+    // library, the main thread unloads it, and only then does the thread end:
+    // a key destructor left behind for the thread's values would be called
+    // with the library gone.
     private static int Unload(string path)
     {
         const int rounds = 1500;
         for (int i = 0; i < rounds; i++)
         {
-            if (!UseOnce(path))
+            IntPtr library = NativeLibrary.Load(path);
+            CallExports(library);
+            NativeLibrary.Free(library);
+            if (IsLoaded(path))
             {
                 Console.WriteLine($"unload: still loaded after round {i}");
                 return 1;
             }
         }
         Console.WriteLine($"unload {rounds}");
-        bool unloaded = false;
-        var thread = new Thread(() => unloaded = UseOnce(path));
+
+        IntPtr shared = NativeLibrary.Load(path);
+        using var used = new ManualResetEventSlim();
+        using var unloaded = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            CallExports(shared);
+            used.Set();
+            unloaded.Wait();
+        });
         thread.Start();
+        used.Wait();
+        NativeLibrary.Free(shared);
+        bool gone = !IsLoaded(path);
+        unloaded.Set();
         thread.Join();
         // Join can return before the system has run the thread's key
         // destructors.
         Thread.Sleep(200);
-        Console.WriteLine(unloaded ? "thread ok" : "thread: still loaded");
+        Console.WriteLine(gone ? "thread ok" : "thread: still loaded");
         return 0;
     }
 
     private static readonly string[] s_unloadExports = { "nu_scratch", "nu_thread_static", "nu_culture", "nu_cctor" };
 
-    // Whether the library was really unloaded.
-    private static bool UseOnce(string path)
+    private static void CallExports(IntPtr library)
     {
-        IntPtr library = NativeLibrary.Load(path);
         foreach (string name in s_unloadExports)
             ((delegate* unmanaged<int>)NativeLibrary.GetExport(library, name))();
-        NativeLibrary.Free(library);
-        return !IsLoaded(path);
     }
 
     [DllImport("kernel32", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string name);
 
-    [DllImport("libc", EntryPoint = "dlopen")]
+    // libdl.so.2, not libc: glibc before 2.34 has dlopen only there, and
+    // later ones keep it, a stub whose lookups reach libc.
+    [DllImport("libdl.so.2", EntryPoint = "dlopen")]
     private static extern IntPtr DlOpenLinux(string path, int flags);
 
-    [DllImport("libc", EntryPoint = "dlclose")]
+    [DllImport("libdl.so.2", EntryPoint = "dlclose")]
     private static extern int DlCloseLinux(IntPtr handle);
 
     [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "dlopen")]
