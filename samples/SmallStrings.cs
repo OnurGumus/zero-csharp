@@ -80,7 +80,7 @@ public static class Program
         Check("characters outside ASCII", Opaque("né☃").Length == 3 && Opaque("né☃")[1] == 'é');
         End("string");
 
-        ReadOnlySpan<char> text = Opaque("  key = value  ").Trim();
+        ReadOnlySpan<char> text = Opaque("  key = value  ").AsSpan().Trim();
         Check("Trim", text.SequenceEqual("key = value"));
         int equals = text.IndexOf('=');
         Check("IndexOf", equals == 4 && text.IndexOf("value") == 6 && text.IndexOf('z') == -1);
@@ -95,8 +95,10 @@ public static class Program
         Check("string Contains", pair.Contains("= v") && !pair.Contains('z') && pair.LastIndexOf('e') == 10);
         Check("Compare", Str.Compare("apple", "banana") < 0 && Str.Compare("b", "a") > 0 && Str.Compare("same", "same") == 0);
         int parts = 0, total = 0;
-        foreach (ReadOnlySpan<char> part in Opaque("10,20,,30").Split(','))
+        ReadOnlySpan<char> csv = Opaque("10,20,,30");
+        foreach (Range r in csv.Split(','))
         {
+            ReadOnlySpan<char> part = csv[r];
             parts++;
             if (Str.TryParse(part, out int number))
                 total += number;

@@ -116,8 +116,10 @@ copied into the map's own arena, so a key read into a buffer that is then overwr
 
 <!-- sample: samples/Collections.cs word-counts -->
 ```csharp
-foreach (ReadOnlySpan<char> w in "the cat and the hat and the bat".Split(' '))
+const string sentence = "the cat and the hat and the bat";
+foreach (Range r in sentence.AsSpan().Split(' ')) // no allocation
 {
+    ReadOnlySpan<char> w = sentence.AsSpan()[r];
     for (int i = 0; i < w.Length; i++)
         wordBuffer[i] = w[i];
     ReadOnlySpan<char> key = wordBuffer.Slice(0, w.Length);

@@ -57,7 +57,7 @@ public static class Program
         File.AppendAllText(Path, "snow ☃ and a clef 𝄞\n");
         if (File.TryReadAllText(arena, Path, out string text))
         {
-            foreach (ReadOnlySpan<char> line in text.Split('\n'))
+            foreach (ReadOnlySpan<char> line in text.AsSpan().EnumerateLines())
                 if (line.Length > 0)
                     Console.WriteLine(line);
         }

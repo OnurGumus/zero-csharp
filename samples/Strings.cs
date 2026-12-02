@@ -137,18 +137,20 @@ public static class Program
 
         End("spans: compare, search, slice");
 
-        Expect("Trim", "  hi \t\n".Trim(), "hi");
-        Expect("TrimStart", "  hi \t\n".TrimStart(), "hi \t\n");
-        Expect("TrimEnd", "  hi \t\n".TrimEnd(), "  hi");
-        Check("Trim all whitespace", "   ".Trim().Length == 0);
+        Expect("Trim", "  hi \t\n".AsSpan().Trim(), "hi");
+        Expect("TrimStart", "  hi \t\n".AsSpan().TrimStart(), "hi \t\n");
+        Expect("TrimEnd", "  hi \t\n".AsSpan().TrimEnd(), "  hi");
+        Check("Trim all whitespace", "   ".AsSpan().Trim().Length == 0);
         Expect("Split keeps empty parts", Join("a,b,,c"), "a|b||c");
         Expect("Split without separator", Join("abc"), "abc");
         Expect("Split empty string", Join(""), "");
         Expect("Split trailing separator", Join("a,"), "a|");
         // docs:split
         int parts = 0;
-        foreach (ReadOnlySpan<char> part in "x,y,z".Split(','))
-            parts++;
+        ReadOnlySpan<char> csv = "x,y,z";
+        foreach (Range part in csv.Split(',')) // no allocation
+            if (!csv[part].IsEmpty)
+                parts++;
         Check("Split count", parts == 3);
         // docs:end
 
@@ -687,11 +689,12 @@ public static class Program
     {
         StrBuilder sb = StrBuilder.Create(s_arena);
         bool first = true;
-        foreach (ReadOnlySpan<char> part in text.Split(','))
+        ReadOnlySpan<char> chars = text;
+        foreach (Range part in chars.Split(','))
         {
             if (!first)
                 sb.Append('|');
-            sb.Append(part);
+            sb.Append(chars[part]);
             first = false;
         }
         return sb.ToArenaString();

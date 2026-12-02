@@ -32,17 +32,21 @@ counterparts.
 
 ## Spans: reading without allocating
 
-`lib/Str.cs` defines the span operations .NET has in `System.MemoryExtensions`, with the same names:
-`SequenceEqual`, `StartsWith`, `EndsWith`, `IndexOf`, `LastIndexOf`, `Contains`, `Trim` and `Split`. None
-of them allocate. Where .NET would return a new string, these return a span over the original
-characters: `s.AsSpan(i, n)` takes the place of `s.Substring(i, n)`, `Trim` returns a span, and `Split`
-yields one span per part:
+`string`'s own `Trim`, `Split`, `Substring` and `Replace` make new strings, as in .NET (see
+[New strings](#new-strings)). To read without allocating, work on a span instead. `lib/Str.cs`
+defines the span operations .NET has in `System.MemoryExtensions`, with the same names:
+`SequenceEqual`, `StartsWith`, `EndsWith`, `IndexOf`, `LastIndexOf`, `Contains`, `Trim` and `Split`.
+None of them allocate. They answer with a span over the original characters, or a `Range` into
+them: `s.AsSpan(i, n)` takes the place of `s.Substring(i, n)`, `s.AsSpan().Trim()` returns a span,
+and `Split` on a span yields each part's `Range`, as in .NET 9 and later:
 
 <!-- sample: samples/Strings.cs split -->
 ```csharp
 int parts = 0;
-foreach (ReadOnlySpan<char> part in "x,y,z".Split(','))
-    parts++;
+ReadOnlySpan<char> csv = "x,y,z";
+foreach (Range part in csv.Split(',')) // no allocation
+    if (!csv[part].IsEmpty)
+        parts++;
 Check("Split count", parts == 3);
 ```
 
@@ -59,7 +63,8 @@ check "Split count" (parts = 3)
 Defining `AsSpan(string)` also switches on C# 14's implicit conversion from `string` to
 `ReadOnlySpan<char>`. So every string converts to a span, and any span parameter takes a string. A
 null string acts as an empty one. F# converts a string to a span where a method takes one, through
-the same conversion (`op_Implicit`), and `for part in text.Split(',')` loops over the parts there too.
+the same conversion (`op_Implicit`). The F# example uses `string`'s `Split`, which makes each part
+as a new string, as it does in .NET.
 
 `lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
 `IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
@@ -67,6 +72,17 @@ forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `
 characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
 a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
 provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
+
+## New strings
+
+`string` has .NET 11's members that make a new string: `Trim`, `TrimStart` and `TrimEnd`, `Split`,
+`Replace`, `ReplaceLineEndings`, `Insert`, `Remove`, `PadLeft`, `PadRight`, `Join` and `Concat`,
+with their overloads and .NET's answers. As in .NET, a call that changes nothing returns the string
+itself and allocates nothing. A new string goes where `+` puts one: on the heap, never freed, or
+inside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena) in that arena, which
+frees it with everything else when it is reset. So `s.Trim()` or `line.Split(',')` in a loop that
+runs for the program's life should either work on spans (`s.AsSpan().Trim()`,
+`line.AsSpan().Split(',')`) or put each round's strings in an arena it resets.
 
 Parsing works on spans too. `int.Parse`, `double.TryParse` and the other numbers' `Parse` and
 `TryParse` take a `ReadOnlySpan<char>` as well as a string, and read what .NET reads in the invariant

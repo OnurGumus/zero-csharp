@@ -42,8 +42,10 @@ public static class Program
     {
         Arena arena = Arena.Create(1024);
         StrDict<int> counts = StrDict<int>.Create(arena, 8);
-        foreach (ReadOnlySpan<char> word in "the cat and the hat and the bat".Split(' '))
+        const string words = "the cat and the hat and the bat";
+        foreach (Range r in words.AsSpan().Split(' '))
         {
+            ReadOnlySpan<char> word = words.AsSpan()[r];
             counts.TryGet(word, out int count);
             counts.Set(word, count + 1);
         }

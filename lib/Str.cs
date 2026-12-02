@@ -308,14 +308,131 @@ namespace System
             return span.Slice(0, end);
         }
 
-        // ---- splitting ----------------------------------------------------
+        // ---- splitting ------------------------------------------------------
+        //
+        // As .NET 9's: each part's Range in the source, without allocating:
+        // foreach (Range r in text.AsSpan().Split(',')) uses text.AsSpan()[r].
+        // "a,,b" gives three ranges and an empty source one empty range.
 
-        /// <summary>
-        /// Splits on <paramref name="separator"/> without allocating: use it in foreach.
-        /// Like string.Split, "a,,b" gives "a", "", "b" and "" gives one empty item.
-        /// </summary>
-        public static SpanSplitEnumerator Split(this ReadOnlySpan<char> span, char separator)
-            => new SpanSplitEnumerator(span, separator);
+        public static SpanSplitEnumerator<T> Split<T>(this ReadOnlySpan<T> source, T separator) where T : IEquatable<T>
+            => new SpanSplitEnumerator<T>(source, separator);
+
+        /// <summary>Splits on the sequence <paramref name="separator"/>; an empty one gives the whole source.</summary>
+        public static SpanSplitEnumerator<T> Split<T>(this ReadOnlySpan<T> source, ReadOnlySpan<T> separator) where T : IEquatable<T>
+            => new SpanSplitEnumerator<T>(source, separator, single: true);
+
+        /// <summary>Splits on any of <paramref name="separators"/>; for chars, none means whitespace.</summary>
+        public static SpanSplitEnumerator<T> SplitAny<T>(this ReadOnlySpan<T> source, [System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<T> separators) where T : IEquatable<T>
+            => new SpanSplitEnumerator<T>(source, separators, single: false);
+
+        /// <summary>The ranges of a span's parts, for foreach (Split and SplitAny), as .NET's.</summary>
+        public ref struct SpanSplitEnumerator<T> where T : IEquatable<T>
+        {
+            readonly ReadOnlySpan<T> _source;
+            readonly T _separator;
+            readonly ReadOnlySpan<T> _separators;
+            // The search for the next separator, chosen by the constructor (null
+            // once the last part is out). A pointer, not a switch on a mode: a
+            // program has only the searches its splits use, as on a C64 every
+            // unused one costs hundreds of bytes.
+            delegate*<ReadOnlySpan<T>, T, ReadOnlySpan<T>, out int, int> _find;
+            int _startCurrent, _endCurrent, _startNext;
+
+            internal SpanSplitEnumerator(ReadOnlySpan<T> source, T separator)
+            {
+                _source = source;
+                _separator = separator;
+                _separators = default;
+                unsafe { _find = &FindOne; } // SAFETY: a static method's own address
+                _startCurrent = _endCurrent = _startNext = 0;
+            }
+
+            internal SpanSplitEnumerator(ReadOnlySpan<T> source, ReadOnlySpan<T> separators, bool single)
+            {
+                _source = source;
+                _separator = default;
+                _separators = separators;
+                unsafe
+                {
+                    // SAFETY: static methods' own addresses, of this exact signature.
+                    if (single)
+                        _find = separators.IsEmpty ? &FindNone : &FindSequence;
+                    else
+                        _find = separators.IsEmpty && typeof(T) == typeof(char) ? &FindWhiteSpace : &FindAny;
+                }
+                _startCurrent = _endCurrent = _startNext = 0;
+            }
+
+            public SpanSplitEnumerator<T> GetEnumerator() => this;
+
+            public readonly ReadOnlySpan<T> Source => _source;
+
+            public Range Current => new Range(_startCurrent, _endCurrent);
+
+            public bool MoveNext()
+            {
+                if (_find == null)
+                    return false;
+                int found, length;
+                unsafe { found = _find(_source.Slice(_startNext), _separator, _separators, out length); } // SAFETY: _find is one of the Find methods below
+                _startCurrent = _startNext;
+                if (found >= 0)
+                {
+                    _endCurrent = _startCurrent + found;
+                    _startNext = _endCurrent + length;
+                }
+                else
+                {
+                    _startNext = _endCurrent = _source.Length;
+                    _find = null;
+                }
+                return true;
+            }
+
+            static int FindOne(ReadOnlySpan<T> rest, T separator, ReadOnlySpan<T> separators, out int length)
+            {
+                length = 1;
+                for (int i = 0; i < rest.Length; i++)
+                    if (separator.Equals(rest[i]))
+                        return i;
+                return -1;
+            }
+
+            static int FindAny(ReadOnlySpan<T> rest, T separator, ReadOnlySpan<T> separators, out int length)
+            {
+                length = 1;
+                return rest.IndexOfAny(separators);
+            }
+
+            static int FindSequence(ReadOnlySpan<T> rest, T separator, ReadOnlySpan<T> separators, out int length)
+            {
+                length = separators.Length;
+                for (int i = 0; i <= rest.Length - length; i++)
+                    if (rest.Slice(i, length).SequenceEqual(separators))
+                        return i;
+                return -1;
+            }
+
+            static int FindNone(ReadOnlySpan<T> rest, T separator, ReadOnlySpan<T> separators, out int length)
+            {
+                length = 1;
+                return -1;
+            }
+
+            // Only for T == char (SplitAny with no separators).
+            static int FindWhiteSpace(ReadOnlySpan<T> rest, T separator, ReadOnlySpan<T> separators, out int length)
+            {
+                length = 1;
+                for (int i = 0; i < rest.Length; i++)
+                {
+                    char c;
+                    unsafe { c = Unsafe.As<T, char>(ref Unsafe.AsRef(in rest[i])); } // SAFETY: only chosen when T is char
+                    if (char.IsWhiteSpace(c))
+                        return i;
+                }
+                return -1;
+            }
+        }
 
         // ---- the same operations on a string receiver ----------------------
         // C# converts string to ReadOnlySpan<char> for arguments, not for the
@@ -327,45 +444,6 @@ namespace System
         public static bool EndsWith(this string text, ReadOnlySpan<char> value) => text.AsSpan().EndsWith(value);
         public static int IndexOf(this string text, ReadOnlySpan<char> value) => text.AsSpan().IndexOf(value);
         public static bool Contains(this string text, ReadOnlySpan<char> value) => text.AsSpan().Contains(value);
-    }
-
-    public ref struct SpanSplitEnumerator
-    {
-        ReadOnlySpan<char> _rest;
-        ReadOnlySpan<char> _current;
-        readonly char _separator;
-        bool _done;
-
-        internal SpanSplitEnumerator(ReadOnlySpan<char> span, char separator)
-        {
-            _rest = span;
-            _current = default;
-            _separator = separator;
-            _done = false;
-        }
-
-        public SpanSplitEnumerator GetEnumerator() => this;
-
-        public ReadOnlySpan<char> Current => _current;
-
-        public bool MoveNext()
-        {
-            if (_done)
-                return false;
-
-            int i = _rest.IndexOf(_separator);
-            if (i < 0)
-            {
-                _current = _rest;
-                _done = true;
-            }
-            else
-            {
-                _current = _rest.Slice(0, i);
-                _rest = _rest.Slice(i + 1);
-            }
-            return true;
-        }
     }
 }
 #endif

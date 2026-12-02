@@ -371,8 +371,10 @@ public static class Program
         var counts = StrDict<int>.Create(arena, 0);
         Span<char> wordBuffer = stackalloc char[8]; // every word is read into this buffer
         // docs:word-counts
-        foreach (ReadOnlySpan<char> w in "the cat and the hat and the bat".Split(' '))
+        const string sentence = "the cat and the hat and the bat";
+        foreach (Range r in sentence.AsSpan().Split(' ')) // no allocation
         {
+            ReadOnlySpan<char> w = sentence.AsSpan()[r];
             for (int i = 0; i < w.Length; i++)
                 wordBuffer[i] = w[i];
             ReadOnlySpan<char> key = wordBuffer.Slice(0, w.Length);
