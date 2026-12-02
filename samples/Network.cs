@@ -400,7 +400,20 @@ public static class Program
         Check("bytes", IPAddress.Parse("1.2.3.4").GetAddressBytes()[3] == 4);
         Check("equal", IPAddress.Parse("::1").Equals(IPAddress.IPv6Loopback));
         Check("loopback", IPAddress.IsLoopback(IPAddress.Parse("127.5.5.5")) && IPAddress.IsLoopback(IPAddress.IPv6Loopback));
-        string[] wrong = ["", "1.2.3", "1.2.3.4.5", "256.1.1.1", "1.2.3.x", ":::", "1::2::3", "12345::", "1:2:3:4:5:6:7:8:9", "1:", "fe80::1%x"];
+        // .NET 11's older IPv4 forms and bracketed IPv6.
+        Same("one part", IPAddress.Parse("4294967295").ToString(), "255.255.255.255");
+        Same("two parts", IPAddress.Parse("1.16777215").ToString(), "1.255.255.255");
+        Same("three parts", IPAddress.Parse("1.2.65535").ToString(), "1.2.255.255");
+        Same("short", IPAddress.Parse("1.2.3").ToString(), "1.2.0.3");
+        Same("hex and octal", IPAddress.Parse("1.0xff.0377.4").ToString(), "1.255.255.4");
+        Same("leading zeros", IPAddress.Parse("0x00000000ff").ToString(), "0.0.0.255");
+        Same("brackets", IPAddress.Parse("[fe80::1%2]").ToString(), "fe80::1%2");
+        Same("brackets and port", IPAddress.Parse("[::1]:65536").ToString(), "::1");
+        Same("brackets, empty port", IPAddress.Parse("[::1]:").ToString(), "::1");
+        foreach (string bad in new[] { "1.2.65536", "4294967296", "0x100000000", "08", "0x", "1..2", "1.2.3.4.",
+            "1.2.3.256", "1.2.3.4.5", "-1", "[1.2.3.4]", "[::1", "[::1]x", "[::1]:-1", "[::1]: 1", "::1.2", "::0x1.2.3.4" })
+            Check("refused " + bad, !IPAddress.TryParse(bad, out _));
+        string[] wrong = ["", "1.2.3.4.5", "256.1.1.1", "1.2.3.x", ":::", "1::2::3", "12345::", "1:2:3:4:5:6:7:8:9", "1:", "fe80::1%x"];
         int refused = 0;
         foreach (string text in wrong)
             if (!IPAddress.TryParse(text, out _))
