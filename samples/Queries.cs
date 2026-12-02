@@ -133,6 +133,22 @@ public static class Program
     static readonly Steep[] s_steep = { new() { Value = 5 }, new() { Value = 1 }, new() { Value = 3 } };
     static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
     static readonly double[] s_negativeZeros = { -0.0, -0.0 };
+    static readonly int[] s_repeats = { 5, 3, 8, 3, 9, 5, 7, 8 };
+    static readonly double[] s_zeros = { 0.0, -0.0, double.NaN, 1, double.NaN, 1 };
+
+    // Whether a query gives exactly these items.
+    static bool Listed<TSource>(Query<int, TSource> query, params ReadOnlySpan<int> expected)
+        where TSource : ISeqSource<int>, allows ref struct
+    {
+        int i = 0;
+        foreach (int item in query)
+        {
+            if (i >= expected.Length || item != expected[i])
+                return false;
+            i++;
+        }
+        return i == expected.Length;
+    }
 
     static readonly Order[] s_orders =
     {
@@ -683,6 +699,41 @@ public static class Program
             && 1 / s_negativeZeros.AsQuery().Where(static x => true).Average() < 0
             && 1 / s_negativeZeros.AsQuery().Average(static x => x) < 0);
         Section("aggregates");
+
+        Check("Distinct", Listed(s_repeats.AsQuery().Distinct(arena), 5, 3, 8, 9, 7)
+            && Listed(s_repeats.AsQuery().Where(static x => x > 4).Distinct(arena).Take(2), 5, 8));
+        var distinct = s_repeats.AsQuery().Distinct(arena);
+        var distinctBy = s_orders.AsQuery().DistinctBy(arena, static o => o.Customer);
+        Check("a Distinct query run twice gives the same items twice", distinct.Sum() == 32 && distinct.Sum() == 32
+            && distinctBy.Sum(static o => o.Amount) == 235 && distinctBy.Sum(static o => o.Amount) == 235);
+        ArenaList<double> oneOfEach = s_zeros.AsQuery().Distinct(arena).ToList(arena);
+        Check("Distinct: 0 and -0 are one, NaNs are one", oneOfEach.Count == 3 && 1 / oneOfEach.Get(0) > 0
+            && double.IsNaN(oneOfEach.Get(1)) && oneOfEach.Get(2) == 1);
+        Check("DistinctBy", Listed(s_orders.AsQuery().DistinctBy(arena, static o => o.Customer).Select(static o => o.Id), 1, 2, 4)
+            && s_orders.AsQuery().DistinctBy(arena, static o => o.Amount > 100).Count() == 2);
+        Check("ToHashSet", s_repeats.AsQuery().ToHashSet(arena).Count == 5);
+        Dict<int, Order> ordersById = s_orders.AsQuery().ToDictionary(arena, static o => o.Id);
+        ordersById.TryGet(3, out Order third);
+        s_orders.AsQuery().ToDictionary(arena, static o => o.Id, static o => o.Amount).TryGet(5, out int fifthAmount);
+        s_orders.AsQuery().CountBy(arena, static o => o.Customer).AsQuery().ToDictionary(arena).TryGet(3, out int customerThrees);
+        s_orders.AsQuery().Select(static o => (o.Id, o.Customer)).ToDictionary(arena).TryGet(4, out int fourthCustomer);
+        Check("ToDictionary", ordersById.Count == 5 && third.Amount == 300 && fifthAmount == 210 && customerThrees == 2 && fourthCustomer == 5);
+        ArenaLookup<int, Order> lookup = s_orders.AsQuery().ToLookup(arena, static o => o.Customer);
+        Check("ToLookup", lookup.Count == 3 && lookup[7].Count == 2 && lookup[9].Count == 0
+            && lookup.Contains(5) && !lookup.Contains(4) && lookup.AsQuery().Skip(2).TryFirst(out Group<int, Order> third3) && third3.Key == 5
+            && lookup[3].Get(0).Id == 2 && lookup[3].Get(1).Id == 5
+            && s_orders.AsQuery().ToLookup(arena, static o => o.Customer, static o => o.Amount)[7].AsQuery().Sum() == 420);
+        ArenaList<Group<int, int>> amounts = s_orders.AsQuery().GroupBy(arena, static o => o.Customer, static o => o.Amount);
+        int lookupKeys = 0;
+        foreach (Group<int, Order> group in lookup)
+            lookupKeys = lookupKeys * 10 + group.Key;
+        Check("a lookup's groups by foreach, keys in first-seen order", lookupKeys == 735);
+        Check("a lookup of no items is made, or reports it isn't", Seq.Range(0, 0).ToLookup(arena, static x => x).IsCreated
+            && !Seq.Range(0, 0).ToLookup(Arena.Create(512, maxCapacity: 512), static x => x).IsCreated);
+        Check("GroupBy with an element selector", amounts.Count == 3 && amounts.Get(0).Items.Get(1) == 300
+            && amounts.Get(1).Items.AsQuery().Sum() == 250 && amounts.Get(2).Items.Get(0) == 75);
+        Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);
+        Section("distinct and lookups");
 
         // docs:allocation-check
         Arena scratch = Arena.Create(1024);

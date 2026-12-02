@@ -57,6 +57,7 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static long[] Longs() => [long.MaxValue, 1, -2];
     static readonly int[] s_amounts = [120, 40];
+    static readonly Arena s_arena = Arena.Create();
 
     static bool IsNoElements(Exception e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
 
@@ -469,6 +470,8 @@ public static class Program
         Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Aggregate(static (a, b) => a * b))), "Aggregate without a seed over no items throws");
         Check(Catch.Run(static () => Longs().AsQuery().Average()) is OverflowException, "Average of longs whose sum overflows throws");
         Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
+        Exception duplicate = Catch.Run(static () => s_amounts.AsQuery().ToDictionary(s_arena, static n => n % 2));
+        Check(duplicate is ArgumentException && duplicate.Message == "An item with the same key has already been added. Key: 0", "ToDictionary throws on a key that comes twice");
 
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;

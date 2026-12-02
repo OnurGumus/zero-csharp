@@ -148,6 +148,14 @@ namespace System
         public NullReferenceException(string message) : base(message) { }
     }
 
+    // What .NET throws when memory runs out; here, lib/ throws it where an
+    // operation has no other way to say so (Seq's Distinct).
+    public class OutOfMemoryException : Exception
+    {
+        public OutOfMemoryException() : base("Insufficient memory to continue the execution of the program.") { }
+        public OutOfMemoryException(string message) : base(message) { }
+    }
+
     public class IndexOutOfRangeException : Exception
     {
         public IndexOutOfRangeException() : base("Index was outside the bounds of the array.") { }

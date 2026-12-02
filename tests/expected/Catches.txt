@@ -58,4 +58,5 @@ ok   MinBy of no ints throws
 ok   Aggregate without a seed over no items throws
 ok   Average of longs whose sum overflows throws
 ok   and so does it after a Where, one item at a time
+ok   ToDictionary throws on a key that comes twice
 All checks passed.

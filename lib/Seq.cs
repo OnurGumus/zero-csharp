@@ -56,9 +56,11 @@
 // GroupBy has to collect every item before it can answer, so it takes an
 // arena, like ToList, and builds the groups there: a list of (key, items)
 // pairs, in the order the keys first appear. It's freed with the arena. Keys
-// are compared by their bytes, as in Dict. Query syntax's `group ... by` can't
-// pass an arena, so call GroupBy as a method. CountBy and AggregateBy take
-// an arena too, but keep only one running result per key, not the items.
+// are compared as .NET compares them (EqualityComparer<TKey>.Default), as in
+// Dict. Query syntax's `group ... by` can't pass an arena, so call GroupBy as
+// a method. CountBy and AggregateBy take an arena too, but keep only one
+// running result per key, not the items. ToLookup is GroupBy's groups found
+// by key; Distinct and DistinctBy keep the keys seen so far in an arena set.
 //
 // A query reads its span as it runs, so the span must stay valid until it
 // ends, and a query can't be stored in a field (it's a ref struct).
@@ -120,6 +122,25 @@ public interface ISeqSelector<T, TResult>
 {
     /// <summary>What <paramref name="item"/> becomes.</summary>
     TResult Invoke(T item);
+}
+
+/// <summary>The selector that gives each item as it is (Distinct's key, GroupBy's element).</summary>
+public struct IdentitySelector<T> : ISeqSelector<T, T>
+{
+    public T Invoke(T item) => item;
+}
+
+/// <summary>A selector that calls a lambda (DistinctBy's key, GroupBy's element selector).</summary>
+public readonly struct FuncSelector<T, TResult> : ISeqSelector<T, TResult>
+{
+    readonly Func<T, TResult> _selector;
+
+    public FuncSelector(Func<T, TResult> selector)
+    {
+        _selector = selector;
+    }
+
+    public TResult Invoke(T item) => _selector(item);
 }
 
 /// <summary>A query: a chain of operators over a source. Build one with <see cref="Seq"/>.</summary>
@@ -1553,23 +1574,164 @@ public static partial class Seq
     /// </summary>
     public static ArenaList<Group<TKey, T>> GroupBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
         where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => Build<T, TKey, T, IdentitySelector<T>, TSource>(ref query, arena, keySelector, default).List;
+
+    /// <summary>
+    /// The items grouped by key, as the other GroupBy, each turned into the
+    /// group's element by <paramref name="elementSelector"/>.
+    /// </summary>
+    public static ArenaList<Group<TKey, TElement>> GroupBy<T, TKey, TElement, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, Func<T, TElement> elementSelector)
+        where TKey : unmanaged where TElement : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => Build<T, TKey, TElement, FuncSelector<T, TElement>, TSource>(ref query, arena, keySelector, new(elementSelector)).List;
+
+    /// <summary>
+    /// The items grouped by the key <paramref name="keySelector"/> gives, as
+    /// GroupBy, in a lookup that also finds a key's items: lookup[key].
+    /// A not-created lookup if the arena is out of memory.
+    /// </summary>
+    public static ArenaLookup<TKey, T> ToLookup<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+        where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => Build<T, TKey, T, IdentitySelector<T>, TSource>(ref query, arena, keySelector, default);
+
+    /// <summary>The items grouped by key in a lookup, as the other ToLookup, each turned into the group's element by <paramref name="elementSelector"/>.</summary>
+    public static ArenaLookup<TKey, TElement> ToLookup<T, TKey, TElement, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, Func<T, TElement> elementSelector)
+        where TKey : unmanaged where TElement : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => Build<T, TKey, TElement, FuncSelector<T, TElement>, TSource>(ref query, arena, keySelector, new(elementSelector));
+
+    // GroupBy and ToLookup: the groups in the order their keys first appear,
+    // and where each key's group is.
+    static ArenaLookup<TKey, TElement> Build<T, TKey, TElement, TSelector, TSource>(ref Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, TSelector elementSelector)
+        where TKey : unmanaged where TElement : unmanaged where TSelector : struct, ISeqSelector<T, TElement>
+        where TSource : ISeqSource<T>, allows ref struct
     {
-        ArenaList<Group<TKey, T>> groups = ArenaList<Group<TKey, T>>.Create(arena);
+        ArenaList<Group<TKey, TElement>> groups = ArenaList<Group<TKey, TElement>>.Create(arena);
         Dict<TKey, int> indexOf = Dict<TKey, int>.Create(arena);
+        // Both, even with no items, when the loop below checks nothing.
+        if (!groups.IsCreated || !indexOf.IsCreated)
+            return default;
         foreach (T item in query)
         {
             TKey key = keySelector(item);
             if (!indexOf.TryGet(key, out int index))
             {
                 index = groups.Count;
-                Group<TKey, T> group = new() { Key = key, Items = ArenaList<T>.Create(arena, 4) };
+                Group<TKey, TElement> group = new() { Key = key, Items = ArenaList<TElement>.Create(arena, 4) };
                 if (!groups.Add(group) || !indexOf.Set(key, index))
                     return default;
             }
-            if (!groups.Get(index).Items.Add(item))
+            if (!groups.Get(index).Items.Add(elementSelector.Invoke(item)))
                 return default;
         }
-        return groups;
+        return new ArenaLookup<TKey, TElement>(groups, indexOf);
+    }
+
+    /// <summary>
+    /// The items, each once: the first of equal ones, compared with
+    /// EqualityComparer&lt;T&gt;.Default, in their order, as .NET's Distinct.
+    /// The ones seen so far are kept in a set in <paramref name="arena"/>, as
+    /// the query runs; if the arena runs out of memory, it throws an
+    /// OutOfMemoryException.
+    /// </summary>
+    public static Query<T, DistinctSource<T, T, IdentitySelector<T>, TSource>> Distinct<T, TSource>(this Query<T, TSource> query, Arena arena)
+        where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => new(new DistinctSource<T, T, IdentitySelector<T>, TSource>(query.Source, arena, default));
+
+    /// <summary>
+    /// The items, one for each key <paramref name="keySelector"/> gives: the
+    /// first with it, in their order, as .NET's DistinctBy. The keys seen so
+    /// far are kept in <paramref name="arena"/>; see Distinct.
+    /// </summary>
+    public static Query<T, DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>> DistinctBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+        where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => new(new DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>(query.Source, arena, new(keySelector)));
+
+    /// <summary>The items in a new set in <paramref name="arena"/> (a not-created set if it is out of memory).</summary>
+    public static ArenaHashSet<T> ToHashSet<T, TSource>(this Query<T, TSource> query, Arena arena)
+        where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    {
+        ArenaHashSet<T> set = ArenaHashSet<T>.Create(arena);
+        foreach (T item in query)
+        {
+            if (!set.Add(item) && !set.Contains(item))
+                return default;
+        }
+        return set;
+    }
+
+    // ToDictionary: like .NET's, a key that comes twice throws an
+    // ArgumentException. The map is a Dict, whose foreach gives its pairs in
+    // the order its own comment describes.
+
+    /// <summary>
+    /// The items in a new map in <paramref name="arena"/>, under the key
+    /// <paramref name="keySelector"/> gives each. Throws an ArgumentException
+    /// if two items have the same key, as .NET's ToDictionary. A not-created
+    /// map if the arena is out of memory.
+    /// </summary>
+    public static Dict<TKey, T> ToDictionary<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+        where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    {
+        Dict<TKey, T> dict = Dict<TKey, T>.Create(arena);
+        foreach (T item in query)
+        {
+            if (!Add(ref dict, keySelector(item), item))
+                return default;
+        }
+        return dict;
+    }
+
+    /// <summary>
+    /// The values <paramref name="elementSelector"/> gives in a new map in
+    /// <paramref name="arena"/>, under the keys <paramref name="keySelector"/>
+    /// gives; see the other ToDictionary.
+    /// </summary>
+    public static Dict<TKey, TValue> ToDictionary<T, TKey, TValue, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, Func<T, TValue> elementSelector)
+        where TKey : unmanaged where TValue : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    {
+        Dict<TKey, TValue> dict = Dict<TKey, TValue>.Create(arena);
+        foreach (T item in query)
+        {
+            if (!Add(ref dict, keySelector(item), elementSelector(item)))
+                return default;
+        }
+        return dict;
+    }
+
+    /// <summary>The pairs in a new map in <paramref name="arena"/> (CountBy's, for one); see the other ToDictionary.</summary>
+    public static Dict<TKey, TValue> ToDictionary<TKey, TValue, TSource>(this Query<KeyValuePair<TKey, TValue>, TSource> query, Arena arena)
+        where TKey : unmanaged where TValue : unmanaged where TSource : ISeqSource<KeyValuePair<TKey, TValue>>, allows ref struct
+    {
+        Dict<TKey, TValue> dict = Dict<TKey, TValue>.Create(arena);
+        foreach (KeyValuePair<TKey, TValue> pair in query)
+        {
+            if (!Add(ref dict, pair.Key, pair.Value))
+                return default;
+        }
+        return dict;
+    }
+
+    /// <summary>The (key, value) tuples in a new map in <paramref name="arena"/>; see the other ToDictionary.</summary>
+    public static Dict<TKey, TValue> ToDictionary<TKey, TValue, TSource>(this Query<(TKey Key, TValue Value), TSource> query, Arena arena)
+        where TKey : unmanaged where TValue : unmanaged where TSource : ISeqSource<(TKey Key, TValue Value)>, allows ref struct
+    {
+        Dict<TKey, TValue> dict = Dict<TKey, TValue>.Create(arena);
+        foreach ((TKey key, TValue value) in query)
+        {
+            if (!Add(ref dict, key, value))
+                return default;
+        }
+        return dict;
+    }
+
+    // Adds to ToDictionary's map: false if the arena is out of memory.
+    static bool Add<TKey, TValue>(ref Dict<TKey, TValue> dict, TKey key, TValue value)
+        where TKey : unmanaged where TValue : unmanaged
+    {
+        if (dict.TryAdd(key, value))
+            return true;
+        if (dict.ContainsKey(key))
+            throw new ArgumentException("An item with the same key has already been added. Key: " + key.ToString());
+        return false;
     }
 
     /// <summary>
@@ -1766,6 +1928,47 @@ public struct Group<TKey, T> where TKey : unmanaged where T : unmanaged
 
     /// <summary>The items, in the arena GroupBy was given.</summary>
     public ArenaList<T> Items;
+}
+
+/// <summary>
+/// ToLookup's groups: GroupBy's list, in the order the keys first appear,
+/// and each key's items, found by key.
+/// </summary>
+public readonly struct ArenaLookup<TKey, T> where TKey : unmanaged where T : unmanaged
+{
+    readonly ArenaList<Group<TKey, T>> _groups;
+    readonly Dict<TKey, int> _indexOf;
+
+    internal ArenaLookup(ArenaList<Group<TKey, T>> groups, Dict<TKey, int> indexOf)
+    {
+        _groups = groups;
+        _indexOf = indexOf;
+    }
+
+    /// <summary>False if the arena ran out of memory while ToLookup built it.</summary>
+    public bool IsCreated => _groups.IsCreated;
+
+    /// <summary>The number of keys.</summary>
+    public int Count => _groups.Count;
+
+    // GroupBy's result: the list itself, which GroupBy's caller owns.
+    internal ArenaList<Group<TKey, T>> List => _groups;
+
+    /// <summary>
+    /// The groups, in the order their keys first appear, as a query (read
+    /// only: the list itself isn't handed out, so changing it can't leave
+    /// the lookup's index pointing at the wrong group).
+    /// </summary>
+    public Query<Group<TKey, T>, ArenaListSource<Group<TKey, T>>> AsQuery() => _groups.AsQuery();
+
+    /// <summary>For foreach: the groups, in the order their keys first appear, as .NET's lookup gives them.</summary>
+    public Query<Group<TKey, T>, ArenaListSource<Group<TKey, T>>> GetEnumerator() => _groups.AsQuery();
+
+    /// <summary>Whether some item has <paramref name="key"/>.</summary>
+    public bool Contains(TKey key) => _indexOf.ContainsKey(key);
+
+    /// <summary>The items with <paramref name="key"/>, in their order; none (a not-created list) if no item has it, as .NET's lookup gives an empty sequence.</summary>
+    public ArenaList<T> this[TKey key] => _indexOf.TryGet(key, out int index) ? _groups.Get(index).Items : default;
 }
 
 /// <summary>The items of an ArenaList, in order, read with Get.</summary>
@@ -2647,6 +2850,67 @@ public ref struct TakeSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         _left = count >= _left ? 0 : _left - count;
         return true;
     }
+}
+
+/// <summary>Distinct's and DistinctBy's source: the items whose key (TSelector's) it hasn't seen yet.</summary>
+public ref struct DistinctSource<T, TKey, TSelector, TSource> : ISeqSource<T>
+    where TKey : unmanaged
+    where TSelector : struct, ISeqSelector<T, TKey>
+    where TSource : ISeqSource<T>, allows ref struct
+{
+    TSource _source;
+    readonly Arena _arena;
+    ArenaHashSet<TKey> _seen; // made by the first MoveNext of each run
+    TSelector _key;
+
+    internal DistinctSource(TSource source, Arena arena, TSelector key)
+    {
+        _source = source;
+        _arena = arena;
+        _key = key;
+    }
+
+    public bool MoveNext()
+    {
+        // A set of its own for each run, made when it starts: the query is
+        // copied for each (foreach, Sum, ...), and copies of one set would
+        // share it, so a second run would find every item seen. As on .NET,
+        // each run makes a new set (in the arena, freed with it).
+        if (!_seen.IsCreated)
+            _seen = ArenaHashSet<TKey>.Create(_arena);
+        while (_source.MoveNext())
+        {
+            TKey key = _key.Invoke(_source.Current);
+            if (_seen.Add(key))
+                return true;
+            // Not added and not there: the arena is out of memory (or the
+            // set couldn't be made).
+            if (!_seen.Contains(key))
+                throw new OutOfMemoryException();
+        }
+        return false;
+    }
+
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    // Unknown without reading the items, and each must be read to be seen.
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
 }
 
 /// <summary>Skip's source.</summary>

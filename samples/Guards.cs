@@ -59,6 +59,7 @@ public static class Program
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
+            Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
             Console.WriteLine("  null-string-query    a query over a null string");
@@ -139,6 +140,7 @@ public static class Program
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
+            case "distinct-full": Seq.Range(0, Opaque(100_000)).Distinct(Arena.Create(256, maxCapacity: 256)).Count(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
             // A chunk per processor (at least 2048 items each), at most 4: the
