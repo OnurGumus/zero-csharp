@@ -13,6 +13,14 @@ namespace System.Runtime
     // a thousand, on every system); and on Linux and macOS, a thread that used
     // the library and ends after it was unloaded would call a key's
     // destructor, gone with the library.
+    //
+    // On Linux and macOS, Delete also runs when the process ends: .fini_array
+    // and a destructor run for exit() as for dlclose, and nothing tells them
+    // apart (Windows does, and skips it). A thread still inside one of the
+    // library's exports then finds its keys deleted: a value it sets fails,
+    // and the owner of the key stops the process with a FailFast. That needs
+    // a thread in the library at the moment the process ends, which is ending
+    // anyway; the owners don't check for it.
     internal static unsafe class ThreadKeys
     {
         // zerocore and lib/ make four.
@@ -46,26 +54,45 @@ namespace System.Runtime
         // library's code: it is unloading. The keys with a destructor go
         // first, both times, as a destructor may use a key without one (an
         // arena's debug checks use ObjectAllocator's record of the thread).
+        // A destructor may still set a value again, or make a key that didn't
+        // exist yet (DestroyScratch's debug checks, the first time they ask
+        // for the thread's record): as POSIX does for a thread that ends, the
+        // rounds repeat until no value is left and no key was added.
         internal static void Delete()
         {
-            int count = Math.Min(Volatile.Read(ref s_count), Max);
+            int count;
             fixed (Made* made = &s_made)
             {
-                for (int pass = 0; pass < 2; pass++)
+                for (int round = 0; ; round++)
                 {
-                    for (int i = 0; i < count; i++)
+                    count = Math.Min(Volatile.Read(ref s_count), Max);
+                    bool found = false;
+                    for (int pass = 0; pass < 2; pass++)
                     {
-                        if ((made->Destructor[i] != 0) != (pass == 0))
-                            continue;
-                        nuint key = (nuint)made->Key[i];
-                        void* value = Platform.pthread_getspecific(key);
-                        if (value == null)
-                            continue;
-                        Platform.pthread_setspecific(key, null);
-                        if (made->Destructor[i] != 0)
-                            ((delegate* unmanaged<void*, void>)made->Destructor[i])(value);
-                        else
-                            Platform.free(value);
+                        for (int i = 0; i < count; i++)
+                        {
+                            if ((made->Destructor[i] != 0) != (pass == 0))
+                                continue;
+                            nuint key = (nuint)made->Key[i];
+                            void* value = Platform.pthread_getspecific(key);
+                            if (value == null)
+                                continue;
+                            found = true;
+                            Platform.pthread_setspecific(key, null);
+                            if (made->Destructor[i] != 0)
+                                ((delegate* unmanaged<void*, void>)made->Destructor[i])(value);
+                            else
+                                Platform.free(value);
+                        }
+                    }
+                    if (!found && count == Math.Min(Volatile.Read(ref s_count), Max))
+                        break;
+                    // PTHREAD_DESTRUCTOR_ITERATIONS is 4: a destructor that
+                    // keeps setting values is a bug, not a reason to hang.
+                    if (round == 4)
+                    {
+                        count = Math.Min(Volatile.Read(ref s_count), Max);
+                        break;
                     }
                 }
                 for (int pass = 0; pass < 2; pass++)
