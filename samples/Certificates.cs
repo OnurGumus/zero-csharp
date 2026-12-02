@@ -144,6 +144,21 @@ public static class Program
             Check($"{bits}: other message", !rsa.VerifyData("odd sized kez"u8, pssSignature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss));
         }
 
+        // A 4096-bit key with a 72-bit public exponent, and a good signature
+        // under it: refused, as OpenSSL (.NET on Linux) refuses exponents over
+        // 64 bits above 3072-bit moduli. A key from a peer can't make each
+        // check cost a squaring per exponent bit.
+        using (RSA large = RSA.Create(new RSAParameters
+        {
+            Modulus = FromHex(LargeExponentModulus),
+            Exponent = FromHex(LargeExponent),
+        }))
+        {
+            Check("4096-bit key, 72-bit exponent: read", large.KeySize == 4096);
+            Check("4096-bit key, 72-bit exponent: refused", !large.VerifyData("large exponent"u8,
+                FromHex(LargeExponentSignature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
         // A certificate's signature, checked by hand with its issuer's key.
         X509Certificate2 inter = X509Certificate2.CreateFromPem(InterPem);
         X509Certificate2 leaf = X509Certificate2.CreateFromPem(LeafPem);
@@ -386,6 +401,35 @@ public static class Program
 
         Section("Real chains");
     }
+
+    // A 4096-bit RSA key with a 72-bit public exponent (made with Python's pow):
+    // its modulus, its exponent, and its PKCS #1 SHA-256 signature of
+    // "large exponent".
+    const string LargeExponentModulus =
+        "abff8c7c038244111f3c8fa1047b213fd86885eb6c206642f0ebcfad6a5785bd498fdcf0a5a88b4409d42b097fc89c00" +
+        "118ef6d59a1a1604b780daae2eab77f7525ed8fb82ded925fbbaa9f57db63decc4647d171e91b55fd1d39e315ac66fe2" +
+        "999c0ea2daa8abdcf64f6655f279f5af48c22880b7981e1f9c375cb3a7dfae15e499d751e5fb6f8e5cb756684b3b6ed0" +
+        "1575b14bd19751e51b6112e14db1210a37427777d0a483829d13a6c8636a632dee46994ac12b98f6bea7bb376e4b497c" +
+        "ee5cd9c78b72fe8f5b1004c8c43caa86011c7f21d44025417bc17c6c2fa2f93d04e6b4cfbe90fb66b2d10011c4443b19" +
+        "27144a6d473718ba7b64952bed048d51b174ba89f403240f75e016ca627ff0c85644e4497fedd4ecbbe264bc91a913c6" +
+        "b4febd3af046b6f7ebd47358d6cb1459415b3f035d07d470710fd901826fc99cdce43a2dd19a15c010888fcd8595ceb5" +
+        "5453387a062bc12ed32e22583f19073de92d518076f59b647358f308d238cc384a0e1895b101d4b6001c059c81ade68d" +
+        "f2f4797a630b087cbac5a9e1fdaf845cafbbd316a4ef3e9f8a560ebde3caa667129aed45468dab759dfe37b70582f49e" +
+        "9b4dff99c8bba904ecb21f4a9125e42565218fcfce8e17a07ef6fb9238143727e317e0e0252218fc21210dbaa8d555f0" +
+        "94be3ad172a7695d42574bc85c0dfe76a8d85999df21ed964a11c387807aa2e3";
+    const string LargeExponent = "e6285fcdc155204461";
+    const string LargeExponentSignature =
+        "5ac2617fa041fe90ae8a515a65e3258130996a3836a7d572beae0aadfde89d3a36c8241755d4acd4c99acb3f0ce72335" +
+        "e92c764fffba0c150def6e4cbd72ca652ee24dfef4147bc52d7f85cd6545781091ebe04d6240100c7cd64669ec93a389" +
+        "068815c2074567e3cf1a9992c79c49c5be3156fec31bc3fc15315f8f187918a87c82ece73702904077f40d744d96592a" +
+        "0a133e387ffa4b638df2fd03c8aec54298f0a679c35b202b6fdfc28eadc20fb2f138ea37acac425a1b9eb8cf44dac50d" +
+        "f0995bba3e124fee3ce9746c18a043caa5cd87d159ae0e9bd0940be366f43abb50d0dc7b00926b1b0ea846666b90eb2b" +
+        "6dd886e726bf7be7935dbf8e23657670cb5756ab88c47c2f199ffb95c311e73ea4fbfa4e8fc3a6013f817e5a6730462f" +
+        "e465cfa02cbb4060a7c9d2117879858f2333a832ab96926a5e5ffc72aa5071f63649e7220ca48a9eac75f1ad775544b9" +
+        "a5f8ece752ef977f4f4ccbeb7047f4fda664bcb52de7ba8a3aded0434dca0d61c0099304ad63f30117ae7d2f3caf15c6" +
+        "090488498217a33e75a08975f4f25f1bae0039cbba0021d6b6d9d9cb2819ac612e2900786b702ed647e069afc2b8d91d" +
+        "fe0f395914e55211e1e07018e4425d9b18a107d8536826c6e6e0c04e3919754fbb9013e24cad1dc2603414a3729ee29a" +
+        "bc940bd769f2a002ce18565f6cc906041b007ffd5a258a4eeca346ce4d612c04";
 
     static readonly (string Bits, string Spki, string Pss, string Pkcs1)[] s_oddKeys =
     {

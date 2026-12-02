@@ -1,0 +1,32 @@
+Dune: 1965
+1984: 1949
+<library>
+  <book id="1" year="1966">
+    <title>Dune</title>
+    <author>Frank Herbert</author>
+  </book>
+  <book id="3">
+    <title>Emma</title>
+  </book>
+</library>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>News</title><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
+  Dune in book 1
+  Emma in book 3
+ancestors 2, previous id="1"
+-1
+43 3 True 79228162514264337593543950335
+True True
+  {urn:d}b (b, urn:d)
+  {urn:p}c (c, urn:p)
+p urn:d True
+line 2, position 4, nodes 3
+<?xml version="1.0" encoding="utf-16" standalone="yes"?>
+<!-- made in code -->
+<?app mode="x"?>
+<root><![CDATA[a < b]]>&amp;</root>
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>News</title><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
+<a xmlns:p="urn:p"><b /></a>
+True True
+True True
+False Dune Messiah

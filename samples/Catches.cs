@@ -52,6 +52,14 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string NoText() => null;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int[] NoItems() => [];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static long[] Longs() => [long.MaxValue, 1, -2];
+    static readonly int[] s_amounts = [120, 40];
+
+    static bool IsNoElements(Exception e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
+
     static int s_after;
 
     // A throw three calls down: nothing after it, at any level, runs.
@@ -133,6 +141,16 @@ public static class Program
         e = Catch.Run(static () => throw null);
         Check(e is NullReferenceException, "throw null throws a NullReferenceException");
 
+        // .NET's argument checks, with its messages.
+        string empty = "";
+        e = Catch.Run(() => ArgumentException.ThrowIfNullOrEmpty(empty));
+        Check(e is ArgumentException && e is not ArgumentNullException && e.Message == "The value cannot be an empty string. (Parameter 'empty')",
+            "ArgumentException.ThrowIfNullOrEmpty");
+        int big = 5;
+        e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfGreaterThan(big, 3));
+        Check(e is ArgumentOutOfRangeException && e.Message == "big ('5') must be less than or equal to '3'. (Parameter 'big')" + Environment.NewLine + "Actual value was 5.",
+            "ArgumentOutOfRangeException.ThrowIfGreaterThan");
+
         // What the compiler's own checks throw: .NET's exception types. (The
         // message is zero mode's short line, not .NET's wording.)
         e = Catch.Run(static () => Numbers[Opaque(3)]++);
@@ -172,6 +190,14 @@ public static class Program
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));
         Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
         Check(Numbers[0] == 1 && Numbers[1] == 2 && Words[0] == "a", "and none of them changed what they would have");
+
+        // A closed StringWriter refuses writes, as .NET's, and keeps its text.
+        var closed = new StringWriter();
+        closed.Write("kept");
+        closed.Dispose();
+        e = Catch.Run(() => closed.Write('x'));
+        Check(e is ObjectDisposedException, "a closed StringWriter throws ObjectDisposedException");
+        Check(closed.ToString() == "kept" && closed.GetStringBuilder().Length == 4, "and keeps its text");
 
         // A function: its result, or default when it throws.
         e = Catch.Run(() => 6 * 7, out int answer);
@@ -453,6 +479,14 @@ public static class Program
         Fiber.Spawn(0, _ => { second = Catch.Run(() => { Fiber.Yield(); Fiber.Yield(); throw new IOException("two"); })?.Message; });
         Fiber.Run();
         Check(first == "one" && second == "two", "each fiber's throw comes back to its own Catch.Run");
+
+        // Seq's aggregates throw what .NET 11's LINQ throws.
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Average())), "Average of no items throws");
+        Check(IsNoElements(Catch.Run(static () => s_amounts.AsQuery().Take(0).Average(static n => n))), "Average of a selector over no items throws");
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().MinBy(static n => n))), "MinBy of no ints throws");
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Aggregate(static (a, b) => a * b))), "Aggregate without a seed over no items throws");
+        Check(Catch.Run(static () => Longs().AsQuery().Average()) is OverflowException, "Average of longs whose sum overflows throws");
+        Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
 
         // string's argument checks (zerocore's ThrowHelpers.Fail) throw .NET's
         // exceptions, with .NET's messages, under Catch.Run.

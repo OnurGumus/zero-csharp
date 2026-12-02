@@ -3,6 +3,8 @@ ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
 ok   throw null throws a NullReferenceException
+ok   ArgumentException.ThrowIfNullOrEmpty
+ok   ArgumentOutOfRangeException.ThrowIfGreaterThan
 ok   an index past an array's end throws IndexOutOfRangeException
 ok   and so does one before a string[]'s start
 ok   and one past a Span's end
@@ -21,6 +23,8 @@ ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchExcept
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have
+ok   a closed StringWriter throws ObjectDisposedException
+ok   and keeps its text
 ok   a function's result comes back
 ok   a function that throws gives default
 ok   Convert.ToHexString past the end names offset, as .NET does
@@ -52,6 +56,12 @@ ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
 ok   each fiber's throw comes back to its own Catch.Run
+ok   Average of no items throws
+ok   Average of a selector over no items throws
+ok   MinBy of no ints throws
+ok   Aggregate without a seed over no items throws
+ok   Average of longs whose sum overflows throws
+ok   and so does it after a Where, one item at a time
 ok   string.LastIndexOf ignoring case refuses startIndex == Length
 ok   string.LastIndexOf in a culture takes startIndex == Length
 ok   string.IndexOf refuses a start past the end

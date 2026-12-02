@@ -12,7 +12,8 @@
     <Compile Include="*.cs" />
     <ProjectReference Include="../lib/BflatLib.csproj" />
     <ProjectReference Include="../zerocore/ZeroCore.csproj" />
-    <!-- The [JsonSerializable] generator, as the SDK and build.sh run it. -->
+    <!-- The [JsonSerializable] and XmlSerializer generators, as the SDK and build.sh run them. -->
     <ProjectReference Include="../sdk/ZeroCSharp.Json/ZeroCSharp.Json.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../sdk/ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

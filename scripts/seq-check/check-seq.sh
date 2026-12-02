@@ -21,7 +21,7 @@ using System;
 static class Seq
 {
     internal static void ThrowOverflow() => throw new OverflowException("Arithmetic operation resulted in an overflow.");
-    internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements.");
+    internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements");
 }
 EOT
 cat > "$work/check.csproj" <<'EOT'

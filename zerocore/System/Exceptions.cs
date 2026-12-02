@@ -19,6 +19,7 @@ namespace System
     public class Exception
     {
         private readonly string _message;
+        private readonly Exception _innerException;
 
         public Exception() : this("Exception") { }
 
@@ -27,13 +28,24 @@ namespace System
             _message = message;
         }
 
+        // The exception this one wraps, as .NET's: lib's XmlSerializer, for
+        // one, throws InvalidOperationException around what went wrong.
+        public Exception(string message, Exception innerException)
+        {
+            _message = message;
+            _innerException = innerException;
+        }
+
         public virtual string Message => _message;
+
+        public Exception InnerException => _innerException;
     }
 
     public class InvalidOperationException : Exception
     {
         public InvalidOperationException() : base("InvalidOperationException") { }
         public InvalidOperationException(string message) : base(message) { }
+        public InvalidOperationException(string message, Exception innerException) : base(message, innerException) { }
     }
 
     public class NotSupportedException : Exception
@@ -74,6 +86,14 @@ namespace System
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
         public ArgumentException(string message, string paramName) : base(paramName == null ? message : message + " (Parameter '" + paramName + "')") { }
+
+        public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
+        {
+            if (argument == null)
+                throw new ArgumentNullException(paramName);
+            if (argument.Length == 0)
+                throw new ArgumentException("The value cannot be an empty string.", paramName);
+        }
     }
 
     public class ArgumentNullException : ArgumentException
@@ -126,6 +146,11 @@ namespace System
         public static void ThrowIfNotEqual(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
             if (value != other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be equal to '" + other.ToString() + "'.");
+        }
+
+        public static void ThrowIfGreaterThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        {
+            if (value > other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be less than or equal to '" + other.ToString() + "'.");
         }
 
         public static void ThrowIfLessThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)

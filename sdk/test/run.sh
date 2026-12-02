@@ -272,7 +272,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll THIRD-PARTY-NOTICES.txt \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -1301,6 +1301,32 @@ json_context_errors() {
                   "ZERO019: 'Event.Grid': only arrays of one dimension are supported"; do
         if ! grep -q "$expect" "$LOG"; then fail "$name" "no error: $expect"; return; fi
     done
+    pass "$name"
+}
+
+# new XmlSerializer(typeof(T)): the SDK's generator writes the code and bflat
+# gets it; on ZeroTarget=dotnet the same program prints the same, with lib/'s
+# XmlSerializer (the SDK's generator) and with .NET's own.
+test_xml_serializer() {
+    local name="xml serializer" dir exe
+    can_build "$name" || return
+    dir=$(fixture xmlserializer)
+    if ! run_in "$dir" xmlserializer build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*XmlSerializers.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/xmlserializer")
+    "$exe" > "$WORK/xmlserializer.out" 2>&1
+    if ! same_output "$WORK/xmlserializer.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "printed: $(head -c 400 "$WORK/xmlserializer.diff")"; return; fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$dir" xmlserializer-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        (cd "$dir" && dotnet bin/Debug/net11.0/xmlserializer.dll > "$WORK/xmlserializer-dotnet.out" 2>&1)
+        if ! same_output "$WORK/xmlserializer-dotnet.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "on .NET it printed something else"; return; fi
+        if ! run_in "$dir" xmlserializer-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "the build for .NET with .NET's types failed"; return; fi
+        (cd "$dir" && dotnet bin/Debug/net11.0/xmlserializer.dll > "$WORK/xmlserializer-net.out" 2>&1)
+        if ! same_output "$WORK/xmlserializer-net.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "with .NET's types it printed something else"; return; fi
+    fi
+    dir=$(fixture xmlserializer-errors)
+    if run_in "$dir" xmlserializer-errors build; then fail "$name" "members it can't do built"; return; fi
+    if ! grep -q "ZERO020: .*When" "$LOG" || ! grep -q "ZERO020: .*Payload" "$LOG"; then fail "$name" "no ZERO020 for When and Payload"; return; fi
     pass "$name"
 }
 
@@ -2833,7 +2859,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
-    custom_packages_folder dotnet_run publish extra_dll_imports library_import json_context inherited_settings clean_and_rebuild
+    custom_packages_folder dotnet_run publish extra_dll_imports library_import json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input

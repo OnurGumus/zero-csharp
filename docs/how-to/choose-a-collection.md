@@ -1130,8 +1130,9 @@ printfn ""
 - All of them are a heapsort: no extra memory, and not stable. On a sorted span, `BinarySearch`
   finds an item, or the bitwise complement of where it would go.
 - `foreach` works on every arena collection but `ArenaList` and `ArenaPriorityQueue`. Maps and
-  sets yield their items in no particular order. Don't `Set` or `Remove` in a map during the loop:
-  entries move, so some may be skipped or seen twice (a `Pool` allows `Remove`). For an
+  sets yield their items in the order .NET's `Dictionary` and `HashSet` do: the order they were
+  added, except that an add after a `Remove` takes the removed item's place. Removing during the
+  loop is safe; adding isn't (the entries may move to a bigger table). For an
   `ArenaList`, loop over `Count` with `Get`, or over `AsSpan()`.
 
 <!-- sample: samples/Collections.cs descending -->

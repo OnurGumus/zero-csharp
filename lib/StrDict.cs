@@ -17,8 +17,9 @@
 //
 // Like Dict, StrDict is a handle to a header in the arena, so copies share
 // contents, and default(StrDict) is "not created" (lookups miss, Set fails).
-// Open addressing with linear probing, kept at most 3/4 full; keys are hashed
-// with FNV-1a over their chars.
+// Laid out as Dict and .NET's Dictionary (entries in the order they were
+// added, chained from buckets, Remove's freed entries reused), so foreach
+// gives .NET's order. Keys are hashed with FNV-1a over their chars.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -32,15 +33,20 @@ public struct StrDict<TValue>
         public string Key; // the map's own copy
         public TValue Value;
         public uint Hash;
-        public bool Used;
+        public int Next; // as in Dict: the chain's next entry or -1; free: FreeStart - the next free one
     }
+
+    const int FreeStart = -3;
 
     struct Header
     {
         public Arena Arena;   // where the map, its keys and its tables live
-        public byte* Entries; // Capacity entries; reached through At()
+        public byte* Entries; // Capacity entries, the first Used handed out; reached through At()
+        public int* Buckets;  // Capacity buckets: an entry's index + 1, or 0 for none
         public int Capacity;  // always a power of two
-        public int Count;
+        public int Used;      // entries handed out, the free ones included
+        public int FreeList;  // the entry the next add takes, or -1
+        public int FreeCount;
     }
 
     Header* _header;
@@ -54,15 +60,18 @@ public struct StrDict<TValue>
 
         Header* header = arena.Alloc<Header>();
         byte* entries = AllocEntries(arena, rounded);
-        if (header == null || entries == null)
+        int* buckets = arena.AllocArray<int>(rounded);
+        if (header == null || entries == null || buckets == null)
             return default;
 
         unsafe
         {
-            // SAFETY: header was just allocated and zeroed.
+            // SAFETY: header was just allocated and zeroed, the buckets too.
             header->Arena = arena;
             header->Entries = entries;
+            header->Buckets = buckets;
             header->Capacity = rounded;
+            header->FreeList = -1;
         }
         return new StrDict<TValue> { _header = header };
     }
@@ -75,7 +84,7 @@ public struct StrDict<TValue>
         {
             if (_header == null)
                 return 0;
-            unsafe { return _header->Count; }
+            unsafe { return _header->Used - _header->FreeCount; }
         }
     }
 
@@ -101,8 +110,7 @@ public struct StrDict<TValue>
                 return true;
             }
 
-            // Keep the load factor at or below 3/4.
-            if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
+            if (_header->FreeCount == 0 && _header->Used == _header->Capacity && !Grow(_header))
                 return false;
 
             string copy = Str.ToArenaString(_header->Arena, key);
@@ -139,34 +147,36 @@ public struct StrDict<TValue>
             return false;
         DebugCheck();
 
-        int hole = Find(key, Hash(key));
-        if (hole < 0)
-            return false;
-
+        uint hash = Hash(key);
         unsafe
         {
-            // SAFETY: a live header; every index is masked into [0, Capacity).
-            // Close the gap as Dict.Remove does (see the comment there): move back
-            // each following entry whose home slot is at or before the hole.
-            int mask = _header->Capacity - 1;
-            int next = hole;
-            while (true)
+            // SAFETY: a live header; a bucket's index is masked into
+            // [0, Capacity), and the chains hold entries below Used.
+            int* bucket = &_header->Buckets[(int)hash & (_header->Capacity - 1)];
+            int last = -1;
+            int i = *bucket - 1;
+            while (i >= 0)
             {
-                next = (next + 1) & mask;
-                if (!At(_header, next).Used)
-                    break;
-                int home = (int)At(_header, next).Hash & mask;
-                bool homeAfterHole = hole <= next ? (hole < home && home <= next) : (hole < home || home <= next);
-                if (homeAfterHole)
-                    continue;
-                At(_header, hole) = At(_header, next);
-                hole = next;
+                ref Entry entry = ref At(_header, i);
+                if (entry.Hash == hash && entry.Key.AsSpan().SequenceEqual(key))
+                {
+                    // Out of its chain, and first in the free list, as in Dict.
+                    if (last < 0)
+                        *bucket = entry.Next + 1;
+                    else
+                        At(_header, last).Next = entry.Next;
+                    entry.Key = null;
+                    entry.Value = default;
+                    entry.Next = FreeStart - _header->FreeList;
+                    _header->FreeList = i;
+                    _header->FreeCount++;
+                    return true;
+                }
+                last = i;
+                i = entry.Next;
             }
-
-            At(_header, hole) = default;
-            _header->Count--;
         }
-        return true;
+        return false;
     }
 
     /// <summary>
@@ -186,30 +196,32 @@ public struct StrDict<TValue>
 
         unsafe
         {
-            // SAFETY: both headers are live; the copy has the same capacity, so
-            // every entry keeps its slot.
+            // SAFETY: both headers are live; the copy has as many entries and
+            // buckets, so every entry keeps its place.
             int capacity = _header->Capacity;
             Header* header = target.Alloc<Header>();
             byte* entries = AllocEntries(target, capacity);
-            if (header == null || entries == null)
+            int* buckets = target.AllocArray<int>(capacity, Arena.DefaultAlign, zero: false);
+            if (header == null || entries == null || buckets == null)
                 return default;
 
+            *header = *_header;
             header->Arena = target;
             header->Entries = entries;
-            header->Capacity = capacity;
-            header->Count = _header->Count;
-
+            header->Buckets = buckets;
             for (int i = 0; i < capacity; i++)
+                buckets[i] = _header->Buckets[i];
+
+            for (int i = 0; i < _header->Used; i++)
             {
                 ref Entry source = ref At(_header, i);
-                if (!source.Used)
-                    continue;
-                string key = Str.ToArenaString(target, source.Key);
-                if (key is null)
-                    return default;
                 ref Entry copy = ref At(header, i);
                 copy = source;
-                copy.Key = key;
+                if (source.Next < -1)
+                    continue;
+                copy.Key = Str.ToArenaString(target, source.Key);
+                if (copy.Key is null)
+                    return default;
             }
             return new StrDict<TValue> { _header = header };
         }
@@ -228,8 +240,12 @@ public struct StrDict<TValue>
     /// <summary>The values, as .NET's Dictionary.Values: for foreach and queries, in foreach's order.</summary>
     public StrDictValues<TValue> Values => new(this);
 
-    /// <summary>For foreach: every key and value, in no particular order.</summary>
-    /// <remarks>Don't Set or Remove during the loop: entries move, so some may be skipped or seen twice.</remarks>
+    /// <summary>
+    /// For foreach: every key and value, in the order .NET's Dictionary gives:
+    /// the order they were added, except that an add after a Remove takes the
+    /// removed entry's place.
+    /// </summary>
+    /// <remarks>Don't add keys during the loop: the entries may move to a bigger table. Removing is safe, as on .NET.</remarks>
     public Enumerator GetEnumerator()
     {
         if (_header != null)
@@ -238,9 +254,9 @@ public struct StrDict<TValue>
     }
 
     // For AsQuery and AsParallel (Seq.cs, SeqParallel.cs), which read the
-    // table slot by slot: how many slots there are now, and what one holds.
+    // entries slot by slot: how many have been handed out, and what one holds.
     // A slot index below this count stays valid while the arena lives: the
-    // table only grows, and growing leaves the old entries where they were.
+    // entries only grow, and growing keeps each where it was.
     internal int SlotCount
     {
         get
@@ -248,7 +264,20 @@ public struct StrDict<TValue>
             if (_header == null)
                 return 0;
             DebugCheck();
-            unsafe { return _header->Capacity; } // SAFETY: a live header.
+            unsafe { return _header->Used; } // SAFETY: a live header.
+        }
+    }
+
+    // The end of the entries as they are now, for a query over the whole
+    // map (SlotSource), which reads up to it as it goes: no DebugCheck, as
+    // it's read for every item.
+    internal int SlotEnd
+    {
+        get
+        {
+            if (_header == null)
+                return 0;
+            unsafe { return _header->Used; } // SAFETY: a created map's header
         }
     }
 
@@ -260,7 +289,7 @@ public struct StrDict<TValue>
             // entries only grow.
             ref Entry entry = ref At(_header, slot);
             pair = new Pair { Key = entry.Key, Value = entry.Value };
-            return entry.Used;
+            return slot < _header->Used && entry.Next >= -1; // as in Dict
         }
     }
 
@@ -282,10 +311,10 @@ public struct StrDict<TValue>
                 return false;
             unsafe
             {
-                // SAFETY: a live header; _index stays below Capacity.
-                while (++_index < header->Capacity)
+                // SAFETY: a live header; _index stays below Used.
+                while (++_index < header->Used)
                 {
-                    if (At(header, _index).Used)
+                    if (At(header, _index).Next >= -1)
                         return true;
                 }
             }
@@ -306,69 +335,81 @@ public struct StrDict<TValue>
         }
     }
 
-    // The slot holding key, or -1.
+    // The entry holding key, or -1.
     int Find(ReadOnlySpan<char> key, uint hash)
     {
         unsafe
         {
-            // SAFETY: callers checked _header != null; the load factor guarantees
-            // an empty slot, so the probe ends.
-            int mask = _header->Capacity - 1;
-            int index = (int)hash & mask;
-            while (At(_header, index).Used)
+            // SAFETY: callers checked _header != null; the chains hold
+            // entries below Used.
+            int i = _header->Buckets[(int)hash & (_header->Capacity - 1)] - 1;
+            while (i >= 0)
             {
-                ref Entry entry = ref At(_header, index);
+                ref Entry entry = ref At(_header, i);
                 if (entry.Hash == hash && entry.Key.AsSpan().SequenceEqual(key))
-                    return index;
-                index = (index + 1) & mask;
+                    return i;
+                i = entry.Next;
             }
         }
         return -1;
     }
 
-    // Puts a key known to be absent into the first free slot of its probe.
+    // Adds a key known to be absent, as Dict.Insert: into the last entry
+    // Remove freed, else the next new one (the caller made room).
     static unsafe void Insert(Header* header, string key, TValue value, uint hash)
     {
         unsafe
         {
-            int mask = header->Capacity - 1;
-            int index = (int)hash & mask;
-            while (At(header, index).Used)
-                index = (index + 1) & mask;
+            int index;
+            if (header->FreeCount > 0)
+            {
+                index = header->FreeList;
+                header->FreeList = FreeStart - At(header, index).Next;
+                header->FreeCount--;
+            }
+            else
+            {
+                index = header->Used++;
+            }
 
-            ref Entry slot = ref At(header, index);
-            slot.Key = key;
-            slot.Value = value;
-            slot.Hash = hash;
-            slot.Used = true;
-            header->Count++;
+            ref Entry entry = ref At(header, index);
+            int* bucket = &header->Buckets[(int)hash & (header->Capacity - 1)];
+            entry.Key = key;
+            entry.Value = value;
+            entry.Hash = hash;
+            entry.Next = *bucket - 1;
+            *bucket = index + 1;
         }
     }
 
-    unsafe bool Grow()
+    // Twice the entries and buckets; called only when every entry is in use.
+    // Keys are already the map's own copies; the entries keep their places.
+    static unsafe bool Grow(Header* header)
     {
         unsafe
         {
-            int oldCapacity = _header->Capacity;
+            int oldCapacity = header->Capacity;
             if (oldCapacity > int.MaxValue / 2)
                 return false;
 
             int newCapacity = oldCapacity * 2;
-            byte* newEntries = AllocEntries(_header->Arena, newCapacity);
-            if (newEntries == null)
+            byte* entries = AllocEntries(header->Arena, newCapacity);
+            int* buckets = header->Arena.AllocArray<int>(newCapacity);
+            if (entries == null || buckets == null)
                 return false;
 
-            Header old = *_header;
-            _header->Entries = newEntries;
-            _header->Capacity = newCapacity;
-            _header->Count = 0;
-
-            // Keys are already the map's own copies; only the table moves.
+            Header old = *header;
+            header->Entries = entries;
+            header->Buckets = buckets;
+            header->Capacity = newCapacity;
+            int mask = newCapacity - 1;
             for (int i = 0; i < oldCapacity; i++)
             {
-                ref Entry entry = ref At(&old, i);
-                if (entry.Used)
-                    Insert(_header, entry.Key, entry.Value, entry.Hash);
+                ref Entry entry = ref At(header, i);
+                entry = At(&old, i);
+                int* bucket = &buckets[(int)entry.Hash & mask];
+                entry.Next = *bucket - 1;
+                *bucket = i + 1;
             }
         }
         return true;

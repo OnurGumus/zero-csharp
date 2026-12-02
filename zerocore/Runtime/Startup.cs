@@ -12,6 +12,7 @@ namespace Internal.Runtime.CompilerHelpers
     {
         private const int GCStaticRegionSection = 201;
         private const int ThreadStaticRegionSection = 202;
+        private const int ModuleInitializerListSection = 213;
 
         // The low bits of a static base's address, as the compiler emits it.
         private const nint Uninitialized = 1;
@@ -188,6 +189,13 @@ namespace Internal.Runtime.CompilerHelpers
                     ThreadStatics.s_region = (MethodTable**)section->Start;
                     ThreadStatics.s_count = (int)((section->End - section->Start) / sizeof(nint));
                 }
+#if !C64 && !NO_MODULE_INITIALIZERS
+                if (section->Id == ModuleInitializerListSection)
+                {
+                    s_initializers = section->Start;
+                    s_initializersEnd = section->End;
+                }
+#endif
                 if (section->Id == GCStaticRegionSection)
                 {
                     InitializeStatics(section->Start, section->End);
@@ -199,6 +207,31 @@ namespace Internal.Runtime.CompilerHelpers
                 }
             }
         }
+
+        // The [ModuleInitializer] methods, in the order the compiler worked
+        // out (a module's after those of the modules it uses): its entry point
+        // calls RunModuleInitializers after InitializeCommandLineArgs, before
+        // Main. A program without any has an empty list, and the loop doesn't
+        // run. Not in the builds of zerocore for the C64, the Commander X16 and
+        // the microcontrollers (C64 or NO_MODULE_INITIALIZERS; the SDK's X16 and
+        // microcontroller targets share the C64's): the loop and its call
+        // through a function pointer cost every program, used or not, about 400
+        // bytes on the 6502 and 270 bytes of flash on a Cortex-M; without the
+        // method, the compiler calls nothing.
+#if !C64 && !NO_MODULE_INITIALIZERS
+        private static byte* s_initializers;
+        private static byte* s_initializersEnd;
+
+        private static void RunModuleInitializers()
+        {
+            bool relative = MethodTable.SupportsRelativePointers;
+            for (byte* entry = s_initializers; entry < s_initializersEnd; entry += relative ? sizeof(int) : sizeof(nint))
+            {
+                delegate*<void> initializer = relative ? (delegate*<void>)ReadRelative(entry) : *(delegate*<void>*)entry;
+                initializer();
+            }
+        }
+#endif
 
         // The GC static region, kept for StaticsReferInto. A bflat program is
         // one module, so it has one.

@@ -116,8 +116,8 @@ public struct RefDict<TKey, TValue>
         public TValue Value;
     }
 
-    /// <summary>For foreach: every key and value, in no particular order.</summary>
-    /// <remarks>Don't Set or Remove during the loop: entries move, so some may be skipped or seen twice.</remarks>
+    /// <summary>For foreach: every key and value, in the order .NET's Dictionary gives (see Dict).</summary>
+    /// <remarks>Don't add keys during the loop: the entries may move to a bigger table. Removing is safe.</remarks>
     public Enumerator GetEnumerator() => new Enumerator(_map.GetEnumerator());
 
     public struct Enumerator

@@ -284,6 +284,26 @@ public abstract class TextWriter : IDisposable
     // can be built at compile time.
     string? _newLine;
 
+    // The provider given to the constructor; null for the current culture.
+    // TextWriter's own Write methods format with null (the current culture),
+    // so that a program that never uses a provider doesn't carry the code for
+    // one; StringWriter, the writer that takes a provider, overrides them to
+    // format with FormatProvider, as .NET does.
+    readonly IFormatProvider? _formatProvider;
+
+    /// <summary>A writer that formats in the current culture.</summary>
+    protected TextWriter() { }
+
+    /// <summary>A writer that formats with <paramref name="formatProvider"/> (null: the current culture).</summary>
+    protected TextWriter(IFormatProvider? formatProvider) => _formatProvider = formatProvider;
+
+    /// <summary>
+    /// The constructor's provider, or the current culture. StringWriter formats numbers, composite formats
+    /// and IFormattable values with it; TextWriter's own Write methods use the current culture (a writer of
+    /// your own that wants another provider overrides the Write methods it uses).
+    /// </summary>
+    public virtual IFormatProvider FormatProvider => _formatProvider ?? Globalization.CultureInfo.CurrentCulture;
+
     /// <summary>What WriteLine ends a line with: "\n", or "\r\n" on Windows, as .NET. Null sets it back to that.</summary>
     public virtual string NewLine
     {
@@ -420,7 +440,8 @@ public abstract class TextWriter : IDisposable
     public virtual void WriteLine(decimal value) => Formatted(value, true);
 
     /// <summary>Writes value.ToString(), then NewLine.</summary>
-    public virtual void WriteLine(object? value) => WriteLine(value?.ToString());
+    public virtual void WriteLine(object? value)
+        => WriteLine(value?.ToString());
 
     /// <summary>Writes string.Format(format, arg0), then NewLine.</summary>
     public virtual void WriteLine(string format, object? arg0) => WriteLine(string.Format(format, arg0));
@@ -485,10 +506,11 @@ public abstract class TextWriter : IDisposable
     protected virtual void Dispose(bool disposing) { }
 }
 
-/// <summary>Writes UTF-8 text to a <see cref="Stream"/>.</summary>
+/// <summary>Writes text to a <see cref="Stream"/>, in UTF-8 unless told otherwise.</summary>
 public class StreamWriter : TextWriter
 {
     readonly Stream _stream;
+    readonly Text.Encoding _encoding;
     readonly bool _leaveOpen;
     readonly byte[] _buffer;
     int _count;
@@ -499,21 +521,31 @@ public class StreamWriter : TextWriter
     public StreamWriter(Stream stream) : this(stream, null, -1, false) { }
 
     /// <summary>
-    /// A writer to the stream. Only UTF-8 is written (encoding null or UTF-8, no
-    /// byte order mark); leaveOpen keeps the stream open when the writer is disposed.
+    /// A writer to the stream, in the encoding given (UTF-8 without a byte order
+    /// mark if null). As on .NET, the encoding's byte order mark (its preamble)
+    /// comes first, unless the stream is already past its start. leaveOpen keeps
+    /// the stream open when the writer is disposed.
     /// </summary>
     public StreamWriter(Stream stream, Text.Encoding? encoding = null, int bufferSize = -1, bool leaveOpen = false)
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
+        _encoding = encoding ?? Text.Encoding.Default;
         _leaveOpen = leaveOpen;
         _buffer = new byte[bufferSize <= 0 ? 4096 : Math.Max(bufferSize, 16)];
+        // .NET writes the preamble at the first flush; it waits in the buffer
+        ReadOnlySpan<byte> preamble = _encoding.Preamble;
+        if (preamble.Length > 0 && !(stream.CanSeek && stream.Position > 0))
+        {
+            preamble.CopyTo(_buffer);
+            _count = preamble.Length;
+        }
     }
 
     /// <summary>The stream it writes to.</summary>
     public virtual Stream BaseStream => _stream;
 
-    /// <summary>UTF-8, without a byte order mark.</summary>
-    public override Text.Encoding Encoding => Text.Encoding.Default;
+    /// <summary>The encoding it writes in.</summary>
+    public override Text.Encoding Encoding => _encoding;
 
     /// <summary>Whether every Write is flushed at once, as Process's StandardInput is.</summary>
     public virtual bool AutoFlush { get; set; }
@@ -561,12 +593,53 @@ public class StreamWriter : TextWriter
 
     void Encode(ReadOnlySpan<char> text)
     {
+        if (_encoding.CodePage != 65001)
+        {
+            EncodeOther(text);
+            return;
+        }
         int next = 0;
         while (next < text.Length)
         {
             _count += Utf8.Encode(text, ref next, new Span<byte>(_buffer, _count, _buffer.Length - _count));
             if (next < text.Length)
                 Flush(flushStream: false);
+        }
+    }
+
+    // An encoding other than UTF-8: in pieces that leave surrogate pairs
+    // whole, made smaller until they fit the buffer (a small bufferSize), so
+    // that nothing is allocated for them.
+    void EncodeOther(ReadOnlySpan<char> text)
+    {
+        int size = 256;
+        // For one character or pair wider than the whole buffer: every
+        // encoding takes at most 4 bytes a character.
+        Span<byte> wide = stackalloc byte[8];
+        while (text.Length > 0)
+        {
+            int n = Math.Min(text.Length, size);
+            if (n < text.Length && n > 1 && char.IsHighSurrogate(text[n - 1]))
+                n--;
+            ReadOnlySpan<char> piece = text.Slice(0, n);
+            int need = _encoding.GetByteCount(piece);
+            if (need > _buffer.Length - _count)
+                Flush(flushStream: false);
+            if (need > _buffer.Length - _count)
+            {
+                if (n > 2)
+                {
+                    size = Math.Max(2, n / 2);
+                    continue;
+                }
+                int length = _encoding.GetBytes(piece, wide);
+                _stream.Write(wide.Slice(0, length));
+            }
+            else
+            {
+                _count += _encoding.GetBytes(piece, new Span<byte>(_buffer, _count, _buffer.Length - _count));
+            }
+            text = text.Slice(n);
         }
     }
 
@@ -606,4 +679,188 @@ public class StreamWriter : TextWriter
         if (!_leaveOpen)
             _stream.Dispose();
     }
+}
+
+/// <summary>Reads characters from a string.</summary>
+public class StringReader : TextReader
+{
+    private string? _s;
+    private int _pos;
+
+    /// <summary>A reader of <paramref name="s"/>.</summary>
+    public StringReader(string s)
+    {
+        if (s == null)
+            throw new ArgumentNullException(nameof(s));
+        _s = s;
+    }
+
+    public override int Peek()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        return _pos == s.Length ? -1 : s[_pos];
+    }
+
+    public override int Read()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        return _pos == s.Length ? -1 : s[_pos++];
+    }
+
+    public override int Read(Span<char> buffer)
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        int n = Math.Min(buffer.Length, s.Length - _pos);
+        s.AsSpan(_pos, n).CopyTo(buffer);
+        _pos += n;
+        return n;
+    }
+
+    public override int Read(char[] buffer, int index, int count)
+    {
+        if (buffer == null)
+            throw new ArgumentNullException(nameof(buffer), "Buffer cannot be null.");
+        if (index < 0)
+            throw new ArgumentOutOfRangeException(nameof(index), "Non-negative number required.");
+        if (count < 0)
+            throw new ArgumentOutOfRangeException(nameof(count), "Non-negative number required.");
+        if (buffer.Length - index < count)
+            throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
+        return Read(new Span<char>(buffer, index, count));
+    }
+
+    public override string? ReadLine()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        if (_pos == s.Length)
+            return null;
+        int start = _pos;
+        while (_pos < s.Length && s[_pos] != '\r' && s[_pos] != '\n')
+            _pos++;
+        string line = s.Substring(start, _pos - start);
+        if (_pos < s.Length)
+        {
+            if (s[_pos] == '\r' && _pos + 1 < s.Length && s[_pos + 1] == '\n')
+                _pos++;
+            _pos++;
+        }
+        return line;
+    }
+
+    public override string ReadToEnd()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        string rest = _pos == 0 ? s : s.Substring(_pos);
+        _pos = s.Length;
+        return rest;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _s = null;
+        _pos = 0;
+    }
+}
+
+/// <summary>Writes characters to a StringBuilder.</summary>
+public class StringWriter : TextWriter
+{
+    private readonly Text.StringBuilder _sb;
+    private bool _closed;
+
+    /// <summary>A writer to a new StringBuilder.</summary>
+    public StringWriter() : this(new Text.StringBuilder()) { }
+
+    /// <summary>A writer to a new StringBuilder, formatting with <paramref name="formatProvider"/>.</summary>
+    public StringWriter(IFormatProvider? formatProvider) : this(new Text.StringBuilder(), formatProvider) { }
+
+    /// <summary>A writer to <paramref name="sb"/>.</summary>
+    public StringWriter(Text.StringBuilder sb) : this(sb, null) { }
+
+    /// <summary>A writer to <paramref name="sb"/>, formatting with <paramref name="formatProvider"/>.</summary>
+    public StringWriter(Text.StringBuilder sb, IFormatProvider? formatProvider) : base(formatProvider)
+    {
+        _sb = sb ?? throw new ArgumentNullException(nameof(sb));
+    }
+
+    /// <summary>UTF-16, as .NET's: a string's encoding.</summary>
+    public override Text.Encoding Encoding => Text.Encoding.Unicode;
+
+    /// <summary>The StringBuilder written to.</summary>
+    public virtual Text.StringBuilder GetStringBuilder() => _sb;
+
+    public override void Write(char value)
+    {
+        Open();
+        _sb.Append(value);
+    }
+
+    public override void Write(ReadOnlySpan<char> buffer)
+    {
+        Open();
+        _sb.Append(buffer);
+    }
+
+    public override void Write(string? value)
+    {
+        Open();
+        if (value != null)
+            _sb.Append(value);
+    }
+
+    // Numbers, composite formats and IFormattable values with FormatProvider,
+    // as .NET's TextWriter formats them. Here rather than in TextWriter: only
+    // programs that make a StringWriter carry the provider's formatting.
+    public override void Write(int value) => Formatted(value, false);
+    public override void Write(uint value) => Formatted(value, false);
+    public override void Write(long value) => Formatted(value, false);
+    public override void Write(ulong value) => Formatted(value, false);
+    public override void Write(float value) => Formatted(value, false);
+    public override void Write(double value) => Formatted(value, false);
+    public override void Write(decimal value) => Formatted(value, false);
+    public override void Write(object? value)
+    {
+        if (value != null)
+            Write(value is IFormattable formattable ? formattable.ToString(null, FormatProvider) : value.ToString());
+    }
+    public override void Write(string format, object? arg0) => Write(string.Format(FormatProvider, format, arg0));
+    public override void Write(string format, object? arg0, object? arg1) => Write(string.Format(FormatProvider, format, arg0, arg1));
+    public override void Write(string format, object? arg0, object? arg1, object? arg2) => Write(string.Format(FormatProvider, format, arg0, arg1, arg2));
+    public override void Write(string format, params object?[] arg) => Write(string.Format(FormatProvider, format, arg));
+    public override void WriteLine(int value) => Formatted(value, true);
+    public override void WriteLine(uint value) => Formatted(value, true);
+    public override void WriteLine(long value) => Formatted(value, true);
+    public override void WriteLine(ulong value) => Formatted(value, true);
+    public override void WriteLine(float value) => Formatted(value, true);
+    public override void WriteLine(double value) => Formatted(value, true);
+    public override void WriteLine(decimal value) => Formatted(value, true);
+    public override void WriteLine(object? value)
+        => WriteLine(value is IFormattable formattable ? formattable.ToString(null, FormatProvider) : value?.ToString());
+    public override void WriteLine(string format, object? arg0) => WriteLine(string.Format(FormatProvider, format, arg0));
+    public override void WriteLine(string format, object? arg0, object? arg1) => WriteLine(string.Format(FormatProvider, format, arg0, arg1));
+    public override void WriteLine(string format, object? arg0, object? arg1, object? arg2) => WriteLine(string.Format(FormatProvider, format, arg0, arg1, arg2));
+    public override void WriteLine(string format, params object?[] arg) => WriteLine(string.Format(FormatProvider, format, arg));
+
+    void Formatted<T>(T value, bool line) where T : ISpanFormattable
+    {
+        Span<char> buffer = stackalloc char[64];
+        ReadOnlySpan<char> text = value.TryFormat(buffer, out int written, default, FormatProvider)
+            ? buffer.Slice(0, written)
+            : value.ToString(null, FormatProvider);
+        if (line)
+            WriteLine(text);
+        else
+            Write(text);
+    }
+
+    // Closed, it refuses writes, as .NET's; ToString and GetStringBuilder still work.
+    void Open()
+    {
+        if (_closed)
+            throw new ObjectDisposedException(null, "Cannot write to a closed TextWriter.");
+    }
+
+    protected override void Dispose(bool disposing) => _closed = true;
+
+    public override string ToString() => _sb.ToString();
 }

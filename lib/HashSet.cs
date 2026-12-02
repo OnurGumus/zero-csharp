@@ -71,7 +71,7 @@ public struct ArenaHashSet<T, TComparer>
 
     static bool IsMissingFrom(ArenaHashSet<T, TComparer> other, T item) => !other.Contains(item);
 
-    /// <summary>For foreach: every item, in no particular order. Don't Add or Remove during the loop.</summary>
+    /// <summary>For foreach: every item, in the order .NET's HashSet gives (the order they were added; an add after a Remove takes its place). Don't Add during the loop.</summary>
     public Enumerator GetEnumerator() => new Enumerator(_map.GetEnumerator());
 
     internal Dict<T, byte, TComparer> Map => _map; // for AsParallel
@@ -129,7 +129,7 @@ public struct ArenaHashSet<T> where T : unmanaged
     /// <summary>Removes every item that is in <paramref name="other"/>.</summary>
     public void ExceptWith(ArenaHashSet<T> other) => _set.ExceptWith(other._set);
 
-    /// <summary>For foreach: every item, in no particular order. Don't Add or Remove during the loop.</summary>
+    /// <summary>For foreach: every item, in the order .NET's HashSet gives (the order they were added; an add after a Remove takes its place). Don't Add during the loop.</summary>
     public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
 
     internal ArenaHashSet<T, DefaultEqualityComparer<T>> Set => _set; // for AsParallel

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-16"?>
+<library>
+  <book id="7">
+    <title>Dune &amp; Children &lt;1&gt;</title>
+    <year>1965</year>
+  </book>
+  <!-- more to come -->
+</library>
+<feed xmlns="http://www.w3.org/2005/Atom"><m:entry p2:lang="en" xmlns:p2="urn:meta" xmlns:m="urn:media"><title>Hi</title></m:entry></feed>
+<data note="say &quot;hi&quot;&#x9;now&#xA;"><n>42</n><ratio>0.30000000000000004</ratio><ok>true</ok><script><![CDATA[if (a < b && c]]]]><![CDATA[>d) {}]]></script><empty></empty></data>
+55 bytes: <?xml version="1.0" encoding="utf-8"?><café>é</café>
+with a byte order mark: 49 bytes, first 239
+two roots: InvalidOperationException: Token StartElement in state EndRootElement would result in an invalid XML document. Make sure that the ConformanceLevel setting is set to ConformanceLevel.Fragment or ConformanceLevel.Auto if you want to write an XML fragment. 
+attribute after content: InvalidOperationException: Token StartAttribute in state Element Content would result in an invalid XML document.
+bad name: ArgumentException: Invalid name character in '1st'. The '1' character, hexadecimal value 0x31, cannot be included in a name.
+bad character: ArgumentException: '', hexadecimal value 0x01, is an invalid character.
+end without start: InvalidOperationException: Token EndElement in state Start would result in an invalid XML document. Make sure that the ConformanceLevel setting is set to ConformanceLevel.Fragment or ConformanceLevel.Auto if you want to write an XML fragment. 
+duplicate attribute: XmlException: 'b' is a duplicate attribute name.
+undefined prefix: ArgumentException: Cannot use a prefix with an empty namespace.
+fragment text: no exception
+document text: InvalidOperationException: Token Text in state Start would result in an invalid XML document. Make sure that the ConformanceLevel setting is set to ConformanceLevel.Fragment or ConformanceLevel.Auto if you want to write an XML fragment. 

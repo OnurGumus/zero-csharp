@@ -28,6 +28,18 @@ namespace System.Collections
         void CopyTo(Array array, int index);
     }
 
+    // The non-generic comparers (StringComparer implements both, as in .NET).
+    public interface IComparer
+    {
+        int Compare(object x, object y);
+    }
+
+    public interface IEqualityComparer
+    {
+        bool Equals(object x, object y);
+        int GetHashCode(object obj);
+    }
+
     public interface IList : ICollection
     {
         object this[int index] { get; set; }

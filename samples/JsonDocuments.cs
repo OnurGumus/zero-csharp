@@ -106,6 +106,11 @@ public static class Program
         Console.WriteLine(JsonElement.DeepEquals(one.RootElement, two.RootElement));
         // docs:end
 
+        // An exponent's leading zeros count for nothing, however many there are.
+        using (JsonDocument zeros = JsonDocument.Parse("[1e0000000000000000000000000000000000000001, 1e-00000000000000000002]"))
+        using (JsonDocument plain = JsonDocument.Parse("[10, 0.01]"))
+            Console.WriteLine(JsonElement.DeepEquals(zeros.RootElement, plain.RootElement));
+
         // Options: comments skipped, a comma after the last item.
         var options = new JsonDocumentOptions
         {
