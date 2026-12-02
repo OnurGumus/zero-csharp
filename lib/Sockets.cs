@@ -1143,7 +1143,7 @@ public partial class UdpClient : IDisposable
     /// </summary>
     public byte[] Receive(ref IPEndPoint remoteEP)
     {
-        byte[] buffer = new byte[65536];
+        byte[] buffer = Datagram; // the client's own, as ReceiveAsync's
         EndPoint from = remoteEP ?? new IPEndPoint(IPAddress.Any, 0);
         int n = _socket.ReceiveFrom(buffer, ref from);
         remoteEP = (IPEndPoint)from;
