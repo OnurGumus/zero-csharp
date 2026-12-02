@@ -124,7 +124,9 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         Wait(fd);
         if (cancellationToken.CanBeCanceled)
         {
-            _onCancel ??= new Registration(null, null, s_cancel, this);
+            if (_onCancel == null)
+                using (Socket.Home.Enter())
+                    _onCancel = new Registration(null, null, s_cancel, this);
             _registration = cancellationToken.Attach(_onCancel);
         }
         return new ValueTask<TResult>(_task);
@@ -401,8 +403,50 @@ public partial class Socket
     AcceptOperation? _accepting;
     ConnectOperation? _connecting;
 
-    internal ReceiveOperation Receiving => _receiving ??= new ReceiveOperation(this);
-    internal SendOperation Sending => _sending ??= new SendOperation(this);
+    // Made on first use, from the socket's home (ObjectHome).
+    internal ReceiveOperation Receiving
+    {
+        get
+        {
+            if (_receiving == null)
+                using (Home.Enter())
+                    _receiving = new ReceiveOperation(this);
+            return _receiving;
+        }
+    }
+
+    internal SendOperation Sending
+    {
+        get
+        {
+            if (_sending == null)
+                using (Home.Enter())
+                    _sending = new SendOperation(this);
+            return _sending;
+        }
+    }
+
+    AcceptOperation Accepting
+    {
+        get
+        {
+            if (_accepting == null)
+                using (Home.Enter())
+                    _accepting = new AcceptOperation(this);
+            return _accepting;
+        }
+    }
+
+    ConnectOperation Connecting
+    {
+        get
+        {
+            if (_connecting == null)
+                using (Home.Enter())
+                    _connecting = new ConnectOperation(this);
+            return _connecting;
+        }
+    }
 
     /// <summary>
     /// Receives what has arrived, up to buffer.Length bytes, waiting while
@@ -441,14 +485,14 @@ public partial class Socket
 
     /// <summary>The next connection, once one comes, or canceled with the token.</summary>
     public ValueTask<Socket> AcceptAsync(CancellationToken cancellationToken)
-        => (_accepting ??= new AcceptOperation(this)).Start(cancellationToken);
+        => Accepting.Start(cancellationToken);
 
     /// <summary>Connects to the endpoint. Failing ends the program.</summary>
     public Task ConnectAsync(EndPoint remoteEP) => ConnectAsync(remoteEP, CancellationToken.None).AsTask();
 
     /// <summary>Connects to the endpoint, or is canceled with the token (a way to time a connection out). Failing ends the program.</summary>
     public ValueTask ConnectAsync(EndPoint remoteEP, CancellationToken cancellationToken)
-        => Untyped((_connecting ??= new ConnectOperation(this)).Start(ToIP(remoteEP), false, cancellationToken));
+        => Untyped(Connecting.Start(ToIP(remoteEP), false, cancellationToken));
 
     /// <summary>Connects to the address and port.</summary>
     public Task ConnectAsync(IPAddress address, int port) => ConnectAsync(new IPEndPoint(address, port));
@@ -468,7 +512,7 @@ public partial class Socket
     public async ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken)
     {
         IPAddress[] addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
-        var connecting = _connecting ??= new ConnectOperation(this);
+        ConnectOperation connecting = Connecting;
         SocketError error = SocketError.HostNotFound;
         bool tried = false;
         foreach (IPAddress address in addresses)
@@ -569,7 +613,18 @@ public partial class TcpClient
 
 public partial class UdpClient
 {
-    byte[]? _datagram; // 64 KB, for ReceiveAsync, which then copies what came
+    byte[]? _datagram; // 64 KB, for Receive and ReceiveAsync, which then copy what came
+
+    byte[] Datagram
+    {
+        get
+        {
+            if (_datagram == null)
+                using (_home.Enter())
+                    _datagram = new byte[65536];
+            return _datagram;
+        }
+    }
 
     /// <summary>The next datagram, in a new array, and where it came from.</summary>
     public Task<UdpReceiveResult> ReceiveAsync() => ReceiveAsync(CancellationToken.None).AsTask();
@@ -577,7 +632,7 @@ public partial class UdpClient
     /// <summary>The next datagram, in a new array, and where it came from; or canceled with the token.</summary>
     public ValueTask<UdpReceiveResult> ReceiveAsync(CancellationToken cancellationToken)
     {
-        byte[] buffer = _datagram ??= new byte[65536];
+        byte[] buffer = Datagram;
         var from = new IPEndPoint(IPAddress.Any, 0);
         return Mapped<int, UdpReceiveResult>.Map(_socket.Receiving.Start(buffer, SocketFlags.None, from, null, 0, cancellationToken), n =>
         {

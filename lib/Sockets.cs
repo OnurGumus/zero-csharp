@@ -249,6 +249,7 @@ public partial class Socket : IDisposable
     // number a Close left for the last of them to close (see Close).
     int _busy;
     int _closeLater = -1;
+    internal readonly ObjectHome Home = ObjectHome.Here(); // for what it makes on first use
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
     public Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType)
@@ -970,6 +971,7 @@ public partial class TcpClient : IDisposable
 {
     Socket _socket;
     NetworkStream _stream;
+    readonly ObjectHome _home = ObjectHome.Here(); // for the stream
 
     /// <summary>An unconnected IPv4 client.</summary>
     public TcpClient() : this(AddressFamily.InterNetwork) { }
@@ -1040,7 +1042,10 @@ public partial class TcpClient : IDisposable
             throw new ObjectDisposedException("TcpClient");
         if (!_socket.Connected)
             throw new InvalidOperationException("TcpClient: not connected");
-        return _stream ??= new NetworkStream(_socket, true);
+        if (_stream == null)
+            using (_home.Enter())
+                _stream = new NetworkStream(_socket, true);
+        return _stream;
     }
 
     /// <summary>Closes the connection.</summary>
@@ -1059,6 +1064,7 @@ public partial class TcpClient : IDisposable
 public partial class UdpClient : IDisposable
 {
     Socket _socket;
+    readonly ObjectHome _home = ObjectHome.Here(); // for the receive buffer
 
     /// <summary>An IPv4 client on a port the system chooses.</summary>
     public UdpClient() : this(AddressFamily.InterNetwork) { }
@@ -1141,6 +1147,68 @@ public partial class UdpClient : IDisposable
     {
         _socket?.Close();
         _socket = null;
+    }
+}
+
+// Where an object came from: the allocator in effect when it was made (the
+// heap, or an arena's object scope). A socket or client makes some objects
+// on first use (its stream, its async operations, a receive buffer); they
+// come from its home, not from whatever scope is open at that first use,
+// so they live as long as it does. (As zerocore's collections do with
+// their arrays: CollectionHome.)
+internal readonly struct ObjectHome
+{
+    readonly delegate*<void*, nuint, void*> _allocate;
+    readonly void* _context;
+
+    ObjectHome(delegate*<void*, nuint, void*> allocate, void* context)
+    {
+        _allocate = allocate;
+        _context = context;
+    }
+
+    // Where objects made now on this thread come from.
+    internal static ObjectHome Here()
+    {
+        delegate*<void*, nuint, void*> allocate;
+        void* context;
+        unsafe { System.Runtime.ObjectAllocator.Get(out allocate, out context); } // SAFETY: only reads the setting
+        return new ObjectHome(allocate, context);
+    }
+
+    // Until Dispose, this thread's objects come from here.
+    internal Scope Enter()
+    {
+        delegate*<void*, nuint, void*> allocate;
+        void* context;
+        unsafe { System.Runtime.ObjectAllocator.Get(out allocate, out context); } // SAFETY: only reads the setting
+        if (allocate == _allocate && context == _context)
+            return default;
+        // SAFETY: the setting this object's owner was made under, which
+        // lives at least as long as the owner (an arena outlives its objects).
+        unsafe { System.Runtime.ObjectAllocator.Set(_allocate, _context); }
+        return new Scope(allocate, context);
+    }
+
+    internal readonly ref struct Scope
+    {
+        readonly delegate*<void*, nuint, void*> _allocate;
+        readonly void* _context;
+        readonly bool _restore;
+
+        internal Scope(delegate*<void*, nuint, void*> allocate, void* context)
+        {
+            _allocate = allocate;
+            _context = context;
+            _restore = true;
+        }
+
+        // Puts back the allocator that was in effect.
+        public void Dispose()
+        {
+            if (_restore)
+                unsafe { System.Runtime.ObjectAllocator.Set(_allocate, _context); } // SAFETY: the setting Enter found
+        }
     }
 }
 
