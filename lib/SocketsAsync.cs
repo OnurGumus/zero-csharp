@@ -149,9 +149,16 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
             return;
         if (!_quiet)
             throw new SocketException((int)Error);
-        if (_stream != null && _stream.Error == SocketError.Success)
+        if (_stream == null)
+            return;
+        if (_stream.Error == SocketError.Success)
             _stream.Error = Error;
+        if (Partly)
+            _stream.WriteFailure = Error; // later writes are dropped
     }
+
+    // Whether some of it was done before it stopped: a send cut off part way.
+    protected virtual bool Partly => false;
 
     void Wait(int fd)
     {
@@ -288,6 +295,8 @@ internal sealed class SendOperation(Socket socket) : SocketOperation<int>(socket
         Socket.Failed(error);
         return true;
     }
+
+    protected override bool Partly => Result > 0 && Result < _bytes.Length;
 }
 
 // Accept: Result is the new connection's socket.
@@ -571,12 +580,13 @@ public partial class NetworkStream
 
     /// <summary>
     /// Sends all of the bytes; on a broken connection, a WriteTimeout that ran
-    /// out or a canceled token, it stops, and Error says why.
+    /// out or a canceled token, it stops, and Error says why. Stopped part
+    /// way, later writes are dropped (see Error).
     /// </summary>
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        if (!Usable())
+        if (!Writable())
             return default;
         ValueTask<int> sending = Socket.Sending.Start(buffer, SocketFlags.None, null, this, SocketNative.Deadline(Socket.SendTimeout), cancellationToken);
         return sending._task == null ? default : new ValueTask(sending._task);

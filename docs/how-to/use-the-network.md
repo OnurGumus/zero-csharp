@@ -244,8 +244,10 @@ int got = patient.Read(one);
 ```
 
 As with a broken connection, a timed-out `Read` returns 0 and sets `Error`. Unlike one, it leaves the
-connection as it was, so the next `Read` waits again. A timed-out `Send` returns how many bytes went
-before it gave up. `Receive` and `Send` with `out SocketError` give `TimedOut`, and those without throw a
+connection as it was, so the next `Read` waits again. A `Write` that times out part way is different:
+the other end couldn't tell where the next write's bytes begin, so the stream drops every later write
+and keeps `Error` at `TimedOut` (.NET's `Write` throws an `IOException`). A timed-out `Send` returns how
+many bytes went before it gave up. `Receive` and `Send` with `out SocketError` give `TimedOut`, and those without throw a
 `SocketException`, as in .NET. In a fiber the other fibers run during the wait, and outside
 one the thread waits.
 

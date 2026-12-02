@@ -772,8 +772,26 @@ public partial class NetworkStream : Stream
     /// The first such failure stays. TimedOut (a ReadTimeout or WriteTimeout
     /// ran out), or OperationAborted from a canceled ReadAsync or WriteAsync,
     /// says why the last call returned early; the next call tries again.
+    /// Except for a write cut off part way: the other end couldn't tell
+    /// where the next write's bytes begin, so writing stays failed (Write
+    /// drops its bytes and sets Error again), and reading goes on.
     /// </summary>
     public SocketError Error { get; internal set; }
+
+    // Why a write was cut off part way (Success: none was): later writes
+    // are dropped. .NET's Write throws IOException instead.
+    internal SocketError WriteFailure;
+
+    // Whether a write may go ahead: Usable, and no write was cut off.
+    internal bool Writable()
+    {
+        if (!Usable())
+            return false;
+        if (WriteFailure == SocketError.Success)
+            return true;
+        Error = WriteFailure;
+        return false;
+    }
 
     // Whether the next call may go ahead: not on a broken connection. A
     // timeout or a canceled async call leaves the connection as it was.
@@ -870,15 +888,22 @@ public partial class NetworkStream : Stream
         Write(new ReadOnlySpan<byte>(buffer, offset, count));
     }
 
-    /// <summary>Sends all of the bytes; on a broken connection (Error), drops them.</summary>
+    /// <summary>
+    /// Sends all of the bytes; on a broken connection (Error), drops them.
+    /// After a write cut off part way (by WriteTimeout), later writes drop
+    /// theirs too.
+    /// </summary>
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         EnsureOpen();
-        if (!Usable())
+        if (!Writable())
             return;
-        Socket.Send(buffer, SocketFlags.None, out SocketError error);
-        if (error != SocketError.Success)
-            Error = error;
+        int sent = Socket.Send(buffer, SocketFlags.None, out SocketError error);
+        if (error == SocketError.Success)
+            return;
+        Error = error;
+        if (sent > 0)
+            WriteFailure = error;
     }
 
     /// <summary>Nothing to do: sends aren't buffered here.</summary>
