@@ -663,7 +663,7 @@
       <_ZeroBitcodeReference Include="@(Reference->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' and '%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'BflatLib'" />
       <!-- For C#, the F# code lib/ references: ZeroTrust, FSharp.Core, the shim. -->
       <_ZeroBitcodeReference Include="@(Reference->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'CSharp' and '%(Reference.ZeroFramework)' == 'true' and '%(Reference.Filename)' != 'BflatLib' and '%(Reference.Filename)' != 'System.Private.CoreLib'" />
-      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
+      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroRefDir)fsharp/*.dll;$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
       <_ZeroArg Include="@(Compile->'&quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'CSharp'" />
       <!-- The [LibraryImport] methods as [DllImport]s, from the SDK's generator (Sdk.props). -->
       <_ZeroLibraryImports Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(CompilerGeneratedFilesOutputPath)', 'ZeroCSharp.LibraryImport', 'ZeroCSharp.LibraryImport.LibraryImportGenerator', 'LibraryImports.g.cs'))"

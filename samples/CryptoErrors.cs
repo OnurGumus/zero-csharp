@@ -264,6 +264,10 @@ public static class Program
         Check("host space", NotAHost(host, "a b"));
         Check("host slash", NotAHost(host, "a/b"));
         Check("host long label", NotAHost(host, new string('a', 64)));
+        Check("host long non-ASCII label", NotAHost(host, new string('\u00E9', 60) + ".test"));
+        Check("host long wide label", NotAHost(host, new string('\u4E2D', 30) + ".test"));
+        Check("host NUL", NotAHost(host, "\u0000.example.test"));
+        Check("host C1 control", NotAHost(host, "a\u0085b.test"));
         Section("Certificate refusals");
     }
 

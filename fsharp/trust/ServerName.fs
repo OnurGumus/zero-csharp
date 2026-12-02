@@ -6,7 +6,16 @@
 namespace Zero.Trust
 
 open System
+open System.Runtime.CompilerServices
 open System.Runtime.InteropServices
+
+// Only lib/ makes ServerNames (it parses addresses, which this assembly can't:
+// IPAddress lives in lib/), and the crypto harness that compiles lib/'s
+// files on .NET (scripts/crypto-fuzz, assembly "fuzz").
+module internal Friends =
+    [<assembly: InternalsVisibleTo("BflatLib")>]
+    [<assembly: InternalsVisibleTo("fuzz")>]
+    do ()
 
 /// The name a server's certificate is checked against: a DNS name, or an IP
 /// address. Only TryCreate makes one, and only from what .NET's
@@ -19,23 +28,40 @@ open System.Runtime.InteropServices
 // name).
 type ServerName private (host: string, length: int, address: byte[]) =
 
-    /// A DNS name as .NET accepts one: labels of 1 to 63 characters, separated
-    /// by dots, of ASCII letters and digits, '-' and '_' (not first), and
-    /// non-ASCII characters (internationalized names).
+    // What separates labels, as in .NET (DomainNameHelper.IriDotCharacters).
+    static let isDot (c: char) = c = '.' || c = '\u3002' || c = '\uFF0E' || c = '\uFF61'
+
+    // Characters no label may hold, as in .NET (DomainNameHelper's IRI rules):
+    // controls (C0 and C1), space, and ASCII punctuation other than '-' and '_'.
+    static let isInvalid (c: char) =
+        c <= ' ' || (c >= '\u007F' && c <= '\u009F')
+        || (c < '\u007F' && not ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '-' || c = '_'))
+
+    /// A DNS name as .NET's MatchesHostname accepts one (Uri.CheckHostName,
+    /// DomainNameHelper.IsValid with IRI): labels separated by '.' or the
+    /// three ideographic and full-width dots; no controls, spaces or ASCII
+    /// punctuation but '-' and '_'; a label starts with an ASCII letter or
+    /// digit, or a character from U+00A0 up; and is 1 to 63 long, where a
+    /// label with non-ASCII characters counts 4 more ("xn--") and 1 more for
+    /// each character above U+00FF.
     static let isDnsName (name: string) (length: int) =
         let mutable ok = length > 0
         let mutable start = 0
+        let mutable nonAscii = 0
+        let mutable wide = 0
         let mutable i = 0
         while ok && i <= length do
-            if i = length || name.[i] = '.' then
-                let length = i - start
-                ok <- length >= 1 && length <= 63
+            if i = length || isDot name.[i] then
+                let size = i - start + (if nonAscii > 0 then 4 + wide else 0)
+                ok <- i > start && size <= 63
                 start <- i + 1
+                nonAscii <- 0
+                wide <- 0
             else
                 let c = name.[i]
-                ok <-
-                    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || int c > 0x7F
-                    || (i > start && (c = '-' || c = '_'))
+                if c > '\u007F' then nonAscii <- nonAscii + 1
+                if c > '\u00FF' then wide <- wide + 1
+                ok <- not (isInvalid c) && (i > start || (c >= '\u00A0' || (c <> '-' && c <> '_')))
             i <- i + 1
         ok
 
@@ -63,22 +89,30 @@ type ServerName private (host: string, length: int, address: byte[]) =
                 i <- i + 1
             same
 
-    /// Makes a ServerName from a host as a client gives it. addressBytes are
-    /// the host's address if it parses as an IP address (IPAddress.TryParse,
-    /// which lives above this assembly, in lib/), or null. False for null,
-    /// "" and anything else that is neither an address nor a DNS name; a
-    /// DNS name's final dot is dropped.
-    static member TryCreate(host: string, addressBytes: byte[], [<Out>] name: byref<ServerName>) : bool =
+    /// Makes a ServerName from a host as a client gives it, for lib/ only.
+    /// addressBytes are the host's address (4 or 16 bytes) if it parses as an
+    /// IP address (IPAddress.TryParse, in lib/), or null; they are copied.
+    /// False for null, "" and anything else that is neither an address nor a
+    /// DNS name. A DNS name's final '.' is left out.
+    static member internal TryCreate(host: string, addressBytes: byte[], [<Out>] name: byref<ServerName>) : bool =
         name <- null
-        if isNull host then
+        if isNull host || host.Length = 0 then
             false
         elif not (isNull addressBytes) then
-            name <- ServerName(host, host.Length, addressBytes)
-            true
+            if addressBytes.Length <> 4 && addressBytes.Length <> 16 then
+                false
+            else
+                // (Span's ToArray, not Array.zeroCreate: nothing here calls
+                // into FSharp.Core at run time.)
+                name <- ServerName(host, host.Length, ReadOnlySpan<byte>(addressBytes).ToArray())
+                true
         else
-            let length = if host.Length > 0 && host.[host.Length - 1] = '.' then host.Length - 1 else host.Length
-            if isDnsName host length then
-                name <- ServerName(host, length, null)
+            // A final dot of any of the four kinds is valid, but only '.' is
+            // left out when matching, as in .NET: "www.example.com\u3002"
+            // doesn't match www.example.com.
+            let last = host.[host.Length - 1]
+            if isDnsName host (if isDot last then host.Length - 1 else host.Length) then
+                name <- ServerName(host, (if last = '.' then host.Length - 1 else host.Length), null)
                 true
             else
                 false
