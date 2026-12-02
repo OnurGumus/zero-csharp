@@ -1,6 +1,7 @@
 using Internal.Runtime.CompilerHelpers;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -88,7 +89,7 @@ namespace System
                     index += 2;
             int endIndex = _stringLength - 2;
             if (end)
-                while (endIndex > index && Unsafe.Add(ref _firstChar, endIndex) == pair[0] && Unsafe.Add(ref _firstChar, endIndex + 1) == pair[1])
+                while (endIndex >= index && Unsafe.Add(ref _firstChar, endIndex) == pair[0] && Unsafe.Add(ref _firstChar, endIndex + 1) == pair[1])
                     endIndex -= 2;
             return Trimmed(index, endIndex + 1);
         }
@@ -116,7 +117,7 @@ namespace System
                 return value;
             if (value._stringLength == 0)
                 return this;
-            string result = Allocate(_stringLength + value._stringLength);
+            string result = Allocate(ResultLength((long)_stringLength + value._stringLength));
             Span<char> into = result.Writable;
             All.Slice(0, startIndex).CopyTo(into);
             value.All.CopyTo(into.Slice(startIndex));
@@ -197,13 +198,18 @@ namespace System
         public string Replace(string oldValue, string newValue)
         {
             CheckOldValue(oldValue);
-            ReadOnlySpan<char> old = oldValue.All, replacement = newValue == null ? default : newValue.All;
+            return ReplaceOrdinal(oldValue.All, newValue == null ? default : newValue.All);
+        }
+
+        // Every old (not empty) replaced, ordinally; the string itself if none.
+        private string ReplaceOrdinal(ReadOnlySpan<char> old, ReadOnlySpan<char> replacement)
+        {
             int count = 0;
             for (int at = 0, found; (found = OrdinalIndexOf(All.Slice(at), old)) >= 0; at += found + old.Length)
                 count++;
             if (count == 0)
                 return this;
-            int length = _stringLength + count * (replacement.Length - old.Length);
+            int length = ResultLength(_stringLength + (long)count * (replacement.Length - old.Length));
             if (length == 0)
                 return Empty;
             string result = Allocate(length);
@@ -284,7 +290,7 @@ namespace System
             Span<char> chars = stackalloc char[4];
             int oldLength = oldRune.EncodeToUtf16(chars);
             int newLength = newRune.EncodeToUtf16(chars.Slice(2));
-            return Replace(new string(chars.Slice(0, oldLength)), new string(chars.Slice(2, newLength)));
+            return ReplaceOrdinal(chars.Slice(0, oldLength), chars.Slice(2, newLength));
         }
 
         private static void CheckOldValue(string oldValue)
@@ -317,14 +323,14 @@ namespace System
             }
             if (!change)
                 return this;
-            int length = 0;
+            long length = 0;
             for (int i = 0; i < _stringLength; i++)
             {
                 int stride = NewLineAt(i);
                 length += stride == 0 ? 1 : replacementText._stringLength;
                 i += stride == 0 ? 0 : stride - 1;
             }
-            string result = Allocate(length);
+            string result = Allocate(ResultLength(length));
             Span<char> into = result.Writable;
             int to = 0;
             for (int i = 0; i < _stringLength; i++)
@@ -681,9 +687,10 @@ namespace System
         {
             if (values.Length <= 1)
                 return values.IsEmpty ? Empty : values[0] ?? Empty;
-            int length = separator.Length * (values.Length - 1);
+            long total = (long)separator.Length * (values.Length - 1);
             for (int i = 0; i < values.Length; i++)
-                length += values[i] == null ? 0 : values[i]._stringLength;
+                total += values[i] == null ? 0 : values[i]._stringLength;
+            int length = ResultLength(total);
             if (length == 0)
                 return Empty;
             string result = Allocate(length);
@@ -777,7 +784,7 @@ namespace System
 
         public static string Concat(ReadOnlySpan<char> str0, ReadOnlySpan<char> str1, ReadOnlySpan<char> str2, ReadOnlySpan<char> str3)
         {
-            int length = str0.Length + str1.Length + str2.Length + str3.Length;
+            int length = ResultLength((long)str0.Length + str1.Length + str2.Length + str3.Length);
             if (length == 0)
                 return Empty;
             string result = Allocate(length);
@@ -796,6 +803,15 @@ namespace System
 
         private static ReadOnlySpan<char> TextOf(string text) => text == null ? default : text.All;
 
+        // A new string's length, checked: past int.MaxValue chars no string
+        // can be made, and zero mode stops on that as on running out of memory.
+        internal static int ResultLength(long length)
+        {
+            if (length > int.MaxValue)
+                Environment.FailFast("String: the result would be longer than the longest string");
+            return (int)length;
+        }
+
         private static bool SameChars(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
         {
             if (a.Length != b.Length)
@@ -810,16 +826,21 @@ namespace System
     // Text being built whose length isn't known in advance: in the caller's
     // stack buffer first, then in native memory, which ToStringAndFree (or
     // Free) gives back. Only the finished string is allocated as an object.
+    // A throw from code the builder calls (an enumerator, a ToString) jumps
+    // past those calls, so the block is also held by the innermost Catch.Run
+    // mark (Runtime/Catch.cs), which frees it if nothing else did.
     internal unsafe ref struct TextBuffer
     {
         private Span<char> _chars;
-        private char* _native;
+        private void* _native;              // its first word is the catch mark's list link
+        private CatchFrame* _owner;
         private int _length;
 
         internal TextBuffer(Span<char> start)
         {
             _chars = start;
             _native = null;
+            _owner = null;
             _length = 0;
         }
 
@@ -833,12 +854,17 @@ namespace System
 
         private void Grow(int more)
         {
-            int capacity = Math.Max(_chars.Length * 2, _length + more);
-            char* bigger = (char*)NativeMemory.Realloc(_native, (nuint)capacity * sizeof(char));
+            int needed = string.ResultLength((long)_length + more);
+            int capacity = (int)Math.Min(int.MaxValue, Math.Max((long)_chars.Length * 2, needed));
+            if (_native != null)
+                CatchFrames.Disown(_owner, _native);
+            void* block = NativeMemory.Realloc(_native, (nuint)sizeof(void*) + (nuint)capacity * sizeof(char));
+            Span<char> chars = new Span<char>((byte*)block + sizeof(void*), capacity);
             if (_native == null)
-                _chars.Slice(0, _length).CopyTo(new Span<char>(bigger, capacity));
-            _native = bigger;
-            _chars = new Span<char>(bigger, capacity);
+                _chars.Slice(0, _length).CopyTo(chars);
+            _native = block;
+            _chars = chars;
+            _owner = CatchFrames.Own(block);
         }
 
         internal string ToStringAndFree()
@@ -850,8 +876,10 @@ namespace System
 
         internal void Free()
         {
-            if (_native != null)
-                NativeMemory.Free(_native);
+            if (_native == null)
+                return;
+            CatchFrames.Disown(_owner, _native);
+            NativeMemory.Free(_native);
             _native = null;
         }
     }

@@ -321,7 +321,15 @@ public static class Program
             && "banana".Replace("a", null) == "bnn" && ReferenceEquals(hi.Replace("xyz", "q"), hi));
         Check("Replace ignoring case", "Hello hello".Replace("HELLO", "bye", StringComparison.OrdinalIgnoreCase) == "bye bye"
             && "Hello hello".Replace("hello", "bye", false, System.Globalization.CultureInfo.InvariantCulture) == "Hello bye");
-        Check("Replace Rune", "a\U0001F600b".Replace(smile, new System.Text.Rune('x')) == "axb");
+        Check("Replace Rune", "a\U0001F600b".Replace(smile, new System.Text.Rune('x')) == "axb"
+            && ReferenceEquals(hi.Replace(smile, new System.Text.Rune('x')), hi));
+        Check("TrimEnd Rune, all of it", "\U0001F600".TrimEnd(smile) == "" && "\U0001F600\U0001F600".TrimEnd(smile) == ""
+            && "\U0001F600\U0001F600".Trim(smile) == "");
+        ReadOnlySpan<string> items = new[] { "a", null, "b" };
+        int itemParts = 0;
+        foreach (Range r in items.Split((string)null))
+            itemParts++;
+        Check("Split on a null separator", itemParts == 2);
         Check("ReplaceLineEndings", "a\r\nb\rc\nd\u2028e".ReplaceLineEndings("|") == "a|b|c|d|e"
             && ReferenceEquals(world.ReplaceLineEndings("|"), world));
         Check("Split", string.Join("|", "a,,b".Split(',')) == "a||b" && "a,,b".Split(',').Length == 3);

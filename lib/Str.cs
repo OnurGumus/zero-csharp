@@ -393,7 +393,7 @@ namespace System
             {
                 length = 1;
                 for (int i = 0; i < rest.Length; i++)
-                    if (separator.Equals(rest[i]))
+                    if (Same(separator, rest[i]))
                         return i;
                 return -1;
             }
