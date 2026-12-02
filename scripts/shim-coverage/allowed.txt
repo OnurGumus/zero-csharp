@@ -25,6 +25,7 @@ linux,mac,win,android,wasm,dos,uefi,arm: Kernels::c64_dot_i8 # the C64's assembl
 # What a target doesn't have at all. A program that uses it fails to link
 # there, with the function named (on the C64, C64.cs says which).
 wasm,dos,uefi,arm,c64: System.Net.Sockets.SocketNative::* # no network stack here
+c64: System.Net.Sockets.Wakes::* # no network stack here (the other targets without one have a pipe that fails)
 wasm,dos,uefi,arm,c64: ProcessNative::* # no processes to start here: lib/Process.cs is for Linux, macOS, Windows and Android
 wasm: Fiber::* # no fibers on WebAssembly: its stack can't be switched (lib/Fibers.cs)
 c64: Parallel::* # no threads on the C64
