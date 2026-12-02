@@ -14,17 +14,20 @@ open System.Runtime.InteropServices
 /// malformed one: code that needs a ServerName has to say what happens when
 /// the host isn't one.
 [<Sealed; AllowNullLiteral>]
-type ServerName private (text: string, address: byte[]) =
+// host as the client gave it; length leaves out a DNS name's final dot (no
+// copy: that would pull String.Substring into every program that checks a
+// name).
+type ServerName private (host: string, length: int, address: byte[]) =
 
     /// A DNS name as .NET accepts one: labels of 1 to 63 characters, separated
     /// by dots, of ASCII letters and digits, '-' and '_' (not first), and
     /// non-ASCII characters (internationalized names).
-    static let isDnsName (name: string) =
-        let mutable ok = name.Length > 0
+    static let isDnsName (name: string) (length: int) =
+        let mutable ok = length > 0
         let mutable start = 0
         let mutable i = 0
-        while ok && i <= name.Length do
-            if i = name.Length || name.[i] = '.' then
+        while ok && i <= length do
+            if i = length || name.[i] = '.' then
                 let length = i - start
                 ok <- length >= 1 && length <= 63
                 start <- i + 1
@@ -44,9 +47,9 @@ type ServerName private (text: string, address: byte[]) =
             i <- i + 1
         found
 
-    // The ASCII bytes against name.[start..], letters folded to lower case.
-    static let sameIgnoringCase (bytes: ReadOnlySpan<byte>) (name: string) (start: int) =
-        if bytes.Length <> name.Length - start then
+    // The ASCII bytes against name.[start .. length - 1], letters folded to lower case.
+    static let sameIgnoringCase (bytes: ReadOnlySpan<byte>) (name: string) (start: int) (length: int) =
+        if bytes.Length <> length - start then
             false
         else
             let mutable same = true
@@ -70,20 +73,15 @@ type ServerName private (text: string, address: byte[]) =
         if isNull host then
             false
         elif not (isNull addressBytes) then
-            name <- ServerName(host, addressBytes)
+            name <- ServerName(host, host.Length, addressBytes)
             true
         else
-            let text =
-                if host.Length > 0 && host.[host.Length - 1] = '.' then host.Substring(0, host.Length - 1)
-                else host
-            if isDnsName text then
-                name <- ServerName(text, null)
+            let length = if host.Length > 0 && host.[host.Length - 1] = '.' then host.Length - 1 else host.Length
+            if isDnsName host length then
+                name <- ServerName(host, length, null)
                 true
             else
                 false
-
-    /// The name as the client gave it, without a DNS name's final dot.
-    member _.Text = text
 
     /// True for an IP address, false for a DNS name.
     member _.IsAddress = not (isNull address)
@@ -104,16 +102,16 @@ type ServerName private (text: string, address: byte[]) =
         elif pattern.Length >= 2 && pattern.[0] = byte '*' && pattern.[1] = byte '.' then
             let rest = pattern.Slice 2
             let mutable dot = 0
-            while dot < text.Length && text.[dot] <> '.' do
+            while dot < length && host.[dot] <> '.' do
                 dot <- dot + 1
             allowWildcards
             && find rest '.' >= 0
             && find rest '*' < 0
             && dot > 0
-            && dot < text.Length
-            && sameIgnoringCase rest text (dot + 1)
+            && dot < length
+            && sameIgnoringCase rest host (dot + 1) length
         else
-            find pattern '*' < 0 && sameIgnoringCase pattern text 0
+            find pattern '*' < 0 && sameIgnoringCase pattern host 0 length
 
     /// True if an iPAddress from a certificate is this server's address, byte
     /// for byte; always false for a DNS name.
