@@ -787,12 +787,14 @@ namespace System
             int length = ResultLength((long)str0.Length + str1.Length + str2.Length + str3.Length);
             if (length == 0)
                 return Empty;
+            // The compiler calls these for "text" + c with a char c, as in .NET;
+            // a plain loop, like the string Concat's, keeps memmove out of
+            // every program that does that.
             string result = Allocate(length);
-            Span<char> into = result.Writable;
-            str0.CopyTo(into);
-            str1.CopyTo(into.Slice(str0.Length));
-            str2.CopyTo(into.Slice(str0.Length + str1.Length));
-            str3.CopyTo(into.Slice(str0.Length + str1.Length + str2.Length));
+            int at = result.PutChars(str0, 0);
+            at = result.PutChars(str1, at);
+            at = result.PutChars(str2, at);
+            result.PutChars(str3, at);
             return result;
         }
 
@@ -800,6 +802,14 @@ namespace System
 
         // A new string's chars, to fill in before anyone else sees it.
         private Span<char> Writable => new Span<char>(ref _firstChar, _stringLength);
+
+        // Copies chars in at index and returns the index after them.
+        private int PutChars(ReadOnlySpan<char> chars, int index)
+        {
+            for (int i = 0; i < chars.Length; i++)
+                Unsafe.Add(ref _firstChar, index + i) = chars[i];
+            return index + chars.Length;
+        }
 
         private static ReadOnlySpan<char> TextOf(string text) => text == null ? default : text.All;
 
