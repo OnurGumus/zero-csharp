@@ -18,9 +18,10 @@ zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `string
 [Change case and compare](#change-case-and-compare)). It has .NET 11's searches too, with all their
 overloads for `char`, `string` and `Rune`: `Contains`, `StartsWith`, `EndsWith`, `IndexOf`,
 `LastIndexOf`, `IndexOfAny` and `LastIndexOfAny`, plus `CopyTo`, `TryCopyTo` and `ToCharArray`. As in
-.NET, the ones that take a `string` and no `StringComparison` follow the current culture, which
-compares ordinally until a program sets `CultureInfo.CurrentCulture`; pass
-`StringComparison.Ordinal` to compare char by char whatever the culture. String literals, static
+.NET, `StartsWith`, `EndsWith`, `IndexOf` and `LastIndexOf` with a `string` and no
+`StringComparison` follow the current culture, which compares ordinally until a program sets
+`CultureInfo.CurrentCulture`; `Contains(string)` and the `char` and `Rune` overloads always compare
+ordinally. Pass `StringComparison.Ordinal` to compare char by char whatever the culture. String literals, static
 string fields and static string arrays work. `a + b`
 works too, but it allocates with `calloc` and is never freed, like every allocation the core library
 makes outside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena). Use it for

@@ -109,6 +109,40 @@ namespace System
         }
     }
 
+    // The checks .NET writes with ArgumentOutOfRangeException.ThrowIfNegative
+    // and its siblings, with their exact messages, actual value included.
+    // Only with a Catch.Run, the one way to read a message, is the message
+    // made: otherwise the program ends with the short line, as
+    // ThrowHelpers.Fail does. So a program pays for the messages only if it
+    // calls a method that checks this way.
+    internal static class RangeFailure
+    {
+        internal static void Negative(string paramName, long value)
+            => Fail(paramName, value, "') must be a non-negative value.", null);
+
+        internal static void GreaterThan(string paramName, long value, long other)
+            => Fail(paramName, value, "') must be less than or equal to '", other.ToString());
+
+        internal static void GreaterThanOrEqual(string paramName, long value, long other)
+            => Fail(paramName, value, "') must be less than '", other.ToString());
+
+        internal static void LessThan(string paramName, long value, long other)
+            => Fail(paramName, value, "') must be greater than or equal to '", other.ToString());
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void Fail(string paramName, long value, string rule, string other)
+        {
+            bool catching;
+            unsafe { catching = System.Runtime.CatchFrames.s_throw != null; } // SAFETY: only compared with null
+            if (catching)
+            {
+                string message = paramName + " ('" + value.ToString() + rule + (other == null ? "" : other + "'.");
+                throw new ArgumentOutOfRangeException(paramName, value, message);
+            }
+            Environment.FailFast("Specified argument was out of the range of valid values.");
+        }
+    }
+
     public class ArgumentOutOfRangeException : ArgumentException
     {
         public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
