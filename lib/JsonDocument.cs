@@ -922,11 +922,22 @@ namespace System.Text.Json
             if (i < number.Length)
             {
                 // e or E, a sign, digits: as an int, or .NET's exception.
+                // The input sets how many digits there are, leading zeros
+                // included: they go first, and more than int's 10 digits are
+                // out of range, so the buffer stays small.
                 ReadOnlySpan<byte> digits = number.Slice(i + 1);
-                Span<char> chars = stackalloc char[digits.Length];
-                for (int k = 0; k < digits.Length; k++)
-                    chars[k] = (char)digits[k];
-                if (!int.TryParse(chars, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out int e))
+                int sign = digits.Length > 0 && (digits[0] == (byte)'+' || digits[0] == (byte)'-') ? 1 : 0;
+                int z = sign;
+                while (z < digits.Length - 1 && digits[z] == (byte)'0')
+                    z++;
+                Span<char> chars = stackalloc char[11];
+                int count = 0;
+                if (sign == 1)
+                    chars[count++] = (char)digits[0];
+                bool fits = digits.Length - z <= 10;
+                for (int k = z; fits && k < digits.Length; k++)
+                    chars[count++] = (char)digits[k];
+                if (!fits || !int.TryParse(chars.Slice(0, count), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out int e))
                     throw new ArgumentOutOfRangeException("exponent", "The exponent value in the specified JSON number is too large.");
                 exponent = e;
             }

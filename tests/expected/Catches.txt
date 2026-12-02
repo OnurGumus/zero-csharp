@@ -3,6 +3,8 @@ ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
 ok   throw null throws a NullReferenceException
+ok   ArgumentException.ThrowIfNullOrEmpty
+ok   ArgumentOutOfRangeException.ThrowIfGreaterThan
 ok   an index past an array's end throws IndexOutOfRangeException
 ok   and so does one before a string[]'s start
 ok   and one past a Span's end
@@ -21,6 +23,8 @@ ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchExcept
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have
+ok   a closed StringWriter throws ObjectDisposedException
+ok   and keeps its text
 ok   a function's result comes back
 ok   a function that throws gives default
 ok   Convert.ToHexString past the end names offset, as .NET does

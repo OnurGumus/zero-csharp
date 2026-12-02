@@ -322,7 +322,7 @@ These come from zero mode itself:
 - **Each library has its own runtime.** Two zero libraries in one process, or a zero library and a
   zero program, keep apart: their objects can't be passed between them.
 - **No unloading.** `dlclose` or `FreeLibrary` doesn't give back the memory the library allocated.
-- **No `[ModuleInitializer]`.** It doesn't run in zero mode, in libraries or programs.
+- **No `[ModuleInitializer]`.** It runs in a zero program, before `Main`, but not in a library.
 
 `NativeLib` works for `linux-x64`, `linux-arm64`, `win-x64` and `osx-arm64`. The other targets
 have no shared libraries of this kind: the build stops with an error for the iOS simulator, Android,

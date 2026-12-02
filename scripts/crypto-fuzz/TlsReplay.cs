@@ -98,7 +98,8 @@ static partial class Program
 
     static byte[] H(params string[] hex) => Convert.FromHexString(string.Concat(hex));
 
-    static ZN.SslStream ReplayClient(byte[] server, out ReplayStream wire, out bool ok, out string error)
+    static ZN.SslStream ReplayClient(byte[] server, out ReplayStream wire, out bool ok, out string error,
+        string targetHost = "rsa", ZN.RemoteCertificateValidationCallback callback = null)
     {
         wire = new ReplayStream(server);
         var ssl = new ZN.SslStream(wire, true)
@@ -117,8 +118,9 @@ static partial class Program
         policy.ApplicationPolicy.Add(new ZeroTest.Oid("2.5.29.37.0"));
         ok = ssl.TryAuthenticateAsClient(new ZN.SslClientAuthenticationOptions
         {
-            TargetHost = "rsa",
+            TargetHost = targetHost,
             CertificateChainPolicy = policy,
+            RemoteCertificateValidationCallback = callback,
         }, out error);
         return ssl;
     }
@@ -181,6 +183,22 @@ static partial class Program
             ssl.ShutdownAsync();
             if (Hex(wire.Written.ToArray()) != Hex(H(ClientHelloRecord, ClientFinishedRecord, ClientDataRecord, ClientCloseRecord)))
                 Fail("the client's data or close_notify records differ from RFC 8448's");
+        }
+
+        // No TargetHost (null or ""): nothing to check the certificate's name
+        // against, so .NET 11 reports RemoteCertificateNameMismatch and refuses
+        // it, as it does for a wrong name; a callback is told so.
+        foreach (string missing in new[] { null, "" })
+        {
+            ReplayClient(server, out _, out bool noHostOk, out string noHostError, missing);
+            runs++;
+            if (noHostOk || !noHostError.Contains("TargetHost"))
+                Fail($"TargetHost {(missing == null ? "null" : "\"\"")} was accepted: {noHostError}");
+            ZN.SslPolicyErrors seen = ZN.SslPolicyErrors.None;
+            ReplayClient(server, out _, out _, out _, missing, (_, _, _, errors) => { seen = errors; return true; });
+            runs++;
+            if (seen != ZN.SslPolicyErrors.RemoteCertificateNameMismatch)
+                Fail($"TargetHost {(missing == null ? "null" : "\"\"")}: the callback got {seen}");
         }
 
         // KeyUpdate: after the RFC's handshake and ticket, the server updates its key

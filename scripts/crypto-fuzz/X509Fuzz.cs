@@ -301,4 +301,79 @@ static partial class Program
         }
         Report("keys damaged", iterations, failures, first);
     }
+
+    // DER: a tag and its contents, with the length in short or long form.
+    static byte[] Der(byte tag, params byte[][] parts)
+    {
+        var body = new List<byte>();
+        foreach (byte[] part in parts)
+            body.AddRange(part);
+        var der = new List<byte> { tag };
+        if (body.Count < 0x80)
+            der.Add((byte)body.Count);
+        else
+        {
+            var length = new List<byte>();
+            for (int n = body.Count; n > 0; n >>= 8)
+                length.Insert(0, (byte)n);
+            der.Add((byte)(0x80 | length.Count));
+            der.AddRange(length);
+        }
+        der.AddRange(body);
+        return der.ToArray();
+    }
+
+    // A certificate whose subject attribute type, or signature algorithm, is a
+    // long OID ("0.1.1.1..."): reading Subject or SignatureAlgorithm must not
+    // size a stack buffer by it. A server can send 32 KB of OID, past a fiber's
+    // 256 KB stack; .NET's threads here take more than they're asked for, so
+    // this OID is 1 MB, 8 MB of characters, past any thread's stack.
+    static void X509LongOids()
+    {
+        int failures = 0;
+        string first = "";
+        void Fail(string what) { if (failures++ == 0) first = what; }
+
+        byte[] longOid = new byte[1024 * 1024];
+        Array.Fill(longOid, (byte)1);
+        byte[] oid = Der(0x06, longOid);
+        byte[] rsaSha256 = Der(0x30, Der(0x06, Convert.FromHexString("2a864886f70d01010b")), new byte[] { 5, 0 });
+        byte[] longAlgorithm = Der(0x30, oid, new byte[] { 5, 0 });
+        byte[] issuer = Der(0x30, Der(0x31, Der(0x30, Der(0x06, new byte[] { 0x55, 4, 3 }), Der(0x0C, new byte[] { (byte)'a' }))));
+        byte[] longSubject = Der(0x30, Der(0x31, Der(0x30, oid, Der(0x0C, new byte[] { (byte)'x' }))));
+        byte[] validity = Der(0x30, Der(0x17, System.Text.Encoding.ASCII.GetBytes("200101000000Z")),
+            Der(0x17, System.Text.Encoding.ASCII.GetBytes("300101000000Z")));
+        byte[] key = new SX.X509Certificate2(AllDer()[0]).PublicKey.ExportSubjectPublicKeyInfo();
+        byte[] Certificate(byte[] algorithm, byte[] subject) => Der(0x30,
+            Der(0x30, new byte[] { 0xA0, 3, 2, 1, 2 }, new byte[] { 2, 1, 1 }, algorithm, issuer, validity, subject, key),
+            algorithm, new byte[] { 3, 2, 0, 0 });
+
+        // .NET on macOS reads these through Apple's code, which gives an empty
+        // Subject and refuses the algorithm, so the expected text is worked out
+        // here: the OID's dotted form, 0.1 then .1 for each further byte.
+        string dotted = "0.1" + new System.Text.StringBuilder().Insert(0, ".1", longOid.Length - 1).ToString();
+        var cases = new (string Name, byte[] Der, string Expected, Func<ZX.X509Certificate2, string> Zero)[]
+        {
+            ("Subject", Certificate(rsaSha256, longSubject), "OID." + dotted + "=x", c => c.Subject),
+            ("SignatureAlgorithm", Certificate(longAlgorithm, issuer), dotted, c => c.SignatureAlgorithm.Value),
+        };
+        foreach (var c in cases)
+        {
+            string expected = c.Expected;
+            string actual = null;
+            Exception error = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try { actual = c.Zero(new ZX.X509Certificate2(c.Der)); }
+                catch (Exception e) { error = e; }
+            }, 256 * 1024);
+            thread.Start();
+            thread.Join();
+            if (error != null)
+                Fail($"{c.Name}: {error.GetType().Name}: {error.Message}");
+            else if (actual != expected)
+                Fail($"{c.Name}: {actual?.Substring(0, Math.Min(40, actual.Length))}... ({actual?.Length} chars) where {expected.Length} were expected");
+        }
+        Report("X.509 1 MB OIDs", cases.Length, failures, first);
+    }
 }

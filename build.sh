@@ -115,6 +115,7 @@ ALL_SAMPLES=(
     VirtualTest
     Casts
     Core
+    ModuleInitializers
     Platform
     Bits
     Tables
@@ -180,14 +181,19 @@ ALL_SAMPLES=(
     JsonNodes
     JsonSerialization
     JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors and JsonSerializationErrors catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -201,6 +207,7 @@ DOS_SAMPLES=(
     VirtualTest
     Casts
     Core
+    ModuleInitializers
     Bits
     Files
     Paths
@@ -253,6 +260,11 @@ DOS_SAMPLES=(
     JsonNodes
     JsonSerialization
     JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -391,6 +403,10 @@ ARM_SAMPLES=(
     JsonNodes
     JsonSerialization
     JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
@@ -592,8 +608,8 @@ sample_sources() {
         return
     fi
     echo "samples/$1.cs"
-    # A [JsonSerializable] context's code, from generate_sources.
-    if grep -q '\[JsonSerializable' "samples/$1.cs"; then
+    # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
+    if needs_generators "samples/$1.cs"; then
         echo "bin/gen/$1.g.cs"
     fi
     if [ "$1" = Llama ]; then
@@ -817,13 +833,18 @@ zero_bitcode() {
 }
 
 # The source generators of the SDK (sdk/ZeroCSharp.Json, for [JsonSerializable]
-# contexts), which bflat can't run: zero-generate (sdk/ZeroCSharp.Generate)
-# runs them on the host before the build, for the samples that need them, and
-# writes what they generate to bin/gen/<sample>.g.cs (sample_sources).
+# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`), which
+# bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
+# host before the build, for the samples that need them, and writes what they
+# generate to bin/gen/<sample>.g.cs (sample_sources).
+needs_generators() {
+    grep -q '\[JsonSerializable\|new XmlSerializer(' "$1"
+}
+
 generate_sources() {
     local wanted=() name
     for name in "$@"; do
-        if [ -f "samples/$name.cs" ] && grep -q '\[JsonSerializable' "samples/$name.cs"; then
+        if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
             wanted+=("samples/$name.cs")
         fi
     done
@@ -983,7 +1004,7 @@ build_c64_bitcode() {
 c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
-        SmallScratch | SmallFormats) echo 512 ;; # use 112, 164; their heaps need the room
+        SmallScratch | SmallFormats | SmallConsoleError) echo 512 ;; # use 112, 164, 172; their heaps need the room
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
 }
@@ -1022,7 +1043,8 @@ build_cx16_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$CX16_CORE" -d WASM
+    # No [ModuleInitializer] support, as on the C64 (zerocore/Runtime/Startup.cs).
+    build_core "$CX16_CORE" -d WASM -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[cx16]  $name -> bitcode"
@@ -1070,8 +1092,10 @@ build_arm_bitcode() {
     check_dos_ilc
     build_core "$CORE"
     # INTERRUPTS: Volatile.Read and Write are calls that arm-ir turns into
-    # volatile loads and stores (zerocore/System/Threading.cs).
-    build_core "$ARM_CORE" -d WASM -d INTERRUPTS
+    # volatile loads and stores (zerocore/System/Threading.cs). No
+    # [ModuleInitializer] support: its startup loop would cost every
+    # program ~270 bytes of flash (zerocore/Runtime/Startup.cs).
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
@@ -2055,6 +2079,9 @@ case "$TARGET" in
         # The [JsonSerializable] generator, for lib/'s JsonSerializer.
         echo "[dotnet] sdk/ZeroCSharp.Json -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.Json -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The XmlSerializer generator, for lib/'s XmlSerializer.
+        echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         rm -f "$PAYLOAD_DIR/analyzers/"*.pdb "$PAYLOAD_DIR/analyzers/"*.deps.json
         # UEFI: efi/'s objects for each architecture, and libm as one library.
         for arch in x64 arm64; do

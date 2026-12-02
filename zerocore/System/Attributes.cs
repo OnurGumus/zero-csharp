@@ -68,6 +68,12 @@ namespace System.Diagnostics.CodeAnalysis
 {
     public sealed class DoesNotReturnAttribute : Attribute { }
 
+    // On a property, field or parameter that isn't nullable: null may still be
+    // passed in or set (a setter that turns null into a default), as .NET's
+    // XmlNode.Value overrides are marked.
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.Property)]
+    public sealed class AllowNullAttribute : Attribute { }
+
     // On a bool parameter: the method doesn't return when the argument has
     // this value, so the compiler's null analysis trusts what it asserts.
     [AttributeUsage(AttributeTargets.Parameter)]

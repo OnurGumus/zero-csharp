@@ -1,0 +1,51 @@
+Dune: 1965
+1984: 1949
+<library><book id="1" year="1966"><title>Dune</title><author>Frank Herbert</author></book><book id="3"><title>Emma</title><note>&lt;new&gt;</note></book></library>
+<?xml version="1.0" encoding="utf-16"?>
+<library>
+  <book id="1" year="1966">
+    <title>Dune</title>
+    <author>Frank Herbert</author>
+  </book>
+  <book id="3">
+    <title>Emma</title>
+    <note>&lt;new&gt;</note>
+  </book>
+</library>
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
+17 xml [version="1.0"]
+8 #comment [top]
+1 p:a []
+p:a a p urn:p 3  t<c>
+  13 #whitespace [ ] p:a -
+  1 b [] p:a #whitespace
+  7 pi [data] p:a b
+urn:p p []
+2 xmlns:p=urn:p 1 True False
+  first  [] p:a
+  xmlns:p http://www.w3.org/2000/xmlns/ [urn:p] p:a
+  y urn:q [2] p:a
+<p:a first="" xmlns:p="urn:p" d1p1:y="2" xmlns:d1p1="urn:q"> <b>t<![CDATA[<c>]]></b><?pi data?></p:a>
+3 [one two three]
+2 <p>one two<![CDATA[ three]]></p>
+3 <p>one &lt;two!<![CDATA[ three]]></p> 5
+<p>a &lt; b &amp; c</p> a &lt; b &amp; c
+2 0 True True
+<feed xmlns="http://www.w3.org/2005/Atom"><entry xml:lang="en"><title>Hello &amp; welcome</title></entry><book id="1" year="1966" xmlns=""><title>Dune</title><author>Frank Herbert</author></book></feed>
+<list><i3 /><i1 /><f1 />text<f2 /></list> 0
+4
+5 i5
+<library>
+  <book id="1" year="1966">
+    <title>Dune</title>
+    <author>Frank Herbert</author>
+  </book>
+  <book id="3">
+    <title>Emma</title>
+    <note>&lt;new&gt;</note>
+  </book>
+</library>
+line1\r\nline2
+x\r\ny
+<BOM><?xml version="1.0" encoding="utf-8"?>\r\n<r a="x&#xD;&#xA;y">line1\r\nline2</r>
+<r><s /></r>

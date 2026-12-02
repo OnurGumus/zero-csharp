@@ -819,8 +819,10 @@ internal sealed class TlsClientHandshake
         SslPolicyErrors errors = SslPolicyErrors.None;
         if (!chain.Build(leaf))
             errors |= SslPolicyErrors.RemoteCertificateChainErrors;
+        // With no host there is nothing to check the name against: .NET reports
+        // a mismatch then, rather than skipping the check.
         string host = _options.TargetHost;
-        if (!string.IsNullOrEmpty(host) && !leaf.MatchesHostname(host))
+        if (string.IsNullOrEmpty(host) || !leaf.MatchesHostname(host))
             errors |= SslPolicyErrors.RemoteCertificateNameMismatch;
 
         RemoteCertificateValidationCallback callback = _options.RemoteCertificateValidationCallback ?? _stream.Callback;
@@ -830,7 +832,9 @@ internal sealed class TlsClientHandshake
 
         string why = "";
         if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0)
-            why = string.Concat(" The certificate isn't for ", host, ".");
+            why = string.IsNullOrEmpty(host)
+                ? " No TargetHost was given to check the certificate's name against."
+                : string.Concat(" The certificate isn't for ", host, ".");
         foreach (X509ChainStatus status in chain.ChainStatus)
             why = string.Concat(why, " ", status.StatusInformation);
         if (why.Length == 0)

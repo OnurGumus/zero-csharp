@@ -257,6 +257,18 @@ namespace System
     }
 }
 
+namespace System
+{
+    /// <summary>How a split treats its parts, as .NET's.</summary>
+    [Flags]
+    public enum StringSplitOptions
+    {
+        None = 0,
+        RemoveEmptyEntries = 1,
+        TrimEntries = 2,
+    }
+}
+
 namespace System.Runtime.CompilerServices
 {
     public sealed class IndexerNameAttribute : Attribute

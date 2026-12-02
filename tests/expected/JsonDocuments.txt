@@ -28,6 +28,7 @@ tab	here
   dup False
 3
 True
+True
 2 [1, /* two */ 2,]
 body {"n":[true,null]}, then True
 True 2026 9 1 3 False

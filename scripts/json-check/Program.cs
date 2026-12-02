@@ -26,6 +26,7 @@ static class Program
         int iterations = args.Length > 0 ? int.Parse(args[0]) : 20000;
         int seed = args.Length > 1 ? int.Parse(args[1]) : 12345;
         s_random = new Random(seed);
+        CheckLongExponents();
         for (int i = 0; i < iterations && s_failures < 30; i++)
         {
             CheckWriter(i);
@@ -35,6 +36,49 @@ static class Program
         }
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+
+    // DeepEquals over numbers whose exponents have many digits: the input sets
+    // how many, so comparing them must not take stack in proportion. Each runs
+    // on a thread with a 256 KB stack (a fiber's default) and must answer as
+    // .NET does, an exception included.
+    static void CheckLongExponents()
+    {
+        string zeros = new string('0', 200_000);
+        var pairs = new (string Left, string Right)[]
+        {
+            ("1e" + zeros + "1", "10"),
+            ("1e-" + zeros + "1", "0.1"),
+            ("1e+" + zeros, "1"),
+            ("1e0001", "10"),
+            ("1e" + zeros + "12345678901", "1"),
+            ("1e2147483647", "1e2147483647"),
+            ("1e2147483648", "1"),
+            ("1e-2147483648", "1e-2147483648"),
+            ("1e-2147483649", "1"),
+        };
+        foreach (var (left, right) in pairs)
+        {
+            s_checks++;
+            string net = Value(() =>
+            {
+                using var a = Net.JsonDocument.Parse(left);
+                using var b = Net.JsonDocument.Parse(right);
+                return Net.JsonElement.DeepEquals(a.RootElement, b.RootElement).ToString();
+            });
+            string zero = null;
+            var thread = new System.Threading.Thread(() => zero = Value(() =>
+            {
+                using var a = Zero.JsonDocument.Parse(left);
+                using var b = Zero.JsonDocument.Parse(right);
+                return Zero.JsonElement.DeepEquals(a.RootElement, b.RootElement).ToString();
+            }), 256 * 1024);
+            thread.Start();
+            thread.Join();
+            if (zero != net)
+                Fail($"DeepEquals({(left.Length > 30 ? left.Substring(0, 30) + "..." : left)}, {right}): {zero} where .NET gives {net}");
+        }
     }
 
     static void Fail(string what)
