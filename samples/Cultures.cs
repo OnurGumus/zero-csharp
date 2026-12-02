@@ -166,6 +166,17 @@ public static class Program
         Check("set CurrentCulture", ReferenceEquals(CultureInfo.CurrentCulture, made));
         CultureInfo.CurrentCulture = invariant;
         Check("set it to null", Thrown(() => CultureInfo.CurrentCulture = null) != null);
+
+        // StringComparer by a culture: Turkish pairs İ with i and I with ı.
+        CultureInfo tr = CultureInfo.GetCultureInfo("tr-TR");
+        StringComparer turkishCase = StringComparer.Create(tr, ignoreCase: true);
+        Check("StringComparer.Create in Turkish", turkishCase.Equals("İSTANBUL", "istanbul")
+            && !StringComparer.InvariantCultureIgnoreCase.Equals("İSTANBUL", "istanbul"));
+        CultureInfo.CurrentCulture = tr;
+        StringComparer bound = StringComparer.CurrentCultureIgnoreCase;
+        CultureInfo.CurrentCulture = invariant;
+        Check("CurrentCultureIgnoreCase keeps its culture", bound.Equals("ı", "I") && bound.Equals(turkishCase)
+            && !StringComparer.CurrentCultureIgnoreCase.Equals(turkishCase));
         Section("making cultures");
 
         // docs:other

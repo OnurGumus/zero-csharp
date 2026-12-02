@@ -12,6 +12,7 @@ customer 7: total 420, count 2
 customer 3: total 250, count 2
 customer 5: total 75, count 1
 PASS grouping (3 checks)
+PASS aggregates (13 checks)
 PASS allocation (4 checks)
 
 All checks passed.
