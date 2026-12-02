@@ -9,6 +9,7 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 | `printf/` | `FSharp.Printf.dll`: `printf`, `printfn`, `eprintf`, `sprintf`, `Arena.Sprintf`, `failwithf`, `ksprintf` and the others |
 | `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `arena frame { }` (on lib's object scopes) |
 | `thoth/` | `Thoth.Json.dll` (in `ref/`): Thoth.Json.Core's decoders, encoders and codecs, made from its sources by `thoth/adapt-thoth.py` with the JSON type fixed (no generic virtual methods in zero mode), and `Thoth.Json.System.Text.Json`'s `Decode.fromString` and `Encode.toString` on lib's `JsonDocument` and `Utf8JsonWriter`. No `Guid`, `Uri`, `bigint`, date or enum decoders |
+| `trust/` | `ZeroTrust.dll`: types for checking certificates (`ServerName`) that can only be made valid. Unlike the rest, it sits below `lib/`: `lib/` references it, so it uses only zerocore and FSharp.Core, and `build.sh` builds it (with FSharp.Core and the shim) before `lib/`. Every program references it; what a program doesn't use isn't compiled in |
 | `shim/` | `System.Runtime.Extensions.dll`: `Tuple` (with .NET's `ToString`), `KeyValuePair`, `IStructuralEquatable`, `IList<T>` and attributes the F# compiler emits or looks up |
 
 `decimal` itself is zerocore's (`zerocore/System/Decimal.cs`), so C# zero programs have it too.
