@@ -372,6 +372,129 @@ public static class Program
             End("Fake TimeProvider");
         }
 
+        // Timers made in an object scope and stopped before it ends: their
+        // fibers wake later, and must not touch the freed timers. The memory
+        // is handed out again at once, filled with 0xFF, so a fiber that read
+        // a timer there would find it running and call through garbage.
+        {
+            TimerCallback nothing = static _ => { };
+            Arena frame = Arena.Create(4096, "timers");
+            Arena.ObjectScope objects;
+            unsafe { objects = frame.OpenObjectScope(); } // SAFETY: nothing made inside is used after the block
+            using (objects)
+            {
+                var threading = new System.Threading.Timer(nothing, null, 1000, 1000);
+                threading.Dispose();
+                var timers = new Timer(1000);
+                timers.Start();
+                timers.Stop();
+            }
+            byte[] filler;
+            unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
+            using (objects)
+                filler = new byte[1024];
+            filler.AsSpan().Fill(0xFF);
+            Fiber.Run();
+            bool untouched = true;
+            foreach (byte b in filler)
+                untouched &= b == 0xFF;
+            Check("freed timers untouched by their fibers", untouched);
+            unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
+            End("Stopped in a scope");
+        }
+
+        // A handler that sleeps sleeps the whole time, even when another
+        // fiber changes its timer's interval, or stops it, meanwhile.
+        {
+            var slept = new long[2];
+            var full = new bool[2];
+            for (int i = 0; i < 2; i++)
+            {
+                int which = i;
+                var timer = new Timer(10);
+                timer.Elapsed += (sender, e) =>
+                {
+                    long start = Clock.Monotonic;
+                    full[which] = Fiber.Sleep(200, new CancellationTokenSource().Token);
+                    timer.Stop();
+                    Volatile.Write(ref slept[which], Milliseconds(start));
+                };
+                timer.Start();
+                if (which == 0)
+                    Fiber.Spawn(timer, static t => { Fiber.Sleep(50); t.Interval = 1000; });
+                else
+                    Fiber.Spawn(timer, static t => { Fiber.Sleep(50); t.Stop(); });
+                Fiber.Run();
+                // Done by now; with .NET's own timers (dotnet/test.sh
+                // --bcl-types) the handler runs on a pool thread, which
+                // Fiber.Run doesn't wait for.
+                for (int waited = 0; Volatile.Read(ref slept[which]) == 0 && waited < 200; waited++)
+                    Fiber.Sleep(10);
+            }
+            Check($"not cut short by Interval: {slept[0]} ms", slept[0] >= 200 && full[0]);
+            Check($"not cut short by Stop: {slept[1]} ms", slept[1] >= 200 && full[1]);
+            End("Sleep in a handler");
+        }
+
+        // Stopped and started again by another fiber while its handler
+        // sleeps: the timer goes on from the same fiber once the handler
+        // returns, so two calls of its handlers still never overlap.
+        {
+            var timer = new Timer(10);
+            var counts = new int[3]; // inside now, most inside at once, ticks
+            timer.Elapsed += (sender, e) =>
+            {
+                // Interlocked for .NET's own timers (--bcl-types), whose
+                // handlers can overlap on pool threads.
+                int inside = Interlocked.Increment(ref counts[0]);
+                if (inside > counts[1])
+                    counts[1] = inside;
+                int tick = Interlocked.Increment(ref counts[2]);
+                if (tick == 1)
+                    Fiber.Sleep(100);
+                Interlocked.Decrement(ref counts[0]);
+                if (tick >= 3)
+                    timer.Stop();
+            };
+            timer.Start();
+            Fiber.Spawn(timer, static t => { Fiber.Sleep(40); t.Stop(); t.Start(); });
+            Fiber.Run();
+            // Done by now; with .NET's own timers (dotnet/test.sh
+            // --bcl-types) the handler runs on a pool thread.
+            for (int waited = 0; Volatile.Read(ref counts[2]) < 3 && waited < 200; waited++)
+                Fiber.Sleep(10);
+            Check($"one handler at a time: {counts[1]}", counts[1] == 1);
+            Check($"three ticks: {counts[2]}", Volatile.Read(ref counts[2]) == 3);
+            End("Restarted in a handler");
+        }
+
+        // Change after Dispose returns false, as in .NET, and still checks
+        // its arguments.
+        {
+            TimerCallback nothing = static _ => { };
+            var disposed = new System.Threading.Timer(nothing, null, Infinite, Infinite);
+            disposed.Dispose();
+            Check("Change after Dispose", !disposed.Change(10, Infinite));
+            Check("bad arguments still throw",
+                Catch.Run(() => disposed.Change(-5, Infinite)) is ArgumentOutOfRangeException);
+            ITimer provided = TimeProvider.System.CreateTimer(nothing, null,
+                System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
+            provided.Dispose();
+            Check("ITimer.Change after Dispose", !provided.Change(TimeSpan.FromMilliseconds(10),
+                System.Threading.Timeout.InfiniteTimeSpan));
+            End("Disposed");
+        }
+
+        // PeriodicTimer on a provider's timer (a fiber timer: OffsetClock
+        // keeps TimeProvider's CreateTimer), waited for outside a fiber: the
+        // wait runs the fibers until the tick.
+        {
+            using var periodic = new PeriodicTimer(TimeSpan.FromMilliseconds(20), new OffsetClock());
+            Check("first tick", periodic.WaitForNextTick());
+            Check("second tick", periodic.WaitForNextTick());
+            End("Provider outside a fiber");
+        }
+
         return s_failures;
     }
 
@@ -484,6 +607,12 @@ public sealed class ManualTimer(ManualTime time, TimerCallback callback, object 
         Dispose();
         return default;
     }
+}
+
+// A provider with the system's clock that doesn't override CreateTimer: its
+// timers are TimeProvider's, which are System.Threading.Timer.
+public sealed class OffsetClock : TimeProvider
+{
 }
 
 public sealed class Counted

@@ -318,6 +318,41 @@ public static class Program
         Check("switch", Classify("alpha") == 1 && Classify("eta") == 7 && Classify("omega") == 0 && Classify(none) == 0);
         End("core library: ==, +, switch");
 
+        // ---- StringComparer, as .NET 11's ----
+        StringComparer ordinal = StringComparer.Ordinal, ignoreCase = StringComparer.OrdinalIgnoreCase;
+        Check("Ordinal", ordinal.Compare("a", "B") > 0 && ordinal.Equals("a", "a") && !ordinal.Equals("a", "A")
+            && ordinal.GetHashCode("abc") == "abc".GetHashCode());
+        Check("OrdinalIgnoreCase", ignoreCase.Equals("Hello", "HELLO") && ignoreCase.Compare("a", "B") < 0
+            && ignoreCase.GetHashCode("abc") == ignoreCase.GetHashCode("ABC"));
+        Check("null first", ordinal.Compare(null, "a") < 0 && ordinal.Compare("a", null) > 0 && ordinal.Equals(null, null)
+            && !ignoreCase.Equals("a", null));
+        Check("InvariantCulture", StringComparer.InvariantCulture.Equals("x", "x")
+            && StringComparer.InvariantCultureIgnoreCase.Equals("x", "X") && !StringComparer.InvariantCulture.Equals("x", "X"));
+        Check("FromComparison", ReferenceEquals(StringComparer.FromComparison(StringComparison.Ordinal), ordinal)
+            && ReferenceEquals(StringComparer.FromComparison(StringComparison.OrdinalIgnoreCase), ignoreCase));
+        Check("comparers equal when they compare alike", StringComparer.CurrentCulture.Equals(StringComparer.InvariantCulture)
+            && StringComparer.Create(System.Globalization.CultureInfo.InvariantCulture, true).Equals(StringComparer.InvariantCultureIgnoreCase)
+            && !ordinal.Equals(ignoreCase));
+        Check("IsWellKnownOrdinalComparer", StringComparer.IsWellKnownOrdinalComparer(ignoreCase, out bool ignoring) && ignoring
+            && StringComparer.IsWellKnownOrdinalComparer(System.Collections.Generic.EqualityComparer<string>.Default, out bool notIgnoring) && !notIgnoring
+            && !StringComparer.IsWellKnownOrdinalComparer(StringComparer.InvariantCulture, out _));
+        Check("IsWellKnownCultureAwareComparer", StringComparer.IsWellKnownCultureAwareComparer(StringComparer.InvariantCultureIgnoreCase,
+                out System.Globalization.CompareInfo compareInfo, out System.Globalization.CompareOptions compareOptions)
+            && compareOptions == System.Globalization.CompareOptions.IgnoreCase && compareInfo.Name == ""
+            && !StringComparer.IsWellKnownCultureAwareComparer(ordinal, out _, out _));
+        Check("non-generic", ((System.Collections.IComparer)ordinal).Compare("a", "b") < 0
+            && ((System.Collections.IEqualityComparer)ignoreCase).Equals("A", "a"));
+        var byName = new System.Collections.Generic.Dictionary<string, int>(ignoreCase);
+        byName["Key"] = 1;
+        Check("Dictionary ignoring case", byName.ContainsKey("KEY") && byName["key"] == 1);
+        var names = new System.Collections.Generic.List<string> { "b", "C", "a" };
+        names.Sort(ordinal);
+        Check("List.Sort ordinal", names[0] == "C" && names[1] == "a" && names[2] == "b");
+        names.Sort(ignoreCase);
+        Check("List.Sort ignoring case", names[0] == "a" && names[1] == "b" && names[2] == "C");
+
+        End("StringComparer");
+
         Check("preinitialized static string", s_label == "initial");
         s_label = Str.Format(s_arena, $"changed {1}");
         Check("assign static string", s_label == "changed 1");

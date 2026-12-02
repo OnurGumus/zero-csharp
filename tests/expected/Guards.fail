@@ -3,6 +3,7 @@ restore-other-arena|Arena "second":|Arena.Restore: the mark doesn't belong to th
 restore-after-reset|Arena "reset":|Arena.Restore: the mark doesn't belong to this arena's current contents
 list-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
 list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was freed
+map-query-grew-in-scope|Arena "maps":|Arena.DebugChecks: collection's buffer was freed
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
 list-index|ArenaList: index out of range
@@ -30,10 +31,10 @@ debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
 range-too-long|Range: out of range for the length
 sum-overflow|Unhandled exception: Arithmetic operation resulted in an overflow.
 seq-range-negative|Unhandled exception: Specified argument was out of the range of valid values. (Parameter 'count')
-min-of-none|Unhandled exception: Sequence contains no elements.
+min-of-none|Unhandled exception: Sequence contains no elements
 sum-one-by-one|Unhandled exception: Arithmetic operation resulted in an overflow.
 sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
-parallel-min-of-none|Unhandled exception: Sequence contains no elements.
+parallel-min-of-none|Unhandled exception: Sequence contains no elements
 list-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')

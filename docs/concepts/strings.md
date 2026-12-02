@@ -435,6 +435,12 @@ Check("capitals first", string.Compare("Banana", "apple") < 0);
                                      then
 ```
 
+`StringComparer` gives the same comparisons as objects, for collections and sorting:
+`new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)` finds `"KEY"` under `"Key"`, and
+`list.Sort(StringComparer.Ordinal)` sorts by code unit. `StringComparer.Create(culture, ignoreCase)`
+compares by a culture, and `CurrentCulture` keeps the culture that was current when it was made, as in
+.NET. A program that has set no culture gets the invariant comparer from it, not a new object each time.
+
 To change case without allocating, `MemoryExtensions.ToUpperInvariant` and its siblings write into a
 span you pass, and the span overloads compare in place:
 

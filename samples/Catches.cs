@@ -52,6 +52,14 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string NoText() => null;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int[] NoItems() => [];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static long[] Longs() => [long.MaxValue, 1, -2];
+    static readonly int[] s_amounts = [120, 40];
+
+    static bool IsNoElements(Exception e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
+
     static int s_after;
 
     // A throw three calls down: nothing after it, at any level, runs.
@@ -471,6 +479,14 @@ public static class Program
         Fiber.Spawn(0, _ => { second = Catch.Run(() => { Fiber.Yield(); Fiber.Yield(); throw new IOException("two"); })?.Message; });
         Fiber.Run();
         Check(first == "one" && second == "two", "each fiber's throw comes back to its own Catch.Run");
+
+        // Seq's aggregates throw what .NET 11's LINQ throws.
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Average())), "Average of no items throws");
+        Check(IsNoElements(Catch.Run(static () => s_amounts.AsQuery().Take(0).Average(static n => n))), "Average of a selector over no items throws");
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().MinBy(static n => n))), "MinBy of no ints throws");
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Aggregate(static (a, b) => a * b))), "Aggregate without a seed over no items throws");
+        Check(Catch.Run(static () => Longs().AsQuery().Average()) is OverflowException, "Average of longs whose sum overflows throws");
+        Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
 
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;

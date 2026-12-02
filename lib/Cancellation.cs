@@ -61,6 +61,10 @@ namespace System.Threading
         ITimer? _providerTimer;
         // A linked source's registrations on its parents, removed by Dispose.
         CancellationTokenRegistration[]? _links;
+        // CancelAfter's timer fired, and its cancel waits for its fiber's
+        // turn: that fiber's block, while _pendingUses matches the block's.
+        unsafe PendingCancel* _pending;
+        uint _pendingUses;
 
         internal static readonly CancellationTokenSource s_canceled = Canceled();
 
@@ -129,7 +133,8 @@ namespace System.Threading
         /// Cancels after <paramref name="millisecondsDelay"/>, counting from now
         /// in place of any earlier CancelAfter: 0 cancels now, -1 (Timeout.Infinite)
         /// only stops the earlier timer. The timer runs on Task.Delay's fiber,
-        /// so Fiber.Run waits for it: Dispose the source to stop it.
+        /// so Fiber.Run waits for it: Dispose the source to stop it. The
+        /// callbacks then run on a fiber of their own.
         /// </summary>
         public void CancelAfter(int millisecondsDelay)
         {
@@ -185,13 +190,109 @@ namespace System.Threading
         {
             if (_timer != null)
                 DelayTimer.Remove(_timer); // kept, to schedule again
+            unsafe
+            {
+                // SAFETY: blocks are never freed, only reused; the use count
+                // says whether it's still the one this source's timer made.
+                if (_pending != null && _pending->Uses == _pendingUses)
+                    _pending->Source = null; // its fiber then cancels nothing
+                _pending = null;
+            }
             _providerTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
 
         // CancelAfter's timer, one per source, scheduled again by each call.
+        // Cancel runs the callbacks on a fiber of its own, with the default
+        // stack, as a timer's handlers do: not on Task.Delay's fiber, whose
+        // stack is the smallest, and which a callback that blocks would stop
+        // with every other delay on the thread waiting.
+        //
+        // Until that fiber runs, StopTimer (TryReset, CancelAfter, Dispose)
+        // can still stop it, and the source may be freed (an object scope
+        // that ends): so the fiber doesn't keep the source, but a block of
+        // native memory, never freed, only reused, that StopTimer cuts loose.
         sealed class CancelTimer(CancellationTokenSource source) : DelayTimer
         {
-            internal override void Due() => source.Cancel();
+            internal override void Due()
+            {
+                unsafe
+                {
+                    // SAFETY: a block from the pool, the fiber's until it gives it back.
+                    PendingCancel* pending = PendingCancel.Take();
+                    pending->Source = source;
+                    source._pending = pending;
+                    source._pendingUses = pending->Uses;
+                    Fiber.Spawn((nint)pending, s_cancelOnFiber);
+                }
+            }
+        }
+
+        // As above: made by the static constructor (scripts/static-stores).
+        static readonly Action<nint> s_cancelOnFiber = static p =>
+        {
+            unsafe
+            {
+                // SAFETY: Due's block, this fiber's.
+                PendingCancel* pending = (PendingCancel*)p;
+                CancellationTokenSource? source = pending->Source;
+                PendingCancel.Give(pending);
+                source?.Cancel();
+            }
+        };
+
+        internal struct PendingCancel
+        {
+            public PendingCancel* NextFree;     // in the pool, while spare
+            public uint Uses;                   // goes up each time it's given back
+#if ZERO_DOTNET
+            // Real .NET: native memory, which the GC doesn't see: a GC handle.
+            nint _source;
+            public CancellationTokenSource? Source { get => (CancellationTokenSource?)Fiber.Held(_source); set => Fiber.Hold(ref _source, value!); }
+#else
+            public CancellationTokenSource? Source; // null once StopTimer cut it loose
+#endif
+
+            internal static PendingCancel* Take() => PendingPool.Take();
+            internal static void Give(PendingCancel* pending) => PendingPool.Give(pending);
+        }
+
+        // Spare blocks, from every thread. In a class of its own, without a
+        // static constructor, so these are plain statics.
+        static class PendingPool
+        {
+            static PendingCancel* s_free;
+            static int s_lock;
+
+            internal static PendingCancel* Take()
+            {
+                unsafe
+                {
+                    // SAFETY: spare blocks are this list's alone, under the lock.
+                    while (Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+                    PendingCancel* pending = s_free;
+                    if (pending != null)
+                        s_free = pending->NextFree;
+                    Volatile.Write(ref s_lock, 0);
+                    if (pending == null)
+                        return (PendingCancel*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)sizeof(PendingCancel));
+                    pending->NextFree = null;
+                    return pending;
+                }
+            }
+
+            internal static void Give(PendingCancel* pending)
+            {
+                unsafe
+                {
+                    // SAFETY: the fiber's block, which it no longer uses.
+                    pending->Source = null;
+                    pending->Uses++;
+                    while (Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+                    pending->NextFree = s_free;
+                    s_free = pending;
+                    Volatile.Write(ref s_lock, 0);
+                }
+            }
         }
 
         // As above: made by the static constructor (scripts/static-stores).

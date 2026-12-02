@@ -56,4 +56,10 @@ ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
 ok   each fiber's throw comes back to its own Catch.Run
+ok   Average of no items throws
+ok   Average of a selector over no items throws
+ok   MinBy of no ints throws
+ok   Aggregate without a seed over no items throws
+ok   Average of longs whose sum overflows throws
+ok   and so does it after a Where, one item at a time
 All checks passed.
