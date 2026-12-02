@@ -351,20 +351,20 @@ int timedOut = await a.ReadAsync(buffer);
 ```
 
 Closing a socket wakes what waits on it. A `NetworkStream` call returns 0 with `Error`
-`OperationAborted`. A `Socket`, `TcpListener` or `UdpClient` task is canceled, where .NET's would fault.
-To stop an accept loop, stop the listener (or cancel its token), and await the accept as a plain `Task`
-with `SuppressThrowing`:
+`OperationAborted`. A `Socket`, `TcpListener` or `UdpClient` task faults with a `SocketException`
+(`OperationAborted`), as in .NET. To stop an accept loop without a throw, stop the listener (or cancel
+its token), and await the accept as a plain `Task` with `SuppressThrowing`:
 
 <!-- sample: samples/Network.cs stop -->
 ```csharp
-// Stopping the listener cancels the accept that waits on it. Awaited
-// as a plain Task with SuppressThrowing, a canceled task doesn't end
-// the program: the loop looks at IsCanceled instead.
+// Stopping the listener faults the accept that waits on it. Awaited
+// as a plain Task with SuppressThrowing, it doesn't throw: the loop
+// looks at IsCompletedSuccessfully instead.
 Task<TcpClient> next = pair.AcceptTcpClientAsync();
 pair.Stop();
 await ((Task)next).ConfigureAwait(
     ConfigureAwaitOptions.SuppressThrowing);
-bool stopped = next.IsCanceled; // true
+bool stopped = !next.IsCompletedSuccessfully; // true
 ```
 
 Some other differences from .NET:

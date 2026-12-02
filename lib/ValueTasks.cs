@@ -162,10 +162,9 @@ namespace System.Threading.Tasks
         public override string? ToString() => IsCompletedSuccessfully ? Result?.ToString() : "";
     }
 
-    // AsTask of a reused task still running: a copy, completed with it, and
-    // the reused task freed. VoidResult: a plain Task.
     // A task that has faulted with the exception: what AsTask gives for a
-    // reused task that faulted.
+    // reused task that faulted, and a socket operation's failure found at
+    // once (lib/SocketsAsync.cs).
     static class FaultedTask
     {
         internal static Task<TResult> Of<TResult>(Exception exception)
@@ -176,6 +175,8 @@ namespace System.Threading.Tasks
         }
     }
 
+    // AsTask of a reused task still running: a copy, completed with it, and
+    // the reused task freed. VoidResult: a plain Task.
     sealed class CopyOnCompletion<TResult>(Task copy) : Observer
     {
         internal override void Completed(Task task)

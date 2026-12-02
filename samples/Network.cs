@@ -370,14 +370,14 @@ public static class Program
         echo.Listener.Stop();
 
         // docs:stop
-        // Stopping the listener cancels the accept that waits on it. Awaited
-        // as a plain Task with SuppressThrowing, a canceled task doesn't end
-        // the program: the loop looks at IsCanceled instead.
+        // Stopping the listener faults the accept that waits on it. Awaited
+        // as a plain Task with SuppressThrowing, it doesn't throw: the loop
+        // looks at IsCompletedSuccessfully instead.
         Task<TcpClient> next = pair.AcceptTcpClientAsync();
         pair.Stop();
         await ((Task)next).ConfigureAwait(
             ConfigureAwaitOptions.SuppressThrowing);
-        bool stopped = next.IsCanceled; // true
+        bool stopped = !next.IsCompletedSuccessfully; // true
         // docs:end
         Check("accept loop stopped", stopped);
         Section("Async errors");
@@ -437,6 +437,154 @@ public static class Program
         }
         v4.Stop();
         Section("Connect by name, async");
+    }
+
+    // As .NET 11 does: closing a socket faults the operations waiting on it
+    // with OperationAborted; a failure found at once comes in the task too
+    // (the call doesn't throw), but a call on a closed socket throws
+    // ObjectDisposedException.
+    static async Task ClosedAndFailedAsync()
+    {
+        bool windows = Path.Separator == '\\';
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        TcpClient near = Connected(listener, out TcpClient far);
+        byte[] buffer = new byte[16];
+        Task<int> waiting = near.Client.ReceiveAsync(buffer).AsTask();
+        near.Client.Close();
+        await ((Task)waiting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check($"closed under a receive: faulted ({waiting.Status})",
+            waiting.Exception is SocketException { SocketErrorCode: SocketError.OperationAborted });
+        Exception thrown = Catch.Run(() => near.Client.ReceiveAsync(buffer));
+        Check($"a receive on a closed socket throws ObjectDisposedException ({thrown?.Message})",
+            thrown is ObjectDisposedException);
+        near.Dispose();
+        far.Dispose();
+
+        var stopping = new TcpListener(IPAddress.Loopback, 0);
+        stopping.Start();
+        Task<TcpClient> accepting = stopping.AcceptTcpClientAsync();
+        stopping.Stop();
+        await ((Task)accepting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check($"stopped under an accept: faulted ({accepting.Status})",
+            accepting.Exception is SocketException { SocketErrorCode: SocketError.OperationAborted });
+
+        // A reset that has already come: the receive's task faults, and
+        // the call itself doesn't throw.
+        near = Connected(listener, out far);
+        far.Client.LingerState = new LingerOption(true, 0);
+        far.Dispose();
+        Fiber.Sleep(50);
+        Task<int> receiving = null;
+        thrown = Catch.Run(() => { receiving = near.Client.ReceiveAsync(buffer).AsTask(); });
+        if (receiving != null)
+            await ((Task)receiving).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // Wine closes in order (see the Errors section): the receive ends.
+        bool wine = windows && receiving != null && receiving.Status == TaskStatus.RanToCompletion;
+        Check($"a reset found at once faults the task ({thrown?.Message})",
+            thrown == null && (wine || receiving.Exception is SocketException { SocketErrorCode: SocketError.ConnectionReset }));
+        near.Dispose();
+
+        // Two refused connects: both tasks fault, WhenAll gets them.
+        using var first = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        using var second = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var nowhere = new IPEndPoint(IPAddress.Loopback, ClosedPort());
+        Task both = null;
+        thrown = Catch.Run(() => { both = Task.WhenAll(first.ConnectAsync(nowhere), second.ConnectAsync(nowhere)); });
+        if (both != null)
+            await both.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check($"refused connects fault their tasks ({thrown?.Message})",
+            thrown == null && both.Exception is SocketException { SocketErrorCode: SocketError.ConnectionRefused });
+
+        // The exception is made where the socket was, not in the object
+        // scope that happens to be open where the operation fails.
+        near = Connected(listener, out far);
+        waiting = near.Client.ReceiveAsync(buffer).AsTask();
+        Arena arena = Arena.Create(16 * 1024);
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (objects)
+            near.Client.Close();
+        unsafe { objects = arena.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (objects)
+            new byte[8 * 1024].AsSpan().Fill(0xFF);
+        await ((Task)waiting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check("the failure outlives the scope it happened in",
+            waiting.Exception is SocketException { SocketErrorCode: SocketError.OperationAborted });
+        unsafe { arena.Destroy(); } // SAFETY: nothing from it is kept
+        near.Dispose();
+        far.Dispose();
+
+        // Connecting by name inside a Catch.RunAsync gives the socket made
+        // outside a new handle: a throw there mustn't close it.
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var v4 = new TcpListener(IPAddress.Loopback, 0);
+        v4.Start();
+        using (var dual = new Socket(SocketType.Stream, ProtocolType.Tcp))
+        {
+            Exception error = await Catch.RunAsync(async () =>
+            {
+                await dual.ConnectAsync("localhost", ((IPEndPoint)v4.LocalEndpoint).Port);
+                throw new IOException("after connecting");
+            });
+            Check($"a throw after connecting by name leaves the socket open ({error?.Message})",
+                error is IOException && dual.Connected);
+        }
+        v4.Stop();
+        listener.Stop();
+        Section("Closed and failed, async");
+    }
+
+    // A Catch.Run that closes a socket after a throw wakes another
+    // thread's wait on it, as Close does.
+    static void ClosedByCatch()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var receive = new CrossThread();
+        Task receiving = null;
+        Exception error = Catch.Run(() =>
+        {
+            // Only this end inside: the other, accepted after, stays open.
+            var near = new TcpClient();
+            near.Connect(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+            receive.Socket = near.Client;
+            receiving = Task.RunOnThread(() =>
+            {
+                Span<byte> one = stackalloc byte[1];
+                receive.Received = receive.Socket.Receive(one, SocketFlags.None, out receive.Error);
+            });
+            Fiber.Sleep(100); // until it waits
+            throw new IOException("closes near");
+        });
+        TcpClient far = listener.AcceptTcpClient();
+        // A connection made now may get the closed one's number.
+        using (TcpClient after = Connected(listener, out TcpClient peer))
+        {
+            peer.GetStream().Write("X"u8);
+            receiving.Wait();
+            peer.Dispose();
+        }
+        Check($"a receive on another thread stops ({receive.Error}, {receive.Received})",
+            error is IOException && receive.Error == SocketError.OperationAborted && receive.Received == 0);
+        far.Dispose();
+
+        // Connecting by name gives a socket made outside a new handle
+        // (Socket.Renew): a throw in the Catch.Run around mustn't close it.
+        using (var dual = new Socket(SocketType.Stream, ProtocolType.Tcp))
+        {
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            error = Catch.Run(() =>
+            {
+                dual.TryConnect("localhost", port, out _);
+                throw new IOException("after connecting");
+            });
+            Check("a throw after connecting by name leaves the socket open", error is IOException && dual.Connected);
+            if (dual.Connected)
+                listener.AcceptSocket().Dispose();
+        }
+        listener.Stop();
+        Section("Closed by a Catch.Run");
     }
 
     // A failure after an async operation waited faults its task, as in
@@ -1085,6 +1233,8 @@ public static class Program
         MadeOnFirstUse();
         CutWrite();
         ReceiveDatagrams();
+        ClosedAndFailedAsync().Wait();
+        ClosedByCatch();
 
         return s_failures;
     }

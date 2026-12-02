@@ -38,13 +38,13 @@
 //   too (in .NET they don't), returning 0 with Error TimedOut. So an async
 //   server can drop a slow client without ending the program.
 // - Closing a socket wakes its waiting operations: Socket's tasks (and
-//   TcpListener's, UdpClient's) are canceled, where .NET's fault with
-//   OperationAborted, and NetworkStream's return 0 with Error OperationAborted.
-//   To stop an accept loop, Stop the listener (or cancel a token), and await
-//   the accept as a plain Task with SuppressThrowing, then look at IsCanceled:
+//   TcpListener's, UdpClient's) fault with OperationAborted, as in .NET, and
+//   NetworkStream's return 0 with Error OperationAborted. To stop an accept
+//   loop without a throw, Stop the listener (or cancel a token), await the
+//   accept as a plain Task with SuppressThrowing, then look at IsCompletedSuccessfully:
 //     Task<TcpClient> next = listener.AcceptTcpClientAsync();
 //     await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-//     if (next.IsCanceled) return;
+//     if (!next.IsCompletedSuccessfully) return;
 
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -72,6 +72,7 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
     CancellationTokenRegistration _registration;
     long _deadline;
     int _fd;                        // while waiting: the socket's number, held by Socket.Enter
+    Catch.Ticket _used;             // and what Socket.Leave gives back
     bool _waiting;
     // Quiet (NetworkStream's, and ConnectAsync(host)'s tries): failures and
     // cancellation complete with Result, and Error says why, rather than
@@ -100,15 +101,18 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         _quiet = quiet || stream != null;
         _stream = stream;
         Error = SocketError.Success;
-        int fd = Socket.Enter();
+        int fd = Socket.Enter(out Catch.Ticket used);
         if (fd < 0)
         {
+            // As .NET: a call on a closed socket throws.
+            if (!_quiet)
+                throw new ObjectDisposedException("Socket");
             Error = SocketError.OperationAborted;
             return Now();
         }
         if (cancellationToken.IsCancellationRequested)
         {
-            Socket.Leave();
+            Socket.Leave(used);
             if (!_quiet)
                 return ValueTask.FromCanceled<TResult>(cancellationToken);
             Error = SocketError.OperationAborted;
@@ -116,10 +120,11 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         }
         if (Attempt(fd))
         {
-            Socket.Leave();
+            Socket.Leave(used);
             return Now();
         }
         _fd = fd;
+        _used = used;
         _waiting = true;
         _deadline = deadline;
         _task.Reset();
@@ -134,22 +139,20 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         return new ValueTask<TResult>(_task);
     }
 
-    // Done without waiting.
+    // Done without waiting. A failure comes in the task, as in .NET, not
+    // thrown by the call (Task.WhenAll of two connects gets both).
     ValueTask<TResult> Now()
     {
+        if (Error != SocketError.Success && !_quiet)
+            return new ValueTask<TResult>(FaultedTask.Of<TResult>(new SocketException((int)Error)));
         Report();
         return new ValueTask<TResult>(Result);
     }
 
-    // A failure found without waiting: the stream's Error, or thrown to
-    // the caller (inside an async method, that faults its task).
+    // A quiet operation's failure: the stream's Error.
     void Report()
     {
-        if (Error == SocketError.Success)
-            return;
-        if (!_quiet)
-            throw new SocketException((int)Error);
-        if (_stream == null)
+        if (Error == SocketError.Success || _stream == null)
             return;
         if (_stream.Error == SocketError.Success)
             _stream.Error = Error;
@@ -172,33 +175,31 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         }
     }
 
+    // Called on Fiber.Run's stack, under whatever object scope that thread
+    // has open: what it makes (a SocketException, an accepted Socket, what
+    // the task's observers make) comes from the socket's home instead.
     internal override void Ready(short revents)
     {
-        if (revents == Fiber.Cancelled)
+        using (Socket.Home.Enter())
+            ReadyHere(revents);
+    }
+
+    void ReadyHere(short revents)
+    {
+        if (revents == Fiber.Cancelled || (revents != Fiber.TimedOut && Socket.Handle < 0))
         {
-            // The socket was closed: canceled, as .NET's task would fault
-            // with OperationAborted (a stream's ReadAsync returns 0).
-            Finish(canceled: true);
-            return;
+            // The socket was closed while it waited: OperationAborted, as in
+            // .NET (a stream's ReadAsync returns 0 with that Error).
+            Error = SocketError.OperationAborted;
         }
-        if (revents == Fiber.TimedOut)
+        else if (revents == Fiber.TimedOut)
         {
             Error = SocketError.TimedOut;
         }
-        else
+        else if (!Attempt(_fd))
         {
-            if (Socket.Handle < 0)
-            {
-                // Closed (on another thread, say) while it waited: as for
-                // Cancelled.
-                Finish(canceled: true);
-                return;
-            }
-            if (!Attempt(_fd))
-            {
-                Wait(_fd); // not ready after all
-                return;
-            }
+            Wait(_fd); // not ready after all
+            return;
         }
         Finish(canceled: false);
     }
@@ -217,7 +218,9 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         _registration.Dispose();
         _registration = default;
         _waiting = false;
-        Socket.Leave(); // may close the socket, if Close waited for this
+        Catch.Ticket used = _used;
+        _used = default;
+        Socket.Leave(used); // may close the socket, if Close waited for this
         if (canceled)
         {
             if (!_quiet)
@@ -546,8 +549,9 @@ public partial class Socket
                 else
                     continue;
             }
-            if (tried)
-                Renew(); // a new socket after a failed try (see Renew)
+            // A new socket after a failed try (see Renew).
+            if (tried && (error = Renew()) != SocketError.Success)
+                throw new SocketException((int)error);
             tried = true;
             // Quiet: a failure goes on to the next address.
             if (await connecting.Start(new IPEndPoint(target, port), true, cancellationToken))

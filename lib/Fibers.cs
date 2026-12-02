@@ -695,9 +695,12 @@ public static partial class Fiber
             // SAFETY: the waiters are parked fibers' records; PollFds has
             // room for PollCapacity entries of 8 bytes.
             int n = s->IoWaiting;
-            if (n > s->PollCapacity)
+            // This thread's wake pipe, last in the array: Socket.Close on
+            // another thread writes to it (Closing).
+            int wake = Closing.WakeFd != null ? Closing.WakeFd() : -1;
+            if (n + 1 > s->PollCapacity)
             {
-                int capacity = Math.Max(n, s->PollCapacity * 2);
+                int capacity = Math.Max(n + 1, s->PollCapacity * 2);
                 free(s->PollFds);
                 s->PollFds = malloc((nuint)capacity * 8);
                 if (s->PollFds == null)
@@ -720,11 +723,22 @@ public static partial class Fiber
                 }
             }
             int timeout = until == long.MaxValue ? -1 : until == 0 ? 0 : MillisecondsUntil(until);
-            // Another thread may close a socket waited on here: look again
-            // every Closing.LookMilliseconds.
-            if (Closing.Sockets && (uint)timeout > Closing.LookMilliseconds)
+            int count = n;
+            if (wake >= 0)
+            {
+                *(int*)(fds + n * 8) = wake;
+                *(short*)(fds + n * 8 + 4) = 1; // POLLIN
+                *(short*)(fds + n * 8 + 6) = 0;
+                count++;
+            }
+            else if (Closing.WakeFd != null && (uint)timeout > Closing.LookMilliseconds)
+            {
+                // Sockets, but no wake pipe: look for closes now and then.
                 timeout = Closing.LookMilliseconds;
-            int ready = Poll(fds, (nuint)n, timeout);
+            }
+            int ready = Poll(fds, (nuint)count, timeout);
+            if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
+                Closing.Woken();
             bool closing = Closing.Any;
             if (ready == 0 && !deadlines && !closing)
                 return;
@@ -754,21 +768,25 @@ public static partial class Fiber
     }
 
     // The sockets being closed while a thread may still wait on them: a
-    // Socket.Close from another thread. Each waiter's thread looks here
-    // (PollIO, and the socket's own wait outside a fiber) at least every
-    // LookMilliseconds, and gives up with Cancelled; the last of them
-    // closes the socket. Its number stays open until then, so no other
-    // socket or file can get it while it's on this list, or on a waiting
-    // thread's poll list.
+    // Socket.Close from another thread, or a Catch.Run's. The closer puts
+    // the number here and writes to every waiting thread's wake pipe (lib/
+    // Sockets.cs), which each thread polls along with its sockets (PollIO,
+    // and a socket's own wait outside a fiber); woken, a wait on a number
+    // here gives up with Cancelled, and the last of them closes the socket.
+    // Its number stays open until then, so no other socket or file can get
+    // it while it's on this list, or on a waiting thread's poll list.
     internal static class Closing
     {
+        // Without a wake pipe (pipe failed), how often a wait looks here.
         internal const int LookMilliseconds = 100;
         static int s_lock, s_count, s_capacity;
         static int* s_fds;
 
-        // Set once a socket has been made: until then, nothing can be on the
-        // list, and waits don't look.
-        internal static bool Sockets;
+        // Set by the first socket made (null before: nothing can be on the
+        // list): this thread's wake pipe to poll, or -1; and what to call
+        // once it has been written to.
+        internal static delegate*<int> WakeFd;
+        internal static delegate*<void> Woken;
 
         internal static bool Any => System.Threading.Volatile.Read(ref s_count) != 0;
 
@@ -805,6 +823,8 @@ public static partial class Fiber
 
         internal static void Remove(int fd)
         {
+            if (!Any)
+                return;
             Lock();
             unsafe
             {
