@@ -99,6 +99,15 @@ public sealed class AsyncEcho
     public int Correct;
 }
 
+// A socket used on another thread while this one closes it.
+public sealed class CrossThread
+{
+    public Socket Socket;
+    public SocketError Error;
+    public int Received = -1;
+    public bool Done;
+}
+
 public static class Program
 {
     static int s_failures;
@@ -372,6 +381,258 @@ public static class Program
         // docs:end
         Check("accept loop stopped", stopped);
         Section("Async errors");
+    }
+
+    // A connected pair over loopback, with the listener that made it.
+    static TcpClient Connected(TcpListener listener, out TcpClient other)
+    {
+        var client = new TcpClient();
+        client.Connect(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+        other = listener.AcceptTcpClient();
+        return client;
+    }
+
+    // A port nothing listens on.
+    static int ClosedPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    // A host name's addresses are tried in turn, each on a new socket: on
+    // macOS a socket whose connect failed can't try again. "localhost" is
+    // ::1 first there, which a listener on 127.0.0.1 refuses.
+    static void ConnectByName()
+    {
+        var v4 = new TcpListener(IPAddress.Loopback, 0);
+        v4.Start();
+        int port = ((IPEndPoint)v4.LocalEndpoint).Port;
+        using (var dual = new Socket(SocketType.Stream, ProtocolType.Tcp))
+        {
+            dual.NoDelay = true;
+            bool connected = dual.TryConnect("localhost", port, out SocketError error);
+            Check($"a dual-mode socket connects by name ({error})", connected);
+            Check("its options stay", dual.NoDelay && dual.DualMode);
+            if (connected)
+                v4.AcceptSocket().Dispose();
+        }
+        v4.Stop();
+        Section("Connect by name");
+    }
+
+    static async Task ConnectByNameAsync()
+    {
+        var v4 = new TcpListener(IPAddress.Loopback, 0);
+        v4.Start();
+        int port = ((IPEndPoint)v4.LocalEndpoint).Port;
+        using (var dual = new Socket(SocketType.Stream, ProtocolType.Tcp))
+        {
+            Exception error = await Catch.RunAsync(async () => await dual.ConnectAsync("localhost", port));
+            Check($"a dual-mode socket connects by name, async ({error?.Message})", error == null && dual.Connected);
+            if (dual.Connected)
+                (await v4.AcceptSocketAsync()).Dispose();
+        }
+        v4.Stop();
+        Section("Connect by name, async");
+    }
+
+    // A failure after an async operation waited faults its task, as in
+    // .NET: the await throws it, where a Catch.RunAsync gets it.
+    static async Task FailuresFaultTheTask()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using TcpClient near = Connected(listener, out TcpClient far);
+        byte[] buffer = new byte[16];
+        Task<Exception> receiving = Catch.RunAsync(async () => await near.Client.ReceiveAsync(buffer));
+        far.Client.LingerState = new LingerOption(true, 0);
+        far.Dispose(); // resets the connection
+        Exception reset = await receiving;
+        // Wine closes in order even with LingerOption(true, 0) (see the
+        // Errors section): there the receive may simply end.
+        bool wine = Path.Separator == '\\' && reset == null;
+        Check($"a reset while receiving ({reset?.Message})",
+            reset is SocketException { SocketErrorCode: SocketError.ConnectionReset } || wine);
+
+        using var refused = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Exception error = await Catch.RunAsync(async () =>
+            await refused.ConnectAsync(new IPEndPoint(IPAddress.Loopback, ClosedPort())));
+        Check($"a refused connect ({error?.Message})",
+            error is SocketException { SocketErrorCode: SocketError.ConnectionRefused });
+        listener.Stop();
+        Section("Async failures");
+    }
+
+    // Closing a socket that another thread waits on wakes the wait, which
+    // fails with OperationAborted: outside a fiber, and in a fiber of that
+    // thread's Fiber.Run.
+    static void CloseFromAnotherThread()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var accept = new CrossThread { Socket = listener.Server };
+        Task accepting = Task.RunOnThread(() => accept.Socket.TryAccept(out _, out accept.Error));
+        Fiber.Sleep(100); // until it waits
+        listener.Stop();
+        accepting.Wait();
+        Check($"an accept on another thread stops ({accept.Error})", accept.Error == SocketError.OperationAborted);
+
+        listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        TcpClient near = Connected(listener, out TcpClient far);
+        var receive = new CrossThread { Socket = near.Client };
+        Task receiving = Task.RunOnThread(() =>
+        {
+            Span<byte> one = stackalloc byte[1];
+            receive.Received = receive.Socket.Receive(one, SocketFlags.None, out receive.Error);
+        });
+        Fiber.Sleep(100);
+        near.Dispose();
+        receiving.Wait();
+        Check($"a receive on another thread stops ({receive.Error})", receive.Error == SocketError.OperationAborted);
+        far.Dispose();
+
+        // In a fiber there, with another fiber that keeps that thread's
+        // Fiber.Run polling. A connection made after the close may get the
+        // same number: what comes on it mustn't reach the old one's reader.
+        near = Connected(listener, out far);
+        var fiber = new CrossThread { Socket = near.Client };
+        Task running = Task.RunOnThread(() =>
+        {
+            Fiber.Spawn(fiber, static c =>
+            {
+                Span<byte> one = stackalloc byte[1];
+                c.Received = c.Socket.Receive(one, SocketFlags.None, out c.Error);
+                c.Done = true;
+            });
+            Fiber.Spawn(fiber, static c =>
+            {
+                for (int i = 0; i < 300 && !c.Done; i++)
+                    Fiber.Sleep(10);
+            });
+            Fiber.Run();
+        });
+        Fiber.Sleep(100);
+        near.Dispose();
+        using (TcpClient after = Connected(listener, out TcpClient peer))
+        {
+            peer.GetStream().Write("X"u8);
+            running.Wait();
+            peer.Dispose();
+        }
+        Check($"a fiber's receive on another thread stops ({fiber.Error}, {fiber.Received})",
+            fiber.Error == SocketError.OperationAborted && fiber.Received == 0);
+        far.Dispose();
+        listener.Stop();
+        Section("Closed from another thread");
+    }
+
+    // What a socket or client makes on first use (a stream, an async
+    // operation, a buffer) lives as long as it does, even when that use is
+    // inside an object scope that ends first.
+    static void MadeOnFirstUse()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using TcpClient near = Connected(listener, out TcpClient far);
+        using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var sender = new UdpClient();
+        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client.LocalEndPoint).Port);
+        byte[] buffer = new byte[16];
+        Arena arena = Arena.Create(64 * 1024);
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.OpenObjectScope(); } // SAFETY: what's made inside is the test
+        using (objects)
+        {
+            near.GetStream().Write("a"u8);
+            near.Client.SendAsync(new byte[] { (byte)'b' }).AsTask().Wait();
+            far.Client.ReceiveAsync(buffer).AsTask().Wait();
+            sender.Send("c"u8, to);
+            receiver.ReceiveAsync().Wait();
+        }
+        // The arena's memory, used again, now holds something else.
+        unsafe { objects = arena.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (objects)
+            new byte[16 * 1024].AsSpan().Fill(0xFF);
+        near.GetStream().Write("d"u8);
+        near.Client.SendAsync(new byte[] { (byte)'e' }).AsTask().Wait();
+        int n = 0;
+        for (int i = 0; i < 5 && (n == 0 || buffer[n - 1] != (byte)'e'); i++)
+            n = far.Client.ReceiveAsync(buffer).AsTask().Result; // "b" may come first
+        sender.Send("f"u8, to);
+        UdpReceiveResult datagram = receiver.ReceiveAsync().Result;
+        Check("a stream and async operations made inside a scope",
+            n > 0 && buffer[n - 1] == (byte)'e' && Same(datagram.Buffer, "f"u8));
+        far.Dispose();
+        listener.Stop();
+        unsafe { arena.Destroy(); } // SAFETY: nothing from it is kept
+        Section("Made on first use");
+    }
+
+    // A write cut off by WriteTimeout leaves the stream unable to write:
+    // a later write would follow the cut-off bytes, and the other end
+    // couldn't tell where one ends.
+    static void CutWrite()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using TcpClient near = Connected(listener, out TcpClient far);
+        NetworkStream writing = near.GetStream();
+        writing.WriteTimeout = 50;
+        const int Chunk = 1_000_003;
+        byte[] chunk = new byte[Chunk];
+        for (int i = 0; i < 256 && writing.Error == SocketError.Success; i++)
+            writing.Write(chunk);
+        Check("timed out", writing.Error == SocketError.TimedOut);
+        // The other end reads some, so there's room for the next write.
+        NetworkStream reading = far.GetStream();
+        byte[] buffer = new byte[64 * 1024];
+        long total = 0;
+        byte last = 0;
+        int n;
+        while (total < 64 * 1024 && (n = reading.Read(buffer)) > 0)
+            total += n;
+        writing.Write("NEXT"u8);
+        near.Client.Shutdown(SocketShutdown.Send);
+        while ((n = reading.Read(buffer)) > 0)
+        {
+            total += n;
+            last = buffer[n - 1];
+        }
+        // Either "NEXT" didn't go, or it went after a whole chunk.
+        bool clean = last == 0 || (total - 4) % Chunk == 0;
+        Check($"nothing sent after a cut-off write ({total} bytes)", clean);
+        far.Dispose();
+        listener.Stop();
+        Section("Cut-off write");
+    }
+
+    // UdpClient.Receive reuses its 64 KB buffer: a receive allocates the
+    // datagram, and where it came from.
+    static void ReceiveDatagrams()
+    {
+        using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var sender = new UdpClient();
+        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client.LocalEndPoint).Port);
+        for (int i = 0; i < 10; i++)
+            sender.Send("d"u8, to);
+        Arena arena = Arena.Create(64 * 1024);
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: nothing made inside is kept
+        int received = 0;
+        using (objects)
+        {
+            IPEndPoint from = null;
+            for (int i = 0; i < 10; i++)
+                received += receiver.Receive(ref from).Length;
+        }
+        nuint used = arena.Used;
+        Check($"ten datagrams received ({used} bytes)", received == 10 && used < 64 * 1024);
+        unsafe { arena.Destroy(); } // SAFETY: nothing from it is kept
+        Section("Datagram buffer");
     }
 
     public static int Main()
@@ -816,6 +1077,14 @@ public static class Program
         Section("Timeouts");
 
         AsyncChecksAsync().Wait();
+
+        ConnectByName();
+        ConnectByNameAsync().Wait();
+        FailuresFaultTheTask().Wait();
+        CloseFromAnotherThread();
+        MadeOnFirstUse();
+        CutWrite();
+        ReceiveDatagrams();
 
         return s_failures;
     }
