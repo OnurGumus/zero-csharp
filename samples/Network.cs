@@ -587,6 +587,94 @@ public static class Program
         Section("Closed by a Catch.Run");
     }
 
+    // The other end of a closed socket reads the end of the stream (0):
+    // the socket really was closed, not left open on Fiber.Closing.
+    static bool SeesClose(TcpClient far)
+    {
+        far.Client.ReceiveTimeout = 5000;
+        Span<byte> rest = stackalloc byte[16];
+        int n;
+        while ((n = far.Client.Receive(rest, SocketFlags.None, out SocketError error)) > 0) { }
+        return n == 0;
+    }
+
+    // Races, many times over, with the timing moved a little each round:
+    // a thread waits on a socket while this one closes it (Close, a
+    // listener's Stop, a Catch.Run's throw), sometimes as its call finishes
+    // with a byte that comes at the same moment. Every wait must end, with
+    // OperationAborted or the byte, and every socket must really close.
+    static void CloseRaces()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        int wrong = 0, open = 0;
+        const int Rounds = 40;
+        for (int round = 0; round < Rounds; round++)
+        {
+            int pause = round % 4; // milliseconds: before, while or after the other thread starts waiting
+
+            // Close.
+            TcpClient near = Connected(listener, out TcpClient far);
+            var waiter = new CrossThread { Socket = near.Client };
+            Task waiting = Task.RunOnThread(() =>
+            {
+                Span<byte> one = stackalloc byte[1];
+                waiter.Received = waiter.Socket.Receive(one, SocketFlags.None, out waiter.Error);
+            });
+            Fiber.Sleep(pause);
+            near.Dispose();
+            waiting.Wait();
+            if (waiter.Error != SocketError.OperationAborted)
+                wrong++;
+            if (!SeesClose(far))
+                open++;
+            far.Dispose();
+
+            // A listener's Stop.
+            var stopping = new TcpListener(IPAddress.Loopback, 0);
+            stopping.Start();
+            var accept = new CrossThread { Socket = stopping.Server };
+            Task accepting = Task.RunOnThread(() => accept.Socket.TryAccept(out _, out accept.Error));
+            Fiber.Sleep(pause);
+            stopping.Stop();
+            accepting.Wait();
+            if (accept.Error != SocketError.OperationAborted)
+                wrong++;
+
+            // A Catch.Run's throw, while a byte may be finishing the call.
+            var caught = new CrossThread();
+            Task receiving = null;
+            Exception error = Catch.Run(() =>
+            {
+                var inside = new TcpClient();
+                inside.Connect(IPAddress.Loopback, port);
+                caught.Socket = inside.Client;
+                receiving = Task.RunOnThread(() =>
+                {
+                    Span<byte> one = stackalloc byte[1];
+                    caught.Received = caught.Socket.Receive(one, SocketFlags.None, out caught.Error);
+                });
+                Fiber.Sleep(pause);
+                throw new IOException("closes inside");
+            });
+            far = listener.AcceptTcpClient();
+            if (round % 2 == 0)
+                far.Client.Send("y"u8, SocketFlags.None, out _);
+            receiving.Wait();
+            bool ended = caught.Error == SocketError.OperationAborted || (caught.Error == SocketError.Success && caught.Received == 1);
+            if (!(error is IOException) || !ended)
+                wrong++;
+            if (!SeesClose(far))
+                open++;
+            far.Dispose();
+        }
+        Check($"every wait ended as it should ({wrong} wrong of {Rounds * 3})", wrong == 0);
+        Check($"every socket closed ({open} left open)", open == 0);
+        listener.Stop();
+        Section("Close races");
+    }
+
     // A failure after an async operation waited faults its task, as in
     // .NET: the await throws it, where a Catch.RunAsync gets it.
     static async Task FailuresFaultTheTask()
@@ -1235,6 +1323,7 @@ public static class Program
         ReceiveDatagrams();
         ClosedAndFailedAsync().Wait();
         ClosedByCatch();
+        CloseRaces();
 
         return s_failures;
     }

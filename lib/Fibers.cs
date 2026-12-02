@@ -698,6 +698,12 @@ public static partial class Fiber
             // This thread's wake pipe, last in the array: Socket.Close on
             // another thread writes to it (Closing).
             int wake = Closing.WakeFd != null ? Closing.WakeFd() : -1;
+            // A close of one of these, listed before the pipe existed (or
+            // before this look), wrote to no pipe of ours: don't wait.
+            bool listed = false;
+            if (Closing.Any)
+                for (Record* f = s->IoWaiters; f != null && !listed; f = f->Next)
+                    listed = Closing.Contains(f->Fd);
             if (n + 1 > s->PollCapacity)
             {
                 int capacity = Math.Max(n + 1, s->PollCapacity * 2);
@@ -736,6 +742,8 @@ public static partial class Fiber
                 // Sockets, but no wake pipe: look for closes now and then.
                 timeout = Closing.LookMilliseconds;
             }
+            if (listed)
+                timeout = 0;
             int ready = Poll(fds, (nuint)count, timeout);
             if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
                 Closing.Woken();

@@ -395,6 +395,7 @@ public static class Catch
         public uint Uses;                    // goes up each time the record is given up
         public int Busy;                     // operations on another thread using Value (FileAsync.cs)
         public bool CloseLater;              // a Catch.Run took it while Busy: the last of them closes it
+        public bool Taken;                   // a Catch.Run took it (CloseAll), as opposed to its owner closing it (Claim)
     }
 
     /// <summary>What a File or Socket keeps of its record, from Opened.</summary>
@@ -459,20 +460,24 @@ public static class Catch
     /// The owner has put a new handle in place of the old one (a socket
     /// renewed between connects): the record, if it's still the owner's,
     /// closes that one now. The record stays where it was (its Catch.Run's
-    /// list, or none after Catch.Keep).
+    /// list, or none after Catch.Keep). False if a Catch.Run has taken the
+    /// record (the socket is closed): the new handle is then the owner's to
+    /// close.
     /// </summary>
-    internal static void Reopened(Ticket ticket, nint value)
+    internal static bool Reopened(Ticket ticket, nint value)
     {
         unsafe
         {
             // SAFETY: a record is never freed; changed under the lock.
             OpenHandle* handle = ticket.Handle;
             if (handle == null)
-                return;
+                return true;
             Lock();
-            if (handle->Uses == ticket.Uses)
+            bool mine = handle->Uses == ticket.Uses;
+            if (mine)
                 handle->Value = value;
             Unlock();
+            return mine;
         }
     }
 
@@ -497,6 +502,8 @@ public static class Catch
                 return default; // out of memory: this one goes unlisted
             handle->Close = close;
             handle->Wake = wake;
+            handle->Taken = false;
+            handle->CloseLater = false;
             handle->Value = value;
             Lock();
             handle->Frame = frame;
@@ -635,10 +642,11 @@ public static class Catch
             if (handle == null)
                 return;
             Lock();
-            // Not the owner's any more, and not a Catch.Run's to close
-            // either: the owner closed it (Claim), and the record may serve
-            // another handle by now.
-            bool taken = handle->Uses == ticket.Uses + 1 && handle->CloseLater;
+            // Not the owner's any more, and not taken by a Catch.Run either:
+            // the owner closed it (Claim), and the record may serve another
+            // handle by now. (Taken, not CloseLater: CloseAll marks a record
+            // taken at once, and decides who closes it a moment later.)
+            bool taken = handle->Uses == ticket.Uses + 1 && handle->Taken;
             if (handle->Uses != ticket.Uses && !taken)
             {
                 Unlock();
@@ -755,6 +763,7 @@ public static class Catch
                 handle->Frame = null;
                 handle->Previous = null;
                 handle->Uses++;
+                handle->Taken = true;
             }
             Unlock();
             while (taken != null)

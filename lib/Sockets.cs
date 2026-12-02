@@ -501,7 +501,14 @@ public partial class Socket : IDisposable
         if (error != SocketError.Success)
             return error;
         SocketNative.CopyOptions(old, fd, AddressFamily == AddressFamily.InterNetworkV6, SocketType == SocketType.Stream);
-        Catch.Reopened(_ticket, fd);
+        if (!Catch.Reopened(_ticket, fd))
+        {
+            // A Catch.Run (on another thread) took the old one to close
+            // meanwhile, so the socket is closed: the new number, maybe the
+            // old one given again, isn't needed.
+            SocketNative.CloseHandle(fd);
+            return SocketError.Success;
+        }
         _fd = fd;
         SocketNative.CloseHandle(old);
         return SocketError.Success;
@@ -1288,10 +1295,9 @@ static class Wakes
             if (t_none)
                 return -1;
             int* fds = stackalloc int[2];
-            wake = (Wake*)calloc(1, (nuint)sizeof(Wake));
-            if (wake == null || pipe(fds) != 0)
+            if (pipe(fds) != 0 || (wake = (Wake*)calloc(1, (nuint)sizeof(Wake))) == null)
             {
-                t_none = true;
+                t_none = true; // (a pipe made before calloc failed stays: rare, and once)
                 return -1;
             }
             wake->Read = fds[0];
@@ -1315,9 +1321,15 @@ static class Wakes
             Wake* wake = t_wake;
             if (wake == null)
                 return;
-            System.Threading.Volatile.Write(ref wake->Pending, 0);
+            // Read first, then clear Pending: cleared first, a byte written
+            // in between would be read here with Pending left at 1, and no
+            // later All would write again. This way a byte written in
+            // between at worst wakes once more for nothing; and one that All
+            // skipped (Pending still 1) was for a close already on the list,
+            // which the caller looks at after this.
             byte* buffer = stackalloc byte[16];
             read(wake->Read, buffer, 16);
+            System.Threading.Volatile.Write(ref wake->Pending, 0);
         }
     }
 
@@ -1539,6 +1551,9 @@ static class SocketNative
                 }
                 if (wake < 0 && (uint)timeout > Fiber.Closing.LookMilliseconds)
                     timeout = Fiber.Closing.LookMilliseconds; // no pipe: look now and then
+                // Made before this look: a Close after it writes to the pipe.
+                if (Fiber.Closing.Contains(fd))
+                    return SocketError.OperationAborted;
                 entries[0] = entries[1] = 0;
                 *(int*)entries = fd;
                 *((short*)entries + 2) = events;
