@@ -22,6 +22,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Zero.Trust;
 
 namespace System.Net.Security;
 
@@ -819,10 +820,10 @@ internal sealed class TlsClientHandshake
         SslPolicyErrors errors = SslPolicyErrors.None;
         if (!chain.Build(leaf))
             errors |= SslPolicyErrors.RemoteCertificateChainErrors;
-        // With no host there is nothing to check the name against: .NET reports
-        // a mismatch then, rather than skipping the check.
+        // No name to check the certificate against is a mismatch, as in .NET:
+        // a certificate that chains to a trusted root is not enough.
         string host = _options.TargetHost;
-        if (string.IsNullOrEmpty(host) || !leaf.MatchesHostname(host))
+        if (!X509Certificate2.TryGetServerName(host, out ServerName name) || !leaf.Matches(name))
             errors |= SslPolicyErrors.RemoteCertificateNameMismatch;
 
         RemoteCertificateValidationCallback callback = _options.RemoteCertificateValidationCallback ?? _stream.Callback;
@@ -832,8 +833,8 @@ internal sealed class TlsClientHandshake
 
         string why = "";
         if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0)
-            why = string.IsNullOrEmpty(host)
-                ? " No TargetHost was given to check the certificate's name against."
+            why = string.IsNullOrEmpty(host) ? " No TargetHost was given to check the certificate's name against."
+                : name == null ? string.Concat(" TargetHost \"", host, "\" isn't a host name or IP address to check the certificate against.")
                 : string.Concat(" The certificate isn't for ", host, ".");
         foreach (X509ChainStatus status in chain.ChainStatus)
             why = string.Concat(why, " ", status.StatusInformation);
