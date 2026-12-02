@@ -24,6 +24,10 @@ public static class SocketTestHooks
     // and before the old one is replaced.
     public static delegate*<int, void> AfterRenewCreate;
 
+    // Socket.Close, once it has taken the number (the socket reads as closed)
+    // and before it takes the Catch.Run's record.
+    public static delegate*<void> BetweenCloseSteps;
+
     // What a test may ask of lib/'s internals.
     public static void WakeAll() => Wakes.All();
     public static int WakeFd() => Wakes.Fd();

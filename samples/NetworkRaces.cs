@@ -304,6 +304,102 @@ public static class Program
         s_otherNumber = (int)s_other.Handle;
     }
 
+    // ---- 6. Renew against a Close on another thread ----
+
+    static int s_atClose, s_renewDone;
+    static Task s_closing;
+
+    static void PauseInClose()
+    {
+        if (Interlocked.Exchange(ref s_armed, 0) != 1)
+            return;
+        Raise(ref s_atClose);               // the socket reads as closed here
+        WaitFor(ref s_renewDone, 10000);
+    }
+
+    static void CloseOnAnotherThread(int fd)
+    {
+        s_new = fd;
+        s_closing = Task.RunOnThread(() => s_socket.Close());
+        WaitFor(ref s_atClose, 10000);      // it has taken the number, not yet the record
+    }
+
+    // Close takes the number (the socket reads as closed), then the
+    // Catch.Run's record. Renew in between put its new socket in place of
+    // the number Close had taken: the socket was open again, and nothing
+    // closed it (Close closed the old number, Renew closed it too).
+    static void RenewWhileClosing()
+    {
+        Volatile.Write(ref s_atClose, 0);
+        Volatile.Write(ref s_renewDone, 0);
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s_old = (int)s_socket.Handle;
+        unsafe
+        {
+            SocketTestHooks.AfterRenewCreate = &CloseOnAnotherThread; // SAFETY: a static method
+            SocketTestHooks.BetweenCloseSteps = &PauseInClose; // SAFETY: a static method
+        }
+        Volatile.Write(ref s_armed, 1);
+        SocketTestHooks.Renew(s_socket);
+        Raise(ref s_renewDone);
+        s_closing.Wait();
+        SocketTestHooks.AfterRenewCreate = null;
+        SocketTestHooks.BetweenCloseSteps = null;
+        Check($"the socket stays closed ({s_socket.Handle})", s_socket.Handle < 0);
+        using var first = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        using var second = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Check($"the old number was closed once ({s_old}, next {first.Handle})", (int)first.Handle == s_old);
+        Check($"the new socket was closed ({s_new}, next {second.Handle})", (int)second.Handle == s_new);
+        Section("Renew while another thread closes the socket");
+    }
+
+    // ---- 7. Renew keeps the socket where it was in Catch.Run's lists ----
+
+    // A socket made outside a Catch.Run, or kept (Catch.Keep), isn't closed
+    // by it when it throws, renewed or not.
+    static void RenewKeepsOwnership()
+    {
+        var outside = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Socket kept = null;
+        Exception error = Catch.Run(() =>
+        {
+            kept = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            Catch.Keep(kept);
+            SocketTestHooks.Renew(outside);
+            SocketTestHooks.Renew(kept);
+            throw new IOException("closes what it made");
+        });
+        Check("the Catch.Run caught the throw", error is IOException);
+        Exception bound = Catch.Run(() =>
+        {
+            outside.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            kept.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        });
+        Check($"both sockets are still open ({bound?.Message})", bound == null);
+        outside.Dispose();
+        kept.Dispose();
+        Section("Renew and Catch.Run's ownership");
+    }
+
+    // ---- 8. Renew keeps a disabled linger's time ----
+
+    static void RenewKeepsLinger()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        socket.LingerState = new LingerOption(false, 30);
+        // What the system keeps: macOS the 30, Linux only a time that's on.
+        LingerOption before = socket.LingerState;
+        SocketTestHooks.Renew(socket);
+        LingerOption after = socket.LingerState;
+        Check($"the linger state is kept ({before.Enabled}, {before.LingerTime}; then {after.Enabled}, {after.LingerTime})",
+            after.Enabled == before.Enabled && after.LingerTime == before.LingerTime);
+        socket.LingerState = new LingerOption(true, 7);
+        SocketTestHooks.Renew(socket);
+        after = socket.LingerState;
+        Check($"an enabled one too ({after.Enabled}, {after.LingerTime})", after.Enabled && after.LingerTime == 7);
+        Section("Renew and the linger time");
+    }
+
     public static int Main()
     {
         WokenLosesNoWake();
@@ -311,6 +407,9 @@ public static class Program
         ClosedBeforeFirstPoll();
         TakenWhileACallFinishes();
         RenewWhileTaken();
+        RenewWhileClosing();
+        RenewKeepsOwnership();
+        RenewKeepsLinger();
         return s_failures;
     }
 }

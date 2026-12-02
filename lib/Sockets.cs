@@ -513,7 +513,15 @@ public partial class Socket : IDisposable
             SocketNative.CloseHandle(fd);
             return SocketError.Success;
         }
-        _fd = fd;
+        // Only if the socket still has the number read above: a Close on
+        // another thread that took it (it reads as closed, _fd -1) closes
+        // that number itself, and the new socket must not bring the socket
+        // back to life.
+        if (System.Threading.Interlocked.CompareExchange(ref _fd, fd, old) != old)
+        {
+            SocketNative.CloseHandle(fd);
+            return SocketError.Success;
+        }
         SocketNative.CloseHandle(old);
         return SocketError.Success;
     }
@@ -656,6 +664,10 @@ public partial class Socket : IDisposable
         int fd = System.Threading.Interlocked.Exchange(ref _fd, -1);
         if (fd < 0)
             return;
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.BetweenCloseSteps != null)
+            unsafe { SocketTestHooks.BetweenCloseSteps(); } // SAFETY: a test's static method
+#endif
         _connected = false;
         // Not if a Catch.Run on another thread has just taken it to close.
         bool mine = Catch.Closing(_ticket);
@@ -1944,8 +1956,9 @@ static class SocketNative
             SetOption(to, Option.NoDelay, 1);
         if (!stream && GetOption(from, Option.Broadcast) != 0)
             SetOption(to, Option.Broadcast, 1);
+        // The time stays when linger is off (LingerOption(false, 30)).
         GetLinger(from, out bool on, out int seconds);
-        if (on)
+        if (on || seconds != 0)
             SetLinger(to, on, seconds);
     }
 
