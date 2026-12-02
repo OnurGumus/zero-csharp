@@ -369,8 +369,9 @@ Some other differences from .NET:
 
 - **One at a time.** A socket takes one receive and one send at a time. Starting a second
   `ReceiveAsync` while one waits ends the program; .NET would queue it.
-- **Failures.** On a `Socket` they end the program when they happen, as an unobserved fault would
-  when awaited. `NetworkStream` returns 0 and sets `Error`, as its `Read` does.
+- **Failures.** On a `Socket` they fault the task with a `SocketException`, as in .NET; awaiting it
+  throws, which ends the program unless a `Catch.RunAsync` around the await is waiting for it.
+  `NetworkStream` returns 0 and sets `Error` instead, as its `Read` does.
 - **Name lookups.** `Dns.GetHostAddressesAsync` runs the system's resolver on a thread of its own. If its
   token is canceled, the lookup itself carries on in the background.
 

@@ -26,9 +26,11 @@
 // - One receive (ReceiveAsync, ReceiveFromAsync) and one send at a time on a
 //   socket: starting another while one waits ends the program. .NET queues
 //   them. Likewise one AcceptAsync and one ConnectAsync.
-// - A failure ends the program as SocketException would, when it happens.
-//   NetworkStream's ReadAsync and WriteAsync don't: as Read and Write, they
-//   return 0 (or drop the bytes) and set Error.
+// - A failure faults the task with a SocketException, as in .NET: awaiting
+//   it throws, which ends the program unless a Catch.Run (Catch.RunAsync
+//   around the await) is waiting for it. NetworkStream's ReadAsync and
+//   WriteAsync don't fail: as Read and Write, they return 0 (or drop the
+//   bytes) and set Error.
 // - Canceling the token cancels the task, as in .NET, and awaiting a canceled
 //   task ends the program (see lib/Tasks.cs). NetworkStream again doesn't:
 //   canceled, ReadAsync returns 0 with Error OperationAborted, and the next
@@ -139,7 +141,8 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         return new ValueTask<TResult>(Result);
     }
 
-    // A failure: the stream's Error, or the end of the program.
+    // A failure found without waiting: the stream's Error, or thrown to
+    // the caller (inside an async method, that faults its task).
     void Report()
     {
         if (Error == SocketError.Success)
@@ -216,6 +219,14 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
                 return;
             }
             Error = SocketError.OperationAborted;
+        }
+        // Not thrown: this runs on Fiber.Run's stack (PollIO), not in the
+        // code that awaits. The task faults, as in .NET, and the await
+        // throws it there.
+        if (Error != SocketError.Success && !_quiet)
+        {
+            _task.Fail(new SocketException((int)Error));
+            return;
         }
         Report();
         _task.TrySetResult(Result);
@@ -364,7 +375,9 @@ internal sealed class Mapped<TIn, TOut> : Observer
 
     internal override void Completed(Task task)
     {
-        if (task.IsCanceled)
+        if (task.IsFaulted)
+            _result.Fail(task._exception!);
+        else if (task.IsCanceled)
             _result.Complete(true);
         else
             _result.TrySetResult(_map(((Task<TIn>)task)._result));
@@ -451,7 +464,7 @@ public partial class Socket
     /// <summary>
     /// Receives what has arrived, up to buffer.Length bytes, waiting while
     /// nothing has; 0 when the other end has shut its sending down. Failing
-    /// ends the program.
+    /// faults the task (SocketException).
     /// </summary>
     public ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         => Receiving.Start(buffer, SocketFlags.None, null, null, 0, cancellationToken);
@@ -460,7 +473,7 @@ public partial class Socket
     public ValueTask<int> ReceiveAsync(Memory<byte> buffer, SocketFlags socketFlags, CancellationToken cancellationToken = default)
         => Receiving.Start(buffer, socketFlags, null, null, 0, cancellationToken);
 
-    /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing ends the program.</summary>
+    /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing faults the task (SocketException).</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         => Sending.Start(buffer, SocketFlags.None, null, null, 0, cancellationToken);
 
@@ -480,17 +493,17 @@ public partial class Socket
     public ValueTask<int> SendToAsync(ReadOnlyMemory<byte> buffer, EndPoint remoteEP, CancellationToken cancellationToken = default)
         => Sending.Start(buffer, SocketFlags.None, ToIP(remoteEP), null, 0, cancellationToken);
 
-    /// <summary>The next connection, once one comes. Failing ends the program.</summary>
+    /// <summary>The next connection, once one comes. Failing faults the task (SocketException).</summary>
     public Task<Socket> AcceptAsync() => AcceptAsync(CancellationToken.None).AsTask();
 
     /// <summary>The next connection, once one comes, or canceled with the token.</summary>
     public ValueTask<Socket> AcceptAsync(CancellationToken cancellationToken)
         => Accepting.Start(cancellationToken);
 
-    /// <summary>Connects to the endpoint. Failing ends the program.</summary>
+    /// <summary>Connects to the endpoint. Failing faults the task (SocketException).</summary>
     public Task ConnectAsync(EndPoint remoteEP) => ConnectAsync(remoteEP, CancellationToken.None).AsTask();
 
-    /// <summary>Connects to the endpoint, or is canceled with the token (a way to time a connection out). Failing ends the program.</summary>
+    /// <summary>Connects to the endpoint, or is canceled with the token (a way to time a connection out). Failing faults the task (SocketException).</summary>
     public ValueTask ConnectAsync(EndPoint remoteEP, CancellationToken cancellationToken)
         => Untyped(Connecting.Start(ToIP(remoteEP), false, cancellationToken));
 
@@ -506,8 +519,7 @@ public partial class Socket
 
     /// <summary>
     /// Connects to a host name's port, trying each of its addresses in turn.
-    /// Failing, or the token's cancellation, ends the program (a canceled
-    /// await would too).
+    /// Failing faults the task (SocketException); the token cancels it.
     /// </summary>
     public async ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken)
     {
@@ -573,7 +585,7 @@ public partial class NetworkStream
 
 public partial class TcpListener
 {
-    /// <summary>The next connection as a TcpClient, once one comes. Failing ends the program.</summary>
+    /// <summary>The next connection as a TcpClient, once one comes. Failing faults the task (SocketException).</summary>
     public Task<TcpClient> AcceptTcpClientAsync() => AcceptTcpClientAsync(CancellationToken.None).AsTask();
 
     // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
@@ -592,7 +604,7 @@ public partial class TcpListener
 
 public partial class TcpClient
 {
-    /// <summary>Connects to the address and port. Failing ends the program.</summary>
+    /// <summary>Connects to the address and port. Failing faults the task (SocketException).</summary>
     public Task ConnectAsync(IPAddress address, int port) => _socket.ConnectAsync(address, port);
 
     /// <summary>Connects to the address and port, or is canceled with the token.</summary>
