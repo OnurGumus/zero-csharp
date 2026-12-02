@@ -245,6 +245,10 @@ public partial class Socket : IDisposable
     Catch.Ticket _ticket;  // for a Catch.Run to close the socket after a throw
     int _receiveTimeout, _sendTimeout; // milliseconds; 0: none
     bool _bound;
+    // Calls that use the socket's number right now, on any thread, and the
+    // number a Close left for the last of them to close (see Close).
+    int _busy;
+    int _closeLater = -1;
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
     public Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType)
@@ -406,13 +410,15 @@ public partial class Socket : IDisposable
     /// <summary>The next connection, waiting for one, or why there isn't one.</summary>
     public bool TryAccept(out Socket socket, out SocketError error)
     {
-        if (Number < 0)
+        int number = Enter();
+        if (number < 0)
         {
             socket = null;
             error = SocketError.OperationAborted;
             return false;
         }
-        error = SocketNative.Accept(_fd, out int fd);
+        error = SocketNative.Accept(number, out int fd);
+        Leave();
         socket = error == SocketError.Success ? new Socket(fd, AddressFamily, SocketType, ProtocolType) : null;
         return socket != null;
     }
@@ -440,12 +446,15 @@ public partial class Socket : IDisposable
     /// <summary>Connects to the endpoint, or says why it couldn't: ConnectionRefused, TimedOut, HostUnreachable...</summary>
     public bool TryConnect(EndPoint remoteEP, out SocketError error)
     {
-        if (Number < 0)
+        IPEndPoint endpoint = ToIP(remoteEP);
+        int number = Enter();
+        if (number < 0)
         {
             error = SocketError.OperationAborted;
             return false;
         }
-        error = SocketNative.Connect(_fd, ToIP(remoteEP));
+        error = SocketNative.Connect(number, endpoint);
+        Leave();
         _connected = error == SocketError.Success;
         return _connected;
     }
@@ -508,12 +517,14 @@ public partial class Socket : IDisposable
     /// <summary>Sends all of the bytes, or as many as went before a failure, which <paramref name="errorCode"/> says.</summary>
     public int Send(ReadOnlySpan<byte> buffer, SocketFlags socketFlags, out SocketError errorCode)
     {
-        if (Number < 0)
+        int number = Enter();
+        if (number < 0)
         {
             errorCode = SocketError.OperationAborted;
             return 0;
         }
-        errorCode = SocketNative.Send(_fd, buffer, socketFlags, null, out int sent, SocketNative.Deadline(_sendTimeout));
+        errorCode = SocketNative.Send(number, buffer, socketFlags, null, out int sent, SocketNative.Deadline(_sendTimeout));
+        Leave();
         Failed(errorCode);
         return sent;
     }
@@ -547,12 +558,14 @@ public partial class Socket : IDisposable
     /// <summary>Receive, saying why it failed (ConnectionReset...) instead of ending the program.</summary>
     public int Receive(Span<byte> buffer, SocketFlags socketFlags, out SocketError errorCode)
     {
-        if (Number < 0)
+        int number = Enter();
+        if (number < 0)
         {
             errorCode = SocketError.OperationAborted;
             return 0;
         }
-        errorCode = SocketNative.Receive(_fd, buffer, socketFlags, out int received, null, SocketNative.Deadline(_receiveTimeout));
+        errorCode = SocketNative.Receive(number, buffer, socketFlags, out int received, null, SocketNative.Deadline(_receiveTimeout));
+        Leave();
         Failed(errorCode);
         return received;
     }
@@ -570,7 +583,10 @@ public partial class Socket : IDisposable
     /// <summary>Sends a datagram to the endpoint (UDP). Failing throws a SocketException.</summary>
     public int SendTo(ReadOnlySpan<byte> buffer, EndPoint remoteEP)
     {
-        SocketError error = SocketNative.Send(Fd, buffer, SocketFlags.None, ToIP(remoteEP), out int sent, SocketNative.Deadline(_sendTimeout));
+        IPEndPoint to = ToIP(remoteEP);
+        int number = EnterOpen();
+        SocketError error = SocketNative.Send(number, buffer, SocketFlags.None, to, out int sent, SocketNative.Deadline(_sendTimeout));
+        Leave();
         if (error != SocketError.Success)
             throw new SocketException((int)error);
         return sent;
@@ -586,7 +602,9 @@ public partial class Socket : IDisposable
     public int ReceiveFrom(Span<byte> buffer, ref EndPoint remoteEP)
     {
         IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
-        SocketError error = SocketNative.Receive(Fd, buffer, SocketFlags.None, out int received, from, SocketNative.Deadline(_receiveTimeout));
+        int number = EnterOpen();
+        SocketError error = SocketNative.Receive(number, buffer, SocketFlags.None, out int received, from, SocketNative.Deadline(_receiveTimeout));
+        Leave();
         if (error != SocketError.Success)
             throw new SocketException((int)error);
         remoteEP = from;
@@ -606,22 +624,69 @@ public partial class Socket : IDisposable
     }
 
     /// <summary>
-    /// Closes the socket. Fibers waiting on it wake, and their calls fail with
-    /// OperationAborted (NetworkStream's Read returns 0): closing a socket from
-    /// another fiber is how to give up on a connection.
+    /// Closes the socket. Calls waiting on it wake, and fail with
+    /// OperationAborted (NetworkStream's Read returns 0), whichever fiber or
+    /// thread they wait on: closing a socket from another fiber or thread is
+    /// how to give up on a connection.
     /// </summary>
+    // A wait on another thread can't be woken at once: that thread looks
+    // every Fiber.Closing.LookMilliseconds (or its Fiber.Run does) whether
+    // its socket is on the Closing list. So the number stays open, and on
+    // the list, until the last call using it has left (Leave): no other
+    // socket can get the number while a wait may still use it.
     public void Close()
     {
         if (Number < 0)
             return;
-        int fd = _fd;
-        _fd = -1;
+        int fd = System.Threading.Interlocked.Exchange(ref _fd, -1);
+        if (fd < 0)
+            return;
         _connected = false;
         // Not if a Catch.Run on another thread has just taken it to close.
         bool mine = Catch.Closing(_ticket);
         _ticket = default;
-        if (mine)
-            SocketNative.Close(fd);
+        if (!mine)
+            return;
+        Fiber.Closing.Add(fd);
+        System.Threading.Interlocked.Exchange(ref _closeLater, fd);
+        if (System.Threading.Volatile.Read(ref _busy) == 0)
+            CloseNow();
+        else
+            Fiber.CancelIO(fd); // this thread's waiters wake at once
+    }
+
+    // Before a call that may wait on the socket: its number, or -1 once
+    // it's closed. Each number returned needs a Leave.
+    internal int Enter()
+    {
+        System.Threading.Interlocked.Increment(ref _busy);
+        int fd = Number;
+        if (fd < 0)
+            Leave();
+        return fd;
+    }
+
+    // Enter, for the calls that throw on a closed socket.
+    int EnterOpen()
+    {
+        int fd = Enter();
+        return fd >= 0 ? fd : throw new ObjectDisposedException("Socket");
+    }
+
+    // After the call: the last one out closes the socket, if Close asked.
+    internal void Leave()
+    {
+        if (System.Threading.Interlocked.Decrement(ref _busy) == 0 && System.Threading.Volatile.Read(ref _closeLater) >= 0)
+            CloseNow();
+    }
+
+    void CloseNow()
+    {
+        int fd = System.Threading.Interlocked.Exchange(ref _closeLater, -1);
+        if (fd < 0)
+            return;
+        Fiber.Closing.Remove(fd);
+        SocketNative.Close(fd);
     }
 
     /// <summary>Closes the socket.</summary>
@@ -1256,6 +1321,8 @@ static class SocketNative
             // SAFETY: the C calls get memory on this stack (or from calloc), of
             // the sizes they are told, and keep none of it past the call.
             UsePoll();
+            if (Fiber.Closing.Contains(fd))
+                return SocketError.OperationAborted;
             short revents = Fiber.WaitForIO(fd, events, deadline);
             if (revents == Fiber.Cancelled)
                 return SocketError.OperationAborted;
@@ -1267,7 +1334,8 @@ static class SocketNative
             *(int*)&one = fd;
             *((short*)&one + 2) = events;
             // MillisecondsUntil gives at most 1000 s at a time: poll again
-            // until the deadline itself has passed.
+            // until the deadline itself has passed. Another thread may close
+            // the socket meanwhile (Socket.Close): look now and then.
             while (true)
             {
                 int timeout = -1;
@@ -1277,8 +1345,12 @@ static class SocketNative
                     if (timeout == 0)
                         return SocketError.TimedOut;
                 }
+                if ((uint)timeout > Fiber.Closing.LookMilliseconds)
+                    timeout = Fiber.Closing.LookMilliseconds;
                 if (poll(&one, 1, timeout) != 0)
                     return SocketError.Success;
+                if (Fiber.Closing.Contains(fd))
+                    return SocketError.OperationAborted;
             }
         }
     }
@@ -1317,6 +1389,7 @@ static class SocketNative
             fd = socket(domain, kind, (int)protocol);
             if (fd < 0)
                 return LastError();
+            Fiber.Closing.Sockets = true; // waits look for closes from now on
             Prepare(fd);
             return SocketError.Success;
         }

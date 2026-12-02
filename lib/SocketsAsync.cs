@@ -69,6 +69,7 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
     Registration? _onCancel;
     CancellationTokenRegistration _registration;
     long _deadline;
+    int _fd;                        // while waiting: the socket's number, held by Socket.Enter
     bool _waiting;
     // Quiet (NetworkStream's, and ConnectAsync(host)'s tries): failures and
     // cancellation complete with Result, and Error says why, rather than
@@ -97,7 +98,7 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         _quiet = quiet || stream != null;
         _stream = stream;
         Error = SocketError.Success;
-        int fd = (int)Socket.Handle;
+        int fd = Socket.Enter();
         if (fd < 0)
         {
             Error = SocketError.OperationAborted;
@@ -105,13 +106,18 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         }
         if (cancellationToken.IsCancellationRequested)
         {
+            Socket.Leave();
             if (!_quiet)
                 return ValueTask.FromCanceled<TResult>(cancellationToken);
             Error = SocketError.OperationAborted;
             return Now();
         }
         if (Attempt(fd))
+        {
+            Socket.Leave();
             return Now();
+        }
+        _fd = fd;
         _waiting = true;
         _deadline = deadline;
         _task.Reset();
@@ -169,14 +175,16 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         }
         else
         {
-            int fd = (int)Socket.Handle;
-            if (fd < 0)
+            if (Socket.Handle < 0)
             {
-                Error = SocketError.OperationAborted;
+                // Closed (on another thread, say) while it waited: as for
+                // Cancelled.
+                Finish(canceled: true);
+                return;
             }
-            else if (!Attempt(fd))
+            if (!Attempt(_fd))
             {
-                Wait(fd); // not ready after all
+                Wait(_fd); // not ready after all
                 return;
             }
         }
@@ -197,6 +205,7 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         _registration.Dispose();
         _registration = default;
         _waiting = false;
+        Socket.Leave(); // may close the socket, if Close waited for this
         if (canceled)
         {
             if (!_quiet)

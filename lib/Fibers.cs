@@ -720,8 +720,13 @@ public static partial class Fiber
                 }
             }
             int timeout = until == long.MaxValue ? -1 : until == 0 ? 0 : MillisecondsUntil(until);
+            // Another thread may close a socket waited on here: look again
+            // every Closing.LookMilliseconds.
+            if (Closing.Sockets && (uint)timeout > Closing.LookMilliseconds)
+                timeout = Closing.LookMilliseconds;
             int ready = Poll(fds, (nuint)n, timeout);
-            if (ready == 0 && !deadlines)
+            bool closing = Closing.Any;
+            if (ready == 0 && !deadlines && !closing)
                 return;
             long now = deadlines ? Clock.Monotonic : 0;
             Record* done = null;
@@ -734,6 +739,8 @@ public static partial class Fiber
                 i++;
                 if (revents == 0 && f->WakeAt != 0 && f->WakeAt <= now)
                     revents = TimedOut;
+                if (closing && Closing.Contains(f->Fd))
+                    revents = Cancelled;
                 if (revents == 0)
                 {
                     link = &f->Next;
@@ -743,6 +750,91 @@ public static partial class Fiber
                 Finish(s, f, revents, ref done);
             }
             CallReady(done);
+        }
+    }
+
+    // The sockets being closed while a thread may still wait on them: a
+    // Socket.Close from another thread. Each waiter's thread looks here
+    // (PollIO, and the socket's own wait outside a fiber) at least every
+    // LookMilliseconds, and gives up with Cancelled; the last of them
+    // closes the socket. Its number stays open until then, so no other
+    // socket or file can get it while it's on this list, or on a waiting
+    // thread's poll list.
+    internal static class Closing
+    {
+        internal const int LookMilliseconds = 100;
+        static int s_lock, s_count, s_capacity;
+        static int* s_fds;
+
+        // Set once a socket has been made: until then, nothing can be on the
+        // list, and waits don't look.
+        internal static bool Sockets;
+
+        internal static bool Any => System.Threading.Volatile.Read(ref s_count) != 0;
+
+        static void Lock()
+        {
+            while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+        }
+
+        static void Unlock() => System.Threading.Volatile.Write(ref s_lock, 0);
+
+        internal static void Add(int fd)
+        {
+            Lock();
+            unsafe
+            {
+                // SAFETY: s_fds has room for s_capacity numbers, from malloc.
+                if (s_count == s_capacity)
+                {
+                    int capacity = s_capacity == 0 ? 8 : s_capacity * 2;
+                    int* grown = (int*)malloc((nuint)capacity * sizeof(int));
+                    if (grown == null)
+                        Environment.FailFast("Socket.Close: out of memory");
+                    for (int i = 0; i < s_count; i++)
+                        grown[i] = s_fds[i];
+                    free(s_fds);
+                    s_fds = grown;
+                    s_capacity = capacity;
+                }
+                s_fds[s_count] = fd;
+                System.Threading.Volatile.Write(ref s_count, s_count + 1);
+            }
+            Unlock();
+        }
+
+        internal static void Remove(int fd)
+        {
+            Lock();
+            unsafe
+            {
+                // SAFETY: s_count numbers in s_fds.
+                for (int i = 0; i < s_count; i++)
+                {
+                    if (s_fds[i] != fd)
+                        continue;
+                    s_fds[i] = s_fds[s_count - 1];
+                    System.Threading.Volatile.Write(ref s_count, s_count - 1);
+                    break;
+                }
+            }
+            Unlock();
+        }
+
+        internal static bool Contains(int fd)
+        {
+            if (!Any)
+                return false;
+            bool found = false;
+            Lock();
+            unsafe
+            {
+                // SAFETY: s_count numbers in s_fds.
+                for (int i = 0; i < s_count && !found; i++)
+                    found = s_fds[i] == fd;
+            }
+            Unlock();
+            return found;
         }
     }
 
