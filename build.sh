@@ -131,6 +131,7 @@ ALL_SAMPLES=(
     Simd
     Kernels
     Strings
+    StringFuzz
     QuizStep1
     QuizStep2
     QuizStep3
@@ -210,6 +211,7 @@ DOS_SAMPLES=(
     Pipe
     Env
     Strings
+    StringFuzz
     QuizStep1
     QuizStep2
     QuizStep3
