@@ -4,7 +4,8 @@
 // zerocore the module list, then sets up its static fields. The destructor
 // runs when it unloads (dlclose, and when the process ends): zerocore
 // deletes the thread-local keys it made, which would outlive the library
-// otherwise.
+// otherwise. clang registers it with __cxa_atexit, for this library's
+// __dso_handle, which dyld runs on either.
 #include "modules.h"
 
 void ZeroInitializeLibrary(void);
