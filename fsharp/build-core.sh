@@ -5,12 +5,16 @@
 #   <out>/System.Runtime.Extensions.dll shim/: the BCL types fsc needs that
 #                                       zerocore doesn't have
 #   <out>/FSharp.Core.dll               core/: a small FSharp.Core
+#   <out>/ZeroTrust.dll                 trust/: the trust path's types, which
+#                                       lib/ itself references
 #   <lib's dir>/FSharp.Printf.dll       printf/: printf, sprintf, failwithf
 #   <lib's dir>/FSharp.Control.dll      control/: async, task, MailboxProcessor
 #   <lib's dir>/Thoth.Json.dll          thoth/: Thoth.Json on lib/'s JsonDocument
 #
-# Usage:  fsharp/build-core.sh <System.Private.CoreLib.dll> <BflatLib.dll> <out dir>
-#         (printf writes through lib/'s Out)
+# Usage:  fsharp/build-core.sh <System.Private.CoreLib.dll> <BflatLib.dll | -> <out dir>
+#         (printf writes through lib/'s Out). With - for BflatLib.dll, only
+#         what lib/ needs: the shim, FSharp.Core and ZeroTrust, built before
+#         lib/ (build.sh's build_lib).
 # Env:    ZERO_FSHARP_SDK the .NET SDK whose compilers to use (default: the
 #                         newest one `dotnet --list-sdks` shows; 10 or newer)
 #
@@ -59,6 +63,16 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
     "$here/core/prelude.fs" "$here/core/attrs.fs" "$here/core/core.fs" "$here/core/ops.fs" "$here/core/local.fs" \
     "$here/core/event.fs" "$here/core/seqcore.fs" "$here/core/seq.fs" "$here/core/collections.fs" "$here/core/map.fs" "$here/core/set.fs" "$here/core/string.fs" "$here/core/option.fs" "$here/core/lazy.fs" \
     "$here/core/nativeptr.fs" "$here/core/printf.fs"
+
+# The trust path's types (trust/): below lib/, which references them, so
+# against zerocore and FSharp.Core only.
+echo "[fsc]   fsharp/trust/ -> $out/ZeroTrust.dll"
+dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:netcore \
+    --reflectionfree --optimize+ --deterministic+ --metadataversion:v4.0.30319 --nowarn:75,3370 \
+    --target:library -r:"$out/System.Runtime.dll" -r:"$out/System.Runtime.Extensions.dll" -r:"$out/FSharp.Core.dll" \
+    --out:"$out/ZeroTrust.dll" "$here/trust/ServerName.fs"
+
+[ "$lib" != - ] || exit 0
 
 # printf and the others: a library of their own (see printf/Printf.fs), as
 # any F# library, against FSharp.Core and lib/ (Out, and the scratch arena it
