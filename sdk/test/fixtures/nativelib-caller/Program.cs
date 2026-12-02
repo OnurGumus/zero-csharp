@@ -99,7 +99,7 @@ public static unsafe class Program
 
         // zerocore's own symbols must stay inside the library.
         var found = new List<string>();
-        foreach (string name in new[] { "RhpNewFast", "RhpReversePInvoke", "ZeroInitializeLibrary", "__start___modules", "___start___modules", "__stop___modules" })
+        foreach (string name in new[] { "RhpNewFast", "RhpReversePInvoke", "ZeroInitializeLibrary", "ZeroShutdownLibrary", "__start___modules", "___start___modules", "__stop___modules" })
         {
             if (NativeLibrary.TryGetExport(library, name, out _))
                 found.Add(name);

@@ -163,6 +163,9 @@ int pthread_key_create(u64 *key, void (*destructor)(void *))
     return 0;
 }
 
+// For a native library that unloads (ZeroShutdownLibrary).
+int pthread_key_delete(u64 key) { return TlsFree((u32)key) ? 0 : 22; }
+
 void *pthread_getspecific(u64 key) { return TlsGetValue((u32)key); }
 
 int pthread_setspecific(u64 key, void *value) { return TlsSetValue((u32)key, value) ? 0 : 22; }
