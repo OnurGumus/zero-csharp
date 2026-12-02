@@ -116,6 +116,8 @@ namespace System
                 Environment.FailFast("string.Substring: out of range");
             if (length == _stringLength)
                 return this;
+            if (length == 0)
+                return Empty; // as .NET: no new empty string
             string result = Allocate(length);
             for (int i = 0; i < length; i++)
                 Unsafe.Add(ref result._firstChar, i) = Unsafe.Add(ref _firstChar, startIndex + i);

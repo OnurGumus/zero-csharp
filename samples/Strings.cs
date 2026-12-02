@@ -300,6 +300,50 @@ public static class Program
 
         End("string: search, copy");
 
+        // ---- string's members that make a new string, as .NET 11's ----
+        const string hi = "hi";
+        Check("Trim", "  hi \t".Trim() == "hi" && "  hi".TrimStart() == "hi" && "hi  ".TrimEnd() == "hi");
+        Check("Trim changes nothing: same string", ReferenceEquals(hi.Trim(), hi) && ReferenceEquals(hi.Trim('x'), hi));
+        Check("Trim everything: string.Empty", ReferenceEquals("   ".Trim(), string.Empty));
+        Check("Trim chars", "xxhixx".Trim('x') == "hi" && "xyhiyx".Trim('x', 'y') == "hi" && " hi ".Trim(new char[0]) == "hi"
+            && "xxhi".TrimStart('x') == "hi" && "hixy".TrimEnd('y', 'x') == "hi");
+        Check("Trim Rune", "\U0001F600a\U0001F600".Trim(smile) == "a" && "\U0001F600a".TrimStart(smile) == "a"
+            && "a\U0001F600".TrimEnd(smile) == "a");
+        Check("Insert", "held".Insert(2, "llo wor") == "hello world" && "".Insert(0, "x") == "x" && ReferenceEquals(hi.Insert(1, ""), hi));
+        Check("Remove", "hello".Remove(1, 3) == "ho" && "hello".Remove(2) == "he" && ReferenceEquals("hello".Remove(0, 5), string.Empty)
+            && ReferenceEquals(hi.Remove(1, 0), hi));
+        Check("PadLeft/PadRight", "7".PadLeft(3) == "  7" && "7".PadLeft(3, '0') == "007" && "7".PadRight(3, '.') == "7.."
+            && ReferenceEquals(hi.PadLeft(2), hi));
+        Check("Replace char", "a-b-c".Replace('-', '+') == "a+b+c" && ReferenceEquals(hi.Replace('x', 'y'), hi));
+        Check("Replace string", "aaa".Replace("aa", "b") == "ba" && "banana".Replace("an", "") == "ba"
+            && "banana".Replace("a", null) == "bnn" && ReferenceEquals(hi.Replace("xyz", "q"), hi));
+        Check("Replace ignoring case", "Hello hello".Replace("HELLO", "bye", StringComparison.OrdinalIgnoreCase) == "bye bye"
+            && "Hello hello".Replace("hello", "bye", false, System.Globalization.CultureInfo.InvariantCulture) == "Hello bye");
+        Check("Replace Rune", "a\U0001F600b".Replace(smile, new System.Text.Rune('x')) == "axb");
+        Check("ReplaceLineEndings", "a\r\nb\rc\nd\u2028e".ReplaceLineEndings("|") == "a|b|c|d|e"
+            && ReferenceEquals(world.ReplaceLineEndings("|"), world));
+        Check("Split", string.Join("|", "a,,b".Split(',')) == "a||b" && "a,,b".Split(',').Length == 3);
+        Check("Split options", string.Join("|", "a,,b".Split(',', StringSplitOptions.RemoveEmptyEntries)) == "a|b"
+            && string.Join("|", "a, b ,c".Split(',', StringSplitOptions.TrimEntries)) == "a|b|c");
+        Check("Split with a count", string.Join("|", "a,b,c".Split(',', 2)) == "a|b,c"
+            && string.Join("|", "a,,b,,c".Split(',', 2, StringSplitOptions.RemoveEmptyEntries)) == "a|b,,c"
+            && "a,b".Split(',', 1)[0] == "a,b" && "abc".Split(',', 0).Length == 0);
+        Check("Split on whitespace", string.Join("|", "a b\tc".Split()) == "a|b|c");
+        Check("Split on strings", string.Join("|", "a::b::c".Split("::")) == "a|b|c"
+            && string.Join("|", "a::b:c".Split(new[] { "::", ":" }, StringSplitOptions.None)) == "a|b|c"
+            && "abc".Split("")[0] == "abc");
+        Check("Split empty", "".Split(',').Length == 1 && "".Split(',')[0] == "" && "".Split(',', StringSplitOptions.RemoveEmptyEntries).Length == 0);
+        Check("Join", string.Join(", ", "a", "b", "c") == "a, b, c" && string.Join('-', new[] { "x", null, "y" }) == "x--y"
+            && string.Join(",", new[] { "a", "b", "c" }, 1, 2) == "b,c");
+        Check("Join enumerables and objects", string.Join("+", new System.Collections.Generic.List<string> { "1", "2" }) == "1+2"
+            && string.Join(",", 1, 2, 3) == "1,2,3" && string.Join(";", new System.Collections.Generic.List<int> { 4, 5 }) == "4;5");
+        Check("Concat", string.Concat((object)null) == "" && string.Concat(1, "a", 'b') == "1ab"
+            && string.Concat("ab".AsSpan(), "cd".AsSpan()) == "abcd"
+            && string.Concat(new System.Collections.Generic.List<string> { "x", "y" }) == "xy");
+        Check("Substring of nothing: string.Empty", ReferenceEquals("abc".Substring(1, 0), string.Empty));
+
+        End("string: trim, split, replace, join");
+
         Check("123", Parses("123", 123));
         Check("-42", Parses("-42", -42));
         Check("+7", Parses("+7", 7));

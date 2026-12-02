@@ -20,6 +20,7 @@ namespace System
             // The searches, virtual so that their code is only in a program
             // that makes this (by setting a culture).
             internal abstract int IndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options);
+            internal abstract int IndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options, out int matchLength);
             internal abstract int LastIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options);
             internal abstract bool IsPrefix(ReadOnlySpan<char> source, ReadOnlySpan<char> prefix, CompareOptions options);
             internal abstract bool IsSuffix(ReadOnlySpan<char> source, ReadOnlySpan<char> suffix, CompareOptions options);
@@ -278,6 +279,18 @@ namespace System
 
         internal static int LastIndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType)
             => LastIndexOf(s, value, comparisonType, Options(comparisonType));
+
+        // For Replace: where value is, and how many chars matched it (a
+        // culture can match a different length than value's).
+        internal static int IndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, out int matchLength)
+        {
+            CompareOptions options = Options(comparisonType);
+            if (UsesCulture(comparisonType))
+                return s_current.IndexOf(s, value, options, out matchLength);
+            int found = IgnoresCase(options) ? TextCasing.IndexOf(s, value, true) : TextCasing.OrdinalIndexOf(s, value);
+            matchLength = found < 0 ? 0 : value.Length;
+            return found;
+        }
 
         private static bool UsesCulture(StringComparison comparisonType)
             => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null;

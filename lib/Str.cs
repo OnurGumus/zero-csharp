@@ -327,10 +327,6 @@ namespace System
         public static bool EndsWith(this string text, ReadOnlySpan<char> value) => text.AsSpan().EndsWith(value);
         public static int IndexOf(this string text, ReadOnlySpan<char> value) => text.AsSpan().IndexOf(value);
         public static bool Contains(this string text, ReadOnlySpan<char> value) => text.AsSpan().Contains(value);
-        public static ReadOnlySpan<char> Trim(this string text) => text.AsSpan().Trim();
-        public static ReadOnlySpan<char> TrimStart(this string text) => text.AsSpan().TrimStart();
-        public static ReadOnlySpan<char> TrimEnd(this string text) => text.AsSpan().TrimEnd();
-        public static SpanSplitEnumerator Split(this string text, char separator) => text.AsSpan().Split(separator);
     }
 
     public ref struct SpanSplitEnumerator

@@ -233,6 +233,7 @@ namespace System.Globalization
         {
             internal override CompareInfo Current => CurrentCulture.CompareInfo;
             internal override int IndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options) => Current.IndexOf(source, value, options);
+            internal override int IndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options, out int matchLength) => Current.IndexOf(source, value, options, out matchLength);
             internal override int LastIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options) => Current.LastIndexOf(source, value, options);
             internal override bool IsPrefix(ReadOnlySpan<char> source, ReadOnlySpan<char> prefix, CompareOptions options) => Current.IsPrefix(source, prefix, options);
             internal override bool IsSuffix(ReadOnlySpan<char> source, ReadOnlySpan<char> suffix, CompareOptions options) => Current.IsSuffix(source, suffix, options);
