@@ -8,6 +8,7 @@
 # Usage:  sdk/test/call-native-lib.sh <library>
 #         sdk/test/call-native-lib.sh two <copy a> <copy b>   (two copies, separate state)
 #         sdk/test/call-native-lib.sh area <library>          (nl_rect_area, with a zero library referenced)
+#         sdk/test/call-native-lib.sh unload <library>        (fixtures/nativelib-unload, loaded and unloaded)
 # Env:    ZERO_CALLER_DIR   the caller project (default: the fixture)
 # Exit:   0 when the output is as expected.
 set -uo pipefail
@@ -26,6 +27,9 @@ fi
 if [ "${1:-}" = area ]; then
     expected="area 6"
     out=$(dotnet "$(native "$out_dir/nativelib-caller.dll")" area "$(native "$(full "$2")")" 2>&1 | tr -d '\r')
+elif [ "${1:-}" = unload ]; then
+    expected=$(printf 'unload 1500\nthread ok')
+    out=$(dotnet "$(native "$out_dir/nativelib-caller.dll")" unload "$(native "$(full "$2")")" 2>&1 | tr -d '\r')
 elif [ "${1:-}" = two ]; then
     expected="two 3 1"
     out=$(dotnet "$(native "$out_dir/nativelib-caller.dll")" two "$(native "$(full "$2")")" "$(native "$(full "$3")")" 2>&1 | tr -d '\r')

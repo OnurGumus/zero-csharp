@@ -4,6 +4,8 @@
 //   nativelib-caller two <copy a> <copy b>     two copies keep separate state
 //   nativelib-caller area <library>            nl_rect_area(2, 3), an export that
 //                                              calls a referenced zero library
+//   nativelib-caller unload <library>          loads and unloads a library built
+//                                              from fixtures/nativelib-unload
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -47,6 +49,8 @@ public static unsafe class Program
             Console.WriteLine($"area {area(2, 3).ToString(CultureInfo.InvariantCulture)}");
             return 0;
         }
+        if (args.Length == 2 && args[0] == "unload")
+            return Unload(args[1]);
 
         string path = Environment.GetEnvironmentVariable("ZERO_NATIVE_LIB");
         if (string.IsNullOrEmpty(path))
@@ -114,5 +118,73 @@ public static unsafe class Program
         int inB = rememberB(9);
         Console.WriteLine($"two {inA} {inB}");
         return 0;
+    }
+
+    // Loads the library, calls each export, unloads it: the four keys each
+    // load makes, if left behind, add up to more than a process has (1,088 on
+    // Windows, 1,024 with glibc, 512 on macOS). Then a thread
+    // uses the library and ends after unloading it: a key destructor left
+    // behind would be called with the library gone.
+    private static int Unload(string path)
+    {
+        const int rounds = 1500;
+        for (int i = 0; i < rounds; i++)
+        {
+            if (!UseOnce(path))
+            {
+                Console.WriteLine($"unload: still loaded after round {i}");
+                return 1;
+            }
+        }
+        Console.WriteLine($"unload {rounds}");
+        bool unloaded = false;
+        var thread = new Thread(() => unloaded = UseOnce(path));
+        thread.Start();
+        thread.Join();
+        // Join can return before the system has run the thread's key
+        // destructors.
+        Thread.Sleep(200);
+        Console.WriteLine(unloaded ? "thread ok" : "thread: still loaded");
+        return 0;
+    }
+
+    private static readonly string[] s_unloadExports = { "nu_scratch", "nu_thread_static", "nu_culture", "nu_cctor" };
+
+    // Whether the library was really unloaded.
+    private static bool UseOnce(string path)
+    {
+        IntPtr library = NativeLibrary.Load(path);
+        foreach (string name in s_unloadExports)
+            ((delegate* unmanaged<int>)NativeLibrary.GetExport(library, name))();
+        NativeLibrary.Free(library);
+        return !IsLoaded(path);
+    }
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandleW(string name);
+
+    [DllImport("libc", EntryPoint = "dlopen")]
+    private static extern IntPtr DlOpenLinux(string path, int flags);
+
+    [DllImport("libc", EntryPoint = "dlclose")]
+    private static extern int DlCloseLinux(IntPtr handle);
+
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "dlopen")]
+    private static extern IntPtr DlOpenMac(string path, int flags);
+
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "dlclose")]
+    private static extern int DlCloseMac(IntPtr handle);
+
+    private static bool IsLoaded(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return GetModuleHandleW(path) != IntPtr.Zero;
+        // RTLD_LAZY | RTLD_NOLOAD: a handle only if it's still loaded.
+        bool mac = OperatingSystem.IsMacOS();
+        IntPtr handle = mac ? DlOpenMac(path, 0x1 | 0x10) : DlOpenLinux(path, 0x1 | 0x4);
+        if (handle == IntPtr.Zero)
+            return false;
+        if (mac) DlCloseMac(handle); else DlCloseLinux(handle);
+        return true;
     }
 }
