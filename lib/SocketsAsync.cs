@@ -461,6 +461,7 @@ public partial class Socket
         IPAddress[] addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
         var connecting = _connecting ??= new ConnectOperation(this);
         SocketError error = SocketError.HostNotFound;
+        bool tried = false;
         foreach (IPAddress address in addresses)
         {
             IPAddress target = address;
@@ -471,6 +472,9 @@ public partial class Socket
                 else
                     continue;
             }
+            if (tried)
+                Renew(); // a new socket after a failed try (see Renew)
+            tried = true;
             // Quiet: a failure goes on to the next address.
             if (await connecting.Start(new IPEndPoint(target, port), true, cancellationToken))
                 return;

@@ -244,6 +244,7 @@ public partial class Socket : IDisposable
     bool _connected;
     Catch.Ticket _ticket;  // for a Catch.Run to close the socket after a throw
     int _receiveTimeout, _sendTimeout; // milliseconds; 0: none
+    bool _bound;
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
     public Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType)
@@ -383,6 +384,7 @@ public partial class Socket : IDisposable
         SocketError error = SocketNative.Bind(Fd, ToIP(localEP));
         if (error != SocketError.Success)
             throw new SocketException((int)error);
+        _bound = true;
     }
 
     /// <summary>Starts taking connections, with room for <paramref name="backlog"/> waiting to be accepted.</summary>
@@ -454,6 +456,7 @@ public partial class Socket : IDisposable
         if (!Dns.TryGetHostAddresses(host, out IPAddress[] addresses, out error))
             return false;
         error = SocketError.HostNotFound;
+        bool tried = false;
         foreach (IPAddress address in addresses)
         {
             IPAddress target = address;
@@ -464,10 +467,30 @@ public partial class Socket : IDisposable
                 else
                     continue;
             }
+            if (tried)
+                Renew();
+            tried = true;
             if (TryConnect(new IPEndPoint(target, port), out error))
                 return true;
         }
         return false;
+    }
+
+    // A socket whose connect failed can't try again: macOS says it's
+    // connected (EISCONN), Linux that it was aborted (ECONNABORTED). So the
+    // next address of a host name gets a new socket, as in .NET, with this
+    // one's options. Not once bound: the new one wouldn't have the address.
+    internal void Renew()
+    {
+        int old = Number;
+        if (old < 0 || _bound)
+            return;
+        if (SocketNative.Create(AddressFamily, SocketType, ProtocolType, out int fd) != SocketError.Success)
+            return;
+        SocketNative.CopyOptions(old, fd, AddressFamily == AddressFamily.InterNetworkV6, SocketType == SocketType.Stream);
+        Close();
+        _fd = fd;
+        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle); } // SAFETY: CloseHandle closes a socket's number
     }
 
     /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing throws a SocketException.</summary>
@@ -1577,6 +1600,21 @@ static class SocketNative
             if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, 8) != 0)
                 throw new SocketException((int)LastError());
         }
+    }
+
+    // What Socket.Renew carries to the new socket: the options set
+    // through Socket's properties.
+    internal static void CopyOptions(int from, int to, bool v6, bool stream)
+    {
+        if (v6)
+            SetOption(to, Option.V6Only, GetOption(from, Option.V6Only));
+        if (stream && GetOption(from, Option.NoDelay) != 0)
+            SetOption(to, Option.NoDelay, 1);
+        if (!stream && GetOption(from, Option.Broadcast) != 0)
+            SetOption(to, Option.Broadcast, 1);
+        GetLinger(from, out bool on, out int seconds);
+        if (on)
+            SetLinger(to, on, seconds);
     }
 
     internal static int GetOption(int fd, Option option)
