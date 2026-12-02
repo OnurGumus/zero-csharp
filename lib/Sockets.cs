@@ -1243,14 +1243,20 @@ static class SocketNative
             long one = 0;
             *(int*)&one = fd;
             *((short*)&one + 2) = events;
-            int timeout = -1;
-            if (deadline != 0)
+            // MillisecondsUntil gives at most 1000 s at a time: poll again
+            // until the deadline itself has passed.
+            while (true)
             {
-                timeout = Fiber.MillisecondsUntil(deadline);
-                if (timeout == 0)
-                    return SocketError.TimedOut;
+                int timeout = -1;
+                if (deadline != 0)
+                {
+                    timeout = Fiber.MillisecondsUntil(deadline);
+                    if (timeout == 0)
+                        return SocketError.TimedOut;
+                }
+                if (poll(&one, 1, timeout) != 0)
+                    return SocketError.Success;
             }
-            return poll(&one, 1, timeout) == 0 ? SocketError.TimedOut : SocketError.Success;
         }
     }
 
