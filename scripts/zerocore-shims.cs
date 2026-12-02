@@ -13,3 +13,33 @@ namespace System.Runtime
         }
     }
 }
+
+// zerocore's way to fail an argument check (zerocore/Runtime/Startup.cs):
+// with Catch.Run, the exception .NET throws, its message the line as given;
+// here it is always that exception.
+namespace Internal.Runtime.CompilerHelpers
+{
+    internal enum RuntimeFailure
+    {
+        NullReference,
+        IndexOutOfRange,
+        Overflow,
+        DivideByZero,
+        ArrayTypeMismatch,
+        InvalidCast,
+        ArgumentOutOfRange,
+        ArgumentNull,
+        Argument,
+    }
+
+    internal static class ThrowHelpers
+    {
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Fail(RuntimeFailure failure, string line) => throw failure switch
+        {
+            RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
+            RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
+            _ => new System.ArgumentException(line),
+        };
+    }
+}

@@ -52,4 +52,9 @@ ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
 ok   each fiber's throw comes back to its own Catch.Run
+ok   string.LastIndexOf ignoring case refuses startIndex == Length
+ok   string.LastIndexOf in a culture takes startIndex == Length
+ok   string.IndexOf refuses a start past the end
+ok   string.Contains(null) throws ArgumentNullException
+ok   an empty ToCharArray is the shared empty array
 All checks passed.

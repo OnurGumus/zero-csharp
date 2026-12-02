@@ -454,6 +454,19 @@ public static class Program
         Fiber.Run();
         Check(first == "one" && second == "two", "each fiber's throw comes back to its own Catch.Run");
 
+        // string's argument checks (zerocore's ThrowHelpers.Fail) throw .NET's
+        // exceptions, with .NET's messages, under Catch.Run.
+        string abc = Opaque(1) == 1 ? "abc" : null;
+        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        Check(e is ArgumentOutOfRangeException, "string.LastIndexOf ignoring case refuses startIndex == Length");
+        Check(abc.LastIndexOf('c', 3, 4, StringComparison.CurrentCulture) == 2, "string.LastIndexOf in a culture takes startIndex == Length");
+        e = Catch.Run(() => abc.IndexOf('a', 4));
+        Check(e is ArgumentOutOfRangeException && e.Message.StartsWith("Index was out of range."), "string.IndexOf refuses a start past the end");
+        e = Catch.Run(() => abc.Contains((string)null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'value')", "string.Contains(null) throws ArgumentNullException");
+        Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
+            "an empty ToCharArray is the shared empty array");
+
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
     }

@@ -232,6 +232,10 @@ namespace System.Globalization
         private sealed class CurrentComparisons : StringOps.CultureComparisons
         {
             internal override CompareInfo Current => CurrentCulture.CompareInfo;
+            internal override int IndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options) => Current.IndexOf(source, value, options);
+            internal override int LastIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options) => Current.LastIndexOf(source, value, options);
+            internal override bool IsPrefix(ReadOnlySpan<char> source, ReadOnlySpan<char> prefix, CompareOptions options) => Current.IsPrefix(source, prefix, options);
+            internal override bool IsSuffix(ReadOnlySpan<char> source, ReadOnlySpan<char> suffix, CompareOptions options) => Current.IsSuffix(source, suffix, options);
         }
 
         private static int CurrentCasingMode() => CurrentCulture.TextInfo._mode;

@@ -196,6 +196,38 @@ namespace System.Globalization
         internal static bool EndsWith(ReadOnlySpan<char> source, ReadOnlySpan<char> value, bool ignoreCase)
             => value.Length <= source.Length && MatchAt(source, source.Length - value.Length, value, ignoreCase);
 
+        // Ordinal only, for the searches that can't ignore case: without a
+        // bool to test, they bring none of the case folding along.
+        internal static int OrdinalIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value)
+        {
+            for (int i = 0; i + value.Length <= source.Length; i++)
+                if (OrdinalAt(source, i, value))
+                    return i;
+            return -1;
+        }
+
+        internal static int OrdinalLastIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value)
+        {
+            for (int i = source.Length - value.Length; i >= 0; i--)
+                if (OrdinalAt(source, i, value))
+                    return i;
+            return -1;
+        }
+
+        internal static bool OrdinalStartsWith(ReadOnlySpan<char> source, ReadOnlySpan<char> value)
+            => value.Length <= source.Length && OrdinalAt(source, 0, value);
+
+        internal static bool OrdinalEndsWith(ReadOnlySpan<char> source, ReadOnlySpan<char> value)
+            => value.Length <= source.Length && OrdinalAt(source, source.Length - value.Length, value);
+
+        private static bool OrdinalAt(ReadOnlySpan<char> source, int start, ReadOnlySpan<char> value)
+        {
+            for (int k = 0; k < value.Length; k++)
+                if (source[start + k] != value[k])
+                    return false;
+            return true;
+        }
+
         // A hash that equal strings share (ignoring case: equal upper cases).
         internal static int GetHashCode(ReadOnlySpan<char> text, bool ignoreCase)
         {

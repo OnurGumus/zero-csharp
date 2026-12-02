@@ -249,6 +249,57 @@ public static class Program
 
         End("spans: split into ranges, lines, runes");
 
+        // ---- string's own search members, as .NET 11's ----
+        const string world = "hello world";
+        System.Text.Rune smile = new System.Text.Rune(0x1F600);
+        const string smiles = "a\U0001F600b\U0001F600";
+        Check("Empty", string.Empty == "" && string.Empty.Length == 0);
+        Check("IsNullOrWhiteSpace", string.IsNullOrWhiteSpace(null) && string.IsNullOrWhiteSpace("")
+            && string.IsNullOrWhiteSpace(" \t\n") && !string.IsNullOrWhiteSpace(" x "));
+        Check("Contains string", world.Contains("o w") && !world.Contains("xyz") && world.Contains(""));
+        Check("Contains char", world.Contains('w') && !world.Contains('z'));
+        Check("Contains Rune", world.Contains(new System.Text.Rune('w')) && smiles.Contains(smile) && !world.Contains(smile));
+        Check("Contains Rune ignoring case", world.Contains(new System.Text.Rune('W'), StringComparison.OrdinalIgnoreCase));
+        Check("StartsWith/EndsWith string", world.StartsWith("hel") && !world.StartsWith("world") && world.StartsWith("")
+            && world.EndsWith("rld") && !world.EndsWith("hello"));
+        Check("StartsWith/EndsWith char", world.StartsWith('h') && world.EndsWith('d') && !"".StartsWith('h') && !"".EndsWith('\0'));
+        Check("StartsWith/EndsWith char ignoring case", "Hello".StartsWith('h', StringComparison.OrdinalIgnoreCase)
+            && !"Hello".StartsWith('h', StringComparison.Ordinal) && "Hello".EndsWith('O', StringComparison.OrdinalIgnoreCase));
+        Check("StartsWith/EndsWith Rune", "\U0001F600x".StartsWith(smile) && smiles.EndsWith(smile) && !"x".EndsWith(smile)
+            && "Ab".StartsWith(new System.Text.Rune('a'), StringComparison.OrdinalIgnoreCase));
+        Check("IndexOf char", world.IndexOf('o') == 4 && world.IndexOf('o', 5) == 7 && world.IndexOf('o', 11) == -1);
+        Check("IndexOf char in a range", world.IndexOf('o', 5, 2) == -1 && world.IndexOf('o', 5, 3) == 7);
+        Check("IndexOf char ignoring case", world.IndexOf('O', 0, StringComparison.OrdinalIgnoreCase) == 4
+            && world.IndexOf('O', 5, 6, StringComparison.OrdinalIgnoreCase) == 7);
+        Check("IndexOf string", world.IndexOf("o w") == 4 && world.IndexOf("o", 5) == 7 && world.IndexOf("o", 0, 4) == -1);
+        Check("IndexOf empty string", world.IndexOf("") == 0 && world.IndexOf("", 3) == 3);
+        Check("IndexOf Rune", smiles.IndexOf(smile) == 1 && smiles.IndexOf(smile, 2) == 4 && smiles.IndexOf(smile, 2, 2) == -1);
+        Check("IndexOf Rune ignoring case", smiles.IndexOf(new System.Text.Rune('B'), StringComparison.OrdinalIgnoreCase) == 3);
+        char[] wr = { 'w', 'r' };
+        Check("IndexOfAny", world.IndexOfAny(wr) == 6 && world.IndexOfAny(wr, 7) == 8 && world.IndexOfAny(wr, 7, 1) == -1
+            && world.IndexOfAny(new char[0]) == -1);
+        Check("LastIndexOf char", world.LastIndexOf('o') == 7 && world.LastIndexOf('o', 6) == 4);
+        Check("LastIndexOf char in a range", world.LastIndexOf('o', 6, 2) == -1 && world.LastIndexOf('o', 7, 1) == 7
+            && "".LastIndexOf('x', 5, 3) == -1);
+        Check("LastIndexOf char ignoring case", world.LastIndexOf('O', StringComparison.OrdinalIgnoreCase) == 7
+            && world.LastIndexOf('L', 5, StringComparison.OrdinalIgnoreCase) == 3);
+        Check("LastIndexOf string", world.LastIndexOf("o") == 7 && world.LastIndexOf("o", 6) == 4 && world.LastIndexOf("l", 10, 3) == 9);
+        Check("LastIndexOf empty string", world.LastIndexOf("") == 11);
+        Check("LastIndexOf Rune", smiles.LastIndexOf(smile) == 4 && smiles.LastIndexOf(smile, 3) == 1);
+        Check("LastIndexOfAny", world.LastIndexOfAny(new[] { 'h', 'e' }) == 1 && world.LastIndexOfAny(new[] { 'h', 'e' }, 0) == 0
+            && world.LastIndexOfAny(new[] { 'd' }, 9) == -1);
+        char[] copied = new char[5];
+        "hello".CopyTo(1, copied, 0, 3);
+        Expect("CopyTo array", copied.AsSpan(0, 3), "ell");
+        Span<char> into = stackalloc char[5];
+        "hi".CopyTo(into);
+        Expect("CopyTo span", into.Slice(0, 2), "hi");
+        Check("TryCopyTo", !"toolong".TryCopyTo(into) && "abc".TryCopyTo(into) && into.Slice(0, 3).SequenceEqual("abc"));
+        Check("ToCharArray", new string("abc".ToCharArray()) == "abc" && new string("hello".ToCharArray(1, 3)) == "ell"
+            && "abc".ToCharArray(3, 0).Length == 0 && "".ToCharArray().Length == 0);
+
+        End("string: search, copy");
+
         Check("123", Parses("123", 123));
         Check("-42", Parses("-42", -42));
         Check("+7", Parses("+7", 7));
