@@ -119,8 +119,14 @@ namespace System.Threading.Tasks
                 if (!_task.Reusable)
                     return _task.Result;
                 _task.CheckVersion(_version);
-                TResult result = _task.Result;
+                // Freed for its next use before throwing too: a canceled
+                // channel wait that throws here would keep it for good.
+                _task.WaitDone();
+                Exception? failure = _task.Failure;
+                TResult result = _task._result;
                 _task.Release();
+                if (failure != null)
+                    throw failure;
                 return result;
             }
         }
@@ -198,8 +204,12 @@ namespace System.Runtime.CompilerServices
             if (m_task == null)
                 return;
             m_task.CheckVersion(_version);
-            m_task.Wait();
+            // Freed before throwing, as ValueTask<T>.Result does.
+            m_task.WaitDone();
+            Exception? failure = m_task.Failure;
             m_task.Release();
+            if (failure != null)
+                throw failure;
         }
 
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task ?? Task.CompletedTask, continuation);
