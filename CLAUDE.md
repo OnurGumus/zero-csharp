@@ -90,6 +90,9 @@ Report test results as they were: what ran, on which targets, what failed, what 
 - **Object scope checks**: statics pointing into a freed scope, double `Dispose`, wrong arena.
   A lambda or object made lazily and stored in a static must be made in a static constructor or
   under `ObjectAllocator.Lasting()`.
+- **Lazy instance fields** (`scripts/static-stores/check.sh`, `allowed-fields.txt`, CI): a field
+  filled with a new object after construction must use the owner's home allocator
+  (`CollectionHome`) or `Lasting()`; each allowed line says why, or names the pending fix.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.
 - **`dotnet/known-differences*.txt`.** Only where .NET is the one that differs or can't do it,

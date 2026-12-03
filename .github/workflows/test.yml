@@ -205,8 +205,10 @@ jobs:
       # Statics zerocore and lib/ fill on first use, outside a static
       # constructor and ObjectAllocator.Lasting(): filled for the first time
       # inside an object scope, they'd point into memory the scope frees.
+      # Also instance fields filled with a new object after construction,
+      # outside the owner's home allocator (scripts/static-stores/Fields.cs).
       # Reads the IL ./test.sh built (scripts/static-stores).
-      - name: Statics filled on first use
+      - name: Statics and fields filled on first use
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh

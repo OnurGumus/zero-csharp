@@ -301,14 +301,21 @@ namespace System.Threading.Tasks
                     Fiber.Wake(f, true);
                 }
             }
+            // One at a time, taken off the list as it's called: the ones not
+            // called yet stay on it, so an observer that one of them
+            // removes (WaitAsync canceled by a callback, which may then free
+            // its memory) is never called. After the last, the task isn't
+            // read again: a callback may end the scope it's in.
             Observer? o = _observers;
-            _observers = null;
             while (o != null)
             {
-                Observer? next = o.Next; // Completed may reuse o.Next
-                o.Next = null;
+                Observer? next = o.Next;
+                _observers = next;
+                o.Next = null; // Completed may reuse it
                 o.Completed(this);
-                o = next;
+                if (next == null)
+                    break;
+                o = _observers;
             }
             return true;
         }
@@ -339,11 +346,17 @@ namespace System.Threading.Tasks
             }
         }
 
-        // Ends the task as done ended: canceled, faulted, or completed.
+        // Ends the task as done ended: canceled, faulted, or completed. A
+        // fault passes to this task, which is the one awaited: done's counts
+        // as observed (as .NET's TrySetFromTask marks it handled), or it would
+        // be reported when Main returns although the program handled it.
         internal bool CompleteAs(Task done)
         {
             if (done._exception != null)
+            {
+                done.Observe();
                 return Fail(done._exception);
+            }
             return Complete(done._canceled);
         }
 
@@ -363,6 +376,28 @@ namespace System.Threading.Tasks
         {
             observer.Next = _observers;
             _observers = observer;
+        }
+
+        // Takes target's Forward off the observers, once target has stopped
+        // waiting for this task (WhenAny won by another, WaitAsync canceled):
+        // target and its Forward may be in an object scope that ends before
+        // this task completes.
+        internal void RemoveObserver(IObserved target)
+        {
+            Observer? previous = null;
+            for (Observer? o = _observers; o != null; o = o.Next)
+            {
+                if (o is Forward forward && forward.Target == target)
+                {
+                    if (previous == null)
+                        _observers = o.Next;
+                    else
+                        previous.Next = o.Next;
+                    o.Next = null;
+                    return;
+                }
+                previous = o;
+            }
         }
 
         /// <summary>
@@ -467,11 +502,18 @@ namespace System.Threading.Tasks
         /// <summary>A task with <paramref name="result"/>, already completed.</summary>
         public static Task<TResult> FromResult<TResult>(TResult result) => new Task<TResult>(result);
 
-        /// <summary>A task that completes after <paramref name="millisecondsDelay"/>. 0 or less: completed now.</summary>
+        /// <summary>
+        /// A task that completes after <paramref name="millisecondsDelay"/>: 0
+        /// completed now, -1 (Timeout.Infinite) never, as in .NET.
+        /// </summary>
         public static Task Delay(int millisecondsDelay)
         {
-            if (millisecondsDelay <= 0)
+            if (millisecondsDelay < -1)
+                throw new ArgumentOutOfRangeException(nameof(millisecondsDelay));
+            if (millisecondsDelay == 0)
                 return CompletedTask;
+            if (millisecondsDelay == -1)
+                return new Task();
             return DelayTimer.Add(millisecondsDelay);
         }
 
@@ -690,16 +732,16 @@ namespace System.Threading.Tasks
         /// <summary>A task that completes when the first of <paramref name="tasks"/> does: its result is that task.</summary>
         public static Task<Task> WhenAny(params Task[] tasks)
         {
-            WhenAnyTask<Task> any = new WhenAnyTask<Task>();
-            any.Watch(tasks);
+            WhenAnyTask<Task> any = new WhenAnyTask<Task>(tasks);
+            any.Watch();
             return any;
         }
 
         /// <summary>A task that completes when the first of <paramref name="tasks"/> does: its result is that task.</summary>
         public static Task<Task<TResult>> WhenAny<TResult>(params Task<TResult>[] tasks)
         {
-            WhenAnyTask<Task<TResult>> any = new WhenAnyTask<Task<TResult>>();
-            any.Watch(tasks);
+            WhenAnyTask<Task<TResult>> any = new WhenAnyTask<Task<TResult>>(tasks);
+            any.Watch();
             return any;
         }
 
@@ -808,12 +850,13 @@ namespace System.Threading.Tasks
         /// <summary>Faults the task with <paramref name="exception"/> (an OperationCanceledException cancels it). Stops the program if it had already completed.</summary>
         public void SetException(Exception exception)
         {
+            OwnThread.Check(_thread);
             if (!_task.Fail(exception ?? throw new ArgumentNullException(nameof(exception))))
                 Environment.FailFast("TaskCompletionSource.SetException: the task has already completed");
         }
 
         /// <summary>Faults the task. False if it had already completed.</summary>
-        public bool TrySetException(Exception exception) => _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
+        public bool TrySetException(Exception exception) => OwnThread.Check(_thread) && _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
     }
 
     /// <summary>A task with a result, completed by hand: SetResult.</summary>
@@ -857,12 +900,13 @@ namespace System.Threading.Tasks
         /// <summary>Faults the task with <paramref name="exception"/> (an OperationCanceledException cancels it). Stops the program if it had already completed.</summary>
         public void SetException(Exception exception)
         {
+            OwnThread.Check(_thread);
             if (!_task.Fail(exception ?? throw new ArgumentNullException(nameof(exception))))
                 Environment.FailFast("TaskCompletionSource.SetException: the task has already completed");
         }
 
         /// <summary>Faults the task. False if it had already completed.</summary>
-        public bool TrySetException(Exception exception) => _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
+        public bool TrySetException(Exception exception) => OwnThread.Check(_thread) && _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
     }
 
 
@@ -935,6 +979,9 @@ namespace System.Threading.Tasks
 
         [ThreadStatic] static DelayTimer? t_first, t_last;
         [ThreadStatic] static bool t_fiber;
+        // The fiber is in its own sleep, until the first is due: not in one
+        // a Due callback went into, which mustn't be cut short.
+        [ThreadStatic] static bool t_idle;
         [ThreadStatic] static unsafe Fiber.Record* t_record;
 
         internal static int Milliseconds(TimeSpan delay)
@@ -1062,7 +1109,7 @@ namespace System.Threading.Tasks
             unsafe
             {
                 // SAFETY: the timer fiber's record, alive while t_fiber.
-                if (t_record != null && t_record != Fiber.CurrentRecord)
+                if (t_idle && t_record != null && t_record != Fiber.CurrentRecord)
                     Fiber.WakeEarly(t_record);
             }
         }
@@ -1081,7 +1128,11 @@ namespace System.Threading.Tasks
                     due.Due();
                 }
                 if (t_first != null)
+                {
+                    t_idle = true;
                     Fiber.Sleep((t_first._due - now + 999_999) / 1_000_000);
+                    t_idle = false;
+                }
             }
             unsafe { t_record = null; } // SAFETY: a plain store
             t_fiber = false;
@@ -1130,7 +1181,14 @@ namespace System.Threading.Tasks
         CancellationTokenRegistration _registration;
 
         // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
-        static readonly Action<object?> s_canceled = static w => ((WaitAsyncTask<TResult>)w!).Complete(true);
+        static readonly Action<object?> s_canceled = static w => ((WaitAsyncTask<TResult>)w!).Canceled();
+
+        // The token won: the task waited for no longer tells this one.
+        void Canceled()
+        {
+            task.RemoveObserver(this);
+            Complete(true);
+        }
 
         internal void Start(CancellationToken token)
         {
@@ -1160,7 +1218,8 @@ namespace System.Threading.Tasks
 
     sealed class Forward(IObserved target) : Observer
     {
-        internal override void Completed(Task task) => target.Completed(task);
+        internal readonly IObserved Target = target;
+        internal override void Completed(Task task) => Target.Completed(task);
     }
 
     interface IObserved
@@ -1278,23 +1337,50 @@ namespace System.Threading.Tasks
 
     sealed class WhenAnyTask<TTask> : Task<TTask>, IObserved where TTask : Task
     {
-        internal void Watch(TTask[] tasks)
+        // The tasks watched, to leave the others once one has completed: a
+        // copy, since the caller may change its array after WhenAny returns.
+        // Made in the constructor, so it's in the same memory as the task
+        // (scripts/static-stores).
+        TTask[]? _watched;
+
+        internal WhenAnyTask(TTask[] tasks)
         {
             if (tasks.Length == 0)
                 Environment.FailFast("Task.WhenAny: no tasks");
-            foreach (TTask t in tasks)
+            var watched = new TTask[tasks.Length];
+            for (int i = 0; i < watched.Length; i++)
+                watched[i] = tasks[i];
+            _watched = watched;
+        }
+
+        internal void Watch()
+        {
+            TTask[] watched = _watched!;
+            foreach (TTask t in watched)
                 if (t.IsCompleted)
                 {
                     TrySetResult(t);
                     return;
                 }
-            foreach (TTask t in tasks)
+            foreach (TTask t in watched)
                 t.AddObserver(new Forward(this));
         }
 
-        // The first to complete wins; later ones find the task done.
+        // The first to complete wins, and the others stop telling this task
+        // (as .NET removes its continuations from them): this task and its
+        // Forwards may be in an object scope that ends before they complete.
+        // They're left before the result is set, which runs this task's own
+        // callbacks: one may end that scope, or throw.
         public void Completed(Task task)
         {
+            if (IsCompleted)
+                return;
+            TTask[]? watched = _watched;
+            _watched = null;
+            if (watched != null)
+                foreach (TTask t in watched)
+                    if (t != task)
+                        t.RemoveObserver(this);
             unsafe { TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)); } // SAFETY: only tasks of this type are given this observer
         }
     }
