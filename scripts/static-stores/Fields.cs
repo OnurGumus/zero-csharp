@@ -160,14 +160,16 @@ sealed partial class Module
         return result;
     }
 
-    // ObjectAllocator.Lasting() and CollectionHome.Enter(): until the scope
-    // they return is disposed, new objects go for good or to the owner's
+    // ObjectAllocator.Lasting(), CollectionHome.Enter() and the sockets'
+    // ObjectHome.Enter(): until the scope they return is disposed, new objects go for good or to the owner's
     // home. ObjectAllocator.Set isn't counted: it opens arena scopes too.
     bool Routes(Instruction i) => IsCall(i) && Method(i.Token) is
-        ("System.Runtime.ObjectAllocator", "Lasting") or ("System.Collections.Generic.CollectionHome", "Enter");
+        ("System.Runtime.ObjectAllocator", "Lasting") or ("System.Collections.Generic.CollectionHome", "Enter")
+        or ("System.Net.Sockets.ObjectHome", "Enter");
 
     bool EndsRouting(Instruction i) => IsCall(i) && Method(i.Token) is
-        ("System.Runtime.ObjectAllocator/LastingScope", "Dispose") or ("System.Collections.Generic.CollectionHome/Scope", "Dispose");
+        ("System.Runtime.ObjectAllocator/LastingScope", "Dispose") or ("System.Collections.Generic.CollectionHome/Scope", "Dispose")
+        or ("System.Net.Sockets.ObjectHome/Scope", "Dispose");
 
     // A compiler-made type that holds a method's state: an async method's or
     // iterator's state machine (<M>d__N), or a lambda's display class
