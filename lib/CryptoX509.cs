@@ -23,6 +23,7 @@
 using System;
 using System.Net;
 using System.Security.Cryptography;
+using Zero.Trust;
 
 namespace System.Security.Cryptography.X509Certificates;
 
@@ -567,16 +568,22 @@ public sealed class X509Certificate2 : X509Certificate
     {
         if (hostname == null)
             throw new ArgumentNullException(nameof(hostname));
-        ReadOnlySpan<char> host = hostname;
-        if (host.Length > 0 && host[host.Length - 1] == '.')
-            host = host.Slice(0, host.Length - 1);
-        if (host.IsEmpty)
-            return false;
+        if (!TryGetServerName(hostname, out ServerName name))
+            throw new ArgumentException("The provided value is not a valid DNS hostname or IP Address.", nameof(hostname));
+        return Matches(name, allowWildcards, allowCommonName);
+    }
 
-        // An IP address matches only an iPAddress entry, byte for byte.
-        bool isAddress = IPAddress.TryParse(host, out IPAddress address);
-        byte[] addressBytes = isAddress ? address.GetAddressBytes() : null;
+    // A host as a client gives it, as a name to check certificates against:
+    // false for null, "" and what is neither an IP address nor a DNS name.
+    internal static bool TryGetServerName(string host, out ServerName name)
+    {
+        byte[] address = host != null && IPAddress.TryParse(host, out IPAddress parsed) ? parsed.GetAddressBytes() : null;
+        return ServerName.TryCreate(host, address, out name);
+    }
 
+    // MatchesHostname for a name that is known to be valid (fsharp/trust/).
+    internal bool Matches(ServerName name, bool allowWildcards = true, bool allowCommonName = true)
+    {
         bool anyNames = false;
         DerReader list = new DerReader(_raw.AsSpan(_sanStart, _sanLength));
         while (list.HasData)
@@ -585,77 +592,29 @@ public sealed class X509Certificate2 : X509Certificate
             if (tag == DerReader.ContextPrimitive(2))
             {
                 anyNames = true;
-                if (!isAddress && HostMatches(value, host, allowWildcards))
+                if (name.MatchesDnsName(value, allowWildcards))
                     return true;
             }
             else if (tag == DerReader.ContextPrimitive(7))
             {
                 anyNames = true;
-                if (isAddress && DerReader.Same(value, addressBytes))
+                if (name.MatchesAddress(value))
                     return true;
             }
         }
-        if (anyNames || !allowCommonName || isAddress)
+        if (anyNames || !allowCommonName || name.IsAddress)
             return false;
         string commonName = DistinguishedName.Find(SubjectEncoded, DistinguishedName.CommonName);
         if (commonName == null)
             return false;
-        Span<byte> name = commonName.Length <= 256 ? stackalloc byte[commonName.Length] : new byte[commonName.Length];
+        Span<byte> pattern = commonName.Length <= 256 ? stackalloc byte[commonName.Length] : new byte[commonName.Length];
         for (int i = 0; i < commonName.Length; i++)
         {
             if (commonName[i] > 0x7F)
                 return false;
-            name[i] = (byte)commonName[i];
+            pattern[i] = (byte)commonName[i];
         }
-        return HostMatches(name, host, allowWildcards);
-    }
-
-    // A DNS name from the certificate (ASCII) against the host name.
-    static bool HostMatches(ReadOnlySpan<byte> pattern, ReadOnlySpan<char> host, bool allowWildcards)
-    {
-        if (pattern.Length > 0 && pattern[pattern.Length - 1] == '.')
-            pattern = pattern.Slice(0, pattern.Length - 1);
-        if (pattern.IsEmpty)
-            return false;
-        if (pattern.Length >= 2 && pattern[0] == '*' && pattern[1] == '.')
-        {
-            if (!allowWildcards)
-                return false;
-            // "*." then at least two labels: no "*.com".
-            ReadOnlySpan<byte> rest = pattern.Slice(2);
-            if (IndexOf(rest, '.') < 0 || IndexOf(rest, '*') >= 0)
-                return false;
-            int dot = host.IndexOf('.');
-            if (dot <= 0)
-                return false;
-            return SameIgnoringCase(rest, host.Slice(dot + 1));
-        }
-        if (IndexOf(pattern, '*') >= 0)
-            return false; // partial wildcards ("w*.example.com") aren't honoured
-        return SameIgnoringCase(pattern, host);
-    }
-
-    static int IndexOf(ReadOnlySpan<byte> text, char c)
-    {
-        for (int i = 0; i < text.Length; i++)
-            if (text[i] == c)
-                return i;
-        return -1;
-    }
-
-    static bool SameIgnoringCase(ReadOnlySpan<byte> a, ReadOnlySpan<char> b)
-    {
-        if (a.Length != b.Length)
-            return false;
-        for (int i = 0; i < a.Length; i++)
-        {
-            int x = a[i], y = b[i];
-            if (x >= 'A' && x <= 'Z') x += 32;
-            if (y >= 'A' && y <= 'Z') y += 32;
-            if (x != y)
-                return false;
-        }
-        return true;
+        return name.MatchesDnsName(pattern, allowWildcards);
     }
 
     public override void Dispose() { }

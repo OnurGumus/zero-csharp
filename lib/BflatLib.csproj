@@ -2,9 +2,21 @@
   <!-- Editor support only (see Directory.Build.props). build.sh builds this as bin/BflatLib.dll. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
+    <!-- The F# code lib/ references (fsharp/trust/), built by
+         fsharp/build-core.sh against the zerocore ZeroCore.csproj makes. -->
+    <ZeroFSharpDir>$(MSBuildThisFileDirectory)obj/fsharp/</ZeroFSharpDir>
+    <ZeroEditorCore>$(MSBuildThisFileDirectory)../zerocore/obj/ZeroCore/bin/$(Configuration)/$(TargetFramework)/System.Private.CoreLib.dll</ZeroEditorCore>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
     <ProjectReference Include="../zerocore/ZeroCore.csproj" />
+    <ZeroTrustSource Include="../fsharp/trust/*.fs;../fsharp/core/*.fs;../fsharp/shim/*.cs;../fsharp/build-core.sh" />
+    <Reference Include="$(ZeroFSharpDir)ZeroTrust.dll" />
+    <Reference Include="$(ZeroFSharpDir)FSharp.Core.dll" />
+    <Reference Include="$(ZeroFSharpDir)System.Runtime.Extensions.dll" />
   </ItemGroup>
+  <Target Name="ZeroBuildTrust" AfterTargets="ResolveProjectReferences" BeforeTargets="ResolveAssemblyReferences"
+          Inputs="@(ZeroTrustSource);$(ZeroEditorCore)" Outputs="$(ZeroFSharpDir)ZeroTrust.dll">
+    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)../fsharp/build-core.sh&quot; &quot;$(ZeroEditorCore)&quot; - &quot;$(ZeroFSharpDir)&quot;" />
+  </Target>
 </Project>

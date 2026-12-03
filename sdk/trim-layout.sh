@@ -42,7 +42,7 @@ if [ "$arch" != "$HOST_ARCH" ]; then
     echo "      ZERO_HOSTS=\"$hosts\" (sdk/pack.sh, sdk/test/run.sh)." >&2
 fi
 ensure_image "$arch"
-docker run --rm --platform "$platform" -v "$PWD:/w" -v "$layout:/bflat:ro" -v "$out:/out" -w /w "bflat-zero-build:2-$arch" bash -c '
+docker run --rm --platform "$platform" -v "$PWD:/w" -v "$layout:/bflat:ro" -v "$out:/out" -w /w "bflat-zero-build:3-$arch" bash -c '
 set -euo pipefail
 (apt-get update -qq && apt-get install -y -qq strace) > /dev/null 2>&1
 P='"$payload"'

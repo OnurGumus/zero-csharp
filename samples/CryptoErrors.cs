@@ -251,6 +251,44 @@ public static class Program
             Q = new ECPoint { X = new byte[32], Y = new byte[32] },
         })) is CryptographicException);
         Check("chain of null", Catch.Run(() => new X509Chain().Build(null)) is ArgumentException and not ArgumentNullException);
+        // What isn't a DNS name or an IP address, as .NET 11 refuses it.
+        X509Certificate2 host = X509Certificate2.CreateFromPem(HostPem);
+        Check("host null", Catch.Run(() => host.MatchesHostname(null)) is ArgumentNullException);
+        Check("host empty", NotAHost(host, ""));
+        Check("host dot", NotAHost(host, "."));
+        Check("host empty label", NotAHost(host, "a..b"));
+        Check("host two final dots", NotAHost(host, "a.b.."));
+        Check("host leading hyphen", NotAHost(host, "-a"));
+        Check("host leading underscore", NotAHost(host, "_a"));
+        Check("host wildcard", NotAHost(host, "*.example.test"));
+        Check("host space", NotAHost(host, "a b"));
+        Check("host slash", NotAHost(host, "a/b"));
+        Check("host long label", NotAHost(host, new string('a', 64)));
+        Check("host long non-ASCII label", NotAHost(host, new string('\u00E9', 60) + ".test"));
+        Check("host long wide label", NotAHost(host, new string('\u4E2D', 30) + ".test"));
+        Check("host NUL", NotAHost(host, "\u0000.example.test"));
+        Check("host C1 control", NotAHost(host, "a\u0085b.test"));
         Section("Certificate refusals");
     }
+
+    static bool NotAHost(X509Certificate2 certificate, string host)
+        => Catch.Run(() => certificate.MatchesHostname(host)) is ArgumentException and not ArgumentNullException;
+
+    const string HostPem = """
+        -----BEGIN CERTIFICATE-----
+        MIICUjCCAdigAwIBAgIJAO0g1kvrt505MAoGCCqGSM49BAMDMDsxCzAJBgNVBAYT
+        AlVTMRIwEAYDVQQKDAlaZXJvIFRlc3QxGDAWBgNVBAMMD1plcm8gVGVzdCBDQSBF
+        MTAeFw0yNjAxMDEwMDAwMDBaFw0yNzAxMDEwMDAwMDBaMEAxCzAJBgNVBAYTAlVT
+        MRYwFAYDVQQKDA1FeGFtcGxlLCBJbmMuMRkwFwYDVQQDDBB3d3cuZXhhbXBsZS50
+        ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5R8PLvgQmsZNEbVmO6TmM241
+        YqJ+sNvrv8CIsko9/S/TCPE+gVTMb/mydoHn5hCRRQU9JH99Gp3xNk15s7pWW6OB
+        vzCBvDAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggr
+        BgEFBQcDATBHBgNVHREEQDA+ghB3d3cuZXhhbXBsZS50ZXN0ghIqLmFwaS5leGFt
+        cGxlLnRlc3SHBMAAAgeHECABDbgAAAAAAAAAAAAAAAcwHQYDVR0OBBYEFAVj1vxk
+        LJ0fjGQyJuyOuSwrTk2rMB8GA1UdIwQYMBaAFDw+e4OvfwWJt+pn96SiCiuJ4/MG
+        MAoGCCqGSM49BAMDA2gAMGUCMHGtq9dkkwuXgnxphLz+Yz/aTAFA1jOX/xKDGHg2
+        OcVuEDOY1NCfW1y7TeEkkmetsQIxALccmlVyax17WFZ/TpAdtHqtY8/Hi3aZzZ9w
+        RkcLl70q7VLMAcxwUwN1p9dE4/Z9Tw==
+        -----END CERTIFICATE-----
+        """;
 }

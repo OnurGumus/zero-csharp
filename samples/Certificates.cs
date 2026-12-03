@@ -229,6 +229,17 @@ public static class Program
         Check("IPv4", leaf.MatchesHostname("192.0.2.7"));
         Check("IPv6", leaf.MatchesHostname("2001:db8:0::7"));
         Check("other address", !leaf.MatchesHostname("192.0.2.8"));
+        // Names .NET 11 takes as names (CryptoErrors has the ones it refuses).
+        Check("underscore", !leaf.MatchesHostname("a_b.example.test"));
+        Check("final hyphen", !leaf.MatchesHostname("a-.example.test"));
+        Check("non-ASCII", !leaf.MatchesHostname("\u00E9.example.test"));
+        Check("63-letter label", !leaf.MatchesHostname(new string('a', 63)));
+        Check("bracketed IPv6", !leaf.MatchesHostname("[::1]"));
+        Check("59 non-ASCII letters", !leaf.MatchesHostname(new string('\u00E9', 59) + ".test"));
+        Check("29 wide letters", !leaf.MatchesHostname(new string('\u4E2D', 29) + ".test"));
+        Check("non-ASCII first", !leaf.MatchesHostname("\u00A0a.test"));
+        Check("ideographic dots", !leaf.MatchesHostname("www\u3002example\u3002test"));
+        Check("final ideographic dot", !leaf.MatchesHostname("www.example.test\u3002"));
         // With alternative names, the common name doesn't count.
         X509Certificate2 rsaLeaf = X509Certificate2.CreateFromPem(LeafRsaPem);
         Check("alternative name", rsaLeaf.MatchesHostname("rsa.example.test"));
