@@ -18,6 +18,11 @@ on:
   # tests); one that changes only what no job reads skips the rest (see
   # changes).
   pull_request:
+  # The merge queue (master's ruleset) runs it again on each pull request
+  # merged with master and the pull requests queued ahead of it: two that
+  # pass alone can fail together. changes finds no pull request there, so
+  # every job runs but macOS's (see mac-objects).
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -408,8 +413,12 @@ jobs:
 
   # macOS runners have no Docker to run bflat in, so bflat compiles the
   # samples to Mach-O object files here, and the macos job links and runs them.
+  # Not in the merge queue: macOS runners are scarce (a cancel would drop the
+  # pull request from the queue), the pull request's own run passed here, and
+  # master's run after the merge runs them again.
   mac-objects:
     needs: bflat
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -445,6 +454,7 @@ jobs:
 
   macos:
     needs: mac-objects
+    if: github.event_name != 'merge_group'
     runs-on: macos-latest # Apple Silicon
     steps:
       - uses: actions/checkout@v4
@@ -574,8 +584,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
           # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request.
-          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
+          # compare with; they were checked in the pull request. The merge
+          # queue only records them too: it can't see size-ok, and it holds
+          # the growth of the pull requests queued ahead as well.
+          SIZE_CHECK: ${{ (github.event_name == 'push' || github.event_name == 'merge_group') && 'record' || 'check' }}
         run: xvfb-run -a ./test.sh --c64
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -697,8 +709,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
           # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request.
-          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
+          # compare with; they were checked in the pull request. The merge
+          # queue only records them too: it can't see size-ok, and it holds
+          # the growth of the pull requests queued ahead as well.
+          SIZE_CHECK: ${{ (github.event_name == 'push' || github.event_name == 'merge_group') && 'record' || 'check' }}
         run: ./test.sh --r4
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'

@@ -7,7 +7,8 @@ namespace System
     // string's searching members and the small ones around them, with .NET 11's
     // overloads, checks and answers (dotnet/runtime's String.Searching.cs). The
     // char overloads without a StringComparison are ordinal, and so are the Rune
-    // ones; the string overloads without one use the current culture, which is
+    // ones and Contains(string). StartsWith, EndsWith, IndexOf and LastIndexOf
+    // with a string and no StringComparison use the current culture, which is
     // ordinal until a program sets CurrentCulture (see StringOps). None of the
     // searches allocate.
     public sealed partial class String
@@ -114,6 +115,19 @@ namespace System
         {
             if (comparisonType == StringComparison.Ordinal)
                 return IndexOf(value, startIndex, count);
+            if (comparisonType == StringComparison.OrdinalIgnoreCase)
+            {
+                // .NET checks this one with its own messages (the culture
+                // comparisons' come from CompareInfo).
+                if (startIndex < 0)
+                    RangeFailure.Negative("startIndex", startIndex);
+                if (startIndex > _stringLength)
+                    RangeFailure.GreaterThan("startIndex", startIndex, _stringLength);
+                if (count < 0)
+                    RangeFailure.Negative("count", count);
+                if (count > _stringLength - startIndex)
+                    RangeFailure.GreaterThan("count", count, _stringLength - startIndex);
+            }
             return StringOps.IndexOf(this, value, startIndex, count, comparisonType);
         }
 
@@ -140,10 +154,14 @@ namespace System
 
         public int IndexOf(Rune value, int startIndex, int count, StringComparison comparisonType)
         {
-            if ((uint)startIndex > (uint)_stringLength)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
-            if ((uint)count > (uint)(_stringLength - startIndex))
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
+            if (startIndex < 0)
+                RangeFailure.Negative("startIndex", startIndex);
+            if (startIndex > _stringLength)
+                RangeFailure.GreaterThan("startIndex", startIndex, _stringLength);
+            if (count < 0)
+                RangeFailure.Negative("count", count);
+            if (count > _stringLength - startIndex)
+                RangeFailure.GreaterThan("count", count, _stringLength - startIndex);
             Span<char> chars = stackalloc char[2];
             int found = StringOps.IndexOf(Slice(startIndex, count), chars.Slice(0, value.EncodeToUtf16(chars)), comparisonType);
             return found < 0 ? found : found + startIndex;
@@ -201,12 +219,14 @@ namespace System
             {
                 // .NET checks this one strictly: no startIndex == Length, which
                 // the culture comparisons take as the last char.
-                if (startIndex < 0 || startIndex >= _stringLength)
-                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
+                if (startIndex < 0)
+                    RangeFailure.Negative("startIndex", startIndex);
+                if (startIndex >= _stringLength)
+                    RangeFailure.GreaterThanOrEqual("startIndex", startIndex, _stringLength);
                 if (count < 0)
-                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
+                    RangeFailure.Negative("count", count);
                 if (startIndex + 1 - count < 0)
-                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startSearchAt')");
+                    RangeFailure.Negative("startSearchAt", startIndex + 1 - count);
             }
             return StringOps.LastIndexOf(this, value, startIndex, count, comparisonType);
         }
@@ -237,13 +257,13 @@ namespace System
             if (_stringLength == 0)
                 return -1;
             if (startIndex < 0)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
+                RangeFailure.LessThan("startIndex", startIndex, 0);
             if (count < 0)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
+                RangeFailure.LessThan("count", count, 0);
             if (startIndex - count + 1 < 0)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex - count + 1')");
+                RangeFailure.LessThan("startIndex - count + 1", startIndex - count + 1, 0);
             if (startIndex >= _stringLength)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
+                RangeFailure.GreaterThanOrEqual("startIndex", startIndex, _stringLength);
             int from = startIndex - count + 1;
             Span<char> chars = stackalloc char[2];
             int found = StringOps.LastIndexOf(Slice(from, count), chars.Slice(0, value.EncodeToUtf16(chars)), comparisonType);
@@ -283,11 +303,15 @@ namespace System
             if (destination == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'destination\')");
             if (count < 0)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
-            if (sourceIndex < 0 || count > _stringLength - sourceIndex)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'sourceIndex')");
-            if (destinationIndex > destination.Length - count || destinationIndex < 0)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'destinationIndex')");
+                RangeFailure.Negative("count", count);
+            if (sourceIndex < 0)
+                RangeFailure.Negative("sourceIndex", sourceIndex);
+            if (count > _stringLength - sourceIndex)
+                RangeFailure.GreaterThan("sourceIndex", count, _stringLength - sourceIndex); // as .NET: count, named sourceIndex
+            if (destinationIndex > destination.Length - count)
+                RangeFailure.GreaterThan("destinationIndex", destinationIndex, destination.Length - count);
+            if (destinationIndex < 0)
+                RangeFailure.Negative("destinationIndex", destinationIndex);
             Slice(sourceIndex, count).CopyTo(new Span<char>(destination, destinationIndex, count));
         }
 
@@ -312,12 +336,14 @@ namespace System
 
         public char[] ToCharArray(int startIndex, int length)
         {
-            if ((uint)startIndex > (uint)_stringLength || startIndex > _stringLength - length)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
+            if ((uint)startIndex > (uint)_stringLength)
+                RangeFailure.GreaterThan("startIndex", (uint)startIndex, (uint)_stringLength); // as .NET: compared as uint
+            if (startIndex > _stringLength - length)
+                RangeFailure.GreaterThan("startIndex", startIndex, _stringLength - length);
             if (length <= 0)
             {
                 if (length < 0)
-                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'length')");
+                    RangeFailure.Negative("length", length);
                 return Array.Empty<char>(); // shared, as .NET's: nothing allocated
             }
             char[] chars = new char[length];

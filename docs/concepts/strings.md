@@ -18,9 +18,10 @@ zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `string
 [Change case and compare](#change-case-and-compare)). It has .NET 11's searches too, with all their
 overloads for `char`, `string` and `Rune`: `Contains`, `StartsWith`, `EndsWith`, `IndexOf`,
 `LastIndexOf`, `IndexOfAny` and `LastIndexOfAny`, plus `CopyTo`, `TryCopyTo` and `ToCharArray`. As in
-.NET, the ones that take a `string` and no `StringComparison` follow the current culture, which
-compares ordinally until a program sets `CultureInfo.CurrentCulture`; pass
-`StringComparison.Ordinal` to compare char by char whatever the culture. String literals, static
+.NET, `StartsWith`, `EndsWith`, `IndexOf` and `LastIndexOf` with a `string` and no
+`StringComparison` follow the current culture, which compares ordinally until a program sets
+`CultureInfo.CurrentCulture`; `Contains(string)` and the `char` and `Rune` overloads always compare
+ordinally. Pass `StringComparison.Ordinal` to compare char by char whatever the culture. String literals, static
 string fields and static string arrays work. `a + b`
 works too, but it allocates with `calloc` and is never freed, like every allocation the core library
 makes outside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena). Use it for
@@ -83,6 +84,13 @@ inside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena) i
 frees it with everything else when it is reset. So `s.Trim()` or `line.Split(',')` in a loop that
 runs for the program's life should either work on spans (`s.AsSpan().Trim()`,
 `line.AsSpan().Split(',')`) or put each round's strings in an arena it resets.
+
+`lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
+`IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
+forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `Trim` with given
+characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
+a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
+provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
 
 Parsing works on spans too. `int.Parse`, `double.TryParse` and the other numbers' `Parse` and
 `TryParse` take a `ReadOnlySpan<char>` as well as a string, and read what .NET reads in the invariant

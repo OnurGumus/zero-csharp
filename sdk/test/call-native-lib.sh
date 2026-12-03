@@ -8,8 +8,9 @@
 # Usage:  sdk/test/call-native-lib.sh <library>
 #         sdk/test/call-native-lib.sh two <copy a> <copy b>   (two copies, separate state)
 #         sdk/test/call-native-lib.sh area <library>          (nl_rect_area, with a zero library referenced)
+#         sdk/test/call-native-lib.sh unload <library>        (fixtures/nativelib-unload, loaded and unloaded)
 # Env:    ZERO_CALLER_DIR   the caller project (default: the fixture)
-# Exit:   0 when the output is as expected.
+# Exit:   0 when the caller exits with 0 and its output is as expected.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 caller=${ZERO_CALLER_DIR:-$here/fixtures/nativelib-caller}
@@ -26,12 +27,23 @@ fi
 if [ "${1:-}" = area ]; then
     expected="area 6"
     out=$(dotnet "$(native "$out_dir/nativelib-caller.dll")" area "$(native "$(full "$2")")" 2>&1 | tr -d '\r')
+elif [ "${1:-}" = unload ]; then
+    expected=$(printf 'unload 1500\nthread ok')
+    out=$(dotnet "$(native "$out_dir/nativelib-caller.dll")" unload "$(native "$(full "$2")")" 2>&1 | tr -d '\r')
 elif [ "${1:-}" = two ]; then
     expected="two 3 1"
     out=$(dotnet "$(native "$out_dir/nativelib-caller.dll")" two "$(native "$(full "$2")")" "$(native "$(full "$3")")" 2>&1 | tr -d '\r')
 else
     expected=$(tr -d '\r' < "$caller/expected.txt")
     out=$(ZERO_NATIVE_LIB="$(native "$(full "${1:?library}")")" dotnet "$(native "$out_dir/nativelib-caller.dll")" 2>&1 | tr -d '\r')
+fi
+# The caller's exit status too: a crash after the expected lines (a thread or
+# the process ending) is a failure.
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo "call-native-lib: $* exited with $status:"
+    echo "$out"
+    exit 1
 fi
 if [ "$out" != "$expected" ]; then
     echo "call-native-lib: unexpected output from $*:"

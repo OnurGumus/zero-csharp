@@ -498,6 +498,25 @@ public static class Program
         Check(e is ArgumentOutOfRangeException && e.Message.StartsWith("Index was out of range."), "string.IndexOf refuses a start past the end");
         e = Catch.Run(() => abc.Contains((string)null));
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'value')", "string.Contains(null) throws ArgumentNullException");
+        // .NET 11's messages for these checks, with the value that was wrong.
+        e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), -1));
+        Check(e?.Message == "startIndex ('-1') must be a non-negative value. (Parameter 'startIndex')\nActual value was -1.",
+            "string.IndexOf(Rune) names a negative start as .NET does");
+        e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), 4));
+        Check(e?.Message == "startIndex ('4') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4.",
+            "string.IndexOf(Rune) names a start past the end as .NET does");
+        e = Catch.Run(() => abc.LastIndexOf(new System.Text.Rune('a'), 3));
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+            "string.LastIndexOf(Rune) names a start at the end as .NET does");
+        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+            "string.LastIndexOf(char) ignoring case names its start as .NET does");
+        e = Catch.Run(() => abc.CopyTo(1, new char[5], 0, 3));
+        Check(e?.Message == "sourceIndex ('3') must be less than or equal to '2'. (Parameter 'sourceIndex')\nActual value was 3.",
+            "string.CopyTo names a count past the end as .NET does");
+        e = Catch.Run(() => abc.ToCharArray(-1, 1));
+        Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4294967295.",
+            "string.ToCharArray compares a negative start as uint, as .NET does");
         // A throw from inside string.Join's enumerator, after the text has
         // outgrown its stack buffer: Join's native buffer is freed by this mark.
         e = Catch.Run(() => string.Join(",", Parts()));

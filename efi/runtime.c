@@ -719,6 +719,14 @@ int pthread_key_create(u64 *key, void (*destructor)(void *))
     return 0;
 }
 
+// Only a native library deletes its keys, when it unloads, and UEFI has none:
+// zerocore's ZeroShutdownLibrary is in every program, unused.
+int pthread_key_delete(u64 key)
+{
+    (void)key;
+    return 0;
+}
+
 void *pthread_getspecific(u64 key) { return key < key_count ? key_values[key] : 0; }
 
 int pthread_setspecific(u64 key, void *value)

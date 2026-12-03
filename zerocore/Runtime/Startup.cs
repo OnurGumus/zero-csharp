@@ -90,6 +90,11 @@ namespace Internal.Runtime.CompilerHelpers
         // fields as a program's entry point does.
         [RuntimeExport("ZeroInitializeLibrary")]
         private static void InitializeLibrary() => InitializeCommandLineArgs(0, null);
+
+        // And this when it unloads (on Windows, not when the process ends):
+        // the thread-local keys it made are deleted (ThreadKeys).
+        [RuntimeExport("ZeroShutdownLibrary")]
+        private static void ShutdownLibrary() => ThreadKeys.Delete();
 #endif
 
         // What the compiler calls instead on Windows, where .NET's arguments
