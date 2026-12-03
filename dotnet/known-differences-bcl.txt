@@ -56,3 +56,4 @@ Timers|?one handler at a time: *|.NET's System.Timers.Timer may call Elapsed aga
 Timers|?three ticks: *|as "one tick"
 Sorting|the invariant culture ignores it, as .NET's invariant mode|with ICU, which the sample needs for its cultures, .NET's invariant culture applies NumericOrdering ("a2" before "a10"); zerocore's ignores it, as .NET does in its invariant globalization mode
 SortingRoot|(sample)|it tests a zero-mode build switch (ZeroIdeographOrders=false: Chinese, Japanese and Korean ideographs in the root order, for a smaller program), which .NET has no equivalent of: ICU sorts them in each culture's own order
+NetworkRaces|(sample)|it forces lib/'s socket races through test hooks built only with ZERO_TEST_HOOKS=1 (lib/TestHooks.cs) into lib/'s own fiber and wake-pipe code; .NET has neither the hooks nor that code
