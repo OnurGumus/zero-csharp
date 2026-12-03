@@ -15,10 +15,13 @@
 // code stays 0; `Tasks unobserved-exit` does the same but ends with
 // Environment.Exit(3), which must report it too. `Tasks full` releases a
 // semaphore past its maximum, `Tasks crossthread` completes a plain
-// TaskCompletionSource on another thread (where there are threads), and
-// `Tasks delay-in-scope` leaves a Task.Delay pending as the object scope
-// that made it ends (Arena.DebugChecks): each must end the program with a
-// message. test.sh checks them.
+// TaskCompletionSource on another thread (where there are threads), as
+// `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
+// and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
+// pending as the object scope that made it ends (Arena.DebugChecks): each
+// must end the program with a message. `Tasks forwarded` awaits faults
+// that Task.Run and WaitAsync passed on: nothing may be reported. test.sh
+// checks them.
 // Build: ./build.sh Tasks
 
 using System;
@@ -178,6 +181,14 @@ public static class Program
 
     static int s_voidCount;
 
+    // Waits, then takes what a cancel callback sends.
+    static async Task<int> TakeAfter(Channel<int> channel)
+    {
+        await Task.Delay(30);
+        channel.Receive(out int value);
+        return value;
+    }
+
     static async void Fire(int delay)
     {
         await Task.Delay(delay);
@@ -239,6 +250,7 @@ public static class Program
     static ThreadCompletionSource<int>? s_raced;
     static int s_wins, s_tried;
     static TaskCompletionSource<int>? s_plain;
+    static TaskCompletionSource? s_plainNoResult;
 
     static void BusyFor(int ms)
     {
@@ -277,6 +289,8 @@ public static class Program
             case 0: CompleteElsewhere(); break;
             case 1: CompleteMany(); break;
             case 3: s_plain!.SetResult(1); break;
+            case 4: s_plain!.SetException(new IOException("set elsewhere")); break;
+            case 5: s_plainNoResult!.TrySetException(new IOException("set elsewhere")); break;
             default: Race(); break;
         }
         return null;
@@ -297,6 +311,8 @@ public static class Program
             case 0: CompleteElsewhere(); break;
             case 1: CompleteMany(); break;
             case 3: s_plain!.SetResult(1); break;
+            case 4: s_plain!.SetException(new IOException("set elsewhere")); break;
+            case 5: s_plainNoResult!.TrySetException(new IOException("set elsewhere")); break;
             default: Race(); break;
         }
     }
@@ -419,6 +435,156 @@ public static class Program
         semaphore.Release();
     }
 
+    // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
+    // it that complete only after the scope has ended: those tasks must not
+    // keep the observers the scope made, which it frees. The memory is
+    // handed out again at once, filled with 0xFF, so completing a task that
+    // still had one would call through garbage.
+    static bool ObserversLeaveWithTheirScope()
+    {
+        var pending = new TaskCompletionSource();
+        var pendingResult = new TaskCompletionSource<int>();
+        var pendingSwapped = new TaskCompletionSource();
+        Arena frame = Arena.Create(4096, "observers");
+        Arena.ObjectScope objects;
+        bool lost;
+        unsafe { objects = frame.OpenObjectScope(); } // SAFETY: what's made inside is done with before the block ends
+        using (objects)
+        {
+            Task winner = Task.WhenAny(pending.Task, Task.Delay(1)).Result;
+            var tokens = new CancellationTokenSource();
+            Task<int> gaveUp = pendingResult.Task.WaitAsync(tokens.Token);
+            tokens.Cancel();
+            // The caller's array changes after WhenAny: WhenAny still leaves
+            // the task that was in it.
+            Task[] watched = { pendingSwapped.Task, Task.Delay(1) };
+            Task<Task> any = Task.WhenAny(watched);
+            watched[0] = Task.CompletedTask;
+            lost = winner != pending.Task && gaveUp.IsCanceled && any.Result != pendingSwapped.Task;
+        }
+        byte[] filler;
+        unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
+        using (objects)
+            filler = new byte[2048];
+        filler.AsSpan().Fill(0xFF);
+        pending.SetResult();
+        pendingResult.SetResult(1);
+        pendingSwapped.SetResult();
+        bool untouched = true;
+        foreach (byte b in filler)
+            untouched &= b == 0xFF;
+        unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
+        return lost && untouched;
+    }
+
+    // An arena that a completion callback empties and fills again with 0xFF,
+    // while the task it observes is being completed: the memory of what was
+    // made in it is then garbage.
+    static Arena s_reused;
+    static byte[]? s_reusedFiller;
+    static CancellationTokenSource? s_reusedTokens;
+
+    static void EmptyTheArena()
+    {
+        s_reusedTokens?.Cancel();
+        unsafe { s_reused.Reset(); } // SAFETY: what was made in it isn't used after, by the program
+        Arena.ObjectScope objects;
+        unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: the filler lives until Destroy
+        using (objects)
+            s_reusedFiller = new byte[2048];
+        s_reusedFiller.AsSpan().Fill(0xFF);
+    }
+
+    static bool ReusedArenaUntouched()
+    {
+        bool untouched = true;
+        foreach (byte b in s_reusedFiller!)
+            untouched &= b == 0xFF;
+        s_reusedFiller = null;
+        s_reusedTokens = null;
+        unsafe { s_reused.Destroy(); } // SAFETY: nothing in it is used after
+        return untouched;
+    }
+
+    // A WaitAsync made in an arena on a task from outside, whose other
+    // observer, called first, cancels the WaitAsync and empties the arena:
+    // completing the task must not call the WaitAsync's freed observer.
+    static bool CallbackEndsAnotherObserversScope()
+    {
+        var pending = new TaskCompletionSource();
+        s_reused = Arena.Create(4096, "observers2");
+        Arena.ObjectScope objects;
+        unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
+        using (objects)
+        {
+            s_reusedTokens = new CancellationTokenSource();
+            _ = pending.Task.WaitAsync(s_reusedTokens.Token);
+        }
+        // Registered last, so called first.
+        pending.Task.GetAwaiter().OnCompleted(static () => EmptyTheArena());
+        pending.SetResult();
+        return ReusedArenaUntouched();
+    }
+
+    // A WhenAny made in an arena, whose own completion callback empties the
+    // arena: WhenAny must be done with its memory before telling anyone.
+    static bool WhenAnyCallbackEndsItsScope()
+    {
+        var pending = new TaskCompletionSource();
+        var gate = new TaskCompletionSource();
+        s_reused = Arena.Create(4096, "whenany2");
+        Arena.ObjectScope objects;
+        unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
+        using (objects)
+            Task.WhenAny(pending.Task, gate.Task).GetAwaiter().OnCompleted(static () => EmptyTheArena());
+        gate.SetResult();
+        pending.SetResult(); // must find no observer of the freed WhenAny
+        return ReusedArenaUntouched();
+    }
+
+    // CancelAfter's cancel runs a turn later, on its own fiber. TryReset in
+    // that turn stops it, as before the timer fired; and a source whose scope
+    // ended in that turn isn't touched. Both delays are due by the time
+    // Task.Delay's fiber runs again (BusyFor), the gate's first, so the
+    // waiting fiber runs before the cancel's.
+    static bool ResetBeforeTheCancelRuns()
+    {
+        Task gate = Task.Delay(10);
+        var source = new CancellationTokenSource();
+        source.CancelAfter(10);
+        BusyFor(30);
+        gate.Wait();
+        bool reset = source.TryReset();
+        Task.Delay(20).Wait(); // the cancel's fiber has had its turn
+        return reset && !source.IsCancellationRequested;
+    }
+
+    static bool SourceFreedBeforeTheCancelRuns()
+    {
+        Task gate = Task.Delay(10);
+        Arena frame = Arena.Create(4096, "cancel");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); } // SAFETY: nothing made inside is used after the block
+        using (objects)
+        {
+            var source = new CancellationTokenSource();
+            source.CancelAfter(10);
+            BusyFor(30);
+            gate.Wait();
+            source.Dispose();
+        }
+        byte[] filler; // zeros, where the source was: a Cancel would set its flag
+        unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
+        using (objects)
+            filler = new byte[1024];
+        Task.Delay(20).Wait();
+        bool untouched = true;
+        foreach (byte b in filler)
+            untouched &= b == 0;
+        unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
+        return untouched;
+    }
+
     // Under Arena.DebugChecks, a Task.Delay made in an object scope and still
     // pending when the scope ends stops the program: the timer fiber would
     // complete freed memory.
@@ -490,6 +656,38 @@ public static class Program
             StartThread(3);
             BusyFor(5000); // the other thread stops the program meanwhile
             return 0;
+        }
+        if (args.Length > 0 && (args[0] == "crossthread-fault" || args[0] == "crossthread-tryfault"))
+        {
+            // The same with SetException, and with the plain source's
+            // TrySetException.
+            s_plain = new TaskCompletionSource<int>();
+            s_plainNoResult = new TaskCompletionSource();
+            StartThread(args[0] == "crossthread-fault" ? 4 : 5);
+            BusyFor(5000); // the other thread stops the program meanwhile
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "forwarded")
+        {
+            // Faults that Task.Run of an async lambda and WaitAsync pass on
+            // from a task the program can't reach: awaiting the outer task
+            // observes them, so nothing is reported when Main returns.
+            Exception e1 = await Catch.RunAsync(() => Task.Run(async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("from Task.Run");
+            }));
+            Exception e2 = await Catch.RunAsync(() => Task.Run<int>(async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("from Task.Run<int>");
+            }));
+            var forwardedSource = new TaskCompletionSource();
+            Task forwardedWait = forwardedSource.Task.WaitAsync(new CancellationTokenSource().Token);
+            forwardedSource.SetException(new InvalidOperationException("from WaitAsync"));
+            Exception e3 = await Catch.RunAsync(() => forwardedWait);
+            return e1 is InvalidOperationException && e2 is InvalidOperationException
+                && e3 is InvalidOperationException ? 0 : 1;
         }
         if (args.Length > 0 && args[0] == "throw")
         {
@@ -711,6 +909,14 @@ public static class Program
         Check("Run doesn't wait for a canceled delay", runDidntWait);
         var tokens = new CancellationTokenSource();
         Check("Delay(-1) waits for the token", Task.Delay(-1, new CancellationToken(true)).IsCanceled);
+        // Without a token, -1 (Timeout.Infinite) never completes, as in .NET:
+        // a WhenAny with it is the other task's.
+        Task forever = Task.Delay(-1), foreverSpan = Task.Delay(Timeout.InfiniteTimeSpan);
+        Task soon = Task.Delay(10);
+        Check("Delay(-1) never completes", await Task.WhenAny(forever, foreverSpan, soon) == soon
+            && !forever.IsCompleted && !foreverSpan.IsCompleted);
+        Check("Delay(-5) throws", Catch.Run(() => Task.Delay(-5)) is ArgumentOutOfRangeException
+            && Catch.Run(() => Task.Delay(TimeSpan.FromMilliseconds(-5))) is ArgumentOutOfRangeException);
 
         // Callbacks: the last registered first; a removed one doesn't run.
         tokens = new CancellationTokenSource();
@@ -760,6 +966,19 @@ public static class Program
         never.SetResult(5);
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
+        Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
+        Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
+        Check("WhenAny is done with its memory before its callbacks", WhenAnyCallbackEndsItsScope());
+        Check("TryReset stops a CancelAfter that fired", ResetBeforeTheCancelRuns());
+        Check("a CancelAfter that fired leaves a disposed source", SourceFreedBeforeTheCancelRuns());
+
+        // CancelAfter's callbacks run on a fiber of their own: one that
+        // blocks (until TakeAfter, which waits on a delay first, receives)
+        // doesn't hold up the other delays.
+        var handOff = new Channel<int>();
+        var timeout = new CancellationTokenSource(10);
+        timeout.Token.Register(() => handOff.Send(1));
+        Check("a cancel callback that blocks", await TakeAfter(handOff) == 1);
         End("Cancellation");
 
         // Fibers' own waits take a token too.
@@ -875,6 +1094,29 @@ public static class Program
         Check("ReceiveAsync canceled", gaveUp2.IsCanceled);
         Fiber.Spawn(quiet, static ch => ch.Send(9));
         Check("the channel still works", await quiet.ReceiveAsync() == 9);
+
+        // A canceled wait that throws when read frees its reused task: the
+        // next wait gets it (so the old ValueTask sees it running again),
+        // rather than a new one each time.
+        var cancelReceive = new CancellationTokenSource();
+        ValueTask<int> canceledReceive = quiet.ReceiveAsync(cancelReceive.Token);
+        cancelReceive.Cancel();
+        Exception readCanceled = Catch.Run(() => canceledReceive.Result, out int _);
+        ValueTask<int> nextReceive = quiet.ReceiveAsync();
+        Check("a canceled receive's task is reused", readCanceled is TaskCanceledException && !canceledReceive.IsCompleted);
+        Fiber.Spawn(quiet, static ch => ch.Send(10));
+        Check("and the next receive works", await nextReceive == 10);
+        var fullChannel = new Channel<int>(1);
+        fullChannel.Send(1);
+        var cancelSend = new CancellationTokenSource();
+        ValueTask canceledSend = fullChannel.SendAsync(2, cancelSend.Token);
+        cancelSend.Cancel();
+        Exception sendCanceled = await Catch.RunAsync(async () => await canceledSend);
+        ValueTask nextSend = fullChannel.SendAsync(3);
+        Check("a canceled send's task is reused", sendCanceled is TaskCanceledException && !canceledSend.IsCompleted);
+        Check("and the next send works", fullChannel.Receive(out int sent1) && sent1 == 1);
+        await nextSend;
+        Check("in order", fullChannel.Receive(out int sent3) && sent3 == 3);
         End("Channels, async");
 
         // Waits that loop forever allocate nothing per round: the timer and
@@ -1187,6 +1429,14 @@ public static class Program
             // Fiber.Run (inside await here) waits for calls still out.
             Task<int> stillOut = Task.RunOnThread(() => { Spin(20); return 5; });
             Check("waits for the call", await stillOut == 5);
+
+            // A throw there faults the task, as Task.Run's does in .NET.
+            Task<int> bad = Task.RunOnThread<int>(() => throw new InvalidOperationException("on the worker"));
+            await ((Task)bad).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Check("a throw faults the task", bad.IsFaulted && bad.Exception is InvalidOperationException);
+            Exception thrownThere = await Catch.RunAsync(() => Task.RunOnThread(() => { throw new FormatException("action"); }));
+            Check("and an Action's", thrownThere is FormatException && thrownThere.Message == "action");
+            Check("the pool still works", await Task.RunOnThread(() => 6) == 6);
         }
         End("RunOnThread");
         // ThreadCompletionSource (lib/ThreadCompletion.cs): completed on

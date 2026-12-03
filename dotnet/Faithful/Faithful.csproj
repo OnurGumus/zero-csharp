@@ -42,6 +42,8 @@
     <!-- lib/'s JsonSerializer is the program's: its [JsonSerializable] contexts
          get lib/'s generator, not .NET's (removed below). -->
     <ProjectReference Include="../../sdk/ZeroCSharp.Json/ZeroCSharp.Json.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- And its XmlSerializer: the code of each `new XmlSerializer(typeof(T))`, from lib/'s generator. -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <None Include="../out/libzerocompat.dylib" Link="libzerocompat.dylib" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/libzerocompat.dylib')" />
   </ItemGroup>
   <!-- .NET's System.Text.Json generator would write code for lib/'s

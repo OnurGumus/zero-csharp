@@ -708,6 +708,14 @@ public static class Program
         Check("Debug.Assert without DEBUG is removed", evaluated == 0);
         Section("caller info");
 
+        // Exceptions carry the exception that caused them.
+        var inner = new FormatException("bad digits");
+        var outer = new InvalidOperationException("could not read", inner);
+        Check("InnerException", outer.InnerException == inner && outer.Message == "could not read");
+        Check("no InnerException", new InvalidOperationException("x").InnerException == null);
+        Check("InvalidCastException", new InvalidCastException("cast").Message == "cast");
+        Section("inner exceptions");
+
         // Tuples of more than seven items: the eighth goes into Rest, a ValueTuple<T1>.
         var eight = (Opaque(1), 2, 3, 4, 5, 6, 7, Opaque(8));
         Check("tuple of 8", eight.Item1 == 1 && eight.Item8 == 8 && eight.Rest.Item1 == 8);

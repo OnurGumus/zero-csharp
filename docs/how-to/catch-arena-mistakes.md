@@ -394,8 +394,9 @@ Three more find mistakes that aren't about arena memory:
 - **Statics filled on first use, in the library.** A cache `lib/` or zerocore fills the first time it
   is used, inside an object scope, would point into memory the scope frees. The repository's CI reads
   their IL with `scripts/static-stores/check.sh` and reports every such store outside a static
-  constructor or `ObjectAllocator.Lasting()`. In your own code, `DebugChecks` catches the same
-  mistake when it happens.
+  constructor or `ObjectAllocator.Lasting()`. The same check reports instance fields an object fills
+  with something new after it was made (a cache, a regrown array) outside its home allocator. In
+  your own code, `DebugChecks` catches the static mistake when it happens.
 
 ## What the checks can't catch
 

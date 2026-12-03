@@ -73,6 +73,44 @@ public static class Program
         return same;
     }
 
+    // A StreamWriter with a buffer smaller than a piece of text writes the
+    // same bytes as the encoding does, surrogate pairs at every boundary.
+    static bool SmallBufferWritesAll()
+    {
+        var chars = new char[1000];
+        for (int i = 0; i < chars.Length; i++)
+            chars[i] = i % 7 == 3 ? '\uD83D' : i % 7 == 4 ? '\uDE00' : (char)('a' + i % 26);
+        string text = new string(chars);
+        var stream = new MemoryStream();
+        using (var writer = new StreamWriter(stream, System.Text.Encoding.Unicode, bufferSize: 16, leaveOpen: true))
+            writer.Write(text);
+        byte[] written = stream.ToArray();
+        byte[] expected = System.Text.Encoding.Unicode.GetBytes(text);
+        if (written.Length != expected.Length + 2)
+            return false;
+        for (int i = 0; i < expected.Length; i++)
+            if (written[i + 2] != expected[i])
+                return false;
+        return true;
+    }
+
+    // What a StreamWriter writes of "hé" in an encoding (null: its default), in hex.
+    static string Written(System.Text.Encoding encoding)
+    {
+        var stream = new MemoryStream();
+        using (var writer = encoding == null ? new StreamWriter(stream) : new StreamWriter(stream, encoding))
+            writer.Write("h\u00E9");
+        byte[] bytes = stream.ToArray();
+        var text = new System.Text.StringBuilder();
+        foreach (byte b in bytes)
+        {
+            if (text.Length > 0)
+                text.Append(' ');
+            text.Append(b.ToString("X2"));
+        }
+        return text.ToString();
+    }
+
     public static int Main()
     {
         File.Delete(Name);
@@ -231,6 +269,38 @@ public static class Program
         Check("cleaned up", !File.Exists(Name) && !File.Exists(Log));
         Section("Stream");
 
+        // StreamWriter writes in its encoding, with that encoding's byte order
+        // mark at the start of an empty stream (none for new StreamWriter(s)).
+        Check("StreamWriter: UTF-8 without a mark by default", Written(null) == "68 C3 A9");
+        Check("StreamWriter: Encoding.UTF8 marks", Written(System.Text.Encoding.UTF8) == "EF BB BF 68 C3 A9");
+        Check("StreamWriter: UTF8Encoding(false) doesn't", Written(new System.Text.UTF8Encoding(false)) == "68 C3 A9");
+        Check("StreamWriter: UTF-16", Written(System.Text.Encoding.Unicode) == "FF FE 68 00 E9 00");
+        Check("StreamWriter: UTF-16 through a small buffer", SmallBufferWritesAll());
+        Section("StreamWriter");
+
+        // StringWriter formats with its provider, or with what a subclass's
+        // FormatProvider gives. (Writes once closed throw: Catches checks that.)
+        var comma = new System.Globalization.NumberFormatInfo { NumberDecimalSeparator = "," };
+        var text = new StringWriter(comma);
+        text.Write(1.5);
+        text.Write("|{0}|", 2.5);
+        text.Write((object)3.5);
+        Check("StringWriter: its format provider", text.ToString() == "1,5|2,5|3,5");
+        var own = new CommaWriter();
+        own.Write(1.5);
+        own.WriteLine("|{0}", 2.5);
+        Check("StringWriter: a subclass's FormatProvider", own.ToString() == "1,5|2,5" + own.NewLine);
+        Section("StringWriter");
+
         return s_failures;
     }
+}
+
+// A writer whose FormatProvider is its own, not the constructor's.
+class CommaWriter : StringWriter
+{
+    static readonly System.Globalization.NumberFormatInfo s_comma =
+        new System.Globalization.NumberFormatInfo { NumberDecimalSeparator = "," };
+
+    public override IFormatProvider FormatProvider => s_comma;
 }

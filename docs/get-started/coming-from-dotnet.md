@@ -242,10 +242,11 @@ Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
   `IEquatable<T>` is compared by its bytes there too.
 - **A `Type` has no name.** `typeof` and `GetType()` work for comparing types, and a class without its
   own `ToString` prints `object`.
+- **`[ModuleInitializer]` runs before `Main`, but not everywhere.** Not on the C64, the Commander X16
+  or the microcontrollers, where the code that runs them would cost every program about 400 bytes
+  (270 bytes of flash on a Cortex-M) whether it has initializers or not, and not in a native library.
 - **Variance aborts.** Using an `IEnumerable<string>` as an `IEnumerable<object>`, or a `string[]` as
   an `object[]`, ends the program with a message instead of working.
-- **`[ModuleInitializer]` doesn't run.** Use a static constructor, which does, once, even with several
-  threads.
 - **`IsSupported` is a constant.** `Avx2.IsSupported` is `true` only when the build names the
   instruction set, and the program then assumes the processor has it.
 - **Strings sort by character code until you pick a culture.** `string.CompareTo`,

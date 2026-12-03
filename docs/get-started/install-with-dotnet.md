@@ -209,6 +209,9 @@ method, or one in a type that isn't `partial`, is `ZERO012`. A method marked nei
 The SDK runs a second generator, for `JsonSerializer`'s `[JsonSerializable]` contexts, the same way
 (see [Turn objects into JSON and back](../how-to/serialize-json.html)). A member it can't serialize
 yet, such as a `DateTime` or an interface, is an error that names the member, `ZERO019`.
+A third writes the code of each `new XmlSerializer(typeof(T))` (see
+[Turn objects into XML and back](../how-to/serialize-xml.html)): a member it can't serialize is an
+error that names it, `ZERO020`, and a serializer whose type isn't a `typeof` is a warning.
 
 ## The iOS simulator
 

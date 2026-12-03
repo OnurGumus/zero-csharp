@@ -190,4 +190,11 @@
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp'">
     <Analyzer Include="$(ZeroSdkRoot)payload/analyzers/ZeroCSharp.Json.dll" />
   </ItemGroup>
+  <!-- The code of each `new XmlSerializer(typeof(T))`, for lib/'s
+       XmlSerializer: in zero mode, and on ZeroTarget=dotnet with lib/'s
+       types. With .NET's own types it does nothing: .NET's XmlSerializer
+       looks at the type when the program runs. -->
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp'">
+    <Analyzer Include="$(ZeroSdkRoot)payload/analyzers/ZeroCSharp.Xml.dll" />
+  </ItemGroup>
 </Project>

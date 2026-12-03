@@ -65,6 +65,7 @@ static partial class Program
         X509Chains();
         X509RootDates();
         X509SystemRoots();
+        X509LongOids();
         TlsReplay(Math.Max(500, iterations / 10));
         TlsRetryReplay();
 

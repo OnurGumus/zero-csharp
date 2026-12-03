@@ -54,6 +54,13 @@ Defining `AsSpan(string)` also switches on C# 14's implicit conversion from `str
 null string acts as an empty one. F# converts a string to a span where a method takes one, through
 the same conversion (`op_Implicit`), and `for part in text.Split(',')` loops over the parts there too.
 
+`lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
+`IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
+forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `Trim` with given
+characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
+a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
+provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
+
 Parsing works on spans too. `int.Parse`, `double.TryParse` and the other numbers' `Parse` and
 `TryParse` take a `ReadOnlySpan<char>` as well as a string, and read what .NET reads in the invariant
 culture (see [Read input](../how-to/read-input.html#parse-numbers)). `Str.TryParse` is a stricter
@@ -427,6 +434,12 @@ Check("capitals first", string.Compare("Banana", "apple") < 0);
   ...IgnoreCase                      the same as OrdinalIgnoreCase, until
                                      then
 ```
+
+`StringComparer` gives the same comparisons as objects, for collections and sorting:
+`new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)` finds `"KEY"` under `"Key"`, and
+`list.Sort(StringComparer.Ordinal)` sorts by code unit. `StringComparer.Create(culture, ignoreCase)`
+compares by a culture, and `CurrentCulture` keeps the culture that was current when it was made, as in
+.NET. A program that has set no culture gets the invariant comparer from it, not a new object each time.
 
 To change case without allocating, `MemoryExtensions.ToUpperInvariant` and its siblings write into a
 span you pass, and the span overloads compare in place:

@@ -249,8 +249,7 @@ namespace System
 
 namespace System.Collections
 {
-    public interface IComparer { int Compare(object x, object y); }
-    public interface IEqualityComparer { bool Equals(object x, object y); int GetHashCode(object obj); }
+    // IComparer and IEqualityComparer are zerocore's (Collections.cs).
     public interface IStructuralEquatable { bool Equals(object other, IEqualityComparer comparer); int GetHashCode(IEqualityComparer comparer); }
     public interface IStructuralComparable { int CompareTo(object other, IComparer comparer); }
 }

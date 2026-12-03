@@ -91,6 +91,7 @@ SAMPLES=(
     VirtualTest
     Casts
     Core
+    ModuleInitializers
     Platform
     Bits
     Tables
@@ -155,14 +156,19 @@ SAMPLES=(
     JsonNodes
     JsonSerialization
     JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors, Cultures, JsonErrors and JsonSerializationErrors catch exceptions, which Catch.Run can't do there.
+# and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network Processes "
@@ -186,6 +192,7 @@ DOS_SAMPLES=(
     VirtualTest
     Casts
     Core
+    ModuleInitializers
     Bits
     Files
     Paths
@@ -238,6 +245,11 @@ DOS_SAMPLES=(
     JsonNodes
     JsonSerialization
     JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -369,6 +381,10 @@ ARM_SAMPLES=(
     JsonNodes
     JsonSerialization
     JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
@@ -852,7 +868,7 @@ run_all() {
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
@@ -883,6 +899,18 @@ run_all() {
                 echo "ok   Tasks $arg (reported)"
             fi
         done
+
+        # Faults passed on by Task.Run of an async lambda and by WaitAsync,
+        # awaited through the outer task: nothing is left to report.
+        status=0
+        out=$("${run[@]}" Tasks forwarded < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" == *"Unobserved task exception"* ]]; then
+            echo "FAIL Tasks forwarded: reported a fault that was awaited (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Tasks forwarded (nothing reported)"
+        fi
     fi
 
     # Main returning with a timer still running, never given Fiber.Run, must

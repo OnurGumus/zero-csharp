@@ -183,7 +183,7 @@ namespace System
         /// <summary>First index of <paramref name="value"/>, or -1. An empty value is found at 0.</summary>
         public static int IndexOf(this ReadOnlySpan<char> span, ReadOnlySpan<char> value)
         {
-            for (int i = 0; i + value.Length <= span.Length; i++)
+            for (int i = 0; i <= span.Length - value.Length; i++)
                 if (span.Slice(i, value.Length).SequenceEqual(value))
                     return i;
             return -1;

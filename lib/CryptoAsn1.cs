@@ -254,7 +254,11 @@ internal ref struct DerReader
     {
         if (encoded.IsEmpty || (encoded[encoded.Length - 1] & 0x80) != 0)
             return null;
-        Span<char> text = stackalloc char[encoded.Length * 4 + 8];
+        // At most 4 characters for each byte ("127."), plus the first arc's
+        // split. The OID comes from the peer, so only a short one goes on the
+        // stack: a fiber's stack is 256 KB, a C64's 2 KB.
+        int most = encoded.Length * 4 + 8;
+        Span<char> text = most <= 264 ? stackalloc char[most] : new char[most];
         int at = 0;
         ulong value = 0;
         bool first = true;

@@ -26,6 +26,8 @@
 //   thread-safe), and so is returning them;
 // - static constructors aren't thread-safe: touch a type's statics first.
 // A token is looked at when the call is made: a running call isn't stopped.
+// A throw in the call faults the task (awaiting it throws that again), as
+// in .NET's Task.Run.
 //
 // Where there are no threads (DOS, UEFI, microcontrollers), the call runs at
 // once, on this thread, and its task is done when RunOnThread returns.
@@ -81,26 +83,40 @@ namespace System.Threading.Tasks
         void Done();
     }
 
-    // The worker writes only _value; the task's own state is set in Done.
+    // The worker writes only _value and _thrown; the task's own state is set
+    // in Done. A throw faults the task, as one in .NET's Task.Run does: the
+    // call runs as a Catch.Run, on whichever thread runs it.
     sealed class ThreadCall<TResult>(Func<TResult> function) : Task<TResult>, IThreadWork
     {
         TResult _value = default!;
+        Exception? _thrown;
 
-        public void Run() => _value = function();
+        public void Run() => _thrown = Catch.Run(function, out _value);
 
         public void Done()
         {
             TResult value = _value;
             _value = default!;
-            TrySetResult(value);
+            if (_thrown != null)
+                Fail(_thrown);
+            else
+                TrySetResult(value);
         }
     }
 
     sealed class ThreadAction(Action action) : Task, IThreadWork
     {
-        public void Run() => action();
+        Exception? _thrown;
 
-        public void Done() => Complete();
+        public void Run() => _thrown = Catch.Run(action);
+
+        public void Done()
+        {
+            if (_thrown != null)
+                Fail(_thrown);
+            else
+                Complete();
+        }
     }
 }
 

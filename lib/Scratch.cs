@@ -342,7 +342,7 @@ public ref struct ScratchDict<TKey, TValue>
     /// <summary>Removes every key.</summary>
     public void Clear() => _map.Clear();
 
-    /// <summary>For foreach: every key and value, in no particular order.</summary>
+    /// <summary>For foreach: every key and value, in the order .NET's Dictionary gives (see Dict).</summary>
     public Dict<TKey, TValue>.Enumerator GetEnumerator() => _map.GetEnumerator();
 
     /// <summary>The keys, for foreach and queries; like the dictionary, they can't outlive the callback.</summary>
@@ -451,7 +451,7 @@ public ref struct ScratchHashSet<T> where T : unmanaged
     /// <summary>Removes every item.</summary>
     public void Clear() => _set.Clear();
 
-    /// <summary>For foreach: every item, in no particular order.</summary>
+    /// <summary>For foreach: every item, in the order .NET's HashSet gives (see ArenaHashSet).</summary>
     public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
 
     internal ArenaHashSet<T> Set => _set; // for AsQuery and AsParallel

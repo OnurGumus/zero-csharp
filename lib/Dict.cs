@@ -26,21 +26,32 @@ public struct Dict<TKey, TValue, TComparer>
 {
     const int MinCapacity = 8;
 
+    // As .NET's Dictionary: the entries in the order they were added, each
+    // bucket the start of a chain of entries (through Next), and the entries
+    // Remove freed in a list the next adds take from, the last freed first.
+    // So foreach gives the order .NET's Dictionary gives.
     struct Entry
     {
         public TKey Key;
         public TValue Value;
         public uint Hash;
-        public bool Used;
+        // The next entry in the bucket's chain, or -1. A free entry's is
+        // FreeStart - the next free entry (so -2 or less).
+        public int Next;
     }
+
+    const int FreeStart = -3;
 
     struct Header
     {
         public Arena Arena; // where the map lives and grows
-        public Entry* Entries;
+        public Entry* Entries; // Capacity entries, the first Used of them handed out
+        public int* Buckets; // Capacity buckets: an entry's index + 1, or 0 for none
         public nint Busy; // under Arena.DebugChecks: the thread adding or removing (see ArenaList<T>)
         public int Capacity; // always a power of two
-        public int Count;
+        public int Used; // entries handed out, the free ones included
+        public int FreeList; // the entry the next add takes, or -1
+        public int FreeCount;
         public TComparer Comparer;
     }
 
@@ -79,15 +90,18 @@ public struct Dict<TKey, TValue, TComparer>
 
         Header* header = arena.Alloc<Header>();
         Entry* entries = arena.AllocArray<Entry>(rounded);
-        if (header == null || entries == null)
+        int* buckets = arena.AllocArray<int>(rounded);
+        if (header == null || entries == null || buckets == null)
             return default;
 
         unsafe
         {
-            // SAFETY: header was just allocated and zeroed.
+            // SAFETY: header was just allocated and zeroed, the buckets too.
             header->Arena = arena;
             header->Entries = entries;
+            header->Buckets = buckets;
             header->Capacity = rounded;
+            header->FreeList = -1;
             header->Comparer = comparer;
         }
         return new Dict<TKey, TValue, TComparer> { _header = header };
@@ -101,7 +115,7 @@ public struct Dict<TKey, TValue, TComparer>
         {
             if (_header == null)
                 return 0;
-            unsafe { return _header->Count; }
+            unsafe { return _header->Used - _header->FreeCount; }
         }
     }
 
@@ -116,11 +130,7 @@ public struct Dict<TKey, TValue, TComparer>
         unsafe
         {
             // SAFETY: _header points at a live header (see ArenaList<T>.Add).
-            // Keep the load factor at or below 3/4.
-            if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
-                set = false;
-            else
-                Insert(_header, key, value, Hash(ref _header->Comparer, key), overwrite: true);
+            set = Insert(_header, key, value, Hash(ref _header->Comparer, key), overwrite: true);
         }
         if (mine)
             Unclaim();
@@ -143,11 +153,8 @@ public struct Dict<TKey, TValue, TComparer>
         {
             // SAFETY: as in Set.
             uint hash = Hash(ref _header->Comparer, key);
-            if (Find(_header, key, hash) == null && ((_header->Count + 1) * 4 <= _header->Capacity * 3 || Grow()))
-            {
-                Insert(_header, key, value, hash, overwrite: false);
-                added = true;
-            }
+            if (Find(_header, key, hash) == null)
+                added = Insert(_header, key, value, hash, overwrite: false);
         }
         if (mine)
             Unclaim();
@@ -187,45 +194,35 @@ public struct Dict<TKey, TValue, TComparer>
         bool removed = false;
         unsafe
         {
-            // SAFETY: a live header; every index is masked into [0, Capacity).
+            // SAFETY: a live header; a bucket's index is masked into
+            // [0, Capacity), and the chains hold entries below Used.
             uint hash = Hash(ref _header->Comparer, key);
             Entry* entries = _header->Entries;
-            int mask = _header->Capacity - 1;
-            int hole = (int)hash & mask;
-            while (true)
+            int* bucket = &_header->Buckets[(int)hash & (_header->Capacity - 1)];
+            int last = -1;
+            int i = *bucket - 1;
+            while (i >= 0)
             {
-                if (!entries[hole].Used)
-                    goto Done;
-                if (entries[hole].Hash == hash && _header->Comparer.Equals(entries[hole].Key, key))
+                Entry* entry = &entries[i];
+                if (entry->Hash == hash && _header->Comparer.Equals(entry->Key, key))
+                {
+                    // Out of its chain, and first in the free list.
+                    if (last < 0)
+                        *bucket = entry->Next + 1;
+                    else
+                        entries[last].Next = entry->Next;
+                    entry->Key = default;
+                    entry->Value = default;
+                    entry->Next = FreeStart - _header->FreeList;
+                    _header->FreeList = i;
+                    _header->FreeCount++;
+                    removed = true;
                     break;
-                hole = (hole + 1) & mask;
+                }
+                last = i;
+                i = entry->Next;
             }
-
-            // A lookup walks from an entry's home slot until it finds the entry
-            // or an empty slot, so just emptying this slot would hide the entries
-            // that were pushed past it. Close the gap instead: move back each
-            // following entry whose home slot is at or before the hole.
-            int next = hole;
-            while (true)
-            {
-                next = (next + 1) & mask;
-                if (!entries[next].Used)
-                    break;
-                int home = (int)entries[next].Hash & mask;
-                // Leave it if its home lies after the hole, up to where it is now
-                // (the range wraps around the end of the table).
-                bool homeAfterHole = hole <= next ? (hole < home && home <= next) : (hole < home || home <= next);
-                if (homeAfterHole)
-                    continue;
-                entries[hole] = entries[next];
-                hole = next;
-            }
-
-            entries[hole] = default;
-            _header->Count--;
-            removed = true;
         }
-    Done:
         if (mine)
             Unclaim();
         return removed;
@@ -240,10 +237,14 @@ public struct Dict<TKey, TValue, TComparer>
         bool mine = Claim();
         unsafe
         {
-            // SAFETY: a live header with Capacity entries.
-            for (int i = 0; i < _header->Capacity; i++)
+            // SAFETY: a live header with Capacity entries and buckets.
+            for (int i = 0; i < _header->Used; i++)
                 _header->Entries[i] = default;
-            _header->Count = 0;
+            for (int i = 0; i < _header->Capacity; i++)
+                _header->Buckets[i] = 0;
+            _header->Used = 0;
+            _header->FreeList = -1;
+            _header->FreeCount = 0;
         }
         if (mine)
             Unclaim();
@@ -253,10 +254,7 @@ public struct Dict<TKey, TValue, TComparer>
     internal bool SameAs(Dict<TKey, TValue, TComparer> other) => _header == other._header;
 
     // Removes each key that shouldRemove(state, key) says to, and returns how
-    // many. Removing shifts later entries back into the hole, so the slot is
-    // looked at again before moving on. An entry from the start of the table
-    // can wrap around into a slot not yet reached and be looked at twice, so
-    // shouldRemove must give the same answer for the same key.
+    // many. Removing frees the entry where it is; nothing moves.
     internal int RemoveWhere<TState>(TState state, delegate*<TState, TKey, bool> shouldRemove)
     {
         if (_header == null)
@@ -265,20 +263,15 @@ public struct Dict<TKey, TValue, TComparer>
         int removed = 0;
         unsafe
         {
-            // SAFETY: a live header; i stays below Capacity. shouldRemove is
+            // SAFETY: a live header; i stays below Used. shouldRemove is
             // the caller's function, called with keys of the map.
-            int i = 0;
-            while (i < _header->Capacity)
+            for (int i = 0; i < _header->Used; i++)
             {
                 Entry* entry = &_header->Entries[i];
-                if (entry->Used && shouldRemove(state, entry->Key))
+                if (entry->Next >= -1 && shouldRemove(state, entry->Key))
                 {
                     Remove(entry->Key);
                     removed++;
-                }
-                else
-                {
-                    i++;
                 }
             }
         }
@@ -292,17 +285,19 @@ public struct Dict<TKey, TValue, TComparer>
         public TValue Value;
     }
 
-    /// <summary>
-    /// For foreach: every key and value, in no particular order.
-    /// <code>foreach (var pair in scores) total += pair.Value;</code>
-    /// </summary>
-    /// <remarks>Don't Set or Remove during the loop: entries move, so some may be skipped or seen twice.</remarks>
     /// <summary>The keys, as .NET's Dictionary.Keys: for foreach and queries, in foreach's order.</summary>
     public DictKeys<TKey, TValue, TComparer> Keys => new(this);
 
     /// <summary>The values, as .NET's Dictionary.Values: for foreach and queries, in foreach's order.</summary>
     public DictValues<TKey, TValue, TComparer> Values => new(this);
 
+    /// <summary>
+    /// For foreach: every key and value, in the order .NET's Dictionary
+    /// gives: the order they were added, except that an add after a Remove
+    /// takes the removed entry's place.
+    /// <code>foreach (var pair in scores) total += pair.Value;</code>
+    /// </summary>
+    /// <remarks>Don't add keys during the loop: the entries may move to a bigger table. Removing is safe, as on .NET.</remarks>
     public Enumerator GetEnumerator()
     {
         if (_header != null)
@@ -310,10 +305,10 @@ public struct Dict<TKey, TValue, TComparer>
         return new Enumerator(this);
     }
 
-    // For AsParallel (SeqParallel.cs), which cuts the table into ranges of
-    // slots: how many slots there are now, and what one holds. A slot index
-    // below this count stays valid while the arena lives: the table only
-    // grows, and growing leaves the old entries where they were.
+    // For AsParallel (SeqParallel.cs), which cuts the entries into ranges of
+    // slots: how many entries have been handed out, and what one holds. A
+    // slot index below this count stays valid while the arena lives: the
+    // entries only grow, and growing keeps each where it was.
     internal int SlotCount
     {
         get
@@ -321,7 +316,20 @@ public struct Dict<TKey, TValue, TComparer>
             if (_header == null)
                 return 0;
             DebugCheck();
-            unsafe { return _header->Capacity; } // SAFETY: a live header.
+            unsafe { return _header->Used; } // SAFETY: a live header.
+        }
+    }
+
+    // The end of the entries as they are now, for a query over the whole
+    // map (SlotSource), which reads up to it as it goes: no DebugCheck, as
+    // it's read for every item.
+    internal int SlotEnd
+    {
+        get
+        {
+            if (_header == null)
+                return 0;
+            unsafe { return _header->Used; } // SAFETY: a created map's header
         }
     }
 
@@ -330,11 +338,12 @@ public struct Dict<TKey, TValue, TComparer>
         unsafe
         {
             // SAFETY: slot is below a SlotCount read earlier, and the
-            // entries only grow.
+            // entries only grow. One at or past Used now was cleared (Clear
+            // zeroes them, and a zeroed Next would look in use).
             Entry* entry = &_header->Entries[slot];
             key = entry->Key;
             value = entry->Value;
-            return entry->Used;
+            return slot < _header->Used && entry->Next >= -1;
         }
     }
 
@@ -356,10 +365,10 @@ public struct Dict<TKey, TValue, TComparer>
                 return false;
             unsafe
             {
-                // SAFETY: a live header; _index stays below Capacity.
-                while (++_index < header->Capacity)
+                // SAFETY: a live header; _index stays below Used.
+                while (++_index < header->Used)
                 {
-                    if (header->Entries[_index].Used)
+                    if (header->Entries[_index].Next >= -1)
                         return true;
                 }
             }
@@ -405,22 +414,27 @@ public struct Dict<TKey, TValue, TComparer>
 
         unsafe
         {
-            // SAFETY: _header is a live header with Capacity entries; the copy's
-            // table has the same capacity, so every entry keeps its slot.
+            // SAFETY: _header is a live header with Capacity entries and
+            // buckets; the copy has as many, so every entry keeps its place.
             int capacity = _header->Capacity;
             Header* header = target.Alloc<Header>();
-            Entry* entries = target.AllocArray<Entry>(capacity, Arena.DefaultAlign, zero: false);
-            if (header == null || entries == null)
+            Entry* entries = target.AllocArray<Entry>(capacity);
+            int* buckets = target.AllocArray<int>(capacity, Arena.DefaultAlign, zero: false);
+            if (header == null || entries == null || buckets == null)
                 return default;
 
-            Entry* source = _header->Entries;
+            for (int i = 0; i < _header->Used; i++)
+                entries[i] = _header->Entries[i];
             for (int i = 0; i < capacity; i++)
-                entries[i] = source[i];
+                buckets[i] = _header->Buckets[i];
 
             header->Arena = target;
             header->Entries = entries;
+            header->Buckets = buckets;
             header->Capacity = capacity;
-            header->Count = _header->Count;
+            header->Used = _header->Used;
+            header->FreeList = _header->FreeList;
+            header->FreeCount = _header->FreeCount;
             header->Comparer = _header->Comparer;
             return new Dict<TKey, TValue, TComparer> { _header = header };
         }
@@ -431,71 +445,88 @@ public struct Dict<TKey, TValue, TComparer>
     {
         unsafe
         {
-            int mask = header->Capacity - 1;
-            int index = (int)hash & mask;
-            // The load factor guarantees at least one empty slot, so this terminates.
-            while (header->Entries[index].Used)
+            int i = header->Buckets[(int)hash & (header->Capacity - 1)] - 1;
+            while (i >= 0)
             {
-                Entry* entry = &header->Entries[index];
+                Entry* entry = &header->Entries[i];
                 if (entry->Hash == hash && header->Comparer.Equals(entry->Key, key))
                     return entry;
-                index = (index + 1) & mask;
+                i = entry->Next;
             }
             return null;
         }
     }
 
-    // overwrite: false when the caller knows the key isn't there (growing,
-    // TryAdd), which saves comparing it with the keys on its way.
-    static unsafe void Insert(Header* header, TKey key, TValue value, uint hash, bool overwrite)
+    // overwrite: false when the caller knows the key isn't there (TryAdd),
+    // which saves looking for it. False if the table had to grow and the
+    // arena is out of memory.
+    static unsafe bool Insert(Header* header, TKey key, TValue value, uint hash, bool overwrite)
     {
         unsafe
         {
-            int mask = header->Capacity - 1;
-            int index = (int)hash & mask;
-            while (header->Entries[index].Used)
+            if (overwrite)
             {
-                Entry* entry = &header->Entries[index];
-                if (overwrite && entry->Hash == hash && header->Comparer.Equals(entry->Key, key))
+                Entry* found = Find(header, key, hash);
+                if (found != null)
                 {
-                    entry->Value = value;
-                    return;
+                    found->Value = value;
+                    return true;
                 }
-                index = (index + 1) & mask;
             }
 
-            Entry* slot = &header->Entries[index];
-            slot->Key = key;
-            slot->Value = value;
-            slot->Hash = hash;
-            slot->Used = true;
-            header->Count++;
+            // As .NET: the last entry Remove freed, else the next new one.
+            int index;
+            if (header->FreeCount > 0)
+            {
+                index = header->FreeList;
+                header->FreeList = FreeStart - header->Entries[index].Next;
+                header->FreeCount--;
+            }
+            else
+            {
+                if (header->Used == header->Capacity && !Grow(header))
+                    return false;
+                index = header->Used++;
+            }
+
+            Entry* entry = &header->Entries[index];
+            int* bucket = &header->Buckets[(int)hash & (header->Capacity - 1)];
+            entry->Key = key;
+            entry->Value = value;
+            entry->Hash = hash;
+            entry->Next = *bucket - 1;
+            *bucket = index + 1;
+            return true;
         }
     }
 
-    unsafe bool Grow()
+    // Twice the entries and buckets; called only when every entry is in use.
+    static unsafe bool Grow(Header* header)
     {
         unsafe
         {
-            int oldCapacity = _header->Capacity;
+            int oldCapacity = header->Capacity;
             if (oldCapacity > int.MaxValue / 2)
                 return false;
 
             int newCapacity = oldCapacity * 2;
-            Entry* newEntries = _header->Arena.AllocArray<Entry>(newCapacity);
-            if (newEntries == null)
+            Entry* entries = header->Arena.AllocArray<Entry>(newCapacity);
+            int* buckets = header->Arena.AllocArray<int>(newCapacity);
+            if (entries == null || buckets == null)
                 return false;
 
-            Entry* oldEntries = _header->Entries;
-            _header->Entries = newEntries;
-            _header->Capacity = newCapacity;
-            _header->Count = 0;
-
+            // The entries keep their places; only the chains change.
+            int mask = newCapacity - 1;
             for (int i = 0; i < oldCapacity; i++)
             {
-                if (oldEntries[i].Used)
-                    Insert(_header, oldEntries[i].Key, oldEntries[i].Value, oldEntries[i].Hash, overwrite: false);
+                entries[i] = header->Entries[i];
+                int* bucket = &buckets[(int)entries[i].Hash & mask];
+                entries[i].Next = *bucket - 1;
+                *bucket = i + 1;
             }
+            header->Entries = entries;
+            header->Buckets = buckets;
+            header->Capacity = newCapacity;
         }
         return true;
     }

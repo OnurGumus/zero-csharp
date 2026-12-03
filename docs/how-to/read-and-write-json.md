@@ -11,7 +11,7 @@ strings together goes wrong at the first quote or newline inside a value, and ta
 `System.Text.Json` reader and writer, `Utf8JsonReader` and `Utf8JsonWriter`, which get both right.
 Code written against them compiles here and on .NET alike, with `using System.Text.Json;`.
 `samples/Json.cs`, `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run every example below, and
-`samples/JsonErrors.cs` the errors.
+`samples/JsonErrors.cs` the errors. For XML, see [Read and write XML](read-and-write-xml.html).
 
 Both work on UTF-8 bytes, one token at a time. Neither builds the document in memory first:
 

@@ -221,6 +221,12 @@ public sealed class RSA : AsymmetricAlgorithm
     {
         if (signature.Length != _modulus.Length)
             return false;
+        // Each bit of the exponent costs a squaring, and the key may come from
+        // a peer's certificate. OpenSSL, which .NET uses on Linux, refuses
+        // exponents over 64 bits once the modulus is over 3072 bits
+        // (OPENSSL_RSA_MAX_PUBEXP_BITS): the same here. Real keys use 65537.
+        if (_modulus.Length > 3072 / 8 && _exponent.Length > 64 / 8)
+            return false;
         int length = _n.Length;
         Span<uint> s = stackalloc uint[length];
         if (!Modulus.FromBytes(signature, s) || !_n.IsReduced(s))

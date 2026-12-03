@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-16"?>
+<order xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" id="42" xmlns="urn:shop">
+  <Customer>Ada &amp; Co.</Customer>
+  <Status>sent</Status>
+  <Total>19.90</Total>
+  <Discount xsi:nil="true" />
+  <lines>
+    <line Sku="B-1" Qty="2">Notebook</line>
+    <line Sku="P-7" Qty="1">Pen &lt;blue&gt;</line>
+  </lines>
+  <tag>gift</tag>
+  <tag>express</tag>
+</order>
+Ada & Co.: 2 lines, 19.90
+2 Pen <blue> 2 False
+<s:order id="42" xmlns:s="urn:shop">
+  <s:Customer>Ada &amp; Co.</s:Customer>
+  <s:Status>sent</s:Status>
+  <s:Total>19.90</s:Total>
+  <s:Discount p2:nil="true" xmlns:p2="http://www.w3.org/2001/XMLSchema-instance" />
+  <s:lines>
+    <s:line Sku="B-1" Qty="2">Notebook</s:line>
+    <s:line Sku="P-7" Qty="1">Pen &lt;blue&gt;</s:line>
+  </s:lines>
+  <s:tag>gift</s:tag>
+  <s:tag>express</s:tag>
+</s:order>
+7 Bob 5 0
+0 True True
+449 bytes, starting <?
+B-1
+<?xml version="1.0" encoding="utf-16"?>
+<Drawing xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Shapes>
+    <Shape xsi:type="Circle" Color="red">
+      <Radius>1.5</Radius>
+    </Shape>
+    <Shape xsi:type="Square" Color="blue">
+      <Side>2</Side>
+    </Shape>
+  </Shapes>
+</Drawing>
+circle 1.5
+<?xml version="1.0" encoding="utf-16"?>
+<ArrayOfLine xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Line Sku="B-1" Qty="2">Notebook</Line>
+  <Line Sku="P-7" Qty="1">Pen &lt;blue&gt;</Line>
+</ArrayOfLine>
+<?xml version="1.0" encoding="utf-16"?>
+<ArrayOfPoint xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Point>
+    <X>1</X>
+    <Y>2</Y>
+  </Point>
+</ArrayOfPoint>
+<?xml version="1.0" encoding="utf-16"?>
+<Line xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" Sku="B-1" Qty="2" xmlns="urn:lines">Notebook</Line>
+2 points, 0,9
+True
+False
+There is an error in XML document (3, 3).
+The input string 'cheap' was not in a correct format.
+InvalidOperationException: There is an error in XML document (1, 2).
+  InvalidOperationException: <invoice xmlns=''> was not expected.
+InvalidOperationException: There is an error in XML document (1, 48).
+  InvalidOperationException: Instance validation error: 'Lost' is not a valid value for Status.
+InvalidOperationException: There is an error in XML document (1, 25).
+  OverflowException: Value was either too large or too small for an Int32.
+InvalidOperationException: There is an error in XML document (1, 37).
+  XmlException: 'Element' is an invalid XmlNodeType.
+InvalidOperationException: There is an error in XML document (1, 32).
+  XmlException: Unexpected end of file has occurred. The following elements are not closed: lines, order. Line 1, position 32.
+InvalidOperationException: There is an error in XML document (1, 19).
+  InvalidOperationException: The specified type is abstract: name='Shape', namespace='', at <Shape xmlns=''>.
+InvalidOperationException: There was an error generating the XML document.
+  InvalidOperationException: Instance validation error: '7' is not a valid value for XmlSerializationSample.Status.
+InvalidOperationException: There was an error generating the XML document.
+  InvalidOperationException: A circular reference was detected while serializing an object of type XmlSerializationSample.Node.
+XmlException: Name cannot begin with the '1' character, hexadecimal value 0x31.

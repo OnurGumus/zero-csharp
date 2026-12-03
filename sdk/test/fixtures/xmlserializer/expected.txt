@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-16"?>
+<Library xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" city="Turin">
+  <shelf>
+    <book Id="7">
+      <Title>Dune</Title>
+      <Price>9.5</Price>
+    </book>
+    <book Id="8">
+      <Title>Emma &amp; co</Title>
+      <Price>4</Price>
+    </book>
+  </shelf>
+</Library>
+Turin: 2 books, last Emma & co
