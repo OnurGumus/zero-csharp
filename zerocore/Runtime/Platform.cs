@@ -65,9 +65,27 @@ namespace System.Runtime
 
         // Thread-local storage, for ObjectAllocator. pthread_key_t is an int
         // on Linux and a long on macOS: nuint holds either. Windows, DOS and
-        // WebAssembly get these from their runtime.c or C library.
+        // WebAssembly get these from their runtime.c or C library. The keys
+        // made are remembered, for a native library to delete when it
+        // unloads (ThreadKeys).
+        internal static int pthread_key_create(nuint* key, void* destructor)
+        {
+            int result = KeyCreate(key, destructor);
+#if !WASM
+            if (result == 0)
+                ThreadKeys.Add(*key, destructor);
+#endif
+            return result;
+        }
+
+        [DllImport("*", EntryPoint = "pthread_key_create"), SuppressGCTransition]
+        private static extern int KeyCreate(nuint* key, void* destructor);
+
+#if !WASM
+        // UEFI gets it from its runtime.c.
         [DllImport("*"), SuppressGCTransition]
-        internal static extern int pthread_key_create(nuint* key, void* destructor);
+        internal static extern int pthread_key_delete(nuint key);
+#endif
 
         [DllImport("*"), SuppressGCTransition]
         internal static extern void* pthread_getspecific(nuint key);

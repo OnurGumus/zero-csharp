@@ -1,9 +1,9 @@
 // String support for zero mode.
 //
-// The core library's string (zerocore/System/String.cs) has Length, an
-// indexer, ==, !=, + (string operands), Equals, IsNullOrEmpty and string
-// switch; $"..." with non-string holes, Substring and parsing are missing.
-// This file fills the gap without a garbage collector:
+// The core library's string (zerocore/System/String*.cs) has .NET's members
+// that search and compare (IndexOf, StartsWith, Contains, Compare, ...),
+// Substring, Concat and casing; $"..." with non-string holes is missing.
+// This file adds, without a garbage collector:
 //
 // - System.MemoryExtensions: read-only operations on ReadOnlySpan<char>
 //   (SequenceEqual, StartsWith, IndexOf, Trim, Split, ...), with the same
@@ -319,15 +319,13 @@ namespace System
 
         // ---- the same operations on a string receiver ----------------------
         // C# converts string to ReadOnlySpan<char> for arguments, not for the
-        // receiver of an extension method, so "abc".StartsWith(...) needs these.
+        // receiver of an extension method, so "abc".StartsWith(span) needs
+        // these. With a string or char argument, string's own members answer.
 
         public static bool SequenceEqual(this string text, ReadOnlySpan<char> other) => text.AsSpan().SequenceEqual(other);
         public static bool StartsWith(this string text, ReadOnlySpan<char> value) => text.AsSpan().StartsWith(value);
         public static bool EndsWith(this string text, ReadOnlySpan<char> value) => text.AsSpan().EndsWith(value);
-        public static int IndexOf(this string text, char value) => text.AsSpan().IndexOf(value);
         public static int IndexOf(this string text, ReadOnlySpan<char> value) => text.AsSpan().IndexOf(value);
-        public static int LastIndexOf(this string text, char value) => text.AsSpan().LastIndexOf(value);
-        public static bool Contains(this string text, char value) => text.AsSpan().Contains(value);
         public static bool Contains(this string text, ReadOnlySpan<char> value) => text.AsSpan().Contains(value);
         public static ReadOnlySpan<char> Trim(this string text) => text.AsSpan().Trim();
         public static ReadOnlySpan<char> TrimStart(this string text) => text.AsSpan().TrimStart();

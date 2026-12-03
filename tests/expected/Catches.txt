@@ -62,4 +62,15 @@ ok   MinBy of no ints throws
 ok   Aggregate without a seed over no items throws
 ok   Average of longs whose sum overflows throws
 ok   and so does it after a Where, one item at a time
+ok   string.LastIndexOf ignoring case refuses startIndex == Length
+ok   string.LastIndexOf in a culture takes startIndex == Length
+ok   string.IndexOf refuses a start past the end
+ok   string.Contains(null) throws ArgumentNullException
+ok   string.IndexOf(Rune) names a negative start as .NET does
+ok   string.IndexOf(Rune) names a start past the end as .NET does
+ok   string.LastIndexOf(Rune) names a start at the end as .NET does
+ok   string.LastIndexOf(char) ignoring case names its start as .NET does
+ok   string.CopyTo names a count past the end as .NET does
+ok   string.ToCharArray compares a negative start as uint, as .NET does
+ok   an empty ToCharArray is the shared empty array
 All checks passed.

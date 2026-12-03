@@ -88,6 +88,11 @@ public static class Program
         Check("StartsWith, EndsWith", text.StartsWith("key") && text.EndsWith("value") && !text.StartsWith("value"));
         Check("Contains", text.Contains("= v") && !text.Contains('z'));
         Check("LastIndexOf", text.LastIndexOf('e') == 10);
+        // string's own members (the current culture's, ordinal until set).
+        string pair = Opaque("key = value");
+        Check("string IndexOf", pair.IndexOf('=') == 4 && pair.IndexOf("value") == 6 && pair.IndexOf('z') == -1);
+        Check("string StartsWith, EndsWith", pair.StartsWith("key") && pair.EndsWith("value") && !pair.StartsWith("value"));
+        Check("string Contains", pair.Contains("= v") && !pair.Contains('z') && pair.LastIndexOf('e') == 10);
         Check("Compare", Str.Compare("apple", "banana") < 0 && Str.Compare("b", "a") > 0 && Str.Compare("same", "same") == 0);
         int parts = 0, total = 0;
         foreach (ReadOnlySpan<char> part in Opaque("10,20,,30").Split(','))

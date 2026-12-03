@@ -1825,6 +1825,20 @@ test_native_library_two() {
     pass "$name"
 }
 
+# Loading and unloading a library again and again: each load's thread-local
+# keys (Arena.Scratch, [ThreadStatic], CultureInfo, a static constructor run
+# at run time) are deleted when it unloads, so they don't run out, and a
+# thread that used the library ends without calling into it afterwards.
+test_native_library_unload() {
+    local name="native library unload" dir lib
+    can_build "$name" || return
+    dir=$(fixture nativelib-unload)
+    if ! run_in "$dir" nativelib-unload build; then fail "$name" "dotnet build failed"; return; fi
+    lib=$dir/bin/Debug/$TFM/native/nativelib-unload$HOST_LIB_EXT
+    if ! call_native unload "$lib"; then fail "$name" "$(tail -3 "$LOG" | tr '\n' ' ')"; return; fi
+    pass "$name"
+}
+
 test_native_library_errors() {
     local name="native library errors" dir
     dir=$(fixture native nativelib-exe)
@@ -2869,7 +2883,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
     tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime failure_keeps_output
-    native_library_dotnet native_library_exports native_library_two native_library_errors
+    native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
     native_library_c native_library_c_linked native_library_with_zero_exe native_library_cross

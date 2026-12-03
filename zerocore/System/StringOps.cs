@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Globalization;
 
 namespace System
@@ -15,6 +16,13 @@ namespace System
         internal abstract class CultureComparisons
         {
             internal abstract CompareInfo Current { get; }
+
+            // The searches, virtual so that their code is only in a program
+            // that makes this (by setting a culture).
+            internal abstract int IndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options);
+            internal abstract int LastIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options);
+            internal abstract bool IsPrefix(ReadOnlySpan<char> source, ReadOnlySpan<char> prefix, CompareOptions options);
+            internal abstract bool IsSuffix(ReadOnlySpan<char> source, ReadOnlySpan<char> suffix, CompareOptions options);
         }
 
         internal static CultureComparisons s_current;
@@ -29,7 +37,7 @@ namespace System
         internal static void CheckComparison(StringComparison comparisonType)
         {
             if ((uint)comparisonType > (uint)StringComparison.OrdinalIgnoreCase)
-                throw new ArgumentException("The string comparison type passed in is currently not supported.", "comparisonType");
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "The string comparison type passed in is currently not supported. (Parameter \'comparisonType\')");
         }
 
         // Whether the comparison ignores case (after checking it).
@@ -106,7 +114,7 @@ namespace System
         internal static int Compare(string a, string b, CultureInfo culture, CompareOptions options)
         {
             if (culture == null)
-                throw new ArgumentNullException("culture");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'culture\')");
             return culture.CompareInfo.Compare(a, b, options);
         }
 
@@ -133,7 +141,7 @@ namespace System
         internal static int Compare(string a, int indexA, string b, int indexB, int length, CultureInfo culture, CompareOptions options)
         {
             if (culture == null)
-                throw new ArgumentNullException("culture");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'culture\')");
             int lengthA = length, lengthB = length;
             if (a != null)
                 lengthA = Math.Min(lengthA, a.Length - indexA);
@@ -143,32 +151,156 @@ namespace System
         }
 
         // ---- searching ----
+        //
+        // .NET's checks first, then the search: the current culture's when one
+        // is set and the comparison is a current-culture one, through
+        // s_current's virtual methods, so their CompareInfo code is only in a
+        // program that sets a culture; otherwise TextCasing does what the
+        // invariant CompareInfo does (ordinal, ignoring case by upper case).
 
         internal static bool StartsWith(string s, string value, StringComparison comparisonType)
         {
             if (value == null)
-                throw new ArgumentNullException("value");
-            bool ignoreCase = IgnoreCase(comparisonType);
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            CompareOptions options = Options(comparisonType);
             if (ReferenceEquals(s, value) || value.Length == 0)
                 return true;
-            if (CurrentCulture(comparisonType) is CompareInfo culture)
-                return culture.IsPrefix(s, value, ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
-            return TextCasing.StartsWith(Number.AsSpan(s), Number.AsSpan(value), ignoreCase);
+            return StartsWith(Number.AsSpan(s), Number.AsSpan(value), comparisonType, options);
         }
 
         internal static bool EndsWith(string s, string value, StringComparison comparisonType)
         {
             if (value == null)
-                throw new ArgumentNullException("value");
-            bool ignoreCase = IgnoreCase(comparisonType);
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            CompareOptions options = Options(comparisonType);
             if (ReferenceEquals(s, value) || value.Length == 0)
                 return true;
-            if (CurrentCulture(comparisonType) is CompareInfo culture)
-                return culture.IsSuffix(s, value, ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
-            return TextCasing.EndsWith(Number.AsSpan(s), Number.AsSpan(value), ignoreCase);
+            return EndsWith(Number.AsSpan(s), Number.AsSpan(value), comparisonType, options);
         }
 
-        // Checks the comparison first, then searches as CompareInfo does.
+        internal static bool StartsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType)
+            => StartsWith(s, value, comparisonType, Options(comparisonType));
+
+        internal static bool EndsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType)
+            => EndsWith(s, value, comparisonType, Options(comparisonType));
+
+        internal static int IndexOf(string s, char value, StringComparison comparisonType)
+            => IndexOf(s, value, 0, s.Length, comparisonType);
+
+        internal static int IndexOf(string s, string value, int startIndex, int count, StringComparison comparisonType)
+        {
+            CompareOptions options = Options(comparisonType);
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            CompareInfo.CheckStartCount(s, startIndex, count);
+            int found = IndexOf(Number.AsSpan(s).Slice(startIndex, count), Number.AsSpan(value), comparisonType, options);
+            return found < 0 ? found : found + startIndex;
+        }
+
+        internal static unsafe int IndexOf(string s, char value, int startIndex, int count, StringComparison comparisonType)
+        {
+            CompareOptions options = Options(comparisonType);
+            CompareInfo.CheckStartCount(s, startIndex, count);
+            int found = IndexOf(Number.AsSpan(s).Slice(startIndex, count), new ReadOnlySpan<char>(&value, 1), comparisonType, options);
+            return found < 0 ? found : found + startIndex;
+        }
+
+        internal static int LastIndexOf(string s, string value, int startIndex, int count, StringComparison comparisonType)
+        {
+            CompareOptions options = Options(comparisonType);
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            int start = CompareInfo.LastSearchStart(s, ref startIndex, ref count);
+            int found = LastIndexOf(Number.AsSpan(s).Slice(start, count), Number.AsSpan(value), comparisonType, options);
+            return found < 0 ? found : found + start;
+        }
+
+        internal static unsafe int LastIndexOf(string s, char value, int startIndex, int count, StringComparison comparisonType)
+        {
+            CompareOptions options = Options(comparisonType);
+            int start = CompareInfo.LastSearchStart(s, ref startIndex, ref count);
+            int found = LastIndexOf(Number.AsSpan(s).Slice(start, count), new ReadOnlySpan<char>(&value, 1), comparisonType, options);
+            return found < 0 ? found : found + start;
+        }
+
+        // For string's overloads without a StringComparison: the current
+        // culture's, never ignoring case, so only the culture (when set) or
+        // an ordinal search can answer.
+        // Not inlined: the checks would be copied into every call.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static int IndexOfCurrent(string s, string value, int startIndex, int count)
+        {
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            CompareInfo.CheckStartCount(s, startIndex, count);
+            ReadOnlySpan<char> chars = Number.AsSpan(s).Slice(startIndex, count);
+            int found = s_current != null ? s_current.IndexOf(chars, Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalIndexOf(chars, Number.AsSpan(value));
+            return found < 0 ? found : found + startIndex;
+        }
+
+        // Not inlined: the checks would be copied into every call.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static int LastIndexOfCurrent(string s, string value, int startIndex, int count)
+        {
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            int start = CompareInfo.LastSearchStart(s, ref startIndex, ref count);
+            ReadOnlySpan<char> chars = Number.AsSpan(s).Slice(start, count);
+            int found = s_current != null ? s_current.LastIndexOf(chars, Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalLastIndexOf(chars, Number.AsSpan(value));
+            return found < 0 ? found : found + start;
+        }
+
+        // Not inlined: the checks would be copied into every call.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool StartsWithCurrent(string s, string value)
+        {
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            if (ReferenceEquals(s, value) || value.Length == 0)
+                return true;
+            return s_current != null ? s_current.IsPrefix(Number.AsSpan(s), Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalStartsWith(Number.AsSpan(s), Number.AsSpan(value));
+        }
+
+        // Not inlined: the checks would be copied into every call.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool EndsWithCurrent(string s, string value)
+        {
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            if (ReferenceEquals(s, value) || value.Length == 0)
+                return true;
+            return s_current != null ? s_current.IsSuffix(Number.AsSpan(s), Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalEndsWith(Number.AsSpan(s), Number.AsSpan(value));
+        }
+
+        // On spans, for the char and Rune overloads that search for a few chars.
+        internal static int IndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType)
+            => IndexOf(s, value, comparisonType, Options(comparisonType));
+
+        internal static int LastIndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType)
+            => LastIndexOf(s, value, comparisonType, Options(comparisonType));
+
+        private static bool UsesCulture(StringComparison comparisonType)
+            => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null;
+
+        private static int IndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
+            => UsesCulture(comparisonType) ? s_current.IndexOf(s, value, options)
+                : IgnoresCase(options) ? TextCasing.IndexOf(s, value, true) : TextCasing.OrdinalIndexOf(s, value);
+
+        private static int LastIndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
+            => UsesCulture(comparisonType) ? s_current.LastIndexOf(s, value, options)
+                : IgnoresCase(options) ? TextCasing.LastIndexOf(s, value, true) : TextCasing.OrdinalLastIndexOf(s, value);
+
+        private static bool StartsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
+            => UsesCulture(comparisonType) ? s_current.IsPrefix(s, value, options)
+                : IgnoresCase(options) ? TextCasing.StartsWith(s, value, true) : TextCasing.OrdinalStartsWith(s, value);
+
+        private static bool EndsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
+            => UsesCulture(comparisonType) ? s_current.IsSuffix(s, value, options)
+                : IgnoresCase(options) ? TextCasing.EndsWith(s, value, true) : TextCasing.OrdinalEndsWith(s, value);
+
+        private static bool IgnoresCase(CompareOptions options) => options == CompareOptions.IgnoreCase || options == CompareOptions.OrdinalIgnoreCase;
+
+        // The comparison checked, as the CompareOptions it stands for.
         private static CompareOptions Options(StringComparison comparisonType)
         {
             CheckComparison(comparisonType);
@@ -179,15 +311,6 @@ namespace System
                 _ => ((int)comparisonType & 1) != 0 ? CompareOptions.IgnoreCase : CompareOptions.None,
             };
         }
-
-        internal static int IndexOf(string s, char value, StringComparison comparisonType)
-            => Culture(comparisonType).IndexOf(s, value, Options(comparisonType));
-
-        internal static int IndexOf(string s, string value, int startIndex, int count, StringComparison comparisonType)
-            => Culture(comparisonType).IndexOf(s, value, startIndex, count, Options(comparisonType));
-
-        internal static int LastIndexOf(string s, string value, int startIndex, int count, StringComparison comparisonType)
-            => Culture(comparisonType).LastIndexOf(s, value, startIndex, count, Options(comparisonType));
 
         // Ordinal is string's own hash, as in .NET.
         internal static int GetHashCode(string s, StringComparison comparisonType)

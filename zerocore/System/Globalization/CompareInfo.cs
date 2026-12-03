@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 namespace System
 {
     public enum StringComparison
@@ -104,8 +105,10 @@ namespace System.Globalization
                 return false;
             if (options == CompareOptions.OrdinalIgnoreCase)
                 return true;
-            throw new ArgumentException(use != Use.Search && (options & CompareOptions.Ordinal) != 0
-                ? "CompareOption.Ordinal cannot be used with other options." : "Value of flags is invalid.", "options");
+            if (use != Use.Search && (options & CompareOptions.Ordinal) != 0)
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "CompareOption.Ordinal cannot be used with other options. (Parameter 'options')");
+            ThrowHelpers.Fail(RuntimeFailure.Argument, "Value of flags is invalid. (Parameter 'options')");
+            return false;
         }
 
         // ---- Compare ----
@@ -165,8 +168,8 @@ namespace System.Globalization
             ArgumentOutOfRangeException.ThrowIfNegative(offset1, "offset1");
             ArgumentOutOfRangeException.ThrowIfNegative(offset2, "offset2");
             if (offset1 > (string1 == null ? 0 : string1.Length) - length1)
-                throw new ArgumentOutOfRangeException("string1", "Offset and length must refer to a position in the string.");
-            throw new ArgumentOutOfRangeException("string2", "Offset and length must refer to a position in the string.");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Offset and length must refer to a position in the string. (Parameter \'string1\')");
+            ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Offset and length must refer to a position in the string. (Parameter \'string2\')");
         }
 
         // ---- prefix and suffix ----
@@ -176,9 +179,9 @@ namespace System.Globalization
         public bool IsPrefix(string source, string prefix, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             if (prefix == null)
-                throw new ArgumentNullException("prefix");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'prefix\')");
             return IsPrefix(Number.AsSpan(source), Number.AsSpan(prefix), options);
         }
 
@@ -198,9 +201,9 @@ namespace System.Globalization
         public bool IsSuffix(string source, string suffix, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             if (suffix == null)
-                throw new ArgumentNullException("suffix");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'suffix\')");
             return IsSuffix(Number.AsSpan(source), Number.AsSpan(suffix), options);
         }
 
@@ -230,7 +233,7 @@ namespace System.Globalization
         public unsafe int IndexOf(string source, char value, int startIndex, int count, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             CheckStartCount(source, startIndex, count);
             int found = IndexOf(Number.AsSpan(source).Slice(startIndex, count), new ReadOnlySpan<char>(&value, 1), options);
             return found < 0 ? found : found + startIndex;
@@ -239,9 +242,9 @@ namespace System.Globalization
         public int IndexOf(string source, string value, int startIndex, int count, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             if (value == null)
-                throw new ArgumentNullException("value");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
             CheckStartCount(source, startIndex, count);
             int found = IndexOf(Number.AsSpan(source).Slice(startIndex, count), Number.AsSpan(value), options);
             return found < 0 ? found : found + startIndex;
@@ -268,12 +271,12 @@ namespace System.Globalization
 
         private static int Length(string source) => source == null ? 0 : source.Length;
 
-        private static void CheckStartCount(string source, int startIndex, int count)
+        internal static void CheckStartCount(string source, int startIndex, int count)
         {
             if ((uint)startIndex > (uint)source.Length)
-                throw new ArgumentOutOfRangeException("startIndex", "Index was out of range. Must be non-negative and less than or equal to the size of the collection.");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter \'startIndex\')");
             if ((uint)count > (uint)(source.Length - startIndex))
-                throw new ArgumentOutOfRangeException("count", "Count must be positive and count must refer to a location within the string/array/collection.");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Count must be positive and count must refer to a location within the string/array/collection. (Parameter \'count\')");
         }
 
         // ---- LastIndexOf ----
@@ -284,14 +287,14 @@ namespace System.Globalization
         public int LastIndexOf(string source, char value, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             return LastIndexOf(source, value, source.Length - 1, source.Length, options);
         }
 
         public int LastIndexOf(string source, string value, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             return LastIndexOf(source, value, source.Length - 1, source.Length, options);
         }
 
@@ -305,21 +308,30 @@ namespace System.Globalization
         public unsafe int LastIndexOf(string source, char value, int startIndex, int count, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             return LastIndexOf(source, new ReadOnlySpan<char>(&value, 1), startIndex, count, options);
         }
 
         public int LastIndexOf(string source, string value, int startIndex, int count, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             if (value == null)
-                throw new ArgumentNullException("value");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
             return LastIndexOf(source, Number.AsSpan(value), startIndex, count, options);
         }
 
         // As .NET: searches the count chars ending at startIndex.
         private int LastIndexOf(string source, ReadOnlySpan<char> value, int startIndex, int count, CompareOptions options)
+        {
+            int start = LastSearchStart(source, ref startIndex, ref count);
+            int found = LastIndexOf(Number.AsSpan(source).Slice(start, count), value, options);
+            return found < 0 ? found : found + start;
+        }
+
+        // Checks LastIndexOf's startIndex and count as .NET does, and returns
+        // where the count chars to search start.
+        internal static int LastSearchStart(string source, ref int startIndex, ref int count)
         {
             while ((uint)startIndex >= (uint)source.Length)
             {
@@ -329,7 +341,7 @@ namespace System.Globalization
                     break;
                 }
                 if (startIndex != source.Length)
-                    throw new ArgumentOutOfRangeException("startIndex", "Index was out of range. Must be non-negative and less than the size of the collection.");
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Index was out of range. Must be non-negative and less than the size of the collection. (Parameter \'startIndex\')");
                 // Just past the end counts as the last char.
                 startIndex--;
                 if (count > 0)
@@ -337,9 +349,8 @@ namespace System.Globalization
             }
             int start = startIndex - count + 1;
             if (count < 0 || start < 0)
-                throw new ArgumentOutOfRangeException("count", "Count must be positive and count must refer to a location within the string/array/collection.");
-            int found = LastIndexOf(Number.AsSpan(source).Slice(start, count), value, options);
-            return found < 0 ? found : found + start;
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Count must be positive and count must refer to a location within the string/array/collection. (Parameter \'count\')");
+            return start;
         }
 
         public int LastIndexOf(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options = CompareOptions.None)
@@ -366,7 +377,7 @@ namespace System.Globalization
         public int GetHashCode(string source, CompareOptions options)
         {
             if (source == null)
-                throw new ArgumentNullException("source");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'source\')");
             return GetHashCode(Number.AsSpan(source), options);
         }
 

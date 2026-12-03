@@ -732,16 +732,16 @@ namespace System.Threading.Tasks
         /// <summary>A task that completes when the first of <paramref name="tasks"/> does: its result is that task.</summary>
         public static Task<Task> WhenAny(params Task[] tasks)
         {
-            WhenAnyTask<Task> any = new WhenAnyTask<Task>();
-            any.Watch(tasks);
+            WhenAnyTask<Task> any = new WhenAnyTask<Task>(tasks);
+            any.Watch();
             return any;
         }
 
         /// <summary>A task that completes when the first of <paramref name="tasks"/> does: its result is that task.</summary>
         public static Task<Task<TResult>> WhenAny<TResult>(params Task<TResult>[] tasks)
         {
-            WhenAnyTask<Task<TResult>> any = new WhenAnyTask<Task<TResult>>();
-            any.Watch(tasks);
+            WhenAnyTask<Task<TResult>> any = new WhenAnyTask<Task<TResult>>(tasks);
+            any.Watch();
             return any;
         }
 
@@ -1339,22 +1339,29 @@ namespace System.Threading.Tasks
     {
         // The tasks watched, to leave the others once one has completed: a
         // copy, since the caller may change its array after WhenAny returns.
+        // Made in the constructor, so it's in the same memory as the task
+        // (scripts/static-stores).
         TTask[]? _watched;
 
-        internal void Watch(TTask[] tasks)
+        internal WhenAnyTask(TTask[] tasks)
         {
             if (tasks.Length == 0)
                 Environment.FailFast("Task.WhenAny: no tasks");
-            foreach (TTask t in tasks)
+            var watched = new TTask[tasks.Length];
+            for (int i = 0; i < watched.Length; i++)
+                watched[i] = tasks[i];
+            _watched = watched;
+        }
+
+        internal void Watch()
+        {
+            TTask[] watched = _watched!;
+            foreach (TTask t in watched)
                 if (t.IsCompleted)
                 {
                     TrySetResult(t);
                     return;
                 }
-            var watched = new TTask[tasks.Length];
-            for (int i = 0; i < watched.Length; i++)
-                watched[i] = tasks[i];
-            _watched = watched;
             foreach (TTask t in watched)
                 t.AddObserver(new Forward(this));
         }

@@ -488,6 +488,38 @@ public static class Program
         Check(Catch.Run(static () => Longs().AsQuery().Average()) is OverflowException, "Average of longs whose sum overflows throws");
         Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
 
+        // string's argument checks (zerocore's ThrowHelpers.Fail) throw .NET's
+        // exceptions, with .NET's messages, under Catch.Run.
+        string abc = Opaque(1) == 1 ? "abc" : null;
+        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        Check(e is ArgumentOutOfRangeException, "string.LastIndexOf ignoring case refuses startIndex == Length");
+        Check(abc.LastIndexOf('c', 3, 4, StringComparison.CurrentCulture) == 2, "string.LastIndexOf in a culture takes startIndex == Length");
+        e = Catch.Run(() => abc.IndexOf('a', 4));
+        Check(e is ArgumentOutOfRangeException && e.Message.StartsWith("Index was out of range."), "string.IndexOf refuses a start past the end");
+        e = Catch.Run(() => abc.Contains((string)null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'value')", "string.Contains(null) throws ArgumentNullException");
+        // .NET 11's messages for these checks, with the value that was wrong.
+        e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), -1));
+        Check(e?.Message == "startIndex ('-1') must be a non-negative value. (Parameter 'startIndex')\nActual value was -1.",
+            "string.IndexOf(Rune) names a negative start as .NET does");
+        e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), 4));
+        Check(e?.Message == "startIndex ('4') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4.",
+            "string.IndexOf(Rune) names a start past the end as .NET does");
+        e = Catch.Run(() => abc.LastIndexOf(new System.Text.Rune('a'), 3));
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+            "string.LastIndexOf(Rune) names a start at the end as .NET does");
+        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+            "string.LastIndexOf(char) ignoring case names its start as .NET does");
+        e = Catch.Run(() => abc.CopyTo(1, new char[5], 0, 3));
+        Check(e?.Message == "sourceIndex ('3') must be less than or equal to '2'. (Parameter 'sourceIndex')\nActual value was 3.",
+            "string.CopyTo names a count past the end as .NET does");
+        e = Catch.Run(() => abc.ToCharArray(-1, 1));
+        Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4294967295.",
+            "string.ToCharArray compares a negative start as uint, as .NET does");
+        Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
+            "an empty ToCharArray is the shared empty array");
+
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
     }

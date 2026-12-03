@@ -45,6 +45,7 @@ IMPORT u32 WaitForSingleObject(Handle handle, u32 milliseconds);
 IMPORT int CloseHandle(Handle handle);
 IMPORT int HeapFree(Handle heap, u32 flags, void *memory);
 IMPORT u32 TlsAlloc(void);
+IMPORT int TlsFree(u32 index);
 IMPORT void *TlsGetValue(u32 index);
 IMPORT int TlsSetValue(u32 index, void *value);
 IMPORT u32 GetActiveProcessorCount(unsigned short group);
