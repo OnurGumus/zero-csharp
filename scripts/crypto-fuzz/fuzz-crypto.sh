@@ -102,4 +102,19 @@ cat > "$work/fuzz.csproj" <<'PROJ'
   </PropertyGroup>
 </Project>
 PROJ
+# lib/'s trust path references fsharp/trust/ (ZeroTrust): the same F# source,
+# here compiled against .NET and its own FSharp.Core.
+mkdir -p "$work/trust"
+cat > "$work/trust/trust.fsproj" <<PROJ
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ZeroTrust</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$root/fsharp/trust/ServerName.fs" />
+  </ItemGroup>
+</Project>
+PROJ
+perl -0pi -e 's|</Project>|  <ItemGroup>\n    <ProjectReference Include="trust/trust.fsproj" />\n  </ItemGroup>\n</Project>|' "$work/fuzz.csproj"
 CERTIFICATES_SAMPLE="$root/samples/Certificates.cs" dotnet run --project "$work/fuzz.csproj" -c Release -- "${1:-20000}" "${2:-12345}"

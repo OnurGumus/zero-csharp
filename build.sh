@@ -813,17 +813,26 @@ build_core_native() {
     fi
 }
 
+# lib/ references F# code below it: fsharp/trust/ (ZeroTrust.dll, the trust
+# path's types), with the FSharp.Core it needs and the shim of the .NET types
+# fsc wants. fsharp/build-core.sh compiles them with the .NET SDK's fsc, against
+# the same zerocore as lib/. Every program references them, as it does lib/;
+# like lib/'s, the code a program doesn't use isn't compiled into it.
+FSHARP_DIR=bin/fsharp
+FSHARP_REFS=(-r "$FSHARP_DIR/ZeroTrust.dll" -r "$FSHARP_DIR/FSharp.Core.dll" -r "$FSHARP_DIR/System.Runtime.Extensions.dll")
+
 # Your own libraries: each folder in libs/ is compiled, like lib/, into an IL
 # assembly, bin/libs/<folder>.dll, and every program references all of them.
 # A library can use zerocore, lib/ and the libraries before it in name order.
 # LIB_REFS holds the -r flags for lib/ and these.
-LIB_REFS=(-r "$LIB")
+LIB_REFS=(-r "$LIB" "${FSHARP_REFS[@]}")
 
 build_lib() {
     local dir name refs
+    fsharp/build-core.sh "$CORE" - "$FSHARP_DIR"
     echo "[bflat] lib/*.cs -> $LIB"
-    "$BFLAT_DIR/bflat" build-il lib/*.cs -O --stdlib:none -r "$CORE" "${CSHARP_FLAGS[@]}" --target Shared -o "$LIB"
-    LIB_REFS=(-r "$LIB")
+    "$BFLAT_DIR/bflat" build-il lib/*.cs -O --stdlib:none -r "$CORE" "${FSHARP_REFS[@]}" "${CSHARP_FLAGS[@]}" --target Shared -o "$LIB"
+    LIB_REFS=(-r "$LIB" "${FSHARP_REFS[@]}")
     for dir in libs/*/; do
         [ -d "$dir" ] || continue
         name=$(basename "$dir")

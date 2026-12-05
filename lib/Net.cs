@@ -207,13 +207,36 @@ public class IPAddress
         return TryParse(ipString.AsSpan(), out address);
     }
 
-    /// <summary>Parses an address: 192.168.0.1, ::1, fe80::1%2... False if the text isn't one.</summary>
+    /// <summary>
+    /// Parses an address: 192.168.0.1, ::1, fe80::1%2... False if the text isn't one.
+    /// As .NET's: IPv4 also in the older forms 127.1, 0x7f.0.0.1 and 0177.0.0.1, and
+    /// IPv6 also in brackets, with or without a port after them: [::1], [::1]:443.
+    /// </summary>
     public static bool TryParse(ReadOnlySpan<char> ipSpan, out IPAddress address)
     {
         address = null;
+        if (ipSpan.Length > 0 && ipSpan[0] == '[')
+        {
+            int close = ipSpan.IndexOf(']');
+            if (close < 0)
+                return false;
+            // After the bracket, nothing or ':' and digits; .NET doesn't look at their value.
+            ReadOnlySpan<char> port = ipSpan.Slice(close + 1);
+            if (!port.IsEmpty)
+            {
+                if (port[0] != ':')
+                    return false;
+                for (int i = 1; i < port.Length; i++)
+                    if (port[i] < '0' || port[i] > '9')
+                        return false;
+            }
+            ipSpan = ipSpan.Slice(1, close - 1);
+            if (ipSpan.IndexOf(':') < 0)
+                return false;
+        }
         if (ipSpan.IndexOf(':') < 0)
         {
-            if (!TryParseV4(ipSpan, out uint v4))
+            if (!TryParseV4Any(ipSpan, out uint v4))
                 return false;
             address = new IPAddress(v4);
             return true;
@@ -347,6 +370,58 @@ public class IPAddress
     // ---- parsing and formatting -----------------------------------------------
 
     // Four decimal numbers 0-255, separated by dots.
+    // IPv4 as inet_aton reads it, and .NET: one to four parts separated by
+    // '.', each decimal, octal (a leading 0) or hexadecimal (0x); the parts
+    // before the last are a byte each, and the last fills the bytes left.
+    static bool TryParseV4Any(ReadOnlySpan<char> text, out uint address)
+    {
+        address = 0;
+        ulong total = 0;
+        int parts = 0;
+        int i = 0;
+        while (true)
+        {
+            int radix = 10;
+            if (i + 1 < text.Length && text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'X'))
+            {
+                radix = 16;
+                i += 2;
+            }
+            else if (i + 1 < text.Length && text[i] == '0' && text[i + 1] != '.')
+            {
+                radix = 8;
+            }
+            int start = i;
+            ulong value = 0;
+            while (i < text.Length && text[i] != '.')
+            {
+                int digit = HexValue(text[i]);
+                if (digit < 0 || digit >= radix)
+                    return false;
+                value = value * (ulong)radix + (ulong)digit;
+                if (value > uint.MaxValue)
+                    return false;
+                i++;
+            }
+            if (i == start)
+                return false;
+            parts++;
+            if (i == text.Length)
+            {
+                // The last part fills the 4 - (parts - 1) bytes left.
+                int bits = 8 * (5 - parts);
+                if (bits < 32 && value >> bits != 0)
+                    return false;
+                address = (uint)(total << bits | value);
+                return true;
+            }
+            if (parts == 4 || value > 255)
+                return false;
+            total = total << 8 | value;
+            i++; // the '.'
+        }
+    }
+
     static bool TryParseV4(ReadOnlySpan<char> text, out uint address)
     {
         address = 0;

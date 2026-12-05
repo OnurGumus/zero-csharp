@@ -15,6 +15,8 @@ built next to this repository. It has no release to download; the
   tools.
 - **Linux:** an assembler for zerocore's assembly routines (`sudo apt install binutils`). Cross-compiling
   needs the target's assembler too (`binutils-x86-64-linux-gnu` or `binutils-aarch64-linux-gnu`).
+- **Every platform:** the .NET SDK 10 or newer, for its F# compiler: `lib/` references F# code
+  (`fsharp/trust/`), which `build.sh` compiles before `lib/`. On macOS the build image has it.
   Layouts built before 2026-11-21, when the fork switched to LLVM 20's lld, need `libtinfo.so.5`:
   rebuild them.
 - **WebAssembly:** `./setup.sh --wasm` downloads NativeAOT-LLVM, the WASI SDK and wasmtime into
@@ -198,7 +200,8 @@ A change here can turn that job red without breaking anything in zero mode:
 The `.csproj` files and `BflatTest.slnx` exist only for IntelliSense; bflat ignores them.
 `Directory.Build.props` compiles every project against zerocore with the same C# 15 settings as
 `build.sh`, so completion offers only what zero mode has and the editor reports the same memory safety
-errors bflat does. `dotnet build BflatTest.slnx` type-checks everything without bflat.
+errors bflat does. `dotnet build BflatTest.slnx` type-checks everything without bflat;
+`lib/BflatLib.csproj` first builds the F# code `lib/` references with `fsharp/build-core.sh`.
 
 Each sample has its own namespace (`ArenaSample`, `TinySample`, ...). Avoid names like
 `Samples.Arena`: inside that namespace, `Arena` means the namespace, not the `Arena` type.

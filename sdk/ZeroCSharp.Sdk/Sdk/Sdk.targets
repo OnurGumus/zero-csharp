@@ -95,6 +95,15 @@
   </ItemGroup>
   <ItemGroup Condition="'$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)BflatLib.dll" Private="false" ZeroFramework="true" />
+    <!-- F# code below lib/, which lib/ references (fsharp/trust/): in every
+         program, C# or F#, as lib/ is; what a program doesn't use isn't
+         compiled into it. -->
+    <Reference Include="$(ZeroRefDir)fsharp/ZeroTrust.dll" Private="false" ZeroFramework="true" />
+  </ItemGroup>
+  <!-- C#: the FSharp.Core and shim ZeroTrust needs (F# projects have them above). -->
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
+    <Reference Include="$(ZeroRefDir)fsharp/FSharp.Core.dll" Private="false" ZeroFramework="true" />
+    <Reference Include="$(ZeroRefDir)fsharp/System.Runtime.Extensions.dll" Private="false" ZeroFramework="true" />
   </ItemGroup>
 
   <!-- bflat for this host, restored with the project. -->
@@ -951,10 +960,13 @@
       <ZeroLibraryReference Include="@(ReferencePath)" Exclude="@(_ZeroFrameworkPath)" />
       <!-- The C64: what NativeAOT-LLVM compiles besides the entry program,
            zerocore, lib/ and the zero libraries: for F#, the program's IL,
-           FSharp.Core and the rest of ref/fsharp/. -->
+           FSharp.Core and the rest of ref/fsharp/; for C#, the F# code lib/
+           references. -->
       <_ZeroBitcodeReference Include="@(IntermediateAssembly->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <_ZeroBitcodeReference Include="@(Reference->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' and '%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'BflatLib'" />
-      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
+      <!-- For C#, the F# code lib/ references: ZeroTrust, FSharp.Core, the shim. -->
+      <_ZeroBitcodeReference Include="@(Reference->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'CSharp' and '%(Reference.ZeroFramework)' == 'true' and '%(Reference.Filename)' != 'BflatLib' and '%(Reference.Filename)' != 'System.Private.CoreLib'" />
+      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroRefDir)fsharp/*.dll;$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
       <_ZeroArg Include="@(Compile->'&quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'CSharp'" />
       <!-- What the source generators wrote, the SDK's own ([LibraryImport],
            [JsonSerializable], XmlSerializer; Sdk.props) and the project's:
