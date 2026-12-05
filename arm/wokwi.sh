@@ -13,17 +13,20 @@
 # WOKWI_CLI_TOKEN. Each run uses some of the account's simulation minutes.
 # The first run downloads Wokwi's command-line tool into tools/arm.
 #
-# Usage: arm/wokwi.sh <Sample>
+# Usage: arm/wokwi.sh <Sample> [arguments...]   (arguments: arm/board-args.sh)
 # Env:   ARM_TIMEOUT  seconds of simulated time before giving up (default 60)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source ./env.sh
+source arm/board-args.sh
+export LC_ALL=C
 
-if [ $# -ne 1 ]; then
-    echo "Usage: ./run.sh --pico2 --wokwi <Sample>" >&2
+if [ $# -lt 1 ]; then
+    echo "Usage: ./run.sh --pico2 --wokwi <Sample> [arguments...]" >&2
     exit 1
 fi
 name=$1
+shift
 if [ ! -f "bin/pico2/board/$name.uf2" ]; then
     echo "No bin/pico2/board/$name.uf2: run ./build.sh --pico2 $name" >&2
     exit 1
@@ -66,7 +69,8 @@ fi
 project=bin/pico2/wokwi/$name
 rm -rf "$project"
 mkdir -p "$project"
-cp "bin/pico2/board/$name.uf2" "bin/pico2/board/$name.elf" "$project/"
+with_arguments "bin/pico2/board/$name.uf2" "$project/$name.uf2" "$@"
+with_arguments "bin/pico2/board/$name.elf" "$project/$name.elf" "$@"
 cp arm/wokwi-pico2.json "$project/diagram.json"
 printf '[wokwi]\nversion = 1\nfirmware = "%s.uf2"\nelf = "%s.elf"\n' "$name" "$name" > "$project/wokwi.toml"
 

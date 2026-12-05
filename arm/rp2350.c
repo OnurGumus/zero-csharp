@@ -12,11 +12,12 @@
 //            with backspace; Ctrl-D at the start of a line ends the input.
 //   clock    TIMER0, counting microseconds from the start.
 //   exit     prints "--- exit code N ---" and stops the core.
+//   args     what arm/board.sh wrote into the program's argument slot
+//            (./run.sh --pico2 --board Sample args...; see the end).
 //
-// Files and command-line arguments don't exist here: open fails, and the
-// program gets only its name. Register addresses and values are from the
-// pico-sdk's hardware_regs headers (src/rp2350/hardware_regs) and its
-// hardware_uart and pico_runtime_init sources.
+// Files don't exist here: open fails. Register addresses and values are
+// from the pico-sdk's hardware_regs headers (src/rp2350/hardware_regs) and
+// its hardware_uart and pico_runtime_init sources.
 
 #include <stdint.h>
 #include <stddef.h>
@@ -696,15 +697,46 @@ int32_t zero_core1_launch(void (*entry)(void))
     return 0;
 }
 
+// ---- the arguments --------------------------------------------------------------
+
+// A board has no command line, so arm/board.sh writes the arguments into a
+// copy of the program before installing it: into this slot, which it finds
+// by its first 16 bytes. The slot is one UF2 block (256 bytes at a multiple
+// of 256), so the script rewrites that block whole. Byte 16 is how many
+// arguments follow, each ended by a zero byte; a program installed some other
+// way has none. argv points into the slot itself, in flash: no copy in RAM.
+// volatile: the compiler must read what the flash holds, not what the
+// initializer says.
+#define ARGS_SIZE 256
+#define ARGS_MAX 8
+__attribute__((aligned(ARGS_SIZE), used, section(".rodata.zero_board_args")))
+volatile const char zero_board_args[ARGS_SIZE] = "ZERO-ARGUMENTS:1";
+
+static void read_arguments(int *argc, char ***argv)
+{
+    static char name[] = "program";
+    static char *arguments[ARGS_MAX + 2] = {name};
+    int count = (uint8_t)zero_board_args[16], n = 1, at = 17;
+    while (n <= count && n <= ARGS_MAX) {
+        int start = at;
+        while (at < ARGS_SIZE && zero_board_args[at] != 0)
+            at++;
+        if (at == ARGS_SIZE)
+            break; // no zero byte to end it: not one board.sh wrote
+        arguments[n++] = (char *)&zero_board_args[start];
+        at++;
+    }
+    arguments[n] = 0;
+    *argc = n;
+    *argv = arguments;
+}
+
 // ---- start --------------------------------------------------------------------
 
 void zero_start(int *argc, char ***argv)
 {
-    static char name[] = "program";
-    static char *arguments[] = {name, 0};
     start_clocks();
     start_console();
     start_led();
-    *argc = 1;
-    *argv = arguments;
+    read_arguments(argc, argv);
 }
