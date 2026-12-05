@@ -491,8 +491,25 @@ void __retarget_lock_release(struct __lock *lock) { (void)lock; }
 void __retarget_lock_release_recursive(struct __lock *lock) { (void)lock; }
 
 // The end of the program, from either core: the other core is stopped
-// too (the power manager's FRCE_OFF), so nothing runs on after it.
-#define PSM_FRCE_OFF (0x40018000u + 0x4)
+// too, so nothing runs on after it. It rings SIO's doorbell, which the
+// other core takes as its NMI (each core sets that up when core 1 starts):
+// the handler below parks that core where it is, interrupts off. Powering
+// the other core off (the power manager's FRCE_OFF) did that before, but on
+// a real Pico 2 core 1 hung right after powering core 0 off, and with
+// either core off the Debug Probe could no longer install a program: it
+// must halt both.
+#define SIO_DOORBELL_OUT_SET (0xd0000000u + 0x180)
+#define SIO_DOORBELL_IN_CLR (0xd0000000u + 0x18c)
+#define SIO_DOORBELL_OUT_CLR (0xd0000000u + 0x184)
+#define EPPB_NMI_MASK0 0xE0080000u
+#define SIO_IRQ_BELL 26
+
+void arm_nmi_isr(void)
+{
+    __asm__ volatile("cpsid i" ::: "memory");
+    for (;;)
+        __asm__ volatile("wfi");
+}
 
 void _exit(int code)
 {
@@ -501,7 +518,7 @@ void _exit(int code)
     int n = 0;
     exiting = 1;
     if (zero_core1_stacks)
-        REG(PSM_FRCE_OFF + SET) = REG(SIO_CPUID) == 1 ? (1u << 23) : (1u << 24);
+        REG(SIO_DOORBELL_OUT_SET) = 1;
     unsigned value = code < 0 ? (unsigned)-code : (unsigned)code;
     do {
         text[n++] = digits[value % 10];
@@ -636,8 +653,29 @@ extern char __interrupt_vector[];
 
 static void (*core1_entry)(void);
 
+// Exclusive loads and stores (Interlocked, the 64-bit lock, Critical-
+// Section) exclude the other core only through SRAM's global monitor, and
+// the Cortex-M33 sends them there only for memory it takes as shareable,
+// which the default memory map's SRAM isn't: each core's own monitor then
+// let both take the same lock, and Interlocked.Increment lost counts
+// between the cores on a real Pico 2. ACTLR.EXTEXCLALL sends them all to
+// the global monitor, as the pico-sdk does; set on each core (it has its
+// own ACTLR), before any atomic.
+#define SCB_ACTLR (*(volatile uint32_t *)0xE000E008)
+#define ACTLR_EXTEXCLALL (1u << 29)
+
+static void exclusives_global(void)
+{
+    SCB_ACTLR |= ACTLR_EXTEXCLALL;
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
 static void core1_start(void)
 {
+    exclusives_global();
+    // Not cleared here (core 0 did, before the launch): a ring from core 0
+    // ending the program meanwhile must still stop this core.
+    REG(EPPB_NMI_MASK0) |= 1u << SIO_IRQ_BELL;
     SCB_CPACR |= 0xfu << 20;   // CP10, CP11: the FPU
     __asm__ volatile("dsb\n\tisb" ::: "memory");
     core1_entry();
@@ -678,6 +716,12 @@ int32_t zero_core1_launch(void (*entry)(void))
     if (zero_core1_stacks)
         return -1;
     core1_entry = entry;
+    // Core 1's doorbell is this core's NMI: how its _exit stops this one
+    // (core1_start sets up the other way). Cleared first: a reset leaves
+    // SIO's doorbells as they were, and the last program may have rung it.
+    REG(SIO_DOORBELL_IN_CLR) = 0xffu;
+    REG(SIO_DOORBELL_OUT_CLR) = 0xffu;
+    REG(EPPB_NMI_MASK0) |= 1u << SIO_IRQ_BELL;
     zero_core1_stacks = &stacks;
     __asm__ volatile("dsb" ::: "memory");
     // The vector table core 0 uses (in RAM once Interrupts.Attach has run).
@@ -735,6 +779,7 @@ static void read_arguments(int *argc, char ***argv)
 
 void zero_start(int *argc, char ***argv)
 {
+    exclusives_global();
     start_clocks();
     start_console();
     start_led();

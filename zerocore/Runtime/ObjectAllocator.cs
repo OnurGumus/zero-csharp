@@ -171,11 +171,14 @@ namespace System.Runtime
         // out of a static constructor ends the program, wherever it runs. A
         // jump out of one would leave its type half made for good, and other
         // threads waiting for it for ever.
-        internal static void RunStaticConstructor(nint constructor)
+        //
+        // keepSetting: leave the allocator setting alone (the RP2350's core 1,
+        // whose setting is core 0's: Startup.cs).
+        internal static void RunStaticConstructor(nint constructor, bool keepSetting = false)
         {
             delegate*<void*, void*> swapMarks = CatchFrames.s_swap;
             void* marks = swapMarks != null ? swapMarks(null) : null;
-            Setting* setting = (Setting*)CurrentSetting();
+            Setting* setting = keepSetting ? null : (Setting*)CurrentSetting();
             if (setting == null || setting->Allocate == null)
             {
                 ((delegate*<void>)constructor)();

@@ -452,19 +452,65 @@ namespace System.Runtime.CompilerServices
         // handler looks. Nested constructors nest the hold. Before the
         // first handler there is nothing to hold off, so a program without
         // handlers runs constructors as any one-thread target does.
+        //
+        // The RP2350 has a second core (lib/Multicore.cs), which holding
+        // interrupts off doesn't stop. While a constructor runs, the address
+        // holds which core runs it (1 + its number, never a code address):
+        // the other core waits until it's over, instead of going on to
+        // statics still unset; the same core goes on, as .NET lets a
+        // constructor use its own type's statics. Each core notes the
+        // constructor it waits for: two cores each in a constructor needing
+        // the other's would wait forever, so, as in .NET, a core goes on
+        // when the other waits for one it runs, and sees those statics as
+        // they are so far.
+        //
+        // The allocator setting is one for the whole chip (bare-metal.c's
+        // pthread keys), core 0's: a constructor on core 1 runs without
+        // clearing and restoring it under core 0. (Core 1 may not allocate.)
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
         private static extern uint zero_cctor_begin();
 
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
         private static extern void zero_cctor_end(uint saved);
 
+        [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
+        private static extern int zero_core_number();
+
+        // The constructor each core waits for (its context), or 0.
+        private struct Awaited { public nint Core0, Core1; }
+        private static Awaited s_awaits;
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
             uint saved = zero_cctor_begin();
-            nint constructor = Interlocked.Exchange(ref context->cctorMethodAddress, 0);
-            if (constructor != 0)
-                ObjectAllocator.RunStaticConstructor(constructor);
+            int core = zero_core_number();
+            nint mine = 1 + core;
+            ref nint awaits = ref Unsafe.Add(ref s_awaits.Core0, core);
+            while (true)
+            {
+                nint seen = Volatile.Read(ref context->cctorMethodAddress);
+                if (seen == 0 || seen == mine)
+                    break;   // run, or running on this core
+                if (seen <= 2)
+                {
+                    // Running on the other core: wait, unless it waits for
+                    // a constructor this core runs. The exchange orders the
+                    // note before the read of the other's.
+                    Interlocked.Exchange(ref awaits, (nint)context);
+                    nint theirs = Volatile.Read(ref Unsafe.Add(ref s_awaits.Core0, 1 - core));
+                    if (theirs != 0 && Volatile.Read(ref ((StaticClassConstructionContext*)theirs)->cctorMethodAddress) == mine)
+                        break;
+                    continue;
+                }
+                if (Interlocked.CompareExchange(ref context->cctorMethodAddress, mine, seen) == seen)
+                {
+                    ObjectAllocator.RunStaticConstructor(seen, keepSetting: core != 0);
+                    Volatile.Write(ref context->cctorMethodAddress, 0);
+                    break;
+                }
+            }
+            Volatile.Write(ref awaits, 0);
             zero_cctor_end(saved);
         }
 #elif WASM

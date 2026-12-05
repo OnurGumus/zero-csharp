@@ -107,8 +107,16 @@ if [ -n "$drive" ]; then
     cp "$uf2" "$drive/"
 elif command -v openocd >/dev/null 2>&1; then
     echo "Writing $name.elf to flash with OpenOCD..." >&2
+    # Not program's own "reset": OpenOCD resets each core in turn, and core
+    # 1's reset (SYSRESETREQ from core 1 resets only core 1 on the RP2350)
+    # came after the new program had started it, sending it back to the boot
+    # ROM. So both cores are let go of (DHCSR without C_DEBUGEN), then core 0
+    # restarts the whole chip once (AIRCR SYSRESETREQ).
     openocd -f interface/cmsis-dap.cfg -f target/rp2350.cfg -c "adapter speed 5000" \
-        -c "program $elf verify reset exit" >&2
+        -c "program $elf verify" \
+        -c "targets rp2350.cm1" -c "mww 0xE000EDF0 0xA05F0000" \
+        -c "targets rp2350.cm0" -c "mww 0xE000EDF0 0xA05F0000" -c "mww 0xE000ED0C 0x05FA0004" \
+        -c "shutdown" >&2
 else
     echo "No Pico 2 to install on: hold BOOTSEL while plugging it in (it shows up as a drive" >&2
     echo "named RP2350), or connect a Debug Probe and install a current OpenOCD (brew install --HEAD open-ocd)." >&2

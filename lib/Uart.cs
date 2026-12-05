@@ -79,13 +79,15 @@ namespace Rp2350
             var txFunction = PinFunction(uartId, txPin, transmit: true);
             var rxFunction = PinFunction(uartId, rxPin, transmit: false);
             Peripherals.Restart(uartId == 0 ? ResetsBlock.ResetValue.Uart0Bit : ResetsBlock.ResetValue.Uart1Bit);
-            Uart uart = Open(uartId == 0 ? Chip.Uart0 : Chip.Uart1, Peripherals.ClockHz, baudRate, parity, dataBits, stopBits);
+            // The pins before the UART runs: switched on first, it took the
+            // unconnected RX for a start bit and kept a byte that was never
+            // sent (a real Pico 2: the first read gave 255). A pull-up on RX:
+            // a line with nothing on it reads idle (high).
             if (txPin >= 0)
                 Peripherals.Connect(txPin, txFunction);
-            // A pull-up on RX: a line with nothing on it reads idle (high).
             if (rxPin >= 0)
                 Peripherals.Connect(rxPin, rxFunction, pullUp: true);
-            return uart;
+            return Open(uartId == 0 ? Chip.Uart0 : Chip.Uart1, Peripherals.ClockHz, baudRate, parity, dataBits, stopBits);
         }
 
         // UART or UART_AUX, for this pin as TX or RX of this UART.
