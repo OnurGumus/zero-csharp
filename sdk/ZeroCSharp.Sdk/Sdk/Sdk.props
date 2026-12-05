@@ -127,7 +127,8 @@
          runs it on the phone or emulator adb finds), uefi-x64 and uefi-arm64
          (a program the firmware starts, no operating system), c64 (the
          Commodore 64), cx16 (the Commander X16), or pico2 and r4 (the Raspberry Pi Pico 2 and the
-         Arduino Uno R4 microcontrollers); the host's own by default. A chosen
+         Arduino Uno R4 microcontrollers: dotnet run runs them in QEMU, or with
+         ZeroRun=board on a real Pico 2); the host's own by default. A chosen
          one (here: on the command line or in Directory.Build.props) gets an
          output folder of its own, see Sdk.targets. -->
     <ZeroTargetChosen Condition="'$(ZeroTarget)' != ''">true</ZeroTargetChosen>

@@ -4,6 +4,9 @@
                            then copy this file to the RP2350 drive
        ZeroPico1.elf       the same, for a debug probe (OpenOCD)
        qemu/ZeroPico1.elf  for QEMU: dotnet run runs it there
+     dotnet run -p:ZeroRun=board runs it on a real Pico 2 instead: it installs
+     the program (from the RP2350 drive, or over a Debug Probe with OpenOCD)
+     and shows what it prints on its UART (the Debug Probe's U port).
      For an Arduino Uno R4 (r4), it makes r4/ZeroPico1.elf, for QEMU only so
      far. The first build downloads the compilers it needs (about 400 MB,
      once). On a Mac, Docker has to be running.

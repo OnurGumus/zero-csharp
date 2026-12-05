@@ -721,7 +721,10 @@ test_native_source() {
 # RP2350's family, the vector table first and the boot ROM's IMAGE_DEF block
 # at 0x40), its ELF, and QEMU's ELF; the r4's is for QEMU. Where
 # qemu-system-arm is installed, dotnet run runs each there: a C# interrupt
-# handler counts ten ticks and turns the LED over each time.
+# handler counts ten ticks and turns the LED over each time, and the program
+# prints the arguments dotnet run passed (zero-bitcode qemu-run) and exits with
+# their count. ZeroRun=board (a real Pico 2) can't run here: what's checked is
+# that the board's program has its argument slot, and ZERO023.
 test_arm_target() {
     local name="microcontroller targets" dir out target words
     can_build "$name" || return
@@ -747,12 +750,21 @@ test_arm_target() {
     if grep -q "arm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
     if command -v qemu-system-arm > /dev/null 2>&1; then
         for target in pico2 r4; do
-            if ! run_in "$dir" run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
+            run_in "$dir" run-$target run -p:ZeroTarget=$target -- one "two words" "" "50%,x" < /dev/null
+            if [ $? != 4 ]; then fail "$name" "dotnet run in QEMU ($target) didn't exit with 4, its arguments' count"; return; fi
             if ! grep -q "ticks: 10, LED on: False" "$LOG"; then fail "$name" "dotnet run in QEMU ($target) printed something else"; return; fi
+            if ! grep -q "argument: \[one\]" "$LOG" || ! grep -q "argument: \[two words\]" "$LOG" || ! grep -q "argument: \[\]" "$LOG" || ! grep -q "argument: \[50%,x\]" "$LOG"; then
+                fail "$name" "dotnet run in QEMU ($target) didn't pass the arguments as they were"; return
+            fi
         done
     else
         echo "     (no qemu-system-arm: built, not run)"
     fi
+    # ZeroRun=board takes the arguments into a copy of the program; with no
+    # serial port to read it stops before installing anything.
+    if run_in "$dir" board run -p:ZeroTarget=pico2 -p:ZeroRun=board -p:ZeroBoardSerial=nothing-here -- one < /dev/null; then fail "$name" "ZeroRun=board ran without a board"; return; fi
+    if ! grep -q "no serial port nothing-here\|Can't set up nothing-here\|There is no serial port nothing-here" "$LOG"; then fail "$name" "ZeroRun=board didn't stop at the missing serial port: $(grep -m1 'board-run' "$LOG")"; return; fi
+    if run_in "$dir" run-bogus run -p:ZeroTarget=pico2 -p:ZeroRun=bogus < /dev/null || ! grep -q "ZERO023" "$LOG"; then fail "$name" "ZeroRun=bogus wasn't refused with ZERO023"; return; fi
     pass "$name"
 }
 

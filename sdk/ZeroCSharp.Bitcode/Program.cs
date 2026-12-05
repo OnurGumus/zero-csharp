@@ -19,6 +19,10 @@
 //   zero-bitcode name-trace MAP [FILE]          a failing program's trace, named
 //                                               from its link map (NameTrace.cs)
 //   zero-bitcode run-named MAP PROGRAM [ARG...] runs a program, then names its trace
+//   zero-bitcode board-run BOARD.elf BOARD.uf2  installs a Pico 2 program on a real
+//                                               board and shows its console (Board.cs)
+//   zero-bitcode qemu-run MACHINE PROGRAM.elf NAME  runs one in QEMU, with its
+//                                               arguments (Qemu.cs)
 //
 // They began as Python scripts (c64/ll2mos.py, c64/wasm2mos.py,
 // dos/wasm2i386.py, removed after the port was checked to write the same
@@ -71,6 +75,8 @@ static class Program
                zero-bitcode macho-platform OBJECT macos|ios|ios-simulator MINOS
                zero-bitcode name-trace MAP [FILE]
                zero-bitcode run-named MAP PROGRAM [ARG...]
+               zero-bitcode board-run BOARD.elf BOARD.uf2 [--serial PORT] [--timeout SECONDS] [-- ARG...]
+               zero-bitcode qemu-run MACHINE PROGRAM.elf NAME [-- ARG...]
         """;
 
     static int Main(string[] args)
@@ -146,6 +152,10 @@ static class Program
                     return NameTrace.Run(args);
                 case "run-named":
                     return NameTrace.RunNamed(args);
+                case "board-run":
+                    return Board.Run(args[1..]);
+                case "qemu-run":
+                    return Qemu.Run(args[1..]);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 1;

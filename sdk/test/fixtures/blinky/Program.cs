@@ -1,5 +1,6 @@
 // A microcontroller program (ZeroTarget=pico2 or r4): a C# interrupt handler
-// counts timer ticks and turns the LED over, and the program says how it went.
+// counts timer ticks and turns the LED over, and the program says how it went,
+// then prints its arguments, one a line, and exits with their count.
 using System.Runtime.InteropServices;
 
 public static class Program
@@ -13,7 +14,7 @@ public static class Program
         Board.Led(!Board.LedIsOn);
     }
 
-    public static int Main()
+    public static int Main(string[] args)
     {
         Board.Led(false);
         unsafe
@@ -25,6 +26,10 @@ public static class Program
             Board.WaitForInterrupt();
         Board.StopTicks();
         Out.Line($"ticks: {s_ticks}, LED on: {Board.LedIsOn}");
-        return s_ticks == 10 && !Board.LedIsOn ? 0 : 1;
+        if (s_ticks != 10 || Board.LedIsOn)
+            return 100;
+        foreach (string arg in args)
+            Out.Line($"argument: [{arg}]");
+        return args.Length;
     }
 }

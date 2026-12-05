@@ -1122,18 +1122,41 @@
   </Target>
 
   <!-- dotnet run of a microcontroller program: in QEMU (qemu-system-arm), on
-       the board that stands in for the real one, as the repository's run.sh
-       runs them. Output, input and the exit code go through semihosting; a
-       terminal's typing reaches the program through the console. -->
+       the board that stands in for the real one, through zero-bitcode
+       qemu-run (Qemu.cs), as the repository's run.sh runs them. Output, input,
+       the arguments and the exit code go through semihosting; a terminal's
+       typing reaches the program through the console. -->
   <PropertyGroup Condition="'$(OutputType)' != 'Library' and ('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4')">
     <_ZeroQemuMachine Condition="'$(ZeroTarget)' == 'pico2'">mps2-an505</_ZeroQemuMachine>
     <_ZeroQemuMachine Condition="'$(ZeroTarget)' == 'r4'">mps2-an386</_ZeroQemuMachine>
     <_ZeroQemuProgram Condition="'$(ZeroTarget)' == 'pico2'">$(OutDir)pico2/qemu/$(AssemblyName).elf</_ZeroQemuProgram>
     <_ZeroQemuProgram Condition="'$(ZeroTarget)' == 'r4'">$(OutDir)r4/$(AssemblyName).elf</_ZeroQemuProgram>
-    <RunCommand>qemu-system-arm</RunCommand>
-    <RunArguments>-M $(_ZeroQemuMachine) -nographic -serial none -monitor none -chardev stdio,id=console -semihosting-config enable=on,target=native,chardev=console,arg=$(AssemblyName.Replace(' ', '_').Replace(',', ',,')) -kernel &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ZeroQemuProgram)'))&quot;</RunArguments>
+    <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
+    <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>
+    <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; qemu-run $(_ZeroQemuMachine) &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ZeroQemuProgram)'))&quot; &quot;$(AssemblyName)&quot; --</RunArguments>
     <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
   </PropertyGroup>
+
+  <!-- ZeroRun=board: on a real Pico 2 instead, through zero-bitcode board-run
+       (Board.cs), as the repository's arm/board.sh runs them. dotnet run's
+       own arguments go into a copy of the program (after a double dash);
+       the console is the board's UART0 (a Debug Probe's U port), found by
+       itself or named by ZeroBoardSerial; ZeroBoardTimeout stops waiting
+       for the program's end after that many seconds. -->
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == 'pico2' and '$(ZeroRun)' == 'board'">
+    <_ZeroBoardOptions Condition="'$(ZeroBoardSerial)' != ''">--serial &quot;$(ZeroBoardSerial)&quot;</_ZeroBoardOptions>
+    <_ZeroBoardOptions Condition="'$(ZeroBoardTimeout)' != ''">$(_ZeroBoardOptions) --timeout $(ZeroBoardTimeout)</_ZeroBoardOptions>
+    <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
+    <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>
+    <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; board-run &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)pico2/$(AssemblyName).elf'))&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)pico2/$(AssemblyName).uf2'))&quot; $(_ZeroBoardOptions) --</RunArguments>
+  </PropertyGroup>
+  <Target Name="ZeroCheckRun" BeforeTargets="ComputeRunArguments"
+          Condition="'$(ZeroRun)' != '' and '$(OutputType)' != 'Library'">
+    <Error Code="ZERO023" Condition="'$(ZeroRun)' != 'board' and '$(ZeroRun)' != 'qemu'"
+           Text="ZeroRun is board (a real Pico 2) or qemu (the default), not '$(ZeroRun)'." />
+    <Error Code="ZERO023" Condition="'$(ZeroRun)' == 'board' and '$(ZeroTarget)' != 'pico2'"
+           Text="ZeroRun=board runs a program on a real Raspberry Pi Pico 2, with ZeroTarget=pico2; for $(ZeroTarget), so far dotnet run runs it only as it does without ZeroRun." />
+  </Target>
 
   <!--
     dotnet run of an Android program: on a phone (USB debugging on) or an

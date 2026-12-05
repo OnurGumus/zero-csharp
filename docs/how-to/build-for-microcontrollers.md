@@ -35,7 +35,33 @@ Any project builds for a board with `-p:ZeroTarget=pico2` or `-p:ZeroTarget=r4`,
 in its project file, as `zeropico`'s has. For the Pico 2 the build makes three files:
 `Blinky.uf2` to copy to the board (hold BOOTSEL while plugging it in, and it shows up as a drive),
 `Blinky.elf`, the same program for a debug probe, and `qemu/Blinky.elf`, which `dotnet run` runs in
-QEMU. The Uno R4's is for QEMU only, so far.
+QEMU. The Uno R4's is for QEMU only, so far. `dotnet run -- one two` passes `one` and `two` to the
+program, as on a computer.
+
+Copying the `.uf2` by hand shows nothing of what the program prints, and gives it no arguments. With
+`ZeroRun=board`, `dotnet run` runs the program on a real Pico 2 instead of QEMU, and shows its
+console in the terminal:
+
+```bash
+dotnet run -p:ZeroRun=board -- one two
+```
+
+It writes the arguments into a copy of the program, installs that copy, prints what the board sends
+until the program ends, and exits with the program's exit code. It installs the first way that
+works:
+
+- **From the drive:** a Pico 2 plugged in with BOOTSEL held shows up as a drive named `RP2350`, and
+  the `.uf2` is copied to it. That takes the button every time.
+- **Over a Debug Probe:** with the probe's D port wired to the Pico 2's DEBUG pins, OpenOCD writes
+  the `.elf` to flash, and no button is needed. It takes an OpenOCD newer than 0.12.0, the last
+  release, which predates the RP2350 (`brew install --HEAD open-ocd` builds the current source).
+
+The console is the board's UART0 ([below](#on-a-real-pico-2)): the Debug Probe's U port, or any 3.3 V
+USB-serial adapter on GP0 and GP1. `dotnet run` reads the first USB serial port it finds
+(`/dev/cu.usbmodem*` on macOS, `/dev/ttyACM*` on Linux, a COM port on Windows);
+`-p:ZeroBoardSerial=/dev/cu.usbmodem1102` names another, as `PICO_SERIAL` does. A program that never
+ends, such as one blinking forever, runs until Ctrl+C; `-p:ZeroBoardTimeout=60` gives up after a
+minute instead. On Windows this hasn't been tried on a board yet.
 
 The first build downloads what the target needs beyond the .NET SDK: NativeAOT-LLVM, which compiles
 C# to LLVM bitcode, and [Arm Toolchain for Embedded](https://github.com/arm/arm-toolchain), which

@@ -47,8 +47,13 @@ fi
 # QEMU hands the program its command line as one string, which the program's
 # startup splits at spaces. So each argument goes with %XX for '%', a space, a
 # tab and a line break (arm/runtime.c decodes them), and with a comma written
-# twice, as QEMU's option syntax wants.
+# twice, as QEMU's option syntax wants. An empty argument is %00: written as
+# nothing, the split would lose it.
 encode() {
+    if [ -z "$1" ]; then
+        printf '%%00'
+        return
+    fi
     local text=${1//%/%25}
     text=${text// /%20}
     text=${text//$'\t'/%09}
