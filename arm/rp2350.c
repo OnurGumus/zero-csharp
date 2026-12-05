@@ -573,10 +573,9 @@ uint32_t zero_cpu_hz(void) { return CLK_SYS_HZ; }
 #define NVIC_ISER0 0xE000E100u
 #define NVIC_ICER0 0xE000E180u
 #define NVIC_ICPR0 0xE000E280u
-int usleep(unsigned us)
+static void sleep_until(uint64_t until)
 {
     uint32_t bit = 1u << (3 - REG(SIO_CPUID));   // the alarm, and its line TIMER0_IRQ_n
-    uint64_t until = microseconds() + us;
     for (;;) {
         uint32_t primask;
         __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
@@ -586,7 +585,7 @@ int usleep(unsigned us)
             REG(TIMER0_INTR) = bit;
             REG(NVIC_ICPR0) = bit;
             __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
-            return 0;
+            return;
         }
         // The alarm compares the low 32 bits: at most 2^31 µs at a time,
         // and the last few by watching the clock. Read and set with
@@ -609,6 +608,179 @@ int usleep(unsigned us)
         }
         __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
     }
+}
+
+int usleep(unsigned us)
+{
+    sleep_until(microseconds() + us);
+    return 0;
+}
+
+// ---- saving power (lib/Power.cs) ----------------------------------------------
+//
+// zero_power_sleep: deep sleep until a time. The system clock moves to the
+// crystal (12 MHz) and the PLLs stop; then each clock not in SLEEP_EN stops
+// while the core sleeps (SCR.SLEEPDEEP), all but the timer's: its alarm
+// wakes the core, as in usleep. As the pico-extras's sleep_goto_sleep_for.
+//
+// zero_power_dormant: the same, and then the crystal itself stops (XOSC
+// DORMANT), and with it every clock, the timer's too, until a pin's edge
+// starts it again (IO_BANK0's DORMANT_WAKE_INTE). As the pico-extras's
+// sleep_goto_dormant_until_pin. TIMER0 stands still meanwhile, and so do
+// the clocks that count from it. POWMAN's timer can't measure the time
+// either: on a real Pico 2 it stood still too (its logic runs on clk_ref,
+// which stops; the pico-extras runs clk_ref from the 32 kHz LPOSC to time a
+// dormant sleep, which is then no longer dormant).
+//
+// Both only from core 0 with core 1 never started: the clock changes
+// would slow core 1 down and change its peripherals' clocks under it.
+// Interrupts are held off throughout: no handler runs on the slow clocks.
+
+#define PLL_USB 0x40058000u
+#define PLL_PWR_ALL 0x2du                     // PD, DSMPD, POSTDIVPD, VCOPD: pll_deinit
+#define CLK_HSTX_CTRL (CLOCKS + 0x54)
+#define CLK_USB_CTRL (CLOCKS + 0x60)
+#define CLK_ADC_CTRL (CLOCKS + 0x6c)
+#define CLK_ENABLE (1u << 11)
+#define CLOCKS_SLEEP_EN0 (CLOCKS + 0xb4)
+#define CLOCKS_SLEEP_EN1 (CLOCKS + 0xb8)
+#define SLEEP_EN1_CLK_REF_TICKS (1u << 17)
+#define SLEEP_EN1_CLK_SYS_TIMER0 (1u << 19)
+#define SCB_SCR 0xE000ED10u
+#define SCR_SLEEPDEEP (1u << 2)
+
+#define XOSC_DORMANT (XOSC + 0x08)
+#define XOSC_DORMANT_VALUE 0x636f6d61u        // "coma"
+#define ROSC 0x400e8000u
+#define ROSC_CTRL (ROSC + 0x00)
+#define ROSC_STATUS (ROSC + 0x1c)
+#define ROSC_ENABLE_FIELD (0xfffu << 12)
+#define ROSC_DISABLED (0xd1eu << 12)
+#define ROSC_STATUS_STABLE (1u << 31)
+
+#define IO_INTR(n) (IO_BANK0 + 0x230 + 4 * (n))
+#define IO_DORMANT_WAKE_INTE(n) (IO_BANK0 + 0x2d8 + 4 * (n))
+
+#define UART1 0x40078000u
+#define RESET_UART1 (1u << 27)
+
+struct clocks_saved { uint32_t sys_ctrl, usb_ctrl, adc_ctrl, hstx_ctrl, plls; };
+
+static int pll_running(uint32_t pll) { return !(REG(pll + 0x4) & PLL_PWR_PD); }
+
+static void pll_restart(uint32_t pll)
+{
+    // pll_init's order; the dividers kept their values while it was off.
+    REG(pll + 0x4 + CLR) = PLL_PWR_PD | PLL_PWR_VCOPD;
+    while (!(REG(pll) & PLL_CS_LOCK))
+        ;
+    REG(pll + 0x4 + CLR) = PLL_PWR_POSTDIVPD;
+}
+
+static void clocks_down(struct clocks_saved *saved)
+{
+    // What is still being sent goes out at the speed it began at.
+    while (REG(UART_FR) & UART_FR_BUSY)
+        ;
+    if ((REG(RESETS_RESET_DONE) & RESET_UART1) && (REG(UART1 + 0x30) & 1u))
+        while (REG(UART1 + 0x18) & UART_FR_BUSY)
+            ;
+    saved->sys_ctrl = REG(CLK_SYS_CTRL);
+    saved->usb_ctrl = REG(CLK_USB_CTRL);
+    saved->adc_ctrl = REG(CLK_ADC_CTRL);
+    saved->hstx_ctrl = REG(CLK_HSTX_CTRL);
+    REG(CLK_USB_CTRL + CLR) = CLK_ENABLE;
+    REG(CLK_ADC_CTRL + CLR) = CLK_ENABLE;
+    REG(CLK_HSTX_CTRL + CLR) = CLK_ENABLE;
+    REG(CLK_SYS_CTRL) = (saved->sys_ctrl & ~1u) | CLK_SYS_SRC_CLK_REF;
+    while (!(REG(CLK_SYS_SELECTED) & 1u))
+        ;
+    saved->plls = (pll_running(PLL_SYS) ? 1u : 0u) | (pll_running(PLL_USB) ? 2u : 0u);
+    REG(PLL_SYS + 0x4) = PLL_PWR_ALL;
+    REG(PLL_USB + 0x4) = PLL_PWR_ALL;
+}
+
+static void clocks_up(const struct clocks_saved *saved)
+{
+    if (saved->plls & 1u)
+        pll_restart(PLL_SYS);
+    if (saved->plls & 2u)
+        pll_restart(PLL_USB);
+    REG(CLK_SYS_CTRL) = saved->sys_ctrl;
+    if (saved->sys_ctrl & 1u)
+        while (!(REG(CLK_SYS_SELECTED) & (1u << CLK_SYS_SRC_AUX)))
+            ;
+    REG(CLK_USB_CTRL) = saved->usb_ctrl;
+    REG(CLK_ADC_CTRL) = saved->adc_ctrl;
+    REG(CLK_HSTX_CTRL) = saved->hstx_ctrl;
+}
+
+static int power_refused(void) { return zero_core1_stacks != 0 || REG(SIO_CPUID) != 0; }
+
+int32_t zero_power_sleep(uint64_t us)
+{
+    if (power_refused())
+        return -1;
+    uint64_t until = microseconds() + us;
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+    struct clocks_saved saved;
+    clocks_down(&saved);
+    uint32_t en0 = REG(CLOCKS_SLEEP_EN0), en1 = REG(CLOCKS_SLEEP_EN1);
+    REG(CLOCKS_SLEEP_EN0) = 0;
+    REG(CLOCKS_SLEEP_EN1) = SLEEP_EN1_CLK_REF_TICKS | SLEEP_EN1_CLK_SYS_TIMER0;
+    REG(SCB_SCR) |= SCR_SLEEPDEEP;
+    sleep_until(until);    // its wfi is now a deep sleep
+    REG(SCB_SCR) &= ~SCR_SLEEPDEEP;
+    REG(CLOCKS_SLEEP_EN0) = en0;
+    REG(CLOCKS_SLEEP_EN1) = en1;
+    clocks_up(&saved);
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+    return 0;
+}
+
+// pin: 0 to 47; edges: bit 0 rising, bit 1 falling. Returns the edges seen
+// (the same bits); -1 when core 1 runs, -3 when the pin's input is off or
+// the pad still isolated (as after a reset), so no edge could ever wake it.
+int32_t zero_power_dormant(int32_t pin, int32_t edges)
+{
+    if (power_refused())
+        return -1;
+    if ((REG(PAD(pin)) & ((1u << 8) | (1u << 6))) != (1u << 6))
+        return -3;
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+    // Each pin has 4 bits: LEVEL_LOW, LEVEL_HIGH, EDGE_LOW, EDGE_HIGH.
+    uint32_t shift = 4u * ((uint32_t)pin % 8u);
+    uint32_t wanted = (((edges & 1) ? 8u : 0u) | ((edges & 2) ? 4u : 0u)) << shift;
+    uint32_t bank = (uint32_t)pin / 8u;
+    struct clocks_saved saved;
+    clocks_down(&saved);
+    uint32_t rosc = REG(ROSC_CTRL);
+    if ((rosc & ROSC_ENABLE_FIELD) != ROSC_DISABLED) {
+        REG(ROSC_CTRL) = (rosc & ~ROSC_ENABLE_FIELD) | ROSC_DISABLED;
+        while (REG(ROSC_STATUS) & ROSC_STATUS_STABLE)
+            ;
+    }
+    REG(IO_INTR(bank)) = wanted;                 // an old edge mustn't wake it at once
+    REG(IO_DORMANT_WAKE_INTE(bank) + SET) = wanted;
+
+    REG(XOSC_DORMANT) = XOSC_DORMANT_VALUE;      // everything stops here
+    while (!(REG(XOSC_STATUS) & XOSC_STATUS_STABLE))
+        ;
+
+    REG(IO_DORMANT_WAKE_INTE(bank) + CLR) = wanted;
+    uint32_t seen = REG(IO_INTR(bank)) & wanted;
+    REG(IO_INTR(bank)) = wanted;
+    if ((rosc & ROSC_ENABLE_FIELD) != ROSC_DISABLED) {
+        REG(ROSC_CTRL) = rosc;
+        while (!(REG(ROSC_STATUS) & ROSC_STATUS_STABLE))
+            ;
+    }
+    clocks_up(&saved);
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+    seen >>= shift;
+    return (int32_t)(((seen & 8u) ? 1 : 0) | ((seen & 4u) ? 2 : 0));
 }
 
 // ---- the second core ------------------------------------------------------------
