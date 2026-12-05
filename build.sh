@@ -372,8 +372,9 @@ CX16_SAMPLES=(
 # NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
 # SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
 # 2 only), Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
-# buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
-# chip: test.sh leaves them out), and PicoHardware (the examples of
+# buses, second core, PIO, DMA and USB, and Power for sleeping with the
+# clocks stopped: Pico 2 only, and run only on the chip: test.sh leaves
+# them out), and PicoHardware (the examples of
 # docs/how-to/use-pico2-hardware.md, also only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
@@ -456,6 +457,7 @@ ARM_SAMPLES=(
     Pio
     UsbConsole
     PicoHardware
+    Power
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode and Equality (SmallEquality is its part for small
@@ -494,10 +496,11 @@ R4_SAMPLES=(
 # these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
 # Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
-# UsbConsole and PicoHardware attach handlers to the NVIC. Ticks needs a
+# UsbConsole and PicoHardware attach handlers to the NVIC; Power's clock
+# changes are arm/rp2350.c's. Ticks needs a
 # timer, and QEMU's empty machine has none (riscv/runtime.c: the RISC-V ticks
 # are untested until they run on a board).
-NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware Ticks "
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware Ticks Power "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")

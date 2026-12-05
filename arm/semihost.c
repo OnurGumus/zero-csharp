@@ -142,6 +142,17 @@ void zero_usb_connected(int32_t connected) { (void)connected; }
 int32_t zero_usb_console_take(uint8_t *destination, int32_t max) { (void)destination; (void)max; return 0; }
 int32_t zero_usb_console_give(const uint8_t *source, int32_t count) { (void)source; return count; }
 
+// Saving power (lib/Power.cs, arm/rp2350.c): QEMU's boards just wait, and
+// have no pins to wake on.
+int32_t zero_power_sleep(uint64_t us)
+{
+    for (; us > 1000000000u; us -= 1000000000u)
+        usleep(1000000000u);
+    usleep((unsigned)us);
+    return 0;
+}
+int32_t zero_power_dormant(int32_t pin, int32_t edges) { (void)pin; (void)edges; return -2; }
+
 // ---- the arguments ------------------------------------------------------------
 
 // The host passes the command line as one string, and picolibc's startup
