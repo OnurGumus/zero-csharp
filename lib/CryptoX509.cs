@@ -974,35 +974,47 @@ internal static class DistinguishedName
     /// <summary>.NET's format: the most specific part first, "CN=a, O=b, C=US".</summary>
     internal static string Format(ReadOnlySpan<byte> name)
     {
-        // Collect the RDNs, then write them last to first.
+        // Record where each RDN starts, then write them last to first into
+        // one builder: linear in the name's size, however many RDNs it has.
         DerReader outer = new DerReader(name);
-        DerReader rdns = outer.ReadSequence();
+        ReadOnlySpan<byte> rdns = outer.Read(DerReader.Sequence);
         int count = 0;
-        DerReader counter = rdns;
+        DerReader counter = new DerReader(rdns);
         while (counter.HasData)
         {
             counter.Read(DerReader.Set);
             count++;
         }
-        string[] parts = new string[count];
+        int[] starts = new int[count];
+        DerReader reader = new DerReader(rdns);
+        int at = 0;
         for (int i = 0; i < count; i++)
         {
-            DerReader set = new DerReader(rdns.Read(DerReader.Set));
-            string part = null;
+            starts[i] = at;
+            reader.Read(DerReader.Set, out ReadOnlySpan<byte> encoded);
+            at += encoded.Length;
+        }
+        System.Text.StringBuilder result = new System.Text.StringBuilder(name.Length);
+        for (int i = count - 1; i >= 0; i--)
+        {
+            if (i != count - 1)
+                result.Append(", ");
+            DerReader one = new DerReader(rdns.Slice(starts[i]));
+            DerReader set = new DerReader(one.Read(DerReader.Set));
+            bool first = true;
             while (set.HasData)
             {
                 DerReader attribute = set.ReadSequence();
                 ReadOnlySpan<byte> oid = attribute.ReadOid();
                 ReadOnlySpan<byte> value = attribute.ReadAny(out int tag, out _);
-                string text = string.Concat(Label(oid), "=", Quote(DecodeString(tag, value)));
-                part = part == null ? text : string.Concat(part, " + ", text);
+                if (!first)
+                    result.Append(" + ");
+                first = false;
+                result.Append(Label(oid)).Append('=');
+                AppendQuoted(result, DecodeString(tag, value));
             }
-            parts[i] = part ?? "";
         }
-        string result = "";
-        for (int i = count - 1; i >= 0; i--)
-            result = i == count - 1 ? parts[i] : string.Concat(result, ", ", parts[i]);
-        return result;
+        return result.ToString();
     }
 
     static string Label(ReadOnlySpan<byte> oid)
@@ -1032,24 +1044,26 @@ internal static class DistinguishedName
         return string.Concat("OID.", DerReader.OidToString(oid) ?? "?");
     }
 
-    // Quotes a value that has characters with a meaning in the format.
-    static string Quote(string value)
+    // Appends a value, quoted if it has characters with a meaning in the format.
+    static void AppendQuoted(System.Text.StringBuilder to, string value)
     {
         bool needs = value.Length > 0 && (value[0] == ' ' || value[value.Length - 1] == ' ');
         foreach (char c in value)
             if (c == ',' || c == '+' || c == '=' || c == '"' || c == '\n' || c == '<' || c == '>' || c == '#' || c == ';')
                 needs = true;
         if (!needs)
-            return value;
-        System.Text.StringBuilder quoted = new System.Text.StringBuilder(value.Length + 4);
-        quoted.Append('"');
+        {
+            to.Append(value);
+            return;
+        }
+        to.Append('"');
         foreach (char c in value)
         {
             if (c == '"')
-                quoted.Append('"');
-            quoted.Append(c);
+                to.Append('"');
+            to.Append(c);
         }
-        return quoted.Append('"').ToString();
+        to.Append('"');
     }
 
     /// <summary>A directory string's text: UTF-8, BMP (UTF-16), Universal (UTF-32) or one byte per character.</summary>

@@ -70,6 +70,7 @@ public static class Program
         Memory(); // first, so lib's caches are first made inside an object scope
         Signatures();
         Reading();
+        Names();
         HostNames();
         Chains();
         Refusals();
@@ -214,6 +215,115 @@ public static class Program
         Check("foreach", n == 12 && all.Contains(all[2]));
 
         Section("Reading certificates");
+    }
+
+    // DER: a tag, its length, its contents.
+    static byte[] Der(byte tag, ReadOnlySpan<byte> contents)
+    {
+        int n = contents.Length;
+        int lengthBytes = n < 0x80 ? 0 : n < 0x100 ? 1 : n < 0x10000 ? 2 : 3;
+        byte[] der = new byte[2 + lengthBytes + n];
+        der[0] = tag;
+        der[1] = (byte)(lengthBytes == 0 ? n : 0x80 | lengthBytes);
+        for (int i = 0; i < lengthBytes; i++)
+            der[2 + i] = (byte)(n >> 8 * (lengthBytes - 1 - i));
+        contents.CopyTo(der.AsSpan(2 + lengthBytes));
+        return der;
+    }
+
+    static byte[] Join(params byte[][] parts)
+    {
+        int n = 0;
+        foreach (byte[] part in parts)
+            n += part.Length;
+        byte[] joined = new byte[n];
+        int at = 0;
+        foreach (byte[] part in parts)
+        {
+            part.CopyTo(joined.AsSpan(at));
+            at += part.Length;
+        }
+        return joined;
+    }
+
+    // An attribute of a name: 2.5.4.<type> and its value.
+    static byte[] Attribute(byte type, byte[] value) => Der(0x30, Join(new byte[] { 6, 3, 0x55, 4, type }, value));
+
+    // The length of the header of the DER element at `at`, and of its contents.
+    static int Header(byte[] der, int at, out int length)
+    {
+        length = der[at + 1];
+        if (length < 0x80)
+            return 2;
+        int bytes = length & 0x7f;
+        length = 0;
+        for (int i = 0; i < bytes; i++)
+            length = length << 8 | der[at + 2 + i];
+        return 2 + bytes;
+    }
+
+    // A certificate with another subject (its signature no longer matches,
+    // which reading it doesn't check).
+    static byte[] WithSubject(byte[] cert, byte[] subject)
+    {
+        int start = Header(cert, 0, out _);
+        start += Header(cert, start, out int tbsLength);
+        int tbsEnd = start + tbsLength, at = start;
+        // version, serial number, signature algorithm, issuer, validity
+        for (int i = 0; i < 5; i++)
+        {
+            at += Header(cert, at, out int n);
+            at += n;
+        }
+        int subjectEnd = at + Header(cert, at, out int length) + length;
+        byte[] tbs = Der(0x30, Join(cert.AsSpan(start, at - start).ToArray(), subject,
+            cert.AsSpan(subjectEnd, tbsEnd - subjectEnd).ToArray()));
+        return Der(0x30, Join(tbs, cert.AsSpan(tbsEnd).ToArray()));
+    }
+
+    static void Names()
+    {
+        byte[] leaf = X509Certificate2.CreateFromPem(LeafPem).RawData;
+
+        // Several attributes in one RDN, and an empty RDN, as .NET writes them.
+        byte[] multi = Der(0x30, Join(
+            Der(0x31, Attribute(6, Der(0x13, "US"u8))),
+            Der(0x31, Join(Attribute(3, Der(0x0c, "a"u8)), Attribute(10, Der(0x0c, "b, c"u8)))),
+            Der(0x31, ReadOnlySpan<byte>.Empty),
+            Der(0x31, Attribute(3, Der(0x0c, "x"u8)))));
+        CheckText("several attributes in an RDN",
+            X509CertificateLoader.LoadCertificate(WithSubject(leaf, multi)).Subject,
+            "CN=x, , CN=a + O=\"b, c\", C=US");
+        byte[] two = Der(0x30, Join(
+            Der(0x31, Attribute(6, Der(0x13, "US"u8))),
+            Der(0x31, Join(Attribute(3, Der(0x0c, "a"u8)), Attribute(10, Der(0x0c, "b"u8))))));
+        CheckText("CN + O", X509CertificateLoader.LoadCertificate(WithSubject(leaf, two)).Subject,
+            "CN=a + O=b, C=US");
+
+        // 2,000 empty RDNs (2 bytes each) make a subject of 3,998 characters.
+        // Writing it takes memory in proportion to its length, not to its
+        // square (8 MB, past this arena's cap): a peer's certificate can't
+        // make Subject take all memory.
+        const int rdns = 2000;
+        Arena capped = Arena.Create(16 * 1024, "names", maxCapacity: 1024 * 1024);
+        Arena.ObjectScope objects;
+        unsafe { objects = capped.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (objects)
+        {
+            byte[] empties = new byte[2 * rdns];
+            for (int i = 0; i < rdns; i++)
+                empties[2 * i] = 0x31;
+            X509Certificate2 many = X509CertificateLoader.LoadCertificate(WithSubject(leaf, Der(0x30, empties)));
+            nuint before = capped.Used;
+            int length = many.Subject.Length;
+            nuint used = capped.Used - before;
+            Check("2,000 empty RDNs", length == 2 * (rdns - 1));
+            Check("2,000 empty RDNs: memory", used < (nuint)(4 * length * sizeof(char)));
+            if (used >= (nuint)(4 * length * sizeof(char)))
+                Out.Line($"    used {(long)used} bytes");
+        }
+        unsafe { capped.Destroy(); } // SAFETY: nothing from it is kept
+        Section("Names");
     }
 
     static void HostNames()
