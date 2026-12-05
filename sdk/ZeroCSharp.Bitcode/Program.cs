@@ -8,6 +8,8 @@
 //   zero-bitcode wasm2arm IN.o OUT              the same, for Cortex-M
 //   zero-bitcode wasm2riscv IN.o OUT            the same, for 32-bit RISC-V
 //   zero-bitcode elf2uf2 IN.elf OUT.uf2         a Pico 2 program as a UF2 file (Uf2.cs)
+//   zero-bitcode debug-statics PROG.elf OUT.elf DLL... a debugger symbol file for a
+//                                               program's static fields (DebugStatics.cs)
 //   zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll... an assembly's [RuntimeExport] methods
 //                                               as Metal kernels (Air.cs)
 //   zero-bitcode ll2ptx OUT.ll ASSEMBLY IN.ll... the same as CUDA kernels, LLVM IR
@@ -54,6 +56,7 @@ static class Program
                zero-bitcode wasm2arm IN.o OUT
                zero-bitcode wasm2riscv IN.o OUT
                zero-bitcode elf2uf2 IN.elf OUT.uf2
+               zero-bitcode debug-statics PROGRAM.elf OUT.elf ASSEMBLY.dll... [--arm DIR]
                zero-bitcode c64-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
@@ -117,6 +120,9 @@ static class Program
                     return 0;
                 case "arm-ir":
                     ArmIr.Run(args[1..]);
+                    return 0;
+                case "debug-statics":
+                    DebugStatics.Run(args[1..]);
                     return 0;
                 case "check-volatile" when args.Length >= 2:
                     VolatileFields.Check(args[1..]);

@@ -54,6 +54,13 @@
             "windows": { "command": "powershell -ExecutionPolicy Bypass -File build.ps1 VirtualTest" },
             "group": "build",
             "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "build-blink-pico2-debug",
+            "type": "shell",
+            "command": "ARM_DEBUG=1 ./build.sh --pico2 Blink",
+            "group": "build",
+            "problemMatcher": []
         }
     ]
 }

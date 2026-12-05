@@ -67,6 +67,7 @@
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
 #         ZERO_GUARDS (see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
+#         ARM_DEBUG (1: --pico2, --r4 and --riscv programs carry C# lines for a debugger)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -1279,8 +1280,21 @@ build_arm_bitcode() {
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
-        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name")
+        # ARM_DEBUG=1: C# lines and variables for a debugger (DWARF), at the
+        # cost of some flash: less is inlined.
+        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name") ${ARM_DEBUG:+-g}
     done
+}
+
+# ARM_DEBUG=1: next to PROGRAM.elf, PROGRAM.statics.elf, which tells a debugger
+# where the static fields are (zero-bitcode debug-statics): ILC -g leaves them
+# out. Only for the debugger; nothing of it goes into the program.
+# $1: the program; $2: its assembly.
+arm_debug_statics() {
+    [ -n "${ARM_DEBUG:-}" ] || return 0
+    local libs=(bin/libs/*.dll)
+    [ -e "${libs[0]}" ] || libs=()
+    zero_bitcode debug-statics "$1" "${1%.elf}.statics.elf" "$2" "$LIB" ${libs[@]+"${libs[@]}"} "$ARM_CORE" --arm "$ARM_TOOLCHAIN"
 }
 
 # $1: the board; the rest: samples.
@@ -1355,6 +1369,7 @@ build_arm_programs() {
             -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read -Wl,--wrap=_exit \
             -o "bin/$board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/semihost.o" "$out"/*.o
         check_native_linked "$ARM_TOOLCHAIN/bin/llvm-nm" "bin/$board/$name.elf" ${files[@]+"${files[@]}"}
+        arm_debug_statics "bin/$board/$name.elf" "$obj/$name.dll"
 
         # The real Pico 2: picolibc's crt0-hosted (the plain crt0 never returns
         # from main, so it would never exit), arm/rp2350.c for
@@ -1366,6 +1381,7 @@ build_arm_programs() {
                 -o "bin/$board/board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/rp2350.o" \
                 "bin/$board/obj/rp2350-boot.o" "$out"/*.o
             zero_bitcode elf2uf2 "bin/$board/board/$name.elf" "bin/$board/board/$name.uf2"
+            arm_debug_statics "bin/$board/board/$name.elf" "$obj/$name.dll"
         fi
     done
 }
@@ -2203,7 +2219,7 @@ in_container() {
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
         -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
-        -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
+        -e PICO2_CLOCK="${PICO2_CLOCK:-}" -e ARM_DEBUG="${ARM_DEBUG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

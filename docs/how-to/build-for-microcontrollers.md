@@ -238,6 +238,55 @@ This part hasn't met a real board yet. The switch to 150 MHz changes the flash i
 too; if a board stays silent, `PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which
 tells a clock problem from a wiring one.
 
+## Debug on a Pico 2
+
+A program on a board can't be stopped from a print statement: to see why a value is wrong, you want to
+stop it at a line, step, and look at its variables. The Debug Probe does that over the Pico 2's
+3-pin debug connector (SWD), and VS Code drives it as it drives a debugger on the Mac.
+
+```text
+  Mac ──USB── Debug Probe  D ──(3-pin cable)── Pico 2 DEBUG    stop, step, read memory
+                           U ──(3 wires)────── GP0 GP1 GND     the console
+  Mac ──USB── Pico 2                                           power
+```
+
+What's needed, besides the wiring:
+
+- **OpenOCD with RP2350 support.** Its last release, 0.12.0, predates the chip:
+  `brew install --HEAD open-ocd` builds the current source, which has it.
+- **A GDB for Arm:** `brew install arm-none-eabi-gdb`.
+- **VS Code's [Cortex-Debug](https://marketplace.visualstudio.com/items?itemName=marus25.cortex-debug)
+  extension.**
+
+Then build with debug information and start the repository's launch entry, **Debug Blink on a Pico 2
+(Debug Probe)**: it builds Blink so, writes it to flash over the probe, and stops at `Main`.
+Breakpoints go on C# lines, and the call stack shows an interrupt handler under the code it
+interrupted.
+
+```bash
+ARM_DEBUG=1 ./build.sh --pico2 Blink   # what the launch entry runs first
+```
+
+`ARM_DEBUG=1` has the compiler write line and variable information (ILC `-g`), which costs some flash,
+as less gets inlined: Blink grows by 752 bytes, about 2.6%. Without it, programs are as before.
+
+Static fields need one more step, because the compiler leaves them out of that information. Next to
+each program, the build writes `<Sample>.statics.elf`, only for the debugger: each class's statics,
+at the addresses the compiler's layout gives them. Watch them by name, as
+`BlinkSample::Program::s_ticks`, or plain `s_ticks` when no other class has a field of that name
+(that is also what hovering shows). A string shows its characters, an array its `Length` and
+`Items`: `*s_words->Items[0]`.
+
+Not described there:
+
+- statics of generic classes (`Comparer<string>`), and of the classes the compiler makes (`<>c`);
+- the fields after one whose type isn't worked out: a generic struct, or a struct with references,
+  which the compiler lays out as it likes. A wrong guess would show a believable wrong number, so
+  these are left out instead.
+
+The program is still optimized, so stepping can jump between lines, and a local can show as
+unavailable where the compiler keeps it in no fixed place.
+
 ## float, not double
 
 Both processors do `float` arithmetic in hardware and `double` arithmetic in software, which is many

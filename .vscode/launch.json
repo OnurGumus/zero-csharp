@@ -45,6 +45,31 @@
             "args": [],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "build-virtualtest"
+        },
+        {
+            "name": "Debug Blink on a Pico 2 (Debug Probe)",
+            "type": "cortex-debug",
+            "request": "launch",
+            "servertype": "openocd",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/bin/pico2/board/Blink.elf",
+            "configFiles": [
+                "interface/cmsis-dap.cfg",
+                "target/rp2350.cfg"
+            ],
+            "openOCDLaunchCommands": [
+                "adapter speed 5000"
+            ],
+            "gdbPath": "arm-none-eabi-gdb",
+            "preLaunchCommands": [
+                "set substitute-path /w ${workspaceFolder}"
+            ],
+            "runToEntryPoint": "Blink_BlinkSample_Program__Main",
+            "preLaunchTask": "build-blink-pico2-debug",
+            "symbolFiles": [
+                "${workspaceFolder}/bin/pico2/board/Blink.elf",
+                "${workspaceFolder}/bin/pico2/board/Blink.statics.elf"
+            ]
         }
     ]
 }

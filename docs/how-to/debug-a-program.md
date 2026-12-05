@@ -15,7 +15,8 @@ This guide covers projects made with the .NET SDK
 ([Install with dotnet](../get-started/install-with-dotnet.html)). The same project can also be built
 as an ordinary .NET program, `dotnet build -p:ZeroTarget=dotnet`, and debugged with .NET's own
 debugger, with C# names and every .NET tool; [Build for .NET](build-for-dotnet.html) says how and
-what differs there.
+what differs there. A program on a real Pico 2 is debugged over a Debug Probe, so far from a
+checkout of the repository: [Debug on a Pico 2](build-for-microcontrollers.html#debug-on-a-pico-2).
 
 ## Debug builds aren't optimized
 
