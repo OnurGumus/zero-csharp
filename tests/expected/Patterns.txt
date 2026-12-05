@@ -9,5 +9,6 @@ PASS cost (3 checks)
 PASS replace (11 checks)
 PASS split (5 checks)
 PASS named groups (6 checks)
+PASS nesting (2 checks)
 
 All checks passed.

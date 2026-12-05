@@ -121,7 +121,9 @@ where .NET gives its number as text.
   These are ASCII: `\d` is `[0-9]`, `\w` is `[A-Za-z0-9_]`.
 - Anchors: `^`, `$` (also before a final `\n`), `\A`, `\z`, `\Z`, `\b`, `\B`.
 - Groups: `(...)` captures, up to 15 of them; `(?:...)` doesn't. `(?<name>...)` and `(?'name'...)`
-  capture with a name (ASCII letters, digits and `_`). `|` between alternatives.
+  capture with a name (ASCII letters, digits and `_`). `|` between alternatives. Groups nest as
+  deep as you like: the compiler keeps open groups in scratch memory, not on the stack, so even a
+  fiber's small stack takes a pattern from input, as .NET does.
 - Quantifiers: `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, each lazy with a `?` after it. A `{` that
   doesn't start a count is a literal `{`, as in .NET.
 

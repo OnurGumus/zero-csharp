@@ -33,6 +33,7 @@ public static class Program
     }
 
     static Arena s_arena;
+    static int s_depth = 1000; // a static, so the pattern is built when the program runs
 
     static Regex R(string pattern, RegexOptions options = RegexOptions.None)
         => Regex.Create(s_arena, pattern, options);
@@ -270,6 +271,30 @@ public static class Program
             && mixed.GroupNumberFromName("nope") == -1);
         Check("split", SplitInto("(?<sep>[a-z])", "1a2", "[1|a|2]"));
         Section("named groups");
+
+        // Groups nested s_depth deep: the parser and the compiler keep the
+        // open groups in scratch memory, not on the stack, so this compiles
+        // and matches, as in .NET, even on a fiber's small stack.
+        int nesting = Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            ScratchText pattern = scratch.Text();
+            for (int i = 0; i < s_depth; i++)
+                pattern.Append("(?:");
+            pattern.Append('a');
+            int unclosed = pattern.Length;
+            for (int i = 0; i < s_depth; i++)
+                pattern.Append(')');
+            bool ok = Regex.TryCreate(s_arena, pattern.AsSpan(), RegexOptions.None,
+                out Regex deep, out _, out _)
+                && deep.IsMatch("a") && !deep.IsMatch("b");
+            bool refused = !Regex.TryCreate(s_arena, pattern.AsSpan().Slice(0, unclosed), RegexOptions.None,
+                out _, out string error, out int at)
+                && error == "missing )" && at == 3 * (s_depth - 1);
+            return (ok ? 1 : 0) + (refused ? 2 : 0);
+        });
+        Check("deeply nested groups", (nesting & 1) != 0);
+        Check("an unclosed one among them", (nesting & 2) != 0);
+        Section("nesting");
 
         Console.WriteLine();
         if (s_failures == 0)
