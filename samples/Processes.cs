@@ -247,16 +247,16 @@ public static class Program
         // In the working directory: the program's own may be read-only
         // (Android's container runs it from a read-only mount).
         string notProgram = Path.Combine(Directory.GetCurrentDirectory(), "Processes-not-a-program.exe");
-        bool written = File.WriteAllText(notProgram, "not a program");
+        File.WriteAllText(notProgram, "not a program");
         Exception? bad = Catch.Run(() => Process.Run(notProgram));
         File.Delete(notProgram);
-        bool systemError = written && (OperatingSystem.IsWindows()
+        bool systemError = OperatingSystem.IsWindows()
             ? bad is Win32Exception { NativeErrorCode: 193 or 216 } windowsBad
                 && bad.Message.EndsWith("Windows error " + windowsBad.NativeErrorCode.ToString())
-            : bad is Win32Exception { NativeErrorCode: 13 });
+            : bad is Win32Exception { NativeErrorCode: 13 };
         Check("not a program: the system's error", systemError);
         if (!systemError)
-            Console.WriteLine("    failed: details: written " + (written ? "yes" : "no") + ", error: "
+            Console.WriteLine("    failed: details: error: "
                 + (bad is Win32Exception w ? w.NativeErrorCode.ToString() + ", " : "")
                 + (bad == null ? "none" : bad.Message));
         Section("Environment and working directory");

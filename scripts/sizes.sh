@@ -135,10 +135,15 @@ if [ -n "$oldest" ]; then
     merges=$(gh pr list --state merged --base master --label size-ok --limit 50 --json number,mergeCommit,mergedAt \
                --jq ".[] | select(.mergedAt > \"$since\") | \"\\(.number) \\(.mergeCommit.oid)\"" 2> /dev/null || true)
     if [ -n "$merges" ]; then
-        # Master's commits, newest first, back past the oldest sizes.
+        # Master's commits, newest first, back past the oldest sizes. The list
+        # holds the merged branches' commits too, so a busy day adds hundreds:
+        # 5 pages lost #222's merge (Blink +6.6 KB) and failed Blink's creep
+        # check. Up to 5000 commits; it stops at the oldest sizes' commit.
         commits=$(mktemp)
-        for page in 1 2 3 4 5; do
-            gh api "repos/{owner}/{repo}/commits?sha=master&per_page=100&page=$page" --jq '.[].sha' >> "$commits" 2> /dev/null || break
+        for page in $(seq 1 50); do
+            shas=$(gh api "repos/{owner}/{repo}/commits?sha=master&per_page=100&page=$page" --jq '.[].sha' 2> /dev/null) || break
+            [ -n "$shas" ] || break
+            echo "$shas" >> "$commits"
             grep -qx "$(tail -1 <<< "$artifacts" | cut -d' ' -f2)" "$commits" && break
         done
         # For each merge: the nearest commits with sizes at or after it and
