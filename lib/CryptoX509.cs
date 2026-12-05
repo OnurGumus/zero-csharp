@@ -83,10 +83,13 @@ public sealed class X509Certificate2 : X509Certificate
     internal bool HasUnsupportedCriticalExtension;
     internal bool HasNameConstraints;
 
+    // Made on first use, from the certificate's home (ObjectHome): a root
+    // made for good is first used by a chain built inside an object scope.
     RSA _rsa;
     ECDsa _ecdsa;
     bool _keyLoaded;
     string _subject, _issuer;
+    readonly System.Net.Sockets.ObjectHome _home = System.Net.Sockets.ObjectHome.Here();
 
     X509Certificate2(byte[] raw, bool parsed) { _raw = raw; }
 
@@ -406,10 +409,28 @@ public sealed class X509Certificate2 : X509Certificate
     public int Version => VersionNumber;
 
     /// <summary>Who the certificate belongs to, such as "CN=example.com, O=Example, C=US".</summary>
-    public override string Subject => _subject ??= DistinguishedName.Format(SubjectEncoded);
+    public override string Subject
+    {
+        get
+        {
+            if (_subject == null)
+                using (_home.Enter())
+                    _subject = DistinguishedName.Format(SubjectEncoded);
+            return _subject;
+        }
+    }
 
     /// <summary>Who signed the certificate, in the same form as Subject.</summary>
-    public override string Issuer => _issuer ??= DistinguishedName.Format(IssuerEncoded);
+    public override string Issuer
+    {
+        get
+        {
+            if (_issuer == null)
+                using (_home.Enter())
+                    _issuer = DistinguishedName.Format(IssuerEncoded);
+            return _issuer;
+        }
+    }
 
     /// <summary>When the certificate starts being good, in local time, as in .NET (ToUniversalTime() for UTC).</summary>
     public DateTime NotBefore => DateTimeOffset.FromUnixTimeSeconds(NotBeforeSeconds).LocalDateTime;
@@ -476,15 +497,18 @@ public sealed class X509Certificate2 : X509Certificate
         if (_keyLoaded)
             return;
         _keyLoaded = true;
-        RSA rsa = RSA.Create();
-        if (rsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+        using (_home.Enter())
         {
-            _rsa = rsa;
-            return;
+            RSA rsa = RSA.Create();
+            if (rsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+            {
+                _rsa = rsa;
+                return;
+            }
+            ECDsa ecdsa = ECDsa.Create();
+            if (ecdsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+                _ecdsa = ecdsa;
         }
-        ECDsa ecdsa = ECDsa.Create();
-        if (ecdsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
-            _ecdsa = ecdsa;
     }
 
     /// <summary>True if this certificate's key signed <paramref name="child"/>.</summary>

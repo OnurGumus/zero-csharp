@@ -1211,10 +1211,11 @@ public partial class UdpClient : IDisposable
 
 // Where an object came from: the allocator in effect when it was made (the
 // heap, or an arena's object scope). A socket or client makes some objects
-// on first use (its stream, its async operations, a receive buffer); they
-// come from its home, not from whatever scope is open at that first use,
-// so they live as long as it does. (As zerocore's collections do with
-// their arrays: CollectionHome.)
+// on first use (its stream, its async operations, a receive buffer), and a
+// certificate its key and names (lib/CryptoX509.cs); they come from its
+// home, not from whatever scope is open at that first use, so they live as
+// long as it does. (As zerocore's collections do with their arrays:
+// CollectionHome.)
 internal readonly struct ObjectHome
 {
     readonly delegate*<void*, nuint, void*> _allocate;
