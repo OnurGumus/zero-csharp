@@ -1,1 +1,3 @@
 out/
+# The export list bflat writes for --target Shared (unused here).
+Module.txt
