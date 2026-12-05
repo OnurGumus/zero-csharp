@@ -1,0 +1,6 @@
+V1.0 {
+    global:
+        zero_module_init;
+        zero_module_exit;
+    local: *;
+};
