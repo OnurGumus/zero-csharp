@@ -634,7 +634,8 @@ int usleep(unsigned us)
 //
 // Both only from core 0 with core 1 never started: the clock changes
 // would slow core 1 down and change its peripherals' clocks under it.
-// Interrupts are held off throughout: no handler runs on the slow clocks.
+// Interrupts are held off throughout, from before that check: no handler
+// runs on the slow clocks.
 
 #define PLL_USB 0x40058000u
 #define PLL_PWR_ALL 0x2du                     // PD, DSMPD, POSTDIVPD, VCOPD: pll_deinit
@@ -648,6 +649,13 @@ int usleep(unsigned us)
 #define SLEEP_EN1_CLK_SYS_TIMER0 (1u << 19)
 #define SCB_SCR 0xE000ED10u
 #define SCR_SLEEPDEEP (1u << 2)
+#define NVIC_ISER1 0xE000E104u
+#define NVIC_ICER1 0xE000E184u
+#define SYST_CSR 0xE000E010u
+#define SYST_TICKINT (1u << 1)
+#define SCB_ICSR 0xE000ED04u
+#define ICSR_PENDSTSET (1u << 26)
+#define ICSR_PENDSTCLR (1u << 25)
 
 #define XOSC_DORMANT (XOSC + 0x08)
 #define XOSC_DORMANT_VALUE 0x636f6d61u        // "coma"
@@ -717,15 +725,38 @@ static void clocks_up(const struct clocks_saved *saved)
 
 static int power_refused(void) { return zero_core1_stacks != 0 || REG(SIO_CPUID) != 0; }
 
-int32_t zero_power_sleep(uint64_t us)
+// Interrupts off before the check: a handler mustn't start core 1 in between.
+static uint32_t power_begin(void)
 {
-    if (power_refused())
-        return -1;
-    uint64_t until = microseconds() + us;
     uint32_t primask;
     __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+    return primask;
+}
+
+static void power_end(uint32_t primask) { __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory"); }
+
+int32_t zero_power_sleep(uint64_t us)
+{
+    uint32_t primask = power_begin();
+    if (power_refused()) {
+        power_end(primask);
+        return -1;
+    }
+    uint64_t until = microseconds() + us;
     struct clocks_saved saved;
     clocks_down(&saved);
+    // Only the alarm may wake the core: with interrupts held off, any other
+    // enabled one pending (a pin, a tick) would end each wfi at once, and the
+    // sleep would spin at 12 MHz instead. Their lines and SysTick's
+    // interrupt are off meanwhile; what is pending stays so, and runs after.
+    uint32_t lines0 = REG(NVIC_ISER0), lines1 = REG(NVIC_ISER1);
+    REG(NVIC_ICER0) = lines0;
+    REG(NVIC_ICER1) = lines1;
+    uint32_t tick = REG(SYST_CSR) & SYST_TICKINT;
+    REG(SYST_CSR) &= ~SYST_TICKINT;
+    uint32_t tick_pending = REG(SCB_ICSR) & ICSR_PENDSTSET;
+    if (tick_pending)
+        REG(SCB_ICSR) = ICSR_PENDSTCLR;
     uint32_t en0 = REG(CLOCKS_SLEEP_EN0), en1 = REG(CLOCKS_SLEEP_EN1);
     REG(CLOCKS_SLEEP_EN0) = 0;
     REG(CLOCKS_SLEEP_EN1) = SLEEP_EN1_CLK_REF_TICKS | SLEEP_EN1_CLK_SYS_TIMER0;
@@ -735,7 +766,12 @@ int32_t zero_power_sleep(uint64_t us)
     REG(CLOCKS_SLEEP_EN0) = en0;
     REG(CLOCKS_SLEEP_EN1) = en1;
     clocks_up(&saved);
-    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+    REG(SYST_CSR) |= tick;
+    if (tick_pending)
+        REG(SCB_ICSR) = ICSR_PENDSTSET;
+    REG(NVIC_ISER0) = lines0;
+    REG(NVIC_ISER1) = lines1;
+    power_end(primask);
     return 0;
 }
 
@@ -744,12 +780,15 @@ int32_t zero_power_sleep(uint64_t us)
 // the pad still isolated (as after a reset), so no edge could ever wake it.
 int32_t zero_power_dormant(int32_t pin, int32_t edges)
 {
-    if (power_refused())
+    uint32_t primask = power_begin();
+    if (power_refused()) {
+        power_end(primask);
         return -1;
-    if ((REG(PAD(pin)) & ((1u << 8) | (1u << 6))) != (1u << 6))
+    }
+    if ((REG(PAD(pin)) & ((1u << 8) | (1u << 6))) != (1u << 6)) {
+        power_end(primask);
         return -3;
-    uint32_t primask;
-    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+    }
     // Each pin has 4 bits: LEVEL_LOW, LEVEL_HIGH, EDGE_LOW, EDGE_HIGH.
     uint32_t shift = 4u * ((uint32_t)pin % 8u);
     uint32_t wanted = (((edges & 1) ? 8u : 0u) | ((edges & 2) ? 4u : 0u)) << shift;
@@ -778,7 +817,7 @@ int32_t zero_power_dormant(int32_t pin, int32_t edges)
             ;
     }
     clocks_up(&saved);
-    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+    power_end(primask);
     seen >>= shift;
     return (int32_t)(((seen & 8u) ? 1 : 0) | ((seen & 4u) ? 2 : 0));
 }

@@ -7,7 +7,8 @@
 // the program asks. Power.Sleep is checked by the time it took, by the
 // processor's cycle counter (it counts while the core sleeps too, at the
 // speed of the clock: 12 MHz shows the PLL was off), and by the clock being
-// 150 MHz again afterwards. Power.SleepUntilPin goes dormant until the
+// 150 MHz again afterwards; SysTick's ticks, running meanwhile, must neither
+// wake it nor be lost for good. Power.SleepUntilPin goes dormant until the
 // button is pressed; Stopwatch stands still meanwhile.
 //
 // Not the console's RX pin (GP1) for waking: with the Debug Probe on its own
@@ -17,6 +18,8 @@
 using System;
 using System.Device.Gpio;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
 using Rp2350;
 
 namespace PowerSample;
@@ -25,6 +28,10 @@ public static class Program
 {
     const int Button = 15;
     static int s_failures;
+    static int s_ticks;
+
+    [UnmanagedCallersOnly]
+    static void OnTick() => Interlocked.Increment(ref s_ticks);
 
     static void Check(string what, bool ok)
     {
@@ -65,11 +72,21 @@ public static class Program
         Fiber.Sleep(500);
         Check("the processor runs at 150 MHz before sleeping", At150Megahertz());
 
+        // Ticks running: they mustn't wake the sleep (it would spin instead
+        // of sleeping), and must come back after it.
+        unsafe { Board.StartTicks(1000, &OnTick); } // SAFETY: a static [UnmanagedCallersOnly] method.
+        Fiber.Sleep(10);
         long start = Stopwatch.GetTimestamp();
         uint cycles = Cycles();
+        int ticks = Volatile.Read(ref s_ticks);
         Power.Sleep(TimeSpan.FromMilliseconds(1500));
+        ticks = Volatile.Read(ref s_ticks) - ticks;
         cycles = Cycles() - cycles;
         long milliseconds = (Stopwatch.GetTimestamp() - start) / 1_000_000;
+        int before = Volatile.Read(ref s_ticks);
+        Fiber.Sleep(20);
+        int after = Volatile.Read(ref s_ticks) - before;
+        Board.StopTicks();
         Console.Write("Sleep(1500 ms) took ");
         Console.Write(milliseconds);
         Console.Write(" ms and ");
@@ -79,6 +96,11 @@ public static class Program
         // 1.5 s at 12 MHz is 18 million; at 150 MHz it would be 225 million.
         Check("it ran from the 12 MHz crystal meanwhile", cycles >= 17_000_000u && cycles <= 20_000_000u);
         Check("the processor runs at 150 MHz again", At150Megahertz());
+        Console.Write("ticks during the sleep: ");
+        Console.Write(ticks);
+        Console.Write(", in 20 ms after it: ");
+        Console.WriteLine(after);
+        Check("ticks waited for the sleep, and ran again after it", ticks <= 1 && after >= 15);
         Power.Sleep(TimeSpan.Zero);
         Check("Power.Sleep(0) returns", true);
         Exception refused = Catch.Run(static () => Power.Sleep(TimeSpan.FromMilliseconds(-1)));
