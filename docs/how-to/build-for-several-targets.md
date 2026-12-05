@@ -12,7 +12,7 @@ both zero programs and .NET programs needs two packages, or a package put togeth
 `ZeroTargets` lists the targets in the project, and one `dotnet build` makes them all:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.18.0">
+<Project Sdk="ZeroCSharp.Sdk/0.19.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;c64;dotnet</ZeroTargets>
@@ -76,7 +76,7 @@ matters for a library is whether it's for zero programs, .NET programs, or both.
 `TargetFrameworks`, as in any .NET project, with zero's framework and .NET's:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.18.0">
+<Project Sdk="ZeroCSharp.Sdk/0.19.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
