@@ -235,7 +235,7 @@ namespace System
         // the same whatever address it was loaded at. Programs are built
         // without their symbols, so the names come from outside, the link
         // map: run.sh and test.sh turn the line into method names with the
-        // ones build.sh keeps (scripts/symbolize.py), the SDK's dotnet run
+        // ones build.sh keeps (zero-bitcode name-trace), the SDK's dotnet run
         // and ZeroNameTrace with the one beside the program (zero-bitcode
         // name-trace). Frames outside the program (the C library's,
         // the loader's) are left out. With ZERO_TRACE_FILE set, the line also

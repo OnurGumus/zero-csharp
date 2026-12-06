@@ -6,16 +6,17 @@
 # Usage: scripts/check-crash-trace.sh <dir>   (bin/win or bin/win-arm64)
 #
 # Runs <dir>/Guards.exe throw, names its trace with <dir>/Guards.map through
-# scripts/symbolize.py, and fails unless the trace names Throw and Main, as
+# zero-bitcode name-trace, and fails unless the trace names Throw and Main, as
 # test.sh checks under Wine and on the other targets.
 set -u
 dir=$1
-python=$(command -v python3 || command -v python) || { echo "FAIL crash trace: no Python" >&2; exit 1; }
+tool=bin/tools/zero-bitcode/zero-bitcode.dll
+[ -f "$tool" ] || { echo "FAIL crash trace: no $tool" >&2; exit 1; }
 [ -f "$dir/Guards.map" ] || { echo "FAIL crash trace: no $dir/Guards.map" >&2; exit 1; }
 
 status=0
 out=$(timeout 120 "./$dir/Guards.exe" throw < /dev/null 2>&1) || status=$?
-named=$(printf '%s\n' "${out//$'\r'/}" | "$python" scripts/symbolize.py "$dir/Guards.map")
+named=$(printf '%s\n' "${out//$'\r'/}" | dotnet "$tool" name-trace "$dir/Guards.map") || exit 1
 echo "$named" | sed 's/^/       /'
 if [ "$status" = 0 ] || [ "$status" = 124 ]; then
     echo "FAIL crash trace: Guards throw ended with $status"

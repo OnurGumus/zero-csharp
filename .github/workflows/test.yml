@@ -160,6 +160,9 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_PREINIT_LOG: bin/preinit.log
         run: ./test.sh
+      - name: Trace filter streaming and maps
+        working-directory: zero-csharp
+        run: python3 tests/name-trace.py
       # lib/'s and zerocore's static constructors that ILC couldn't run while
       # compiling, from the build above: each must be in
       # scripts/preinit-check/allowed.txt. x64 only, as the list is one list.
@@ -333,6 +336,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build sdk/ZeroCSharp.Bitcode -c Release -o bin/tools/zero-bitcode
       - uses: actions/download-artifact@v4
         with:
           name: win-programs
@@ -438,6 +445,10 @@ jobs:
       # tests/expected/ as committed, with "\n" line ends.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build sdk/ZeroCSharp.Bitcode -c Release -o bin/tools/zero-bitcode
       - uses: actions/download-artifact@v4
         with:
           name: win-arm64-programs
@@ -538,6 +549,9 @@ jobs:
     runs-on: macos-latest # Apple Silicon
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - uses: actions/download-artifact@v4
         with:
           name: mac-objects
@@ -549,9 +563,6 @@ jobs:
       # The same objects, linked for the iOS simulator and run in it (the
       # runner's Xcode has simulators; the first run boots an iPhone). The
       # objects are retagged by zero-bitcode, which needs .NET 10.
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
       - name: Link and test for the iOS simulator
         env:
           MAC_OBJECTS_PREBUILT: '1'

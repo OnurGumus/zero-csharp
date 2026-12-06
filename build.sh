@@ -691,7 +691,7 @@ trim_elf() {
 
 # $1: a program to link. The flags that make the linker write its map next to
 # it, in sym/<name>.map (bin/sym/Guards.map): every symbol's address, which
-# scripts/symbolize.py names the methods in the trace a failing program
+# zero-bitcode name-trace names the methods in the trace a failing program
 # prints with (Environment.FailFast), though the program has no symbols.
 link_map() {
     mkdir -p "$(dirname "$1")/sym"
@@ -976,7 +976,7 @@ build_wasm() {
 #                       library and zerocore's native half
 
 # zero-bitcode (sdk/ZeroCSharp.Bitcode): turns NativeAOT-LLVM's output into
-# sources for DOS and the C64. A .NET program, built here on first use; it runs
+# sources for DOS and the C64 and names crash traces. A .NET program; it runs
 # on the host, not in the build container.
 build_bitcode_tool() {
     if ! command -v dotnet >/dev/null 2>&1; then
@@ -987,6 +987,13 @@ build_bitcode_tool() {
     if ! dotnet build sdk/ZeroCSharp.Bitcode -c Release -o bin/tools/zero-bitcode -v q -nologo > bin/tools/zero-bitcode.log 2>&1; then
         cat bin/tools/zero-bitcode.log >&2
         exit 1
+    fi
+}
+
+build_trace_tool() {
+    if ! (build_bitcode_tool); then
+        rm -rf bin/tools/zero-bitcode
+        echo "Warning: crash traces will not be named without zero-bitcode." >&2
     fi
 }
 
@@ -1593,16 +1600,13 @@ build_mac_link() {
     local clang=$1 name
     shift
     build_mac_runtime "$clang"
+    mkdir -p bin/mac/sym
     for name in "$@"; do
         echo "[ld]    $name -> bin/mac/$name"
         # zerocore's module list: mac/start.c copies the section's entries
         # into a table in mac-arm64.S (lld, which the SDK uses, can't -alias).
         "$clang" -arch arm64 -o "bin/mac/$name" "$MAC_OBJ/$name.o" "$MAC_OBJ/start.o" "$MAC_OBJ/runtime.o" "$MAC_OBJ/zerocore.o" \
-            -Wl,-dead_strip
-        # Stripped like the Linux programs, unless KEEP_SYMBOLS is set; a copy
-        # with the symbols stays in bin/mac/sym/ (scripts/symbolize.py).
-        mkdir -p bin/mac/sym
-        cp "bin/mac/$name" "bin/mac/sym/$name"
+            -Wl,-dead_strip -Xlinker -map -Xlinker "bin/mac/sym/$name.map"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/mac/$name"; fi
     done
 }
@@ -1625,7 +1629,7 @@ build_ios_link() {
     shift
     sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
     target=arm64-apple-ios$IOS_MIN-simulator
-    mkdir -p "$IOS_OBJ"
+    mkdir -p "$IOS_OBJ" bin/ios/sym
     echo "[clang] mac/start.c, mac/runtime.c, zerocore/native/mac-arm64.S -> $IOS_OBJ (iOS simulator)"
     "$clang" -target "$target" -isysroot "$sdk" -O2 -Wall -Wextra -c mac/start.c -o "$IOS_OBJ/start.o"
     "$clang" -target "$target" -isysroot "$sdk" -O2 -Wall -Wextra -c mac/runtime.c -o "$IOS_OBJ/runtime.o"
@@ -1637,9 +1641,8 @@ build_ios_link() {
         zero_bitcode macho-platform "$IOS_OBJ/$name.o" ios-simulator "$IOS_MIN"
         echo "[ld]    $name -> bin/ios/$name"
         "$clang" -target "$target" -isysroot "$sdk" -o "bin/ios/$name" \
-            "$IOS_OBJ/$name.o" "$IOS_OBJ/start.o" "$IOS_OBJ/runtime.o" "$IOS_OBJ/zerocore.o" -Wl,-dead_strip
-        mkdir -p bin/ios/sym
-        cp "bin/ios/$name" "bin/ios/sym/$name"
+            "$IOS_OBJ/$name.o" "$IOS_OBJ/start.o" "$IOS_OBJ/runtime.o" "$IOS_OBJ/zerocore.o" \
+            -Wl,-dead_strip -Xlinker -map -Xlinker "bin/ios/sym/$name.map"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/ios/$name"; fi
     done
 }
@@ -2433,12 +2436,14 @@ case "$TARGET" in
         exit "$status" ;;
     wasm)   run wasm "$@" ;;
     native)
+        build_trace_tool
         if [ "$(uname -s)" = Darwin ]; then in_container --native "$@"; else build_native "$@"; fi ;;
     mac)
         if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
             echo "Error: --mac builds on a Mac with Apple Silicon: it links with Apple's linker." >&2
             exit 1
         fi
+        build_trace_tool
         run mac-objects "$@"
         build_mac_link "${MAC_CC:-clang}" "$@"
         ;;
@@ -2487,6 +2492,7 @@ case "$TARGET" in
         fi
         ;;
     win | win-arm64)
+        build_trace_tool
         if ! WIN_CLANG=$(find_dos_clang "${WIN_TARGET[1]}"); then
             echo "Error: no clang that can compile for Windows. Install clang (Xcode's works)." >&2
             exit 1
@@ -2495,6 +2501,7 @@ case "$TARGET" in
         run "$TARGET" "$@"
         ;;
     android)
+        build_trace_tool
         if ! ANDROID_CLANG=$(find_dos_clang); then
             echo "Error: no clang that can compile for arm64 Android. Install clang (Xcode's works)." >&2
             exit 1

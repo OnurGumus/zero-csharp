@@ -38,9 +38,9 @@ if [ /dev/stdout -ef /dev/stderr ]; then
 fi
 
 # $1: the symbols the build kept for the program (bin/sym/<Sample>.map,
-# bin/mac/sym/<Sample>, bin/win/<Sample>.map); the rest: the command. Runs it
+# bin/mac/sym/<Sample>.map, bin/win/<Sample>.map); the rest: the command. Runs it
 # with the trace a failing program prints ("at +0x13cc ...", see
-# Environment.FailFast) turned into method names by scripts/symbolize.py,
+# Environment.FailFast) turned into method names by zero-bitcode name-trace,
 # which passes every other byte on at once, as it is. Joined output (test.sh's
 # 2>&1) goes through the filter as one stream, so its lines keep their order;
 # on a terminal only standard error does, so the program's output stays a
@@ -51,12 +51,10 @@ fi
 # everything. A signal for run.sh (test.sh's time limit, Ctrl-C) is passed
 # on to the program, which then ends as if it had got it itself.
 with_names() {
-    local symbols=$1 fifo program filter status
+    local symbols=$1 fifo program filter status interrupted
     shift
-    if [ ! -e "$symbols" ] || ! command -v python3 > /dev/null || ! command -v perl > /dev/null; then
-        exec "$@"
-    fi
-    if [[ "$symbols" != *.map ]] && ! command -v "${NM:-nm}" > /dev/null; then
+    if [ ! -f "$symbols" ] || [ ! -f bin/tools/zero-bitcode/zero-bitcode.dll ] ||
+        ! command -v dotnet > /dev/null || ! command -v perl > /dev/null; then
         exec "$@"
     fi
     fifo=$(mktemp -u "${TMPDIR:-/tmp}/zero-run.XXXXXX")
@@ -66,26 +64,29 @@ with_names() {
     # which bash can't undo there: the explicit redirection keeps run.sh's
     # standard input, and perl gives the program SIGINT's default back.
     local default_int=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!\n"')
+    # Keep copying after Ctrl-C; if the tool cannot start, pass the bytes on.
+    local ignore_int=(perl -e '$SIG{INT} = "IGNORE"; exec @ARGV or die "$ARGV[0]: $!\n"')
     if [ ${#joined[@]} -gt 0 ] && [ ! -t 1 ]; then
-        python3 scripts/symbolize.py "$symbols" < "$fifo" &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || "${ignore_int[@]}" cat; } < "$fifo" &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin > "$fifo" 2>&1 &
     else
-        python3 scripts/symbolize.py "$symbols" < "$fifo" >&2 &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || "${ignore_int[@]}" cat; } < "$fifo" >&2 &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin 2> "$fifo" &
     fi
     program=$!
-    trap 'kill -ALRM "$program" 2> /dev/null' ALRM
-    trap 'kill -TERM "$program" 2> /dev/null' TERM
-    trap 'kill -INT "$program" 2> /dev/null' INT
+    trap 'interrupted=1; kill -ALRM "$program" 2> /dev/null || true' ALRM
+    trap 'interrupted=1; kill -TERM "$program" 2> /dev/null || true' TERM
+    trap 'interrupted=1; kill -INT "$program" 2> /dev/null || true' INT
     # wait's own standard error: where bash would note a program that ended
     # by a signal ("Abort trap: 6"), which the program's caller didn't see
     # when run.sh ran it with exec.
     while :; do
         status=0
+        interrupted=0
         wait "$program" 2> /dev/null || status=$?
-        kill -0 "$program" 2> /dev/null || break
+        [ "$interrupted" = 1 ] || break
     done
     wait "$filter" || true
     exit "$status"
@@ -140,12 +141,12 @@ if [ "${1:-}" = --mac ]; then
     fi
     name=$1
     shift
-    with_names "bin/mac/sym/$name" "./bin/mac/$name" "$@"
+    with_names "bin/mac/sym/$name.map" "./bin/mac/$name" "$@"
 fi
 
 if [ "${1:-}" = --ios ]; then
     shift
-    with_names "bin/ios/sym/${1:-}" ios/run.sh "$@"
+    with_names "bin/ios/sym/${1:-}.map" ios/run.sh "$@"
 fi
 
 if [ "${1:-}" = --android ]; then

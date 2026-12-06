@@ -17,8 +17,7 @@
 //
 // A trace line becomes one line per call, as .NET writes them ("   at Method
 // +0x12"); the frames at the top that are zerocore's own way to the failure
-// (FailFast, the throw helpers) are left out. scripts/symbolize.py does the
-// same for ./run.sh in the repository.
+// (FailFast, the throw helpers) are left out. ./run.sh uses the same filter.
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -123,7 +122,7 @@ static partial class NameTrace
                     if (!line.StartsWith(own, StringComparison.Ordinal))
                         continue;
                     Match m = TraceLine().Match(line[own.Length..]);
-                    if (!m.Success)
+                    if (!m.Success || !OffsetsFit(m.Groups[1].Value))
                         continue;
                     error.Write(symbols is null
                         ? $"(no names: {args[1]} couldn't be read)\n"
@@ -177,7 +176,7 @@ static partial class NameTrace
                 byte[] line = held.ToArray();
                 held.Clear();
                 Match m = TraceLine().Match(Encoding.ASCII.GetString(line, 0, line.Length - 1));
-                Symbols? table = m.Success && IsAscii(line) ? symbols.Value : null;
+                Symbols? table = m.Success && IsAscii(line) && OffsetsFit(m.Groups[1].Value) ? symbols.Value : null;
                 written.Write(table is null ? line : Encoding.UTF8.GetBytes(Named(m.Groups[1].Value, table)));
             }
             if (written.Length > 0)
@@ -191,6 +190,10 @@ static partial class NameTrace
     }
 
     static bool IsAscii(byte[] line) => Array.TrueForAll(line, b => b < 0x80);
+
+    static bool OffsetsFit(string offsets) =>
+        offsets.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
+            ulong.TryParse(word.AsSpan(3), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _));
 
     // What the start of a trace line can look like before its newline arrives.
     [GeneratedRegex(@"^(|a|at|at(?: \+0x[0-9a-f]+)*(?: \+?0?x?[0-9a-f]*)?\r?)$")]
