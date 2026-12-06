@@ -246,6 +246,9 @@ writes several fields while the program reads them can leave the program seeing 
 `RingBuffer` is a queue for exactly one writer and one reader that never locks: the handler writes,
 the program reads, and neither waits for the other.
 
+If a handler needs a `Lazy<T>` value, initialize it before enabling the interrupt.
+The handler can read a ready value, but it can't wait for a factory that's already running.
+
 <!-- sample: samples/PicoHardware.cs ring -->
 ```csharp
 static readonly RingBuffer<int> s_samples = new(64);

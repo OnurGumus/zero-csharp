@@ -399,6 +399,11 @@ int32_t zero_core_number(void)
     return zero_core1_stacks ? (int32_t)*(volatile uint32_t *)0xd0000000 : 0;
 }
 
+int32_t zero_in_interrupt(void)
+{
+    return current_exception() != 0;
+}
+
 // Where C calls into C#: from main, or from an interrupt. A fiber starts
 // differently: each processor's ZeroFiberStart passes its entry its shadow
 // stack.

@@ -9,6 +9,7 @@
 using System;
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 namespace FibersSample;
 
@@ -149,6 +150,93 @@ public static class Program
 
     static int Depth(int n) => n == 0 ? 0 : 1 + Depth(n - 1);
 
+#if !ZERO_DOTNET
+    static class SuspendedConstructor
+    {
+        static readonly int s_value;
+
+        static SuspendedConstructor()
+        {
+            s_value = 1;
+            Check("constructor can read its own statics", Read() == 1);
+            Fiber.Yield();
+            Fiber.Yield();
+            s_value = 42;
+        }
+
+        static TaskCompletionSource s_started;
+
+        static class UnfinishedConstructor
+        {
+            static readonly int s_value;
+
+            static UnfinishedConstructor()
+            {
+                s_started.SetResult();
+                Fiber.Yield();
+                s_value = 42;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            internal static int Read() => s_value;
+        }
+
+        // A task can return the scheduler to Main while its fiber is still
+        // running a factory or constructor. Main cannot spin on that fiber.
+        static void CheckSchedulerGuard(bool lazyValue)
+        {
+            var started = new TaskCompletionSource();
+            if (lazyValue)
+            {
+                var lazy = new Lazy<int>(() =>
+                {
+                    started.SetResult();
+                    Fiber.Yield();
+                    return 42;
+                });
+                Fiber.Spawn(lazy, static value => _ = value.Value);
+                started.Task.Wait();
+                _ = lazy.Value;
+            }
+            else
+            {
+                s_started = started;
+                Fiber.Spawn(0, static _ => { UnfinishedConstructor.Read(); });
+                started.Task.Wait();
+                _ = UnfinishedConstructor.Read();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Read() => s_value;
+    }
+
+    static void CheckInitialization()
+    {
+        int runs = 0;
+        var lazy = new Lazy<int>(() =>
+        {
+            runs++;
+            Fiber.Yield();
+            Fiber.Yield();
+            return 42;
+        });
+        Fiber.Spawn(lazy, static value => Check("factory fiber", value.Value == 42));
+        Fiber.Spawn(lazy, static value =>
+        {
+            Check("factory still running", !value.IsValueCreated);
+            Check("waiting fiber got the result", value.Value == 42);
+        });
+        Fiber.Run();
+        Check("factory ran once", runs == 1 && lazy.IsValueCreated);
+
+        Fiber.Spawn(0, static _ => Check("constructor fiber", SuspendedConstructor.Read() == 42));
+        Fiber.Spawn(0, static _ => Check("waiting fiber sees completed statics", SuspendedConstructor.Read() == 42));
+        Fiber.Run();
+        Section("Initialization");
+    }
+#endif
+
     // Busy for `milliseconds`, without yielding: as a blocking call would be.
     static void Busy(int milliseconds)
     {
@@ -158,6 +246,13 @@ public static class Program
 
     public static int Main(string[] args)
     {
+#if !ZERO_DOTNET
+        if (args.Length > 0 && (args[0] == "lazy-on-scheduler" || args[0] == "cctor-on-scheduler"))
+        {
+            CheckSchedulerGuard(args[0] == "lazy-on-scheduler");
+            return 0;
+        }
+#endif
         if (args.Length > 0 && args[0] == "overflow")
         {
             Fiber.Spawn(args.Length, static seed => Overflow(seed),
@@ -213,6 +308,10 @@ public static class Program
             Check($"entry {i}", log.Entries[i] == expected[i]);
         Check("no fibers left", Fiber.Count == 0);
         Section("Yield");
+
+#if !ZERO_DOTNET
+        CheckInitialization();
+#endif
 
         // docs:pipeline
         // A pipeline: one fiber produces numbers, one squares them, and one

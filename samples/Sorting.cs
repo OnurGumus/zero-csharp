@@ -147,10 +147,24 @@ public static class Program
         Check("half width alone", japanese.Compare("ｱｲ", "アイ", CompareOptions.IgnoreWidth) == 0);
         Section("kana and widths");
 
+        Check("Turkish starts with dotted I", "İstanbul".StartsWith("istan", true, turkish)
+            && !"İstanbul".StartsWith("istan", true, american)
+            && !"İstanbul".StartsWith("istan", false, turkish));
+        Check("Turkish ends with dotless i", "ISPARTA".EndsWith("ısparta", true, turkish)
+            && !"ISPARTA".EndsWith("ısparta", true, american)
+            && !"ISPARTA".EndsWith("ısparta", false, turkish));
+        Check("French affixes compare canonically",
+            "e\u0301tage".StartsWith("é", false, french)
+            && "cafe\u0301".EndsWith("é", false, french));
+        Section("explicit culture affixes");
+
         CultureInfo.CurrentCulture = turkish;
         Check("string.Compare follows the current culture", string.Compare("ıa", "ib") < 0);
         Check("so does CompareTo", "kılıç".CompareTo("kilit") < 0);
         Check("and StartsWith", "İstanbul".StartsWith("istanbul", StringComparison.CurrentCultureIgnoreCase));
+        Check("null uses the current culture",
+            "İstanbul".StartsWith("istan", true, null)
+            && "ISPARTA".EndsWith("ısparta", true, null));
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         Check("back to ordinal", string.Compare("a", "B") > 0);
         Section("current culture");

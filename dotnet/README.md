@@ -81,6 +81,10 @@ and output, and the TLS cases. In short:
   Nor does an arena's `maxCapacity` limit a request's objects: the budget checks fail.
 - **A throw unwinds.** Catch and finally blocks and `using` disposals between the throw and
   `Catch.Run` run on .NET; zero mode jumps over them.
+- **Don't suspend a fiber in a static constructor or `Lazy<T>` factory on .NET** if
+  another fiber may need the same type or value. .NET's runtime blocks the
+  second fiber's thread, so it cannot hand control back to the creator.
+  Zerocore lets the waiting fiber yield instead.
 - **`Catch.Run` catches more.** .NET turns a null dereference into a NullReferenceException,
   which comes back; in zero mode it ends the program.
 - **`Arena.GuardPages` stays off.** Its fault handler would take page faults from .NET's runtime,

@@ -168,7 +168,7 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field points into what they free, and
+    ///   first check that no static field or zerocore thread culture points into what they free, and
     ///   that no async work made in it is still queued: an async method
     ///   waiting to resume, a Task.Delay still pending.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
@@ -1487,8 +1487,8 @@ public partial struct Arena
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
-    // objects here. With debug checks on: stops it if a static field points
-    // into the memory about to be freed. Only an object created inside an
+    // objects here. With debug checks on: stops it if a static field or
+    // current culture points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
     static unsafe void CheckObjectsBeforeFree(State* state, Mark* mark, bool destroying)
@@ -1515,6 +1515,11 @@ public partial struct Arena
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
                     Fail(state, name + ": a static field points at an object it is about to free. "
                         + "A C# lambda that captures nothing probably ran for the first time inside an object scope; run it once before.");
+#if !ZERO_DOTNET
+                string culture = start < end ? System.Runtime.ObjectAllocator.ThreadCultureReferInto(start, end) : null;
+                if (culture != null)
+                    Fail(state, name + ": " + culture + " points at an object it is about to free. Restore the previous culture before the scope ends.");
+#endif
                 string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
                 if (work != null)
                     Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");

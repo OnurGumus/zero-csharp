@@ -1,15 +1,15 @@
 using System.Runtime;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace System.Globalization
 {
     // The invariant culture, and the common cultures in CultureData (about 80,
     // from .NET's own ICU data: scripts/gen-cultures), with their names,
     // numbers, dates and casing as .NET gives them. A name outside the table
-    // throws CultureNotFoundException. Comparing and sorting stay ordinal for
-    // every culture (there is no collation data), as in .NET's invariant
-    // mode, and CurrentCulture starts as the invariant culture rather than
-    // the system's. Only programs that look a culture up by name or number
-    // link the table.
+    // throws CultureNotFoundException. CurrentCulture starts as the invariant
+    // culture rather than the system's. Only programs that look a culture up
+    // by name or number link the table.
     //
     // CurrentCulture and CurrentUICulture belong to each thread, as in .NET:
     // a thread that hasn't set them gets DefaultThreadCurrentCulture, else
@@ -26,10 +26,50 @@ namespace System.Globalization
         // Each thread's current cultures, behind a pthread key of their own
         // (made when a thread first sets one) rather than [ThreadStatic],
         // which the Windows build can't compile inside the core library.
-        private struct ThreadCultures
+        private unsafe struct ThreadCultures
         {
             public nint Current, CurrentUI;
+#if !WASM
+            public ThreadCultures* Next;
+#endif
         }
+
+        // Only programs that set a current culture link this arena check.
+        internal static unsafe class ScopeCheck
+        {
+            internal static delegate*<nuint, nuint, string> s_referInto;
+        }
+
+#if !WASM
+        // Arena debug checks visit live TLS records, including other threads'.
+        // A pthread-key destructor unlinks a record before freeing it.
+        // On Windows these destructors run for threads created by zerocore's
+        // pthread_create, not arbitrary native host threads.
+        private static unsafe ThreadCultures* s_threads;
+        private static int s_threadsLock;
+
+        private static void LockThreads()
+        {
+            while (Interlocked.CompareExchange(ref s_threadsLock, 1, 0) != 0) { }
+        }
+
+        private static void UnlockThreads() => Volatile.Write(ref s_threadsLock, 0);
+
+        [UnmanagedCallersOnly]
+        private static unsafe void FreeThreadCultures(void* data)
+        {
+            LockThreads();
+            fixed (ThreadCultures** head = &s_threads)
+            {
+                ThreadCultures** link = head;
+                while (*link != data)
+                    link = &(*link)->Next;
+                *link = (*link)->Next;
+            }
+            UnlockThreads();
+            Platform.free(data);
+        }
+#endif
 
         private static nuint s_key;
         private static int s_keyState; // 0 none, 1 being made, 2 ready
@@ -43,12 +83,16 @@ namespace System.Globalization
                 if (System.Threading.Interlocked.CompareExchange(ref s_keyState, 1, 0) == 0)
                 {
                     nuint key = 0;
-                    // No destructor: a thread that set a culture leaves its 16
-                    // bytes when it ends (a callback from the system isn't
-                    // possible in the WebAssembly and DOS builds).
-                    if (Platform.pthread_key_create(&key, null) != 0)
+#if WASM
+                    // The bitcode targets run without a TLS destructor.
+                    void* destructor = null;
+#else
+                    void* destructor = (void*)(delegate* unmanaged<void*, void>)&FreeThreadCultures;
+#endif
+                    if (Platform.pthread_key_create(&key, destructor) != 0)
                         Environment.FailFast("CultureInfo: no thread key");
                     s_key = key;
+                    ScopeCheck.s_referInto = &ThreadCulturesReferInto;
                     System.Threading.Volatile.Write(ref s_keyState, 2);
                 }
                 while (System.Threading.Volatile.Read(ref s_keyState) != 2)
@@ -62,6 +106,12 @@ namespace System.Globalization
                 mine = (ThreadCultures*)Platform.calloc(1, (nuint)sizeof(ThreadCultures));
                 if (mine == null || Platform.pthread_setspecific(s_key, mine) != 0)
                     Environment.FailFast("CultureInfo: can't keep the thread's cultures");
+#if !WASM
+                LockThreads();
+                mine->Next = s_threads;
+                s_threads = mine;
+                UnlockThreads();
+#endif
             }
             return mine;
         }
@@ -79,10 +129,42 @@ namespace System.Globalization
         {
             ThreadCultures* mine = Mine(true);
             nint value = System.Runtime.CompilerServices.Unsafe.As<CultureInfo, nint>(ref culture);
+#if !WASM
+            LockThreads();
+#endif
             if (ui)
                 mine->CurrentUI = value;
             else
                 mine->Current = value;
+#if !WASM
+            UnlockThreads();
+#endif
+        }
+
+        private static unsafe string ThreadCulturesReferInto(nuint start, nuint end)
+        {
+#if WASM
+            return ReferInto(Mine(false), start, end);
+#else
+            LockThreads();
+            string result = null;
+            for (ThreadCultures* mine = s_threads; mine != null && result == null; mine = mine->Next)
+                result = ReferInto(mine, start, end);
+            UnlockThreads();
+            return result;
+#endif
+        }
+
+        private static unsafe string ReferInto(ThreadCultures* mine, nuint start, nuint end)
+        {
+            if (mine == null)
+                return null;
+            nuint current = (nuint)mine->Current, ui = (nuint)mine->CurrentUI;
+            if (current >= start && current < end)
+                return "CultureInfo.CurrentCulture";
+            if (ui >= start && ui < end)
+                return "CultureInfo.CurrentUICulture";
+            return null;
         }
 
         private readonly bool _isReadOnly;
