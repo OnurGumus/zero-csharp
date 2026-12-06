@@ -27,6 +27,8 @@ static class Program
         int seed = args.Length > 1 ? int.Parse(args[1]) : 12345;
         s_random = new Random(seed);
         CheckLongExponents();
+        DocumentTests.Run();
+        CheckInvalidUtf8AndCase();
         for (int i = 0; i < iterations && s_failures < 30; i++)
         {
             CheckWriter(i);
@@ -36,6 +38,57 @@ static class Program
         }
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void CheckInvalidUtf8AndCase()
+    {
+        byte[][] inputs =
+        {
+            new byte[] { 0x61, 0xFF, 0x62 },
+            new byte[] { 0xE2, 0x82 },
+            new byte[] { 0xE2, 0x82, 0x41 },
+            new byte[] { 0xE0, 0x80, 0x80 },
+            new byte[] { 0xED, 0xA0, 0x80 },
+            new byte[] { 0xF4, 0x90, 0x80, 0x80 },
+            new byte[] { 0xF0, 0x9F, 0x92, 0x41 },
+        };
+        foreach (byte[] input in inputs)
+        {
+            foreach (bool relaxed in new[] { false, true })
+            {
+                var netOutput = new ArrayBufferWriter<byte>();
+                var zeroOutput = new ArrayBufferWriter<byte>();
+                string net = Outcome(() =>
+                {
+                    using var writer = new Net.Utf8JsonWriter(netOutput, new Net.JsonWriterOptions
+                    {
+                        Encoder = relaxed ? System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping : null
+                    });
+                    writer.WriteStartObject();
+                    writer.WriteString(input, input);
+                    writer.WriteEndObject();
+                });
+                string zero = Outcome(() =>
+                {
+                    using var writer = new Zero.Utf8JsonWriter(zeroOutput, new Zero.JsonWriterOptions
+                    {
+                        Encoder = relaxed ? Zero.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping : null
+                    });
+                    writer.WriteStartObject();
+                    writer.WriteString(input, input);
+                    writer.WriteEndObject();
+                });
+                s_checks++;
+                if (zero != net || !zeroOutput.WrittenSpan.SequenceEqual(netOutput.WrittenSpan))
+                    Fail($"invalid UTF-8 {Convert.ToHexString(input)} relaxed={relaxed}: {zero} {Encoding.UTF8.GetString(zeroOutput.WrittenSpan)} where .NET gives {net} {Encoding.UTF8.GetString(netOutput.WrittenSpan)}");
+            }
+        }
+
+        var node = new Zero.Nodes.JsonObject(new Zero.Nodes.JsonNodeOptions { PropertyNameCaseInsensitive = true });
+        node["\U00010400"] = 1;
+        s_checks++;
+        if (node["\U00010428"] == null || (int)node["\U00010428"] != 1)
+            Fail("case-insensitive supplementary property lookup");
     }
 
 

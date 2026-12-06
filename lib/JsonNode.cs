@@ -782,20 +782,13 @@ namespace System.Text.Json.Nodes
         }
     }
 
-    // OrdinalIgnoreCase, which zerocore has no StringComparer for.
     internal sealed class OrdinalIgnoreCaseComparer : IEqualityComparer<string>
     {
         internal static readonly OrdinalIgnoreCaseComparer Instance = new OrdinalIgnoreCaseComparer();
 
         public bool Equals(string x, string y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
 
-        public int GetHashCode(string s)
-        {
-            int hash = 0;
-            foreach (char c in s)
-                hash = hash * 31 + char.ToUpperInvariant(c);
-            return hash;
-        }
+        public int GetHashCode(string s) => s.GetHashCode(StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A JSON object that can be changed: properties in the order they were added.</summary>

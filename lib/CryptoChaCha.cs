@@ -87,14 +87,14 @@ internal struct ChaCha20
     // destination = source XOR the key stream, from the current counter on.
     public void Xor(ReadOnlySpan<byte> source, Span<byte> destination)
     {
+        source.CopyTo(destination);
         Span<byte> block = stackalloc byte[64];
-        while (!source.IsEmpty)
+        while (!destination.IsEmpty)
         {
             NextBlock(block);
-            int n = Math.Min(64, source.Length);
+            int n = Math.Min(64, destination.Length);
             for (int i = 0; i < n; i++)
-                destination[i] = (byte)(source[i] ^ block[i]);
-            source = source.Slice(n);
+                destination[i] ^= block[i];
             destination = destination.Slice(n);
         }
         CryptographicOperations.ZeroMemory(block);
@@ -269,6 +269,7 @@ public sealed class ChaCha20Poly1305 : IDisposable
     public const int TagSizeInBytes = 16;
 
     Bytes32 _key;
+    bool _disposed;
 
     /// <summary>Always true: it's plain C# on every target.</summary>
     public static bool IsSupported => true;
@@ -284,6 +285,16 @@ public sealed class ChaCha20Poly1305 : IDisposable
     {
         if (key.Length != KeySizeInBytes)
             throw new CryptographicException("The key must be 32 bytes.");
+        Rekey(key);
+    }
+
+    internal void Rekey(ReadOnlySpan<byte> key)
+    {
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(ChaCha20Poly1305));
+        if (key.Length != KeySizeInBytes)
+            throw new CryptographicException("The key must be 32 bytes.");
+        CryptographicOperations.ZeroMemory(_key);
         key.CopyTo(_key);
     }
 
@@ -306,8 +317,10 @@ public sealed class ChaCha20Poly1305 : IDisposable
         ChaCha20 chacha = default;
         Poly1305 poly = default;
         Start(nonce, ref chacha, ref poly);
+        poly.Append(associatedData);
+        poly.PadTo16();
         chacha.Xor(plaintext, ciphertext);
-        Authenticate(ref poly, associatedData, ciphertext, tag);
+        FinishAuthentication(ref poly, associatedData.Length, ciphertext, tag);
         chacha.Clear();
     }
 
@@ -351,8 +364,12 @@ public sealed class ChaCha20Poly1305 : IDisposable
         return match;
     }
 
-    /// <summary>Erases the key.</summary>
-    public void Dispose() => CryptographicOperations.ZeroMemory(_key);
+    /// <summary>Erases the key. Later encrypt and decrypt calls throw ObjectDisposedException.</summary>
+    public void Dispose()
+    {
+        CryptographicOperations.ZeroMemory(_key);
+        _disposed = true;
+    }
 
     static ReadOnlySpan<byte> In(byte[] array, string name)
         => array ?? throw new ArgumentNullException(name);
@@ -360,7 +377,7 @@ public sealed class ChaCha20Poly1305 : IDisposable
     static Span<byte> Out(byte[] array, string name)
         => array ?? throw new ArgumentNullException(name);
 
-    static void CheckSizes(ReadOnlySpan<byte> nonce, int plaintextLength, int ciphertextLength, int tagLength)
+    void CheckSizes(ReadOnlySpan<byte> nonce, int plaintextLength, int ciphertextLength, int tagLength)
     {
         if (nonce.Length != NonceSizeInBytes)
             throw new ArgumentException("The nonce must be 12 bytes.", nameof(nonce));
@@ -368,6 +385,8 @@ public sealed class ChaCha20Poly1305 : IDisposable
             throw new ArgumentException("The tag must be 16 bytes.", "tag");
         if (plaintextLength != ciphertextLength)
             throw new ArgumentException("The plaintext and ciphertext must be the same length.", "ciphertext");
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(ChaCha20Poly1305));
     }
 
     // The Poly1305 key is the first 32 bytes of block 0; the message starts at block 1.
@@ -385,10 +404,15 @@ public sealed class ChaCha20Poly1305 : IDisposable
     {
         poly.Append(associatedData);
         poly.PadTo16();
+        FinishAuthentication(ref poly, associatedData.Length, ciphertext, tag);
+    }
+
+    static void FinishAuthentication(ref Poly1305 poly, int associatedDataLength, ReadOnlySpan<byte> ciphertext, Span<byte> tag)
+    {
         poly.Append(ciphertext);
         poly.PadTo16();
         Span<byte> lengths = stackalloc byte[16];
-        BinaryPrimitives.WriteUInt64LittleEndian(lengths, (ulong)associatedData.Length);
+        BinaryPrimitives.WriteUInt64LittleEndian(lengths, (ulong)associatedDataLength);
         BinaryPrimitives.WriteUInt64LittleEndian(lengths.Slice(8), (ulong)ciphertext.Length);
         poly.Append(lengths);
         poly.Finish(tag);

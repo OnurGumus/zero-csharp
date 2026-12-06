@@ -898,7 +898,26 @@ namespace System.Text.Json
             {
                 int cp = JsonHelpers.DecodeUtf8(utf8, i, out int length);
                 if (cp < 0)
-                    throw new ArgumentException("Cannot transcode invalid UTF-8 JSON text to UTF-16 string.");
+                {
+                    int first = utf8[i];
+                    int need = first >= 0xC2 && first <= 0xDF ? 2
+                        : first >= 0xE0 && first <= 0xEF ? 3
+                        : first >= 0xF0 && first <= 0xF4 ? 4 : 1;
+                    while (length < need && i + length < utf8.Length)
+                    {
+                        int next = utf8[i + length];
+                        if ((next & 0xC0) != 0x80 ||
+                            (length == 1 && ((first == 0xE0 && next < 0xA0) ||
+                                (first == 0xED && next >= 0xA0) ||
+                                (first == 0xF0 && next < 0x90) ||
+                                (first == 0xF4 && next >= 0x90))))
+                            break;
+                        length++;
+                    }
+                    WriteEscaped(0xFFFD);
+                    i += length;
+                    continue;
+                }
                 if (cp >= 0x10000)
                     WriteSupplementary(cp);
                 else

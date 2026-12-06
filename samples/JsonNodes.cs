@@ -92,6 +92,10 @@ public static class Program
         // Names without regard to case, when asked for.
         JsonNode loose = JsonNode.Parse("{\"Name\":\"x\"}", new JsonNodeOptions { PropertyNameCaseInsensitive = true });
         Console.WriteLine((string)loose["NAME"]);
+        var supplementary = new JsonObject(new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+        supplementary["\U00010400"] = 1;
+        if (supplementary["\U00010428"] == null || (int)supplementary["\U00010428"] != 1)
+            throw new Exception("Case-insensitive supplementary property lookup failed.");
 
         // Arrays: values of one type, removing some.
         var numbers = new JsonArray(1, 2, 3, 4, 5, 6);

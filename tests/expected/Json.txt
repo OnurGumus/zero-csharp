@@ -7,7 +7,7 @@
 name: Ada
 born: 1815
 PASS Utf8JsonWriter (6 checks)
-PASS escaping (3 checks)
+PASS escaping (4 checks)
 PASS numbers written (1 checks)
 PASS Base64, comments, raw, streams (6 checks)
 PASS Utf8JsonReader (16 checks)

@@ -2,9 +2,12 @@
 // names, tokens and messages (see lib/Json.cs for an example and for what
 // differs from .NET).
 //
-// It is a ref struct over the whole document, so it allocates nothing while
-// reading: ValueSpan points into the text. GetString makes a string (on the
-// heap, or in the arena of an AllocateObjectsHere scope); ValueTextEquals and
+// It is a ref struct over the whole document: ValueSpan points into the text.
+// Reading at depths beyond 64 allocates a stack. In zero mode this is an
+// unresolved lifetime hazard: if Read allocates or grows the stack in an
+// object scope, the reader and its copies must not use it after that scope
+// closes. Copies also share the stack and can interfere when they diverge.
+// GetString makes a string (on the heap, or in an arena); ValueTextEquals and
 // CopyString compare or copy without one.
 //
 // Text that isn't JSON throws JsonException with .NET's message, which says
@@ -74,6 +77,7 @@ namespace System.Text.Json
 
         // The whole text, for JsonDocument.ParseValue.
         internal readonly ReadOnlySpan<byte> Buffer => _buffer;
+        internal readonly JsonReaderOptions Options => _options;
 
         /// <summary>The kind of the last token read.</summary>
         public readonly JsonTokenType TokenType => _tokenType;

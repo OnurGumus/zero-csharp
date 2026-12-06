@@ -168,4 +168,5 @@ public static class Program
         JsonElement none = default;
         Console.WriteLine($"{(int)none.ValueKind} [{none}]");
     }
+
 }

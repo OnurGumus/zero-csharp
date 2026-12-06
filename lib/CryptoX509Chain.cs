@@ -20,10 +20,11 @@
 // - with ApplicationPolicy set, each certificate's extended key usage, if
 //   it has one, includes those purposes;
 // - no extension marked critical that this doesn't understand.
+// A build makes at most 32 signature checks across all issuer candidates;
+// exhausting the budget fails closed with NotSignatureValid.
 //
-// A root is trusted as it is: its own extensions aren't checked, as RFC 5280
-// says. Its dates are, as .NET does: a chain under a root that has expired,
-// or isn't valid yet, is refused with NotTimeValid on the root's element.
+// A trusted root's dates and path length are checked. Name constraints on a
+// root issuing another certificate are refused, since they aren't supported.
 //
 // Trust comes from ChainPolicy.CustomTrustStore when TrustMode is
 // CustomRootTrust, else from the system's roots: the PEM bundle at
@@ -35,7 +36,7 @@
 // Not done: revocation (CRLs, OCSP). With RevocationMode left at Online, as
 // .NET has it, Build reports RevocationStatusUnknown and refuses the chain
 // (it doesn't throw); set NoCheck to go without. Also not done: name
-// constraints (a CA certificate with them is refused, as
+// constraints (a certificate with them, including an issuing root, is refused as
 // HasNotSupportedNameConstraint), policy constraints, and signatures other
 // than RSA PKCS #1 v1.5 and ECDSA P-256/P-384 with SHA-2 (SHA-1 isn't
 // accepted, as browsers don't).
@@ -166,6 +167,7 @@ public sealed class X509ChainPolicy
         {
             _verificationTime = value;
             _timeSet = true;
+            VerificationTimeIgnored = false;
         }
     }
 
@@ -264,6 +266,7 @@ public sealed class X509ChainElementCollection
 public class X509Chain : IDisposable
 {
     const int MaxDepth = 10;
+    const int MaxSignatureChecks = 32;
 
     X509ChainPolicy _policy = new X509ChainPolicy();
     X509ChainElementCollection _elements = new X509ChainElementCollection(new X509ChainElement[0]);
@@ -311,30 +314,41 @@ public class X509Chain : IDisposable
         X509Certificate2[] path = new X509Certificate2[MaxDepth + 1];
         X509ChainStatusFlags[] flags = new X509ChainStatusFlags[MaxDepth + 1];
         int count = 0;
+        int checksLeft = MaxSignatureChecks;
+        bool checksExhausted = false;
         path[count++] = leaf;
         bool trusted = false;
+        X509Certificate2 trustAnchor = null;
         X509Certificate2 current = leaf;
         while (true)
         {
-            if (FindSame(anchors, current) != null)
+            trustAnchor = FindSame(anchors, current);
+            if (trustAnchor != null)
             {
                 trusted = true; // the certificate is itself a trusted root
                 break;
             }
-            X509Certificate2 issuer = FindIssuer(anchors, current, path, count);
+            X509Certificate2 issuer = FindIssuer(anchors, current, path, count, ref checksLeft, ref checksExhausted);
             if (issuer != null)
             {
                 path[count++] = issuer;
+                trustAnchor = issuer;
                 trusted = true;
                 break;
             }
+            if (checksExhausted)
+                break;
             // A self-signed certificate that isn't trusted ends the path.
-            if (current.IsSelfIssued && current.Signed(current))
+            if (current.IsSelfIssued && CheckSignature(current, current, ref checksLeft, ref checksExhausted))
             {
                 flags[count - 1] |= X509ChainStatusFlags.UntrustedRoot;
                 break;
             }
-            issuer = FindIssuer(extra, current, path, count);
+            if (checksExhausted)
+                break;
+            issuer = FindIssuer(extra, current, path, count, ref checksLeft, ref checksExhausted);
+            if (checksExhausted)
+                break;
             if (issuer != null && count < MaxDepth)
             {
                 if (Contains(path, count, issuer))
@@ -353,6 +367,8 @@ public class X509Chain : IDisposable
             flags[count - 1] |= X509ChainStatusFlags.PartialChain;
             break;
         }
+        if (checksExhausted)
+            flags[count - 1] |= X509ChainStatusFlags.NotSignatureValid;
 
         // Check everything below the trusted root (all of it, if it isn't trusted).
         int checkedCount = trusted ? Math.Max(1, count - 1) : count;
@@ -372,9 +388,11 @@ public class X509Chain : IDisposable
             if (!AllowsPurposes(c))
                 flags[i] |= X509ChainStatusFlags.NotValidForUsage;
         }
-        // The trusted root: its dates only.
+        // The trusted root's dates and unsupported name constraints.
         if (trusted && (now < path[count - 1].NotBeforeSeconds || now > path[count - 1].NotAfterSeconds))
             flags[count - 1] |= X509ChainStatusFlags.NotTimeValid;
+        if (trusted && count > 1 && (trustAnchor.HasNameConstraints || path[count - 1].HasNameConstraints))
+            flags[count - 1] |= X509ChainStatusFlags.HasNotSupportedNameConstraint;
         // Every issuer, the trusted root included, must be a CA that may sign certificates.
         for (int i = 1; i < count; i++)
         {
@@ -485,7 +503,7 @@ public class X509Chain : IDisposable
 
     // A certificate in the store named as c's issuer whose key verifies c's signature.
     static X509Certificate2 FindIssuer(X509Certificate2Collection store, X509Certificate2 c,
-        X509Certificate2[] path, int count)
+        X509Certificate2[] path, int count, ref int checksLeft, ref bool checksExhausted)
     {
         X509Certificate2 cyclic = null;
         for (int i = 0; i < store.Count; i++)
@@ -493,8 +511,12 @@ public class X509Chain : IDisposable
             X509Certificate2 candidate = store[i];
             if (!DerReader.Same(candidate.SubjectEncoded, c.IssuerEncoded))
                 continue;
-            if (!candidate.Signed(c))
+            if (!CheckSignature(candidate, c, ref checksLeft, ref checksExhausted))
+            {
+                if (checksExhausted)
+                    return null;
                 continue;
+            }
             // Prefer one that isn't already in the path.
             if (Contains(path, count, candidate))
             {
@@ -504,6 +526,18 @@ public class X509Chain : IDisposable
             return candidate;
         }
         return cyclic;
+    }
+
+    static bool CheckSignature(X509Certificate2 issuer, X509Certificate2 certificate,
+        ref int checksLeft, ref bool checksExhausted)
+    {
+        if (checksLeft == 0)
+        {
+            checksExhausted = true;
+            return false;
+        }
+        checksLeft--;
+        return issuer.Signed(certificate);
     }
 
     static bool Contains(X509Certificate2[] path, int count, X509Certificate2 c)

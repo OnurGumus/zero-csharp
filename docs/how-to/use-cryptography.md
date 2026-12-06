@@ -92,6 +92,11 @@ Exception error = Catch.Run(
 A repeated nonce under one key gives away the XOR of the two plaintexts and lets anyone forge tags,
 so that is the one rule never to break.
 
+Both `ChaCha20Poly1305` and `AesGcm` support in-place and partially overlapping input and output.
+Associated data is authenticated before ciphertext is written, even if their spans overlap.
+Dispose a cipher when finished: it erases the key, and later encrypt or decrypt calls throw
+`ObjectDisposedException`.
+
 `AesGcm` works the same way, with a 16-, 24- or 32-byte key and a tag size (12 to 16 bytes) given to
 its constructor, as in .NET. It's the cipher every TLS server offers. AES is normally a table lookup
 per byte, and which entries a program reads shows in the processor's cache, where other code on the

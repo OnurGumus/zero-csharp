@@ -457,6 +457,7 @@ public sealed class AesGcm : IDisposable
     AesCt64 _aes;
     Bytes16 _h;           // the hash key: AES of 16 zero bytes
     readonly int _tagSize;
+    bool _disposed;
 
     /// <summary>Always true: it's plain C# on every target.</summary>
     public static bool IsSupported => true;
@@ -476,6 +477,17 @@ public sealed class AesGcm : IDisposable
         if (tagSizeInBytes < 12 || tagSizeInBytes > 16)
             throw new ArgumentException("The tag must be 12 to 16 bytes.", nameof(tagSizeInBytes));
         _tagSize = tagSizeInBytes;
+        Rekey(key);
+    }
+
+    internal void Rekey(ReadOnlySpan<byte> key)
+    {
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(AesGcm));
+        if (key.Length != 16 && key.Length != 24 && key.Length != 32)
+            throw new CryptographicException("The key must be 16, 24 or 32 bytes.");
+        _aes.Clear();
+        CryptographicOperations.ZeroMemory(_h);
         _aes.Initialize(key);
         Span<byte> blocks = stackalloc byte[64];
         blocks.Clear();
@@ -500,8 +512,14 @@ public sealed class AesGcm : IDisposable
                         Span<byte> tag, ReadOnlySpan<byte> associatedData = default)
     {
         CheckSizes(nonce, plaintext.Length, ciphertext.Length, tag.Length);
+        Span<byte> nonceCopy = stackalloc byte[NonceSizeInBytes];
+        nonce.CopyTo(nonceCopy);
+        Ghash ghash = default;
+        ghash.Initialize(_h);
+        ghash.Append(associatedData);
+        ghash.PadTo16();
         Counter(nonce, plaintext, ciphertext);
-        Tag(nonce, associatedData, ciphertext, tag);
+        FinishTag(nonceCopy, associatedData.Length, ciphertext, tag, ref ghash);
     }
 
     /// <summary>
@@ -539,11 +557,12 @@ public sealed class AesGcm : IDisposable
         return match;
     }
 
-    /// <summary>Erases the key.</summary>
+    /// <summary>Erases the key. Later encrypt and decrypt calls throw ObjectDisposedException.</summary>
     public void Dispose()
     {
         _aes.Clear();
         CryptographicOperations.ZeroMemory(_h);
+        _disposed = true;
     }
 
     static ReadOnlySpan<byte> In(byte[] array, string name) => array ?? throw new ArgumentNullException(name);
@@ -558,26 +577,30 @@ public sealed class AesGcm : IDisposable
             throw new ArgumentException("The tag must be the size given to the constructor.", "tag");
         if (plaintextLength != ciphertextLength)
             throw new ArgumentException("The plaintext and ciphertext must be the same length.", "ciphertext");
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(AesGcm));
     }
 
     // destination = source XOR AES(nonce | counter), the counter from 2 up
     // (1 is the tag's), four blocks at a time.
     void Counter(ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> source, Span<byte> destination)
     {
+        Span<byte> nonceCopy = stackalloc byte[NonceSizeInBytes];
+        nonce.CopyTo(nonceCopy);
+        source.CopyTo(destination);
         Span<byte> blocks = stackalloc byte[64];
         uint counter = 2;
-        while (!source.IsEmpty)
+        while (!destination.IsEmpty)
         {
             for (int b = 0; b < 4; b++)
             {
-                nonce.CopyTo(blocks.Slice(16 * b));
+                nonceCopy.CopyTo(blocks.Slice(16 * b));
                 BinaryPrimitives.WriteUInt32BigEndian(blocks.Slice(16 * b + 12), counter++);
             }
             _aes.Encrypt4(blocks);
-            int n = Math.Min(64, source.Length);
+            int n = Math.Min(64, destination.Length);
             for (int i = 0; i < n; i++)
-                destination[i] = (byte)(source[i] ^ blocks[i]);
-            source = source.Slice(n);
+                destination[i] ^= blocks[i];
             destination = destination.Slice(n);
         }
         CryptographicOperations.ZeroMemory(blocks);
@@ -591,10 +614,16 @@ public sealed class AesGcm : IDisposable
         ghash.Initialize(_h);
         ghash.Append(associatedData);
         ghash.PadTo16();
+        FinishTag(nonce, associatedData.Length, ciphertext, tag, ref ghash);
+    }
+
+    void FinishTag(ReadOnlySpan<byte> nonce, int associatedDataLength, ReadOnlySpan<byte> ciphertext,
+                   Span<byte> tag, ref Ghash ghash)
+    {
         ghash.Append(ciphertext);
         ghash.PadTo16();
         Span<byte> lengths = stackalloc byte[16];
-        BinaryPrimitives.WriteUInt64BigEndian(lengths, (ulong)associatedData.Length * 8);
+        BinaryPrimitives.WriteUInt64BigEndian(lengths, (ulong)associatedDataLength * 8);
         BinaryPrimitives.WriteUInt64BigEndian(lengths.Slice(8), (ulong)ciphertext.Length * 8);
         ghash.Append(lengths);
         Span<byte> sum = stackalloc byte[16];

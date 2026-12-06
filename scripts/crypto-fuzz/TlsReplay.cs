@@ -8,6 +8,7 @@
 
 using System;
 using System.IO;
+using System.Reflection;
 using ZN = ZeroTest.Net.Security;
 using ZX = ZeroTest.X509Certificates;
 
@@ -18,15 +19,27 @@ static partial class Program
     {
         readonly MemoryStream _from;
         internal readonly MemoryStream Written = new MemoryStream();
+        internal bool ThrowOnWrite;
+        internal int WriteBeforeThrow, WriteAttempts, FlushCount;
         internal ReplayStream(byte[] server) { _from = new MemoryStream(server); }
+        internal long BytesRead => _from.Position;
         public override bool CanRead => true;
         public override bool CanWrite => true;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
+        public override void Flush() { FlushCount++; }
         public override int Read(byte[] buffer, int offset, int count) => _from.Read(buffer, offset, count);
-        public override void Write(byte[] buffer, int offset, int count) => Written.Write(buffer, offset, count);
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            WriteAttempts++;
+            if (ThrowOnWrite)
+            {
+                Written.Write(buffer, offset, Math.Min(count, WriteBeforeThrow));
+                throw new IOException("transport write failed");
+            }
+            Written.Write(buffer, offset, count);
+        }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
     }
@@ -151,6 +164,13 @@ static partial class Program
         return cipher.Open(text, wire.AsSpan(next - 16, 16), wire.AsSpan(offset, 5)) ? text : null;
     }
 
+    static ZN.TlsCipher RecordCipher(ZN.TlsRecordLayer records, string direction)
+        => (ZN.TlsCipher)typeof(ZN.TlsRecordLayer)
+            .GetField(direction, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(records);
+
+    static object Field(object obj, string name)
+        => obj.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(obj);
+
     static void TlsReplay(int iterations)
     {
         int failures = 0, runs = 0;
@@ -229,9 +249,18 @@ static partial class Program
                 Fail("KeyUpdate handshake: " + updateError);
             else
             {
+                var previousRead = RecordCipher(updating.Records, "_read");
+                var previousWrite = RecordCipher(updating.Records, "_write");
+                object previousReadAead = Field(previousRead, "_aes");
+                object previousWriteAead = Field(previousWrite, "_aes");
                 int handshakeBytes = (int)w.Written.Length;
                 byte[] got = new byte[100];
                 int n = updating.Read(got, 0, got.Length);
+                if (!ReferenceEquals(previousRead, RecordCipher(updating.Records, "_read")) ||
+                    !ReferenceEquals(previousWrite, RecordCipher(updating.Records, "_write")) ||
+                    !ReferenceEquals(previousReadAead, Field(previousRead, "_aes")) ||
+                    !ReferenceEquals(previousWriteAead, Field(previousWrite, "_aes")))
+                    Fail("KeyUpdate didn't reuse both ciphers and AEADs");
                 if (n != 16 || System.Text.Encoding.ASCII.GetString(got, 0, n) != "after the update")
                     Fail("data after the server's KeyUpdate didn't come out");
                 updating.Write("reply"u8);
@@ -248,6 +277,200 @@ static partial class Program
                     Fail("the client didn't write under its updated key");
                 if (updating.Read(got, 0, got.Length) != 0)
                     Fail("close_notify under the updated key wasn't the end");
+            }
+
+            // The response can fail before or after a partial transport write.
+            // Neither case may let the caller use the now-uncertain connection.
+            foreach (int partial in new[] { 0, 3 })
+            {
+                var broken = ReplayClient(all, out ReplayStream brokenWire, out bool brokenOk, out string brokenError);
+                runs++;
+                if (!brokenOk)
+                {
+                    Fail("KeyUpdate transport handshake: " + brokenError);
+                    continue;
+                }
+                long before = brokenWire.Written.Length;
+                brokenWire.ThrowOnWrite = true;
+                brokenWire.WriteBeforeThrow = partial;
+                byte[] got = new byte[100];
+                try { broken.Read(got, 0, got.Length); Fail("KeyUpdate response failure didn't throw"); }
+                catch (IOException e)
+                {
+                    if (e.Message != "transport write failed")
+                        Fail("KeyUpdate response masked the transport exception");
+                }
+                long consumed = brokenWire.BytesRead, written = brokenWire.Written.Length;
+                int writes = brokenWire.WriteAttempts, flushes = brokenWire.FlushCount;
+                if (consumed != flight.Length + update.Length || written != before + partial)
+                    Fail("KeyUpdate response failure didn't reach the expected point");
+                brokenWire.ThrowOnWrite = false;
+                bool ThrowsIo(Action action)
+                {
+                    try { action(); return false; }
+                    catch (IOException) { return true; }
+                }
+                if (broken.CanRead || broken.CanWrite ||
+                    !ThrowsIo(() => broken.Read(got, 0, got.Length)) ||
+                    !ThrowsIo(() => broken.Read(got, 0, 0)) ||
+                    !ThrowsIo(() => broken.Write(got, 0, 1)) ||
+                    !ThrowsIo(() => broken.Write(got, 0, 0)) ||
+                    !ThrowsIo(() => broken.Flush()) ||
+                    !ThrowsIo(() => broken.ShutdownAsync()))
+                    Fail("KeyUpdate response failure didn't permanently fail the stream");
+                if (brokenWire.BytesRead != consumed || brokenWire.Written.Length != written ||
+                    brokenWire.WriteAttempts != writes || brokenWire.FlushCount != flushes)
+                    Fail("KeyUpdate response failure continued to use the transport");
+            }
+        }
+
+        // Repeated key changes must reuse the cipher and AEAD, reset the
+        // sequence and produce the same record as a freshly keyed cipher.
+        foreach (ushort code in new ushort[] { 0x1301, 0x1302, 0x1303 })
+        {
+            var suite = new ZN.TlsSuite(code);
+            byte[] secret = new byte[suite.HashSize];
+            Array.Fill(secret, (byte)0x5a);
+            using var records = new ZN.TlsRecordLayer(new MemoryStream());
+            records.SetReadKey(suite, secret);
+            records.SetWriteKey(suite, secret);
+            var oldRead = RecordCipher(records, "_read");
+            var oldWrite = RecordCipher(records, "_write");
+            string aead = code == 0x1303 ? "_chacha" : "_aes";
+            object oldReadAead = Field(oldRead, aead);
+            object oldWriteAead = Field(oldWrite, aead);
+            SealRecord(oldRead, 23, "old"u8.ToArray());
+            SealRecord(oldWrite, 23, "old"u8.ToArray());
+            secret[0]++;
+            records.SetReadKey(suite, secret);
+            records.SetWriteKey(suite, secret);
+            using var freshRead = new ZN.TlsCipher(suite, secret);
+            using var freshWrite = new ZN.TlsCipher(suite, secret);
+            byte[] probe = "new"u8.ToArray();
+            runs++;
+            if (!ReferenceEquals(oldRead, RecordCipher(records, "_read")) ||
+                !ReferenceEquals(oldWrite, RecordCipher(records, "_write")) ||
+                !ReferenceEquals(oldReadAead, Field(oldRead, aead)) ||
+                !ReferenceEquals(oldWriteAead, Field(oldWrite, aead)) ||
+                !SealRecord(oldRead, 23, probe).AsSpan().SequenceEqual(SealRecord(freshRead, 23, probe)) ||
+                !SealRecord(oldWrite, 23, probe).AsSpan().SequenceEqual(SealRecord(freshWrite, 23, probe)))
+                Fail($"suite {code:x4}: rekey didn't reuse or reset the cipher");
+
+            // Warm up the path before measuring so JIT setup isn't counted.
+            records.SetReadKey(suite, secret);
+            records.SetWriteKey(suite, secret);
+            long allocated = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1000; i++)
+            {
+                secret[0]++;
+                records.SetReadKey(suite, secret);
+                records.SetWriteKey(suite, secret);
+            }
+            allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            if (allocated != 0)
+                Fail($"suite {code:x4}: 1000 key changes allocated {allocated} bytes");
+        }
+
+        // A bad tag followed by a correctly sequenced record must not let the
+        // caller resume reading or writing after catching the IOException.
+        {
+            var suite = new ZN.TlsSuite(0x1301);
+            byte[] secret = H("a11af9f05531f856ad47116b45a950328204b4f44bfb6b3a4b4f1f3fcb631643");
+            var serverCipher = new ZN.TlsCipher(suite, secret);
+            SealRecord(serverCipher, 22, new byte[5]); // ticket uses sequence 0
+            byte[] bad = SealRecord(serverCipher, 23, "bad"u8.ToArray());
+            bad[bad.Length - 1] ^= 1;
+            byte[] good = SealRecord(serverCipher, 23, "must not be read"u8.ToArray());
+            byte[] flight = H(ServerHelloRecord, ServerFlightRecord, NewSessionTicketRecord);
+            byte[] all = new byte[flight.Length + bad.Length + good.Length];
+            flight.CopyTo(all, 0);
+            bad.CopyTo(all, flight.Length);
+            good.CopyTo(all, flight.Length + bad.Length);
+            var failed = ReplayClient(all, out ReplayStream w, out bool authenticated, out string failure);
+            runs++;
+            if (!authenticated)
+                Fail("bad_record_mac handshake: " + failure);
+            else
+            {
+                byte[] buffer = new byte[100];
+                int handshakeBytes = (int)w.Written.Length;
+                bool ThrowsIo(Action action)
+                {
+                    try { action(); return false; }
+                    catch (IOException) { return true; }
+                }
+                if (!ThrowsIo(() => failed.Read(buffer, 0, buffer.Length)))
+                    Fail("bad_record_mac didn't throw");
+                long consumed = w.BytesRead;
+                long written = w.Written.Length;
+                var clientCipher = new ZN.TlsCipher(suite,
+                    H("9e40646ce79a7f9dc05af8889bce6552875afa0b06df0087f792ebb7c17504a5"));
+                byte[] alert = OpenRecord(clientCipher, w.Written.ToArray(), handshakeBytes, out int end);
+                if (consumed != flight.Length + bad.Length || end != written ||
+                    alert == null || Hex(alert) != "021415")
+                    Fail("bad_record_mac didn't send exactly one fatal alert");
+                if (failed.CanRead || failed.CanWrite ||
+                    !ThrowsIo(() => failed.Read(buffer, 0, buffer.Length)) ||
+                    !ThrowsIo(() => failed.Read(buffer, 0, 0)) ||
+                    !ThrowsIo(() => failed.Write(buffer, 0, 1)) ||
+                    !ThrowsIo(() => failed.Write(buffer, 0, 0)) ||
+                    !ThrowsIo(() => failed.Flush()) ||
+                    !ThrowsIo(() => failed.ShutdownAsync()))
+                    Fail("bad_record_mac didn't permanently fail the stream");
+                if (w.BytesRead != consumed || w.Written.Length != written)
+                    Fail("the failed stream continued to use the transport");
+            }
+
+            var broken = ReplayClient(all, out ReplayStream brokenWire, out bool brokenOk, out string brokenError);
+            runs++;
+            if (!brokenOk)
+                Fail("bad_record_mac transport handshake: " + brokenError);
+            else
+            {
+                brokenWire.ThrowOnWrite = true;
+                byte[] buffer = new byte[100];
+                try { broken.Read(buffer, 0, buffer.Length); Fail("alert write failure didn't throw"); }
+                catch (IOException) { }
+                long consumed = brokenWire.BytesRead;
+                try { broken.Read(buffer, 0, buffer.Length); Fail("alert write failure left the stream readable"); }
+                catch (IOException) { }
+                if (brokenWire.BytesRead != consumed || broken.CanRead || broken.CanWrite)
+                    Fail("alert write failure didn't permanently fail the stream");
+            }
+        }
+
+        // Server alerts permanently fail the stream, including unknown alert codes.
+        foreach (byte code in new byte[] { 40, 255 })
+        {
+            var suite = new ZN.TlsSuite(0x1301);
+            byte[] secret = H("a11af9f05531f856ad47116b45a950328204b4f44bfb6b3a4b4f1f3fcb631643");
+            var serverCipher = new ZN.TlsCipher(suite, secret);
+            SealRecord(serverCipher, 22, new byte[5]); // ticket uses sequence 0
+            byte[] alert = SealRecord(serverCipher, 21, new byte[] { 2, code });
+            byte[] flight = H(ServerHelloRecord, ServerFlightRecord, NewSessionTicketRecord);
+            byte[] all = new byte[flight.Length + alert.Length];
+            flight.CopyTo(all, 0);
+            alert.CopyTo(all, flight.Length);
+            var failed = ReplayClient(all, out ReplayStream alertWire, out bool authenticated, out string failure);
+            runs++;
+            if (!authenticated)
+                Fail("server alert handshake: " + failure);
+            else
+            {
+                string expected = "SslStream: the server reported an error: " +
+                    (code == 40 ? "handshake_failure" : "alert 255");
+                byte[] buffer = new byte[1];
+                for (int i = 0; i < 2; i++)
+                {
+                    try { failed.Read(buffer, 0, buffer.Length); Fail("server alert didn't throw"); }
+                    catch (IOException e)
+                    {
+                        if (e.Message != expected)
+                            Fail("server alert message: " + e.Message);
+                    }
+                }
+                if (failed.CanRead || failed.CanWrite || alertWire.BytesRead != all.Length)
+                    Fail("server alert didn't permanently fail the stream");
             }
         }
 

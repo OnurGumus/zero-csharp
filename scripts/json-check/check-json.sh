@@ -16,7 +16,7 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here/Program.cs" "$work/"
+cp "$here/Program.cs" "$here/DocumentTests.cs" "$work/"
 for f in Json JsonWriter JsonReader JsonDocument JsonSerializer JsonNode; do
     perl -pe 'print "using System.Text;\n" if $. == 1;
               s/^namespace System\.Text\.Json$/namespace ZeroJson/;

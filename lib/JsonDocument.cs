@@ -105,10 +105,10 @@ namespace System.Text.Json
         private int _count;
         private bool _disposed;
 
-        private JsonDocument(ReadOnlyMemory<byte> utf8)
+        private JsonDocument(ReadOnlyMemory<byte> utf8, int rowCapacity = -1)
         {
             _utf8 = utf8;
-            _rows = new Row[Math.Max(8, utf8.Length / 8)];
+            _rows = new Row[rowCapacity < 0 ? Math.Max(8, utf8.Length / 8) : rowCapacity];
         }
 
         /// <summary>The document's value.</summary>
@@ -173,15 +173,12 @@ namespace System.Text.Json
         /// <summary>The next value <paramref name="reader"/> has, as a document of its own; the reader is left on its last token.</summary>
         public static JsonDocument ParseValue(ref Utf8JsonReader reader)
         {
+            if (reader.Options.CommentHandling == JsonCommentHandling.Allow)
+                throw new ArgumentException("Comments cannot be stored in a JsonDocument, only the Skip and Disallow comment handling modes are supported.", nameof(reader));
             if (reader.TokenType == JsonTokenType.None || reader.TokenType == JsonTokenType.PropertyName)
             {
                 if (!reader.Read())
                     throw new JsonException("Expected a value, but instead reached end of data. LineNumber: 0 | BytePositionInLine: 0.");
-            }
-            if (reader.TokenType == JsonTokenType.Comment)
-            {
-                while (reader.TokenType == JsonTokenType.Comment)
-                    reader.Read();
             }
             // The value's text, copied: the reader's span may not outlive this.
             Utf8JsonReader copy = reader;
@@ -189,7 +186,7 @@ namespace System.Text.Json
             reader.Skip();
             int end = (int)reader.BytesConsumed;
             ReadOnlySpan<byte> text = copy.Buffer.Slice(start, end - start);
-            var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+            var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = reader.Options.MaxDepth };
             return Parse(new ReadOnlyMemory<byte>(text.ToArray()), options);
         }
 
@@ -347,10 +344,19 @@ namespace System.Text.Json
 
         internal JsonDocument CloneValue(int index)
         {
-            // The text as it is, comments and trailing commas too.
             ReadOnlySpan<byte> text = RawText(index);
-            var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
-            return Parse(new ReadOnlyMemory<byte>(text.ToArray()), options);
+            int start = _rows[index].Start;
+            int count = Next(index) - index;
+            var clone = new JsonDocument(new ReadOnlyMemory<byte>(text.ToArray()), count);
+            clone._count = count;
+            for (int i = 0; i < count; i++)
+            {
+                Row row = _rows[index + i];
+                row.Start -= start;
+                row.End -= index;
+                clone._rows[i] = row;
+            }
+            return clone;
         }
     }
 

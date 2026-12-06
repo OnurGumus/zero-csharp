@@ -12,6 +12,8 @@
 // doesn't encrypt or decrypt. A public key's math has no secrets, so it
 // doesn't need to run in constant time (lib/CryptoBigNumbers.cs). Keys of
 // 512 to 8192 bits are accepted; certificates today use 2048 to 4096.
+// Verification accepts odd public exponents from 3 through 64 bits, bounding
+// the cost of checking an untrusted key. Larger exponents can still be imported.
 
 using System;
 using System.Buffers.Binary;
@@ -221,11 +223,10 @@ public sealed class RSA : AsymmetricAlgorithm
     {
         if (signature.Length != _modulus.Length)
             return false;
-        // Each bit of the exponent costs a squaring, and the key may come from
-        // a peer's certificate. OpenSSL, which .NET uses on Linux, refuses
-        // exponents over 64 bits once the modulus is over 3072 bits
-        // (OPENSSL_RSA_MAX_PUBEXP_BITS): the same here. Real keys use 65537.
-        if (_modulus.Length > 3072 / 8 && _exponent.Length > 64 / 8)
+        // Each exponent bit costs a squaring; the key may come from a peer.
+        // Cap every modulus size, not only those over 3072 bits as OpenSSL does.
+        if (_exponent.Length > 8 || (_exponent[_exponent.Length - 1] & 1) == 0
+            || (_exponent.Length == 1 && _exponent[0] <= 1))
             return false;
         int length = _n.Length;
         Span<uint> s = stackalloc uint[length];

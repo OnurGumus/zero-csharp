@@ -54,6 +54,7 @@ static partial class Program
         Hkdf(iterations / 4);
         Aead(iterations);
         AesGcm(iterations);
+        AeadOverlapAndDisposal();
         Poly1305(iterations);
         X25519(Math.Max(200, iterations / 20));
         Stream(Math.Max(100, iterations / 100));

@@ -218,6 +218,15 @@ public static class Program
             json.WriteEndObject();
         }
         Same("lone surrogates, UTF-8 input", "{\"lone \\uFFFD surrogate\":\"x\\uFFFDy\",\"utf8 name\":\"\\u00E9\"}", Written(output));
+
+        output = new ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(output))
+        {
+            json.WriteStartObject();
+            json.WriteString(new byte[] { 0xE2, 0x82 }, new byte[] { 0xE0, 0x80, 0x80 });
+            json.WriteEndObject();
+        }
+        Same("invalid UTF-8", "{\"\\uFFFD\":\"\\uFFFD\\uFFFD\\uFFFD\"}", Written(output));
         Section("escaping");
     }
 

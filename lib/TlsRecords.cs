@@ -85,11 +85,13 @@ internal sealed class TlsCipher : IDisposable
 {
     readonly AesGcm _aes;
     readonly ChaCha20Poly1305 _chacha;
+    readonly ushort _suite;
     Bytes12 _iv;
     ulong _sequence;
 
     internal TlsCipher(TlsSuite suite, ReadOnlySpan<byte> trafficSecret)
     {
+        _suite = suite.Code;
         Span<byte> key = stackalloc byte[suite.KeySize];
         TlsKeys.ExpandLabel(suite, trafficSecret, "key"u8, ReadOnlySpan<byte>.Empty, key);
         TlsKeys.ExpandLabel(suite, trafficSecret, "iv"u8, ReadOnlySpan<byte>.Empty, _iv);
@@ -98,6 +100,21 @@ internal sealed class TlsCipher : IDisposable
         else
             _aes = new AesGcm(key, 16);
         CryptographicOperations.ZeroMemory(key);
+    }
+
+    internal void Rekey(TlsSuite suite, ReadOnlySpan<byte> trafficSecret)
+    {
+        if (suite.Code != _suite)
+            throw new InvalidOperationException("SslStream: the cipher suite changed.");
+        Span<byte> key = stackalloc byte[suite.KeySize];
+        TlsKeys.ExpandLabel(suite, trafficSecret, "key"u8, ReadOnlySpan<byte>.Empty, key);
+        if (_chacha != null)
+            _chacha.Rekey(key);
+        else
+            _aes.Rekey(key);
+        CryptographicOperations.ZeroMemory(key);
+        TlsKeys.ExpandLabel(suite, trafficSecret, "iv"u8, ReadOnlySpan<byte>.Empty, _iv);
+        _sequence = 0;
     }
 
     void Nonce(Span<byte> nonce)
@@ -218,14 +235,18 @@ internal sealed class TlsRecordLayer : IDisposable
 
     internal void SetReadKey(TlsSuite suite, ReadOnlySpan<byte> secret)
     {
-        _read?.Dispose();
-        _read = new TlsCipher(suite, secret);
+        if (_read == null)
+            _read = new TlsCipher(suite, secret);
+        else
+            _read.Rekey(suite, secret);
     }
 
     internal void SetWriteKey(TlsSuite suite, ReadOnlySpan<byte> secret)
     {
-        _write?.Dispose();
-        _write = new TlsCipher(suite, secret);
+        if (_write == null)
+            _write = new TlsCipher(suite, secret);
+        else
+            _write.Rekey(suite, secret);
     }
 
     bool Fail(string message, byte alert)
