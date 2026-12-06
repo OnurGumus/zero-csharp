@@ -81,6 +81,11 @@ and output, and the TLS cases. In short:
   Nor does an arena's `maxCapacity` limit a request's objects: the budget checks fail.
 - **A throw unwinds.** Catch and finally blocks and `using` disposals between the throw and
   `Catch.Run` run on .NET; zero mode jumps over them.
+- **Caught stack traces have names.** .NET's `Exception.StackTrace` names methods and source
+  lines when available. With crash tracing enabled, zero mode records up to 32 image offsets
+  in the exception and formats them as `at +0x...`; with it off, or without a walker, it is null.
+  Zero mode keeps the first trace even for an explicit `throw error`; .NET resets it for that
+  form and preserves it only for `throw;`.
 - **`Catch.Run` catches more.** .NET turns a null dereference into a NullReferenceException,
   which comes back; in zero mode it ends the program.
 - **`Arena.GuardPages` stays off.** Its fault handler would take page faults from .NET's runtime,

@@ -29,22 +29,34 @@ namespace System
 
         public Exception() : this("Exception") { }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Exception(string message)
         {
             _message = message;
+            if (System.Runtime.ExceptionTrace.Supported)
+                System.Runtime.ExceptionTrace.Initialize(this);
         }
 
         // The exception this one wraps, as .NET's: lib's XmlSerializer, for
         // one, throws InvalidOperationException around what went wrong.
         public Exception(string message, Exception innerException)
+            : this(message)
         {
-            _message = message;
             _innerException = innerException;
         }
 
         public virtual string Message => _message;
 
         public Exception InnerException => _innerException;
+
+        /// <summary>
+        /// The first caught throw's image offsets, "at +0x...", or null before
+        /// a throw or when crash tracing is off or unavailable on this target.
+        /// Unlike .NET, method names and source lines require an external map.
+        /// Each read makes a string in the current object allocator.
+        /// </summary>
+        public string StackTrace => System.Runtime.ExceptionTrace.Supported
+            ? System.Runtime.ExceptionTrace.Format(this) : null;
     }
 
     public class InvalidOperationException : Exception

@@ -21,6 +21,7 @@
 
 void ZeroInitializeLibrary(void);
 void ZeroShutdownLibrary(void);
+void ZeroBacktraceShutdown(void);
 
 int zero_dll_start(void *instance, u32 reason, void *reserved)
 {
@@ -33,6 +34,7 @@ int zero_dll_start(void *instance, u32 reason, void *reserved)
     } else if (reason == DLL_PROCESS_DETACH && reserved == 0) {
         // reserved is null for FreeLibrary, not null when the process ends.
         ZeroShutdownLibrary();
+        ZeroBacktraceShutdown();
     }
     return 1;
 }

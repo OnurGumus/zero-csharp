@@ -51,7 +51,7 @@ For WebAssembly, see `build_wasm` in `../build.sh`: the library is built with `-
 | `System/GC.cs` | `GC.GetTotalAllocatedBytes()`: every byte allocated so far, so a test can check that a loop allocates nothing |
 | `System/String.cs` | `string`: `Length`, indexer, `==`, `!=`, `Equals`, `IsNullOrEmpty`, `Concat`, `Substring` (so `a + b` and `switch` on strings work); a string is an `IEnumerable<char>` |
 | `System/Span.cs` | `Span<T>` and `ReadOnlySpan<T>`: indexing, `Slice`, `CopyTo`, `Fill`, `Clear`, `foreach`, `fixed` |
-| `System/Exceptions.cs` | `Exception` and a few standard subclasses (`InvalidOperationException`, `ArgumentException`, `OverflowException`, …), for `throw` as a panic and for code the compiler generates |
+| `System/Exceptions.cs`, `Runtime/ExceptionTrace.cs` | `Exception` and a few standard subclasses (`InvalidOperationException`, `ArgumentException`, `OverflowException`, …), for `throw` as a panic and for code the compiler generates. With `Zero.Diagnostics.CrashTrace` on, caught throws record up to 32 image offsets in a buffer allocated with the exception; `StackTrace` formats them as `at +0x...`. With it off, no buffer or capture code, and `StackTrace` is null |
 | `System/Unions.cs` | `IUnion` and `UnionAttribute`, which C# 15 `union` declarations need |
 | `System/Range.cs` | `Index` and `Range`, for `^1` and `a..b`, and `RuntimeHelpers.GetSubArray` for `array[a..b]` (`string.Substring` is in `String.cs`) |
 | `System/Debug.cs` | `Debug.Assert` and `Debug.Fail`, for builds with `DEBUG` defined: print the condition, member, file and line, then `FailFast`. They use the caller-info attributes in `System/Attributes.cs` (`CallerMemberName`, `CallerLineNumber`, `CallerFilePath`, `CallerArgumentExpression`) |
