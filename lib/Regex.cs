@@ -965,6 +965,8 @@ internal ref struct RegexCompiler
     readonly ReadOnlySpan<char> _pattern;
     int _pos;
     ScratchList<Node> _nodes;
+    ScratchList<Level> _levels;  // Parse's open groups, outermost first
+    ScratchList<Pending> _steps; // Compile's steps still to do, the next last
     public ScratchList<Regex.Inst> Program;
     public ScratchList<Regex.CharRange> Ranges;
     public int Groups;
@@ -986,6 +988,8 @@ internal ref struct RegexCompiler
         _pattern = pattern;
         _pos = 0;
         _nodes = scratch.List<Node>(64);
+        _levels = scratch.List<Level>(8);
+        _steps = scratch.List<Pending>(16);
         Program = scratch.List<Regex.Inst>(64);
         Ranges = scratch.List<Regex.CharRange>(16);
         _names = scratch.List<int>(8);
@@ -998,7 +1002,7 @@ internal ref struct RegexCompiler
 
     public bool Run(out string error, out int position)
     {
-        int root = ParseAlternation();
+        int root = Parse();
         if (_error == null && _pos < _pattern.Length)
             Fail("too many )'s", _pos);
         if (_error == null)
@@ -1035,46 +1039,99 @@ internal ref struct RegexCompiler
 
     bool AtEnd => _pos >= _pattern.Length;
 
-    int ParseAlternation()
+    // An open group while parsing: what the alternation around it holds so far.
+    struct Level
     {
-        int first = ParseConcat();
-        if (AtEnd || _pattern[_pos] != '|' || _error != null)
-            return first;
-        int alternate = NewNode(Kind.Alternate);
-        At(alternate).Child = first;
-        int last = first;
-        while (!AtEnd && _pattern[_pos] == '|' && _error == null)
-        {
-            _pos++;
-            int next = ParseConcat();
-            At(last).Next = next;
-            last = next;
-        }
-        return alternate;
+        public int Open;        // the ('s position, or -1 for the whole pattern
+        public int Group;       // its capture number, or -1
+        public int Alternate;   // the Alternate node once a | is seen, or -1
+        public int Branch;      // the Concat node being filled
+        public int Last;        // the last item in Branch, or -1
     }
 
-    int ParseConcat()
+    // Alternatives of sequences of repeated atoms, a group starting a new
+    // level. The open groups are kept in _levels rather than by recursion, so
+    // nesting groups deeply costs scratch memory, not stack, as in .NET.
+    // Returns the root, or -1 after a Fail.
+    int Parse()
     {
-        int concat = NewNode(Kind.Concat);
-        int last = -1;
-        while (!AtEnd && _pattern[_pos] != '|' && _pattern[_pos] != ')' && _error == null)
+        Level level = NewLevel(-1, -1);
+        while (_error == null)
         {
-            int item = ParseRepeat();
-            if (_error != null)
-                break;
-            if (last < 0)
-                At(concat).Child = item;
+            if (AtEnd || _pattern[_pos] == ')')
+            {
+                int inner = level.Alternate >= 0 ? level.Alternate : level.Branch;
+                if (_levels.Count == 0)
+                    return inner;
+                if (AtEnd)
+                {
+                    Fail("missing )", level.Open);
+                    break;
+                }
+                _pos++;
+                int open = level.Open;
+                int node = inner;
+                // (?:...) adds nothing but its contents, unless it's empty and
+                // quantified: (?:)* is valid, a quantifier after nothing isn't.
+                if (level.Group >= 0 || (At(inner).Kind == Kind.Concat && At(inner).Child < 0))
+                {
+                    node = NewNode(Kind.Group);
+                    At(node).Child = inner;
+                    At(node).Group = level.Group;
+                }
+                level = _levels[_levels.Count - 1];
+                _levels.RemoveAt(_levels.Count - 1);
+                Append(ref level, ParseQuantifiers(node, open));
+            }
+            else if (_pattern[_pos] == '|')
+            {
+                _pos++;
+                if (level.Alternate < 0)
+                {
+                    level.Alternate = NewNode(Kind.Alternate);
+                    At(level.Alternate).Child = level.Branch;
+                }
+                int next = NewNode(Kind.Concat);
+                At(level.Branch).Next = next;
+                level.Branch = next;
+                level.Last = -1;
+            }
+            else if (_pattern[_pos] == '(')
+            {
+                int open = _pos;
+                int group = ParseGroupStart();
+                if (_error != null)
+                    break;
+                _levels.Add(level); // scratch memory stops the program rather than fail
+                level = NewLevel(open, group);
+            }
             else
-                At(last).Next = item;
-            last = item;
+            {
+                int start = _pos;
+                int atom = ParseAtom();
+                Append(ref level, ParseQuantifiers(atom, start));
+            }
         }
-        return concat;
+        return -1;
     }
 
-    int ParseRepeat()
+    Level NewLevel(int open, int group)
+        => new Level { Open = open, Group = group, Alternate = -1, Branch = NewNode(Kind.Concat), Last = -1 };
+
+    void Append(ref Level level, int item)
     {
-        int atomStart = _pos;
-        int atom = ParseAtom();
+        if (_error != null)
+            return;
+        if (level.Last < 0)
+            At(level.Branch).Child = item;
+        else
+            At(level.Last).Next = item;
+        level.Last = item;
+    }
+
+    // The quantifiers after the atom that started at atomStart.
+    int ParseQuantifiers(int atom, int atomStart)
+    {
         bool quantified = false;
         while (!AtEnd && _error == null)
         {
@@ -1172,8 +1229,6 @@ internal ref struct RegexCompiler
         char c = _pattern[_pos];
         switch (c)
         {
-            case '(':
-                return ParseGroup();
             case '[':
                 return ParseClass();
             case '.':
@@ -1198,11 +1253,12 @@ internal ref struct RegexCompiler
         }
     }
 
-    int ParseGroup()
+    // A group's start, (, (?: or (?<name>: returns its capture number, or -1
+    // for none or after a Fail. _pos is at the (; Parse reads the rest.
+    int ParseGroupStart()
     {
         int open = _pos;
         _pos++;
-        int group = -1;
         if (!AtEnd && _pattern[_pos] == '?')
         {
             char kind = _pos + 1 < _pattern.Length ? _pattern[_pos + 1] : '\0';
@@ -1210,43 +1266,21 @@ internal ref struct RegexCompiler
             if (kind == ':')
             {
                 _pos += 2;
+                return -1;
             }
-            else if ((kind == '<' || kind == '\'') && !lookbehind)
-            {
-                group = ParseGroupName(open, kind == '<' ? '>' : '\'');
-                if (group < 0)
-                    return NewNode(Kind.Empty);
-            }
-            else
-            {
-                Fail(kind == '=' || kind == '!' || lookbehind
-                    ? "lookaround isn't supported"
-                    : "this kind of group isn't supported", open);
-                return NewNode(Kind.Empty);
-            }
+            if ((kind == '<' || kind == '\'') && !lookbehind)
+                return ParseGroupName(open, kind == '<' ? '>' : '\'');
+            Fail(kind == '=' || kind == '!' || lookbehind
+                ? "lookaround isn't supported"
+                : "this kind of group isn't supported", open);
+            return -1;
         }
-        else
+        if (Groups + NameCount >= Regex.MaxGroups)
         {
-            if (Groups + NameCount >= Regex.MaxGroups)
-            {
-                Fail("too many capturing groups (15 at most)", open);
-                return NewNode(Kind.Empty);
-            }
-            group = Groups++;
+            Fail("too many capturing groups (15 at most)", open);
+            return -1;
         }
-        int inner = ParseAlternation();
-        if (_error != null)
-            return inner;
-        if (AtEnd || _pattern[_pos] != ')')
-        {
-            Fail("missing )", open);
-            return inner;
-        }
-        _pos++;
-        int node = NewNode(Kind.Group);
-        At(node).Child = inner;
-        At(node).Group = group;
-        return node;
+        return Groups++;
     }
 
     // (?<name> or (?'name': returns NamedBase + the name's index, the same for
@@ -1515,9 +1549,74 @@ internal ref struct RegexCompiler
 
     ref Regex.Inst Inst(int index) => ref Program[index];
 
-    void Compile(int index)
+    enum Step : byte
     {
-        if (_error != null || index < 0)
+        Visit,              // compile Node
+        Concat,             // compile Node, then its next siblings
+        Save,               // emit Save A
+        Alternative,        // compile the alternatives from Node; A: the jumps to patch
+        AfterAlternative,   // the jump out of the one before Node; A: the jumps, B: its split
+        Repeat,             // Repeat Node after A copies; B: the splits to patch
+        LoopEnd,            // close the loop of Repeat Node; A: its split
+    }
+
+    struct Pending
+    {
+        public Step Step;
+        public int Node, A, B;
+    }
+
+    void Push(Step step, int node, int a, int b)
+        => _steps.Add(new Pending { Step = step, Node = node, A = a, B = b }); // scratch memory stops the program rather than fail
+
+    // The tree is walked with a stack of steps still to do rather than by
+    // recursion, so deep nesting costs scratch memory, not stack.
+    void Compile(int root)
+    {
+        Push(Step.Visit, root, 0, 0);
+        while (_steps.Count > 0 && _error == null)
+        {
+            Pending p = _steps[_steps.Count - 1];
+            _steps.RemoveAt(_steps.Count - 1);
+            switch (p.Step)
+            {
+                case Step.Visit:
+                    Visit(p.Node);
+                    break;
+                case Step.Concat:
+                    if (p.Node >= 0)
+                    {
+                        Push(Step.Concat, At(p.Node).Next, 0, 0);
+                        Push(Step.Visit, p.Node, 0, 0);
+                    }
+                    break;
+                case Step.Save:
+                    Emit(Regex.Op.Save, p.A, 0);
+                    break;
+                case Step.Alternative:
+                    CompileAlternative(p.Node, p.A);
+                    break;
+                case Step.AfterAlternative:
+                {
+                    int jump = Emit(Regex.Op.Jump, p.A, 0);
+                    Inst(p.B).Y = Program.Count;
+                    CompileAlternative(p.Node, jump);
+                    break;
+                }
+                case Step.Repeat:
+                    CompileRepeat(p.Node, p.A, p.B);
+                    break;
+                case Step.LoopEnd:
+                    Emit(Regex.Op.Jump, p.A, 0);
+                    SetSplit(p.A, Program.Count, At(p.Node).Greedy);
+                    break;
+            }
+        }
+    }
+
+    void Visit(int index)
+    {
+        if (index < 0)
             return;
         Node node = At(index);
         bool fold = (Options & RegexOptions.IgnoreCase) != 0;
@@ -1547,47 +1646,47 @@ internal ref struct RegexCompiler
                 Emit(node.Assert, 0, 0);
                 break;
             case Kind.Concat:
-                for (int child = node.Child; child >= 0 && _error == null; child = At(child).Next)
-                    Compile(child);
+                Push(Step.Concat, node.Child, 0, 0);
                 break;
             case Kind.Group:
-                if (node.Group >= NamedBase)
-                    node.Group = FirstNamed + node.Group - NamedBase;
-                if (node.Group >= 0)
-                    Emit(Regex.Op.Save, 2 * node.Group, 0);
-                Compile(node.Child);
-                if (node.Group >= 0)
-                    Emit(Regex.Op.Save, 2 * node.Group + 1, 0);
+            {
+                int group = node.Group >= NamedBase ? FirstNamed + node.Group - NamedBase : node.Group;
+                if (group >= 0)
+                {
+                    Emit(Regex.Op.Save, 2 * group, 0);
+                    Push(Step.Save, -1, 2 * group + 1, 0);
+                }
+                Push(Step.Visit, node.Child, 0, 0);
                 break;
+            }
             case Kind.Alternate:
-                CompileAlternatives(node.Child);
+                CompileAlternative(node.Child, -1);
                 break;
             case Kind.Repeat:
-                CompileRepeat(node);
+                CompileRepeat(index, 0, -1);
                 break;
         }
     }
 
     // a|b|c: split to a or the rest; each alternative jumps to the end.
-    void CompileAlternatives(int first)
+    // child: the next alternative; jumps: a chain of Jump instructions to
+    // patch, linked through X.
+    void CompileAlternative(int child, int jumps)
     {
-        int child = first;
-        int jumps = -1; // a chain of Jump instructions to patch, linked through X
-        while (child >= 0 && _error == null)
+        if (child >= 0)
         {
             int next = At(child).Next;
             if (next < 0)
             {
-                Compile(child);
-                break;
+                Push(Step.Alternative, -1, jumps, 0);
+                Push(Step.Visit, child, 0, 0);
+                return;
             }
             int split = Emit(Regex.Op.Split, 0, 0);
             Inst(split).X = Program.Count;
-            Compile(child);
-            int jump = Emit(Regex.Op.Jump, jumps, 0);
-            jumps = jump;
-            Inst(split).Y = Program.Count;
-            child = next;
+            Push(Step.AfterAlternative, next, jumps, split);
+            Push(Step.Visit, child, 0, 0);
+            return;
         }
         int end = Program.Count;
         while (jumps >= 0 && _error == null)
@@ -1598,28 +1697,32 @@ internal ref struct RegexCompiler
         }
     }
 
-    void CompileRepeat(Node node)
+    // The required copies, then either a loop or the optional copies. copies:
+    // how many are done; splits: the chain of the optional copies' splits,
+    // whose exit is patched once the end is known, linked through that exit.
+    void CompileRepeat(int index, int copies, int splits)
     {
-        // The required copies, then either a loop or the optional copies.
-        for (int i = 0; i < node.Min && _error == null; i++)
-            Compile(node.Child);
+        Node node = At(index);
+        if (copies < node.Min)
+        {
+            Push(Step.Repeat, index, copies + 1, splits);
+            Push(Step.Visit, node.Child, 0, 0);
+            return;
+        }
         if (node.Max < 0)
         {
             int split = Emit(Regex.Op.Split, 0, 0);
-            Compile(node.Child);
-            Emit(Regex.Op.Jump, split, 0);
-            SetSplit(split, Program.Count, node.Greedy);
+            Push(Step.LoopEnd, index, split, 0);
+            Push(Step.Visit, node.Child, 0, 0);
             return;
         }
-        int optional = node.Max - node.Min;
-        int splits = -1; // chain of splits whose exit goes to the end, linked through their exit
-        for (int i = 0; i < optional && _error == null; i++)
+        if (copies < node.Max)
         {
             int split = Emit(Regex.Op.Split, 0, 0);
-            Compile(node.Child);
-            // Remember the split; its exit is patched once the end is known.
             Inst(split).Y = splits;
-            splits = split;
+            Push(Step.Repeat, index, copies + 1, split);
+            Push(Step.Visit, node.Child, 0, 0);
+            return;
         }
         int end = Program.Count;
         while (splits >= 0 && _error == null)
