@@ -27,7 +27,7 @@ public static class Program
     static readonly Failure s_beforeRun = new Failure(42);
 
     [FeatureSwitchDefinition("Zero.Diagnostics.CrashTrace")]
-    static bool TraceSupported
+    static bool TraceEnabled
     {
         get
         {
@@ -38,6 +38,10 @@ public static class Program
 #endif
         }
     }
+
+    static bool TraceSupported => TraceEnabled
+        && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()
+            || OperatingSystem.IsWindows() || OperatingSystem.IsAndroid());
 
     static void Check(string name, bool ok)
     {
@@ -151,6 +155,20 @@ public static class Program
         Check("throwing again keeps the first trace",
             caught == failure && caught.StackTrace == first);
 #endif
+
+        Exception nullThrown = Catch.Run(static () => throw null);
+        Check("throw null records a trace",
+            nullThrown is NullReferenceException
+            && (nullThrown.StackTrace != null) == TraceSupported);
+        bool bounded = true;
+        if (TraceSupported)
+        {
+            other = new Failure(10);
+            caught = Catch.Run(ref other,
+                static (ref Failure e) => ThrowDeep(e, 40));
+            bounded = ValidTrace(caught);
+        }
+        Check("deep traces are bounded", bounded);
 
         Turn[] turns = [
             new Turn { Thrown = new Failure(1) },

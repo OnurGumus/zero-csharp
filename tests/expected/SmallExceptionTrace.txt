@@ -5,5 +5,7 @@ PASS repeated reads keep the trace
 PASS trace survives the throw's object scope
 PASS an arena exception owns its trace
 PASS throwing again keeps the first trace
+PASS throw null records a trace
+PASS deep traces are bounded
 PASS each fiber captures its own trace
 PASS native threads capture independently

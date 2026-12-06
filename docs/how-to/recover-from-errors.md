@@ -79,8 +79,9 @@ at +0x1487c +0x14b60 +0x2a0c +0x2002c
 
 The trace holds at most 32 return addresses, innermost first, including the
 throw helpers. The buffer is allocated with the exception, in its arena or
-on the heap, not in the throw's scratch memory. Capturing allocates nothing;
-each read of `StackTrace` makes a string in the current object allocator.
+on the heap, not in the throw's scratch memory. Capturing makes no managed
+or arena allocation; Linux's system unwinder may allocate when first loaded.
+Each read of `StackTrace` makes a string in the current object allocator.
 The shared out-of-memory exception keeps the first throw's trace too, even
 when subsequent throws come from another thread.
 

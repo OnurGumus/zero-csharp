@@ -1962,11 +1962,16 @@ int ZeroBacktrace(void **frames, int max)
         return 0;
     int count = 0;
     // Unlike FailFast, a caught throw must go on even if an unwind table
-    // leads the walker to an unreadable address.
+    // leads our x64 walker to an unreadable address. ARM64 uses the system's
+    // guarded RtlCaptureStackBackTrace instead.
+#if defined(__x86_64__)
     __try {
         count = walk_stack(frames, max);
     }
     __except (1) { }
+#else
+    count = walk_stack(frames, max);
+#endif
     TlsSetValue(backtrace_key, 0);
     return count;
 }
