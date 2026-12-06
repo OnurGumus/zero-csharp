@@ -47,12 +47,6 @@ namespace System.Globalization
 #endif
         }
 
-        // Only programs that set a current culture link this arena check.
-        internal static unsafe class ScopeCheck
-        {
-            internal static delegate*<nuint, nuint, string> s_referInto;
-        }
-
 #if !WASM
         // Arena debug checks visit live TLS records, including other threads'.
         // A pthread-key destructor unlinks a record before freeing it.
@@ -105,7 +99,7 @@ namespace System.Globalization
                     if (Platform.pthread_key_create(&key, destructor) != 0)
                         Environment.FailFast("CultureInfo: no thread key");
                     s_key = key;
-                    ScopeCheck.s_referInto = &ThreadCulturesReferInto;
+                    ObjectAllocator.s_threadCultureReferInto = &ThreadCulturesReferInto;
                     System.Threading.Volatile.Write(ref s_keyState, 2);
                 }
                 while (System.Threading.Volatile.Read(ref s_keyState) != 2)
