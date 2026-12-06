@@ -245,15 +245,25 @@ namespace System
         internal static bool TryFormatTime(TimeOnly value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider = null)
             => Try(What.Time, new DateTime(value.Ticks), NullOffset.Ticks, format, destination, out charsWritten, InfoFor(provider));
 
-        internal static string FormatTimeSpan(TimeSpan value, string format)
-            => ToText(What.Interval, value.Ticks, default, 0, format == null ? default : Number.AsSpan(format), null);
+        internal static string FormatTimeSpan(TimeSpan value, string format, IFormatProvider provider = null)
+        {
+            ReadOnlySpan<char> specifier = format == null ? default : Number.AsSpan(format);
+            return ToText(What.Interval, value.Ticks, default, 0, specifier, null, IntervalDecimalSeparator(specifier, provider));
+        }
 
-        internal static bool TryFormatTimeSpan(TimeSpan value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format)
+        internal static bool TryFormatTimeSpan(TimeSpan value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
         {
             Writer w = new Writer(destination);
-            WriteInterval(ref w, value.Ticks, format);
+            WriteInterval(ref w, value.Ticks, format, IntervalDecimalSeparator(format, provider));
             return Done(ref w, out charsWritten);
         }
+
+        // Only g/G read the culture's decimal separator, through its date-time
+        // data, not through a possibly customized NumberFormatInfo.
+        private static string IntervalDecimalSeparator(ReadOnlySpan<char> format, IFormatProvider provider)
+            => format.Length == 1 && (format[0] == 'g' || format[0] == 'G')
+                ? InfoFor(provider)?._timeSpanDecimalSeparator ?? "."
+                : ".";
 
         private static bool Try(What what, DateTime value, long offset, ReadOnlySpan<char> format, Span<char> destination, out int charsWritten, DateTimeFormatInfo info)
         {
@@ -273,12 +283,12 @@ namespace System
             return false;
         }
 
-        private static string ToText(What what, long ticks, DateTime value, long offset, ReadOnlySpan<char> format, DateTimeFormatInfo info)
+        private static string ToText(What what, long ticks, DateTime value, long offset, ReadOnlySpan<char> format, DateTimeFormatInfo info, string intervalDecimalSeparator = null)
         {
             char* stack = stackalloc char[64];
             Writer w = new Writer(new Span<char>(stack, 64)) { Info = info };
             if (what == What.Interval)
-                WriteInterval(ref w, ticks, format);
+                WriteInterval(ref w, ticks, format, intervalDecimalSeparator);
             else
                 Write(ref w, what, value, offset, format, false);
             if (w.Fits)
@@ -291,7 +301,7 @@ namespace System
             {
                 Writer again = new Writer(new Span<char>(p, w.Length)) { Info = info };
                 if (what == What.Interval)
-                    WriteInterval(ref again, ticks, format);
+                    WriteInterval(ref again, ticks, format, intervalDecimalSeparator);
                 else
                     Write(ref again, what, value, offset, format, false);
             }
@@ -795,7 +805,7 @@ namespace System
 
         // ---- TimeSpan ----
 
-        private static void WriteInterval(ref Writer w, long ticks, ReadOnlySpan<char> format)
+        private static void WriteInterval(ref Writer w, long ticks, ReadOnlySpan<char> format, string decimalSeparator)
         {
             if (format.Length == 0)
                 format = Number.AsSpan("c");
@@ -804,7 +814,7 @@ namespace System
                 char c = format[0];
                 if (c == 'c' || c == 't' || c == 'T' || c == 'g' || c == 'G')
                 {
-                    IntervalStandard(ref w, ticks, c);
+                    IntervalStandard(ref w, ticks, c, decimalSeparator);
                     return;
                 }
                 throw new FormatException(InvalidString);
@@ -816,7 +826,7 @@ namespace System
 
         // c: [-][d.]hh:mm:ss[.fffffff]; g: [-][d:]h:mm:ss[.FFFFFFF];
         // G: [-]d:hh:mm:ss.fffffff.
-        private static void IntervalStandard(ref Writer w, long ticks, char format)
+        private static void IntervalStandard(ref Writer w, long ticks, char format, string decimalSeparator)
         {
             ulong value = Magnitude(ticks);
             if (ticks < 0)
@@ -836,12 +846,12 @@ namespace System
             w.Digits(rest / TimeSpan.TicksPerSecond % 60, 2);
             if (format == 'G')
             {
-                w.Add('.');
+                w.Add(decimalSeparator);
                 w.Digits(fraction, 7);
             }
             else if (fraction != 0)
             {
-                w.Add('.');
+                w.Add(decimalSeparator);
                 int digits = 7;
                 if (format == 'g')
                 {
