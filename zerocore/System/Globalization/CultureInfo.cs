@@ -24,16 +24,16 @@ namespace System.Globalization
         private static CultureInfo s_invariant, s_defaultThread, s_defaultThreadUI;
 
 #if NET
-        [ThreadStatic] private static CultureInfo s_threadCurrent, s_threadCurrentUI;
+        private static readonly AsyncLocal<CultureInfo> s_threadCurrent = new(), s_threadCurrentUI = new();
 
-        private static CultureInfo ThreadCulture(bool ui) => ui ? s_threadCurrentUI : s_threadCurrent;
+        private static CultureInfo ThreadCulture(bool ui) => (ui ? s_threadCurrentUI : s_threadCurrent).Value;
 
         private static void SetThreadCulture(CultureInfo culture, bool ui)
         {
             if (ui)
-                s_threadCurrentUI = culture;
+                s_threadCurrentUI.Value = culture;
             else
-                s_threadCurrent = culture;
+                s_threadCurrent.Value = culture;
         }
 #else
         // Each thread's current cultures, behind a pthread key of their own
