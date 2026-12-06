@@ -33,6 +33,7 @@ for source in "$root"/lib/{CryptoHashes,CryptoChaCha,CryptoX25519,CryptoAes,Encr
               s/^using System\.Security\.Cryptography\.X509Certificates;/using ZeroTest.X509Certificates;/;
               s/^using System\.Security\.Cryptography;/using ZeroTest;/;
               s/^using System\.Security\.Authentication;/using ZeroTest.Authentication;/;
+              s/System\.Net\.Sockets\.ObjectHome/ZeroTest.Net.Sockets.ObjectHome/g;
               s/^\s*\[System\.Runtime\.InteropServices\.DllImport\("\*"\)\]$//;
               s/static unsafe extern void\* ZeroRootCertificate\(([^)]*)\);/static unsafe void* ZeroRootCertificate($1) => null;/' \
         "$source" > "$work/$(basename "$source")"
@@ -44,6 +45,22 @@ global using CryptographicException = System.Security.Cryptography.Cryptographic
 
 // zerocore marks structs whose equality ignores no field (#286); .NET has no such marker.
 namespace System { internal interface IKeepsNoArgument { } }
+
+// .NET owns these objects through its GC, so arena scope entry has no work.
+namespace ZeroTest.Net.Sockets
+{
+    internal readonly struct ObjectHome
+    {
+        internal static ObjectHome Here() => default;
+        internal System.IDisposable Enter() => EmptyScope.Instance;
+
+        sealed class EmptyScope : System.IDisposable
+        {
+            internal static readonly EmptyScope Instance = new();
+            public void Dispose() { }
+        }
+    }
+}
 
 namespace ZeroTest
 {
