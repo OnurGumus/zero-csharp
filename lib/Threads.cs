@@ -75,16 +75,16 @@ public static class Parallel
     {
         if (to <= from)
             return;
-        int count = to - from;
+        long count = (long)to - from;
         int threads = ProcessorCount;
         if (threads > count)
-            threads = count;
+            threads = (int)count;
 
         Job job = default;
         job.Next = from;
         job.End = to;
         // Several chunks per thread, so uneven iterations even out.
-        job.Chunk = Math.Max(1, count / (threads * 8));
+        job.Chunk = (int)Math.Max(1L, count / (threads * 8));
         job.Body = body;
         unsafe
         {
@@ -131,10 +131,13 @@ public static class Parallel
             int chunk = job->Chunk;
             while (true)
             {
-                int start = Interlocked.Add(ref job->Next, chunk) - chunk;
+                int start = Volatile.Read(ref job->Next);
                 if (start >= end)
                     return;
-                job->RunRange(job, start, Math.Min(start + chunk, end));
+                // Cap the claim before publishing it, so Next never wraps.
+                int stop = (int)Math.Min((long)start + chunk, end);
+                if (Interlocked.CompareExchange(ref job->Next, stop, start) == start)
+                    job->RunRange(job, start, stop);
             }
         }
     }
