@@ -1,6 +1,7 @@
 PASS Memory (3 checks)
 PASS RSA and ECDSA (19 checks)
 PASS Reading certificates (18 checks)
+PASS Names (4 checks)
 PASS Host names (11 checks)
 PASS Chains (5 checks)
 PASS Chain refusals (17 checks)
