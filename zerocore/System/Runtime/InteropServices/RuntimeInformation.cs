@@ -4,9 +4,8 @@ using System.Runtime.Intrinsics.X86;
 
 namespace System.Runtime.InteropServices
 {
-    // .NET's processors, and the C64's under zero-csharp's own name (as in
-    // Intrinsics/Mos.cs), far from .NET's numbers so a new one of theirs
-    // can't take it.
+    // .NET's processors, with zero-csharp's own entries for the RP2350's
+    // RISC-V cores and the 6502 family, far from .NET's numbers.
     public enum Architecture
     {
         X86,
@@ -19,6 +18,7 @@ namespace System.Runtime.InteropServices
         Armv6,
         Ppc64le,
         RiscV64,
+        RiscV32 = 3232,
         Mos6502 = 6502,
     }
 
@@ -27,7 +27,7 @@ namespace System.Runtime.InteropServices
         // The processor the program was compiled for. On x64 and arm64 the
         // compiler knows it: X64.IsSupported and Arm64.IsSupported are
         // constants there, and the rest folds away. The build for WebAssembly,
-        // DOS (a 386), the microcontrollers (32-bit Arm) and the Commander X16
+        // DOS (a 386), the microcontrollers (32-bit Arm or RISC-V) and the Commander X16
         // (a 65C02) is one, so those ask the runtime which system it is
         // (ZeroSystem, as OperatingSystem).
         public static Architecture ProcessArchitecture
@@ -44,6 +44,7 @@ namespace System.Runtime.InteropServices
                 {
                     OperatingSystem.Dos => Architecture.X86,
                     OperatingSystem.Microcontroller => Architecture.Arm,
+                    OperatingSystem.RiscVMicrocontroller => Architecture.RiscV32,
                     OperatingSystem.CommanderX16 => Architecture.Mos6502,
                     _ => Architecture.Wasm,
                 };

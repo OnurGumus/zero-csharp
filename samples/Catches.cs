@@ -279,6 +279,23 @@ public static class Program
         e = Catch.Run(static () => { Numbers[0] = NoNumbers()[0..1].Length; });
         Check(e is ArgumentNullException, "a range of a null array throws ArgumentNullException");
 
+        e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(3)]; });
+        Check(e is IndexOutOfRangeException, "string index past the end throws IndexOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(-1)]; });
+        Check(e is IndexOutOfRangeException, "string index before the start throws IndexOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = "abc".Substring(Opaque(4)).Length; });
+        Check(e is ArgumentOutOfRangeException, "Substring start past the end throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(2)..1].Length; });
+        Check(e is ArgumentOutOfRangeException, "a reversed string range throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = new string((char[])null, 0, 0).Length; });
+        Check(e is ArgumentNullException, "new string with a range on a null array throws ArgumentNullException");
+        e = Catch.Run(static () => { Numbers[0] = new string(new[] { 'a' }, Opaque(1), 1).Length; });
+        Check(e is ArgumentOutOfRangeException, "new string with an array range past the end throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = new string('a', Opaque(-1)).Length; });
+        Check(e is ArgumentOutOfRangeException, "new string with a negative count throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = new Index(Opaque(-1)).Value; });
+        Check(e is ArgumentOutOfRangeException, "Index with a negative value throws ArgumentOutOfRangeException");
+
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
         Check(e is ArgumentNullException, "Convert.FromHexString(null) throws ArgumentNullException");
@@ -404,6 +421,12 @@ public static class Program
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));
         Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = (int)Boxed(1u); });
+        Check(e is InvalidCastException, "unboxing uint as int throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = (int)(DayOfWeek)Boxed(1L); });
+        Check(e is InvalidCastException, "unboxing long as an int enum throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = (int)Boxed(new int[1]); });
+        Check(e is InvalidCastException, "unboxing an array as int throws InvalidCastException");
         Check(Numbers[0] == 1 && Numbers[1] == 2 && Words[0] == "a", "and none of them changed what they would have");
 
         // A closed StringWriter refuses writes, as .NET's, and keeps its text.

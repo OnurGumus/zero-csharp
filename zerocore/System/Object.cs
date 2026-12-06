@@ -421,12 +421,20 @@ namespace System
         public override string ToString()
         {
             ref byte data = ref Unsafe.As<RawData>(this).Data;
-            switch (m_pEEType->ValueTypeSize)
+            switch (m_pEEType->ElementTypeKind)
             {
-                case 1: return Number.FormatInt64(Unsafe.As<byte, sbyte>(ref data));
-                case 2: return Number.FormatInt64(Unsafe.As<byte, short>(ref data));
-                case 8: return Number.FormatInt64(Unsafe.As<byte, long>(ref data));
-                default: return Number.FormatInt64(Unsafe.As<byte, int>(ref data));
+                case 3: // Char (IL)
+                case 7: return Number.FormatUInt64(Unsafe.As<byte, ushort>(ref data));
+                case 4: return Number.FormatInt64(Unsafe.As<byte, sbyte>(ref data));
+                case 5: return Number.FormatUInt64(data);
+                case 6: return Number.FormatInt64(Unsafe.As<byte, short>(ref data));
+                case 8: return Number.FormatInt64(Unsafe.As<byte, int>(ref data));
+                case 9: return Number.FormatUInt64(Unsafe.As<byte, uint>(ref data));
+                case 10: return Number.FormatInt64(Unsafe.As<byte, long>(ref data));
+                case 11: return Number.FormatUInt64(Unsafe.As<byte, ulong>(ref data));
+                case 12: return Number.FormatInt64(Unsafe.As<byte, nint>(ref data));
+                case 13: return Number.FormatUInt64(Unsafe.As<byte, nuint>(ref data));
+                default: return Number.FormatUInt64(data); // Boolean (IL)
             }
         }
     }

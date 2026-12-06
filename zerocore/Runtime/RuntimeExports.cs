@@ -145,8 +145,17 @@ namespace System.Runtime
 
         internal static void RhUnboxTypeTest(MethodTable* type, MethodTable* boxType)
         {
-            if (type != boxType)
-                TypeCast.ThrowInvalidCast();
+            if (type == boxType)
+                return;
+
+            // NativeAOT also accepts an exact match of underlying integral
+            // kinds (SByte through UIntPtr), not just of sizes.
+            uint kind = type->ElementTypeKind;
+            if (kind >= 4 && kind <= 13 && kind == boxType->ElementTypeKind
+                && !type->IsParameterized && !boxType->IsParameterized)
+                return;
+
+            TypeCast.ThrowInvalidCast();
         }
 
         internal static void RhUnboxNullable(ref byte data, MethodTable* type, object obj)

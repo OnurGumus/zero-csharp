@@ -510,8 +510,10 @@ public static class Program
 
         // ---- StringComparer, as .NET 11's ----
         StringComparer ordinal = StringComparer.Ordinal, ignoreCase = StringComparer.OrdinalIgnoreCase;
+        string hashProbe = new string(new[] { 'a', '\0', 'c' });
         Check("Ordinal", ordinal.Compare("a", "B") > 0 && ordinal.Equals("a", "a") && !ordinal.Equals("a", "A")
-            && ordinal.GetHashCode("abc") == "abc".GetHashCode());
+            && ordinal.GetHashCode(hashProbe) == "a\0c".GetHashCode()
+            && hashProbe.GetHashCode(StringComparison.Ordinal) == hashProbe.GetHashCode());
         Check("OrdinalIgnoreCase", ignoreCase.Equals("Hello", "HELLO") && ignoreCase.Compare("a", "B") < 0
             && ignoreCase.GetHashCode("abc") == ignoreCase.GetHashCode("ABC"));
         Check("null first", ordinal.Compare(null, "a") < 0 && ordinal.Compare("a", null) > 0 && ordinal.Equals(null, null)

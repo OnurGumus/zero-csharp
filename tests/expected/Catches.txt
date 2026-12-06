@@ -17,6 +17,14 @@ ok   and the Span of a torn Memory whose range is past its array
 ok   and a range past an array's end
 ok   a CopyTo into a shorter span throws ArgumentException
 ok   a range of a null array throws ArgumentNullException
+ok   string index past the end throws IndexOutOfRangeException
+ok   string index before the start throws IndexOutOfRangeException
+ok   Substring start past the end throws ArgumentOutOfRangeException
+ok   a reversed string range throws ArgumentOutOfRangeException
+ok   new string with a range on a null array throws ArgumentNullException
+ok   new string with an array range past the end throws ArgumentOutOfRangeException
+ok   new string with a negative count throws ArgumentOutOfRangeException
+ok   Index with a negative value throws ArgumentOutOfRangeException
 ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
@@ -63,6 +71,9 @@ ok   an Exception[] isn't an IComparable<string>[]
 ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
+ok   unboxing uint as int throws InvalidCastException
+ok   unboxing long as an int enum throws InvalidCastException
+ok   unboxing an array as int throws InvalidCastException
 ok   and none of them changed what they would have
 ok   a closed StringWriter throws ObjectDisposedException
 ok   and keeps its text

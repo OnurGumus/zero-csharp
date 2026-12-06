@@ -599,8 +599,12 @@ void ZeroCatchJump(void *shadowStack, void *saved)
 
 // ---- lib/FileSystem.cs ----------------------------------------------------
 
-// Which system this is: 8, a microcontroller.
+// Which system this is: 8 for Arm and 12 for RISC-V microcontrollers.
+#if defined(__riscv)
+int ZeroSystem(void) { return 12; }
+#else
 int ZeroSystem(void) { return 8; }
+#endif
 
 // File.Exists calls stat only on Linux, macOS, Windows and WebAssembly; here
 // it opens the file instead. These are there for the link, and always fail.

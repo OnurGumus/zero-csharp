@@ -18,7 +18,7 @@ namespace System
         public Index(int value, bool fromEnd = false)
         {
             if (value < 0)
-                Environment.FailFast("Index: value must not be negative");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Index: value must not be negative");
             _value = fromEnd ? ~value : value;
         }
 
