@@ -289,9 +289,9 @@ namespace System
         /// <summary>[-][d.]hh:mm:ss[.fffffff], as .NET's "c" format.</summary>
         public override string ToString() => DateTimeFormat.FormatTimeSpan(this, null);
         public string ToString(string format) => DateTimeFormat.FormatTimeSpan(this, format);
-        public string ToString(string format, IFormatProvider formatProvider) => DateTimeFormat.FormatTimeSpan(this, format);
+        public string ToString(string format, IFormatProvider formatProvider) => DateTimeFormat.FormatTimeSpan(this, format, formatProvider);
 
         public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider formatProvider = null)
-            => DateTimeFormat.TryFormatTimeSpan(this, destination, out charsWritten, format);
+            => DateTimeFormat.TryFormatTimeSpan(this, destination, out charsWritten, format, formatProvider);
     }
 }

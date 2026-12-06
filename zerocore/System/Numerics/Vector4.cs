@@ -117,9 +117,9 @@ namespace System.Numerics
         public static Vector4 Abs(Vector4 value) => new Vector4(MathF.Abs(value.X), MathF.Abs(value.Y), MathF.Abs(value.Z), MathF.Abs(value.W));
         public static Vector4 SquareRoot(Vector4 value) => new Vector4(MathF.Sqrt(value.X), MathF.Sqrt(value.Y), MathF.Sqrt(value.Z), MathF.Sqrt(value.W));
         public static Vector4 Min(Vector4 value1, Vector4 value2) =>
-            new Vector4(value1.X < value2.X ? value1.X : value2.X, value1.Y < value2.Y ? value1.Y : value2.Y, value1.Z < value2.Z ? value1.Z : value2.Z, value1.W < value2.W ? value1.W : value2.W);
+            new Vector4(MathF.Min(value1.X, value2.X), MathF.Min(value1.Y, value2.Y), MathF.Min(value1.Z, value2.Z), MathF.Min(value1.W, value2.W));
         public static Vector4 Max(Vector4 value1, Vector4 value2) =>
-            new Vector4(value1.X > value2.X ? value1.X : value2.X, value1.Y > value2.Y ? value1.Y : value2.Y, value1.Z > value2.Z ? value1.Z : value2.Z, value1.W > value2.W ? value1.W : value2.W);
+            new Vector4(MathF.Max(value1.X, value2.X), MathF.Max(value1.Y, value2.Y), MathF.Max(value1.Z, value2.Z), MathF.Max(value1.W, value2.W));
         public static Vector4 Clamp(Vector4 value1, Vector4 min, Vector4 max) => Min(Max(value1, min), max);
 
         public static float Dot(Vector4 vector1, Vector4 vector2) =>

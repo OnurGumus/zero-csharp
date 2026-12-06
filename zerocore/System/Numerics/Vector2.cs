@@ -87,9 +87,9 @@ namespace System.Numerics
         public static Vector2 Abs(Vector2 value) => new Vector2(MathF.Abs(value.X), MathF.Abs(value.Y));
         public static Vector2 SquareRoot(Vector2 value) => new Vector2(MathF.Sqrt(value.X), MathF.Sqrt(value.Y));
         public static Vector2 Min(Vector2 value1, Vector2 value2) =>
-            new Vector2(value1.X < value2.X ? value1.X : value2.X, value1.Y < value2.Y ? value1.Y : value2.Y);
+            new Vector2(MathF.Min(value1.X, value2.X), MathF.Min(value1.Y, value2.Y));
         public static Vector2 Max(Vector2 value1, Vector2 value2) =>
-            new Vector2(value1.X > value2.X ? value1.X : value2.X, value1.Y > value2.Y ? value1.Y : value2.Y);
+            new Vector2(MathF.Max(value1.X, value2.X), MathF.Max(value1.Y, value2.Y));
         public static Vector2 Clamp(Vector2 value1, Vector2 min, Vector2 max) => Min(Max(value1, min), max);
 
         public static float Dot(Vector2 vector1, Vector2 vector2) =>

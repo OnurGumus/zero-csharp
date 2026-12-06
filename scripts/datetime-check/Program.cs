@@ -252,6 +252,52 @@ static class Program
         return a == b ? "same" : $"zero {a} | .NET {b}";
     }
 
+    static void CheckOffsetAudit()
+    {
+        var zero = Z.TimeZoneInfo.Local;
+        var net = S.TimeZoneInfo.Local;
+        // Western and eastern zones exercise saturation at opposite endpoints.
+        // Only New York exercises both UTC occurrences of the DST overlap.
+        long[] ambiguityInputs = net.Id switch
+        {
+            "America/New_York" => new[] { S.DateTime.MinValue.Ticks, S.DateTime.MaxValue.Ticks,
+                new S.DateTime(2024, 11, 3, 5, 30, 0).Ticks, new S.DateTime(2024, 11, 3, 6, 30, 0).Ticks },
+            "UTC" or "Asia/Kathmandu" => new[] { S.DateTime.MinValue.Ticks, S.DateTime.MaxValue.Ticks },
+            _ => Array.Empty<long>(),
+        };
+        foreach (long ticks in ambiguityInputs)
+        {
+            var z = new Z.DateTimeOffset(ticks, Z.TimeSpan.Zero);
+            var s = new S.DateTimeOffset(ticks, S.TimeSpan.Zero);
+            Same("offset IsAmbiguousTime", Show(s), () => zero.IsAmbiguousTime(z).ToString(), () => net.IsAmbiguousTime(s).ToString());
+            Same("offset GetAmbiguousTimeOffsets", Show(s), () => string.Join(",", Array.ConvertAll(zero.GetAmbiguousTimeOffsets(z), Show)),
+                () => string.Join(",", Array.ConvertAll(net.GetAmbiguousTimeOffsets(s), Show)));
+        }
+
+        if (net.Id == "Asia/Manila")
+        {
+            long ticks = new S.DateTime(1800, 1, 1, 12, 0, 0).Ticks;
+            var z = new Z.DateTimeOffset(ticks, Z.TimeSpan.Zero);
+            var s = new S.DateTimeOffset(ticks, S.TimeSpan.Zero);
+            Same("historical GetUtcOffset", Show(s), () => Show(zero.GetUtcOffset(z)), () => Show(net.GetUtcOffset(s)));
+            Same("historical offset ToLocalTime", Show(s), () => Show(z.ToLocalTime()), () => Show(s.ToLocalTime()));
+            Same("historical offset ConvertTime", Show(s), () => Show(Z.TimeZoneInfo.ConvertTime(z, zero)), () => Show(S.TimeZoneInfo.ConvertTime(s, net)));
+            Same("historical DateTimeOffset(DateTime)", Show(s), () => Show(new Z.DateTimeOffset(new Z.DateTime(ticks, Z.DateTimeKind.Local))),
+                () => Show(new S.DateTimeOffset(new S.DateTime(ticks, S.DateTimeKind.Local))));
+        }
+
+        if (net.Id == "America/Havana")
+        {
+            // April 15 and both samples six months away are in daylight time.
+            long unixSeconds = new S.DateTimeOffset(2025, 4, 15, 12, 0, 0, S.TimeSpan.Zero).ToUnixTimeSeconds();
+            Same("Havana standard offset/name", "2025-04-15", () =>
+            {
+                long offset = Z.TimeZoneInfo.GetLocalStandardInfo(unixSeconds, out string name);
+                return $"{offset}|{name}";
+            }, () => $"{net.BaseUtcOffset.Ticks}|{net.StandardName}");
+        }
+    }
+
     public static int Main(string[] args)
     {
         int iterations = args.Length > 0 ? int.Parse(args[0]) : 100_000;
@@ -273,6 +319,7 @@ static class Program
 
         var zc = Z.TimeZoneInfo.CreateCustomTimeZone("X", Z.TimeSpan.FromHours(5.5), "x display", "x std");
         var sc = S.TimeZoneInfo.CreateCustomTimeZone("X", S.TimeSpan.FromHours(5.5), "x display", "x std");
+        CheckOffsetAudit();
 
         // Now: the same to within a second, and the same offset.
         Same("Now offset", "", () => Z.DateTimeOffset.Now.Offset.ToString(), () => S.DateTimeOffset.Now.Offset.ToString());

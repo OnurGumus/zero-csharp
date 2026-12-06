@@ -31,6 +31,7 @@ namespace System
         internal const int C64 = 9;
         internal const int Android = 10;
         internal const int CommanderX16 = 11;
+        internal const int RiscVMicrocontroller = 12;
 
         private OperatingSystem() { }
 

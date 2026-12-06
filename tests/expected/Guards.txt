@@ -18,6 +18,8 @@ Usage: Guards <case>, where the case is one of:
   buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)
   lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
   lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
+  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)
+  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)
   scope-not-created    AllocateObjectsHere on an arena that was never created
   destroy-in-scope     an arena destroyed inside its own object scope
   copyout-after-close  CopyOut on an object scope's variable after `using` closed it

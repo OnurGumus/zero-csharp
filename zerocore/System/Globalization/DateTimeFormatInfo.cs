@@ -12,6 +12,7 @@ namespace System.Globalization
 
         private bool _isReadOnly;
         internal string _amDesignator = "AM", _pmDesignator = "PM", _dateSeparator = "/", _timeSeparator = ":";
+        internal string _timeSpanDecimalSeparator = ".";
         internal string _shortDatePattern = DateTimeFormat.ShortDate, _longDatePattern = DateTimeFormat.LongDate;
         internal string _shortTimePattern = DateTimeFormat.ShortTime, _longTimePattern = DateTimeFormat.LongTime;
         internal string _fullDateTimePattern = DateTimeFormat.FullDateTime, _monthDayPattern = DateTimeFormat.MonthDay;
@@ -117,6 +118,7 @@ namespace System.Globalization
             copy._pmDesignator = _pmDesignator;
             copy._dateSeparator = _dateSeparator;
             copy._timeSeparator = _timeSeparator;
+            copy._timeSpanDecimalSeparator = _timeSpanDecimalSeparator;
             copy._shortDatePattern = _shortDatePattern;
             copy._longDatePattern = _longDatePattern;
             copy._shortTimePattern = _shortTimePattern;

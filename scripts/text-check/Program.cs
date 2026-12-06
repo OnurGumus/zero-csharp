@@ -150,6 +150,9 @@ static class Program
             string longA = a + Text(14), longB = R.Next(2) == 0 ? longA.Substring(0, R.Next(longA.Length + 1)) : longA + Text(3);
             Same("CompareOrdinal (long)", Hex(longA) + " | " + Hex(longB), () => Z.StringOps.CompareOrdinal(longA, longB).ToString(), () => string.CompareOrdinal(longA, longB).ToString());
             Same("Compare (long)", Hex(longA) + " | " + Hex(longB) + " " + type, () => Z.StringOps.Compare(longA, longB, zType).ToString(), () => string.Compare(longA, longB, sType).ToString());
+            bool ignoreCase = (it & 1) != 0;
+            Same("StartsWith(culture)", input, () => Z.StringOps.StartsWith(a, b, ignoreCase, zc).ToString(), () => a.StartsWith(b, ignoreCase, sc).ToString());
+            Same("EndsWith(culture)", input, () => Z.StringOps.EndsWith(a, b, ignoreCase, zc).ToString(), () => a.EndsWith(b, ignoreCase, sc).ToString());
             if (b != null && a != null)
             {
                 Same("StartsWith", ti, () => Z.StringOps.StartsWith(a, b, zType).ToString(), () => a.StartsWith(b, sType).ToString());
@@ -234,6 +237,7 @@ namespace ZeroTest
     public class CultureInfo
     {
         internal const int LocaleInvariant = 127;
+        public static CultureInfo CurrentCulture => new CultureInfo();
         public static CultureInfo GetCultureInfo(string name) => new CultureInfo();
         public static CultureInfo GetCultureInfo(int culture) => new CultureInfo();
         public CompareInfo CompareInfo => CompareInfo.Invariant;

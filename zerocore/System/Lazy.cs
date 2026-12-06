@@ -3,11 +3,9 @@
 // programs can use it directly.
 //
 // Thread-safe as .NET's default (LazyThreadSafetyMode.ExecutionAndPublication):
-// the factory runs once, and other threads reading Value meanwhile wait for
-// it, spinning (there's nothing to block on without a runtime). Reading Value
-// from inside its own factory throws InvalidOperationException (which ends the
-// program in zero mode), as .NET does: each thread has an id for that check,
-// so the waiting thread can tell recursion from another thread's work.
+// the factory runs once, and other threads or fibers reading Value meanwhile
+// wait for it, spinning on threads and yielding on fibers. Reading Value
+// from inside its own factory throws InvalidOperationException, as .NET does.
 //
 // The factory delegate is dropped once the value exists, so whatever it
 // captured can be freed.
@@ -34,7 +32,8 @@ namespace System
         private Func<T> _factory;
         private T _value;
         private int _state;   // NotCreated, Creating or Created
-        private int _creator; // the id of the thread running the factory
+        private nint _creator; // the fiber's wait slot, or a tagged thread id
+        private nint _creatorThread;
 
         private const int NotCreated = 0, Creating = 1, Created = 2;
 
@@ -58,13 +57,17 @@ namespace System
 
         private T Create()
         {
-            int me = LazyThread.Id;
+            bool inInterrupt = FiberExecution.InInterrupt();
+            nint* fiber = FiberExecution.Current(inInterrupt);
+            nint thread = FiberExecution.ThreadOwner();
+            nint me = fiber != null ? (nint)fiber : inInterrupt ? thread | 2 : thread;
             while (true)
             {
                 int state = Interlocked.CompareExchange(ref _state, Creating, NotCreated);
                 if (state == NotCreated)
                 {
                     Volatile.Write(ref _creator, me);
+                    Volatile.Write(ref _creatorThread, thread);
                     // Null in a program that hasn't called Catch.Run: a throw
                     // ends it then, and there's nothing to put back.
                     if (CatchFrames.s_throw == null)
@@ -85,6 +88,7 @@ namespace System
                         if (thrown != null)
                         {
                             Volatile.Write(ref _creator, 0);
+                            Volatile.Write(ref _creatorThread, 0);
                             Volatile.Write(ref _state, NotCreated);
                             throw thrown;
                         }
@@ -96,8 +100,21 @@ namespace System
                 }
                 if (state == Created)
                     return _value;
-                if (Volatile.Read(ref _creator) == me)
+                nint creator = Volatile.Read(ref _creator);
+                if (creator == me)
                     throw new InvalidOperationException("ValueFactory attempted to access the Value property of this instance.");
+                // An interrupt may consume a ready value or run an unclaimed
+                // factory, but must never wait for an in-progress one.
+                if (inInterrupt)
+                {
+                    if (Volatile.Read(ref _state) != Creating)
+                        continue;
+                    Environment.FailFast("Lazy<T>: an interrupt handler cannot wait for a value factory.");
+                }
+                if ((fiber == null || creator == thread) && Volatile.Read(ref _creatorThread) == thread)
+                    Environment.FailFast("Lazy<T>: the value factory is suspended on this thread's fiber scheduler.");
+                if (fiber != null)
+                    FiberExecution.s_wait();
             }
         }
 
@@ -106,27 +123,10 @@ namespace System
         public override string ToString() => IsValueCreated ? (_value?.ToString() ?? "") : "Value is not created.";
     }
 
-    // A number for each thread, from 1, given on its first Lazy it creates.
     internal static unsafe class LazyThread
     {
         // What Lazy's mark runs: argument points at the Lazy.
         internal static void RunFactory(void* argument)
             => Unsafe.As<ILazyFactory>(Unsafe.AsRef<object>(argument)).RunFactory();
-
-        private static int s_last;
-
-        [ThreadStatic]
-        private static int t_id;
-
-        internal static int Id
-        {
-            get
-            {
-                int id = t_id;
-                if (id == 0)
-                    t_id = id = Interlocked.Increment(ref s_last);
-                return id;
-            }
-        }
     }
 }

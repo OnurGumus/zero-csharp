@@ -3,8 +3,7 @@ using System.Globalization;
 namespace System
 {
     // string's casing and its StringComparison and culture overloads, as in
-    // .NET. The culture is always the invariant one (see StringOps). Casing
-    // returns the same string when nothing changes, else a new one, which
+    // .NET. Casing returns the same string when nothing changes, else a new one, which
     // like every string the core library makes is never freed; for spans,
     // lib's MemoryExtensions.ToUpperInvariant writes into a buffer instead.
     public sealed partial class String
@@ -41,10 +40,10 @@ namespace System
 
         public bool StartsWith(string value, StringComparison comparisonType) => StringOps.StartsWith(this, value, comparisonType);
         public bool StartsWith(string value, bool ignoreCase, CultureInfo culture)
-            => StringOps.StartsWith(this, value, ignoreCase ? StringComparison.InvariantCultureIgnoreCase : StringComparison.InvariantCulture);
+            => StringOps.StartsWith(this, value, ignoreCase, culture);
         public bool EndsWith(string value, StringComparison comparisonType) => StringOps.EndsWith(this, value, comparisonType);
         public bool EndsWith(string value, bool ignoreCase, CultureInfo culture)
-            => StringOps.EndsWith(this, value, ignoreCase ? StringComparison.InvariantCultureIgnoreCase : StringComparison.InvariantCulture);
+            => StringOps.EndsWith(this, value, ignoreCase, culture);
 
         public bool Contains(string value, StringComparison comparisonType) => StringOps.IndexOf(this, value, 0, Length, comparisonType) >= 0;
         public bool Contains(char value, StringComparison comparisonType) => StringOps.IndexOf(this, value, comparisonType) >= 0;

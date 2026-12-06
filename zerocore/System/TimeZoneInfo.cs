@@ -33,7 +33,8 @@ namespace System
         private readonly ZoneKind _kind;
         private readonly string _id;
         private readonly long _baseOffset;     // ticks
-        private string _displayName, _standardName, _daylightName;
+        private readonly string _standardName;
+        private string _displayName, _daylightName;
         private int _supportsDst;              // 0: not computed, 1: no, 2: yes
 
         private TimeZoneInfo(ZoneKind kind, string id, long baseOffset, string displayName, string standardName, string daylightName)
@@ -83,10 +84,10 @@ namespace System
             string id = LocalId();
             if (!HasZone())
                 return new TimeZoneInfo(ZoneKind.Fixed, id, 0, "(UTC) " + UtcName, UtcName, UtcName) { _supportsDst = 1 };
-            long baseOffset = LocalBaseOffset();
+            long baseOffset = GetLocalStandardInfo(NowSeconds(), out string standardName);
             if (IsUtcId(id) && baseOffset == 0)
                 return new TimeZoneInfo(ZoneKind.Local, id, 0, "(UTC) " + UtcName, UtcName, UtcName);
-            return new TimeZoneInfo(ZoneKind.Local, id, baseOffset, null, null, null);
+            return new TimeZoneInfo(ZoneKind.Local, id, baseOffset, null, standardName ?? id, null);
 #endif
         }
 
@@ -144,16 +145,7 @@ namespace System
             }
         }
 
-        public string StandardName
-        {
-            get
-            {
-                if (_standardName == null)
-                    using (ObjectAllocator.Lasting())
-                        _standardName = LocalStandardName();
-                return _standardName;
-            }
-        }
+        public string StandardName => _standardName;
 
         public string DaylightName
         {
@@ -242,7 +234,7 @@ namespace System
         }
 
         public bool IsAmbiguousTime(DateTimeOffset dateTimeOffset)
-            => IsAmbiguousTime(new DateTime(dateTimeOffset.UtcTicks + OffsetFromUtc(dateTimeOffset.UtcTicks, out _)));
+            => TryGetAmbiguousOffsets(dateTimeOffset, out _, out _);
 
         public bool IsInvalidTime(DateTime dateTime)
         {
@@ -258,13 +250,36 @@ namespace System
             {
                 LocalCandidates(InThisZone(dateTime, true), false, out _, out _, out bool ambiguous, out long first, out long second);
                 if (ambiguous)
-                    return first < second ? new[] { new TimeSpan(first), new TimeSpan(second) } : new[] { new TimeSpan(second), new TimeSpan(first) };
+                    return OrderedOffsets(first, second);
             }
             throw new ArgumentException("The supplied DateTime is not in an ambiguous time range.", "dateTime");
         }
 
         public TimeSpan[] GetAmbiguousTimeOffsets(DateTimeOffset dateTimeOffset)
-            => GetAmbiguousTimeOffsets(new DateTime(dateTimeOffset.UtcTicks + OffsetFromUtc(dateTimeOffset.UtcTicks, out _)));
+        {
+            if (TryGetAmbiguousOffsets(dateTimeOffset, out long first, out long second))
+                return OrderedOffsets(first, second);
+            throw new ArgumentException("The supplied DateTimeOffset is not in an ambiguous time range.", "dateTimeOffset");
+        }
+
+        private bool TryGetAmbiguousOffsets(DateTimeOffset dateTimeOffset, out long first, out long second)
+        {
+            first = second = 0;
+            if (_kind == ZoneKind.Fixed)
+                return false;
+            long utc = dateTimeOffset.UtcTicks;
+            long ticks = utc + OffsetFromUtc(utc, out _);
+            // As in ConvertTime, evaluate the saturated destination clock time.
+            if (ticks < DateTime.MinTicks)
+                ticks = DateTime.MinTicks;
+            else if (ticks > DateTime.MaxTicks)
+                ticks = DateTime.MaxTicks;
+            LocalCandidates(ticks, false, out _, out _, out bool ambiguous, out first, out second);
+            return ambiguous;
+        }
+
+        private static TimeSpan[] OrderedOffsets(long first, long second)
+            => first < second ? new[] { new TimeSpan(first), new TimeSpan(second) } : new[] { new TimeSpan(second), new TimeSpan(first) };
 
         // ---- conversions ----
 
@@ -404,7 +419,15 @@ namespace System
             // .NET keeps whole minutes, truncating the difference from the
             // standard offset.
             long difference = seconds * TicksPerSecond - _baseOffset;
-            return _baseOffset + difference / TicksPerMinute * TicksPerMinute;
+            return LimitOffset(_baseOffset + difference / TicksPerMinute * TicksPerMinute);
+        }
+
+        // Historical offsets can exceed what TimeZoneInfo and DateTimeOffset
+        // support. Limit them before they are used for either conversion direction.
+        private static long LimitOffset(long ticks)
+        {
+            const long Limit = 14 * TimeSpan.TicksPerHour;
+            return ticks < -Limit ? -Limit : ticks > Limit ? Limit : ticks;
         }
 
         private enum ZoneState { Standard, Daylight, Invalid }
@@ -564,32 +587,26 @@ namespace System
                 || RawOffset(-3_000_000_000, out _, out _) != 0 || !IsUtcId(LocalId());
         }
 
-        // The standard offset now: today's, or half a year away's if today is
-        // in daylight saving time.
-        private static long LocalBaseOffset()
+        // Use the same standard-time sample for both the offset and name.
+        // A zone like Havana can have daylight time both now and six months ago.
+        internal static long GetLocalStandardInfo(long unixSeconds, out string name)
         {
-            long now = NowSeconds();
-            long offset = RawOffset(now, out bool isDst, out _);
+            long offset = RawOffset(unixSeconds, out bool isDst, out byte* zone);
             if (isDst)
             {
-                long other = RawOffset(now - 182 * 86_400, out bool otherDst, out _);
-                if (otherDst)
-                    other = RawOffset(now + 182 * 86_400, out otherDst, out _);
-                if (!otherDst)
-                    offset = other;
+                for (int days = 7; days <= 364; days += 7)
+                {
+                    long other = RawOffset(unixSeconds - days * 86_400L, out bool otherDst, out byte* otherZone);
+                    if (!otherDst)
+                    {
+                        offset = other;
+                        zone = otherZone;
+                        break;
+                    }
+                }
             }
-            return offset / 60 * TicksPerMinute;
-        }
-
-        private string LocalStandardName()
-        {
-            if (_kind == ZoneKind.Fixed)
-                return _id;
-            long now = NowSeconds();
-            RawOffset(now, out bool isDst, out byte* zone);
-            if (isDst)
-                RawOffset(now - 182 * 86_400, out _, out zone);
-            return zone == null ? _id : Utf8(zone);
+            name = zone == null ? null : Utf8(zone);
+            return LimitOffset(offset / 60 * TicksPerMinute);
         }
 
         // The most recent daylight saving time's abbreviation, looking back

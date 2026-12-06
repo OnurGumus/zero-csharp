@@ -16,6 +16,8 @@ arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
 lambda-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free
 lambda-in-open-scope|Arena "frame":|Arena.Restore: a static field points at an object it is about to free
+culture-in-scope|Arena "culture":|Arena.Reset: CultureInfo.CurrentCulture points at an object it is about to free
+ui-culture-in-scope|Arena "UI culture":|Arena.Restore: CultureInfo.CurrentUICulture points at an object it is about to free
 scope-not-created|Arena.AllocateObjectsHere: the arena was not created
 destroy-in-scope|Arena "frame":|Arena.Destroy: the arena is in use by an object scope that is still open on this thread
 copyout-after-close|Arena.ObjectScope.CopyOut: the scope is closed

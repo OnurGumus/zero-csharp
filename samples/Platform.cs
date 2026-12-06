@@ -59,6 +59,11 @@ public static class Program
     static safe extern CLong labs(CLong value);
     // docs:end
 
+#if !ZERO_DOTNET
+    [DllImport("*")]
+    static safe extern int ZeroSystem();
+#endif
+
     // The systems .NET knows that a zero program can run on.
     static int Systems()
         => (OperatingSystem.IsWindows() ? 1 : 0) + (OperatingSystem.IsLinux() ? 1 : 0)
@@ -87,9 +92,18 @@ public static class Program
         Section("OperatingSystem");
 
         Architecture architecture = RuntimeInformation.ProcessArchitecture;
-        Check("a processor of the pointer's size", nint.Size == 8
+        bool processorMatches = nint.Size == 8
             ? architecture == Architecture.X64 || architecture == Architecture.Arm64
-            : architecture == Architecture.X86 || architecture == Architecture.Arm || architecture == Architecture.Wasm);
+            : architecture == Architecture.X86 || architecture == Architecture.Arm || architecture == Architecture.Wasm;
+#if !ZERO_DOTNET
+        processorMatches = ZeroSystem() switch
+        {
+            8 => nint.Size == 4 && architecture == Architecture.Arm && Systems() == 0,
+            12 => nint.Size == 4 && architecture == Architecture.RiscV32 && Systems() == 0,
+            _ => processorMatches,
+        };
+#endif
+        Check("a processor matching its target", processorMatches);
         Check("WebAssembly runs on Wasm", !OperatingSystem.IsWasi() || architecture == Architecture.Wasm);
         Check("macOS and Android on arm64", !(OperatingSystem.IsMacOS() || OperatingSystem.IsAndroid())
             || architecture == Architecture.Arm64);

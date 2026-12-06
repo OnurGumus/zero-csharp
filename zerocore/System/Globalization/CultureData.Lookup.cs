@@ -226,6 +226,7 @@ namespace System.Globalization
             d._pmDesignator = Text(culture, PMDesignator);
             d._dateSeparator = Text(culture, DateSeparator);
             d._timeSeparator = Text(culture, TimeSeparator);
+            d._timeSpanDecimalSeparator = Text(culture, NumberDecimalSeparator);
             d._fullDateTimePattern = Text(culture, FullDateTimePattern);
             d._longDatePattern = Text(culture, LongDatePattern);
             d._longTimePattern = Text(culture, LongTimePattern);

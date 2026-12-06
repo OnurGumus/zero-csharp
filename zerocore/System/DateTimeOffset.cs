@@ -37,13 +37,9 @@ namespace System
 
         public DateTimeOffset(DateTime dateTime)
         {
-            long offset;
-            if (dateTime.Kind != DateTimeKind.Utc)
-                offset = TimeZoneInfo.Local.GetUtcOffset(dateTime).Ticks;
-            else
-                offset = 0;
-            _offsetMinutes = (int)(offset / TimeSpan.TicksPerMinute);
-            _dateTime = ValidateDate(dateTime, new TimeSpan(offset));
+            TimeSpan offset = dateTime.Kind == DateTimeKind.Utc ? TimeSpan.Zero : TimeZoneInfo.Local.GetUtcOffset(dateTime);
+            _offsetMinutes = ValidateOffset(offset);
+            _dateTime = ValidateDate(dateTime, offset);
         }
 
         public DateTimeOffset(DateTime dateTime, TimeSpan offset)

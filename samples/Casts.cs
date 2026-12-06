@@ -159,6 +159,13 @@ public static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static object Opaque(object o) => o;
 
+    enum OtherDay : int { }
+    enum UnsignedByte : byte { }
+    enum UnsignedShort : ushort { }
+    enum UnsignedInt : uint { }
+    enum UnsignedLong : ulong { }
+    enum SignedByte : sbyte { }
+
     static int TotalArea(object[] items)
     {
         int total = 0;
@@ -221,6 +228,17 @@ public static class Program
         Check("boxed struct isn't another", !(point is IShape));
         Check("unboxing", point is Point p && p.Y == 2);
         Section("structs");
+
+        object day = Opaque(DayOfWeek.Monday);
+        Check("unbox enum as its underlying integer", (int)day == 1);
+        Check("unbox integer as enum", (DayOfWeek)Opaque(3) == DayOfWeek.Wednesday);
+        Check("unbox as another enum with the same underlying kind", (OtherDay)day == (OtherDay)1);
+        Check("byte enum uses unsigned decimal", Opaque((UnsignedByte)200).ToString() == "200");
+        Check("ushort enum uses unsigned decimal", Opaque((UnsignedShort)60000).ToString() == "60000");
+        Check("uint enum uses unsigned decimal", Opaque((UnsignedInt)uint.MaxValue).ToString() == "4294967295");
+        Check("ulong enum uses unsigned decimal", Opaque((UnsignedLong)ulong.MaxValue).ToString() == "18446744073709551615");
+        Check("signed enum still uses signed decimal", Opaque((SignedByte)(-56)).ToString() == "-56");
+        Section("enums");
 
         Check("static constructor ran once", Registry.Shapes.Length == 3 && Registry.Constructed == 1);
         Check("interface call per element", Registry.Shapes[0].Area() + Registry.Shapes[1].Area() + Registry.Shapes[2].Area() == 49);

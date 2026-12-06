@@ -165,11 +165,65 @@ static class Program
         f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5], f[i + 6], f[i + 7],
         f[i + 8], f[i + 9], f[i + 10], f[i + 11], f[i + 12], f[i + 13], f[i + 14], f[i + 15]);
 
+    static void Throws<T>(string name, Action action, string parameter = null) where T : Exception
+    {
+        try
+        {
+            action();
+            Record(name, 1, "did not throw", 0);
+        }
+        catch (T e)
+        {
+            Record(name, parameter == null || (e as ArgumentException)?.ParamName == parameter ? 0 : 1,
+                   e.Message, 0);
+        }
+    }
+
+    static void CheckAuditEdges()
+    {
+        Throws<OverflowException>("Math.Abs(int.MinValue)", () => Z.Math.Abs(int.MinValue));
+        Throws<OverflowException>("Math.Abs(long.MinValue)", () => Z.Math.Abs(long.MinValue));
+        Throws<OverflowException>("Math.Abs(short.MinValue)", () => Z.Math.Abs(short.MinValue));
+        Throws<OverflowException>("Math.Abs(sbyte.MinValue)", () => Z.Math.Abs(sbyte.MinValue));
+        Throws<ArgumentException>("Math.Clamp(int) reversed", () => Z.Math.Clamp(0, 2, 1));
+        Throws<ArgumentException>("Math.Clamp(long) reversed", () => Z.Math.Clamp(0L, 2L, 1L));
+        Throws<ArgumentException>("Math.Clamp(uint) reversed", () => Z.Math.Clamp(0u, 2u, 1u));
+        Throws<ArgumentException>("Math.Clamp(ulong) reversed", () => Z.Math.Clamp(0ul, 2ul, 1ul));
+        Throws<ArgumentException>("Math.Clamp(float) reversed", () => Z.Math.Clamp(float.NaN, 2f, 1f));
+        Throws<ArgumentException>("Math.Clamp(double) reversed", () => Z.Math.Clamp(double.NaN, 2d, 1d));
+        Throws<ArgumentException>("MathF.Clamp reversed", () => Z.MathF.Clamp(0f, 2f, 1f));
+        Record("Math.Clamp NaN bound", Z.Math.Clamp(1f, float.NaN, 2f) == 1f ? 0 : 1, "", 0);
+
+        var m = new Z.Matrix3x2(1, 2, 3, 4, 5, 6);
+        Throws<ArgumentOutOfRangeException>("Matrix3x2 invalid column get", () => _ = m[1, -1], "column");
+        Throws<ArgumentOutOfRangeException>("Matrix3x2 invalid column set", () => m[1, -1] = 9, "column");
+        Throws<ArgumentOutOfRangeException>("Matrix3x2 invalid row get", () => _ = m[int.MinValue, 0], "row");
+        Record("Matrix3x2 valid get and set", m[0, 1] == 2 && (m[2, 1] = 7) == m.M32 ? 0 : 1, "", 0);
+
+        static bool NegZero(float f) => BitConverter.SingleToInt32Bits(f) == int.MinValue;
+        static bool PosZero(float f) => BitConverter.SingleToInt32Bits(f) == 0;
+        var a = new Z.Vector2(float.NaN, -0f);
+        var b = new Z.Vector2(1f, 0f);
+        var min = Z.Vector2.Min(a, b);
+        var max = Z.Vector2.Max(b, a);
+        Record("Vector2 Min/Max NaN and zero",
+               float.IsNaN(min.X) && NegZero(min.Y) && float.IsNaN(max.X) && PosZero(max.Y) ? 0 : 1, "", 0);
+        var clamp3 = Z.Vector3.Clamp(new Z.Vector3(float.NaN, 1f, -0f),
+                                     new Z.Vector3(0f, float.NaN, 0f), new Z.Vector3(2f));
+        Record("Vector3 Clamp NaN and zero", float.IsNaN(clamp3.X) && float.IsNaN(clamp3.Y)
+               && PosZero(clamp3.Z) ? 0 : 1, "", 0);
+        var clamp4 = Z.Vector4.Clamp(new Z.Vector4(1f, 0f, 1f, float.NaN), new Z.Vector4(-1f),
+                                     new Z.Vector4(float.NaN, -0f, 2f, 2f));
+        Record("Vector4 Clamp NaN and zero", float.IsNaN(clamp4.X) && NegZero(clamp4.Y)
+               && clamp4.Z == 1f && float.IsNaN(clamp4.W) ? 0 : 1, "", 0);
+    }
+
     static int Main(string[] args)
     {
         System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         int iterations = args.Length > 0 ? int.Parse(args[0]) : 200000;
         s_random = new Random(args.Length > 1 ? int.Parse(args[1]) : 12345);
+        CheckAuditEdges();
 
         for (int it = 0; it < iterations; it++)
         {

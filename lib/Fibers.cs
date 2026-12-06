@@ -215,6 +215,9 @@ public static partial class Fiber
         public void* Catch;         // its innermost Catch.Run, while switched out
         public void* Claims;        // its held DebugChecks claims (Arena.SwapClaims), while switched out
         public void* Format;        // its F# printf buffer, while switched out
+#if !ZERO_DOTNET
+        public nint ConstructorWait; // the static constructor this fiber is waiting for
+#endif
         public int Id;
         public bool Done;
         public bool Woken;          // by a channel, as opposed to closed
@@ -283,6 +286,25 @@ public static partial class Fiber
     // (WebAssembly has none).
     internal static delegate*<void> s_yield;
 
+#if !ZERO_DOTNET
+    static nint* ConstructorWaitSlot()
+    {
+        unsafe
+        {
+            Scheduler* scheduler = t_scheduler;
+            Record* current = scheduler == null ? null : scheduler->Current;
+            return current == null ? null : &current->ConstructorWait;
+        }
+    }
+
+    static void WaitForInitialization()
+    {
+        // A continuation waiting here mustn't monopolize the dispatcher.
+        unsafe { LeaveDispatcher(t_scheduler->Current); }
+        Yield();
+    }
+#endif
+
     static void LeaveDispatcher(Record* current)
     {
         if (current != t_dispatcher)
@@ -331,6 +353,10 @@ public static partial class Fiber
         unsafe
         {
             s_yield = &Yield;
+#if !ZERO_DOTNET
+            System.Runtime.FiberExecution.s_wait = &WaitForInitialization;
+            System.Runtime.FiberExecution.s_current = &ConstructorWaitSlot;
+#endif
             // SAFETY: the memory holds the record and the state at its top and
             // the stack below them; it's freed only once the fiber has ended
             // and the scheduler is back on its own stack.

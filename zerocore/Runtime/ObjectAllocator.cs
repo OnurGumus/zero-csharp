@@ -23,7 +23,7 @@ namespace System.Runtime
         {
             public delegate*<void*, nuint, void*> Allocate;
             public void* Context;
-            public void* WaitingFor;
+            public nint WaitingFor;
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
         }
 
@@ -31,6 +31,7 @@ namespace System.Runtime
         private static int s_keyState;   // NoKey, Creating or Ready
         private const int NoKey = 0, Creating = 1, Ready = 2;
         internal static int s_threadsWithSetting;
+        internal static delegate*<nuint, nuint, string> s_threadCultureReferInto;
 
         // This thread's setting, or null if it has never set one.
         internal static void* CurrentSetting()
@@ -101,13 +102,11 @@ namespace System.Runtime
             return record;
         }
 
-        internal static void* WaitingFor(void* record) => ((Setting*)record)->WaitingFor;
+        internal static nint* ThreadWaitSlot() => &((Setting*)CurrentThreadRecord())->WaitingFor;
 
         // Where lib/Arena.cs keeps the list of claims the thread whose record
         // this is holds (see Arena.Held).
         internal static void** ClaimsOf(void* record) => &((Setting*)record)->Claims;
-
-        internal static void SetWaitingFor(void* record, void* context) => ((Setting*)record)->WaitingFor = context;
 
         /// <summary>Sends this thread's allocations to <paramref name="allocate"/> (null: back to calloc). Get gives the previous setting.</summary>
         public static void Set(delegate*<void*, nuint, void*> allocate, void* context)
@@ -202,6 +201,13 @@ namespace System.Runtime
         /// </summary>
         public static bool StaticsReferInto(void* start, void* end)
             => Internal.Runtime.CompilerHelpers.StartupCodeHelpers.StaticsReferInto((byte*)start, (byte*)end);
+
+        /// <summary>The current-culture property holding a reference into [start, end), or null.</summary>
+        public static string ThreadCultureReferInto(void* start, void* end)
+        {
+            var check = s_threadCultureReferInto;
+            return check == null ? null : check((nuint)start, (nuint)end);
+        }
 
         /// <summary>This thread's current setting, so it can be put back.</summary>
         public static void Get(out delegate*<void*, nuint, void*> allocate, out void* context)

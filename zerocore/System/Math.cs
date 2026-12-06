@@ -74,8 +74,11 @@ namespace System
             return negative ? unchecked((long)(0 - product)) : (long)product;
         }
 
-        public static int Abs(int value) => value < 0 ? -value : value;
-        public static long Abs(long value) => value < 0 ? -value : value;
+        public static int Abs(int value) => value == int.MinValue ? throw AbsOverflow() : value < 0 ? -value : value;
+        public static long Abs(long value) => value == long.MinValue ? throw AbsOverflow() : value < 0 ? -value : value;
+
+        private static OverflowException AbsOverflow() =>
+            new OverflowException("Negating the minimum value of a twos complement number is invalid.");
 
         [Intrinsic]
         public static double Abs(double value) => Platform.fabs(value);
@@ -97,9 +100,11 @@ namespace System
         public static double Min(double a, double b) => a != a ? a : b != b ? b : a < b ? a : b;
         public static double Max(double a, double b) => a != a ? a : b != b ? b : a > b ? a : b;
 
-        public static int Clamp(int value, int min, int max) => value < min ? min : value > max ? max : value;
-        public static long Clamp(long value, long min, long max) => value < min ? min : value > max ? max : value;
-        public static double Clamp(double value, double min, double max) => value < min ? min : value > max ? max : value;
+        public static int Clamp(int value, int min, int max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
+        public static long Clamp(long value, long min, long max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
+        public static double Clamp(double value, double min, double max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
+
+        private static ArgumentException InvalidClampBounds() => new ArgumentException("Minimum cannot be greater than maximum.");
 
         [Intrinsic]
         public static double Sqrt(double value) => Platform.sqrt(value);
@@ -181,13 +186,13 @@ namespace System
         public const double Tau = 6.283185307179586476925;
 
         public static float Abs(float value) => MathF.Abs(value);
-        public static short Abs(short value) => (short)(value < 0 ? -value : value);
-        public static sbyte Abs(sbyte value) => (sbyte)(value < 0 ? -value : value);
+        public static short Abs(short value) => value == short.MinValue ? throw AbsOverflow() : (short)(value < 0 ? -value : value);
+        public static sbyte Abs(sbyte value) => value == sbyte.MinValue ? throw AbsOverflow() : (sbyte)(value < 0 ? -value : value);
         public static float Min(float a, float b) => MathF.Min(a, b);
         public static float Max(float a, float b) => MathF.Max(a, b);
-        public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
-        public static uint Clamp(uint value, uint min, uint max) => value < min ? min : value > max ? max : value;
-        public static ulong Clamp(ulong value, ulong min, ulong max) => value < min ? min : value > max ? max : value;
+        public static float Clamp(float value, float min, float max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
+        public static uint Clamp(uint value, uint min, uint max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
+        public static ulong Clamp(ulong value, ulong min, ulong max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
 
         public static int Sign(int value) => (value >> 31) | (int)((uint)-value >> 31);
         public static int Sign(long value) => (int)(value >> 63) | (int)((ulong)-value >> 63);
@@ -412,8 +417,10 @@ namespace System
         [Intrinsic]
         public static float Abs(float value) => Platform.fabsf(value);
 
-        public static float Min(float a, float b) => a != a ? a : b != b ? b : a < b ? a : b;
-        public static float Max(float a, float b) => a != a ? a : b != b ? b : a > b ? a : b;
+        public static float Min(float a, float b) =>
+            a != a ? a : b != b ? b : (a == b ? BitConverter.SingleToInt32Bits(a) < 0 : a < b) ? a : b;
+        public static float Max(float a, float b) =>
+            a != a ? a : b != b ? b : (a == b ? BitConverter.SingleToInt32Bits(b) < 0 : a > b) ? a : b;
 
         [Intrinsic]
         public static float Sqrt(float value) => Platform.sqrtf(value);
@@ -468,7 +475,7 @@ namespace System
 
         public const float Tau = 6.28318531f;
 
-        public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
+        public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
 
         public static float IEEERemainder(float x, float y)
         {

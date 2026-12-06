@@ -96,6 +96,14 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int sched_yield();
 
+#if WASM && INTERRUPTS
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int zero_core_number();
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int zero_in_interrupt();
+#endif
+
         // Thread-local storage, for ObjectAllocator. pthread_key_t is an int
         // on Linux and a long on macOS: nuint holds either. Windows, DOS and
         // WebAssembly get these from their runtime.c or C library. The keys

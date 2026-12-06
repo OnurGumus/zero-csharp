@@ -169,6 +169,16 @@ namespace System
             return StartsWith(Number.AsSpan(s), Number.AsSpan(value), comparisonType, options);
         }
 
+        internal static bool StartsWith(string s, string value, bool ignoreCase, CultureInfo culture)
+        {
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            if (ReferenceEquals(s, value) || value.Length == 0)
+                return true;
+            return (culture ?? CultureInfo.CurrentCulture).CompareInfo.IsPrefix(Number.AsSpan(s), Number.AsSpan(value),
+                ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
+        }
+
         internal static bool EndsWith(string s, string value, StringComparison comparisonType)
         {
             if (value == null)
@@ -177,6 +187,16 @@ namespace System
             if (ReferenceEquals(s, value) || value.Length == 0)
                 return true;
             return EndsWith(Number.AsSpan(s), Number.AsSpan(value), comparisonType, options);
+        }
+
+        internal static bool EndsWith(string s, string value, bool ignoreCase, CultureInfo culture)
+        {
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
+            if (ReferenceEquals(s, value) || value.Length == 0)
+                return true;
+            return (culture ?? CultureInfo.CurrentCulture).CompareInfo.IsSuffix(Number.AsSpan(s), Number.AsSpan(value),
+                ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
         }
 
         internal static bool StartsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType)

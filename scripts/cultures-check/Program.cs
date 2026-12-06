@@ -83,12 +83,54 @@ static unsafe class Program
         _ => R.Next(-1000, 1000),
     };
 
+    static void CheckTimeSpanFormats()
+    {
+        var zc = (Z.CultureInfo)Z.CultureInfo.GetCultureInfo("fr-FR").Clone();
+        var sc = (G.CultureInfo)G.CultureInfo.GetCultureInfo("fr-FR").Clone();
+        zc.NumberFormat.NumberDecimalSeparator = sc.NumberFormat.NumberDecimalSeparator = "~";
+        zc.DateTimeFormat.TimeSeparator = sc.DateTimeFormat.TimeSeparator = "|";
+        var zPrevious = Z.CultureInfo.CurrentCulture;
+        var sPrevious = G.CultureInfo.CurrentCulture;
+        Z.CultureInfo.CurrentCulture = zc;
+        G.CultureInfo.CurrentCulture = sc;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+        foreach (long ticks in new[] { 0L, -12_500_000L, 937_842_000_000L })
+        {
+            var z = new Z.TimeSpan(ticks);
+            var s = new TimeSpan(ticks);
+            foreach (string format in new[] { "g", "G", "c", @"hh\:mm\:ss\.fff" })
+            {
+                string label = $"{ticks} {format}";
+                Same("TimeSpan current culture", label, () => z.ToString(format), () => s.ToString(format));
+                Same("TimeSpan culture provider", label, () => z.ToString(format, zc), () => s.ToString(format, sc));
+                Same("TimeSpan DateTimeFormatInfo provider", label,
+                    () => z.ToString(format, zc.DateTimeFormat), () => s.ToString(format, sc.DateTimeFormat));
+                int length = s.ToString(format, sc).Length;
+                foreach (int size in new[] { length - 1, length })
+                {
+                    Same("TimeSpan TryFormat", label + " " + size, () =>
+                    {
+                        var buffer = new char[size];
+                        return z.TryFormat(buffer, out int written, format, zc) ? new string(buffer, 0, written) : $"false {written}";
+                    }, () =>
+                    {
+                        var buffer = new char[size];
+                        return s.TryFormat(buffer, out int written, format, sc) ? new string(buffer, 0, written) : $"false {written}";
+                    });
+                }
+            }
+        }
+        Z.CultureInfo.CurrentCulture = zPrevious;
+        G.CultureInfo.CurrentCulture = sPrevious;
+    }
+
     public static int Main(string[] args)
     {
         int iterations = args.Length > 0 ? int.Parse(args[0]) : 2000;
         R = new Random(args.Length > 1 ? int.Parse(args[1]) : 12345);
         G.CultureInfo.CurrentCulture = G.CultureInfo.InvariantCulture;
         G.CultureInfo.CurrentUICulture = G.CultureInfo.InvariantCulture;
+        CheckTimeSpanFormats();
 
         for (int row = 0; row < Z.CultureData.Count; row++)
         {
@@ -216,5 +258,6 @@ namespace ZeroTest
         [DllImport("libc")] internal static extern void* pthread_getspecific(nuint key);
         [DllImport("libc")] internal static extern int pthread_setspecific(nuint key, void* value);
         [DllImport("libc")] internal static extern void* calloc(nuint count, nuint size);
+        [DllImport("libc")] internal static extern void free(void* value);
     }
 }
