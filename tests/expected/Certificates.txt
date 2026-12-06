@@ -1,4 +1,4 @@
-PASS Memory (3 checks)
+PASS Memory (4 checks)
 PASS RSA and ECDSA (19 checks)
 PASS Reading certificates (18 checks)
 PASS Host names (11 checks)
