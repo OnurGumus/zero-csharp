@@ -93,6 +93,7 @@ static unsafe class Program
         var sPrevious = G.CultureInfo.CurrentCulture;
         Z.CultureInfo.CurrentCulture = zc;
         G.CultureInfo.CurrentCulture = sc;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
         foreach (long ticks in new[] { 0L, -12_500_000L, 937_842_000_000L })
         {
             var z = new Z.TimeSpan(ticks);

@@ -23,6 +23,19 @@ namespace System.Globalization
 
         private static CultureInfo s_invariant, s_defaultThread, s_defaultThreadUI;
 
+#if NET
+        [ThreadStatic] private static CultureInfo s_threadCurrent, s_threadCurrentUI;
+
+        private static CultureInfo ThreadCulture(bool ui) => ui ? s_threadCurrentUI : s_threadCurrent;
+
+        private static void SetThreadCulture(CultureInfo culture, bool ui)
+        {
+            if (ui)
+                s_threadCurrentUI = culture;
+            else
+                s_threadCurrent = culture;
+        }
+#else
         // Each thread's current cultures, behind a pthread key of their own
         // (made when a thread first sets one) rather than [ThreadStatic],
         // which the Windows build can't compile inside the core library.
@@ -166,6 +179,7 @@ namespace System.Globalization
                 return "CultureInfo.CurrentUICulture";
             return null;
         }
+#endif
 
         private readonly bool _isReadOnly;
         private readonly bool _useUserOverride;
