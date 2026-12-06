@@ -149,9 +149,9 @@ namespace System.Runtime
                 return;
 
             // NativeAOT also accepts an exact match of underlying integral
-            // kinds (SByte through UIntPtr), not just of sizes.
+            // kinds (Boolean through UIntPtr), not just of sizes.
             uint kind = type->ElementTypeKind;
-            if (kind >= 4 && kind <= 13 && kind == boxType->ElementTypeKind
+            if (kind >= 2 && kind <= 13 && kind == boxType->ElementTypeKind
                 && !type->IsParameterized && !boxType->IsParameterized)
                 return;
 
