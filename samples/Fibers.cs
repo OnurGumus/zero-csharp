@@ -5,6 +5,8 @@
 // `Fibers overflow` overflows a fiber's stack on purpose, and must be stopped:
 // by the guard page (a crash) where there is one, and by Run's check of the
 // stack's bottom, with a message, on UEFI and DOS. test.sh checks both.
+// `Fibers lazy-on-scheduler` and `Fibers cctor-on-scheduler` check that a
+// read outside a fiber fails rather than waiting on its own suspended fiber.
 
 using System;
 using System.Runtime;
@@ -164,51 +166,52 @@ public static class Program
             s_value = 42;
         }
 
-        static TaskCompletionSource s_started;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Read() => s_value;
+    }
 
-        static class UnfinishedConstructor
+    static class UnfinishedConstructor
+    {
+        static readonly int s_value;
+
+        static UnfinishedConstructor()
         {
-            static readonly int s_value;
-
-            static UnfinishedConstructor()
-            {
-                s_started.SetResult();
-                Fiber.Yield();
-                s_value = 42;
-            }
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            internal static int Read() => s_value;
-        }
-
-        // A task can return the scheduler to Main while its fiber is still
-        // running a factory or constructor. Main cannot spin on that fiber.
-        static void CheckSchedulerGuard(bool lazyValue)
-        {
-            var started = new TaskCompletionSource();
-            if (lazyValue)
-            {
-                var lazy = new Lazy<int>(() =>
-                {
-                    started.SetResult();
-                    Fiber.Yield();
-                    return 42;
-                });
-                Fiber.Spawn(lazy, static value => _ = value.Value);
-                started.Task.Wait();
-                _ = lazy.Value;
-            }
-            else
-            {
-                s_started = started;
-                Fiber.Spawn(0, static _ => { UnfinishedConstructor.Read(); });
-                started.Task.Wait();
-                _ = UnfinishedConstructor.Read();
-            }
+            s_schedulerStarted.SetResult();
+            Fiber.Yield();
+            s_value = 42;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int Read() => s_value;
+    }
+
+    static TaskCompletionSource s_schedulerStarted;
+
+    // A task can return the scheduler to Main while its fiber is still
+    // running a factory or constructor. Main cannot spin on that fiber.
+    static void CheckSchedulerGuard(bool lazyValue)
+    {
+        using var lasting = ObjectAllocator.Lasting();
+        var started = new TaskCompletionSource();
+        if (lazyValue)
+        {
+            var lazy = new Lazy<int>(() =>
+            {
+                started.SetResult();
+                Fiber.Yield();
+                return 42;
+            });
+            Fiber.Spawn(lazy, static value => _ = value.Value);
+            started.Task.Wait();
+            _ = lazy.Value;
+        }
+        else
+        {
+            s_schedulerStarted = started;
+            Fiber.Spawn(0, static _ => { UnfinishedConstructor.Read(); });
+            started.Task.Wait();
+            _ = UnfinishedConstructor.Read();
+        }
     }
 
     static void CheckInitialization()
