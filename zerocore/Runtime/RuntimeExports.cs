@@ -17,7 +17,8 @@ namespace System.Runtime
         [RuntimeExport("RhpNewFast")]
         internal static object RhpNewFast(MethodTable* type)
         {
-            return Allocate(type, type->BaseSize);
+            return Allocate(type, ExceptionTrace.Supported
+                ? ExceptionTrace.AllocationSize(type) : type->BaseSize);
         }
 
         // Arrays and strings: the element count follows the method table.

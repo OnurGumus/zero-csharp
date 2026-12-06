@@ -65,6 +65,39 @@ match copy "no-such-file" "copy.tmp" with
 `Catch.Run` calls nest. There's also a version for a function,
 `Catch.Run(() => Parse(text), out int value)`, where `value` is `default` if it threw.
 
+## Keep where the throw came from
+
+With crash tracing on (SDK Debug builds, or `StackTraceSupport=true`),
+`Exception.StackTrace` records where a caught exception was first thrown.
+Log it along with the message when a program reports an error and goes on.
+On Linux, macOS, Windows, iOS and Android it is the same image-offset line
+as a crash trace:
+
+```text
+at +0x1487c +0x14b60 +0x2a0c +0x2002c
+```
+
+The trace holds at most 32 return addresses, innermost first, including the
+throw helpers. The buffer is allocated with the exception, in its arena or
+on the heap, not in the throw's scratch memory. Capturing allocates nothing;
+each read of `StackTrace` makes a string in the current object allocator.
+The shared out-of-memory exception keeps the first throw's trace too, even
+when subsequent throws come from another thread.
+
+Before a throw, with tracing off, or on a target without a walker,
+`StackTrace` is null. A Release build leaves out capture and its buffer
+unless tracing is explicitly enabled. `SmallExceptionTrace` checks both
+modes, nested throws, object scopes, fibers and native threads.
+
+Unlike .NET's `"   at Method in file:line"` strings, these offsets need the
+build's map to name them. Save the log and use
+`dotnet build -t:ZeroNameTrace -p:ZeroTrace=log.txt`; see
+[Debug a program](debug-a-program.html#when-a-program-stops).
+Zero mode keeps the first trace when the same exception is thrown again.
+On .NET, `throw;` preserves the trace, but an explicit `throw error;`
+replaces it. Zero mode has no running C# catch blocks, so use `Catch.Run`
+and throw its returned exception to pass a failure on.
+
 ## Nothing runs on the way back
 
 `Catch.Run` isn't C#'s `try`/`catch`. A `throw` jumps straight back to it, as C's `longjmp` does:

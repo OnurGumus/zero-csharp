@@ -728,12 +728,13 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
-// The thread ZeroBacktrace is walking, or 0. The system's unwinder can read
+// Whether this thread is inside ZeroBacktrace. The system's unwinder can read
 // a bad address on a frame it misreads and catch that fault itself;
 // fault_filter runs first, so it leaves that thread's faults alone.
 // Otherwise each such fault would be a FailFast that prints a trace, walks
 // the stack again, faults again, and never ends.
-static volatile u32 backtrace_thread;
+static u32 backtrace_key;
+static int backtrace_key_state; // 0: new, 1: creating, 2: ready, 3: unavailable
 IMPORT u32 GetCurrentThreadId(void);
 IMPORT u32 GetCurrentProcessId(void);
 
@@ -741,7 +742,8 @@ static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
-    if (backtrace_thread && backtrace_thread == GetCurrentThreadId())
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2
+        && TlsGetValue(backtrace_key))
         return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
@@ -1903,6 +1905,8 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
     for (int step = 0; count < max && step < max + 16; step++)
     {
         u64 pc = CONTEXT_RIP(context), sp = CONTEXT_RSP(context);
+        if (pc == 0 || sp < low || sp >= high)
+            break;
         // The first pc is in this function, at RtlCaptureContext's return;
         // the others are return addresses, so the call is the byte before.
         u64 call = step == 0 ? pc : pc - 1;
@@ -1918,7 +1922,7 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
         {
             // A function without unwind data has no frame: the return
             // address is on top of the stack.
-            if (sp < low || sp + 8 > high)
+            if (high - sp < 8)
                 break;
             CONTEXT_RIP(context) = *(u64 *)sp;
             CONTEXT_RSP(context) = sp + 8;
@@ -1942,10 +1946,35 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
 
 int ZeroBacktrace(void **frames, int max)
 {
-    backtrace_thread = GetCurrentThreadId();
-    int count = walk_stack(frames, max);
-    backtrace_thread = 0;
+    if (max <= 0)
+        return 0;
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&backtrace_key_state, &expected, 1, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    {
+        backtrace_key = TlsAlloc();
+        __atomic_store_n(&backtrace_key_state,
+            backtrace_key == 0xFFFFFFFF ? 3 : 2, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 1) { }
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) != 2
+        || TlsGetValue(backtrace_key) || !TlsSetValue(backtrace_key, (void *)1))
+        return 0;
+    int count = 0;
+    // Unlike FailFast, a caught throw must go on even if an unwind table
+    // leads the walker to an unreadable address.
+    __try {
+        count = walk_stack(frames, max);
+    }
+    __except (1) { }
+    TlsSetValue(backtrace_key, 0);
     return count;
+}
+
+void ZeroBacktraceShutdown(void)
+{
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2)
+        TlsFree(backtrace_key);
 }
 
 void *ZeroImageStart(void)

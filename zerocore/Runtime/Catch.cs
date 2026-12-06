@@ -108,7 +108,8 @@ namespace System.Runtime
                 if (s_outOfMemoryException == 0)
                 {
                     MethodTable* type = MethodTable.Of<OutOfMemoryException>();
-                    nint memory = (nint)Platform.calloc(1, type->BaseSize);
+                    nint memory = (nint)Platform.calloc(1, ExceptionTrace.Supported
+                        ? ExceptionTrace.AllocationSize(type) : type->BaseSize);
                     if (memory != 0)
                     {
                         *(MethodTable**)memory = type;
@@ -205,6 +206,8 @@ namespace System.Runtime
             if (frame == null)
                 return;
             frame->Exception = exception as Exception ?? new NullReferenceException();
+            if (ExceptionTrace.Supported)
+                ExceptionTrace.Capture(frame->Exception);
             // Before the jump, while the frames it leaves are still there:
             // an arena in a stackalloc'd buffer keeps its busy word in them.
             if (sizeof(nuint) == 8)
@@ -219,7 +222,8 @@ namespace System.Runtime
 
         // The one OutOfMemoryException every out-of-memory throws, made by
         // the first Run: making one when memory has run out could fail too.
-        // It holds nothing that changes, so threads can share it.
+        // Threads can share it; with crash tracing on, only the first throw
+        // records a trace, without allocating while memory has run out.
         // Its address: an object reference would be the class's first GC
         // static, whose access code cost a C64 some 300 bytes.
         private static nint s_outOfMemoryException;

@@ -1,0 +1,9 @@
+PASS no trace before throwing
+PASS capture does not allocate
+PASS the throw's trace and subclass fields
+PASS repeated reads keep the trace
+PASS trace survives the throw's object scope
+PASS an arena exception owns its trace
+PASS throwing again keeps the first trace
+PASS each fiber captures its own trace
+PASS native threads capture independently
