@@ -79,6 +79,10 @@ zero-bitcode: Strings doesn't fit in a C64's memory:
 
 To build a program of your own, add its name to `C64_SAMPLES` in `build.sh`.
 
+The C64 inherits NativeAOT-LLVM's checks for addresses below 1024. See the
+[LLVM null-check investigation](build-for-webassembly.html#llvm-null-checks-in-loops) for their
+origin, why zero-page placement matters, and the pending checked/unchecked size comparison.
+
 ## Run in the emulator
 
 ```bash
