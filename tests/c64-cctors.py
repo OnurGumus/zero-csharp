@@ -131,6 +131,19 @@ class ConstructorTests(unittest.TestCase):
 """)
         self.link_failure("a tag a C64's 16-bit pointers lose")
 
+    def test_signed_tag_relocations(self):
+        self.compile_data(DATA)
+        path = self.work / "sample.bc"
+        data = path.read_bytes()
+        # Equivalent signed LEB128 addends, as emitted by ILC's object writer.
+        positive = b"\x80\x80\x80\x80\x08"
+        negative = b"\x80\x80\x80\x80\x78"
+        self.assertEqual(data.count(positive), 2)
+        path.write_bytes(data.replace(positive, negative))
+        self.convert()
+        self.assertNotIn("2147483648", self.output.with_suffix(".s").read_text())
+        self.assertEqual(self.output.with_suffix(".ll").read_text().count("define void"), 2)
+
     def test_unhandled_constructor_data_is_named(self):
         self.compile_data(DATA.replace(", i32 -2147483648", ", i32 0"))
         message = self.link_failure("generic type's static constructor")
