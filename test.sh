@@ -66,6 +66,7 @@ SMALL_SAMPLES=(
     SmallDoubles
     SmallVectors
     SmallObjects
+    SmallStaticConstructors
     SmallEquality
     SmallArena
     SmallNative
@@ -316,6 +317,7 @@ CX16_SAMPLES=(
     SmallStrings
     SmallIntegers
     SmallObjects
+    SmallStaticConstructors
     SmallArena
     SmallLists
     SmallDicts
@@ -1337,6 +1339,7 @@ test_c64() {
     # (8 bytes did, twice: #200, #215) fails here, on its own pull request,
     # not on master after the next change that fits on its own.
     ZERO_C64_HEAP_MARGIN=${ZERO_C64_HEAP_MARGIN-64} ./build.sh --c64 > /dev/null
+    LLVM_MOS="$LLVM_MOS" WASM_CLANG="$WASI_SDK/bin/clang" python3 tests/c64-cctors.py || failures=$((failures + 1))
     # Each program's size, against master's (scripts/sizes.sh); not
     # with ZERO_STACK_CHECK, whose runtime is bigger.
     [ -n "${ZERO_STACK_CHECK:-}" ] || scripts/sizes.sh c64 || failures=$((failures + 1))

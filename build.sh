@@ -84,6 +84,7 @@ SMALL_SAMPLES=(
     SmallDoubles
     SmallVectors
     SmallObjects
+    SmallStaticConstructors
     SmallEquality
     SmallArena
     SmallNative
@@ -327,6 +328,7 @@ CX16_SAMPLES=(
     SmallStrings
     SmallIntegers
     SmallObjects
+    SmallStaticConstructors
     SmallArena
     SmallLists
     SmallDicts

@@ -694,6 +694,8 @@ that `c64/runtime.c` defines with 32-bit parameters: C#'s `calloc` is `cs_calloc
 - **No pointers to generic methods over classes.** `&Method<SomeClass>` is a "fat" pointer, marked by
   the top bit of 32, which a 16-bit pointer can't keep; the build stops with a message saying so.
   Call through a generic class's virtual method instead, as `lib/Fibers.cs` does.
+  Generic static constructors are supported: the build emits a small thunk that passes the
+  type's context to the shared constructor without a tagged pointer.
 - **The compiler versions are a set,** as for WebAssembly and DOS, and llvm-mos is one more.
 - **A C64 build is always optimized for size.** `ZeroOptimizeFor` doesn't apply, nor do
   `ZeroInstructionSet` and `ZeroDllImports`.

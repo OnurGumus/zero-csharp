@@ -14,6 +14,10 @@
 //     which c64/runtime.c defines with 32-bit parameters: C#'s calloc is
 //     cs_calloc there, and the C library's own calloc keeps its name and its
 //     types.
+// Shared static constructors also get an OUT.ll of untagged call thunks.
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace ZeroBitcode;
 
 sealed class Mos(IEnumerable<string> modules) : Target
@@ -63,6 +67,47 @@ sealed class Mos(IEnumerable<string> modules) : Target
 
 static class Wasm2Mos
 {
-    public static void Run(string input, string output, string[] modules) =>
+    public static void Run(string input, string output, string[] modules)
+    {
         Wasm.Convert(input, output, new Mos(modules));
+        RewriteConstructors(output);
+    }
+
+    // A shared static constructor needs its type's context. Replace its
+    // tagged data pointer with an ordinary function pointer to a thunk:
+    // the 6502 can't keep the tag, but can pass the context explicitly.
+    // The fat pointer's two 4-byte slots are code, then context.
+    static void RewriteConstructors(string output)
+    {
+        string data = Files.ReadText(output + ".s");
+        var constructors = new SortedSet<string>(StringComparer.Ordinal);
+        data = Regex.Replace(data,
+            @"(?m)^(\s*\.short )""(__fatpointer_[^""\r\n]+___cctor)""[+-]2147483648\r?$",
+            m =>
+            {
+                string name = m.Groups[2].Value;
+                constructors.Add(name);
+                return m.Groups[1].Value + $"\"__zero_cctor_{name}\"";
+            });
+        Files.WriteText(output + ".s", data);
+
+        var code = new StringBuilder();
+        foreach (string name in constructors)
+        {
+            code.AppendLine($$"""
+                @"{{name}}" = external global [8 x i8]
+                define void @"__zero_cctor_{{name}}"(ptr %shadow) minsize optsize {
+                  %code = load ptr, ptr @"{{name}}", align 4
+                  %slot = getelementptr i8, ptr @"{{name}}", i16 4
+                  %context = load ptr, ptr %slot, align 4
+                  call void %code(ptr %shadow, ptr %context)
+                  ret void
+                }
+                """);
+        }
+        if (constructors.Count > 0)
+            Files.WriteText(output + ".ll", code.ToString());
+        else if (File.Exists(output + ".ll"))
+            File.Delete(output + ".ll");
+    }
 }

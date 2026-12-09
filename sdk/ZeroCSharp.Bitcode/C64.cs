@@ -253,11 +253,11 @@ static class C64
         string[] irFiles = ir.ToArray();
         CheckFatPointers(name, irFiles);
         Ll2Mos.Run(outDir, irFiles);
-        Wasm.Convert(Path.Combine(obj, name + ".bc"), Path.Combine(outDir, "data"), new Mos(irFiles));
+        Wasm2Mos.Run(Path.Combine(obj, name + ".bc"), Path.Combine(outDir, "data"), irFiles);
         CheckFatPointerData(name, Path.Combine(outDir, "data.s"));
         string external = Path.Combine(obj, name + ".external.o");
         if (File.Exists(external))
-            Wasm.Convert(external, Path.Combine(outDir, "external"), new Mos(irFiles));
+            Wasm2Mos.Run(external, Path.Combine(outDir, "external"), irFiles);
 
         // One compilation of everything: llvm-mos optimizes the whole program
         // at link time, which is where it decides what can live at fixed
@@ -439,6 +439,7 @@ static class C64
                 if (!line.StartsWith(';') && !line.StartsWith("@\"__fatpointer_") && !line.StartsWith("@__fatpointer_"))
                     foreach (Match m in use.Matches(line))
                         found.Add(m.Groups[1].Value);
+        CheckConstructorPointers(name, found);
         if (found.Count > 0)
             throw Fail($"{name} takes pointers to generic methods over classes (&Method<SomeClass>), which a C64's 16-bit pointers can't hold: call through a generic class's virtual method instead:\n  {string.Join("\n  ", found)}");
     }
@@ -458,8 +459,16 @@ static class C64
             if (m.Success)
                 found.Add(m.Groups[2].Value);
         }
+        CheckConstructorPointers(name, found);
         if (found.Count > 0)
             throw Fail($"{name} calls generic methods over classes from shared code (through a generic dictionary). Those calls go through \"fat\" pointers, told apart by bit 31, a tag a C64's 16-bit pointers lose: the program would jump into data and hang, so it isn't built. A generic struct over a class that implements IEquatable<T> or IComparable<T>, compared through EqualityComparer<T>.Default or Comparer<T>.Default, gets there: a tuple holding a class, such as (string, int), as a Dictionary or HashSet key, or sorted. Use a struct of your own with IEquatable<T> instead:\n  {string.Join("\n  ", found)}");
+    }
+
+    static void CheckConstructorPointers(string name, IEnumerable<string> found)
+    {
+        string[] constructors = found.Where(f => f.EndsWith("___cctor", StringComparison.Ordinal)).ToArray();
+        if (constructors.Length > 0)
+            throw Fail($"{name} uses a generic type's static constructor that couldn't run at build time, through a fat pointer the C64 can't call in this form. Make the constructor foldable (see the ILC preinitialization rules in CLAUDE.md; [Comptime] checks this), or move the static out of the generic type:\n  {string.Join("\n  ", constructors)}");
     }
 
     public static (int Code, string Log) Capture(string program, IEnumerable<string> arguments)
