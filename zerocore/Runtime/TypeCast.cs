@@ -200,6 +200,11 @@ namespace System.Runtime
             MethodTable* definition = target->GenericDefinition;
             if (definition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
                 return false;
+            // ICollection<T> and IList<T> carry the flag only because an
+            // array is variant through them: no other type is (a List<string>
+            // is no ICollection<object>, in .NET either).
+            if (!type->IsParameterized && IsArrayOnlyVariant(definition))
+                return false;
             // Only an instantiation that may vary carries the variance flag.
             if (type->HasGenericVariance && type->GenericDefinition == definition)
                 return true;
@@ -210,6 +215,14 @@ namespace System.Runtime
                     return true;
             }
             return false;
+        }
+
+        // IList<T> and ICollection<T> have one type parameter, neither in
+        // nor out.
+        private static bool IsArrayOnlyVariant(MethodTable* definition)
+        {
+            byte* variance = definition->GenericVariance;
+            return variance != null && definition->BaseSize == 1 && (*variance & 3) == 0;
         }
 
         private static bool IsValueType(MethodTable* type) => type->IsValueType;

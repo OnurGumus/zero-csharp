@@ -285,8 +285,9 @@ public static class Program
         // variance makes it an ICollection<string> or IList<string>: it has
         // neither in any instantiation (these carry the variance flag only
         // for arrays' sake).
-        Check("an iterator isn't an ICollection<T>", !IsCollection(Words()) && !(Opaque(Words()) is IList<string>)
-            && new List<string>(Words()).Count == 2);
+        // (samples/Linq.cs checks List<T>'s side: Casts stays without
+        // List<T>, which would double its size on the R4.)
+        Check("an iterator isn't an ICollection<T>", !IsCollection(Words()) && !(Opaque(Words()) is IList<string>));
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

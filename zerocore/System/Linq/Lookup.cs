@@ -233,7 +233,12 @@ namespace System.Linq
 
         public void CopyTo(TElement[] array, int arrayIndex)
         {
-            if (array == null) throw Error.ArgumentNull("array");
+            // .NET copies with Array.Copy, which checks first and copies
+            // nothing when the elements don't fit.
+            if (array == null) throw Error.ArgumentNull("destinationArray");
+            ArgumentOutOfRangeException.ThrowIfLessThan(arrayIndex, 0, "destinationIndex");
+            if (array.Length - arrayIndex < _count)
+                throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
             for (int i = 0; i < _count; i++)
                 array[arrayIndex + i] = _elements[i];
         }

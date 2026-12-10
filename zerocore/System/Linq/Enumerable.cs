@@ -163,9 +163,16 @@ namespace System.Linq
 
         public static IEnumerable<TResult> Cast<TResult>(this IEnumerable source)
         {
-            if (source is IEnumerable<TResult> typed)
-                return typed;
             if (source == null) throw Error.ArgumentNull("source");
+            // `source is IEnumerable<TResult>` would need generic variance (a
+            // List<object> tested as an IEnumerable<string>), which zero mode
+            // stops for; a source that is one without variance is returned
+            // itself, as .NET does, and the rest cast element by element.
+            unsafe
+            {
+                if (System.Runtime.TypeCast.Implements(source.m_pEEType, Internal.Runtime.MethodTable.Of<IEnumerable<TResult>>()))
+                    return (IEnumerable<TResult>)source;
+            }
             return CastIterator<TResult>(source);
         }
 

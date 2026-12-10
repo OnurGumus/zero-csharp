@@ -9,6 +9,10 @@ OfType<string>: two four
 OfType<int>: 1 3
 Cast<int>: 1 2 3
 Cast to its own type is the same: True
+Cast<string> from objects: p q
+a List<string> is an ICollection<object>: False
+a List<string> is an IList<object>: False
+a List from an iterator: 3
 AsEnumerable: 1 2
 Index: (0, a) (1, b) (2, c)
 Where over an iterator: 3 6 9
