@@ -48,7 +48,7 @@ Usage: Guards <case>, where the case is one of:
   array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)
   delegate-variance    a Func<string> cast to a Func<object>
   array-as-ilist       a string[] tested as an IList<object>
-  list-as-enumerable   a List<string> tested as an IEnumerable<object>
+  list-as-enumerable   an IEnumerable<string> class tested as an IEnumerable<object>
   sum-overflow         a query Sum that doesn't fit in an int
   seq-range-negative   Seq.Range with a negative count
   min-of-none          a query Min with no items
