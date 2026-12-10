@@ -183,21 +183,30 @@ namespace System.Runtime
             => Environment.FailFast("Casts that need generic variance aren't supported");
 
         // Whether variance might turn type into target, told cheaply (a
-        // program with interface casts carries this): type, or one of its
-        // interfaces, must have variance itself, and variance never applies
+        // program with interface casts carries this). Variance never applies
         // to structs, so an IEnumerable<int> (one type parameter, a struct
-        // for it) is never reached by variance. Otherwise it may be.
+        // for it) is never reached by variance. Otherwise, as in .NET's
+        // ImplementsInterface, it can only make type a target through
+        // another instantiation of target's own generic definition that type
+        // implements (an IEnumerable<string> as an IEnumerable<object>): an
+        // object with no such interface isn't a target whatever the variance.
+        // That matters for ICollection<T> and IList<T>, which aren't variant
+        // but carry the variance flag (arrays are variant through them): an
+        // iterator, an IEnumerable<string>, tested as an ICollection<string>
+        // (new List<string>(iterator), LINQ's ToArray) is simply not one.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool MayVary(MethodTable* type, MethodTable* target)
         {
-            if (target->GenericDefinition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
+            MethodTable* definition = target->GenericDefinition;
+            if (definition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
                 return false;
-            if (type->HasGenericVariance)
+            // Only an instantiation that may vary carries the variance flag.
+            if (type->HasGenericVariance && type->GenericDefinition == definition)
                 return true;
             MethodTable** map = type->InterfaceMap;
             for (int i = 0; i < type->NumInterfaces; i++)
             {
-                if (map[i]->HasGenericVariance)
+                if (map[i]->HasGenericVariance && map[i]->GenericDefinition == definition)
                     return true;
             }
             return false;
