@@ -75,7 +75,7 @@ public static class Program
             Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
             Console.WriteLine("  delegate-variance    a Func<string> cast to a Func<object>");
             Console.WriteLine("  array-as-ilist       a string[] tested as an IList<object>");
-            Console.WriteLine("  list-as-enumerable   a List<string> tested as an IEnumerable<object>");
+            Console.WriteLine("  list-as-enumerable   an IEnumerable<string> class tested as an IEnumerable<object>");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
             Console.WriteLine("  min-of-none          a query Min with no items");
@@ -201,7 +201,7 @@ public static class Program
             case "array-variance-cast": Console.WriteLine(Boxed(new IEnumerable<string>[1]) is IEnumerable<object>[]); break;
             case "delegate-variance": Console.WriteLine((Func<object>)Boxed((Func<string>)(() => "x")) != null); break;
             case "array-as-ilist": Console.WriteLine(Boxed(new string[1]) is IList<object>); break;
-            case "list-as-enumerable": Console.WriteLine(Boxed(new List<string>()) is IEnumerable<object>); break;
+            case "list-as-enumerable": Console.WriteLine(Boxed(new Names()) is IEnumerable<object>); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
             case "abs-min-value": Math.Abs(Opaque(int.MinValue)); break;
@@ -1447,3 +1447,11 @@ public ref struct OuterScratch
 public struct Left { public int Value; }
 public struct Right { public int Value; }
 public union Choice(Left, Right);
+
+// A class with a variant interface, for list-as-enumerable: smaller than a
+// List<string>, whose type tables would take the R4's heap room.
+sealed class Names : IEnumerable<string>
+{
+    public IEnumerator<string> GetEnumerator() => null;
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null;
+}
