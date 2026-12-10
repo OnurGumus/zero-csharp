@@ -1,5 +1,5 @@
 // Test: files, directories and paths from F#, the parts
-// docs/how-to/read-and-write-files.md and work-with-paths-and-directories.md
+// docs/how-to/system/read-and-write-files.md and work-with-paths-and-directories.md
 // show next to Files.cs's, Directories.cs's and Paths.cs's. Exit code =
 // number of failed checks. The SDK's tests (fsharp_doc_samples) build it as an
 // F# zero project's Program.fs and compare what it prints with

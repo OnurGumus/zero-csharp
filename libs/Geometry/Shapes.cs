@@ -1,6 +1,6 @@
 // An example library: shapes and their measurements. build.sh compiles every
 // .cs file in this folder into bin/libs/Geometry.dll, which every program
-// references. samples/Shapes.cs uses it; docs/how-to/create-a-library.md
+// references. samples/Shapes.cs uses it; docs/how-to/libraries/create-a-library.md
 // explains it.
 
 using System;

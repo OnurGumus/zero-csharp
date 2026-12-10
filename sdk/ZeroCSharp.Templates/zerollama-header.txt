@@ -10,5 +10,5 @@
 //   -h                             all the options
 // dotnet build puts the program in bin/Debug/<framework>/; it needs no files.
 //
-// Guide: https://onurgumus.github.io/zero-csharp/how-to/run-a-language-model.html
+// Guide: https://onurgumus.github.io/zero-csharp/how-to/speed/run-a-language-model.html
 

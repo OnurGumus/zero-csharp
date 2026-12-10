@@ -64,7 +64,7 @@ public static class Program
         return s_failures;
     }
 
-    // The examples of docs/how-to/read-and-write-json.md.
+    // The examples of docs/how-to/text/read-and-write-json.md.
     static void Examples()
     {
         // docs:write

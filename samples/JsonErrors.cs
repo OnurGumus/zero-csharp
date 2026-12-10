@@ -181,7 +181,7 @@ public static class Program
         Section("documents");
     }
 
-    // The example of docs/how-to/read-and-write-json.md.
+    // The example of docs/how-to/text/read-and-write-json.md.
     static void Example()
     {
         // docs:catch

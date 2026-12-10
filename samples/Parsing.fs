@@ -1,5 +1,5 @@
 // Test: Parse and TryParse for the numbers in F#, the parts
-// docs/how-to/read-input.md shows next to Parsing.cs's. Parsing.cs checks
+// docs/how-to/text/read-input.md shows next to Parsing.cs's. Parsing.cs checks
 // far more. Exit code = number of failed checks. The SDK's tests
 // (fsharp_doc_samples) build it as an F# zero project's Program.fs and compare
 // what it prints with tests/expected/Parsing.fs.txt.

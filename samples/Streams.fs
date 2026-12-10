@@ -1,4 +1,4 @@
-// Test: System.IO's streams from F#, the parts docs/how-to/use-streams.md
+// Test: System.IO's streams from F#, the parts docs/how-to/system/use-streams.md
 // shows next to Streams.cs's. Exit code = number of failed checks. The SDK's
 // tests (fsharp_doc_samples) build it as an F# zero project's Program.fs and
 // compare what it prints with tests/expected/Streams.fs.txt.

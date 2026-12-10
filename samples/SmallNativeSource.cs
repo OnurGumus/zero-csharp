@@ -1,5 +1,5 @@
 // Test: a routine with a native version for some targets and C# for the rest,
-// picked when the program is built (docs/how-to/write-c-and-assembly.md). The
+// picked when the program is built (docs/how-to/libraries/write-c-and-assembly.md). The
 // C64 and the X16 run samples/native/SmallNativeSource/sum-6502.s, the Pico 2
 // and the Uno R4 sum-arm.S, and every other target the C#, which doesn't link
 // the import there: zn_sum_bytes is defined nowhere else. The same output on

@@ -4,7 +4,7 @@
 // board back as JSON and draws it again. Build: ./build.sh --wasm Kanban,
 // then serve bin/wasm/Kanban/ (python3 -m http.server -d bin/wasm/Kanban).
 // The folder is also the layout of a ZeroCSharp.Sdk project
-// (docs/how-to/make-web-components.md).
+// (docs/how-to/web/make-web-components.md).
 
 using System;
 using System.Buffers;

@@ -2,7 +2,7 @@
      stories with stories260K, a small language model compiled into it.
      Run it as is, with -t 0.8 for words picked by chance, or with -c to take
      turns writing a story with it.
-     Guide: https://onurgumus.github.io/zero-csharp/how-to/run-a-language-model.html -->
+     Guide: https://onurgumus.github.io/zero-csharp/how-to/speed/run-a-language-model.html -->
 <Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>
     <OutputType>Exe</OutputType>

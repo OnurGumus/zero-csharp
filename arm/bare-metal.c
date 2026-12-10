@@ -313,7 +313,7 @@ static void guard_shadow_stack(void) { protect_guard((uint32_t)(shadow_stack + S
 // sp: the machine stack's pointer when the fault came. The machine stack
 // grows down from the top of RAM and can reach the guard too, after running
 // through everything below it: then it's the one that ran out.
-// Short: every program carries it (docs/how-to/build-for-microcontrollers.md
+// Short: every program carries it (docs/how-to/platforms/build-for-microcontrollers.md
 // says what to do).
 static const char shadow_overflow_message[] = "Stack overflow: the shadow stack (C# locals holding references) ran out\n";
 

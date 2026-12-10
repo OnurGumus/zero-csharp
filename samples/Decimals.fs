@@ -1,4 +1,4 @@
-// Test: the decimal parts docs/how-to/format-text.md shows next to
+// Test: the decimal parts docs/how-to/text/format-text.md shows next to
 // Decimals.cs's: rounding with MidpointRounding and the conversions.
 // Decimals.cs checks far more. Exit code = number of failed checks. The SDK's
 // tests (fsharp_doc_samples) build it as an F# zero project's Program.fs and

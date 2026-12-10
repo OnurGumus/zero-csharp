@@ -3,7 +3,7 @@
      it first: brew install sdl3 on macOS; on Linux, libsdl3-dev (Debian 13,
      Ubuntu 25.04) or SDL3-devel (Fedora 41), or build it from source
      (Ubuntu 24.04, Debian 12): see the guide.
-     Guide: https://onurgumus.github.io/zero-csharp/how-to/make-a-game-window.html -->
+     Guide: https://onurgumus.github.io/zero-csharp/how-to/platforms/make-a-game-window.html -->
 <Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>
     <OutputType>Exe</OutputType>

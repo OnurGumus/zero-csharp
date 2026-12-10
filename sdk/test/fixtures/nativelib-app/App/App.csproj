@@ -1,6 +1,6 @@
 <!-- An ordinary .NET program that calls a zero native library (../MathLib,
      a copy of fixtures/nativelib) through the bindings its build writes: the
-     recipe docs/how-to/build-a-native-library.md gives. -->
+     recipe docs/how-to/libraries/build-a-native-library.md gives. -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>

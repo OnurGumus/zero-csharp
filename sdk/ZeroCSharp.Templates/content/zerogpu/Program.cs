@@ -6,7 +6,7 @@
 // memory, barriers and atomics. Gpu.Run("Name", threads, arguments...) runs
 // it. A kernel can't allocate, use strings or double, or call other methods.
 //
-// Guide: https://onurgumus.github.io/zero-csharp/how-to/run-code-on-the-gpu.html
+// Guide: https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html
 
 using System;
 using System.Runtime;

@@ -1,5 +1,5 @@
 // Test: recovering from a throw in F# with Catch.result (lib/Catch.cs's
-// Catch.Run as F# has it), the parts docs/how-to/recover-from-errors.md
+// Catch.Run as F# has it), the parts docs/how-to/errors/recover-from-errors.md
 // shows next to Catches.cs's and Network.cs's. Exit code = number of failed
 // checks. The SDK's tests (fsharp_doc_samples) build it as an F# zero
 // project's Program.fs and compare what it prints with
