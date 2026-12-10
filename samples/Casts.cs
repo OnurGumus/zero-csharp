@@ -287,6 +287,10 @@ public static class Program
         // for arrays' sake).
         Check("an iterator isn't an ICollection<T>", !IsCollection(Words()) && !(Opaque(Words()) is IList<string>)
             && new List<string>(Words()).Count == 2);
+        // Nor does it make a List<string> an ICollection<object>: only arrays
+        // are variant through ICollection<T> and IList<T>.
+        Check("a list isn't an ICollection<T> of another T", !(Opaque(new List<string>()) is ICollection<object>)
+            && !(Opaque(new List<string>()) is IList<object>));
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

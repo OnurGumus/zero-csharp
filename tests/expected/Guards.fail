@@ -48,6 +48,7 @@ range-too-long|Specified argument was out of the range of valid values. (Paramet
 array-variance-cast|Casts that need generic variance aren't supported
 delegate-variance|Casts that need generic variance aren't supported
 array-as-ilist|Casts that need generic variance aren't supported
+list-as-enumerable|Casts that need generic variance aren't supported
 sum-overflow|Unhandled exception: Arithmetic operation resulted in an overflow.
 seq-range-negative|Unhandled exception: Specified argument was out of the range of valid values. (Parameter 'count')
 min-of-none|Unhandled exception: Sequence contains no elements
