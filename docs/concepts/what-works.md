@@ -272,7 +272,7 @@ Check("IEquatable<T> struct, compared without allocating",
 ```
 
 Every primitive and `string` implements `IComparable<T>`; strings compare by character code (see
-[What to use instead](../from-dotnet/what-to-use-instead.html#what-compiles-but-behaves-differently)).
+[What to use instead](../from-dotnet/what-to-use-instead.html#things-that-compile-but-behave-differently)).
 Enums compare by their value, and `Nullable<T>` puts null first. Spans, `ArenaList<T>` and `RefList<T>`
 sort with these comparers ([Choose a collection](../how-to/memory/choose-a-collection.html#sort-and-iterate)).
 

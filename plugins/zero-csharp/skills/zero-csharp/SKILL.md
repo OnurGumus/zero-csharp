@@ -52,25 +52,26 @@ comments are the API reference.
 
 | Need | Read |
 |---|---|
-| Install, templates, every MSBuild property, `[DllImport]`/`[LibraryImport]` | `docs/get-started/install-with-dotnet.md` |
-| .NET habit → what to use here (table), what compiles but behaves differently | `docs/from-dotnet/what-to-use-instead.md` |
-| Arenas, scopes, lifetimes | `docs/concepts/memory.md`, `docs/how-to/memory/free-memory-yourself.md`, `keep-a-string.md` |
+| Install, templates, choosing a target | `docs/get-started/install-with-dotnet.md`; every MSBuild property: `docs/get-started/sdk-properties.md` |
+| .NET habit → what to use here, a worked port, porting a big program | `docs/from-dotnet/` (`what-to-use-instead.md`, `first-port.md`, `port-a-dotnet-program.md`) |
+| Arenas, scopes, lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
-| What's missing, known issues | `docs/concepts/limits.md` |
-| Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/text/format-text.md`, `read-input.md` |
-| Collections, LINQ (`AsQuery()`), regex | `docs/how-to/memory/choose-a-collection.md`, `query-data.md`, `match-patterns.md` |
-| Errors (`Catch.Run`, unions) | `docs/how-to/errors/recover-from-errors.md` |
-| Guard messages, debug checks | `docs/how-to/memory/catch-arena-mistakes.md`, `debug-a-program.md` |
-| Files, paths, streams, processes, env | `docs/how-to/system/read-and-write-files.md`, `work-with-paths-and-directories.md`, `use-streams.md`, `start-programs.md`, `use-the-environment.md` |
-| JSON, XML (readers and source-generated serializers) | `docs/how-to/text/read-and-write-json.md`, `serialize-json.md`, `read-and-write-xml.md`, `serialize-xml.md` |
+| What's missing, known issues; what works | `docs/concepts/limits.md`, `docs/concepts/what-works.md` |
+| Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/text/format-text.md`, `read-input.md`, `use-cultures-and-sort-text.md` |
+| Collections, LINQ (`AsQuery()`), regex | `docs/how-to/memory/choose-a-collection.md`, `remove-items-one-by-one.md`, `query-data.md`, `docs/how-to/text/match-patterns.md` |
+| Errors (`Catch.Run`, unions), null references | `docs/how-to/errors/recover-from-errors.md`, `catch-null-references.md` |
+| Build warnings ZERO025/027/028, `[NoAlloc]`/`[NoLock]`, contracts and the Z3 prover | `docs/how-to/errors/check-at-build-time.md`, `prove-with-contracts.md` |
+| Guard messages, debug checks, leak and allocation reports | `docs/how-to/memory/catch-arena-mistakes.md`, `docs/how-to/errors/debug-a-program.md` |
+| Files, paths, streams, processes, env, args | `docs/how-to/system/read-and-write-files.md`, `work-with-paths-and-directories.md`, `use-streams.md`, `start-programs.md`, `use-the-environment.md` |
+| JSON, XML (readers, documents, source-generated serializers) | `docs/how-to/text/read-and-write-json.md`, `use-json-documents.md`, `serialize-json.md`, `read-and-write-xml.md`, `serialize-xml.md` |
 | Network, TLS, crypto | `docs/how-to/network/use-the-network.md`, `use-https.md`, `use-cryptography.md` |
-| Fibers, async/await, channels, threads, `Parallel.For` | `docs/how-to/concurrency/use-fibers.md`, `run-in-parallel.md` |
-| Dates, clock, random | `docs/how-to/system/work-with-dates-and-times.md`, `use-the-clock-and-random-numbers.md` |
+| Which of threads, fibers or tasks; async/await, channels | `docs/how-to/concurrency/run-in-parallel.md`, `use-async-and-await.md`, `use-fibers.md` |
+| Dates, clock, random | `docs/how-to/system/work-with-dates-and-times.md`, `use-random-numbers.md` |
 | SIMD, tensors, GPU kernels | `docs/how-to/speed/use-simd.md`, `use-tensors.md`, `run-code-on-the-gpu.md` |
-| Windows/games (SDL 3), C libraries | `docs/how-to/platforms/make-a-game-window.md` |
-| Libraries, packages, native `.so/.dll/.dylib` | `docs/how-to/libraries/create-a-library.md`, `build-a-native-library.md` |
-| F# (printf, collections, CE builders, task/async/MailboxProcessor, scopes, what's missing) | `docs/how-to/fsharp/write-fsharp.md` |
-| One target in depth | `docs/concepts/targets.md` (all targets; the only page for Linux, Windows, macOS, iOS simulator, Android), and `docs/how-to/build-for-{c64,cx16,dos,dotnet,uefi,webassembly,microcontrollers}.md` (`microcontrollers` covers `pico2` and `r4`, plus `use-pico2-hardware.md`). For iOS and Android with dotnet, see `install-with-dotnet.md` |
+| Windows/games (SDL 3), C libraries | `docs/how-to/platforms/make-a-game-window.md`, `call-c-libraries.md` |
+| Libraries, packages, native `.so/.dll/.dylib`, compile-time tables | `docs/how-to/libraries/create-a-library.md`, `build-a-native-library.md`, `build-tables-at-compile-time.md` |
+| F# (printf, collections, CE builders, scopes, what's missing); task/async/MailboxProcessor | `docs/how-to/fsharp/write-fsharp.md`, `fsharp-async-and-agents.md` |
+| One target in depth | `docs/concepts/targets.md` (the target table, Linux, Windows, macOS), then the target's page: `docs/how-to/platforms/build-for-{dotnet,uefi,microcontrollers,android-and-ios}.md` (+ `use-pico2-hardware.md`), `docs/how-to/retro/build-for-{c64,cx16,dos}.md` (+ `fit-in-50-kb.md`), `docs/how-to/web/build-for-webassembly.md`, `make-web-components.md` |
 | A walk through one program | `docs/tutorial/` |
 | `ZERO0nn` build error | `grep -rn ZERO0nn docs/ sdk/ZeroCSharp.Sdk/Sdk/` |
 
