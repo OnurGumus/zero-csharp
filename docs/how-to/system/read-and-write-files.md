@@ -157,7 +157,7 @@ what is buffered, and a program can only have so many open. F# writes `"abcdef"B
 
 To make sense of a binary file's bytes, `BinaryPrimitives` reads numbers out of them in either byte
 order: `BinaryPrimitives.ReadUInt32LittleEndian(header[4..])` (see
-[Limits](../../concepts/limits.html#binary-formats-hex-and-base64)).
+[Binary formats](../../concepts/what-works.html#binary-formats-hex-and-base64)).
 
 ## Without blocking
 

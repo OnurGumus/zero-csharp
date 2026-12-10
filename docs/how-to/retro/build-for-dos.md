@@ -5,11 +5,10 @@ index: 1
 
 # Build for DOS
 
-`./build.sh --dos` compiles the samples, `lib/` and zerocore to 32-bit DOS programs that run on a 386.
-bflat's own compiler can make 32-bit x86 code, but only for a Pentium 4 or later, because it always
-uses SSE2 for floating point. So the DOS build starts from the WebAssembly route's LLVM bitcode, which
-isn't tied to a processor until the last step. [Run it on DOS](../../get-started/dos.html) is the short
-version of this guide.
+`./build.sh --dos` compiles the samples, `lib/` and zerocore to 32-bit DOS programs that run on a 386
+with a 387, under the HX DOS extender. DOS needs this repository: the SDK doesn't build for it.
+[Targets](../../concepts/targets.html#dos-on-a-386) says how the build gets from C# to a 386, and
+[Run it on DOS](../../get-started/dos.html) is the short version of this guide.
 
 ## Get the tools
 
@@ -37,10 +36,6 @@ the HX DOS extender 2.23 into `tools/`, about 75 MB. It also checks for what it 
 
 Simd and Kernels aren't built: they benchmark SIMD instructions, which a 386 doesn't have. To build a
 program of your own, add its name to `DOS_SAMPLES` in `build.sh`.
-
-The build compiles the sample to LLVM bitcode as for WebAssembly, compiles that for a 386 with clang
-(`-march=i386`), and links it with `dos/runtime.c` into a 32-bit Windows console program, which the HX
-DOS extender runs under DOS. `runtime.c` is the C library there isn't.
 
 After linking, `build.sh` disassembles each program and fails if it finds an instruction a 386 or 387
 lacks. That needs `llvm-objdump`; without one it says the check was skipped.
@@ -123,8 +118,9 @@ without a coprocessor isn't supported.
 
 ## Watch out for
 
-- **Tested on macOS only,** with Xcode's clang (Apple clang 21) and Bochs 3.1. `build.sh --dos` is
-  written to work on Linux too but hasn't been run there, and CI doesn't run it.
+- **Tested on macOS,** with Xcode's clang (Apple clang 21) and Bochs 3.1. CI builds every DOS program
+  on Linux and checks it for instructions newer than a 386, but doesn't run them: a run under an
+  emulated 386 takes too long.
 - **The compiler versions are a set,** as for WebAssembly: the DOS build compiles the same bitcode.
 
 See also: [Draw on the VGA screen](draw-on-vga.html), [How the targets work](../../concepts/targets.html),

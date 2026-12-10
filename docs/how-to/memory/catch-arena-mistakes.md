@@ -523,7 +523,7 @@ Three more find mistakes that aren't about arena memory:
   corrupts memory without a word. In the repository, `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`,
   `--pico2`, `--r4`) fills the stacks with a pattern and stops a program that left less than an
   eighth of one; `ZERO_STACK_CHECK=2` also says how much each run used. See
-  [Memory on the C64](../retro/build-for-c64.html#memory).
+  [Memory on the C64](../retro/fit-in-50-kb.html).
 - **Statics filled on first use, in the library.** A cache `lib/` or zerocore fills the first time it
   is used, inside an object scope, would point into memory the scope frees. The repository's CI reads
   their IL with `scripts/static-stores/check.sh` and reports every such store outside a static

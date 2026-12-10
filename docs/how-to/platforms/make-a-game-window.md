@@ -5,9 +5,11 @@ index: 3
 
 # Make a game window
 
-The `ZeroCSharp.SDL3` package lets a zero program open a window, draw on it, and read the keyboard
-and mouse, with [SDL 3](https://libsdl.org), the C library many games are built on. The program is
-still a small native one with no .NET runtime: SDL does the windowing, your C# does the rest.
+On .NET, a C# game gets its window from MonoGame, Raylib-cs or Silk.NET: bindings to a C library,
+with .NET's runtime under them. The `ZeroCSharp.SDL3` package does the same for a zero program: it
+opens a window, draws on it, and reads the keyboard and mouse with [SDL 3](https://libsdl.org), the C
+library many games are built on (and one those bindings can use too). The program is still a small
+native one with no .NET runtime: SDL does the windowing, your C# does the rest.
 
 This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)).
 The [last section](#bindings-for-another-c-library) shows how the package is made, for wrapping a C
@@ -15,8 +17,10 @@ library of your own.
 
 ## Get SDL
 
-On **Windows** there's nothing to install: the package carries SDL's own `SDL3.dll`, and the build
-copies it next to your program.
+On **Windows x64** there's nothing to install: the package carries SDL's own `SDL3.dll`, and the
+build copies it next to your program. It has no SDL for **Windows on arm64**: a `win-arm64` program
+would need SDL's arm64 `SDL3.lib` in `ZeroLibraryPath` and its `SDL3.dll` beside the program, which
+hasn't been tried.
 
 On **macOS** and **Linux**, the program links with the system's SDL 3, which the package doesn't
 carry. On a Mac:
@@ -192,8 +196,9 @@ its imports, and the C library it tells programs to link with.
 
 ### The imports
 
-Zero mode binds every `[DllImport]` when the program is linked: there's no loading at run time, and
-no marshalling. So every signature is blittable, with pointers, numbers and structs only. A C `bool`
+Zero mode binds every `[DllImport]` (and `[LibraryImport]`, which the SDK turns into one) when the
+program is linked: there's no loading at run time, and no marshalling
+([Call C libraries](call-c-libraries.html)). So every signature is blittable, with pointers, numbers and structs only. A C `bool`
 is one byte, so the import returns `byte`:
 
 <!-- sample: sdk/ZeroCSharp.SDL3/SDL.cs imports -->

@@ -5,62 +5,36 @@ index: 4
 
 # Build for UEFI
 
-`./build.sh --uefi` compiles the samples to UEFI applications: `.efi` files that a PC's firmware starts
-directly, with no operating system underneath. There is no C library either. A program has the firmware,
-zerocore, `lib/` and a few C files in `efi/`, and nothing else. Minimal is about 11 KB; Llama, with its
-language model inside, is 1.1 MB and boots straight into telling a story.
+A UEFI program is an `.efi` file that a PC's firmware starts directly, with no operating system
+underneath and no C library either. A program has the firmware, zerocore, `lib/` and a few C files,
+and nothing else. Minimal is about 11 KB; Llama, with its language model inside, is 1.1 MB and boots
+straight into telling a story. There is no .NET equivalent: .NET needs an operating system under it.
 
-UEFI programs are PE files using the Windows calling convention, so bflat compiles them the way it
-compiles for Windows (`--os uefi`), for x64 or arm64.
+## Build and run
 
-## Get the tools
-
-- **QEMU**, with the UEFI firmware OVMF. Homebrew's QEMU includes the firmware (`brew install qemu`).
-  On Ubuntu: `sudo apt install qemu-system-x86 ovmf` for x64, `qemu-system-arm qemu-efi-aarch64`
-  for arm64. Set `UEFI_FIRMWARE` to use another firmware file.
-- **A clang with the Windows targets,** as for `--win`: Xcode's on macOS, the system's on Linux.
-- **Python 3**, for `dos/fat16.py`, which makes the disk image.
-
-## Build
+Any project builds for UEFI, for x64 or arm64:
 
 ```bash
-./build.sh --uefi                    # every sample, for this machine's architecture
-BFLAT_ARCH=x64 ./build.sh --uefi     # for x64
-./build.sh --uefi Vga                # just one
+dotnet build -c Release -p:ZeroTarget=uefi-x64   # bin/Release/zero03/uefi-x64/Hello.efi
 ```
 
-Each program goes to `bin/uefi/<Sample>.efi`. `efi/` stands in for the C library:
-
-| File | What |
-|---|---|
-| `efi/start.c` | `EfiMain`, the entry point: arguments from the UEFI Shell, an 8 MB stack, the exit code |
-| `efi/runtime.c` | memory, `write` and `read`, the clock, threads, `abort`, on top of the firmware's boot services |
-| `efi/machine.c` | what [`Uefi`](../../reference/uefi.html) calls: graphics, keyboard, files, speaker, power |
-| `efi/libm/` | the math functions, from [musl](https://musl.libc.org/) 1.2.5 (MIT) |
-| `efi/x64.S`, `efi/arm64.S` | switching to the larger stack |
-
-With the .NET SDK packages (see [Install with dotnet](../../get-started/install-with-dotnet.html)), a
-project builds for UEFI with `dotnet build -p:ZeroTarget=uefi-x64` (or `uefi-arm64`), into
-`bin/Debug/zero03/uefi-x64/<Project>.efi`. Use `Uefi` from `lib/` as here.
-
-## Run in QEMU
+`dotnet run` doesn't start a firmware. To run the program in QEMU with OVMF, the UEFI firmware, put it
+where firmware looks for one on removable media, `EFI/BOOT/BOOTX64.EFI`, and let QEMU show that folder
+as a disk:
 
 ```bash
-./run.sh --uefi Casts                # prints the output, exits with the program's code
-./run.sh --uefi --window Vga         # shows the screen
-./run.sh --uefi Quiz < answers.txt   # standard input from a file
-./test.sh --uefi                     # every sample
+mkdir -p esp/EFI/BOOT
+cp bin/Release/zero03/uefi-x64/Hello.efi esp/EFI/BOOT/BOOTX64.EFI
+qemu-system-x86_64 -nographic -net none -m 512 \
+  -drive if=pflash,format=raw,readonly=on,file=$OVMF \
+  -drive format=raw,file=fat:rw:esp
 ```
 
-`run.sh --uefi` reads the program's architecture from the file. It makes a disk holding the program
-(as `PROGRAM.EFI`) and a `STARTUP.NSH`, which the UEFI Shell built into OVMF runs when it starts.
-Without `--window` the program's input, output and errors are files on that disk, which `run.sh` fills
-and prints, and it exits with the program's exit code. A run that hasn't finished after `UEFI_TIMEOUT`
-seconds (default 300) is stopped and exits with 125. From a terminal, without input from a file, the
-terminal is the machine's console, so you can type to the program.
-
-A program for the Mac's own processor (arm64 on Apple Silicon) runs at full speed under
-Hypervisor.framework. One for the other architecture is emulated, which is much slower.
+`$OVMF` is the firmware file: `/opt/homebrew/share/qemu/edk2-x86_64-code.fd` with Homebrew's QEMU
+(`brew install qemu`), or the `OVMF_CODE` file of Ubuntu's `ovmf` package. The program's output
+appears in the terminal; when it ends, the firmware moves on to its setup screen (Ctrl+A, then X,
+quits QEMU). For arm64 it is `BOOTAA64.EFI`, `qemu-system-aarch64 -M virt -cpu max` and
+`edk2-aarch64-code.fd` (`qemu-efi-aarch64` on Ubuntu).
 
 ## Draw, read keys, keep files
 
@@ -77,7 +51,8 @@ using Machine = Dos;
 #endif
 ```
 
-bflat defines `UEFI` when it builds for UEFI. UEFI reports key presses but not releases, so `KeyDown`
+bflat defines `UEFI` when it builds for UEFI; the SDK's first compile, which your editor sees,
+doesn't, so the editor shows the `Dos` branch. UEFI reports key presses but not releases, so `KeyDown`
 counts a key as held until its repeats stop: about half a second after a single press. `Uefi` also has
 `Shutdown` and `Reboot`.
 
@@ -109,5 +84,28 @@ UEFI Shell instead.
 - **C# can call only the C functions `efi/` defines.** `[DllImport("libc")]` of anything else fails to
   link.
 - **Memory** is the firmware's pool, as much as the machine has; QEMU gets 1 GB (`UEFI_MEMORY`).
+
+## In this repository
+
+`./build.sh --uefi` builds the samples for the machine's architecture (`BFLAT_ARCH=x64` or `arm64`
+picks one), into `bin/uefi/<Sample>.efi`, and `./run.sh --uefi` runs one in QEMU:
+
+```bash
+./build.sh --uefi Vga                # just one
+./run.sh --uefi Casts                # prints the output, exits with the program's code
+./run.sh --uefi --window Vga         # shows the screen
+./run.sh --uefi Quiz < answers.txt   # standard input from a file
+./test.sh --uefi                     # every sample
+```
+
+It needs QEMU with OVMF (`UEFI_FIRMWARE` names another firmware file), a clang with the Windows
+targets as for `--win`, and Python 3, for `dos/fat16.py`, which makes the disk image. `run.sh --uefi`
+puts the program on a disk with a `STARTUP.NSH`, which the UEFI Shell built into OVMF runs. Without
+`--window`, the program's input, output and errors are files on that disk, which `run.sh` fills and
+prints, and it exits with the program's exit code; a run that hasn't finished after `UEFI_TIMEOUT`
+seconds (default 300) is stopped and exits with 125. A program for the Mac's own processor (arm64 on
+Apple Silicon) runs at full speed under Hypervisor.framework; one for the other architecture is
+emulated, which is much slower. [Targets](../../concepts/targets.html#uefi-with-no-operating-system)
+says what `efi/` supplies.
 
 See also: [Build for DOS](../retro/build-for-dos.html) and [How the targets work](../../concepts/targets.html).

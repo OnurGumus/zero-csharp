@@ -80,12 +80,12 @@ Hello from zero-mode!
 
 `dotnet build` compiles the program for the machine you're on, on Linux, Windows (where it's
 `bin\Debug\zero03\Hello.exe`) or a Mac with Apple Silicon. `-p:ZeroTarget=` builds for another
-one, such as `linux-x64`, `win-x64`, `osx-arm64`, `android-arm64`, `uefi-x64` or `c64`
+one, such as `linux-x64`, `win-arm64`, `osx-arm64`, `android-arm64`, `wasm`, `uefi-x64` or `c64`
 ([Build for another target](install-with-dotnet.html#build-for-another-target) lists them all).
 
 With the [repository](install.html) instead, `./build.sh Hello` and `./run.sh Hello` do the same.
 `build.sh` compiles the core library (`zerocore/`) and the library (`lib/`) from source first, and it
-also builds for the targets the SDK doesn't, WebAssembly and DOS (next page).
+also builds for the targets the SDK doesn't, DOS and RISC-V.
 
 ## What you built
 
@@ -96,7 +96,7 @@ ls -l bin/Debug/zero03/Hello
 A Debug build is unoptimized and carries debug information, for debugging. `dotnet build -c Release`
 optimizes it and leaves out the debug information and the symbol table. Either needs nothing
 installed to run: no .NET, no runtime, only the C library every system has. In the repository,
-`./build.sh Hello` builds it optimized for size: 12 KB on Linux.
+`./build.sh Hello` builds it optimized and stripped: 12 KB on Linux x64.
 
 <div class="lang-text" data-lang="fsharp">
 
@@ -173,7 +173,7 @@ function when the program is linked, with no marshalling layer in between. The m
 `stackalloc` byte array, which is safe to create; only the call that reads through the pointer needs
 an `unsafe` block, with a comment saying why it's safe. That is C# 15's
 [updated memory safety rules](../concepts/safety-rules.html) at work. `Tiny`, which prints `Hi` the
-same way, is the smallest sample: 12 KB.
+same way, is the smallest sample: 6 KB on Linux x64.
 
 </div>
 
@@ -192,13 +192,10 @@ Most programs use `Console` and the rest of `lib/`: arenas, strings and collecti
 
 ## Adding a program of your own
 
-`build.sh` builds the programs it knows by name. To add one:
-
-1. Create `samples/Greet.cs`. Give it its own namespace (`namespace GreetSample;`): the editor
-   project compiles all the samples together.
-2. Add `Greet` to `ALL_SAMPLES` near the top of `build.sh`, and to `DOS_SAMPLES` if it should build
-   for DOS. For `./test.sh` to run it, also add it to `SAMPLES` in `test.sh`, with the output it
-   should print in `tests/expected/Greet.txt`.
-3. `./build.sh Greet && ./run.sh Greet`.
+In a project of your own, any `.cs` file next to the `.csproj` is part of the program, as in .NET. In
+this repository, `build.sh` and `test.sh` build and test the samples they list by name: a new
+sample goes in both lists, with the output it should print in `tests/expected/<Sample>.txt`.
+[CONTRIBUTING.md](https://github.com/OnurGumus/zero-csharp/blob/master/CONTRIBUTING.md#tests) says
+how the tests check it.
 
 Next: the same program [on WebAssembly](webassembly.html).
