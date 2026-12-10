@@ -171,8 +171,9 @@ namespace Internal.Runtime
         // how it varies: 1 covariant (out T), 2 contravariant (in T), 0x20
         // only for arrays (IList<T> and ICollection<T>: a string[] is an
         // IList<object>, a List<string> isn't).
+        // (The same slot GenericDefinition reads, so it shares that code.)
         internal byte* GenericVariance
-            => (_flags & GenericVarianceFlag) != 0 && !IsGeneric ? ReadOptionalField(GenericDefinitionField) : null;
+            => (_flags & GenericVarianceFlag) != 0 && !IsGeneric ? (byte*)GenericDefinition : null;
 
         // A generic definition's base size is its number of type parameters.
         // With one, the field after the definition is the argument itself;

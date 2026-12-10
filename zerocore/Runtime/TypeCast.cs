@@ -217,17 +217,12 @@ namespace System.Runtime
             return false;
         }
 
+        // IList<T> and ICollection<T> have one type parameter, neither in
+        // nor out.
         private static bool IsArrayOnlyVariant(MethodTable* definition)
         {
             byte* variance = definition->GenericVariance;
-            if (variance == null)
-                return false;
-            for (int i = 0; i < definition->BaseSize; i++)
-            {
-                if ((variance[i] & 3) != 0)
-                    return false;
-            }
-            return true;
+            return variance != null && definition->BaseSize == 1 && (*variance & 3) == 0;
         }
 
         private static bool IsValueType(MethodTable* type) => type->IsValueType;
