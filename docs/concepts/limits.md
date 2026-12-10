@@ -26,7 +26,6 @@ libraries to `lib/`'s.
 | `Random`, `Random.Shared` | `Random` is a struct with .NET's method names; `new Random()` gives the same numbers on every run, and there is no `Shared` | Pass it by `ref`; `Random.FromClock()` for numbers that change ([Use random numbers](../how-to/system/use-random-numbers.html)) |
 | `HttpClient` | Not there | [`SslStream`](../how-to/network/use-https.html) over a `TcpClient` |
 | `PriorityQueue`, `LinkedList`, `SortedDictionary` | Not there; `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` are | `ArenaPriorityQueue`, `ArenaLinkedList` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
-| LINQ | Not there | [`lib/Seq.cs`](../how-to/memory/query-data.html), which allocates nothing |
 | `Avx2.IsSupported` checked at run time | A constant, decided when building | `ZeroInstructionSet` (`-m`): [Use SIMD](../how-to/speed/use-simd.html) |
 | Time zones other than the system's | No time zone database | UTC and the local zone ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
 | `Console.ForegroundColor`, cursor positions | Not there | Escape sequences, or the screen APIs of DOS, UEFI and the C64 |

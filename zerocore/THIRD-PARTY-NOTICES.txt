@@ -9,9 +9,10 @@ dotnet/runtime (https://github.com/dotnet/runtime), MIT license
 Code ported or adapted from the .NET runtime: System/SpanHelpers.cs,
 System/Buffers/NIndex.cs and NRange.cs, System/Numerics/Tensors/ (the
 tensor types, TensorShape, TensorOperation, the Tensor class and ScalarF.cs),
-and System/Collections/Generic/ArraySortHelper.cs and HashHelpers.cs (the
-sort List<T> uses, and the table sizes of Dictionary and HashSet), whose
-files keep .NET's license header.
+System/Collections/Generic/ArraySortHelper.cs and HashHelpers.cs (the
+sort List<T> uses, and the table sizes of Dictionary and HashSet), and
+System/Linq/ (LINQ to Objects, after System.Linq's Enumerable, Lookup and
+OrderedEnumerable), whose files keep .NET's license header.
 
 The MIT License (MIT)
 

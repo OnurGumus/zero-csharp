@@ -11,7 +11,7 @@ the base class library you reach for is here under its .NET name, with .NET's re
 `Dictionary`, `string.Format`, `File`, `DateTime`, `Utf8JsonWriter`, `Task` and `async`.
 
 So the first thing to know is that **ordinary .NET code works**. Write it the way you would for
-.NET, and it builds and runs. What changes is underneath, and four differences matter from the
+.NET, and it builds and runs. What changes is underneath, and three differences matter from the
 first day:
 
 1. **Nothing is freed for you.** There is no garbage collector: `new`, a string built with `+`, a
@@ -25,14 +25,6 @@ first day:
 3. **There is no reflection.** Code that looks at types while running (`JsonSerializer` without a
    context, `Activator.CreateInstance`, `GetProperties`) is written by a source generator at build
    time instead, as NativeAOT already asks.
-4. **There is no `System.Linq` yet.** A file with `using System.Linq;` doesn't compile, and this
-   is the one most .NET code meets first. `lib/`'s queries take its place for most uses: start a
-   query with `AsQuery()`, and `Where`, `Select`, `Sum` and query syntax follow, allocating
-   nothing; `OrderBy`, `GroupBy` and `ToList` take an arena to build their results in
-   ([Query data](../how-to/memory/query-data.html)). `OrderBy` sorts only items with no
-   references in them, so to sort strings, or pairs that hold one, copy them into a `List<T>` and
-   call `Sort`, as [Your first port](first-port.html) does.
-
 ```text
   .NET                              zero mode
   ----                              ---------
@@ -40,7 +32,7 @@ first day:
   GC collects it later      ->      an arena frees it, when you add one
   try { } catch (E e) { }   ->      var e = Catch.Run(() => { });
   reflection, Emit          ->      source generators
-  using System.Linq; .Where ->      items.AsQuery().Where(...)
+  LINQ, list.Where(...)     ->      the same; AsQuery() to allocate nothing
   Task.Run, async/await     ->      the same names, on fibers in one thread
 ```
 

@@ -44,38 +44,25 @@ static Dictionary<string, int> CountWords(string path)
 }
 ```
 
-The report is where the one change is. On .NET you'd sort with LINQ:
-
-```csharp no-sample
-var sorted = counts.OrderByDescending(p => p.Value)
-                   .ThenBy(p => p.Key, StringComparer.Ordinal)
-                   .Take(top);
-```
-
-Zero mode has no `System.Linq`. `lib/`'s queries have `OrderByDescending` and `Take`
-([Query data](../how-to/memory/query-data.html)), but they sort only items without references in
-them, and a `KeyValuePair<string, int>` holds a string. So the port copies the pairs into a `List`
-and sorts that, which builds for .NET too:
+The report sorts the counts with LINQ, as on .NET; `System.Linq` is here with .NET's results:
 
 <!-- sample: samples/FirstPort.cs report -->
 ```csharp
 static string Report(string path, int top)
 {
     Dictionary<string, int> counts = CountWords(path);
-    // .NET: counts.OrderByDescending(p => p.Value).ThenBy(p => p.Key)
-    var sorted = new List<KeyValuePair<string, int>>(counts);
-    sorted.Sort(static (x, y) => x.Value != y.Value
-        ? y.Value.CompareTo(x.Value)
-        : string.CompareOrdinal(x.Key, y.Key));
+    var common = counts.OrderByDescending(p => p.Value)
+                       .ThenBy(p => p.Key, StringComparer.Ordinal)
+                       .Take(top);
 
     string report = $"{counts.Count} different words in {path}\n";
-    for (int i = 0; i < top && i < sorted.Count; i++)
-        report += $"  {sorted[i].Key,-5} {sorted[i].Value,2}\n";
+    foreach (var (word, n) in common)
+        report += $"  {word,-5} {n,2}\n";
     return report;
 }
 ```
 
-The rest is as in .NET too: `$"..."` with alignments, `+=` on a string, a `static` lambda. `Main` calls
+The rest is as in .NET too: `$"..."` with alignments, `+=` on a string, lambdas, deconstruction. `Main` calls
 it once:
 
 <!-- sample: samples/FirstPort.cs run-once -->
@@ -94,7 +81,7 @@ Console.Write(Report(Notes, 3));
 
 Every object the program made with `new` is still there when it ends: the text, the words, the
 dictionary and its arrays, the list, each piece of the report. There is no garbage collector, and
-nothing else frees them. One call to `Report` leaves about 3 KB on the heap.
+nothing else frees them. One call to `Report` leaves about 3.5 KB on the heap.
 
 For a program that runs once and ends, that costs nothing: the system takes all of a program's
 memory back when it ends, as it would from a .NET program. Don't add arenas to it.
@@ -102,7 +89,7 @@ memory back when it ends, as it would from a .NET program. Don't add arenas to i
 ## Step 2: free each round
 
 The leak matters when the work repeats: a loop, a server that answers request after request, a
-program that redoes the report each time the file changes. Each round leaves its 3 KB behind, and
+program that redoes the report each time the file changes. Each round leaves its 3.5 KB behind, and
 the program grows until it ends or runs out of memory. `GC.GetTotalAllocatedBytes` shows it:
 
 <!-- sample: samples/FirstPort.cs loop-leaks -->
@@ -122,7 +109,7 @@ When the program ends it lists what was never freed, biggest first, with where i
 program on arm64 Linux, shortened:
 
 ```text
-never freed: 2992472 bytes in 51112 allocations
+never freed: 3569680 bytes in 60131 allocations
   432000 bytes in 1000 allocations
    at ...Dictionary_2<System___Canon__Int32>__Resize +0x3c
    at FirstPort_FirstPortSample_Program__CountWords +0xc0
@@ -131,7 +118,7 @@ never freed: 2992472 bytes in 51112 allocations
    at FirstPort_FirstPortSample_Program__CountWords +0x68
   384000 bytes in 3000 allocations
    at String__Concat_10 +0x50
-   at FirstPort_FirstPortSample_Program__Report +0x1c8
+   at FirstPort_FirstPortSample_Program__Report +0x21c
 ```
 
 ([Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) explains the report.

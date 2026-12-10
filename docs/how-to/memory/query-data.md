@@ -5,11 +5,13 @@ index: 6
 
 # Query data without allocating
 
-There is no `System.Linq` in zero mode: `using System.Linq;` doesn't compile, and neither does
-`numbers.Where(...)` on an array or a `List<T>`. .NET's LINQ wouldn't fit if it were there: each
-operator allocates an iterator, each lambda that captures a variable allocates a closure, and
-without a garbage collector none of that memory comes back. A query in a loop would make the
-program grow until it runs out.
+`System.Linq` works in zero mode as it does in .NET: `using System.Linq;` and
+`orders.Where(o => o.Total > 100).OrderBy(o => o.Name).ToList()` build and give .NET's results. It
+also allocates as it does in .NET: each operator makes an iterator, each lambda that captures a
+variable makes a closure, and `ToList` a list. Without a garbage collector none of that comes back
+on its own. Once, that is fine; in a loop, run the query inside an
+[object scope](run-dotnet-code-in-an-arena.html), or write it with this page's queries, which
+allocate nothing while they run.
 
 `lib/Seq.cs` has the common operators with LINQ's names (`Where`, `Select`, `Count`, `LongCount`,
 `Sum`, `Min`, `Max`, `Average`, `MinBy`, `MaxBy`, `Any`, `All`, `Take`, `Skip`, `Aggregate`,
@@ -24,7 +26,7 @@ operators that have to keep items while they work (`ToList`, `GroupBy`, `CountBy
 
 | LINQ | Here |
 |---|---|
-| `using System.Linq;` | nothing to add: `lib/` is referenced; start each query with `AsQuery()` |
+| `using System.Linq;` | keep it, or not: `lib/` is referenced; start each query with `AsQuery()` |
 | `xs.Where(f).Select(g)` | `xs.AsQuery().Where(f).Select(g)`; mark the lambdas `static` |
 | a lambda that captures `limit` | `Where(limit, static (l, x) => x > l)`, or a [struct](#make-a-query-as-fast-as-a-loop) |
 | `Count`, `Sum`, `Min`, `Max`, `Average`, `MinBy`, `MaxBy`, `Any`, `All`, `Aggregate` | the same names |
@@ -34,12 +36,11 @@ operators that have to keep items while they work (`ToList`, `GroupBy`, `CountBy
 | `OrderBy`, `ThenBy`, `Distinct`, `GroupBy`, `Join` | the same, with an arena first |
 | `new { o.Id, o.Name }` | a tuple: `(o.Id, o.Name)` |
 | `AsParallel()` (PLINQ) | `AsQuery().AsParallel()`, for `Sum`, `Count`, `Min` and `Max` |
-| `Single`, `Last`, `ElementAt`, `ToArray`, `SelectMany`, `Zip`, `Concat`, `Reverse`, `Contains`, `SequenceEqual`, `TakeWhile`, `SkipWhile`, `Chunk`, `Union`, `Intersect`, `Except`, `OfType`, `Cast` | not there: write the loop, or use the span methods (`span.Contains(x)`, `span.Reverse()`, `SequenceEqual`) |
+| `Single`, `Last`, `ElementAt`, `ToArray`, `SelectMany`, `Zip`, `Concat`, `Reverse`, `Contains`, `SequenceEqual`, `TakeWhile`, `SkipWhile`, `Chunk`, `Union`, `Intersect`, `Except`, `OfType`, `Cast` | not in `Seq`: use `System.Linq`'s, write the loop, or use the span methods (`span.Contains(x)`, `span.Reverse()`, `SequenceEqual`) |
 
-On the .NET target (`ZeroTarget=dotnet`), .NET's own LINQ is there too, and the same code builds:
-`lib/` leaves `Where`, `Select` and `AsParallel` on arrays, spans, strings and .NET's collections to
-.NET's LINQ, so code written for .NET keeps compiling, and `AsQuery()` starts this library's
-queries on both.
+`System.Linq` and `AsQuery()` live side by side, in zero mode and on the .NET target alike:
+`orders.Where(...)` is LINQ's and allocates, `orders.AsQuery().Where(...)` is this library's and
+doesn't. In zero mode, LINQ's `Enumerable` is part of zerocore; on .NET it is .NET's own.
 
 ## Write a query
 

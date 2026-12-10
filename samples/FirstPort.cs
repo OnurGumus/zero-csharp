@@ -1,8 +1,8 @@
 // Example: a small .NET console program brought to zero mode in steps, for
 // docs/from-dotnet/first-port.md. It counts the words of a text file and
 // prints the most common ones.
-// Step 1: the program as written for .NET; only its sort changed. It works,
-//         and leaks: nothing it makes with new is ever freed.
+// Step 1: the program as written for .NET, LINQ included, unchanged. It
+//         works, and leaks: nothing it makes with new is ever freed.
 // Step 2: the same work in a loop, first leaking on every round, then in an
 //         object scope that frees each round's objects.
 // Step 3: a missing file, recovered from with Catch.Run where .NET would
@@ -13,6 +13,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace FirstPortSample;
 
@@ -52,15 +53,13 @@ public static class Program
     static string Report(string path, int top)
     {
         Dictionary<string, int> counts = CountWords(path);
-        // .NET: counts.OrderByDescending(p => p.Value).ThenBy(p => p.Key)
-        var sorted = new List<KeyValuePair<string, int>>(counts);
-        sorted.Sort(static (x, y) => x.Value != y.Value
-            ? y.Value.CompareTo(x.Value)
-            : string.CompareOrdinal(x.Key, y.Key));
+        var common = counts.OrderByDescending(p => p.Value)
+                           .ThenBy(p => p.Key, StringComparer.Ordinal)
+                           .Take(top);
 
         string report = $"{counts.Count} different words in {path}\n";
-        for (int i = 0; i < top && i < sorted.Count; i++)
-            report += $"  {sorted[i].Key,-5} {sorted[i].Value,2}\n";
+        foreach (var (word, n) in common)
+            report += $"  {word,-5} {n,2}\n";
         return report;
     }
     // docs:end
