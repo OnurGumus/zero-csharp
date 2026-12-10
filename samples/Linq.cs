@@ -123,6 +123,11 @@ public static class Program
         Show("Cast to its own type is the same", ReferenceEquals(names.Cast<string>(), names));
         List<object> objects = ["p", "q"];
         Show("Cast<string> from objects", objects.Cast<string>());
+        // Only arrays vary through ICollection<T> and IList<T> (zero mode
+        // stopped here, taking them for variant).
+        Show("a List<string> is an ICollection<object>", (object)names is ICollection<object>);
+        Show("a List<string> is an IList<object>", (object)names is IList<object>);
+        Show("a List from an iterator", new List<int>(Numbers(3)).Count);
         Show("AsEnumerable", numbers.AsEnumerable().Where(x => x < 3));
         Show("Index", "abc".Index());
         Show("Where over an iterator", Numbers(10).Where(x => x % 3 == 0));
