@@ -136,8 +136,10 @@ compiles.
   `IEquatable<T>` ([Limits](../concepts/limits.html)).
 - **A `Type` has no name.** `typeof` and `GetType()` compare types; a class without its own
   `ToString` prints `object`.
-- **Generic variance aborts**: an `IEnumerable<string>` used as an `IEnumerable<object>` ends the
-  program with a message. Arrays are covariant as in .NET: a `string[]` is an `object[]`.
+- **Generic variance aborts**: a `List<string>` passed where an `IEnumerable<object>` is expected
+  compiles, but the first call through it (`foreach`, `Count()`) ends the program with a message.
+  Pass `names.Cast<object>()` instead ([#528](https://github.com/OnurGumus/zero-csharp/issues/528)).
+  Arrays are covariant as in .NET: a `string[]` is an `object[]`.
 - **`Avx2.IsSupported` is a constant**, `true` only when the build names the instruction set.
 - **`[ModuleInitializer]` doesn't run** on the C64, the Commander X16, the microcontrollers or in a
   native library.

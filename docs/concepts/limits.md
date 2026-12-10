@@ -21,7 +21,7 @@ libraries to `lib/`'s.
 | Reflection, `Type.Name`, `Activator` | A `Type` only compares; a class without its own `ToString` prints `object` | Source generators: `JsonSerializer`'s and `XmlSerializer`'s work that way ([Turn objects into JSON and back](../how-to/text/serialize-json.html)) |
 | `Thread`, `Thread.Sleep` | No `Thread` class | [`Parallel.For`](../how-to/concurrency/run-in-parallel.html), `Task.RunOnThread`, and `Fiber.Sleep` or `await Task.Delay` on [fibers](../how-to/concurrency/use-fibers.html) |
 | The thread pool | `Task.Run` starts a fiber on the same thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
-| Generic variance (`IEnumerable<string>` as `IEnumerable<object>`) | The cast or call stops the program with a message saying so; array covariance works | Convert explicitly, or use the exact type |
+| Generic variance (`IEnumerable<string>` as `IEnumerable<object>`) | The cast or call stops the program with a message saying so; array covariance works ([#528](https://github.com/OnurGumus/zero-csharp/issues/528)) | `list.Cast<object>()`, or the exact type |
 | Boxing a `Nullable<T>` (`object o = (int?)5`) | Stops the program | Keep it unboxed; test `HasValue` |
 | `Random`, `Random.Shared` | `Random` is a struct with .NET's method names; `new Random()` gives the same numbers on every run, and there is no `Shared` | Pass it by `ref`; `Random.FromClock()` for numbers that change ([Use random numbers](../how-to/system/use-random-numbers.html)) |
 | `HttpClient` | Not there | [`SslStream`](../how-to/network/use-https.html) over a `TcpClient` |
