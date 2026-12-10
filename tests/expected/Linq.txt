@@ -13,6 +13,7 @@ Cast<string> from objects: p q
 a List<string> is an ICollection<object>: False
 a List<string> is an IList<object>: False
 a List from an iterator: 3
+Cast<object> of a List<string>: 2
 AsEnumerable: 1 2
 Index: (0, a) (1, b) (2, c)
 Where over an iterator: 3 6 9

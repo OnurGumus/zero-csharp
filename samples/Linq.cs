@@ -128,6 +128,9 @@ public static class Program
         Show("a List<string> is an ICollection<object>", (object)names is ICollection<object>);
         Show("a List<string> is an IList<object>", (object)names is IList<object>);
         Show("a List from an iterator", new List<int>(Numbers(3)).Count);
+        // Zero mode can't call through IEnumerable<object> e = names (#528);
+        // Cast<object>() gives the same sequence without variance.
+        Show("Cast<object> of a List<string>", names.Cast<object>().Count());
         Show("AsEnumerable", numbers.AsEnumerable().Where(x => x < 3));
         Show("Index", "abc".Index());
         Show("Where over an iterator", Numbers(10).Where(x => x % 3 == 0));
