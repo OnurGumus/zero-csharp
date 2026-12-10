@@ -1,0 +1,126 @@
+// Test: what .NET's LINQ (zerocore/System/Linq) throws, caught with
+// Catch.Run: each exception's type and message, as .NET 11's, printed so that
+// dotnet/test.sh can run this same file against the real System.Linq. Also
+// when it throws: a missing argument at once, a bad item only when the query
+// is read. Not on WebAssembly: Catch.Run can't jump back there.
+// Build: ./build.sh LinqErrors
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace LinqErrorsSample;
+
+public static class Program
+{
+    static readonly int[] s_numbers = [1, 2, 3];
+    static readonly int[] s_none = [];
+    static readonly IEnumerable<int> s_nullSource = null;
+    static readonly Func<int, bool> s_nullPredicate = null;
+    static readonly Func<int, int> s_nullSelector = null;
+
+    static IEnumerable<int> Numbers(int count)
+    {
+        for (int i = 1; i <= count; i++)
+            yield return i;
+    }
+
+    // The exception's type, by name (zero mode has no reflection).
+    static string Kind(Exception e) =>
+        e is ArgumentNullException ? "ArgumentNullException"
+        : e is ArgumentOutOfRangeException ? "ArgumentOutOfRangeException"
+        : e is ArgumentException ? "ArgumentException"
+        : e is ObjectDisposedException ? "ObjectDisposedException"
+        : e is InvalidOperationException ? "InvalidOperationException"
+        : e is OverflowException ? "OverflowException"
+        : e is DivideByZeroException ? "DivideByZeroException"
+        : e is NotSupportedException ? "NotSupportedException"
+        : e is InvalidCastException ? "InvalidCastException"
+        : "Exception";
+
+    static void Try(string name, Action body)
+    {
+        Exception e = Catch.Run(body);
+        Console.WriteLine(e == null ? $"{name}: no exception" : $"{name}: {Kind(e)}: {e.Message}");
+    }
+
+    public static int Main()
+    {
+        Try("Where, null source", () => s_nullSource.Where(x => x > 0));
+        Try("Where, null predicate", () => s_numbers.Where(s_nullPredicate));
+        Try("Select, null selector", () => s_numbers.Select(s_nullSelector));
+        Try("SelectMany, null selector", () => s_numbers.SelectMany((Func<int, IEnumerable<int>>)null));
+        Try("OrderBy, null key selector", () => s_numbers.OrderBy((Func<int, int>)null));
+        Try("ThenBy, null key selector", () => s_numbers.Order().ThenBy((Func<int, int>)null));
+        Try("GroupBy, null element selector", () => s_numbers.GroupBy(x => x, (Func<int, int>)null));
+        Try("Join, null inner", () => s_numbers.Join((int[])null, x => x, y => y, (x, y) => x));
+        Try("Join, null result selector", () => s_numbers.Join(s_numbers, x => x, y => y, (Func<int, int, int>)null));
+        Try("Zip, null second", () => s_numbers.Zip((int[])null));
+        Try("Concat, null first", () => s_nullSource.Concat(s_numbers));
+        Try("Aggregate, null func", () => s_numbers.Aggregate((Func<int, int, int>)null));
+        Try("ToDictionary, null key selector", () => s_numbers.ToDictionary((Func<int, int>)null));
+        Try("Sum, null source", () => s_nullSource.Sum());
+        Try("Count, null source", () => s_nullSource.Count());
+        Try("First, null source", () => s_nullSource.First());
+        Try("Contains, null source", () => s_nullSource.Contains(1));
+        Try("SequenceEqual, null second", () => s_numbers.SequenceEqual(null));
+        Try("Cast, null source", () => ((System.Collections.IEnumerable)null).Cast<int>());
+        Try("MinBy, null key selector", () => s_numbers.MinBy((Func<int, int>)null));
+        Try("Reverse, null array", () => ((int[])null).Reverse());
+
+        Try("First of nothing", () => s_none.First());
+        Try("First of an empty iterator", () => Numbers(0).First());
+        Try("First with no match", () => s_numbers.First(x => x > 5));
+        Try("Last of nothing", () => Numbers(0).Last());
+        Try("Last with no match", () => s_numbers.Last(x => x > 5));
+        Try("Single of nothing", () => s_none.Single());
+        Try("Single of many", () => s_numbers.Single());
+        Try("Single of many, an iterator", () => Numbers(2).Single());
+        Try("Single with no match", () => s_numbers.Single(x => x > 5));
+        Try("Single with two matches", () => s_numbers.Single(x => x > 1));
+        Try("SingleOrDefault of many", () => s_numbers.SingleOrDefault());
+        Try("SingleOrDefault with two matches", () => s_numbers.SingleOrDefault(x => x > 1));
+        Try("ElementAt 5 of an iterator", () => Numbers(3).ElementAt(5));
+        Try("ElementAt -1 of an iterator", () => Numbers(3).ElementAt(-1));
+        Try("ElementAt 5 of a list", () => new List<int> { 1 }.ElementAt(5));
+        Try("ElementAt ^5 of an iterator", () => Numbers(3).ElementAt(^5));
+        Try("Min of nothing", () => s_none.Min());
+        Try("Max of no doubles", () => Numbers(0).Select(x => (double)x).Max());
+        Try("Min of no decimals", () => new decimal[0].Min());
+        Try("MaxBy of no ints", () => s_none.MaxBy(x => x));
+        Try("Min of no strings", () => new string[0].Min());
+        Try("Min of no int?", () => new int?[0].Min());
+        Try("Average of nothing", () => s_none.Average());
+        Try("Average of no floats", () => new float[0].Average());
+        Try("Aggregate of nothing", () => s_none.Aggregate((a, b) => a + b));
+        Try("an OrderBy's First of nothing", () => s_none.OrderBy(x => x).First());
+        Try("an OrderBy's Last of nothing", () => s_none.OrderBy(x => x).Last());
+
+        Try("Sum past int.MaxValue", () => new[] { int.MaxValue, 1 }.Sum());
+        Try("Sum past long.MinValue", () => new[] { long.MinValue, -1 }.Sum());
+        Try("Sum of int? past int.MaxValue", () => new int?[] { int.MaxValue, null, 1 }.Sum());
+        Try("Average past long.MaxValue", () => new[] { long.MaxValue, 1 }.Average());
+        Try("Sum of floats past float.MaxValue", () => Console.WriteLine(new[] { float.MaxValue, float.MaxValue }.Sum()));
+
+        Try("Chunk 0", () => s_numbers.Chunk(0));
+        Try("Range, negative count", () => Enumerable.Range(0, -1));
+        Try("Range past int.MaxValue", () => Enumerable.Range(int.MaxValue, 2));
+        Try("Repeat, negative count", () => Enumerable.Repeat("x", -1));
+        Try("ToDictionary, a key twice", () => new[] { "a", "b", "a" }.ToDictionary(s => s));
+        Try("ToDictionary, a null key", () => new[] { "a", null }.ToDictionary(s => s));
+        Try("CountBy, a null key", () => new[] { "a", null }.CountBy(s => s).ToList());
+        Try("a group can't change", () => ((IList<int>)s_numbers.GroupBy(x => x).First()).Add(4));
+        Try("a group's item past its end", () => Console.WriteLine(((IList<int>)s_numbers.GroupBy(x => 0).First())[3]));
+
+        // Arguments are checked when the query is made; the items only when
+        // it is read.
+        IEnumerable<int> divided = null;
+        Try("making a query that will throw for 0", () => divided = new[] { 1, 0 }.Select(x => x == 0 ? throw new ArgumentException("zero") : 10 / x));
+        Try("reading it", () => divided.ToList());
+        Try("reading it again", () => divided.Count());
+        IEnumerable<int> first = null;
+        Try("making a First that has nothing", () => first = s_none.Where(x => x > 0));
+        Try("asking for it", () => first.First());
+        return 0;
+    }
+}

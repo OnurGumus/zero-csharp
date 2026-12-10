@@ -12,9 +12,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-#if ZERO_DOTNET
 using System.Linq; // .NET's LINQ beside this library's: see DotNetLinqStillWorks
-#endif
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
@@ -230,14 +228,13 @@ public static class Program
     static long CollectionQueries(Dictionary<int, int> byId, HashSet<int> set)
         => byId.AsQuery().Where(static p => p.Key > 2).Select(static p => (long)p.Value * p.Value).Sum() + set.AsQuery().Max();
 
-    // On .NET, code written for .NET's own LINQ and PLINQ must still build
-    // and answer as there: none of this library's Where, Select or AsParallel
-    // may win over Enumerable's on an array, a string or a .NET collection,
-    // or the query would be a Query, with no OrderBy or ToList(). There's no
-    // System.Linq in zero mode, so there it passes.
+    // Code written for .NET's own LINQ must still build and answer as
+    // there, on .NET and in zero mode (zerocore/System/Linq): none of this
+    // library's Where, Select or AsParallel may win over Enumerable's on an
+    // array, a string or a .NET collection, or the query would be a Query,
+    // with no OrderBy or ToList(). PLINQ is .NET's only.
     static bool DotNetLinqStillWorks()
     {
-#if ZERO_DOTNET
         var list = new List<int> { 3, 1, 2 };
         int[] array = { 5, 4, 6 };
         var dict = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
@@ -246,15 +243,15 @@ public static class Program
         int[] doubled = array.Select(x => x * 2).ToArray();
         IEnumerable<char> letters = "a1b".Where(char.IsLetter);
         int[] values = dict.Select(p => p.Value).ToArray();
+        IEnumerable<int> big = from x in array where x > 4 select x;
+        bool linq = sorted.SequenceEqual(new[] { 2, 3 }) && doubled.Length == 3 && letters.Count() == 2
+            && values.Sum() == 3 && big.ToArray().Length == 2 && set.Where(x => x > 1).Distinct().Count() == 2;
+#if ZERO_DOTNET
         List<int> fromParallel = list.AsParallel().Where(x => x > 1).ToList();
         int parallelSum = array.AsParallel().Select(x => x).Sum();
-        IEnumerable<int> big = from x in array where x > 4 select x;
-        return sorted.SequenceEqual(new[] { 2, 3 }) && doubled.Length == 3 && letters.Count() == 2
-            && values.Sum() == 3 && fromParallel.Count == 2 && parallelSum == 15 && big.ToArray().Length == 2
-            && set.Where(x => x > 1).Distinct().Count() == 2;
-#else
-        return true;
+        linq = linq && fromParallel.Count == 2 && parallelSum == 15;
 #endif
+        return linq;
     }
 
     static long ListQueries(List<int> items)
@@ -898,7 +895,7 @@ public static class Program
         foreach (int id in from order in s_orders.AsQuery() where order.Amount > 100 select order.Id)
             ids = ids * 10 + id;
         Check("where and select", ids == 135);
-        Check(".NET's own LINQ still works on .NET", DotNetLinqStillWorks());
+        Check(".NET's own LINQ still works", DotNetLinqStillWorks());
         Section("query syntax");
 
         var (count, total) = Totals(s_orders, Opaque(7));
