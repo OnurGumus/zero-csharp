@@ -1,14 +1,40 @@
 ---
-title: Read environment variables and exit
+title: Read arguments, environment variables and exit
 index: 5
 ---
 
-# Read environment variables and exit
+# Read arguments, environment variables and exit
 
-`System.Environment` has the members of .NET's that make sense without a runtime:
-`GetEnvironmentVariable`, `Exit`, `ProcessorCount`, `TickCount64`, `ProcessPath` and `NewLine`. It is
-part of zerocore,
-so it works in every program, on every target. `samples/Env.cs` runs the examples below.
+A command-line tool learns what to do from its arguments and its environment (`tool --verbose
+input.txt`, `HOME`, `PATH`), and tells the shell how it went with its exit code. In .NET that is
+`Main(string[] args)`, `System.Environment` and `Environment.Exit`, and all three work here.
+`Environment` has the members of .NET's that make sense without a runtime: `GetEnvironmentVariable`,
+`Exit`, `ProcessorCount`, `TickCount64`, `ProcessPath` and `NewLine`. It is part of zerocore, so it
+works in every program, on every target. `samples/Env.cs` runs the examples below.
+
+## Read the command line
+
+`Main(string[] args)` gets the arguments, without the program's name, as in .NET. A program of
+top-level statements has `args` too:
+
+<!-- sample: samples/Env.cs args -->
+```csharp
+// "Env --exit 7": ends with that code, after a line with no newline.
+if (args.Length == 2 && args[0] == "--exit"
+    && Str.TryParse(args[1].AsSpan(), out int code))
+{
+    Console.Write($"exiting with {code}");
+    Environment.Exit(code);
+}
+```
+
+`./run.sh Env --exit 7` prints `exiting with 7` and ends with code 7. `Str.TryParse` reads a number
+from a span; `int.TryParse(args[1], out int code)` works too. Each argument is a string made once, at
+startup, and decoded from UTF-8 (on Windows they are read as UTF-16 first, so any character comes
+through). On WebAssembly they are what the runtime passes
+(`wasmtime run program.wasm a b`); on a microcontroller in QEMU they come from the host, through
+semihosting. `Environment.GetCommandLineArgs` and `Environment.CommandLine` aren't here: keep `args`
+from `Main`.
 
 ## Read an environment variable
 
@@ -59,12 +85,26 @@ is fine when the process is about to end anyway. Exit codes are 0 to 255 everywh
   capped, unlike `Parallel.ProcessorCount`, which is the number of threads `Parallel.For` uses.
 - **`Environment.TickCount64`**: milliseconds from the monotonic clock, counted from an arbitrary
   start: use it for differences only. Under wasmtime the clock starts with the program, so it can read
-  0 at first, where .NET counts from boot. For finer durations, use
-  `Clock.Monotonic`, in nanoseconds ([Use the clock](use-the-clock-and-random-numbers.html)).
+  0 at first, where .NET counts from boot. For finer durations, use `Stopwatch` or
+  `Clock.Monotonic`, in nanoseconds
+  ([Measure how long something takes](work-with-dates-and-times.html#measure-how-long-something-takes)).
 - **`Environment.ProcessPath`**: the full path of the program's executable, as in .NET, or `null`
   where the system can't say, such as on DOS, UEFI, the C64 and microcontrollers.
 - **`Environment.NewLine`**: `"\n"` on every target, the line ending `Console.WriteLine` writes. In .NET it is
   `"\r\n"` on Windows; here a program writes the same bytes everywhere, and Windows programs and consoles
   read `"\n"` fine.
 
-See also: [Read input from the user](../text/read-input.html), [Coming from .NET](../../from-dotnet/what-to-use-instead.html).
+## Not here, and what to use
+
+| .NET | Use instead |
+|---|---|
+| `Environment.GetCommandLineArgs()`, `CommandLine` | the `args` of `Main` |
+| `Environment.SetEnvironmentVariable`, `GetEnvironmentVariables` | nothing for your own process; a child gets its own with `ProcessStartInfo.Environment` ([Start programs](start-programs.html#environment-and-working-directory)) |
+| `Environment.CurrentDirectory` | `Directory.GetCurrentDirectory` and `SetCurrentDirectory` ([Work with paths and directories](work-with-paths-and-directories.html#the-current-directory)) |
+| `Environment.OSVersion`, `RuntimeInformation.OSDescription` | `OperatingSystem.IsLinux()`, `IsWindows()`, `IsMacOS()` and the rest, with .NET's answers (all false on DOS, UEFI, the C64 and microcontrollers); no versions |
+| `Environment.MachineName`, `UserName` | `GetEnvironmentVariable("HOSTNAME")` or `("USER")` (`"COMPUTERNAME"`, `"USERNAME"` on Windows), where the shell sets them |
+| `Environment.GetFolderPath`, `Path.GetTempPath` | `GetEnvironmentVariable("HOME")`, `("TMPDIR")` and the like |
+| `Environment.ExitCode` | return the code from `Main`, or call `Environment.Exit` |
+| `Environment.Is64BitProcess`, `StackTrace` | not here |
+
+See also: [Read input from the user](../text/read-input.html), [What to use instead](../../from-dotnet/what-to-use-instead.html).

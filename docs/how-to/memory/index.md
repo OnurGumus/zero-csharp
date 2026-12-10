@@ -5,17 +5,27 @@ index: 2
 
 # Memory and collections
 
+- [Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html): your `List<T>`, `Dictionary` and string code,
+  unchanged, inside an object scope that frees what it made; `Arena.CopyOut` to keep a result, and
+  caches filled on first use.
 - [Choose a collection](choose-a-collection.html): .NET's `List<T>` and `Dictionary`, or the arena
-  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, keys for objects, and copying a
-  collection into another arena.
-- [Keep a string](keep-a-string.html): copy a line or a scratch result into an arena that lives long
-  enough, and collect such strings in a list or map.
-- [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax over
-  spans with `lib/Seq.cs`, as fast as a loop or on every processor, tuples instead of anonymous
-  types, and checking that a loop allocates nothing.
+  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, how they differ, keys for
+  objects, and copying a collection into another arena.
+- [Use scratch memory](use-scratch-memory.html): `Arena.Scratch` for memory needed only while a call
+  runs, where .NET would use `ArrayPool` or a temporary `List<T>`: spans, lists, dictionaries and
+  text the compiler keeps from escaping.
+- [Keep a string](keep-a-string.html): copy a line, a scratch result or a string from an object
+  scope into an arena that lives long enough, and collect such strings in a list or map.
+- [Remove items one by one](remove-items-one-by-one.html): `Pool<T>` and `Handle<T>` for items that come and
+  go, handles that can't reach the wrong item, `ArenaLinkedList<T>`, and a road map example.
+- [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax with
+  `lib/Seq.cs` in place of LINQ, as fast as a loop or on every processor, tuples instead of
+  anonymous types, and checking that a loop allocates nothing.
 - [Pass structs by reference](pass-structs-by-ref.html): allocate a struct in an arena, pass it with
   `ref` and `in`, return a ref, and keep the ref from outliving a list's buffer or an arena scope.
 - [Free memory yourself](free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
-  its own lifetime, a struct that frees it with `using`, and what nothing checks.
-- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, `GuardPages` and
-  `GuardOverruns`, name your arenas, and see what the library stops the program for.
+  its own lifetime, a struct that frees it with `using`, what differs from .NET and what nothing
+  checks.
+- [Catch arena mistakes](catch-arena-mistakes.html): the checks Debug builds turn on (`Arena.DebugChecks`,
+  `GuardPages`, `GuardOverruns`), naming arenas, budgets, and the reports that find leaks and the
+  places that keep allocating.

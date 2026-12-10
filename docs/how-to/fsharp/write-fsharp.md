@@ -10,10 +10,10 @@ small native program, for the same targets. Records, unions, pattern matching, c
 `seq { }`, `Map`, `Set`, `decimal` and `printf` work. The program has no .NET runtime and no garbage collector,
 the same as a C# zero program.
 
-This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)),
-from version 0.12.0: 0.11.0 and earlier have no F#, and `task`, `async`, agents and `arena { }`
-need 0.16.0. Its code comes from the SDK's tests, which
-build each program and check what it prints against .NET's F#.
+This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)).
+Its code comes from the SDK's tests, which build each program and check what it prints against
+.NET's F#. `task`, `async` and `MailboxProcessor` have a page of their own:
+[F# async, tasks and agents](fsharp-async-and-agents.html).
 
 ## Make a project
 
@@ -233,9 +233,16 @@ let numbers = seq {
         printfn "finally" }
 ```
 
+`ResizeArray` is .NET's `List<T>`, as in FSharp.Core, and `Dictionary` and `HashSet` come from
+`System.Collections.Generic`. From the next SDK release, `list.[i]` reads a list's item too, with
+FSharp.Core's errors for an index out of range.
+
 ## Read and write JSON with Thoth.Json
 
-C#'s `JsonSerializer` needs a source generator, which F# compilers don't run. F# programs use
+C#'s `JsonSerializer` gets its code from a source generator that reads C# `[JsonSerializable]`
+contexts. An F# project can run source generators (from the next SDK release; see
+[Generate code at build time](../libraries/generate-code-at-build-time.html#in-an-f-project)), but
+that one never sees F# types, so it has nothing to work on. F# programs use
 [Thoth.Json](https://thoth-org.github.io/Thoth.Json/) instead: decoders and encoders written as
 ordinary functions, with no reflection. `Thoth.Json.dll` comes with the SDK, made from Thoth's own
 source (`fsharp/thoth/`), and a program refers to it as to the packages Thoth.Json.Core and
@@ -283,9 +290,9 @@ Expecting an object with a field named `y` but instead got:
 `Encode.toString 0 (encodePoint p)` writes `{"x":1,"y":2}`; `Encode.toString 2` indents. Decoding
 runs on lib's `JsonDocument`, and encoding writes with its `Utf8JsonWriter`.
 
-What differs from the packages: there are no decoders or encoders for `Guid`, `Uri`, `bigint`,
-`DateTime`, `DateTimeOffset`, `TimeSpan` or enums (zerocore has no such types, or no way to parse
-them, and enums need reflection). And `Decoder<'T>` is an interface over lib's `JsonElement` alone,
+What differs from the packages: there are no decoders or encoders for `Guid`, `Uri`, `bigint` or
+enums, and no decoders for `DateTime`, `DateTimeOffset` or `TimeSpan` (their encoders are there).
+zerocore has no `Uri` or `bigint` and can't parse dates and times yet, and enums need reflection. And `Decoder<'T>` is an interface over lib's `JsonElement` alone,
 where Thoth's is generic over each backend's JSON type: a call to a generic method through an
 interface needs run-time support zero mode doesn't have. A program that only uses Thoth's functions
 doesn't notice.
@@ -316,121 +323,15 @@ let addDigits a b = option {
 
 `addDigits '3' '4'` is `Some 7` and `addDigits '3' 'x'` is `None`. Each `let!` passes the rest of the
 expression to `Bind` as a closure, an object like any other: in a loop that runs for long, open an
-object scope around it ([Free F# values with a scope](#free-f-values-with-a-scope)).
+object scope around it ([Free F# values with an arena scope](#free-f-values-with-an-arena-scope)).
 
 ## Wait without blocking: task, async and agents
 
-`task { }`, `async { }` and `MailboxProcessor` work, on the library's fibers and tasks, the same
-ones C#'s `async` and `await` use ([Use fibers](../concurrency/use-fibers.html#use-async-and-await)). A `task`
-starts at once and gives a `Task`; `let!` and `do!` wait for a `Task`, a `Task<'T>`, an `Async`, a
-`ValueTask` (a channel's `SendAsync`), `Task.Yield()` or what `ConfigureAwait` returns. .NET events
-work too: `timer.Elapsed.Add(fun _ -> ...)` subscribes, as in .NET.
-
-<!-- sample: sdk/test/fixtures/fsasync/Program.fs task -->
-```fsharp
-open System.Threading.Tasks
-
-let addLater (a: int) (b: int) =
-    task {
-        do! Task.Delay 10
-        return a + b
-    }
-```
-
-An `async` computation runs when it's started, and passes its cancellation token on to what it
-waits for:
-
-<!-- sample: sdk/test/fixtures/fsasync/Program.fs async -->
-```fsharp
-let square (i: int) =
-    async {
-        do! Async.Sleep(i * 10)
-        return i * i
-    }
-```
-
-<!-- sample: sdk/test/fixtures/fsasync/Program.fs async-run -->
-```fsharp
-let squares =
-    Async.Parallel [ for i in 1..5 -> square i ]
-    |> Async.RunSynchronously
-printfn "parallel: %s" (String.concat "," (Array.map string squares))
-```
-
-The five squares wait at the same time, so that takes 50 ms, not 150. `Async.Start`,
-`StartImmediate`, `StartAsTask`, `StartChild`, `Sequential`, `Sleep`, `AwaitTask`,
-`FromContinuations` and cancellation work as in .NET.
-
-A `MailboxProcessor` takes the messages posted to it one at a time. `Receive`, `TryReceive`,
-`Scan`, `PostAndReply` and `PostAndAsyncReply` work, with timeouts:
-
-<!-- sample: sdk/test/fixtures/fsasync/Program.fs mailbox -->
-```fsharp
-type Msg =
-    | Add of int
-    | Get of AsyncReplyChannel<int>
-
-let counter =
-    MailboxProcessor.Start(fun inbox ->
-        let rec loop total : Async<unit> =
-            async {
-                let! msg = inbox.Receive()
-                match msg with
-                | Add n -> return! loop (total + n)
-                | Get reply ->
-                    reply.Reply total
-                    return! loop total
-            }
-        loop 0)
-
-for i in 1..100 do
-    counter.Post(Add i)
-printfn "counter: %d" (counter.PostAndReply Get)
-```
-
-`try ... with` catches what's thrown inside, before or after a wait, with zero mode's
-`Catch.Run` ([Recover from errors](../errors/recover-from-errors.html)) underneath:
-
-<!-- sample: sdk/test/fixtures/fsasync/Program.fs async-errors -->
-```fsharp
-let fetch (name: string) =
-    async {
-        do! Async.Sleep 5
-        if name = "" then failwith "no name"
-        return name.Length
-    }
-
-let safeFetch name =
-    async {
-        try
-            return! fetch name
-        with e ->
-            printfn "failed: %s" e.Message
-            return -1
-    }
-```
-
-`try ... finally` and `use` run when the body throws or is canceled, too. `Async.Catch` gives a
-`Choice`, `RunSynchronously` throws what the computation didn't catch, and so does awaiting a child
-from `StartChild`; when one of `Parallel`'s computations throws, the others are canceled and
-`Parallel` throws it.
-
-An agent waiting for a message takes about 1 KB (the agent, its closures and what waits), not a
-thread or a fiber, so a program can have thousands. Where they differ from .NET:
-
-- **One thread.** Computations take turns where they wait, and nothing started runs until the
-  program waits: `RunSynchronously`, `PostAndReply`, `Task.Wait` or `Fiber.Run()`. When `Main`
-  returns, what's still waiting ends, as .NET's thread pool work does.
-- **Exceptions nothing catches.** In a `task` or a computation started with `StartAsTask`, one
-  faults the `Task`, and awaiting it throws the exception itself (zero mode has no
-  `AggregateException`, so `Async.AwaitTask` doesn't wrap it as .NET does). In `Async.Start`,
-  `StartImmediate` or an agent, one ends the program. There's no `MailboxProcessor.Error`: catch
-  inside the agent's loop.
-- **No `let mutable` across a wait in `task`.** Use a `ref` cell, as `async` already needs.
-- **Give an agent's loop its type** (`let rec loop n : Async<unit> = ...`) if you build with
-  `Optimize` false: without optimizing, the compiler makes a loop that only ever calls itself a
-  generic closure, which zero mode can't run. The default build is optimized and doesn't need it.
-- **Not on WebAssembly**, which has no fibers.
+`task { }`, `async { }` and `MailboxProcessor` work as in .NET, on the library's fibers and tasks
+rather than a thread pool: `Async.Parallel`, `RunSynchronously`, `PostAndReply`, cancellation and
+`try ... with` inside them included. [F# async, tasks and agents](fsharp-async-and-agents.html) shows
+them, what differs from .NET, and how an agent that runs for days gives each message a scope of its
+own.
 
 ## Delay a value with lazy
 
@@ -481,72 +382,33 @@ C# zero programs get the same `decimal`.
 
 There's no garbage collector: memory a program allocates is never given back. F# allocates more
 than you might think. Each list cell, closure, tuple, option, `seq` enumerator and `Map` update is an
-object, and so is every string `sprintf` and `+` make. A program that runs and ends, as a command-line
-tool does, can usually ignore this. One that loops for a long time, a game or a server, needs to give
-its memory a lifetime. F# gets the same three ways as C#, which
-[Memory](../../concepts/memory.html) explains in full; this section shows each from F#. `[<Struct>]`
-records, unions and tuples aren't objects, so they need none of it.
+object, and so is every string `sprintf` and `+` make. Write the program as you would for .NET
+first: it works, it just never frees. A program that runs and ends, as a command-line tool does,
+can usually leave it at that. One that loops for a long time, a game or a server, needs to give its
+memory a lifetime. `[<Struct>]` records, unions and tuples aren't objects, so they need none of it.
 
-An arena holds memory for one lifetime and frees it all at once. Lib's `ArenaList`, `Dict` and
-`StrBuilder` live in the arena you give them:
+F# gets the same three ways as C#, and [Memory without a GC](../../concepts/memory.html) shows each
+with an F# tab beside the C#:
 
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs arena -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// One arena per lifetime: this one holds a list for as long as it lives.
-let level = Arena.Create(1024un, "level")
-let scores = ArenaList<int>.Create(level)
-for s in [ 30; 10; 20 ] do
-    scores.Add s |> ignore
-printfn "%d scores, first %d" scores.Count (scores.Get 0)
-```
+- **Arenas** free everything made for one lifetime at once, and lib's `ArenaList`, `Dict` and
+  `StrBuilder` live in the arena you give them
+  ([Arenas free by lifetime](../../concepts/memory.html#arenas-free-by-lifetime)).
+- **Scratch memory** for a call, which the compiler keeps from leaving it
+  ([Temporary memory the compiler checks](../memory/use-scratch-memory.html);
+  what F# checks differently is [below](#temporary-memory-f-checks)).
+- **Object scopes**: `OpenObjectScope` sends ordinary `new`, and so every list, closure and option,
+  into an arena until the scope closes, and frees it then
+  ([Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena)).
 
-### Free F# values with a scope
+What follows is F#'s own: a builder that checks an object scope's rule, the mark F# writes where
+C# writes `unsafe`, and how F#'s rules for scratch memory differ.
 
-Ordinary F# code, with its lists, closures and options, allocates with `new`. Inside
-`OpenObjectScope` those objects go into the arena instead, and leaving the `use` block frees them.
-A loop that would leak on every round then leaks nothing:
+### Free F# values with an arena scope
 
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs object-scope -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// Each round's lists, closures and options go into the frame arena, and
-// closing the scope frees them: a thousand rounds leave nothing behind.
-let frame = Arena.Create(4096un, "frame")
-[<Safety "a round returns an int, and keeps nothing it made">]
-let round (n: int) =
-    use _ = frame.OpenObjectScope()
-    let evens =
-        [ 1 .. 100 ]
-        |> List.map (fun x -> x * 2)
-        |> List.filter (fun x -> x % 3 <> 0)
-    let rotated =
-        match evens with
-        | [] -> []
-        | first :: rest -> rest @ [ first ]
-    let zero = Some n |> Option.map (fun r -> r - n) |> Option.defaultValue 0
-    List.sum rotated + zero
-
-let first = round 0
-let before = GC.GetTotalAllocatedBytes()
-let mutable total = 0
-for n in 1 .. 1000 do
-    total <- total + round n
-let neverFreed = GC.GetTotalAllocatedBytes() - before
-printfn "total %d, first %d, never freed: %d bytes" total first neverFreed
-```
-
-That prints `never freed: 0 bytes`. Nothing may keep a reference to a value made inside the scope
-once it closes: not a module-level value, not a ref cell or a collection from outside. Here `round`
-returns an `int`, which is copied out. What the compiler keeps for you is safe, unlike in C#: fsc
-keeps each lambda that captures nothing, and each union case without fields such as `[]`, in a
-static field set by a static constructor, and static constructors allocate outside every scope. A
-lambda that captures something is a new object each time, in the arena, and nothing outside points at
-it. Set `Arena.DebugChecks <- true` while testing: closing a scope then stops the program if a static
-field points into the arena.
-
-`arena frame { ... }` does the same with the rule checked by the compiler where it can be: it opens
-the scope, frees it when the body ends, and lets out only a value that can't point into the arena.
-`return` takes a number, a `bool`, a `char`, an enum or a struct of those, which is copied out, or a
-string, which the builder copies out of the arena before freeing it:
+`arena frame { ... }` opens an object scope of the arena `frame` (made with
+`Arena.Create(4096un, "frame")`), frees it when the body ends, and lets out only a value that can't
+point into the arena. `return` takes a number, a `bool`, a `char`, an enum or a struct of those,
+which is copied out, or a string, which the builder copies out of the arena before freeing it:
 
 <!-- sample: sdk/test/fixtures/fsmemory/Program.fs arena-builder -->
 ```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
@@ -573,115 +435,15 @@ let describe (n: int) =
 
 Returning a list, a record, a closure or a struct with a string in it is a compile error (FS0041).
 What the compiler can't see is storing something made inside into something from outside: a ref
-cell, a collection or a mutable field (`let mutable` values can't be assigned from inside, as from
-any closure). So `arena`, like `OpenObjectScope`, is unsafe to call, and the function using it says
-why it's correct with `[<Safety>]` (next section). Write `arena frame { ... }` in one piece: the
-scope opens when `arena frame` is evaluated, and keeping that in a value and using it twice stops
-the program.
+cell, a collection, a mutable field, or a `let mutable` value from outside (which the compiler keeps
+in a ref cell once a closure assigns it). So `arena`, like `OpenObjectScope`, is unsafe to call, and
+the function using it says why it's correct with `[<Safety>]` (next section). Write
+`arena frame { ... }` in one piece: the scope opens when `arena frame` is evaluated, and keeping that
+in a value and using it twice stops the program. Set `Arena.DebugChecks <- true` while testing:
+closing a scope then stops the program if a static field points into the arena.
 
-### Give each message a scope
-
-`Async.InArena(frame, computation)` does the same for an `async` computation, across its waits:
-each piece of it, from a wait to the next, allocates in `frame`, whatever else runs in between, and
-the scope is freed when it ends. C# can't do this for an async method, whose continuations run
-under the dispatcher's allocator. In an agent it gives each message a scope of its own:
-
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs agent-arena -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-type Job =
-    | Work of int
-    | Describe of int * AsyncReplyChannel<string>
-    | Total of AsyncReplyChannel<int>
-
-let perMessage = Arena.Create(4096un, "message")
-
-// What one message needs: a list, a wait, a sum.
-let handle (n: int) =
-    async {
-        let squares = [ for i in 1 .. n -> i * i ]
-        do! Async.Sleep 1
-        return List.sum squares % 1000
-    }
-
-// Each message's work runs in its own scope of perMessage, across its waits,
-// and is freed when the message is done.
-[<Safety "a message's values stay in its scope; the agent keeps an int">]
-let startWorker () =
-    MailboxProcessor.Start(fun inbox ->
-        let rec loop (total: int) : Async<unit> =
-            async {
-                let! job = inbox.Receive()
-                match job with
-                | Work n ->
-                    let! part = Async.InArena(perMessage, handle n)
-                    return! loop (total + part)
-                | Describe(n, reply) ->
-                    let numbers = async {
-                        do! Async.Sleep 1
-                        let parts = [ for i in 1 .. n -> string i ]
-                        return String.concat "," parts }
-                    let! text = Async.InArena(perMessage, numbers)
-                    reply.Reply text
-                    return! loop total
-                | Total reply ->
-                    reply.Reply total
-                    return! loop total
-            }
-        loop 0)
-```
-
-The result follows `arena { }`'s rule: a number, a struct of numbers or a string (copied out). Here
-an agent left 1.1 KB behind per message instead of 3.1 KB: the list and its closures went into the
-arena, and what's left is the agent's own work for each message, `Receive` and the loop. There's
-no garbage collector, so an agent written this way still grows by that much per message, as any
-`async` code does at each `let!`: for one that runs for long, use `StartScoped` (below). Some things are made outside the arena on purpose, because they can outlive the message: the
-objects behind each wait, the timer behind `Sleep`, an agent's queue nodes, and the message and
-reply channel `PostAndReply` makes. A string reply is copied to where the waiting computation
-started. After a throw nothing is freed, so the exception stays readable until the arena is reset.
-Cancellation runs the `finally` parts, then frees the scope.
-
-`MailboxProcessor.StartScoped(frame, handler)` makes an agent that leaves nothing behind per
-message. The loop is the library's, made once: it takes each message, opens a scope of `frame`,
-calls `handler` with the message there (so the computation it returns, and every closure for its
-steps, is in the arena), and frees the scope when the handler is done, across its waits. Queue
-nodes are reused, and so is what the loop waits on. State lives outside the handler:
-
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs scoped-agent -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// The library runs this agent's loop: each message's handler gets a scope of
-// perMessage, across its waits, and the loop makes nothing per message.
-// State lives outside the handler.
-let seen = ref 0
-
-[<Safety "a message's values stay in its scope; only an int is kept">]
-let startSummer () =
-    MailboxProcessor<int>.StartScoped(perMessage, fun n ->
-        async {
-            let squares = [ for i in 1 .. n -> i * i ]
-            do! Async.SwitchToThreadPool() // a wait inside the scope
-            seen.Value <- seen.Value + List.sum squares % 1000
-        })
-```
-
-A thousand messages, each making a list and waiting once, leave 0 bytes behind. That's the agent's
-side. The message itself is made by whoever posts it, usually outside any arena: a number or a
-`[<Struct>]` union is copied into the queue and costs nothing, but an ordinary union case such as
-`Add 5`, a record or a string is an object, 24 bytes or more per message, never freed. Make message
-types `[<Struct>]` for an agent that runs for long. What the handler makes outside the arena counts
-too: `Async.Sleep`'s timer, or the message and channel of a `PostAndReply`, which allocates per
-call. A throw the handler doesn't catch ends the program, and canceling the
-agent's token stops it.
-
-`InArena` and `StartScoped` are unsafe to call, as `OpenObjectScope` is. Besides the usual rule, mind what you `Post`
-from inside the scope. A message made inside it, such as `Add 5`, is in the arena, so the agent
-must take it before the scope ends: wait for its reply inside the scope, or make the message
-outside. A `[<Struct>]` message is copied, and `PostAndReply` makes its message outside. With
-`Arena.DebugChecks` on, ending an `arena { }` or `InArena` scope stops the program if a message made
-inside it is still in an agent's queue.
-
-`OpenObjectScope` is one of the members C# marks `unsafe`: the compiler can't check that rule, so
-a C# caller has to wrap the call in an `unsafe` block. F# has no such block, and `round` carries a
-`[<Safety "...">]` attribute instead. The next section is about that.
+An agent can give each message a scope the same way, across its waits:
+[Give each message a scope](fsharp-async-and-agents.html#give-each-message-a-scope).
 
 ### Say why an unsafe call is safe
 
@@ -747,7 +509,7 @@ runs.
 ### Temporary memory F# checks
 
 `Arena.Scratch` runs a callback with a scope to allocate from, and frees what it allocated when the
-callback returns. What the callback works on goes in as an input, passed by value:
+callback returns. In F#, what the callback works on goes in as an input, passed by value:
 
 <!-- sample: sdk/test/fixtures/fsmemory/Program.fs scratch -->
 ```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
@@ -801,25 +563,6 @@ let inlineNeverFreed = GC.GetTotalAllocatedBytes() - inlineBefore
 printfn "inline: %d, something never freed: %b" lengths (inlineNeverFreed > 0L)
 ```
 
-The input is a copy, so a span passed that way still points at your items, and the callback can
-fill them:
-
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs scratch-fill -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// A span of yours that the callback fills: it gets a copy of the span,
-// which points at the same items.
-let squaresInto =
-    ScratchActionIn<Span<int>>(fun scratch output ->
-        let work = scratch.List<int>()
-        for i in 1 .. output.Length do
-            work.Add(i * i)
-        work.AsSpan().CopyTo(output))
-
-let squares: int[] = Array.zeroCreate 4
-Arena.Scratch(Span<int>(squares), squaresInto)
-printfn "squares %d %d %d %d" squares[0] squares[1] squares[2] squares[3]
-```
-
 Several results come back through a state passed by reference, with `&`. That form needs the
 delegate type written out:
 
@@ -854,112 +597,37 @@ with `[<IsByRefLike>]`) is an error, ZERO006, that names the callback. Pass a `r
 as above, where a copy can't carry anything out; a state passed by reference is a struct or a record
 of ordinary values.
 
-Lists and text that grow come from the scope too. Text takes strings, chars and numbers; a string to
-keep is copied out into an arena of yours:
-
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs scratch-list -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// Lists and text that grow, from the scope; the string to keep is copied
-// out into an arena of yours.
-let reportOf =
-    ScratchFunc<Arena, string>(fun scratch target ->
-        let evens = scratch.List<int>(4)
-        for i in 18 .. -2 .. 0 do
-            evens.Add i
-        evens.AsSpan().Sort()
-        let text = scratch.Text()
-        text.Append(evens.Count)
-        text.Append(" evens:")
-        for e in evens do
-            text.Append(' ')
-            text.Append(e)
-        text.Append(", half of them ")
-        text.Append(float evens.Count / 2.0)
-        text.ToArenaString(target))
-
-let mutable keep = Arena.Create(1024un, "keep")
-printfn "%s" (Arena.Scratch(&keep, reportOf))
-```
-
-C#'s `text.Append($"...")`, which formats straight into the text, has no F# counterpart: append the
-pieces, as here. `sprintf` works, but makes a string of its own first.
+The scope also gives lists and text that grow, as in C#
+([Scratch collections](../memory/use-scratch-memory.html#lists-text-and-dictionaries), with F# tabs). C#'s
+`text.Append($"...")`, which formats straight into the text, has no F# counterpart: append the
+pieces. `sprintf` works, but makes a string of its own first.
 
 ## Build for the Commodore 64
 
 An F# project builds for the C64 as a C# one does, with `-p:ZeroTarget=c64`
-([Build for the Commodore 64](../retro/build-for-c64.html)). `samples/Paddles.fs` is the paddle-and-ball game
-from that guide, in F#: 38 KB, 2 KB more than the C# one. Its test match ends the same way, to the
-frame, and allocates nothing while it plays. Struct unions do what C# has to write out by hand:
-
-<!-- sample: samples/Paddles.fs unions -->
-```fsharp no-check reason="part of samples/Paddles.fs: the SDK tests build it for the C64 and play its test match"
-// Who moves a paddle, and how fast.
-[<Struct>]
-type Controller =
-    | Human of humanSpeed: int
-    | Computer of computerSpeed: int
-
-// What a frame of play led to. A struct union keeps its case and fields in
-// the value itself, so the 50 outcomes a second are never allocated (zero
-// mode never frees memory). C# had to write this one out by hand.
-[<Struct>]
-type Outcome =
-    | InPlay
-    | HitWall
-    | HitPaddle of paddle: Side
-    | Scored of by: Side
-```
-
-Active patterns say where the ball is. Marked `[<return: Struct>]`, a partial active pattern returns
-a `voption` instead of an `option`, an object, so a match on it allocates nothing:
-
-<!-- sample: samples/Paddles.fs step -->
-```fsharp no-check reason="part of samples/Paddles.fs: the SDK tests build it for the C64 and play its test match"
-let step left right (m: Match) =
-    m.LeftTop <- move m.LeftTop left Left m
-    m.RightTop <- move m.RightTop right Right m
-    m.Ball <- { m.Ball with X = m.Ball.X + m.Ball.Dx; Y = m.Ball.Y + m.Ball.Dy }
-
-    let wall =
-        match m.Ball with
-        | OffWall ->
-            let ball = m.Ball
-            m.Ball <- { ball with Y = Court.clampBall ball.Y; Dy = -ball.Dy }
-            HitWall
-        | _ -> InPlay
-    let hit =
-        match m with
-        | AtPaddle Left -> bounce Left m
-        | AtPaddle Right -> bounce Right m
-        | _ -> wall
-    match m.Ball with
-    | PointFor side -> Scored side
-    | _ -> hit
-```
+([Build for the Commodore 64](../retro/build-for-c64.html)). `samples/Paddles.fs` is that guide's
+paddle-and-ball game in F#: 38 KB, 2 KB more than the C# one, and it allocates nothing while it
+plays. `[<Struct>]` unions hold each frame's outcome without allocating, and partial active patterns
+marked `[<return: Struct>]` return a `voption` instead of an `option`, so a match on them allocates
+nothing either.
 
 The C64 has about 50 KB for a program and its memory, and some F# costs more there than it looks:
 
-- **A lambda passed to a library function**, such as `String.iteri (fun i c -> ...)`, is a closure
-  class. On the title screen alone that came to 2 KB; a `for` loop costs nothing extra.
-- **`string` and `+` on numbers, and `printf`**, bring in number formatting. The game writes its
-  report with `Out.Write`, piece by piece.
-- **Sorting** (`Array.sortWith`, `Array.sort`, `List.sort` and the rest) adds about 6 KB to sort
-  numbers, and about 11 KB when `compare` orders tuples or records. It is a merge sort, which needs
-  a second array as big as the one it sorts, and `sort` and `sortWith` copy their input first: with
-  no garbage collector, both arrays stay allocated. `Array.sortInPlaceWith` saves the copy.
-- **An array comprehension** (`[| for x in xs do ... |]`) adds about 2 KB, and collects into an
-  array that doubles as it fills, then copies it. That array and every one it outgrew stay
-  allocated too: up to four times the result's size, besides the result. A `for` loop filling an
-  `Array.zeroCreate` array costs neither. **A list comprehension** (`[ for x in xs do ... ]`) adds
-  about 5 KB, F#'s list type with it, and allocates one list cell per item, nothing more.
-- **A function defined inside another one** that uses its values is a closure, made when the outer
-  one runs. The game's frame loop is a function of its own, so that playing allocates nothing.
-- **A module-level `let mutable`** keeps a static constructor in the program: the compiler can't
-  work it out at build time, so every function that reads or writes the value first checks that it
-  has run. In the language model (`samples/C64Llm`), two such values cost 2.8 KB of memory and 7%
-  of its speed. A field in a type, `[<DefaultValue>] static val mutable`, holds the same value with
-  nothing to run: it starts at zero. Module values that never change, set from constants, cost
-  nothing.
+- **A lambda passed to a library function** (`String.iteri (fun i c -> ...)`) is a closure class:
+  2 KB on the game's title screen alone. A `for` loop costs nothing extra.
+- **`string`, `+` on numbers and `printf`** bring in number formatting. Write with `Out.Write`,
+  piece by piece.
+- **Sorting** adds about 6 KB for numbers, 11 KB when `compare` orders tuples or records. It's a
+  merge sort with a second array, and `sort` and `sortWith` copy their input first; with no
+  garbage collector all of them stay allocated. `Array.sortInPlaceWith` saves the copy.
+- **Comprehensions**: an array one (`[| for ... |]`) adds about 2 KB and leaves every array it
+  outgrew allocated, up to four times the result; a list one adds about 5 KB and one cell per item.
+  A `for` loop filling `Array.zeroCreate` costs neither.
+- **A function inside another that uses its values** is a closure, made each time the outer one
+  runs.
+- **A module-level `let mutable`** keeps a static constructor, and every read checks that it has
+  run: 2.8 KB and 7% of the speed for two such values in `samples/C64Llm`. A
+  `[<DefaultValue>] static val mutable` field in a type holds the same value with nothing to run.
 
 ## Use libraries
 
@@ -1029,15 +697,15 @@ one with a `bool`) is an error, ZERO005, that names it.
 
 - **`%A`**, as above, and anything else that needs reflection.
 - **`MailboxProcessor.Error` and `AggregateException`**, and the other differences listed in
-  [Wait without blocking](#wait-without-blocking-task-async-and-agents).
+  [F# async, tasks and agents](fsharp-async-and-agents.html#what-differs-from.net).
 - **`asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh`.** The other math functions are there, and
   so are `Math.Asin` and the rest, which can stand in for them.
 - **Catching exceptions outside `async` and `task`.** There, `try ... with` compiles, but a raised
   exception ends the program with its message, as `throw` does in C# zero mode
   ([Limits](../../concepts/limits.html)). `Catch.result` gets it back
   ([Recover from errors](../errors/recover-from-errors.html)). `try ... finally` and `use` work.
-- **`dict` and `ResizeArray`.** .NET's `List`, `Dictionary` and `HashSet` are there, through
-  `System.Collections.Generic`; so are `Map`, `Set`, and the library's `Dict` and `ArenaList`
+- **`dict`.** .NET's `Dictionary` is there, through `System.Collections.Generic`, as are `List`
+  (`ResizeArray`) and `HashSet`; so are `Map`, `Set`, and the library's `Dict` and `ArenaList`
   ([Choose a collection](../memory/choose-a-collection.html)).
 - **Boxing a span**, as `span.GetType()` does: the IL isn't valid, and the build stops with ZERO015
   rather than build a program that would fail when the method runs.

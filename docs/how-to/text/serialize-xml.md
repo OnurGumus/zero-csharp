@@ -1,6 +1,6 @@
 ---
 title: Turn objects into XML and back
-index: 7
+index: 8
 ---
 
 # Turn objects into XML and back
@@ -285,18 +285,14 @@ Writing throws `InvalidOperationException` ("There was an error generating the X
 an enum value that has no name, a character XML can't hold, a circular reference or a derived type
 the serializer doesn't know.
 
-A throw ends the program unless a `Catch.Run` is waiting for it (see
-[Recover from errors](../errors/recover-from-errors.html)). `XmlSerializer` uses `Catch.Run` itself to wrap
-what went wrong, as .NET does with try/catch; WebAssembly can't jump back to one, so there the first
-error ends the program.
+A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
+`XmlSerializer` uses `Catch.Run` itself to wrap what went wrong, as .NET does with try/catch; on
+WebAssembly, which can't jump back to one, the first error ends the program.
 
 ## Building it
 
-The SDK runs the generator as part of `dotnet build`. `build.sh` can't have bflat run it, so it runs
-the generator itself first (`sdk/ZeroCSharp.Generate`, on the .NET SDK) for every sample with a
-`new XmlSerializer(`, into `bin/gen/<Sample>.g.cs`. With `ZeroTarget=dotnet` the generator writes the
-code for `lib/`'s `XmlSerializer`; with `ZeroDotnetTypes=Net` there is nothing to write, and .NET's
-own serializer does the work.
+The generator runs as for JSON: see [Building it](serialize-json.html#building-it). With
+`ZeroDotnetTypes=Net` there is nothing to write, and .NET's own serializer does the work.
 
 The type must be written as `typeof(T)` where the serializer is made, and a default namespace as a
 constant: the generator has to know them while the program is built. Anything else is a warning,

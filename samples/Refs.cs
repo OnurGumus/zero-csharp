@@ -53,8 +53,9 @@ public static class Program
     {
         Span<Point> one;
         unsafe { one = arena.AllocSpan<Point>(1); }
-        // An empty span if the arena is out of memory: [0] then stops
-        // the program.
+        // An empty span if the arena is out of memory: [0] then throws
+        // IndexOutOfRangeException, which ends the program unless a
+        // Catch.Run is waiting.
         ref Point p = ref one[0];
         p.X = x;
         p.Y = y;

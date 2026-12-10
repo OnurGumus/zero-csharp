@@ -1,14 +1,19 @@
 ---
 title: Catch arena mistakes
-index: 6
+index: 9
 ---
 
 # Catch arena mistakes
 
-After an arena frees memory, an old pointer into it still reads plausible old data, and by default
-nothing reports that. Zero mode has no exceptions, so when `lib/` does catch a mistake it can only stop
-the program with a message. This guide turns on the checks, names arenas in the messages, and lists
-what the library stops the program for.
+After an arena frees memory, an old pointer into it still reads plausible old data, and an object
+kept past its object scope still looks like an object, until something else is put there. This
+guide turns on the checks that catch that, names arenas in their messages, and finds the memory a
+program leaks.
+
+When `lib/` catches such a mistake, it stops the program with a message. These are bugs, not
+conditions to recover from, so they don't throw an exception a
+[`Catch.Run`](../errors/recover-from-errors.html) could get back: the program ends where the mistake
+is, and a debugger stops there.
 
 There are three checks, and they find different things:
 
@@ -31,12 +36,14 @@ Built with the SDK, a Debug build (`dotnet build`, `dotnet run`) turns `Arena.De
 | Linux, macOS, Windows, the iOS simulator | on | on |
 | Android, .NET (`ZeroTarget=dotnet`) | on | off |
 | A native library (`NativeLib=Shared`) | on | off |
+| WebAssembly, DOS, UEFI | off | not there |
 | The C64, the X16, the microcontrollers | off | not there |
 
 Guard pages stay off where they would hurt. Freed memory's addresses are never handed out again, and
 many Android phones give a process only 512 GB of them, which a busy program can use up. In a native
 library, the guard pages' fault handler would replace the host process's own. On the small machines
-`DebugChecks` costs 2 to 3 KB of a program that uses collections.
+`DebugChecks` costs 2 to 3 KB of a program that uses collections, and on WebAssembly, DOS and UEFI it
+is off too: set it yourself (below) to have it there.
 
 To choose for a project, set `ZeroDebugChecks` and `ZeroGuardPages`, in any configuration:
 
@@ -74,7 +81,7 @@ While it is on:
   they free (a lambda cached the first time it ran inside the scope, say, or a cache a static filled
   there without `ObjectAllocator.Lasting()`), or if async work made in
   it is still queued: an async method waiting to resume, a `Task.Delay` still pending. See
-  [Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena).
+  [What must not outlive the scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope).
 - **Two threads at once are caught.** Arenas, `ArenaList` and `Dict` aren't thread-safe: two threads
   adding at once lose items or hand out the same memory twice, silently. With `DebugChecks` on, an
   arena, `ArenaList` or `Dict` that two threads change at the same moment stops the program, on targets
@@ -266,60 +273,21 @@ Arena.DebugChecks: collection's buffer was freed (it grew after Save() and was u
 
 Without `DebugChecks`, nothing reports this. The list keeps reading memory that later allocations
 overwrite. The fix is to add only to collections created after the mark, or to do the temporary work
-in `Arena.Scratch`, whose memory is separate from your arenas, and copy the result out.
+in [`Arena.Scratch`](use-scratch-memory.html), whose memory is separate from your arenas, and copy
+the result out.
 
 ## What the library stops the program for
 
-[`samples/Guards.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Guards.cs) makes one mistake per run, and the repository's `test.sh`
-checks the message of each against `tests/expected/Guards.fail`. Run one with the case as its
-argument: `bin/Debug/zero03/Guards <case>` in a zero project, or `./run.sh Guards <case>` in the
-repository:
-
-| Case | The mistake | Needs `DebugChecks` |
-|---|---|---|
-| `restore-order` | an older mark restored before a newer one | no |
-| `restore-other-arena` | a mark restored in another arena | no |
-| `restore-after-reset` | a mark from before a `Reset()` | no |
-| `list-after-reset` | a list used after its arena was reset | yes |
-| `list-grew-in-scope` | an older list that grew into a new buffer inside a scope, used after it | yes |
-| `list-grew-in-place` | the same, grown in place | yes |
-| `builder-grew-in-place` | the same for a `StrBuilder` | yes |
-| `threads-list` | one `List` added to from every thread of a `Parallel.For` | yes |
-| `threads-arena` | one arena allocated from by every thread of a `Parallel.For` | yes |
-| `threads-dict` | one `Dict` changed from every thread of a `Parallel.For` | yes |
-| `ptr-after-reset` | a `Ptr` used after its arena was reset | yes |
-| `lambda-in-scope` | a lambda first run inside `AllocateObjectsHere`, cached in a static, then `Reset` | yes |
-| `lambda-in-open-scope` | the same inside `OpenObjectScope`, at the end of the scope | yes |
-| `destroy-in-scope` | an arena destroyed while an object scope on it is still open | no |
-| `scope-not-created` | an object scope on an arena that was never created | no |
-| `scratch-outer-scope` | an outer `Arena.Scratch` scope allocated from inside a nested one | no |
-| `list-index` | a list index out of range | no |
-| `builder-index` | a `StrBuilder` index out of range | no |
-| `out-of-memory` | an allocation the system can't satisfy, in a `throwOnOutOfMemory` arena | no |
-| `arena-limit` | an allocation past a `throwOnOutOfMemory` arena's `maxCapacity` | no |
-| `buffer-full` | an allocation that doesn't fit in a `throwOnOutOfMemory` arena from `FromBuffer` | no |
-| `scratch-limit` | an `Arena.Scratch` callback that allocates past `Arena.ScratchMaxCapacity` | no |
-| `scratch-buffer-full` | an `Arena.Scratch` callback that allocates past the end of the buffer it was given | no |
-| `scratch-stack-full` | an `Arena.ScratchOnStack` callback that allocates more than the size it asked for | no |
-| `scratch-stack-size` | `Arena.ScratchOnStack` with a size that isn't positive | no |
-
-These need `Arena.GuardPages`, and a system that has it:
-
-| Case | The mistake |
-|---|---|
-| `pages-pointer-after-reset` | a pointer used after its arena was reset |
-| `pages-object-after-scope` | an object made in an object scope, used after it |
-| `pages-field-after-scope` | the same, kept in a field of an older object |
-| `pages-span-after-scope` | a span allocated in a scope, read after it |
-| `pages-scratch-pointer` | a pointer into `Arena.Scratch` memory, used after the callback |
-| `pages-after-destroy` | memory used after its arena was destroyed |
-| `pages-arena-after-destroy` | a copy of an arena's handle used after `Destroy` |
-| `pages-overrun-pointer` | a pointer one element past the end of an array (`GuardOverruns`) |
-| `pages-overrun-span` | a byte written past a 10-byte span, through a pointer (`GuardOverruns`) |
-| `pages-overrun-copy` | a copy one byte longer than the buffer it goes to (`GuardOverruns`) |
-
-`Guards.fail` holds each case's message. A named arena's name goes to standard output, the message to
-standard error (both to standard output on DOS), and the program aborts with a non-zero exit code.
+The excerpts on this page come from
+[`samples/Guards.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Guards.cs), which
+makes one mistake per run: well over a hundred of them, from a list used after its arena was reset
+to a scratch scope used from a nested call, a stale pool handle, a span index out of range or an
+overrun under `GuardOverruns`. The repository's `test.sh` checks each one's message against
+[`tests/expected/Guards.fail`](https://github.com/OnurGumus/zero-csharp/blob/master/tests/expected/Guards.fail),
+one line per case, so that file is the list of what is caught and what it says. Run one with the
+case as its argument: `bin/Debug/zero03/Guards <case>` in a zero project, or `./run.sh Guards <case>`
+in the repository. A named arena's name goes to standard output, the message to standard error (both
+to standard output on DOS), and the program aborts with a non-zero exit code.
 
 ## Use `OpenScope` instead of `Save` and `Restore`
 
@@ -469,9 +437,55 @@ stack walk to say where things were made. Set `ZeroLeakReport` to choose:
 
 In the repository, `ZERO_LEAK_REPORT=1 ./build.sh` turns it on for every sample.
 
+### Objects that pile up on the heap
+
 Objects made with `new` outside an arena are a different question: they live until the program
-ends, so none of them is a leak, but a loop that keeps making them grows the heap. The allocation
-report ranks where those were made; see [Find where scopes belong](../../concepts/memory.html#find-where-scopes-belong).
+ends, so none of them is a leak, but a loop that keeps making them grows the heap. That is where an
+[object scope](run-dotnet-code-in-an-arena.html) belongs, and the **allocation report** finds those
+places. Start without scopes, then measure which call sites keep allocating. Opt in when building:
+
+```bash
+dotnet run -c Release -p:ZeroAllocationReport=true
+```
+
+For the repository's samples, use `ZERO_ALLOCATION_REPORT=1 ./build.sh <Sample>`,
+then `./run.sh <Sample>`. For bflat directly, pass
+`--feature Zero.Diagnostics.AllocationReport=true` and keep unwind tables.
+
+On normal return from `Main` or `Environment.Exit`, stderr reports the total
+and up to 20 sites, largest first:
+
+```text
+never freed: 64000 bytes in 1000 allocations
+  64000 bytes in 1000 allocations
+at +0x1234 +0x5678
+```
+
+The offsets are return addresses, innermost first, as in crash traces.
+`run.sh` names them using the build's link map; the SDK's `dotnet run`
+names saved traces after the program exits. Caller frames help distinguish
+one allocator used by several loops. Put a scope around a lifetime only
+after checking that no result needs to survive it; the report cannot prove
+where a scope is safe.
+
+Counts are outstanding managed heap allocations, not reachable objects:
+they include intentional long-lived objects and `ObjectAllocator.Lasting()`,
+but exclude arena allocations and collection arrays explicitly freed when
+replaced. Native allocations and objects precomputed by the compiler are
+not counted. Bytes are requested object sizes, without allocator or profiler
+overhead.
+
+The switch is off by default, leaving no profiling code or storage in the
+program. When enabled, each allocation walks the stack, which slows the
+program down, and adds a small native header. A site is the first 16
+frames in the program, zerocore's own way to the memory (`String.Concat`,
+a list growing) included, so two loops that concatenate strings stay two
+sites; a bounded table holds up to 1,024 sites. Further sites share an `other sites` bucket, still included
+in the totals. Inlining and tail calls can hide frames. Names are supported
+on Linux, macOS, Windows, iOS simulator and Android; a missing unwinder
+produces an `unknown call site`. This diagnostic is disabled on the bitcode
+targets (WebAssembly, DOS, C64, X16 and microcontrollers), and does not run
+on .NET, abnormal termination, or native-library unload.
 
 ### An arena that keeps growing
 
@@ -523,13 +537,15 @@ Three more find mistakes that aren't about arena memory:
   corrupts memory without a word. In the repository, `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`,
   `--pico2`, `--r4`) fills the stacks with a pattern and stops a program that left less than an
   eighth of one; `ZERO_STACK_CHECK=2` also says how much each run used. See
-  [Memory on the C64](../retro/fit-in-50-kb.html).
-- **Statics filled on first use, in the library.** A cache `lib/` or zerocore fills the first time it
-  is used, inside an object scope, would point into memory the scope frees. The repository's CI reads
-  their IL with `scripts/static-stores/check.sh` and reports every such store outside a static
-  constructor or `ObjectAllocator.Lasting()`. The same check reports instance fields an object fills
-  with something new after it was made (a cache, a regrown array) outside its home allocator. In
-  your own code, `DebugChecks` catches the static mistake when it happens.
+  [Fit in 50 KB](../retro/fit-in-50-kb.html).
+- **Statics filled on first use.** A cache filled the first time it is used, inside an object scope,
+  would point into memory the scope frees. In your own code the SDK warns at build time, ZERO025,
+  for a method that fills a static outside a static constructor and `ObjectAllocator.Lasting()`
+  ([Caches filled on first use](run-dotnet-code-in-an-arena.html#caches-filled-on-first-use)), and
+  `DebugChecks` catches the mistake when it happens. For `lib/` and zerocore, the repository's CI
+  reads their IL with `scripts/static-stores/check.sh` and reports every such store, and instance
+  fields an object fills with something new after it was made (a cache, a regrown array) outside
+  its home allocator.
 
 ## What the checks can't catch
 
@@ -542,5 +558,5 @@ Three more find mistakes that aren't about arena memory:
 - **Small targets,** for `GuardPages`. Run your tests on Linux, macOS or Windows with it on: a mistake
   that shows there is the same mistake on the C64.
 
-See also: [Memory and arenas](../../concepts/memory.html), [Safety rules](../../concepts/safety-rules.html),
+See also: [Memory without a GC](../../concepts/memory.html), [Safety rules](../../concepts/safety-rules.html),
 and the [`Arena` reference](../../reference/arena.html).

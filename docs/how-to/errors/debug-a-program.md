@@ -1,6 +1,6 @@
 ---
 title: Debug a program
-index: 2
+index: 3
 ---
 
 # Debug a program
@@ -40,10 +40,35 @@ An unoptimized program is bigger and slower. `Minimal` is about 57 KB on Linux i
 15 KB in Release; the storyteller from `dotnet new zerollama` takes about twice as long. Time and
 measure Release builds.
 
+## Debug builds check more
+
+A Debug build also turns on checks that stop the program at a mistake, instead of letting it read
+freed memory and go on:
+
+- **`Arena.DebugChecks`** on Linux, macOS, Windows, the iOS simulator, Android and .NET: freed
+  memory reads as `0xDD` bytes, and a collection used after its memory was freed, or by two threads
+  at once, stops the program with a message.
+- **`Arena.GuardPages`** on Linux, macOS, Windows and the iOS simulator (programs, not native
+  libraries): freed pages are taken away, so any later use of them stops the program.
+- **The leak report** on arm64 Linux, macOS, the iOS simulator and Android: when `Main` returns,
+  stderr lists the arenas never destroyed, object scopes never disposed and `NativeMemory` blocks
+  never freed, with where each was made. It comes with the next SDK release.
+
+None of them is in a Release build, nor on the C64, the X16 or the microcontrollers.
+[Catch arena mistakes](../memory/catch-arena-mistakes.html#debug-builds-have-the-first-two-on)
+shows each, with the properties (`ZeroDebugChecks`, `ZeroGuardPages`, `ZeroLeakReport`) that turn
+them on or off in any configuration. Two more checks are for particular problems:
+`Fiber.WatchdogMilliseconds` stops a fiber that keeps the others waiting
+([Run green threads](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting)),
+and in the repository `ZERO_STACK_CHECK=1` finds a program that nearly ran out of stack on the
+small machines ([Other checks](../memory/catch-arena-mistakes.html#other-checks)).
+Some mistakes the build finds before the program runs at all:
+[Let the build check your code](check-at-build-time.html).
+
 ## In VS Code
 
-Projects made by `dotnet new zero`, `zero-fs`, `zerollama`, `zerosdl` and `zerogpu` come with a
-`.vscode` folder that sets everything up:
+Projects made by `dotnet new zero` (C#, or F# with `-lang F#`), `zerollama`, `zerosdl` and
+`zerogpu` come with a `.vscode` folder that sets everything up:
 
 | File | What it does |
 |---|---|
@@ -168,8 +193,50 @@ one of the two names.
 The trace costs about 1.4 KB of a Linux program and 600 bytes of a macOS one, so Release builds leave
 it out unless you ask for it: `StackTraceSupport` set to `true`, as in .NET (`false` leaves it out of
 Debug builds too). With it on, a Release build writes its map as well. `ZeroTraceNames` set to `false`
-has `dotnet run` start the program directly, without naming its trace. It isn't printed on WebAssembly, DOS, UEFI or the microcontrollers. The Commodore 64 prints its
-own (`at $0DE4 $1DD9`), which the repository's `c64/run.sh` names.
+has `dotnet run` start the program directly, without naming its trace. It isn't printed on
+WebAssembly, DOS, UEFI or the microcontrollers. The Commodore 64 prints its own (`at $0DE4 $1DD9`),
+which the repository's `c64/run.sh` names.
+
+### Log where a caught exception came from
+
+A program that [recovers from an error](recover-from-errors.html) and goes on has no crash trace to
+look at. With tracing on, `Exception.StackTrace` records where a caught exception was last thrown,
+on Linux, macOS, Windows, iOS and Android, as the same line of offsets. Log it along with the
+message:
+
+```text
+at +0x1487c +0x14b60 +0x2a0c +0x2002c
+```
+
+`ZeroNameTrace` names it from the saved log, as above. The trace holds at most 32 return addresses,
+innermost first, including the throw helpers. Each throw records its own, as .NET's `throw error;`
+does: throwing an exception again, from somewhere else, replaces its trace. (C#'s `throw;`, which
+keeps it on .NET, needs a running catch block, and zero mode has none.) The one exception every
+out-of-memory throw shares keeps its first trace, as other threads can throw it at the same time.
+Before a throw, with tracing off, or on a target without a walker, `StackTrace` is null.
+
+The trace's buffer is allocated with the exception, in its arena or on the heap, not in the throw's
+scratch memory. Capturing makes no managed or arena allocation and leaves `errno` (Windows: the last
+error) as it was. Each read of `StackTrace` makes a string in the current object allocator. Where
+tracing is on, every exception is 264 bytes bigger (on 64-bit targets), every `new` of an object at
+least an exception's size checks whether it is one, and each throw walks the stack, some
+microseconds on Linux.
+
+## Find where the time goes
+
+A zero-mode program is a native program, so the system's own profilers read it as they read a C
+program: `perf` on Linux (`perf record ./MyApp`, then `perf report`), Instruments' Time Profiler on
+macOS (`xcrun xctrace record --template 'Time Profiler' --launch -- ./MyApp`), and Windows'
+Performance Recorder or Visual Studio's CPU profiler. Profile a Release build, since a Debug one
+isn't optimized, and keep its names with `ZeroStripSymbols` set to `false`; the functions then show
+with the compiler names described below.
+
+.NET's own tools, `dotnet-trace`, `dotnet-counters` and Visual Studio's .NET profilers, need .NET's
+runtime: use them on the same project built with `-p:ZeroTarget=dotnet`
+([Build for .NET](../platforms/build-for-dotnet.html)), where the garbage collector, not arenas,
+manages the objects. For where the memory goes, rather than the time, `ZeroAllocationReport` lists
+the places that allocate the most and never free it
+([Find where scopes belong](../memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap)).
 
 ## What to expect
 

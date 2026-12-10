@@ -5,8 +5,11 @@ index: 3
 
 # Use cryptography
 
-`lib/` has the cryptography a TLS 1.3 connection is built from, with .NET's names from
-`System.Security.Cryptography`, so code written against them compiles here:
+A program that stores a password, signs a message, checks a download or talks to a server over the
+internet needs cryptography, and cryptography is the one place where code of your own is the wrong
+answer: a hash or cipher that is almost right gives no warning. .NET's
+`System.Security.Cryptography` has the standard pieces, and `lib/` has the ones a TLS 1.3 connection
+is built from, with the same names, so code written against them compiles here:
 
 - **Hashes:** `SHA256`, `SHA384` and `SHA512`, `HMACSHA256` and its siblings, `HKDF`, and
   `IncrementalHash` for data that comes in pieces.
@@ -17,6 +20,17 @@ index: 3
 - **Random bytes:** `RandomNumberGenerator`, from the operating system.
 - **A stream:** `EncryptedStream`, also ours, which encrypts what goes through another stream in TLS
   1.3's record format.
+
+Coming from .NET, some classes you may reach for aren't here:
+
+| In .NET | Here |
+|---|---|
+| `SHA1`, `MD5` | Not here. For a checksum or a content hash, use `SHA256`; to check a file against a published SHA-1 or MD5 sum, there is nothing yet |
+| `Aes` with CBC or ECB, `TripleDES` | Not here. `AesGcm` or `ChaCha20Poly1305` encrypt and authenticate; CBC without a MAC does only the first |
+| `ECDiffieHellman` | `X25519` ([Agree on a key](#agree-on-a-key-then-encrypt-a-connection)); P-256 key agreement is used inside TLS but isn't public |
+| `RSA.SignData`, `ECDsa.SignData`, `RSA.Encrypt` | Not here: `RSA` and `ECDsa` only check signatures (`VerifyData`, `VerifyHash`) |
+| `Rfc2898DeriveBytes` (PBKDF2) for passwords | Not here. `HKDF` derives keys from a secret that is already random, not from a password |
+| `SHA3_256`, `Kmac`, `MLKem` | Not here |
 
 It's plain C#, the same code on every target, and it runs in the same time whatever the keys and
 data are: no branches or table lookups on secrets. `samples/Crypto.cs` checks it against the
@@ -33,6 +47,8 @@ stay lib/'s.
 
 The public-key side checks signatures but doesn't make them: it is what a TLS client needs to
 trust a server, not what a server needs to prove itself.
+
+A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
 
 ## Hash and authenticate
 
@@ -77,8 +93,7 @@ aead.Decrypt(nonce, ciphertext, tag, back, aad);
 ```
 
 If anything was changed, `Decrypt` throws `AuthenticationTagMismatchException` and writes zeros, not
-the forged plaintext. The throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is
-waiting for it:
+the forged plaintext. `Catch.Run` gets the exception back:
 
 <!-- sample: samples/CryptoErrors.cs tag-mismatch -->
 ```csharp
@@ -246,11 +261,7 @@ here). When it returns false, `chain.ChainStatus` says why, with .NET's flags: `
 `VerificationFlags` can overlook some of them, such as `IgnoreNotTimeValid` for a test machine
 whose clock is wrong.
 
-Leave `TrustMode` alone to trust the system's roots instead. They come from Windows' ROOT
-certificate store, the PEM bundle Linux distributions and macOS keep
-(`/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem`, or the file in `SSL_CERT_FILE`), and
-Android's `/system/etc/security/cacerts`. WebAssembly, DOS, UEFI and microcontrollers have none, so
-there give the roots yourself.
+Leave `TrustMode` alone to trust the system's roots instead (see [The system's roots](#the-systems-roots)).
 
 | What | Supported |
 |---|---|
@@ -276,3 +287,16 @@ key (`ImportSubjectPublicKeyInfo`, `ImportParameters`, or `GetRSAPublicKey()` an
 `GetECDsaPublicKey()` on a certificate) and call `VerifyData`. ECDSA signatures come in two formats:
 .NET's default puts r and s side by side, while certificates and TLS use
 `DSASignatureFormat.Rfc3279DerSequence`.
+
+## The system's roots
+
+With `TrustMode` left alone, `X509Chain` (and so `SslStream`) trusts the system's roots. They are
+read once, the first time a chain needs them, from the first of these that has any:
+
+| Where | Roots |
+|---|---|
+| Any target | the PEM file named by `SSL_CERT_FILE` |
+| Windows | its ROOT certificate store (see [Choosing what to trust](use-https.html#choosing-what-to-trust) for a trap) |
+| Linux, macOS | the PEM bundle the system keeps: `/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem` and the like |
+| Android | `/system/etc/security/cacerts`, one file per root |
+| WebAssembly, DOS, UEFI, microcontrollers | none: give the roots yourself with `CustomRootTrust` |

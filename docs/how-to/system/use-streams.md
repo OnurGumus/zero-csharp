@@ -5,10 +5,17 @@ index: 3
 
 # Use streams
 
-`lib/Streams.cs` has .NET's `System.IO.Stream`, and the two streams most programs need: `MemoryStream`
-and `FileStream`. Code written against them compiles here with `using System.IO;`. A stream's memory
-is bounded, and it comes from wherever objects come from, which can be an arena. `samples/Streams.cs`
-runs every example below.
+Code that reads or writes bytes shouldn't care where they go: a file, memory, a network connection,
+an encrypted channel. .NET's answer is `Stream`, and much code (compressors, parsers, `StreamReader`)
+takes one. `lib/Streams.cs` has .NET's `System.IO.Stream`, and the two streams most programs need:
+`MemoryStream` and `FileStream`. Code written against them compiles here with `using System.IO;`. A
+stream's memory is bounded, and it comes from wherever objects come from, which can be an arena.
+`samples/Streams.cs` runs every example below.
+
+Coming from .NET: `File.OpenRead` returns lib's `File` handle here, not a `FileStream`; write
+`new FileStream(path, FileMode.Open)` for a stream (see
+[Read and write files](read-and-write-files.html)). `StreamReader` and `StreamWriter` speak UTF-8
+only, and there is no `BufferedStream`.
 
 ## Any stream
 
@@ -269,10 +276,10 @@ standard streams are these too (see [Start programs](start-programs.html)).
 
 ## What isn't here
 
-- **`catch` blocks:** a throw ends the program, or comes back to a
-  [`Catch.Run`](../errors/recover-from-errors.html), which closes the files opened inside it without writing
-  out what their streams still held. Check `CanRead`, `CanWrite` and `CanSeek`, and open files with
-  `TryOpen`, where failing is expected.
+- **`catch` blocks:** a throw ends the program unless a
+  [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it, and that closes the files opened
+  inside it without writing out what their streams still held. Check `CanRead`, `CanWrite` and
+  `CanSeek`, and open files with `TryOpen`, where failing is expected.
 - **`BufferedStream`:** `FileStream` has a buffer of its own.
 
 See also: [Read and write files](read-and-write-files.html), and the

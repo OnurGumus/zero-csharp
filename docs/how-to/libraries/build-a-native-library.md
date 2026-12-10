@@ -38,7 +38,8 @@ packable.
 ## Export functions
 
 A library exports each `static` method marked `[UnmanagedCallersOnly]` with an `EntryPoint`, under
-that name:
+that name (an F# library marks module functions the same way; see
+[Build a native library in F#](../fsharp/write-fsharp.html#build-a-native-library)):
 
 <!-- sample: sdk/test/fixtures/nativelib/Exports.cs exports -->
 ```csharp

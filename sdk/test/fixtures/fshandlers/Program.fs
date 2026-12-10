@@ -8,6 +8,7 @@ open System.Threading
 let mutable ticks = 0
 let gate = obj ()
 
+// docs:marks
 [<NoAlloc; NoLock>]
 let counts () = Interlocked.Increment &ticks |> ignore
 
@@ -19,6 +20,7 @@ let prints () = Console.WriteLine(string ticks) // warns
 
 [<NoLock>]
 let locks () = lock gate (fun () -> ticks <- ticks + 1) // warns
+// docs:end
 
 [<EntryPoint>]
 let main _ =

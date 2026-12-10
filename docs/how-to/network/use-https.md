@@ -9,8 +9,10 @@ A plain TCP connection hides nothing: anyone on the way can read it, change it, 
 the server. HTTPS and most other protocols on the internet put TLS between the program and the
 connection. TLS encrypts what goes through, and the server proves who it is with a certificate.
 
-`SslStream` is that layer, with .NET's API. Wrap a connection's stream in it, authenticate, then
-read and write as usual:
+In .NET you would reach for `HttpClient`, which does all of this for you. **There is no
+`HttpClient` here.** What there is, is the layer under it: `SslStream`, with .NET's API. Wrap a
+connection's stream in it, authenticate, then read and write as usual, and write the HTTP request
+yourself ([below](#no-httpclient-write-the-request)):
 
 ```
   your program ── SslStream ── NetworkStream ── TCP ── the server
@@ -38,6 +40,41 @@ if (!tls.TryAuthenticateAsClient(options, out string error))
 After that, `tls.Write` sends encrypted and `tls.Read` returns what the server sent, until it
 closes. `samples/Https.cs` fetches a page this way: `./run.sh Https github.com /`.
 
+## No HttpClient: write the request
+
+HTTP/1.1 is text: a request line, headers, an empty line. For a `GET`, that is a few lines to write
+and a loop to read the answer:
+
+<!-- sample: samples/Https.cs https-request -->
+```csharp
+// No HttpClient: write the HTTP/1.1 request yourself, then read
+// the response until the server closes the connection.
+string request = $"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+    + "User-Agent: zero-csharp\r\nConnection: close\r\n\r\n";
+tls.Write(System.Text.Encoding.ASCII.GetBytes(request));
+byte[] buffer = new byte[16384];
+long total = 0;
+string firstLine = null;
+int n;
+while ((n = tls.Read(buffer, 0, buffer.Length)) > 0)
+{
+    if (firstLine == null)
+    {
+        int end = 0;
+        while (end < n && buffer[end] != (byte)'\r')
+            end++;
+        firstLine = System.Text.Encoding.ASCII.GetString(buffer, 0, end);
+    }
+    total += n;
+}
+```
+
+`Connection: close` asks the server to close the connection after the response, so the end of the
+stream is the end of the response, and the loop needs no `Content-Length` or chunked decoding. The
+response starts with the status line (`HTTP/1.1 200 OK`), then headers, an empty line and the body.
+For a request with a body, add `Content-Length` and write the body after the empty line. For JSON
+in and out, see [Read and write JSON](../text/read-and-write-json.html).
+
 ## What authenticating checks
 
 The handshake (TLS 1.3, RFC 8446) agrees on fresh keys with X25519 (or P-256, when the server asks
@@ -53,9 +90,9 @@ fails if any check fails:
   must verify.
 
 `AuthenticateAsClient(host)` does the same and throws `AuthenticationException` when it fails. A
-throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it, so
-`TryAuthenticateAsClient` is the one to use when the other end might not be trustworthy. It
-returns false with the reason, for example:
+throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
+`TryAuthenticateAsClient` is the one to use when the other end might not be trustworthy: it returns
+false with the reason, for example:
 
 ```
 SslStream: the server's certificate isn't trusted. The certificate isn't for 127.0.0.1.
@@ -71,11 +108,12 @@ can't read any record that comes after a missing one.
 
 ## Choosing what to trust
 
-The roots come from the system, as `X509Chain` reads them: Windows' ROOT certificate store, and the
-PEM bundle Linux, macOS and Android keep. Windows fills its store as it goes: it adds a root the
-first time its own TLS code (a browser, say) needs one. So a little-used Windows machine may lack a
-root a site needs, and the connection is refused with `UntrustedRoot` or `PartialChain`. Elsewhere,
-or to choose the roots yourself, set `SSL_CERT_FILE` to a PEM file of roots, or give them in code:
+The roots come from the system, as `X509Chain` reads them (where each system keeps them is in
+[Use cryptography](use-cryptography.html#the-systems-roots)). One trap is Windows': it fills its
+store as it goes, adding a root the first time its own TLS code (a browser, say) needs one. So a
+little-used Windows machine may lack a root a site needs, and the connection is refused with
+`UntrustedRoot` or `PartialChain`. There, or to choose the roots yourself, set `SSL_CERT_FILE` to a
+PEM file of roots, or give them in code:
 
 ```csharp no-sample
 var policy = new X509ChainPolicy();

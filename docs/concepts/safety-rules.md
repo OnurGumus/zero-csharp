@@ -69,12 +69,19 @@ unsafe
 
 The dangerous operations are the ones that free memory: `Restore()`, `Reset()`, `Destroy()`,
 `OpenScope()` and `OpenObjectScope()`. Calling one of them is what turns other pointers, spans and
-collections into dangling ones, so they are marked `unsafe`. One allocation is marked `unsafe` too:
-`AllocSpan`. A span, unlike a pointer, can be used without an `unsafe` block, so nothing later would
-stop it from being used after the arena frees its memory; the promise has to be made when it is
-allocated. Nothing else can check that promise: an arena doesn't know who still
-holds a pointer into it, and by default a stale pointer still reads memory that looks valid (see
-[Memory without a GC](memory.html)).
+collections into dangling ones, so they are marked `unsafe`. So is `AllocateObjectsHere()`, which
+sends ordinary objects into an arena, where a later `Reset` frees them under any reference still
+held.
+
+Most of the rest hand out a span. A span, unlike a pointer, can be used without an `unsafe` block,
+so nothing later would stop it from being used after the memory under it is freed or moved; the
+promise has to be made when it is taken. That covers `Arena.AllocSpan`, `File.TryReadAllBytes` into
+an arena, and `ArenaList.AsSpan` and `TryGetSpan` on a query over a list, both views of its buffer,
+which moves when the list grows. Two more take memory you own: `Arena.FromBuffer` puts an arena in
+it, which must not outlive it, and the `Arena.Scratch` overloads that take a buffer keep their
+bookkeeping there, so nothing may touch it while they run. Nothing else can check those promises: an
+arena doesn't know who still holds a pointer into it, and by default a stale pointer still reads
+memory that looks valid (see [Memory without a GC](memory.html)).
 
 So the `unsafe` keyword in this code base points at two kinds of line: those that dereference a
 pointer, and those that free memory something else may still point at. A search for `unsafe` finds
@@ -116,6 +123,19 @@ F# has no `unsafe` block. An F# function that calls an `unsafe` member is marked
 `[<Safety "...">]` and the reason instead, and the build warns where the mark is missing
 ([Write a program in F#](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
 
+## Errors from classic unsafe code
+
+`unsafe` code written for classic C# meets four errors under these rules:
+
+| Error | Why | Instead |
+|---|---|---|
+| CS9389: 'extern' member must be marked 'unsafe' or 'safe' | A `[DllImport]` or other `extern` that doesn't say which it is | `safe extern` when calling it can't break memory safety (`getpid`, `malloc`), `unsafe extern` when it can (`free`, or a function that writes through a pointer it is given) |
+| CS9377: The 'unsafe' modifier does not have any effect here under the current memory safety rules | `unsafe` on a type: a class, struct, interface or delegate | Remove it, and put `unsafe { }` around the lines that use pointers |
+| CS9360: This operation may only be used in an unsafe context | `*p`, `p->x`, `p[i]`, a function pointer call or an element of a `fixed` buffer, outside an `unsafe { }` block, even in an `unsafe` method | Wrap that line in `unsafe { }`, with a `// SAFETY:` comment saying why it's fine |
+| CS9362: '...' must be used in an unsafe context because it is marked as 'unsafe' | A call to a member marked `unsafe`, such as an arena's `AllocSpan` or `Restore` | Call it inside `unsafe { }`. Marking the caller `unsafe` as well passes the promise on to its callers, but its body still needs the block |
+
+Taking an address (`&x`), `stackalloc`, `fixed` and pointer types are safe and need none of this.
+
 ## What the rules don't do
 
 The rules mark where memory can go wrong; they don't check it. A `SAFETY` comment is a claim, and a
@@ -132,3 +152,11 @@ wrong claim compiles. Three tools in `lib/` catch some wrong claims at run time:
 
 [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows them. They only catch the mistakes
 a run reaches, so the comment remains the main defense.
+
+Some wrong claims the build finds without running anything. The SDK reads the compiled code and
+warns about a static cache filled where an object scope could free it (ZERO025), a handler or
+`[NoAlloc]` method that allocates or waits (ZERO027), and an arena or list two threads change at
+once (ZERO028); see [Let the build check your code](../how-to/errors/check-at-build-time.html).
+For a property that must hold for every input, such as an index that stays in range, the
+repository's prover asks Z3 for a counterexample:
+[State and prove contracts](../how-to/errors/prove-with-contracts.html).

@@ -18,7 +18,7 @@ packages ([Install with dotnet](../../get-started/install-with-dotnet.html)); th
 dotnet new zerolib -o Geometry
 ```
 
-(`dotnet new zerolib-fs` makes one in F#; see [Use libraries](../fsharp/write-fsharp.html#use-libraries).)
+(`dotnet new zerolib -lang F#` makes one in F#; see [Use libraries](../fsharp/write-fsharp.html#use-libraries).)
 
 The project file names the SDK and says it's a library:
 

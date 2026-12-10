@@ -5,13 +5,26 @@ index: 2
 
 # Format text
 
-`ToString`, `string.Format` and a plain `$"..."` work as in .NET, with .NET's format strings, but
-each allocates a new string that is never freed. `lib/` takes `$"..."` through its own interpolated
-string handlers instead. Each
-hole is formatted as the compiler visits it, straight into wherever the text is going: stdout, a new
-string in an arena, or a `StrBuilder`. This guide shows the three destinations, the formats a
-hole accepts, and [.NET's format strings](#nets-format-strings-tostring-string.format-and-tryformat)
-for when a string is what you need.
+Every program turns numbers into text: a total with two decimals, a table whose columns line up, a
+log line with a time in it. In .NET you write `$"{total:F2}"`, `x.ToString("N0")` or
+`string.Format`, and all of them work here, with .NET's format strings and .NET's output. Each makes a
+new string, and with no garbage collector nothing frees it: it stays until the program ends, or, if
+an [object scope](../../concepts/memory.html#ordinary-objects-in-an-arena) is open, until its arena
+is reset. That is fine for a line printed once, and a leak in a loop that runs for hours.
+
+`lib/` avoids the string where it can. It takes `$"..."` through its own interpolated string
+handlers, and each hole is formatted as the compiler visits it, straight into wherever the text is
+going: stdout, a new string in an arena, or a `StrBuilder`:
+
+| In .NET | Here |
+|---|---|
+| `Console.WriteLine($"...")` builds a string, then writes it | writes each part into the output buffer: no string at all |
+| `sb.Append($"...")` on a `StringBuilder` | the same on a `StrBuilder`, in an arena; `StringBuilder` works too |
+| `string s = $"..."` | works and allocates; `Str.Format(arena, $"...")` puts the string in an arena you can reset |
+
+This guide shows the three destinations, the formats a hole accepts, and
+[.NET's format strings](#nets-format-strings-tostring-string.format-and-tryformat) for when a string
+is what you need.
 
 ## Write to stdout: `Console.Write` and `Console.WriteLine`
 
@@ -32,6 +45,25 @@ if (length < 0)
 }
 asked++;
 ```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/QuizStep2.fs ask -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// The answer to one question, or None at the end of the input.
+let ask i a b =
+    // printf shows the prompt at once, before the program waits.
+    printf "Q%d: %d + %d = " i a b
+    let length = In.ReadLine(Span<char>(buffer))
+    if length < 0 then
+        printfn ""
+        printfn "(end of input)"
+        None
+    else
+        Some(min length buffer.Length)
+```
+
+In F#, `printf` and `printfn` write straight to the output in the same way.
 
 `Console.Write` leaves the line open, as for a prompt, and shows its text at once, as in .NET.
 `Console.WriteLine` writes the whole line in one go. `Out`, the class `Console` writes through, is the
@@ -105,6 +137,20 @@ else
 }
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Quiz.fs record -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Kept until the end, so the line is made in `keep`, not on the heap for
+// good (sprintf's) or in the buffer the next answer overwrites.
+let remember a b (answer: int64) =
+    let line = keep.Sprintf "  %d + %d = %d, not %d" a b (a + b) answer
+    mistakes.Add(line) |> ignore
+```
+
+F# writes `arena.Sprintf` for `Str.Format`, with `sprintf`'s format: `sprintf` itself makes a string
+that is never freed, as `ToString` does.
+
 The result is an ordinary string laid out in arena memory, so it works anywhere a string does, until
 the arena is reset or destroyed. `Str.Format` returns null if the arena isn't created or is full. To
 keep the string past a scratch arena, see [Keep a string](../memory/keep-a-string.html).
@@ -142,26 +188,34 @@ builder itself, as in `sb.Insert(0, sb.AsSpan())`. A `ScratchText` has the same 
 ## Holes: values, alignment and format
 
 A hole takes every number type, `bool`, `char`, strings and spans. After the value comes an optional
-alignment, `{x,8}` or `{x,-8}`, and an optional format, `{x:F2}`, or both, `{x,6:F1}`. The formats
-are .NET's (see [below](#nets-format-strings-tostring-string.format-and-tryformat)), with .NET's
-output. These results are checked by `samples/Strings.cs`:
+alignment, `{x,8}` or `{x,-8}`, and an optional format, `{x:F2}`, or both, `{x,6:F1}`:
 
 | Hole | Result | Why |
 |---|---|---|
 | `{42,5}` | `   42` | a positive width pads on the left |
 | `{42,-5}` | `42   ` | a negative width pads on the right |
 | `{"toolong",3}` | `toolong` | a value wider than the width isn't cut |
-| `{7:D3}` | `007` | `Dn`: at least n digits |
-| `{-7:D3}` | `-007` | the sign doesn't count as a digit |
-| `{255:X}` | `FF` | `X`: hex, upper case; `x` for lower case, `Xn` for at least n digits |
-| `{-1:X}` | `FFFFFFFF` | hex of a negative value is its two's complement, at the type's width |
-| `{3.14159:F2}` | `3.14` | `Fn`: n decimals (`F` alone means 2) |
-| `{2.5:F0}` | `2` | 2.5 is exact in binary, a tie: the even digit, as in .NET |
-| `{1234567.891:N2}` | `1,234,567.89` | `Nn`: with thousands separators |
+| `{3.5,6:F1}` | `   3.5` | alignment and format together |
 | `{0.1 + 0.2}` | `0.30000000000000004` | without a format, the shortest text that reads back as the same double |
 | `{0.000001}` | `1E-06` | .NET's scientific form, below 0.0001 and above 10^17 |
-| `{3.5,6:F1}` | `   3.5` | alignment and format together |
 | `{true}` | `True` | as in .NET |
+
+The format is one of .NET's standard formats, the same a hole, `ToString` and `string.Format` take,
+with .NET's output character for character. The examples are checked by `samples/Strings.cs` and
+`samples/Formats.cs`:
+
+| Format | Means | Default precision | Example |
+|---|---|---|---|
+| `D`n | integers: at least n digits; the sign doesn't count | | `{7:D3}` is `007`, `{-7:D3}` is `-007` |
+| `X`n, `x`n | integers: hex, upper or lower case, at least n digits; a negative value prints its two's complement at the type's width | | `{255:X}` is `FF`, `{-1:X}` is `FFFFFFFF` |
+| `B`n | integers: binary | | `{5:B8}` is `00000101` |
+| `F`n | n decimals | 2 | `{3.14159:F2}` is `3.14`; `{2.5:F0}` is `2`, a tie to the even digit |
+| `N`n | n decimals, with thousands separators | 2 | `{1234567.891:N2}` is `1,234,567.89` |
+| `E`n | scientific, n decimals | 6 | `{1234.56:E2}` is `1.23E+003` |
+| `G`n | n significant digits, scientific when that's shorter | all digits | |
+| `P`n | multiplied by 100, with ` %` | 2 | `{0.1234:P1}` is `12.3 %` |
+| `C`n | the invariant currency sign | 2 | `¤1,234.50`, `(¤1,234.50)` |
+| `R` | the shortest text that reads back as the same value | | |
 
 On a Commodore 64, holes cost space. A program whose holes are all strings and integers without a
 format stays small: lib prints those itself, the same text in less code. The first hole with a format
@@ -201,18 +255,7 @@ Is((-1).ToString("x"), "ffffffff");
 Is(5.ToString("B8"), "00000101");
 ```
 
-| Format | Means | Default precision |
-|---|---|---|
-| `D`n | integers: at least n digits | |
-| `X`n, `x`n | integers: hex, at least n digits; a negative value prints its two's complement at the type's width | |
-| `B`n | integers: binary | |
-| `F`n | n decimals | 2 |
-| `N`n | n decimals, with thousands separators | 2 |
-| `E`n | scientific, n decimals: `1.23E+003` | 6 |
-| `G`n | n significant digits, scientific when that's shorter | all digits |
-| `P`n | multiplied by 100, with ` %` | 2 |
-| `C`n | the invariant currency sign: `¤1,234.50`, `(¤1,234.50)` | 2 |
-| `R` | the shortest text that reads back as the same value | |
+The formats are the ones in the [table above](#holes-values-alignment-and-format).
 
 `double`, `float` and `Half` print the exact binary value, rounded to what the format asks for, ties to
 the even digit. Without a format they print the shortest text that reads back, as .NET Core 3.0 and
@@ -269,9 +312,9 @@ Check("TryFormat that doesn't fit writes nothing",
 
 Every overload takes an `IFormatProvider`: `CultureInfo.InvariantCulture` gives the invariant
 culture's text, a built-in culture such as `CultureInfo.GetCultureInfo("de-DE")` gives that
-language's (see [Built-in cultures](../../concepts/strings.html#built-in-cultures)), and a
+language's (see [Built-in cultures](use-cultures-and-sort-text.html#built-in-cultures)), and a
 `NumberFormatInfo` of your own gives its separators, signs and patterns (see
-[Formats of your own](../../concepts/strings.html#formats-of-your-own)). A custom format such
+[Formats of your own](use-cultures-and-sort-text.html#formats-of-your-own)). A custom format such
 as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`, as does a
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.
@@ -360,8 +403,9 @@ check "int truncates" (int 3.9M = 3)
   thousands. A custom format such as `{x:0.00}` throws a `FormatException`; use a
   standard one such as `{x:F2}`.
 - **`ToString`, `string.Format`, plain `$"..."` and numbers in `+`** (`"n=" + 5`) work, but
-  allocate a string each time with calloc, never freed. In a loop, use `Str.Format(arena, $"n={5}")`,
-  or `TryFormat` into a span.
+  allocate a string each time, with calloc, never freed, or in the arena of an open
+  [object scope](../../concepts/memory.html#ordinary-objects-in-an-arena). In a loop, use
+  `Str.Format(arena, $"n={5}")`, or `TryFormat` into a span.
 - **A hole longer than 64 characters** (`{x:F100}`) is formatted into a string of its own, which
   allocates.
 

@@ -1,14 +1,33 @@
 ---
 title: Keep a string
-index: 2
+index: 4
 ---
 
 # Keep a string
 
-Most text in a zero-mode program lives somewhere short-lived: a line read into a stack buffer, text
-built in `Arena.Scratch`, the contents of a `StrBuilder`. To keep
-one past that, copy it into an arena that lives as long as you need the text. This guide shows the
-three ways to make that copy and how to collect the results.
+In .NET, a string lives as long as something refers to it, and the garbage collector takes the ones
+you drop. Building one per round of a loop is the normal thing to do:
+
+```text
+  .NET                                   here, if the rounds' strings are dropped
+  ----                                   ----------------------------------------
+  var sb = new StringBuilder();          the same code works, and every
+  foreach (var item in items)            ToString() stays on the heap for good:
+  {                                      a leak per round
+      sb.Clear();
+      sb.Append(item.Name).Append(':');  so build the text where it can be
+      ...                                freed (scratch memory, an arena you
+      string line = sb.ToString();       reset, an object scope) and copy out
+      if (Matches(line))                 only the strings you keep, into an
+          kept.Add(line);                arena that lives as long as they do
+  }
+```
+
+Most text in a zero-mode program lives somewhere short-lived like that: a line read into a stack
+buffer, text built in `Arena.Scratch`, the contents of a `StrBuilder`, a string made inside an
+object scope. To keep one past that, copy it into an arena that lives as long as you need the text.
+This guide shows the ways to make that copy and how to collect the results. (When every string is
+kept anyway, plain `ToString()` and `+` are fine: there is nothing to free.)
 
 ## Decide where the string will live
 
@@ -86,6 +105,14 @@ The compiler makes sure the draft isn't used after the callback, so there is not
 reset yourself; without an argument it copies into the builder's own arena. Each returns null if the
 target arena is out of memory.
 
+## Copy out of an object scope: `Str.ToArenaString` or `Arena.CopyOut`
+
+Code run in an [object scope](run-dotnet-code-in-an-arena.html) makes its strings in the scope's
+arena, and they die with it. Copy the one you keep before the scope ends: `Str.ToArenaString(keep,
+s)` for a string. For a string that is part of something bigger, a `List<string>` or an object of
+yours, `Arena.CopyOut` copies the whole value and the strings it reaches;
+[Keep a result](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout) shows it.
+
 ## Collect the strings
 
 `ArenaList<T>` takes only unmanaged types, so strings go in a `RefList<string>` (or .NET's
@@ -155,7 +182,7 @@ they are.
   `OutOfMemoryException` instead, so nothing needs checking (see
   [Catch arena mistakes](catch-arena-mistakes.html)).
 - **`a + b` never frees.** `+` on strings allocates with calloc, and nothing is ever freed (unless
-  it runs inside [`Arena.AllocateObjectsHere`](../../concepts/memory.html#ordinary-objects-in-an-arena)).
+  it runs inside an [object scope](run-dotnet-code-in-an-arena.html)).
   That is fine once; in a loop, use `Str.Concat(arena, a, b)`.
 - **Freeing the arena frees the strings.** `Restore`, `Reset` and `Destroy` free the strings in an
   arena along with everything else. Under `Arena.DebugChecks` a stale string's memory reads `0xDD`
@@ -164,8 +191,8 @@ they are.
 - **A removed key's copy stays.** `StrDict.Remove` leaves the copied key in the arena until the arena
   is reset.
 
-See also: [Strings without a garbage collector](../../concepts/strings.html),
-[Memory and arenas](../../concepts/memory.html), the [`Str`](../../reference/str.html),
+See also: [Strings without a GC](../../concepts/strings.html),
+[Memory without a GC](../../concepts/memory.html), the [`Str`](../../reference/str.html),
 [`StrBuilder`](../../reference/strbuilder.html), [`RefList`](../../reference/reflist.html) and
 [`StrDict`](../../reference/strdict.html) reference, and the tutorial's
 [Keep the mistakes](../../tutorial/keep-the-mistakes.html).

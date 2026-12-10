@@ -1,0 +1,7 @@
+8 different words in notes.tmp
+  the    5
+  on     2
+  sat    2
+1000 reports: the heap grew every round
+1000 reports in a scope: the heap grew 0
+no report: missing.tmp isn't there

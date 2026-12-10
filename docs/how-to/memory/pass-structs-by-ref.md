@@ -1,6 +1,6 @@
 ---
 title: Pass structs by reference
-index: 4
+index: 7
 ---
 
 # Pass structs by reference
@@ -16,11 +16,15 @@ and `dotnet build`, or in the repository, `./build.sh Refs` and `./run.sh Refs`.
 
 ## Why `ref` when nothing moves
 
-In .NET, a ref is how code keeps hold of an object the garbage collector may move. Zero mode has no
-garbage collector, so nothing moves, and a pointer would work just as well. A ref still has advantages:
+In .NET, a `ref` lets a method work on the caller's struct, or on an element of an array, without
+copying it, and stays valid when the garbage collector moves the array; a pointer would need
+`fixed` to pin it first. Zero mode has no garbage collector, so nothing moves, and a pointer would
+work just as well. A ref still has advantages:
 
 - It works for any `T`. A pointer `T*` needs `T : unmanaged`, so it can't point at a struct that holds
-  a string or at a generic `T`.
+  a string or at a generic `T`. (Arena memory takes only unmanaged structs, as `AllocSpan<T>` does;
+  a struct that holds a string lives in an array or a `List<T>`, and a ref to its element works the
+  same way.)
 - It can't be null, and there's no arithmetic on it.
 - Reading and writing through it needs no `*` and no `unsafe` block.
 - The compiler tracks where it points. A ref to a local can't be returned or stored past the local's
@@ -53,8 +57,9 @@ static unsafe ref Point NewPoint(Arena arena, int x, int y)
 {
     Span<Point> one;
     unsafe { one = arena.AllocSpan<Point>(1); }
-    // An empty span if the arena is out of memory: [0] then stops
-    // the program.
+    // An empty span if the arena is out of memory: [0] then throws
+    // IndexOutOfRangeException, which ends the program unless a
+    // Catch.Run is waiting.
     ref Point p = ref one[0];
     p.X = x;
     p.Y = y;

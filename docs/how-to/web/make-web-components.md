@@ -478,7 +478,7 @@ again, and elements added while the module is busy).
 - **Memory is yours to manage.** There is no collector in the page either. State that lives as long
   as the page belongs in tables made once, as in both samples, or in an arena that is reset. A value
   rebuilt on every change can move between two arenas with
-  [`Arena.CopyOut`](../../concepts/memory.html#keeping-a-value-while-its-arena-is-emptied).
+  [`Arena.CopyOut`](../memory/run-dotnet-code-in-an-arena.html#a-value-that-changes-for-the-whole-run).
 - **Views into the module's memory go stale.** A `Uint8Array` over `memory.buffer` stops working when
   the module's memory grows. Make a new one for each call, as `board.js` does.
 - **No fibers, timers or tasks.** WebAssembly doesn't run fibers ([what's

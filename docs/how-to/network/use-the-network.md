@@ -328,7 +328,7 @@ fiber's stack. Each socket reuses one task for its receives and one for its send
 each `ValueTask` once.
 
 A token cancels the wait. On a `Socket`, `TcpListener` or `TcpClient`, canceling cancels the task, as in
-.NET, and awaiting a canceled task ends the program (see [Use async and await](../concurrency/use-fibers.html)). A
+.NET, and awaiting a canceled task ends the program (see [Use async and await](../concurrency/use-async-and-await.html)). A
 server can't afford that per connection, so `NetworkStream` treats a cancel the way it treats a timeout:
 `ReadAsync` returns 0 and `Error` says why. Its `ReadTimeout` and `WriteTimeout` apply to the async
 calls too, which .NET's don't:

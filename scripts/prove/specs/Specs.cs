@@ -193,6 +193,7 @@ static class Specs
         return true;
     }
 
+    // docs:prove-write
     // Writes exactly the four bytes, for every span that has room: no write
     // outside the span (Store is an unchecked Unsafe.WriteUnaligned).
     [Prove]
@@ -202,6 +203,7 @@ static class Specs
         BinaryPrimitives.WriteInt32BigEndian(s, v);
         return BigEndian32(s) == v;
     }
+    // docs:end
 
     [Prove]
     static bool WriteUInt16LittleEndianKeepsTheRest(Span<byte> s, ushort v)
@@ -224,6 +226,7 @@ static class Specs
             : (s.Length < 1 || s[0] == b0) && (s.Length < 2 || s[1] == b1) && (s.Length < 3 || s[2] == b2);
     }
 
+    // docs:prove-fails
     [ProveFails("calls FailFast")]
     static bool WriteInt32BigEndianTooShort(Span<byte> s, int v)
     {
@@ -231,6 +234,7 @@ static class Specs
         BinaryPrimitives.WriteInt32BigEndian(s, v);
         return true;
     }
+    // docs:end
 
     // A planted mistake: a write one int past the end must be caught.
     [ProveFails("writes outside its memory")]

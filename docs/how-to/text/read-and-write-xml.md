@@ -1,6 +1,6 @@
 ---
 title: Read and write XML
-index: 6
+index: 7
 ---
 
 # Read and write XML
@@ -61,8 +61,8 @@ Console.WriteLine(text);
 `XmlWriter.Create` writes to a `StringBuilder` (the declaration then says `utf-16`, as on .NET), a
 `TextWriter`, or a `Stream` in `Settings.Encoding`: UTF-8 with a byte order mark unless told
 otherwise. A second root element, an attribute after content, a name that isn't a name or a character
-XML can't hold throws, with .NET's message. A throw ends the program unless a `Catch.Run` waits for it
-(see [Recover from errors](../errors/recover-from-errors.html)).
+XML can't hold throws, with .NET's message. A throw ends the program unless a
+[`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
 
 Namespaces are given with each name. The writer declares each one where it is first used, and makes
 up a prefix (`p1`, `p2`...) for an attribute in a namespace that has none in scope, as .NET's does:

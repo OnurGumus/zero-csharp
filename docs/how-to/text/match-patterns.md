@@ -10,6 +10,18 @@ index: 3
 into an arena, and matching it allocates nothing: `Value` and each group's `Value` are slices of the
 text you searched.
 
+Coming from `System.Text.RegularExpressions`, these differ:
+
+| .NET | Here |
+|---|---|
+| `new Regex(pattern)`, `Regex.IsMatch(text, pattern)` | `Regex.Create(arena, pattern)`, kept and reused; there are no static shortcuts |
+| `Match`, a class; `m.Value` a new string | `RegexMatch`, a `ref struct`; `m.Value` a span of your text |
+| `\d`, `\w`, `\s` and `IgnoreCase` know every script | ASCII only: `\d` is `[0-9]` |
+| backreferences, lookaround, atomic groups, `(?i)` | refused with a reason ([below](#what-they-cant)) |
+| backtracking, `matchTimeout` | linear time, so no timeout is needed ([why](#why-it-cant-hang)) |
+| an invalid pattern throws `RegexParseException` | `Regex.Create` ends the program; `TryCreate` returns the reason |
+| a `Regex` used from many threads | one thread at a time: give each thread its own |
+
 ## Compile once, match often
 
 `Regex.Create` compiles the pattern into the arena you pass. Keep the `Regex` and match with it as

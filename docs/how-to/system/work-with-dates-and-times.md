@@ -23,7 +23,16 @@ messages: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Tim
   TimeSpan  1.02:03:04.5          a length of time          (ticks of 100 ns)
 ```
 
-`samples/Dates.cs` runs every example on this page.
+Coming from .NET, three things differ:
+
+- **No `DateTime.Parse` yet.** `Parse`, `TryParse` and `ParseExact` aren't here, on any of the date
+  types. For ISO 8601 text, the JSON reader does it: see [Read a date from text](#read-a-date-from-text).
+- **No time zone database.** `FindSystemTimeZoneById` knows only UTC and the local zone (see
+  [What's different from .NET](#whats-different-from.net)).
+- **`Random` is a struct**, and `new Random()` gives the same numbers every run: see
+  [Use random numbers](use-random-numbers.html).
+
+`samples/Dates.cs` runs most examples on this page, `samples/Dice.cs` the ones with `Clock`.
 
 ## Build dates and do arithmetic
 
@@ -65,10 +74,11 @@ Is("names and 12 hours", t.ToString("dddd d MMMM, h:mm tt"),
 Is("literals", t.ToString("'at' HH\\h"), "at 14h");
 ```
 
-`ToString` allocates the string and never frees it, like every string the core library makes. In a
-loop, use `TryFormat` into a span, or a hole, which formats straight into the output:
-`Console.WriteLine($"{t:yyyy-MM-dd}")` or `Str.Format(arena, $"{t:o}")`. A format .NET refuses throws
-the same `FormatException`.
+`ToString` allocates a new string, as `new` does: it is never freed, unless an
+[object scope](../../concepts/memory.html#ordinary-objects-in-an-arena) is open, which puts it in
+that arena. In a loop, use `TryFormat` into a span, or a hole, which formats straight into the
+output: `Console.WriteLine($"{t:yyyy-MM-dd}")` or `Str.Format(arena, $"{t:o}")`. A format .NET
+refuses throws the same `FormatException`.
 
 A `DateTimeFormatInfo` of your own changes the names, patterns, separators and AM/PM designators
 that `ToString` uses ("o", "r", "s" and "u" stay the same everywhere, as in .NET):
@@ -95,7 +105,7 @@ Is("names", day.ToString("dddd, d. MMMM yyyy", german),
 
 A built-in culture brings its own: `day.ToString("D", CultureInfo.GetCultureInfo("de-DE"))` gives
 the same `Donnerstag, 5. März 2026` (see
-[Built-in cultures](../../concepts/strings.html#built-in-cultures)).
+[Built-in cultures](../text/use-cultures-and-sort-text.html#built-in-cultures)).
 
 ## Offsets: one instant, anywhere
 
@@ -146,6 +156,89 @@ Check("multiply", span * 2 == new TimeSpan(2, 4, 6, 9));
 The `From*` overloads that take integers (.NET 9's) are exact; the ones that take a `double` truncate
 to a tick, as in .NET.
 
+## Read a date from text
+
+`DateTime.Parse` isn't here yet. Text in ISO 8601, the form JSON and most web APIs use
+(`2026-12-01T09:30:00Z`), can go through the JSON reader instead, which reads dates as .NET's does:
+
+<!-- sample: samples/Json.cs parse-date -->
+```csharp
+// No DateTime.Parse yet: ISO 8601 text in quotes is a JSON string,
+// and the reader turns that into a DateTime.
+string iso = "2026-12-01T09:30:00Z";
+var quoted = new Utf8JsonReader(
+    Encoding.UTF8.GetBytes("\"" + iso + "\""));
+quoted.Read();
+bool ok = quoted.TryGetDateTime(out DateTime parsed); // 09:30 UTC
+```
+
+`TryGetDateTime` returns false for text that isn't such a date, and `TryGetDateTimeOffset` keeps
+the offset. What forms the reader takes, and what `Kind` each gives, is in
+[Read and write JSON](../text/read-and-write-json.html#dates). Other forms (`12/01/2026`,
+`1 Dec 2026`) need a parser of your own for now: split the text and pass the numbers to
+`new DateTime(year, month, day)`.
+
+## Measure how long something takes
+
+`Stopwatch` works as in .NET:
+
+<!-- sample: samples/Dates.cs stopwatch -->
+```csharp
+Stopwatch watch = Stopwatch.StartNew();
+long sum = 0;
+for (int i = 0; i < 100_000; i++)
+    sum += i;
+watch.Stop();
+TimeSpan took = watch.Elapsed;
+```
+
+Its ticks are nanoseconds on every target (`Stopwatch.Frequency` is 1,000,000,000), so code that
+divides by `Frequency` gives the right answer, and code that takes them for `TimeSpan` ticks
+(100 ns) doesn't: use `Elapsed` or `GetElapsedTime` for a `TimeSpan`. It reads the monotonic clock, which
+only moves forward: changing the time of day doesn't affect it.
+
+Underneath is `Clock.Monotonic` (`lib/Clock.cs`), a `long` count of nanoseconds that you can read
+yourself, with no object at all:
+
+<!-- sample: samples/Dice.cs time -->
+```csharp
+long start = Clock.Monotonic;
+long sum = 0;
+for (int i = 0; i < 1_000_000; i++)
+    sum += Opaque(i);
+long elapsed = Clock.Monotonic - start; // nanoseconds
+```
+
+The resolution depends on the target: well under a microsecond on Linux, macOS, Windows and UEFI,
+about a millisecond on DOS, and a sixtieth of a second on the C64. Measure something that takes long
+enough, or repeat it.
+
+`TimeProvider.System` is here too, with `GetUtcNow`, `GetTimestamp` and `CreateTimer`, and a
+`TimeProvider` of your own can stand in for the clock in tests: see
+[Use another clock](../concurrency/use-async-and-await.html#use-another-clock).
+
+## The date on a small target: Clock and CalendarTime
+
+`DateTime` brings .NET's calendar code and, once you format it, .NET's formatting. On a target where
+every kilobyte counts, such as the C64 or a microcontroller, `lib/Clock.cs` has a smaller way to the
+date: `Clock.UnixSeconds` and `Clock.UnixMilliseconds` count from 1970-01-01 00:00 UTC, and
+`Clock.UtcNow` turns the time into a `CalendarTime`, a struct with the year, month, day, time of day
+and day of the week as fields:
+
+<!-- sample: samples/Dice.cs calendar -->
+```csharp
+CalendarTime now = Clock.UtcNow;
+var text = StrBuilder.Create(arena);   // such as 2026-11-22 18:05:09
+text.Append($"{now.Year}-{now.Month:D2}-{now.Day:D2} ");
+text.Append($"{now.Hour:D2}:{now.Minute:D2}:{now.Second:D2}");
+```
+
+`CalendarTime.FromUnixMilliseconds` and `ToUnixMilliseconds` convert in both directions, for any time
+from year 1 to 9999. There are no time zones: the time is UTC, except on DOS and UEFI, where it is
+whatever the PC's clock says, which is usually local time. The C64 has no date: both its clocks
+count sixtieths of a second from when the machine was switched on. Anywhere else, `DateTime` is the
+one to use: it does the same and much more, with .NET's names.
+
 ## Time zones and local time
 
 `DateTime.Now`, `ToLocalTime` and `DateTimeOffset.Now` use the system's time zone, through the C
@@ -191,7 +284,10 @@ PC's, which usually keeps local time, so there `UtcNow` is really local time.
   dates before 1970 or after 3000 take the offset at that end.
 - **No `Calendar` overloads** (the calendar is always the Gregorian one), no `IConvertible`, and no
   serialization.
-- **No parsing yet.** `Parse`, `TryParse` and `ParseExact` come next.
+- **No parsing yet.** `Parse`, `TryParse` and `ParseExact` come next; until then see
+  [Read a date from text](#read-a-date-from-text).
+- **`Stopwatch` ticks are nanoseconds** on every target, as .NET's are on Linux (on Windows .NET's
+  are 100 ns): read `Stopwatch.Frequency` rather than assume either.
 
 `scripts/datetime-check/check-datetime.sh` compares all of this with .NET's over millions of values,
 in nine time zones.

@@ -10,6 +10,13 @@ text: each mistake is known when it's made, and printed only after the last ques
 can't hold it, since the next answer overwrites it. A string made with `new` would never be freed.
 The program needs memory that lives exactly as long as the list of mistakes.
 
+Written as for .NET, with `var mistakes = new List<string>();` and
+`mistakes.Add($"  {a} + {b} = {a + b}, not {value}");`, the program would work here too and print the
+same list. But the list and each string are made with `new`, which nothing frees. For one quiz that
+costs nothing, since the system takes the memory back when the program ends; a quiz that went round
+after round would grow with every mistake. This step uses an arena, a `RefList` and `Str.Format`
+instead, so that the list and its strings can be freed together.
+
 That is what an arena is for. An arena hands out memory from blocks it allocates as needed, and frees
 it all at once. One arena per lifetime is the pattern: here, one for the data that lasts until the end
 of the program.

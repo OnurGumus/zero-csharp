@@ -24,6 +24,7 @@ public static class Program
 
     public static int Main(string[] args)
     {
+        // docs:args
         // "Env --exit 7": ends with that code, after a line with no newline.
         if (args.Length == 2 && args[0] == "--exit"
             && Str.TryParse(args[1].AsSpan(), out int code))
@@ -31,6 +32,7 @@ public static class Program
             Console.Write($"exiting with {code}");
             Environment.Exit(code);
         }
+        // docs:end
         if (args.Length > 0)
         {
             // docs:variable

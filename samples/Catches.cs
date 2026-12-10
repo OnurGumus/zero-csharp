@@ -1172,10 +1172,18 @@ public static class Program
 
         // The parameter an argument exception names, and the value that was
         // out of range, as .NET keeps them.
+        string badArgument = null;
         e = Catch.Run(() => ArgumentNullException.ThrowIfNull(NoText()));
         Check(e is ArgumentNullException { ParamName: "NoText()" }, "ArgumentNullException.ParamName is the argument's expression");
-        e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
-        Check(e is ArgumentOutOfRangeException { ParamName: "Opaque(-3)", ActualValue: -3 },
+        // docs:param-name
+        e = Catch.Run(() =>
+            ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
+        if (e is ArgumentOutOfRangeException range)
+            badArgument = $"{range.ParamName} was {range.ActualValue}";
+        // badArgument is "Opaque(-3) was -3", as on .NET
+        // docs:end
+        Check(e is ArgumentOutOfRangeException { ParamName: "Opaque(-3)", ActualValue: -3 }
+            && badArgument == "Opaque(-3) was -3",
             "ArgumentOutOfRangeException keeps ParamName and ActualValue");
         e = Catch.Run(() => abc.IndexOf('a', 5));
         Check(e is ArgumentOutOfRangeException { ParamName: "startIndex" }, "string.IndexOf names startIndex in ParamName");

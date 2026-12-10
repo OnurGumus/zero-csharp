@@ -189,7 +189,7 @@ let rec ask i a b =
 `Half` and `decimal`, with every overload: a `string` or a `ReadOnlySpan<char>` (so the slice goes straight in),
 a `NumberStyles`, and an `IFormatProvider`. By default the culture is the invariant one: the decimal
 point is `.` and the group separator `,`. A `NumberFormatInfo` of your own changes them (see
-[Formats of your own](../../concepts/strings.html#formats-of-your-own)).
+[Formats of your own](use-cultures-and-sort-text.html#formats-of-your-own)).
 In F#, `Int32.TryParse("12a")` returns the result and the value as a pair, `(false, 0)`, as it does in .NET.
 
 <!-- sample: samples/Parsing.cs integers -->

@@ -13,3 +13,5 @@ index: 12
   need it, C# for the rest, picked at build time by a feature switch.
 - [Generate code at build time](generate-code-at-build-time.html): a source generator of your own
   that reads a file while the program builds and hands it over as constants, on every target.
+- [Build tables at compile time](build-tables-at-compile-time.html): lookup tables in the program's
+  data instead of built at startup, `[Comptime]` and ZERO017, and tables in F#.

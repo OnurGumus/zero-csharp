@@ -5,16 +5,43 @@ index: 1
 
 # Recover from errors
 
-A `throw` in zero mode ends the program, unless a `Catch.Run` is waiting for it. `Catch.Run`
-(`lib/Catch.cs`) runs a callback and returns what a `throw` inside it threw, or `null` if the callback
-returned. It's for failures a program should get past, such as a file that isn't there or a connection
-that drops, and not for a program's own bugs. `samples/Catches.cs` and `samples/Network.cs` run the
-examples below.
+In .NET, a `throw` unwinds the stack: each `finally` block and `using` on the way runs, and the
+nearest `catch` that matches gets the exception. Zero mode has no runtime to unwind the stack. A
+`throw` prints the exception's message and ends the program, as Rust's `panic!` does, unless a
+`Catch.Run` is waiting for it. `catch` and `finally` compile, but a `catch` block never runs, and
+the `finally` blocks between the `throw` and `Catch.Run` don't either.
 
-## Run, and look at what came back
+`Catch.Run` (`lib/Catch.cs`) is what you write instead of `try`/`catch`. It runs a callback and
+returns what a `throw` inside it threw, or `null` if the callback returned. It's for failures a
+program should get past, such as a file that isn't there or a connection that drops, and not for a
+program's own bugs. `samples/Catches.cs` and `samples/Network.cs` run the examples below.
 
-The callback can be a lambda, as with any `Action`. Here both files are opened inside it, so either
-one failing ends up in the returned exception:
+On WebAssembly nothing can jump back up the stack, so there a `throw` ends the program even inside
+`Catch.Run`. On every other target it works as this page says.
+
+## From try/catch to Catch.Run
+
+Here is a copy that reports a missing file and goes on, as .NET code would write it:
+
+```csharp no-sample
+// .NET
+static Exception Copy(string from, string to)
+{
+    try
+    {
+        using var source = new FileStream(from, FileMode.Open);
+        using var target = new FileStream(to, FileMode.Create);
+        source.CopyTo(target);
+        return null;
+    }
+    catch (Exception e)
+    {
+        return e;
+    }
+}
+```
+
+In zero mode the `try` block becomes a lambda, and `Catch.Run` returns the exception, or `null`:
 
 <!-- sample: samples/Catches.cs copy -->
 ```csharp
@@ -39,8 +66,13 @@ let copy (from: string) (``to``: string) =
         source.CopyTo(target))
 ```
 
-The caller decides what to do with it. An exception it doesn't expect, it can throw again: that goes
-to the next `Catch.Run` out, or, with none, ends the program with the message as before.
+The `using`s are skipped when the second file fails to open, but the files still get closed:
+`Catch.Run` closes what the callback opened and left open (see
+[Nothing runs on the way back](#nothing-runs-on-the-way-back)).
+
+What .NET puts in `catch (IOException)` and `catch (Exception)` clauses is an `is` test on the
+result. An exception the caller doesn't expect, it can throw again: that goes to the next
+`Catch.Run` out, or, with none, ends the program with the message as before.
 
 <!-- sample: samples/Catches.cs report -->
 ```csharp
@@ -62,50 +94,16 @@ match copy "no-such-file" "copy.tmp" with
 | Error e -> raise e                  // not an I/O failure: pass it on
 ```
 
+| .NET | Zero mode |
+|---|---|
+| `try { work } catch (Exception e) { handle }` | `var e = Catch.Run(() => { work });` then `if (e != null) { handle }` |
+| `catch (IOException e)` | `if (e is IOException io)` |
+| `throw;` in a `catch` | `throw e;` (the trace starts again from there) |
+| `finally { cleanup }` | the code after `Catch.Run`, which always returns |
+| `Exception.StackTrace` | the same, as offsets ([Debug a program](debug-a-program.html#log-where-a-caught-exception-came-from)) |
+
 `Catch.Run` calls nest. There's also a version for a function,
 `Catch.Run(() => Parse(text), out int value)`, where `value` is `default` if it threw.
-
-## Keep where the throw came from
-
-With crash tracing on (SDK Debug builds, or `StackTraceSupport=true`),
-`Exception.StackTrace` records where a caught exception was last thrown.
-Log it along with the message when a program reports an error and goes on.
-On Linux, macOS, Windows, iOS and Android it is the same image-offset line
-as a crash trace:
-
-```text
-at +0x1487c +0x14b60 +0x2a0c +0x2002c
-```
-
-The trace holds at most 32 return addresses, innermost first, including the
-throw helpers. Each throw records its own, as .NET's `throw error;` does:
-throwing an exception again, from somewhere else, replaces its trace. (C#'s
-`throw;`, which keeps it on .NET, needs a running catch block, and zero mode
-has none: `Catch.Run` returns the exception, and throwing that passes the
-failure on.) The one exception every out-of-memory throw shares keeps its
-first trace, as other threads can throw it at the same time.
-
-The buffer is allocated with the exception, in its arena or on the heap,
-not in the throw's scratch memory. Capturing makes no managed or arena
-allocation and leaves `errno` (Windows: the last error) as it was. Each read
-of `StackTrace` makes a string in the current object allocator.
-
-Before a throw, with tracing off, or on a target without a walker,
-`StackTrace` is null. A Release build leaves out capture and its buffer
-unless tracing is explicitly enabled. `SmallExceptionTrace` checks both
-modes, nested throws, object scopes, fibers and native threads.
-
-What tracing costs, where it is on: every exception is 264 bytes bigger (on
-64-bit targets); every `new` of an object at least an exception's size
-checks whether it is one; each throw walks the stack, some microseconds on
-Linux (where startup also loads the unwinder once, so a first throw on a
-fiber's small stack doesn't). A Release build without
-`StackTraceSupport=true` has none of this.
-
-Unlike .NET's `"   at Method in file:line"` strings, these offsets need the
-build's map to name them. Save the log and use
-`dotnet build -t:ZeroNameTrace -p:ZeroTrace=log.txt`; see
-[Debug a program](debug-a-program.html#when-a-program-stops).
 
 ## Nothing runs on the way back
 
@@ -600,29 +598,12 @@ sockets that were opened inside it.
 
 Inside `async { }` and `task { }` they work as in .NET: the builders run their pieces under
 `Catch.Run`, so `with` gets what's thrown and `finally` runs either way
-([Wait without blocking](../fsharp/write-fsharp.html#wait-without-blocking-task-async-and-agents)).
+([F# async, tasks and agents](../fsharp/fsharp-async-and-agents.html)).
 
 ## Null references and division by zero
 
-A null dereference is a mistake, but it's one a program can be built to survive: a plugin that
-runs code someone just typed, a server that shouldn't go down for one bad request. On .NET a
-`catch` gets it as a `NullReferenceException`. The compiled code never checks a reference for
-null, there or here: the processor faults on the access, and .NET's runtime turns the fault into
-the exception. Zero mode has no runtime to do that, so the fault would end the program at once,
-even inside `Catch.Run`, with a signal and no message.
-
-The first `Catch.Run` sets a fault handler that does what .NET's runtime does:
-
-```text
-  text.Length, text null   no Catch.Run yet        after the first Catch.Run
-  ----------------------   ----------------        -------------------------
-  load [text + 8] -------> a fault: the program    NullReferenceException,
-                           ends with a signal      back at the innermost
-                           (exit code 139 on       Catch.Run; with none,
-                           Linux), no message      "Unhandled exception:
-                                                   NullReferenceException"
-                                                   and a trace
-```
+On .NET a `catch` gets a null dereference as a `NullReferenceException`, and an integer division by
+zero as a `DivideByZeroException`. Here `Catch.Run` gets them back the same way:
 
 <!-- sample: samples/Faults.cs catch-null -->
 ```csharp
@@ -638,36 +619,14 @@ let length: Result<int, exn> = Catch.result (fun () -> noText().Length)
 // Error (NullReferenceException)
 ```
 
-An integer division by zero is a fault too on x64, and comes back as `DivideByZeroException`;
-`int.MinValue / -1` comes back as `OverflowException`, as on .NET. arm64 and the targets that
-compile through LLVM bitcode (WebAssembly, DOS, the C64, the microcontrollers) check in the code
-instead, and those checks have always thrown.
+On Linux, macOS, Android and Windows that takes a fault handler, which the first `Catch.Run` sets;
+before it, a null dereference ends the program with a signal. UEFI can't catch one at all.
+[Catch null references and faults](catch-null-references.html) says how it works and which faults
+it takes.
 
-The handler takes only what it's sure is a null reference:
+## Bad indexes, casts and overflow
 
-- a fault in the program's own compiled C# code, at an address below 64 KB, where the fields and
-  elements of a null reference are (the compiler checks a reference itself before reading further
-  into it);
-- and a fault near address 0 in a C function the C# code called directly, before that function
-  called anything else: `memmove`, which the compiler calls to copy a big struct, or a P/Invoke
-  handed a null pointer. Whatever the C function had half done is skipped, as a `throw` skips the
-  rest of a method. On Windows a function with an exception handler of its own (`__try`) keeps
-  its faults: some system functions check their arguments that way.
-
-Only a fault the processor made counts, not a `SIGSEGV` sent with `kill`. Anything else, such as a
-wild pointer, a fault in a host program's code or a stack overflow, goes on to the handler there
-was before (a .NET host's, `Arena.GuardPages`'), and usually ends the program as it always did. A
-program that never calls `Catch.Run` has no handler.
-
-A native library (`NativeLib=Shared`) takes its handler away when it unloads, so a host can load
-and unload one again and again. On Linux and macOS each handler passes on what it doesn't take to
-the one set before it, so with two zero libraries in one process, unload them in the reverse of
-the order they first ran `Catch.Run` in. Windows keeps a list, and any order works.
-
-UEFI has no fault handlers, and memory at address 0 reads there: a null reference's field reads as
-whatever is at that address. Check for null yourself in code meant for UEFI.
-
-The other checks the compiler makes throw, as on .NET, and come back on every target: an array or
+The other checks the compiler makes throw, as on .NET, and come back on every target but WebAssembly: an array or
 span index out of range (`IndexOutOfRangeException`), a failed cast (`InvalidCastException`), an
 overflow in `checked` code (`OverflowException`) and a store of the wrong type into an array
 (`ArrayTypeMismatchException`). So do a slice or range that doesn't fit its span or array
@@ -675,6 +634,24 @@ overflow in `checked` code (`OverflowException`) and a store of the wrong type i
 type is .NET's, but the message is the short line zero mode prints when nothing catches it, such as
 `NullReferenceException` or `Span: slice out of range`: a small machine has no room for .NET's
 wording in every program that catches.
+
+## What an argument exception says
+
+`ArgumentException.ParamName` and `ArgumentOutOfRangeException.ActualValue` are as on .NET: the
+parameter's name (for `ThrowIfNull` and its siblings, the argument as written at the call) and the
+value that was out of range:
+
+<!-- sample: samples/Catches.cs param-name -->
+```csharp
+e = Catch.Run(() =>
+    ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
+if (e is ArgumentOutOfRangeException range)
+    badArgument = $"{range.ParamName} was {range.ActualValue}";
+// badArgument is "Opaque(-3) was -3", as on .NET
+```
+
+The checks inside zerocore's own methods (`string.IndexOf` with a bad start, say) name their
+parameter as .NET's do, in the message and in `ParamName`.
 
 ## What it doesn't catch
 

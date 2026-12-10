@@ -60,7 +60,7 @@ done
 export PROJECT
 if [ $# -gt 0 ]; then SAMPLES=("$@"); else SAMPLES=($(mapfile_samples)); fi
 TIMED=" Simd Kernels Fibers Tasks "
-HEAP_MEASURED=" Arena Collections TensorTypes "
+HEAP_MEASURED=" Arena Collections TensorTypes FirstPort "
 
 # The checks a run reported as failed, one per line, sorted ("  failed: x").
 # The samples print "  failed: <check>", "  FAIL: <check>" (Core) or "FAIL <check>"

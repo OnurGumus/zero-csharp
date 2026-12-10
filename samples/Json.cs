@@ -592,6 +592,18 @@ public static class Program
         Check("no February 29th in 2026", !reader.TryGetDateTime(out DateTime none) && none == default && !reader.TryGetDateTimeOffset(out _));
         reader.Read();
         Check("a space isn't a T", !reader.TryGetDateTime(out _));
+
+        // docs:parse-date
+        // No DateTime.Parse yet: ISO 8601 text in quotes is a JSON string,
+        // and the reader turns that into a DateTime.
+        string iso = "2026-12-01T09:30:00Z";
+        var quoted = new Utf8JsonReader(
+            Encoding.UTF8.GetBytes("\"" + iso + "\""));
+        quoted.Read();
+        bool ok = quoted.TryGetDateTime(out DateTime parsed); // 09:30 UTC
+        // docs:end
+        Check("parsed through JSON", ok && parsed == new DateTime(2026, 12, 1, 9, 30, 0)
+            && parsed.Kind == DateTimeKind.Utc);
         Section("dates");
     }
 }

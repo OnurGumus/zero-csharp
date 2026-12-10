@@ -57,7 +57,7 @@ On an Apple Silicon Mac, `dotnet new zerogpu` makes a program whose C# kernels r
 Metal (`<ZeroGpu>Metal</ZeroGpu>`; it needs Xcode, its Metal Toolchain and Docker). On Linux,
 `<ZeroGpu>Cuda</ZeroGpu>` runs them on NVIDIA GPUs instead (experimental; it needs a clang 18 or later).
 
-More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/from-dotnet/what-to-use-instead.html),
+More: [From .NET](https://onurgumus.github.io/zero-csharp/from-dotnet/index.html),
 [Install with dotnet](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html),
 [the tutorial](https://onurgumus.github.io/zero-csharp/tutorial/index.html),
 [Build a native library](https://onurgumus.github.io/zero-csharp/how-to/libraries/build-a-native-library.html),

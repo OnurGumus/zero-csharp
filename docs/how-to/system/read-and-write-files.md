@@ -5,9 +5,20 @@ index: 1
 
 # Read and write files
 
-`lib/File.cs` reads and writes files on every target but the C64: a whole file in one call, or an open file read,
-written and moved through piece by piece. Text is UTF-8 on disk and UTF-16 in a string, as with `Console`
-and `In`. `samples/Files.cs` runs every example below.
+Most programs touch a file sooner or later: settings to read, a log to add to, a result to save.
+.NET's `File` class does that in one call each, and the same calls work here: `File.ReadAllText`,
+`WriteAllText`, `ReadAllLines` and the rest, with .NET's names, answers and exceptions. For a file too
+big to read at once, an open file is read and written piece by piece. `lib/File.cs` has both, on
+every target but the C64. Text is UTF-8 on disk and UTF-16 in a string, as with `Console` and `In`.
+`samples/Files.cs` runs every example below.
+
+Coming from .NET, the whole-file calls are the same. Three things are not:
+
+| In .NET | Here |
+|---|---|
+| `File.OpenRead`, `Create` and `OpenAppend` return a `FileStream` | They return a `File`: a small handle with `Read`, `Write`, `Seek` and `Close` that doesn't throw ([An open file](#an-open-file)). For a `FileStream`, write `new FileStream(...)` ([Use streams](use-streams.html)) |
+| `new FileInfo(path)`, a class with many members | `File.GetInfo(path, out FileInfo info)`, a struct of three fields: `Length`, `IsDirectory`, `LastWriteUnixMilliseconds` |
+| `File.Copy` and `File.Move` throw; `File.Delete` returns nothing | `Copy` and `Move` return a `FileError`, and `Delete` returns false when it couldn't ([Copy, move and look at a file](#copy-move-and-look-at-a-file)) |
 
 ## A whole file at once
 
@@ -39,9 +50,9 @@ take a string or a `ReadOnlySpan<char>`, `WriteAllBytes` a `byte[]` or a `ReadOn
 
 When they fail they throw what .NET throws: `FileNotFoundException` for a file that isn't there,
 `DirectoryNotFoundException` when a directory on the way isn't, `UnauthorizedAccessException` for a
-directory or a file the program may not use, `IOException` for the rest, with .NET's messages. In
-zero mode a throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for
-it. Where a failure is expected, the `Try` forms return false instead: `TryWriteAllText`,
+directory or a file the program may not use, `IOException` for the rest, with .NET's messages.
+A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
+Where a failure is expected, the `Try` forms return false instead: `TryWriteAllText`,
 `TryAppendAllText`, `TryWriteAllBytes`, and `TryReadAllText` and `TryReadAllBytes`, which read into
 an arena you pass:
 
@@ -284,26 +295,36 @@ File.GetInfo("dirs.tmp/notes.txt", &info) |> ignore
 let age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds
 ```
 
-The error codes, `Copy`, `Move` and `GetInfo` work on Linux, macOS, Windows, Android,
-WebAssembly and the Commander X16, as directories do (see [Work with paths and directories](work-with-paths-and-directories.html)).
+The error codes, `Copy`, `Move` and `GetInfo` work where directories do (see
+[On each target](#on-each-target)).
 
 ## On each target
 
 `File` calls the C library's `fopen`, `fread`, `fwrite`, `fseeko`, `ftello`, `fclose` and `remove`.
-They are the system's own on Linux, macOS, Windows, Android and WebAssembly, and `dos/runtime.c`,
-`efi/machine.c` and `cx16/runtime.c` supply them on DOS, UEFI and the Commander X16. What differs:
+They are the system's own on Linux, macOS, Windows, Android and WebAssembly. `dos/runtime.c`,
+`efi/machine.c` and `cx16/runtime.c` supply them on DOS, UEFI and the Commander X16, and on the
+microcontrollers (Pico 2, Uno R4, RISC-V) picolibc's go through `arm/semihost.c` to the host.
 
-- **WebAssembly** programs see only the directories the runtime grants. `./run.sh --wasm` runs
-  wasmtime with `--dir=.`, the current directory.
-- **DOS** names are 8.3: `files.tmp`, not `settings.json`. Files stop at 2 GB.
-- **UEFI** paths start at the root of the volume the program was loaded from; `/` and `\` both work.
-- **Windows** paths go to the system as UTF-16, converted from UTF-8 by `win/runtime.c`, so any name
-  works, as on Linux.
-- **Commander X16** files are on its SD card: four open at once, no asynchronous functions, and more in
-  [Build for the Commander X16](../retro/build-for-cx16.html#files-on-the-disk).
+Directories, `File.GetInfo`, `Copy`, `Move` and the `FileError` forms need more of the system:
+`opendir` and `readdir64`, `mkdir`, `rmdir`, `rename`, `stat`, `getcwd` and `chdir`. Linux's are used
+directly; `mac/runtime.c`, `win/runtime.c`, `android/runtime.c` and `wasm/runtime.c` translate where
+their C library differs, and `cx16/runtime.c` does them with the KERNAL. DOS, UEFI and the
+microcontrollers don't have them yet: a program that uses them there still builds, each call fails
+with a `FileError`, and a listing has no entries.
 
-On DOS and UEFI there is no buffering underneath: each `Read` or `Write` is one call to DOS or the
-firmware, so read and write in large pieces.
+| Target | Files | Directories | What differs |
+|---|---|---|---|
+| Linux, macOS, Android | yes | yes | |
+| Windows | yes | yes | Paths go to the system as UTF-16, converted from UTF-8 by `win/runtime.c`, so any name works, as on Linux |
+| WebAssembly | yes | yes | Only the directories the runtime grants: `./run.sh --wasm` runs wasmtime with `--dir=.`, the current directory. A program starts in `/` |
+| DOS | yes | no | Names are 8.3: `files.tmp`, not `settings.json`. Files stop at 2 GB |
+| UEFI | yes | no | Paths start at the root of the volume the program was loaded from; `/` and `\` both work |
+| Pico 2, Uno R4, RISC-V | in QEMU, or with a debugger attached | no | Files are the host's, through semihosting. Built for a real Pico 2 (`arm/rp2350.c`), a program has no files: opening one fails |
+| Commander X16 | yes | yes | On its SD card: four files open at once, no asynchronous functions; see [Build for the Commander X16](../retro/build-for-cx16.html#files-on-the-disk) |
+| C64 | no | no | A program that uses `File` or `Directory` fails to link, so you find out at build time |
+
+On DOS, UEFI and the microcontrollers there is no buffering underneath: each `Read` or `Write` is one
+call to DOS, the firmware or the host, so read and write in large pieces.
 
 See also: the [`File` reference](../../reference/file.html), and [Read input](../text/read-input.html) for
 standard input.

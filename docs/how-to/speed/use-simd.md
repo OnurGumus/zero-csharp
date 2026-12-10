@@ -9,12 +9,18 @@ zerocore has two kinds of SIMD, under the names .NET gives them:
 
 - **`Vector64<T>`, `Vector128<T>` and `Vector256<T>`**, with .NET's cross-platform operations
   (`+`, `Sqrt`, `Min`, `GreaterThan`, `Sum`, `LoadUnsafe`, ...). One source for every target.
-- **The hardware intrinsics**, a subset: `AdvSimd` and `Dp` (SDOT) on arm64, and `Sse`, `Sse2`,
-  `Avx`, `Avx2` and `Fma` on x64. One path per instruction set.
+- **The hardware intrinsics**, a subset: `AdvSimd`, `Dp` (SDOT) and `ArmBase` (`clz`, `rbit`) on
+  arm64, and `Sse`, `Sse2`, `Avx`, `Avx2`, `Fma`, `X86Base`, `Lzcnt`, `Popcnt` and `Bmi1` on x64.
+  One path per instruction set.
 
-The compiler replaces each call with its instruction. What differs from .NET is when `IsSupported`
-is decided: zero mode has no run-time CPU detection, so it is decided at build time, from the `-m`
-flags.
+The compiler replaces each call with its instruction. What differs from .NET:
+
+| .NET | Here |
+|---|---|
+| `IsSupported` is decided when the program starts, from the CPU it finds | It is decided at build time, from the `-m` flags: zero mode has no run-time CPU detection |
+| `Vector<T>`, whose width is the machine's | Not there: write `Vector128<T>`, or `Vector256<T>` for 8 floats at a time |
+| `Vector512<T>`, AVX-512 | Not there |
+| Every hardware intrinsic | The ones listed above; others can be added ([below](#watch-out-for)) |
 
 ## Write it once with `Vector128<T>`
 
@@ -44,7 +50,7 @@ The same method compiles to each target's own code:
 |---|---|---|
 | arm64 | NEON instructions | two NEON halves |
 | x64 | SSE2 instructions | two SSE2 halves; AVX with `-m x86-64-v3` |
-| WebAssembly, DOS, C64, microcontrollers | the operation's C# body, element by element | the same |
+| WebAssembly, DOS, C64, microcontrollers | the operation's C# body, element by element: same answers, no speed-up | the same |
 
 `Vector128.IsHardwareAccelerated` says which applies (a constant, like `IsSupported`). Each
 operation answers as .NET 11's does on every target, including float details: `Min` and `Max`
@@ -66,8 +72,8 @@ instruction sets that target's baseline and the `-m` flags include:
 
 | Target | Without `-m` | With `-m` |
 |---|---|---|
-| arm64 | `AdvSimd` (NEON) is true; `Dp` is false | `-m dotprod`: `Dp` is true (ARMv8.2+, such as Apple M1 or Cortex-A76) |
-| x64 | `Sse`, `Sse2` are true; `Avx`, `Avx2`, `Fma` are false | `-m x86-64-v3`: all five are true (Haswell, 2013, or newer) |
+| arm64 | `AdvSimd` (NEON) and `ArmBase` are true; `Dp` is false | `-m dotprod`: `Dp` is true (ARMv8.2+, such as Apple M1 or Cortex-A76) |
+| x64 | `Sse`, `Sse2`, `X86Base` are true; `Avx`, `Avx2`, `Fma`, `Lzcnt`, `Popcnt`, `Bmi1` are false | `-m x86-64-v3`: all are true (Haswell, 2013, or newer) |
 | WebAssembly, DOS, C64, microcontrollers | all false (see below for WebAssembly) | not applicable |
 
 Each check is a constant in the compiled program, not a test at run time. The other side of that: a
@@ -217,7 +223,7 @@ Silicon, per the README). `test.sh` checks only their exit codes, since timings 
   `-m x86-64-v3` program would stop at its first AVX instruction. In QEMU, `run.sh --uefi` passes
   `-cpu max` or `-cpu host` so the emulated processor has AVX2 and FMA.
 - **Time it with `Clock.Monotonic`.** It counts nanoseconds on a clock that only moves forward, on
-  every target (see [Use the clock and random numbers](../system/use-the-clock-and-random-numbers.html)).
+  every target (see [Measure how long something takes](../system/work-with-dates-and-times.html#measure-how-long-something-takes)).
 
 See also: the [`Kernels` reference](../../reference/kernels.html),
 [What zero mode is](../../concepts/zero-mode.html), and [Limits](../../concepts/limits.html).

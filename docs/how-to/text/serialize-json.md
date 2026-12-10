@@ -1,6 +1,6 @@
 ---
 title: Turn objects into JSON and back
-index: 5
+index: 6
 ---
 
 # Turn objects into JSON and back
@@ -188,19 +188,23 @@ Console.WriteLine(error.Message);
 The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 1 | BytePositionInLine: 9.
 ```
 
-A throw ends the program unless a `Catch.Run` is waiting for it (see
-[Recover from errors](../errors/recover-from-errors.html)). WebAssembly can't jump back to one, so there JSON
-that doesn't fit always ends the program.
+A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
 
 ## Building it
 
-The SDK runs the generator as part of `dotnet build`. `build.sh` can't have bflat run it, so it runs
-the generator itself first (`sdk/ZeroCSharp.Generate`, on the .NET SDK) for every sample with a
-`[JsonSerializable]`, into `bin/gen/<Sample>.g.cs`. With `ZeroTarget=dotnet` the SDK's generator
-writes the code for `lib/`'s `JsonSerializer`; with `ZeroDotnetTypes=Net` .NET's own generator does,
-for .NET's.
+The serializers' code comes from the SDK's source generators (`sdk/ZeroCSharp.Json` for
+`JsonSerializer`, `sdk/ZeroCSharp.Xml` for `XmlSerializer`). The SDK runs them as part of
+`dotnet build`, so a project needs nothing more. `build.sh` can't have bflat run them, so it runs them
+itself first, through `sdk/ZeroCSharp.Generate` on the .NET SDK, for every sample with a
+`[JsonSerializable]` or a `new XmlSerializer(`, into `bin/gen/<Sample>.g.cs`. With `ZeroTarget=dotnet` the generator writes the code for `lib/`'s
+serializers; with `ZeroDotnetTypes=Net` .NET's own generator writes `JsonSerializer`'s, and .NET's
+`XmlSerializer` needs none.
 
-F# compilers don't run source generators, so F# has no `JsonSerializerContext`.
+A `JsonSerializerContext` has to be C#: the generator reads C# `partial` classes, and F# has none,
+even though F# projects run source generators from the next SDK release on
+([In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project)). In F#, use
+[Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json), which comes with the SDK:
+encoders and decoders written as functions, with no reflection.
 
 ## What differs from .NET
 

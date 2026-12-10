@@ -5,10 +5,25 @@ index: 2
 
 # Work with paths and directories
 
-`lib/Path.cs` takes paths apart, joins them and tidies them up. It only looks at the text, so it works
-on every target. `lib/Directory.cs` creates, lists, moves and deletes directories, and gets or sets the
-current directory, on Linux, macOS, Windows, Android, WebAssembly and the Commander X16. `samples/Paths.cs` and
+A path is text with rules: `/` on Linux, `\` too on Windows, a drive or a share at the start, `.` and
+`..` in the middle. Pulling out a file name with `LastIndexOf('/')`, or joining two paths with `+`,
+works until the first path that breaks one of them. `lib/Path.cs` takes paths apart, joins them and
+tidies them up. It only looks at the text, so it works on every target. `lib/Directory.cs` creates,
+lists, moves and deletes directories, and gets or sets the current directory, where the system has
+directories (see [On each target](read-and-write-files.html#on-each-target)). `samples/Paths.cs` and
 `samples/Directories.cs` run every example below.
+
+Coming from .NET, most of `Path` has the same names. These differ:
+
+| In .NET | Here |
+|---|---|
+| `Path.GetFileName(string)` and the other parts return a `string` | They return a `ReadOnlySpan<char>`, a slice of the path: call `ToString()` for a string |
+| `Path.IsPathRooted`, `Path.GetPathRoot` | `Path.IsRooted`, `Path.GetRoot` |
+| `Path.GetFullPath` also tidies `.` and `..` | `Path.Normalize` tidies from the text alone; `GetFullPath` adds the current directory |
+| `Directory.CreateDirectory` returns a `DirectoryInfo` | `Directory.Create` returns a `FileError` |
+| `Directory.GetFiles`, `EnumerateFiles`, `EnumerateDirectories` give full paths | `Directory.Enumerate` gives entries: a name and its kind |
+| `Directory.Delete`, `Move` and `SetCurrentDirectory` throw | They return a `FileError` |
+| `Path.Join`, `GetTempPath`, `GetRelativePath`, `DirectoryInfo` | not here |
 
 ## The parts of a path
 
@@ -202,16 +217,10 @@ program starts in `/`, and `./run.sh --wasm` grants it the directory you run it 
 
 ## On each target
 
-Directories, `File.GetInfo`, `Copy`, `Move` and the `FileError` forms of `File`'s functions work on
-Linux, macOS, Windows, Android, WebAssembly and the Commander X16. They call the C library: `opendir` and `readdir64`,
-`mkdir`, `rmdir`, `rename`, `stat`, `getcwd` and `chdir`. Linux's are used directly. On the other
-systems, `mac/runtime.c`, `win/runtime.c`, `android/runtime.c` and `wasm/runtime.c` translate where
-their C library differs, and `cx16/runtime.c` does them with the KERNAL (see
-[Build for the Commander X16](../retro/build-for-cx16.html#files-on-the-disk) for what differs there). Windows passes paths to the system as UTF-16, as `File` does.
-
-DOS, UEFI and microcontrollers don't have them yet. A program that uses them there still builds, and
-each call fails with a `FileError`; a listing has no entries. The C64 has no files at all, so a
-program that uses `File` or `Directory` there fails to link, and you find out at build time.
+Paths work everywhere. Directories, and the `FileError` forms of `File`'s functions, work on Linux,
+macOS, Windows, Android, WebAssembly and the Commander X16. Elsewhere a program that uses them still
+builds, and each call fails with a `FileError`. The list of targets, and what differs on each, is in
+[Read and write files](read-and-write-files.html#on-each-target).
 
 See also: [Read and write files](read-and-write-files.html), and the
 [`Path`](../../reference/path.html) and [`Directory`](../../reference/directory.html) reference.

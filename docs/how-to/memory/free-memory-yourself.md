@@ -1,6 +1,6 @@
 ---
 title: Free memory yourself
-index: 5
+index: 8
 ---
 
 # Free memory yourself
@@ -44,9 +44,11 @@ static bool AllocatesAndFrees(int count)
 Every block must be freed exactly once, after its last use. Nothing frees it for you: a block you
 forget stays allocated until the program ends.
 
-The rest of .NET's `NativeMemory` is there too: `AlignedAlloc`, `AlignedRealloc` and `AlignedFree`
-for a block at a power-of-two alignment, and `Clear`, `Copy` and `Fill`
-([Limits](../../concepts/limits.html#nativememory)).
+The rest of .NET's `NativeMemory` is there too: `AllocZeroed`, `Realloc`, and `Clear`, `Copy` and
+`Fill`. `AlignedAlloc(size, alignment)` returns a block whose address is a multiple of `alignment`,
+a power of two, for a cache line or a page; resize it with `AlignedRealloc` and free it with
+`AlignedFree`, not `Realloc` or `Free`. It is built on `calloc` too, so it works on every target,
+the C64 included, and zeroes its memory.
 
 ## Wrap a block in a struct
 
@@ -147,17 +149,23 @@ Two things to keep in mind:
 
 - **Memory comes back zeroed.** `calloc` zeroes what it returns, so `Alloc` gives the same zeroed
   memory as `AllocZeroed`. .NET's `Alloc` doesn't, so code shared with .NET shouldn't rely on it.
-- **Running out ends the program.** Where .NET throws `OutOfMemoryException`, for a size the system
-  can't give or a count times size that overflows, zero mode stops with a message:
+- **Running out throws only to a waiting `Catch.Run`.** When the system can't give the memory,
+  `Alloc` and `Realloc` throw an `OutOfMemoryException` if a
+  [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory) is waiting, as .NET does, and
+  otherwise end the program with `NativeMemory: out of memory`.
+- **Bad sizes end the program.** A count times size that overflows, where .NET throws
+  `OutOfMemoryException`, and an alignment that isn't a power of two, where .NET throws
+  `ArgumentException`, end it with a message, even inside a `Catch.Run`:
 
   ```text
   NativeMemory: the size overflows
+  NativeMemory: the alignment isn't a power of two
   ```
 
-  There's no exception to catch, so check a size that comes from input before you allocate it.
+  So check a size that comes from input before you allocate it.
 - **`Alloc(0)` returns a valid pointer** that `Free` takes, and `Free(null)` does nothing, as in .NET.
-- **`Realloc` doesn't zero what it adds**, as in .NET, though `Alloc` does here. Clear it as
-  `Resize` does above. If `Realloc` runs out, the program ends.
+- **`Realloc` doesn't zero what it adds**, as in .NET, though `Alloc` does here: `realloc` doesn't
+  say how large the block was. Clear it as `Resize` does above.
 - **Some targets have little to give.** On the C64 one block can't be larger than 65,520 bytes, and
   the Arduino Uno R4 has 32 KB of RAM for everything ([Build for
   microcontrollers](../platforms/build-for-microcontrollers.html)).
@@ -170,8 +178,11 @@ are the same mistakes they are in C, and nothing reports them:
 
 - using a block after `Free`,
 - freeing a block twice, or freeing a pointer that didn't come from `Alloc`,
-- reading or writing past the end of a block,
-- forgetting to free it.
+- reading or writing past the end of a block.
+
+Forgetting to free a block is the one exception: a Debug build's
+[leak report](catch-arena-mistakes.html#find-leaks) lists blocks allocated more than once at the
+same place and never freed, where the report is on.
 
 That's the reason to prefer an arena wherever blocks can share a lifetime: freeing them together
 removes most of these mistakes, and the arena checks catch many of the rest.
@@ -182,7 +193,7 @@ The same code compiles for .NET, where `NativeMemory` is the real one. The `[Sup
 `[UnsupportedOSPlatform]` and `[ConstantExpected]` attributes compile in zero mode too, so code that
 carries them for .NET's analyzers needs no `#if`. Zero mode ignores them.
 
-See also: [Memory and arenas](../../concepts/memory.html), [Limits](../../concepts/limits.html#nativememory),
+See also: [Memory without a GC](../../concepts/memory.html),
 and [Build a native library](../libraries/build-a-native-library.html). A library that hands a block to its
 caller should also export a function that frees it, so the block goes back to the allocator it came
 from.

@@ -5,15 +5,16 @@ index: 3
 
 # Run code on the GPU
 
-On an Apple Silicon Mac, a zero program can run C# methods on the GPU, through Metal. A **kernel** is
-an ordinary static method that the build compiles twice: once into the program, and once for the GPU.
-The program then runs it on thousands of GPU threads at once, each working on its own element.
+A loop over a million elements, each worked out on its own, is what a GPU does best: thousands of
+threads take an element each. In .NET you'd reach for ILGPU, which reads a method's IL while the
+program runs and compiles it for the GPU, or ComputeSharp, which turns C# into shaders for
+DirectX 12 on Windows. Zero mode has no IL to read at run time, so the build does the compiling: on
+an Apple Silicon Mac, a zero program runs C# methods on the GPU through Metal. A **kernel** is
+an ordinary static method that the build compiles twice, once into the program and once for the GPU.
 
-`ZeroGpu` and `dotnet new zerogpu` are in the SDK from 0.13.0 on. This is experimental. The kernels are compiled to AIR, the format Apple's Metal compiler reads, which
-Apple doesn't document, so a new version of Xcode can break it.
-
-The same kernels can also run on an NVIDIA GPU on Linux, through CUDA: see
-[NVIDIA GPUs](#nvidia-gpus-cuda). That's newer still, from 0.14.0 on, and hasn't yet run on a real
+This is experimental. The kernels are compiled to AIR, the format Apple's Metal compiler reads, which
+Apple doesn't document, so a new version of Xcode can break it. The same kernels can also run on an
+NVIDIA GPU on Linux, through CUDA ([NVIDIA GPUs](#nvidia-gpus-cuda)), which hasn't yet run on a real
 NVIDIA GPU.
 
 ## What you need

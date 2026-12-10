@@ -1,20 +1,45 @@
 ---
 title: Query data without allocating
-index: 3
+index: 6
 ---
 
 # Query data without allocating
 
-.NET's LINQ isn't available in zero mode, and it wouldn't fit if it were: each operator allocates an
-iterator, each lambda that captures a variable allocates a closure, and without a garbage collector
-none of that memory comes back. A query in a loop would make the program grow until it runs out.
+There is no `System.Linq` in zero mode: `using System.Linq;` doesn't compile, and neither does
+`numbers.Where(...)` on an array or a `List<T>`. .NET's LINQ wouldn't fit if it were there: each
+operator allocates an iterator, each lambda that captures a variable allocates a closure, and
+without a garbage collector none of that memory comes back. A query in a loop would make the
+program grow until it runs out.
 
-`lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Min`,
-`Max`, `Average`, `MinBy`, `MaxBy`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `ToList`, `AsParallel`) built so that a query allocates nothing
-while it runs. `samples/Queries.cs` uses all of them and checks the allocation claim. The operators
-that have to keep items while they work (`GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet`,
-`ToDictionary`, `Distinct`, `DistinctBy`, `OrderBy`, `ThenBy`, `Order`, `Join` and `GroupJoin`) take
-an arena for them: see [Operators that use an arena](#operators-that-use-an-arena).
+`lib/Seq.cs` has the common operators with LINQ's names (`Where`, `Select`, `Count`, `LongCount`,
+`Sum`, `Min`, `Max`, `Average`, `MinBy`, `MaxBy`, `Any`, `All`, `Take`, `Skip`, `Aggregate`,
+`TryFirst`, `AsParallel`), built so that a query allocates nothing while it runs. A query starts
+from `AsQuery()`. `samples/Queries.cs` uses all of them and checks the allocation claim. The
+operators that have to keep items while they work (`ToList`, `GroupBy`, `CountBy`, `AggregateBy`,
+`ToLookup`, `ToHashSet`, `ToDictionary`, `Distinct`, `DistinctBy`, `OrderBy`, `ThenBy`, `Order`,
+`Join` and `GroupJoin`) take an arena for them: see
+[Operators that use an arena](#operators-that-use-an-arena).
+
+## From LINQ to `Seq`
+
+| LINQ | Here |
+|---|---|
+| `using System.Linq;` | nothing to add: `lib/` is referenced; start each query with `AsQuery()` |
+| `xs.Where(f).Select(g)` | `xs.AsQuery().Where(f).Select(g)`; mark the lambdas `static` |
+| a lambda that captures `limit` | `Where(limit, static (l, x) => x > l)`, or a [struct](#make-a-query-as-fast-as-a-loop) |
+| `Count`, `Sum`, `Min`, `Max`, `Average`, `MinBy`, `MaxBy`, `Any`, `All`, `Aggregate` | the same names |
+| `Take`, `Skip` | the same |
+| `First`, `FirstOrDefault` | `TryFirst(out item)` |
+| `ToList()`, `ToDictionary`, `ToHashSet`, `ToLookup` | the same, with an arena first: `ToList(arena)`, for unmanaged items |
+| `OrderBy`, `ThenBy`, `Distinct`, `GroupBy`, `Join` | the same, with an arena first |
+| `new { o.Id, o.Name }` | a tuple: `(o.Id, o.Name)` |
+| `AsParallel()` (PLINQ) | `AsQuery().AsParallel()`, for `Sum`, `Count`, `Min` and `Max` |
+| `Single`, `Last`, `ElementAt`, `ToArray`, `SelectMany`, `Zip`, `Concat`, `Reverse`, `Contains`, `SequenceEqual`, `TakeWhile`, `SkipWhile`, `Chunk`, `Union`, `Intersect`, `Except`, `OfType`, `Cast` | not there: write the loop, or use the span methods (`span.Contains(x)`, `span.Reverse()`, `SequenceEqual`) |
+
+On the .NET target (`ZeroTarget=dotnet`), .NET's own LINQ is there too, and the same code builds:
+`lib/` leaves `Where`, `Select` and `AsParallel` on arrays, spans, strings and .NET's collections to
+.NET's LINQ, so code written for .NET keeps compiling, and `AsQuery()` starts this library's
+queries on both.
 
 ## Write a query
 
@@ -32,11 +57,8 @@ oldest first, an `ArenaStack` newest first, an `ArenaLinkedList` first to last, 
 `ArenaHashSet` or a `Pool` slot by slot. An `ArenaPriorityQueue` gives its elements with their priorities, as
 `(Element, Priority)` pairs in no particular order, as .NET's `UnorderedItems` does.
 
-A query starts from `AsQuery()`. On an array, a span, a `string` and .NET's collections, `Where`, `Select` and
-`AsParallel` are .NET's own LINQ and PLINQ, so code written with `using System.Linq` works here as it does on .NET,
-`.OrderBy`, `.ToList()` and the rest included. This library's operators, which allocate nothing, start from
-`numbers.AsQuery()`. The arena and scratch collections, which .NET's LINQ can't see, also have `Where`, `Select`
-and `AsParallel` directly.
+A query starts from `AsQuery()`. The arena and scratch collections also have `Where`, `Select` and
+`AsParallel` directly.
 
 <!-- sample: samples/Queries.cs operators -->
 ```csharp
@@ -213,7 +235,8 @@ from a few hundred thousand items, or fewer when the lambdas do more work: on a 
 ## Use query syntax
 
 `from`, `where` and `select` work, because the compiler only looks for methods named `Where` and
-`Select`. Start from `AsQuery()` there too, or the query is .NET's LINQ:
+`Select`. Start from `AsQuery()` there too: without it, the query doesn't compile in zero mode, and
+is .NET's LINQ on the .NET target:
 
 <!-- sample: samples/Queries.cs query-syntax -->
 ```csharp

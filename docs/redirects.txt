@@ -36,6 +36,7 @@ how-to/run-in-parallel.html how-to/concurrency/run-in-parallel.html
 how-to/serialize-json.html how-to/text/serialize-json.html
 how-to/serialize-xml.html how-to/text/serialize-xml.html
 how-to/start-programs.html how-to/system/start-programs.html
+how-to/system/use-the-clock-and-random-numbers.html how-to/system/work-with-dates-and-times.html
 how-to/use-cryptography.html how-to/network/use-cryptography.html
 how-to/use-fibers.html how-to/concurrency/use-fibers.html
 how-to/use-https.html how-to/network/use-https.html
@@ -43,7 +44,7 @@ how-to/use-pico2-hardware.html how-to/platforms/use-pico2-hardware.html
 how-to/use-simd.html how-to/speed/use-simd.html
 how-to/use-streams.html how-to/system/use-streams.html
 how-to/use-tensors.html how-to/speed/use-tensors.html
-how-to/use-the-clock-and-random-numbers.html how-to/system/use-the-clock-and-random-numbers.html
+how-to/use-the-clock-and-random-numbers.html how-to/system/work-with-dates-and-times.html
 how-to/use-the-environment.html how-to/system/use-the-environment.html
 how-to/use-the-network.html how-to/network/use-the-network.html
 how-to/work-with-dates-and-times.html how-to/system/work-with-dates-and-times.html
