@@ -33,10 +33,11 @@
 // .NET's UnorderedItems.
 //
 // A query starts from AsQuery(). On a span (and so an array), a string and
-// .NET's collections, Where, Select and AsParallel are left to .NET's LINQ and
-// PLINQ: these would win over Enumerable's (a closer type, or C# 14's array to
-// span conversion), and code using System.Linq on .NET would then get a Query,
-// with no OrderBy or ToList(), and stop compiling. The arena and scratch
+// .NET's collections, Where, Select and AsParallel are left to .NET's LINQ
+// (System.Linq, zerocore's in zero mode) and PLINQ: these would win over
+// Enumerable's (a closer type, or C# 14's array to span conversion), and code
+// using System.Linq would then get a Query, with no OrderBy or ToList(), and
+// stop compiling. The arena and scratch
 // collections, which .NET can't see, have Where, Select and AsParallel
 // directly. Query syntax works too: `from x in numbers.AsQuery() where x > 2
 // select x`.
