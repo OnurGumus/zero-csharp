@@ -121,6 +121,8 @@ public static class Program
         Show("Cast<int>", new object[] { 1, 2, 3 }.Cast<int>());
         List<string> names = ["x", "y"];
         Show("Cast to its own type is the same", ReferenceEquals(names.Cast<string>(), names));
+        List<object> objects = ["p", "q"];
+        Show("Cast<string> from objects", objects.Cast<string>());
         Show("AsEnumerable", numbers.AsEnumerable().Where(x => x < 3));
         Show("Index", "abc".Index());
         Show("Where over an iterator", Numbers(10).Where(x => x % 3 == 0));

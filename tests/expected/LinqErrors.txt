@@ -61,6 +61,10 @@ ToDictionary, a null key: ArgumentNullException: Value cannot be null. (Paramete
 CountBy, a null key: ArgumentNullException: Value cannot be null. (Parameter 'key')
 a group can't change: NotSupportedException: Specified method is not supported.
 a group's item past its end: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'index')
+a group copied to a short array: ArgumentException: Destination array was not long enough. Check the destination index, length, and the array's lower bounds. (Parameter 'destinationArray')
+a group copied before an array: ArgumentOutOfRangeException: destinationIndex ('-1') must be greater than or equal to '0'. (Parameter 'destinationIndex')
+Actual value was -1.
+a group copied to no array: ArgumentNullException: Value cannot be null. (Parameter 'destinationArray')
 making a query that will throw for 0: no exception
 reading it: ArgumentException: zero
 reading it again: ArgumentException: zero

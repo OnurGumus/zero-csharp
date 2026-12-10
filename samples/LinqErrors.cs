@@ -111,6 +111,9 @@ public static class Program
         Try("CountBy, a null key", () => new[] { "a", null }.CountBy(s => s).ToList());
         Try("a group can't change", () => ((IList<int>)s_numbers.GroupBy(x => x).First()).Add(4));
         Try("a group's item past its end", () => Console.WriteLine(((IList<int>)s_numbers.GroupBy(x => 0).First())[3]));
+        Try("a group copied to a short array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(new int[4], 2));
+        Try("a group copied before an array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(new int[4], -1));
+        Try("a group copied to no array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(null, 0));
 
         // Arguments are checked when the query is made; the items only when
         // it is read.
