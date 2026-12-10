@@ -5,7 +5,7 @@ index: 6
 
 # Query data without allocating
 
-`System.Linq` works in zero mode as it does in .NET: `using System.Linq;` and
+`System.Linq` works in zero mode as it does in .NET (from the SDK release after 0.21.0): `using System.Linq;` and
 `orders.Where(o => o.Total > 100).OrderBy(o => o.Name).ToList()` build and give .NET's results. It
 also allocates as it does in .NET: each operator makes an iterator, each lambda that captures a
 variable makes a closure, and `ToList` a list. Without a garbage collector none of that comes back

@@ -32,7 +32,7 @@ first day:
   GC collects it later      ->      an arena frees it, when you add one
   try { } catch (E e) { }   ->      var e = Catch.Run(() => { });
   reflection, Emit          ->      source generators
-  LINQ, list.Where(...)     ->      the same; AsQuery() to allocate nothing
+  LINQ, list.Where(...)     ->      the same (SDK > 0.21.0), or AsQuery()
   Task.Run, async/await     ->      the same names, on fibers in one thread
 ```
 

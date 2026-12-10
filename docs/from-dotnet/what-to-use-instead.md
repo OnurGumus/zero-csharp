@@ -42,7 +42,7 @@ compiles.
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same; or `ArenaList<T>`, `Dict`, `RefList<T>` in an arena | [Choose a collection](../how-to/memory/choose-a-collection.html) |
 | `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
 | `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
-| LINQ (`System.Linq`) | The same; it allocates, so in a hot loop `AsQuery()` (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
+| LINQ (`System.Linq`) | The same (from the SDK release after 0.21.0); it allocates, so in a hot loop `AsQuery()` (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
 | `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
 | A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
