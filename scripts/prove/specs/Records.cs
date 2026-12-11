@@ -13,6 +13,38 @@ sealed record Order(int Total, Tier Tier, bool Coupon);
 
 readonly record struct Parcel(int Grams, bool Express);
 
+// Its own Equals says a null is equal: == runs it, so != null isn't a
+// null test.
+// A record whose fields hold objects: its == with null is still only a
+// null test, which writes nothing.
+sealed record Sack(Link Item);
+
+// A field whose Equals writes: a record's == of two non-null ones runs it.
+sealed class Clicker
+{
+    public int N;
+    public override bool Equals(object o) { N++; return false; }
+    public override int GetHashCode() => 0;
+}
+
+sealed record Wrap(Clicker X);
+
+// A record named like its operator: `!=` is still not `==`.
+sealed record op_EqualityRecord(int X);
+
+// A record with a static constructor, which runs before its == and may
+// throw: not taken as a null test.
+sealed record Counted(int X)
+{
+    public static readonly object Gate = new object();
+}
+
+sealed record Odd(int X)
+{
+    public bool Equals(Odd other) => true;
+    public override int GetHashCode() => X;
+}
+
 sealed class Account
 {
     public int Balance;
@@ -163,6 +195,87 @@ static class NullChecks
     [Prove] static bool RecordNe(Order o) => o != null ? o.Total == o.Total : true;
     [Prove] static bool RecordIsNot(Order o) => o is not null ? o.Total == o.Total : true;
     [Prove] static bool RecordNeResult(Order o) { Prove.Assume(o == null); return !(o != null); }
+
+    [ProveFails("returns false")]
+    static bool OddNeIsNullTest(Odd o) => (o != null) == (o is not null);
+
+    // `o != null` in a Requires: the generated operator only reads, so
+    // what the caller knows of o survives the call.
+    static int Discount(Order o)
+    {
+        Contract.Requires(o != null && o.Total >= 0);
+        Contract.Ensures(Contract.Result<int>() >= 0);
+        Contract.Ensures(Contract.Result<int>() <= o.Total);
+        return o.Total / 10;
+    }
+
+    [Prove]
+    static bool DiscountNeverExceedsTotal(Order o)
+    {
+        if (o == null || o.Total < 0)
+            return true;
+        int total = o.Total;
+        return Discount(o) <= total;
+    }
+
+    static int Weigh(Sack s)
+    {
+        Contract.Requires(s != null);
+        return 1;
+    }
+
+    // Weigh writes nothing: the link keeps its value.
+    [Prove]
+    static bool WeighKeepsLink(Link l)
+    {
+        if (l == null)
+            return true;
+        int v = l.Value;
+        Weigh(new Sack(l));
+        return l.Value == v;
+    }
+
+    // `a == (c ? null : b)`: null only on one way to the call. Its own
+    // proof stops at the record's EqualityContract (typeof).
+    [ProveFails("skipped: IL Ldtoken")]
+    static bool SameWrap(Wrap a, Wrap b, bool c)
+    {
+        Contract.Requires(a != null && b != null);
+        return a == (c ? null : b);
+    }
+
+    [ProveFails("returns false")]
+    static bool SameKeepsClicks(Wrap a, Wrap b)
+    {
+        if (a == null || b == null || a.X is not { } x || b.X == null)
+            return true;
+        int n = x.N;
+        SameWrap(a, b, false);
+        return x.N == n;
+    }
+
+    [Prove]
+    static bool NamedLikeOperator(op_EqualityRecord r) => (r != null) == (r is not null);
+
+    // `null != s`: null loaded first, still only a null test.
+    static int WeighReversed(Sack s)
+    {
+        Contract.Requires(null != s);
+        return 1;
+    }
+
+    [Prove]
+    static bool WeighReversedKeepsLink(Link l)
+    {
+        if (l == null)
+            return true;
+        int v = l.Value;
+        WeighReversed(new Sack(l));
+        return l.Value == v;
+    }
+
+    [ProveFails("skipped: the static constructor of Counted")]
+    static bool CountedNullTest(Counted c) => (c == null) == (c is null);
 }
 
 // A contract block runs before the body and again after it, and each part

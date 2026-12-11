@@ -156,6 +156,8 @@ loop over a span bounds the length with `Prove.UpTo(span.Length, n)`, and the re
 
 A method marked `[ProveFails]` must fail instead, and with a reason, for that reason. These keep the
 prover honest: a mistake planted on purpose that the prover stops finding means the prover broke.
+A reason that starts with `skipped:`, such as `[ProveFails("skipped: a type test (Car)")]`, marks
+something the prover can't decide: the spec must be skipped for it, and is never proved.
 
 <!-- sample: scripts/prove/specs/Specs.cs prove-fails -->
 ```csharp
@@ -244,6 +246,11 @@ struct is its bytes, and an object is memory of its own with its fields in order
 C#'s and F#'s. An instance call is followed when nothing can override the method (not virtual, or
 sealed).
 
+A caller that uses a method's contract keeps what it knew of memory only when nothing the method
+runs writes memory. A virtual call counts as a write, unless nothing can override it or every
+override of a closed hierarchy (see below) reads only. A record's `o != null` is a null test,
+and doesn't count as a write when the record's fields are numbers, enums or strings.
+
 `Contract.OldValue` lets an `Ensures` speak of a field before and after:
 
 ```csharp no-sample
@@ -276,6 +283,47 @@ it) fails with "... of null" unless the code or a `Requires` rules null out (`o 
 argument that may be null fails at the call ("calls Add of null"). A null array turned into a span
 is an empty span.
 
+### Objects that hold objects
+
+A field can hold another object: a list's `Next`, an order's customer. Reading one gives null, an
+object the proof already knows (an input, one it read before, one the code made and stored), or one
+it hasn't seen yet. Code that needs to know which (a field read, a type test, a virtual call) is
+proved for each. So the prover finds the case a test rarely builds, a link that points back at its
+own node:
+
+```csharp no-sample
+sealed class Link { public int Value; public Link Next; }
+
+[ProveFails("returns false")]   // when a.Next is a itself
+static bool WriteThroughNext(Link a)
+{
+    if (a == null || a.Next == null)
+        return true;
+    a.Value = 1;
+    a.Next.Value = 2;
+    return a.Value == 1;
+}
+```
+
+The counterexample names the objects: `a = { Value = 0, Next = a }`. One the proof met in a field is
+shown by its type and a number, `Link#1 = { Value = 0, Next = null }`.
+
+At most 4 objects of a type that the code didn't make are modelled. A path that needs a 5th fails
+with "reaches more Link objects than the 4 modelled". Nothing passes because of the limit, but a
+proof that walks a list it was given fails, because the list can be longer than that, or go round
+in a circle.
+
+A hierarchy is closed when only its own assembly can derive from it: the type isn't visible
+outside it, or it has no public or protected constructor, and every class in it is sealed or
+closed too. An argument or a field of a closed type is one of its classes that aren't abstract, or
+null. Type tests (`is`, `as`, casts, F#'s `:?` and `:?>`) and virtual calls are then answered for
+each: the override of the object's own class runs, and a cast that can fail fails ("casts a Rect
+to Square"). A method with a contract can return an object; its callers learn what its `Ensures`
+say about it, not which object it is.
+
+An open hierarchy can have classes in assemblies the proof doesn't read. A type test or a virtual
+call that depends on the object's real class is skipped there.
+
 ## In F#
 
 The same contracts work from F#: `[Conditional]` applies to F# calls too. The prover's F# specs
@@ -285,14 +333,17 @@ without `CONTRACTS_FULL`.
 
 The prover reads F#'s IL as it reads C#'s. In an F# assembly, arguments of F# types and arrays are
 taken as not null, since F# can't make them null (but with `Unchecked.defaultof`); a class marked
-`[<AllowNullLiteral>]` can be.
+`[<AllowNullLiteral>]` can be. A record field of an F# type isn't null either.
 
 ## What it can't prove
 
 - **Floating point.** `float` and `double` aren't modelled; a spec that reaches one is
   reported as skipped, with what stopped it, and a skipped spec fails the run.
-- **Fields that hold strings, arrays or other objects**, arrays of anything but numbers, virtual
-  calls and generic types other than `Span<T>`: skipped too.
+- **Fields that hold strings or arrays**, arrays of anything but numbers, static fields that hold
+  objects, type tests and virtual calls on an open hierarchy, and generic types other than
+  `Span<T>`: skipped too.
+- **Linked data passed in.** At most 4 objects of a type are modelled (above), so walking a list a
+  proof is given fails.
 - **Long loops.** Loops are unrolled up to 160 visits of each instruction, and loops over a span
   need `Prove.UpTo`: what is proved for spans up to 9 items says nothing about longer ones.
 - **Hardware paths.** `IsSupported` of every hardware intrinsic is taken as false: what is proved is
