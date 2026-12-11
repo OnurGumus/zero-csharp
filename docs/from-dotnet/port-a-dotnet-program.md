@@ -88,7 +88,7 @@ Choose a component with few dependencies on the rest of the program: a parser, a
 data model. Move its files into a new library project that builds for zero mode and for .NET:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -150,7 +150,7 @@ fails only in zero mode. A small zero program that calls the component, built fo
 and for .NET, shows both:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -183,7 +183,7 @@ program itself becomes a zero project. List the native targets you want and keep
 program still builds as a .NET program for debugging and profiling:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>

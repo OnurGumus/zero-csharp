@@ -44,7 +44,7 @@ static Dictionary<string, int> CountWords(string path)
 }
 ```
 
-The report sorts the counts with LINQ, as on .NET; `System.Linq` is here with .NET's results (from the SDK release after 0.21.0):
+The report sorts the counts with LINQ, as on .NET; `System.Linq` is here with .NET's results (from SDK 0.22.0 on):
 
 <!-- sample: samples/FirstPort.cs report -->
 ```csharp

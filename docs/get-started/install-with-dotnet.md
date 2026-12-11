@@ -116,7 +116,7 @@ dotnet build -p:ZeroTarget=c64            # bin/Debug/zero03/c64/Hello.prg
 | `win-x64`, `win-arm64` | a Windows program | [Targets](../concepts/targets.html#windows-x64-and-arm64) |
 | `iossimulator-arm64`, `android-arm64` | a command-line program for the iOS simulator or Android | [Build for Android and the iOS simulator](../how-to/platforms/build-for-android-and-ios.html) |
 | `uefi-x64`, `uefi-arm64` | a program the PC's firmware starts, with no operating system | [Build for UEFI](../how-to/platforms/build-for-uefi.html) |
-| `wasm` | a WebAssembly module, for WASI or a web page (from the next SDK release) | [Build for WebAssembly](../how-to/web/build-for-webassembly.html) |
+| `wasm` | a WebAssembly module, for WASI or a web page (from SDK 0.22.0 on) | [Build for WebAssembly](../how-to/web/build-for-webassembly.html) |
 | `c64`, `cx16` | a program for the Commodore 64 or the Commander X16 | [Build for the Commodore 64](../how-to/retro/build-for-c64.html) |
 | `pico2`, `r4` | a program for the Raspberry Pi Pico 2 or the Arduino Uno R4; `dotnet run` runs it in QEMU | [Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html) |
 | `dotnet` | an ordinary .NET program, run by .NET's runtime | [Build for .NET](../how-to/platforms/build-for-dotnet.html) |

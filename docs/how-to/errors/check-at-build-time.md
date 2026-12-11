@@ -26,7 +26,7 @@ with the file and line, like any compiler warning:
 | ZERO028 | an arena, `ArenaList` or `Dict` used by two threads at once | `ZeroThreadCaptureCheck=false` |
 
 They run for C# and F#, in programs and libraries, on every target except .NET
-(`ZeroTarget=dotnet`), whose runtime isn't zerocore and whose objects the garbage collector keeps. They come with the next SDK release:
+(`ZeroTarget=dotnet`), whose runtime isn't zerocore and whose objects the garbage collector keeps. They come with SDK 0.22.0:
 0.21.0 has none of them. Each is a warning, not an error: `<NoWarn>$(NoWarn);ZERO025</NoWarn>`
 hides one, and `<WarningsAsErrors>ZERO025</WarningsAsErrors>` makes it stop the build. Setting
 the property in the last column skips the check itself, and the time it takes.

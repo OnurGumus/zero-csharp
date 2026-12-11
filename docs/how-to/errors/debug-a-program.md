@@ -52,7 +52,7 @@ freed memory and go on:
   libraries): freed pages are taken away, so any later use of them stops the program.
 - **The leak report** on arm64 Linux, macOS, the iOS simulator and Android: when `Main` returns,
   stderr lists the arenas never destroyed, object scopes never disposed and `NativeMemory` blocks
-  never freed, with where each was made. It comes with the next SDK release.
+  never freed, with where each was made. It comes with SDK 0.22.0.
 
 None of them is in a Release build, nor on the C64, the X16 or the microcontrollers.
 [Catch arena mistakes](../memory/catch-arena-mistakes.html#debug-builds-have-the-first-two-on)

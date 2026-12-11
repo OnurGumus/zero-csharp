@@ -22,7 +22,7 @@ Fibers work on Linux (x64 and arm64), macOS, Windows, Android, the iOS simulator
 microcontrollers (the Raspberry Pi Pico 2, the Arduino Uno R4 and RISC-V), the Commodore 64 and the
 Commander X16. They need a way to switch stacks, so there are none on WebAssembly. On .NET
 (`ZeroTarget=dotnet`) each fiber is a thread, and they take turns (see
-[Build for .NET](../platforms/build-for-dotnet.html)); from the next SDK release, that also works
+[Build for .NET](../platforms/build-for-dotnet.html)); from SDK 0.22.0 on, that also works
 in a program published with NativeAOT
 ([Publish with NativeAOT](../platforms/build-for-dotnet.html#publish-with-nativeaot)).
 
