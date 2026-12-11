@@ -25,7 +25,7 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -234,13 +234,13 @@ let numbers = seq {
 ```
 
 `ResizeArray` is .NET's `List<T>`, as in FSharp.Core, and `Dictionary` and `HashSet` come from
-`System.Collections.Generic`. From the next SDK release, `list.[i]` reads a list's item too, with
+`System.Collections.Generic`. From SDK 0.22.0 on, `list.[i]` reads a list's item too, with
 FSharp.Core's errors for an index out of range.
 
 ## Read and write JSON with Thoth.Json
 
 C#'s `JsonSerializer` gets its code from a source generator that reads C# `[JsonSerializable]`
-contexts. An F# project can run source generators (from the next SDK release; see
+contexts. An F# project can run source generators (from SDK 0.22.0 on; see
 [Generate code at build time](../libraries/generate-code-at-build-time.html#in-an-f-project)), but
 that one never sees F# types, so it has nothing to work on. F# programs use
 [Thoth.Json](https://thoth-org.github.io/Thoth.Json/) instead: decoders and encoders written as

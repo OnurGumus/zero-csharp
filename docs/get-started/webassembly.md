@@ -12,7 +12,7 @@ library.
 
 ## With dotnet
 
-From the next SDK release, a project builds for WebAssembly with `ZeroTarget=wasm`, and `dotnet run`
+From SDK 0.22.0 on, a project builds for WebAssembly with `ZeroTarget=wasm`, and `dotnet run`
 runs the module with wasmtime:
 
 ```bash

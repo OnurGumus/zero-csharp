@@ -38,7 +38,7 @@ A page module is a `ZeroCSharp.Sdk` project with two settings, and the page in a
 next to the C#:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -79,7 +79,7 @@ python3 -m http.server -d bin/Debug/zero03/wasm    # open http://localhost:8000
 `dotnet run` doesn't run a page module; it says to serve the folder. Without `ZeroWasmModule`, the
 project is a WASI program instead, which `dotnet run` runs with wasmtime.
 
-`ZeroTarget=wasm` and `ZeroWasmModule` come with the next SDK release. The first build downloads
+`ZeroTarget=wasm` and `ZeroWasmModule` come with SDK 0.22.0. The first build downloads
 NativeAOT-LLVM and the WASI SDK, and on a Mac it needs Docker
 ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
 
@@ -408,7 +408,7 @@ public static int Main(string[] args)
 It is a project of its own, `prerender/Prerender.csproj`, built for the machine you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

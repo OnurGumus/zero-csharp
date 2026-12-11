@@ -13,9 +13,9 @@ or in the project file. `dotnet build -v:n` shows bflat's arguments on a `bflat 
 
 | Property | Values | Default |
 |---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `wasm` (from the next SDK release), `c64`, `cx16`, `pico2`, `r4`, `dotnet` ([Targets](../concepts/targets.html)) | the build machine's |
+| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `wasm` (from SDK 0.22.0 on), `c64`, `cx16`, `pico2`, `r4`, `dotnet` ([Targets](../concepts/targets.html)) | the build machine's |
 | `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/platforms/build-for-several-targets.html)) | none |
-| `ZeroWasmModule` | `page`: a `wasm` module that stays loaded in a web page ([Make web components](../how-to/web/make-web-components.html)); from the next SDK release | a WASI program |
+| `ZeroWasmModule` | `page`: a `wasm` module that stays loaded in a web page ([Make web components](../how-to/web/make-web-components.html)); from SDK 0.22.0 on | a WASI program |
 | `ZeroGpu` | `Metal` (with `osx-arm64`) or `Cuda` (with `linux-x64` or `linux-arm64`, experimental): the program's `[RuntimeExport]` kernels are compiled for the GPU too ([Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html)) | none |
 | `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
 | `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
@@ -61,4 +61,4 @@ the targets where they're cheap enough.
 | `ZeroAllocationReport` | `true`: when the program ends, standard error ranks the places whose `new` was never freed ([Find where scopes belong](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap)) | `false` |
 | `StackTraceSupport` | `true`: a program that stops on a mistake prints, under why, a line of addresses saying where it was, and the build writes the linker's map next to it, which `dotnet run` and the `ZeroNameTrace` target name them from ([Debug a program](../how-to/errors/debug-a-program.html)); about 1.4 KB on Linux, 600 bytes on macOS | `true` in Debug, `false` otherwise |
 | `ZeroTraceNames` | `false`: `dotnet run` starts the program directly, without naming the methods of its trace | `true` |
-| `ZeroHandlersCheck` | `false`: no warning ZERO027 for an interrupt handler, or a `[NoAlloc]` or `[NoLock]` method, that allocates or waits ([Check at build time](../how-to/errors/check-at-build-time.html)); from the next SDK release | `true` |
+| `ZeroHandlersCheck` | `false`: no warning ZERO027 for an interrupt handler, or a `[NoAlloc]` or `[NoLock]` method, that allocates or waits ([Check at build time](../how-to/errors/check-at-build-time.html)); from SDK 0.22.0 on | `true` |

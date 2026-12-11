@@ -14,7 +14,7 @@ even inside `Catch.Run`, with a signal and no message.
 
 This page is how zero mode turns such faults into exceptions, and where it can't.
 [Recover from errors](recover-from-errors.html) is how to get any exception back with `Catch.Run`;
-start there. Catching faults comes with the next SDK release: in 0.21.0 a null dereference ends
+start there. Catching faults comes with SDK 0.22.0: in 0.21.0 a null dereference ends
 the program even inside `Catch.Run`.
 
 ## What the first `Catch.Run` sets up

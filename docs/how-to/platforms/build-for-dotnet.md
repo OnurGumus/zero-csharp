@@ -53,7 +53,7 @@ one package serves zero programs and .NET programs alike.
 
 `lib/` makes no code while the program runs, so the .NET build can also be published as a
 NativeAOT program, in both modes below, without a trim or AOT warning from `lib/`. A program that
-uses fibers (`Fiber.Run`, channels, `await` on `lib/`'s tasks) needs the next SDK release for that:
+uses fibers (`Fiber.Run`, channels, `await` on `lib/`'s tasks) needs SDK 0.22.0 or later for that:
 with 0.21.0, a project that sets `PublishAot` stops at its first fiber with
 `PlatformNotSupportedException`, even under `dotnet run`.
 

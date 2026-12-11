@@ -110,7 +110,7 @@ an error from the generator, `INPUT001`, rather than broken code.
 The program references the generator's project as an analyzer and lists the files it should read:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+<Project Sdk="ZeroCSharp.Sdk/0.22.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -209,7 +209,7 @@ The program then has a `PackageReference` where the `ProjectReference` was:
 
 ## In an F# project
 
-This needs the next SDK release; 0.21.0 doesn't have it. The F# compiler runs no generators. An `.fsproj` takes the same `ProjectReference` and
+This needs SDK 0.22.0 or later; 0.21.0 doesn't have it. The F# compiler runs no generators. An `.fsproj` takes the same `ProjectReference` and
 `AdditionalFiles` as above, and the SDK runs its generators in a C# library it writes for the
 project, `obj/zero-generators/<Project>.Generated.csproj`. That library has no code of its own;
 the F# project references it like any other C# library:

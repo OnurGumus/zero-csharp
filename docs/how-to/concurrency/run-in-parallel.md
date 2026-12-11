@@ -37,7 +37,7 @@ start from what the code does.
 | `new Thread(...)`, `ThreadPool.QueueUserWorkItem` | Not there. `Task.RunOnThread` for a call, `Parallel.For` for a loop. |
 | `Parallel.For(0, n, i => results[i] = F(i))` | `Parallel.For(0, n, state, static (s, i) => s.Results[i] = F(i))`: the one overload, with the state passed in, not captured. |
 | `Parallel.ForEach`, `Parallel.Invoke`, `ParallelOptions`, `AsParallel` over `IEnumerable` | Not there. `Parallel.For` over indexes; [`AsParallel()`](../memory/query-data.html) over a span. |
-| `Interlocked`, `Volatile` | The same. The full .NET 11 `Interlocked` (`And`, `Or`, `Read`, generic and reference `Exchange` and `CompareExchange`, every primitive type) comes with the next SDK release; 0.21.0 has `Add`, `Increment`, `Decrement`, `Exchange` and `CompareExchange` on `int`, `long` and `nint`. |
+| `Interlocked`, `Volatile` | The same. The full .NET 11 `Interlocked` (`And`, `Or`, `Read`, generic and reference `Exchange` and `CompareExchange`, every primitive type) comes with SDK 0.22.0; 0.21.0 has `Add`, `Increment`, `Decrement`, `Exchange` and `CompareExchange` on `int`, `long` and `nint`. |
 | `lock`, `Monitor.Enter`/`TryEnter`, `System.Threading.Lock` | The same, between threads and between fibers. No `Monitor.Wait` or `Pulse`. |
 | `SemaphoreSlim` | The same API, but for fibers and `async` methods on one thread: threads can't share one. |
 | `System.Threading.Channels` | lib's `Channel<T>`, for fibers and `async` on one thread, with other names (see [Await a channel](use-async-and-await.html#await-a-channel)). |

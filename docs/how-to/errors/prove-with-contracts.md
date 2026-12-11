@@ -27,7 +27,7 @@ solver for an input that breaks it. When there is one, it names it.
   failing input it tried                e.g. v = 2147483648 (0x80000000)
 ```
 
-The `Contract` API comes with the next SDK release. The prover is a tool in the repository, not in
+The `Contract` API comes with SDK 0.22.0. The prover is a tool in the repository, not in
 the SDK (see [Run it](#run-it)).
 
 ## Write a contract
