@@ -654,6 +654,32 @@ let main _ =
 Ordinary NuGet packages are a different matter: they're built against .NET's runtime, which a zero
 program doesn't have, and restore refuses them (NU1202), as for C#.
 
+## Use a type provider
+
+A type provider runs inside the F# compiler, on .NET, while the program compiles, so it can read
+files and write types for them as it does for any F# project. What it writes is ordinary code that
+calls the provider's runtime library, and that library ends up in the zero program. So a provider
+works in a zero project when its package has two things:
+
+- **A runtime library built for zero03**, in the package's `lib/zero03/` next to `lib/net10.0/`.
+  The library is built with ZeroCSharp.Sdk, like any zero library
+  ([Create a library](../libraries/create-a-library.html)), from the same source files: so it can use only what
+  zero mode has. The design-time assembly stays where providers keep it,
+  `typeproviders/fsharp41/netstandard2.0/`, and the compiler finds it from either folder.
+- **A provider that can read zero03's references.** Most providers are written with
+  [FSharp.TypeProviders.SDK](https://github.com/fsprojects/FSharp.TypeProviders.SDK), whose
+  `ProvidedTypes.fs` each provider keeps a copy of. Two places in that file need a change. The SDK
+  gives the compiler zerocore in a file named `System.Runtime.dll`, while the assembly in it is
+  `System.Private.CoreLib`: `ProvidedTypes.fs` finds assemblies by file name, so it must also find
+  them by assembly name. And its code generator looks up a fixed list of FSharp.Core operators,
+  some of which zero03's FSharp.Core doesn't have (`GetArray2D` and the other multidimensional
+  array ones): it must skip those.
+
+With both, the project names the package in a `<PackageReference>` like any other. This was
+checked with HtmlTypeProvider, whose provided types built and ran on macOS and Linux; the SDK's
+own tests don't build a type provider yet, so another provider may find something it needs that
+zero mode lacks.
+
 ## Build a native library
 
 An F# library with `<NativeLib>Shared</NativeLib>` builds a native library, as a C# one does

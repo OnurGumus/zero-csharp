@@ -25,7 +25,7 @@
   <ItemGroup>
     <Compile Include="../../lib/*.cs" />
     <Compile Remove="@(ZeroLibOwnTypes->'../../lib/%(Identity).cs')" />
-    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs" />
+    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs;../../lib/WebUtility.cs" />
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="../ZeroCompat/*.cs" />
     <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->

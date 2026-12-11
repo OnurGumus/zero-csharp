@@ -93,6 +93,21 @@ namespace System.Runtime
         [RuntimeImport("*", "ZeroCatchJump"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchJump(void* saved);
 
+        // Whether this is a fault's or an interrupt's handler, which a failed
+        // check must not malloc in: on a microcontroller any interrupt, even
+        // one inside a Catch.Run of its own (it may have stopped malloc);
+        // elsewhere, a fault's signal handler (Faults.InHandler).
+        private static bool InHandler()
+        {
+#if WASM && INTERRUPTS
+            return Platform.zero_in_interrupt() != 0;
+#elif WASM
+            return false;
+#else
+            return Faults.InHandler();
+#endif
+        }
+
         // Runs body(argument) with frame as the innermost mark. On return,
         // frame->Exception holds what it threw, or null. frame must be in
         // the caller's own stack frame.
@@ -260,8 +275,19 @@ namespace System.Runtime
         // From ThrowHelpers.Fail (Runtime/Startup.cs): the exception .NET
         // throws for the failure, with line as its message. Made here, where
         // ILC's scanner sees it made.
+        //
+        // Not in a handler (InHandler): it may have stopped the program in
+        // the middle of malloc, and a malloc for the exception would corrupt
+        // the heap or wait forever for its lock (issue #450); nor may a throw
+        // leave it. Returns there, before reading a thread static (whose
+        // first read on a thread allocates), and ThrowHelpers.Fail ends the
+        // program with the message, as it does with no Catch.Run.
+        // scripts/no-alloc counts on this: it doesn't follow this function
+        // from ThrowHelpers.Fail.
         private static void Fail(RuntimeFailure failure, string line)
         {
+            if (InHandler())
+                return;
             Exception exception;
             switch (failure)
             {

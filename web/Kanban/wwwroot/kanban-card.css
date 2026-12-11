@@ -1,0 +1,11 @@
+/* <kanban-card>'s shadow root (kanban.js), and each card prerendered into
+   the page (prerender/Prerender.cs). */
+article { display: flex; align-items: center; gap: .5rem; background: white; border-radius: 8px;
+          padding: .55rem .6rem; box-shadow: 0 1px 2px #0002; cursor: grab; }
+.title { flex: 1; overflow-wrap: anywhere; }
+input { flex: 1; font: inherit; padding: .1rem .3rem; }
+.actions { display: flex; gap: .15rem; }
+button { border: 0; background: none; font-size: 1.1rem; line-height: 1; padding: .15rem .35rem;
+         border-radius: 4px; cursor: pointer; color: #555; }
+button:hover:not(:disabled) { background: #eee; }
+button:disabled { opacity: .25; cursor: default; }

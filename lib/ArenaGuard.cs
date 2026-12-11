@@ -460,6 +460,9 @@ public partial struct Arena
     {
         unsafe
         {
+            // A failed check from here on ends the program without making
+            // its exception (CatchFrames.Fail).
+            SignalChain.EnterHandler();
             // SAFETY: the system passes its siginfo_t. The list is read
             // without the lock: the thread that faulted may hold it, and an
             // entry only ever grows. The count first, then the list, both
@@ -474,10 +477,12 @@ public partial struct Arena
                 if (address >= ranges[i].From && address < ranges[i].To)
                     FreedMemoryUsed(ranges[i].Name, ranges[i].What);
             }
-            if (s_passedOn)
-                return;
-            byte* previous = s_previousActions + (signal == SegmentationFault ? 0 : ActionRoom);
-            SignalChain.PassOn(signal, information, context, previous, s_layout);
+            if (!s_passedOn)
+            {
+                byte* previous = s_previousActions + (signal == SegmentationFault ? 0 : ActionRoom);
+                SignalChain.PassOn(signal, information, context, previous, s_layout);
+            }
+            SignalChain.LeaveHandler();
         }
     }
 

@@ -239,4 +239,10 @@
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp'">
     <Analyzer Include="$(ZeroSdkRoot)payload/analyzers/ZeroCSharp.Xml.dll" />
   </ItemGroup>
+  <!-- The shapes of each [Shape(typeof(T))] class (lib/Shapes.cs): what a
+       type is made of, written at build time instead of read by reflection.
+       F# types get none: C# generators don't see them. -->
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp'">
+    <Analyzer Include="$(ZeroSdkRoot)payload/analyzers/ZeroCSharp.Shapes.dll" />
+  </ItemGroup>
 </Project>

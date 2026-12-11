@@ -1,7 +1,8 @@
-// Tests web/Kanban/KanbanBoard.cs, the Kanban page's state and rules, as a
-// plain program: the page module (web/Kanban/Page.cs) runs the same code in a
-// browser, where it is harder to test. build.sh compiles this file with
-// web/Kanban/KanbanBoard.cs.
+// Tests the Kanban page's C# as a plain program: web/Kanban/KanbanBoard.cs,
+// the state and the rules, and KanbanHtml.cs, the board as the prerendered
+// page shows it. The page's module (web/Kanban/Page.cs) runs the same code
+// in a browser, where it is harder to test. build.sh compiles this file with
+// those two.
 
 using System;
 using System.Buffers;
@@ -135,6 +136,29 @@ public static class Program
         Check("each result has a message",
             KanbanBoard.Describe(Result.DoingFull) == "Doing is full: finish a card first."
             && KanbanBoard.Describe(Result.Ok) == "");
+
+        // The page prerendered with the starting board (KanbanHtml.cs), as
+        // kanban.js draws it.
+        var escaped = new StringBuilder();
+        KanbanHtml.Escape(escaped, "<b> & \"x\"");
+        Check("titles are escaped in the HTML",
+            escaped.ToString() == "&lt;b&gt; &amp; &quot;x&quot;");
+        var start = new KanbanBoard();
+        start.AddStartingCards();
+        var html = new StringBuilder();
+        KanbanHtml.Write(html, start, "BOARD", "CARD");
+        string page = html.ToString();
+        Check("the prerendered board: a shadow root with the board's styles",
+            page.StartsWith("<template shadowrootmode=\"open\"><style>BOARD")
+            && page.EndsWith("</div></template>"));
+        Check("its columns, with Doing's limit", page.Contains(
+            "<section class=\"doing\"><h2>Doing <span class=\"count\">1 of 3"));
+        Check("the starting cards, each in a shadow root of its own",
+            page.Contains(">Ship it</span>") && page.Contains(">Draw it with Lit<")
+            && page.Split("<kanban-card").Length == 4
+            && page.Split("<style>CARD</style>").Length == 4);
+        Check("no left arrow in To do, no right arrow in Done",
+            page.Contains("Move left\" disabled>") && page.Contains("Move right\" disabled>"));
 
         Console.WriteLine();
         if (s_failures == 0)

@@ -215,6 +215,12 @@ int pthread_create(void *thread, void *attributes, void *(*start)(void *), void 
     return 38; // ENOSYS
 }
 
+// lib/Threads.cs sets a thread's stack size first: nothing to set here.
+int pthread_attr_init(void *attributes) { (void)attributes; return 0; }
+int pthread_attr_setstacksize(void *attributes, __SIZE_TYPE__ size) { (void)attributes; (void)size; return 0; }
+int pthread_attr_getstacksize(void *attributes, __SIZE_TYPE__ *size) { (void)attributes; *size = 0; return 0; }
+int pthread_attr_destroy(void *attributes) { (void)attributes; return 0; }
+
 // zerocore calls this while waiting for another thread's static constructor,
 // which with one thread never happens.
 int sched_yield(void) { return 0; }

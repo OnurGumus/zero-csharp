@@ -190,5 +190,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   need it, C# for the rest, picked at build time by a feature switch.
 - [Generate code at build time](libraries/generate-code-at-build-time.html): a source generator of your own
   that reads a file while the program builds and hands it over as constants, on every target.
+- [Walk a type without reflection](libraries/walk-a-type-without-reflection.html): shapes written at build
+  time that print, hash or hand any value to a visitor of your own, in C# and F#.
 - [Build tables at compile time](libraries/build-tables-at-compile-time.html): lookup tables in the
   program's data instead of built at startup, `[Comptime]` and ZERO017, and tables in F#.

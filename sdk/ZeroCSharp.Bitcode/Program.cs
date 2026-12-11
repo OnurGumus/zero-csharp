@@ -5,6 +5,8 @@
 //   zero-bitcode wasm2mos IN.o OUT MODULE.ll... a WebAssembly object file's data
 //                                               and functions, for the 6502
 //   zero-bitcode wasm2i386 IN.o OUT             the same, for the 386 (DOS)
+//   zero-bitcode dos-bsf PROGRAM.exe ADDRESS... a DOS program's rep bsf made a 386's
+//                                               bsf (DosBsf.cs)
 //   zero-bitcode wasm2arm IN.o OUT              the same, for Cortex-M
 //   zero-bitcode wasm2riscv IN.o OUT            the same, for 32-bit RISC-V
 //   zero-bitcode elf2uf2 IN.elf OUT.uf2         a Pico 2 program as a UF2 file (Uf2.cs)
@@ -31,6 +33,8 @@
 //                                               board and shows its console (Board.cs)
 //   zero-bitcode qemu-run MACHINE PROGRAM.elf NAME  runs one in QEMU, with its
 //                                               arguments (Qemu.cs)
+//   zero-bitcode thread-capture PROGRAM.dll DLL...  ZERO028: arenas and collections
+//                                               shared between threads (ThreadCapture.cs)
 //   zero-bitcode wasm-bitcode, wasm-link, wasm-run  a WebAssembly module, and
 //                                               running one with wasmtime (WasmBuild.cs)
 //
@@ -65,6 +69,7 @@ static class Program
         Usage: zero-bitcode ll2mos OUTDIR IN.ll...
                zero-bitcode wasm2mos IN.o OUT MODULE.ll...
                zero-bitcode wasm2i386 IN.o OUT
+               zero-bitcode dos-bsf PROGRAM.exe ADDRESS...
                zero-bitcode wasm2arm IN.o OUT
                zero-bitcode wasm2riscv IN.o OUT
                zero-bitcode elf2uf2 IN.elf OUT.uf2
@@ -94,6 +99,7 @@ static class Program
                zero-bitcode run-named MAP PROGRAM [ARG...]
                zero-bitcode board-run BOARD.elf BOARD.uf2 [--serial PORT] [--timeout SECONDS] [-- ARG...]
                zero-bitcode qemu-run MACHINE PROGRAM.elf NAME [-- ARG...]
+               zero-bitcode thread-capture PROGRAM.dll [REFERENCE.dll...]
         """;
 
     // @FILE: the arguments in FILE, separated by white space, "quoted" when
@@ -153,6 +159,9 @@ static class Program
                     return 0;
                 case "wasm2i386" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Target());
+                    return 0;
+                case "dos-bsf" when args.Length >= 2:
+                    DosBsf.Run(args[1], args[2..]);
                     return 0;
                 case "wasm2arm" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Arm());
@@ -239,6 +248,8 @@ static class Program
                     return Board.Run(args[1..]);
                 case "qemu-run":
                     return Qemu.Run(args[1..]);
+                case "thread-capture" when args.Length >= 2:
+                    return global::ThreadCaptureCommand.Run(args[1], args[2..]);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 1;

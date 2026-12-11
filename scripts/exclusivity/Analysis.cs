@@ -28,7 +28,7 @@ readonly record struct Value(Kind Kind, bool Stale = false, string Origin = null
     }
 }
 
-sealed class State
+sealed class State : IFlowState<State>
 {
     public Value[] Locals;
     public List<Value> Stack;
@@ -36,6 +36,16 @@ sealed class State
     public Value Out = Value.Plain;
 
     public State Copy() => new() { Locals = (Value[])Locals.Clone(), Stack = new List<Value>(Stack), Out = Out };
+
+    public State EmptyStack(bool withException)
+    {
+        var s = new State { Locals = Locals, Stack = new List<Value>(), Out = Out };
+        if (withException)
+            s.Stack.Add(Value.Plain);
+        return s;
+    }
+
+    public bool Join(State other) => Join(other, true, true);
 
     // Caller code may change the collection: every view held now is stale.
     public void MakeStale(string sink)
@@ -93,7 +103,6 @@ sealed class Analysis
     readonly string _where;
     readonly bool _markedView;
     Instruction[] _il;
-    Dictionary<int, int> _index;
     readonly Dictionary<int, Callee> _callees = new();
 
     public Analysis(World world, Module module, MethodDefinitionHandle handle, SortedSet<string> found)
@@ -136,98 +145,12 @@ sealed class Analysis
         if (!takesView)
             return;
 
-        _index = new Dictionary<int, int>();
-        for (int n = 0; n < _il.Length; n++)
-            _index[_il[n].Offset] = n;
-
-        MethodBodyBlock block = _module.BodyBlock(_handle);
-        int localCount = 0;
-        if (!block.LocalSignature.IsNil)
+        var start = new State { Locals = Enumerable.Repeat(Value.Plain, IlFlow.LocalCount(_module, _handle)).ToArray(), Stack = new List<Value>() };
+        IlFlow.Run(_module, _handle, _il, start, (n, state) =>
         {
-            BlobReader sig = _module.Reader.GetBlobReader(_module.Reader.GetStandaloneSignature(block.LocalSignature).Signature);
-            sig.ReadSignatureHeader();
-            localCount = sig.ReadCompressedInteger();
-        }
-
-        var entry = new State[_il.Length];
-        var work = new Stack<int>();
-        entry[0] = new State { Locals = Enumerable.Repeat(Value.Plain, localCount).ToArray(), Stack = new List<Value>() };
-        work.Push(0);
-
-        void Flow(int target, State state, bool keepStack = true)
-        {
-            if (!_index.TryGetValue(target, out int t))
-                return;
-            State incoming = keepStack ? state : new State { Locals = state.Locals, Stack = new List<Value>() };
-            if (entry[t] is null)
-            {
-                entry[t] = incoming.Copy();
-                work.Push(t);
-            }
-            else if (entry[t].Join(incoming))
-                work.Push(t);
-        }
-
-        // A leave out of a try runs its finally first, and the finally's
-        // endfinally goes on to where the leave was going.
-        var finallies = block.ExceptionRegions.Where(r => r.Kind == ExceptionRegionKind.Finally).ToArray();
-        static bool InTry(ExceptionRegion r, int offset) => offset >= r.TryOffset && offset < r.TryOffset + r.TryLength;
-        var leaveTargets = new Dictionary<int, HashSet<int>>(); // finally handler offset -> leave targets
-        foreach (Instruction leave in _il)
-            if (leave.Op is 0xDD or 0xDE)
-                foreach (ExceptionRegion r in finallies)
-                    if (InTry(r, leave.Offset) && !InTry(r, leave.Operand))
-                        (leaveTargets.TryGetValue(r.HandlerOffset, out var set) ? set : leaveTargets[r.HandlerOffset] = new HashSet<int>()).Add(leave.Operand);
-
-        void Leave(int from, int target, State state)
-        {
-            ExceptionRegion? inner = null;
-            foreach (ExceptionRegion r in finallies)
-                if (InTry(r, from) && !InTry(r, target) && (inner is null || r.TryLength < inner.Value.TryLength))
-                    inner = r;
-            Flow(inner?.HandlerOffset ?? target, state, keepStack: false);
-        }
-
-        while (work.Count > 0)
-        {
-            int n = work.Pop();
-            State before = entry[n];
-            // What a try block holds reaches its handlers.
-            foreach (ExceptionRegion region in block.ExceptionRegions)
-            {
-                if (_il[n].Offset < region.TryOffset || _il[n].Offset >= region.TryOffset + region.TryLength)
-                    continue;
-                var handlerState = new State { Locals = before.Locals, Stack = new List<Value>() };
-                if (region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter)
-                    handlerState.Stack.Add(Value.Plain);
-                Flow(region.HandlerOffset, handlerState);
-                if (region.Kind == ExceptionRegionKind.Filter)
-                    Flow(region.FilterOffset, handlerState);
-            }
-            State state = before.Copy();
             Step(n, state, out bool fallsThrough);
-            Instruction i = _il[n];
-            if (fallsThrough)
-                Flow(i.Next, state);
-            if (i.Op is (>= 0x2B and <= 0x44))
-                Flow(i.Operand, state);
-            else if (i.Op is 0xDD or 0xDE)
-                Leave(i.Offset, i.Operand, state);
-            else if (i.Op == 0xDC)
-            {
-                ExceptionRegion? handler = null;
-                foreach (ExceptionRegion r in finallies)
-                    if (i.Offset >= r.HandlerOffset && i.Offset < r.HandlerOffset + r.HandlerLength
-                        && (handler is null || r.HandlerLength < handler.Value.HandlerLength))
-                        handler = r;
-                if (handler is { } h && leaveTargets.TryGetValue(h.HandlerOffset, out var targets))
-                    foreach (int t in targets)
-                        Leave(h.HandlerOffset, t, state);
-            }
-            else if (i.Op == 0x45)
-                foreach (int t in i.Targets)
-                    Flow(t, state);
-        }
+            return fallsThrough;
+        });
     }
 
     // A value as read: the address of a local stands for what it holds.
@@ -348,7 +271,7 @@ sealed class Analysis
             }
         }
 
-        var (pops, pushes) = Effect(op);
+        var (pops, pushes) = IlFlow.Effect(op);
         Pop(s, pops);
         for (int p = 0; p < pushes; p++)
             s.Stack.Add(Value.Plain);
@@ -482,41 +405,4 @@ sealed class Analysis
         if (returns)
             s.Stack.Add(Value.Plain);
     }
-
-    // Pops and pushes of the instructions not handled above.
-    static (int Pops, int Pushes) Effect(int op) => op switch
-    {
-        0x00 or 0x01 => (0, 0),                               // nop, break
-        >= 0x14 and <= 0x23 => (0, 1),                        // ldnull, ldc.*
-        >= 0x46 and <= 0x50 => (1, 1),                        // ldind.*
-        >= 0x51 and <= 0x57 => (2, 0),                        // stind.*
-        >= 0x58 and <= 0x64 => (2, 1),                        // arithmetic, shifts
-        0x65 or 0x66 => (1, 1),                               // neg, not
-        >= 0x67 and <= 0x6E => (1, 1),                        // conv.*
-        0x70 => (2, 0),                                       // cpobj
-        0x72 => (0, 1),                                       // ldstr
-        0x74 or 0x75 or 0x76 or 0x79 => (1, 1),               // castclass, isinst, conv.r.un, unbox
-        0x7B or 0x7C => (1, 1),                               // ldfld, ldflda
-        0x7E or 0x7F => (0, 1),                               // ldsfld, ldsflda
-        >= 0x82 and <= 0x8B => (1, 1),                        // conv.ovf.*.un
-        0x8C or 0x8D or 0x8E => (1, 1),                       // box, newarr, ldlen
-        0x8F => (2, 1),                                       // ldelema
-        >= 0x90 and <= 0x9A => (2, 1),                        // ldelem.*
-        >= 0x9B and <= 0xA2 => (3, 0),                        // stelem.*
-        0xA3 => (2, 1), 0xA4 => (3, 0), 0xA5 => (1, 1),       // ldelem, stelem, unbox.any
-        >= 0xB3 and <= 0xBA => (1, 1),                        // conv.ovf.*
-        0xC2 or 0xC3 or 0xC6 => (1, 1),                       // refanyval, ckfinite, mkrefany
-        0xD0 => (0, 1),                                       // ldtoken
-        >= 0xD1 and <= 0xD5 => (1, 1),                        // conv.*
-        >= 0xD6 and <= 0xDB => (2, 1),                        // add.ovf ... sub.ovf.un
-        0xDF => (2, 0), 0xE0 => (1, 1),                       // stind.i, conv.u
-        0xFE00 => (0, 1),                                     // arglist
-        >= 0xFE01 and <= 0xFE05 => (2, 1),                    // ceq ... clt.un
-        0xFE06 => (0, 1), 0xFE07 => (1, 1),                   // ldftn, ldvirtftn
-        0xFE0F => (1, 1),                                     // localloc
-        0xFE12 or 0xFE13 or 0xFE14 or 0xFE16 or 0xFE19 or 0xFE1E => (0, 0), // prefixes
-        0xFE17 or 0xFE18 => (3, 0),                           // cpblk, initblk
-        0xFE1C => (0, 1), 0xFE1D => (1, 1),                   // sizeof, refanytype
-        _ => throw new InvalidOperationException($"unknown IL op 0x{op:X}"),
-    };
 }

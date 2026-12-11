@@ -271,6 +271,16 @@ namespace System.Runtime.CompilerServices
     [AttributeUsage(AttributeTargets.Method)]
     internal sealed class NoLockAttribute : Attribute { }
 
+    // A method that allocates only the first time (per program, thread or
+    // type) and keeps what it made: scripts/no-alloc reports what reaches it
+    // as allocating "on its first use", not on every call. A static
+    // constructor counts as one without the mark. The check takes the mark
+    // on trust, like a line of allowed.txt: nothing it calls counts as per
+    // call but a delegate or virtual call. Say next to each mark where it
+    // keeps what it made, and keep the marks few.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class AllocatesOnceAttribute : Attribute { }
+
     public sealed class FixedBufferAttribute : Attribute
     {
         public FixedBufferAttribute(Type elementType, int length) { }
@@ -315,6 +325,19 @@ namespace System.Runtime.CompilerServices
 
 namespace System.Runtime.InteropServices
 {
+    // A parameter's default value and whether it may be left out, as compilers
+    // write them for optional parameters (F# [<Optional; DefaultParameterValue>],
+    // and the members a type provider generates).
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class DefaultParameterValueAttribute : Attribute
+    {
+        public DefaultParameterValueAttribute(object? value) => Value = value;
+        public object? Value { get; }
+    }
+
+    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+    public sealed class OptionalAttribute : Attribute { }
+
     public enum LayoutKind
     {
         Sequential = 0,

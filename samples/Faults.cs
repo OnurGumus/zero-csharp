@@ -124,6 +124,10 @@ public static class Program
                 caught++;
         }
         Check(caught == 400, "400 faults in a row are each caught");
+        // Their handlers are over: a failed check, which ends the program
+        // inside one, throws again.
+        e = Catch.Run(static () => { int[] two = new int[2]; s_sink = two[Opaque(5)]; });
+        Check(e is IndexOutOfRangeException, "after them, a failed check still throws");
 
         // On another thread, that thread's Catch.Run catches it.
         bool there = System.Threading.Tasks.Task.RunOnThread(

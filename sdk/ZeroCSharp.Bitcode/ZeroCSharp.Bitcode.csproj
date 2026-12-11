@@ -20,4 +20,10 @@
     <!-- Its license travels with the tool (the SDK package's payload). -->
     <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- thread-capture (ZERO028): the rules of scripts/thread-capture, the
+         same files, so the SDK's warning and the repository's CI agree. -->
+    <Compile Include="../../scripts/il-engine/Engine.cs" Link="ThreadCapture/Engine.cs" />
+    <Compile Include="../../scripts/thread-capture/Capture.cs" Link="ThreadCapture/Capture.cs" />
+  </ItemGroup>
 </Project>

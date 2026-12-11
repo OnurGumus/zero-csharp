@@ -1,0 +1,29 @@
+/* <kanban-board>'s shadow root (kanban.js), and the board prerendered into
+   the page (prerender/Prerender.cs). */
+:host { display: block; }
+form { display: flex; gap: .5rem; }
+input { flex: 1; font: inherit; padding: .45rem .6rem; border: 1px solid #c8c3b8; border-radius: 6px; }
+button { font: inherit; padding: .45rem .9rem; border: 0; border-radius: 6px; background: #2f4b3a; color: white; cursor: pointer; }
+.message { min-height: 1.5em; margin: .5rem 0; color: #a33a1f; }
+.columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+section { background: #efebe3; border-radius: 10px; padding: .75rem; min-height: 12rem; }
+section.doing { background: #e8eee4; }
+section.done { background: #e6e9ef; }
+h2 { font-size: .95rem; margin: 0 0 .6rem; display: flex; justify-content: space-between; }
+.count { font-weight: normal; color: #6d675c; }
+kanban-card { display: block; margin-bottom: .5rem; }
+
+/* The cards' transitions (change): each card has a name of its own.
+   Only the cards and the columns themselves take part, so * is the
+   cards (Chrome 157 doesn't match a view-transition-class here). A
+   card only in the new state was added; one only in the old, removed;
+   the columns are always in both. */
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation-duration: .25s; animation-timing-function: ease-in-out; }
+::view-transition-new(*):only-child { animation: card-in .2s ease-out; }
+::view-transition-old(*):only-child { animation: card-out .15s ease-in; }
+@keyframes card-in { from { opacity: 0; scale: .92; } }
+@keyframes card-out { to { opacity: 0; scale: .92; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

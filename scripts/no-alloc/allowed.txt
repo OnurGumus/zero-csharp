@@ -12,6 +12,3 @@
 
 Rp2350.PinHandlers::OnBank0: allocates: calls a function pointer, code the check can't see # fine: the program's own pin handler (Pin.OnChange), which runs in the interrupt and has the same rules (lib/Interrupts.cs)
 Rp2350.PinHandlers::OnBank0: may wait: calls a function pointer, code the check can't see # fine: the program's own pin handler, as above
-Arena::OnFault: may wait: Arena::FreedMemoryUsed -> Out::Write -> ... # bug #450: a failed bounds check in the handler makes its exception with malloc before failing
-? System.Runtime.Faults::OnSignal: may wait: System.Runtime.Faults::Take -> System.Runtime.Faults::get_LinuxOrder -> ... # bug #450, as above
-Rp2350.UsbSerial::OnUsb: may wait: Rp2350.UsbSerial::Setup -> Rp2350.UsbSerial::Ep0Send -> ... # bug #450, as above

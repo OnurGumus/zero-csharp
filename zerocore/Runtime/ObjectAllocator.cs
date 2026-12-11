@@ -102,6 +102,7 @@ namespace System.Runtime
 
         // This thread's record, made on first use. Making one doesn't set an
         // allocator: Allocate stays null.
+        [System.Runtime.CompilerServices.AllocatesOnce] // one per thread, kept behind s_key
         internal static void* CurrentThreadRecord()
         {
             CreateKey();

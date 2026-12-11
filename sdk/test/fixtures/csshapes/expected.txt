@@ -1,0 +1,14 @@
+Hand { Player = "Ann", Score = 2.5, Cards = [Card { Suit = Hearts, Rank = 12 }, Card { Suit = Spades, Rank = 1 }] }
+same contents
+Hand
+  Player: Ann
+  Score: 2.5
+  Cards: 2 items
+    Card
+      Suit: Hearts
+      Rank: 12
+    Card
+      Suit: Spades
+      Rank: 1
+Holder { Global = GlobalThing { N = 1 }, Event = event { Id = 7 }, Accept = Accept { A = 1 }, Derived = Derived { X = 1, Y = 2 }, Missing = null }
+doubles hash ok

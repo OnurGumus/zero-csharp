@@ -110,12 +110,19 @@ if [ -n "$BCL" ]; then
         grep -E " error " "$OUT/ZeroCompat.build.txt" | sort -u | head -20
         exit 1
     fi
+    # The [Shape] generator, which dotnet/Sample loads: shapes have no .NET
+    # counterpart, so lib/'s generator writes them with .NET's types too.
+    echo "[dotnet] ZeroCSharp.Shapes"
+    if ! dotnet build -v q -c Release sdk/ZeroCSharp.Shapes > "$OUT/ZeroCSharp.Shapes.build.txt" 2>&1; then
+        grep -E " error " "$OUT/ZeroCSharp.Shapes.build.txt" | sort -u | head -20
+        exit 1
+    fi
 else
-    # lib/'s [JsonSerializable] and XmlSerializer generators, and the one
+    # lib/'s [JsonSerializable], XmlSerializer and [Shape] generators, and the one
     # that carries [ThreadStatic] fields between fibers' threads, which
     # dotnet/Faithful loads (the samples are built without their references,
     # so they must be built first).
-    for generator in ZeroCSharp.Json ZeroCSharp.Xml ZeroCSharp.ThreadStatics; do
+    for generator in ZeroCSharp.Json ZeroCSharp.Xml ZeroCSharp.Shapes ZeroCSharp.ThreadStatics; do
         echo "[dotnet] $generator"
         if ! dotnet build -v q -c Release "sdk/$generator" > "$OUT/$generator.build.txt" 2>&1; then
             grep -E " error " "$OUT/$generator.build.txt" | sort -u | head -20

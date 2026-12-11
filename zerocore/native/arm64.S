@@ -225,18 +225,92 @@ ZeroSystem:
     mov     w0, #2
     ret
 
-// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
-// with the return addresses of the calls the thread is in, innermost first,
-// and returns how many. glibc's backtrace follows .eh_frame, so it also walks
-// methods that keep no frame pointer. Weak, as is the reference to backtrace:
-// Bionic has none, and android/runtime.c walks the frame records instead.
+// For Environment.FailFast's trace, a caught exception's and the allocation
+// report: ZeroBacktrace(frames, max) fills frames with the return addresses
+// of the calls the thread is in, innermost first, and returns how many.
 // ZeroImageStart and ZeroImageEnd bound this program (or library), so the
 // trace prints offsets into it and leaves out the C library's frames.
+//
+// It follows the frame records, as ZeroFrameWalk below does, instead of
+// glibc's backtrace, which reads .eh_frame: so a program with the trace
+// leaves the unwind tables out (no-unwind-tables.ld), 15 to 20% of it. Every
+// function C# and zerocore are compiled into keeps a record, two words: the
+// caller's record, then the return address. But a C function may leave
+// anything in x29 (a C library calling back; a fault in memmove, whose
+// thrower Faults.cs calls with memmove's x29), and this can run while the
+// program is failing, so no record is read before it is known readable:
+// process_vm_readv on our own process answers that with an error instead
+// of a fault (as android/runtime.c's walk does). Where a seccomp filter
+// refuses the call (any error but EFAULT), the walk goes on without it,
+// with only the checks below, as ZeroFrameWalk's: a trace that long rather
+// than one frame, at the risk of a fault in the rare stack a C function
+// left a wild x29 in. Records lie close together on the stack,
+// so one check covers every record in the same 4 KB page: a trace costs a
+// system call or two. A record must also be 16-byte aligned (so its two
+// words share a page) and at most 1 MB above the one before. Raw system
+// calls change only x0, and no errno. Weak: Android programs link
+// android/runtime.c's, the same walk in C.
     .weak ZeroBacktrace
-    .weak backtrace
     .type ZeroBacktrace, %function
 ZeroBacktrace:
-    b       backtrace
+    sub     sp, sp, #48             // 16 bytes to copy into, two iovecs
+    mov     x9, x0                  // frames
+    mov     w10, w1                 // max
+    mov     w16, #0                 // count
+    cmp     w10, #0
+    b.le    9f
+    str     x30, [x9]               // the caller's own place first
+    mov     w16, #1
+    mov     x15, x29                // the caller's record
+    mov     x13, #0                 // the process id, once needed
+    mov     x14, #1                 // the page last found readable (none)
+    mov     w12, #0                 // 1: process_vm_readv refused, no checks
+1:  cmp     w16, w10
+    b.ge    9f
+    tst     x15, #15
+    b.ne    9f
+    and     x11, x15, #~0xFFF
+    cmp     x11, x14
+    b.eq    3f
+    cbnz    w12, 3f
+    cbnz    x13, 2f
+    mov     x8, #172                // getpid
+    svc     #0
+    mov     x13, x0
+2:  mov     x5, #16
+    mov     x4, sp
+    stp     x4, x5, [sp, #16]       // local: 16 bytes at sp
+    stp     x15, x5, [sp, #32]      // remote: the record
+    mov     x0, x13
+    add     x1, sp, #16
+    mov     x2, #1
+    add     x3, sp, #32
+    mov     x4, #1
+    mov     x5, #0
+    mov     x8, #270                // process_vm_readv
+    svc     #0
+    cmp     x0, #16
+    b.eq    4f
+    cmn     x0, #14                 // -EFAULT: the record isn't readable
+    b.eq    9f
+    tbz     x0, #63, 9f             // a short read
+    mov     w12, #1                 // refused (EPERM, ENOSYS, ...)
+    b       3f
+4:  mov     x14, x11
+3:  ldp     x4, x5, [x15]           // the next record, the return address
+    cbz     x5, 9f
+    str     x5, [x9, w16, uxtw #3]
+    add     w16, w16, #1
+    cmp     x4, x15
+    b.ls    9f
+    sub     x6, x4, x15
+    cmp     x6, #0x100000
+    b.hi    9f
+    mov     x15, x4
+    b       1b
+9:  mov     w0, w16
+    add     sp, sp, #48
+    ret
 
 // ZeroFrameWalk(frames, max), for the leak report (zerocore's LeakReport),
 // which walks the stack on every allocation it lists: the same, fast. Every

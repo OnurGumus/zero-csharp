@@ -4,13 +4,48 @@
 // again. <kanban-card> is one card: it only reports what the user did with
 // it, as events.
 
-import { LitElement, html, css } from 'https://cdn.jsdelivr.net/gh/lit/dist@3/core/lit-core.min.js';
+import { LitElement, html, unsafeCSS, adoptStyles } from 'https://cdn.jsdelivr.net/gh/lit/dist@3/core/lit-core.min.js';
 import { openBoard } from './board.js';
 
 const headings = { todo: 'To do', doing: 'Doing', done: 'Done' };
 
-class KanbanBoard extends LitElement {
+// The components' styles, in files of their own: the page prerendered by
+// prerender/Prerender.cs puts the same files in its shadow roots.
+const [boardStyles, cardStyles] = await Promise.all(['kanban-board.css', 'kanban-card.css']
+  .map(async file => unsafeCSS(await (await fetch(new URL(file, import.meta.url))).text())));
+
+// A prerendered page (prerender/Prerender.cs) has each component's shadow
+// root already, written in the HTML (declarative shadow DOM). Lit takes
+// that root as it is, instead of attaching a new one, which would empty it,
+// so the prerendered board stays on screen until there is a board to draw;
+// the first real render replaces it.
+const keepPrerendered = Base => class extends Base {
+  createRenderRoot() {
+    if (!this.shadowRoot) return super.createRenderRoot();
+    this.prerendered = this.shadowRoot.childNodes.length > 0;
+    adoptStyles(this.shadowRoot, this.constructor.elementStyles);
+    return this.shadowRoot;
+  }
+  shouldUpdate(changed) {
+    return this.ready() && super.shouldUpdate(changed);
+  }
+  willUpdate(changed) {
+    if (this.prerendered) {
+      this.prerendered = false;
+      this.renderRoot.replaceChildren();
+    }
+    super.willUpdate(changed);
+  }
+};
+
+class KanbanBoard extends keepPrerendered(LitElement) {
   static properties = { state: { state: true } };
+  static styles = boardStyles;
+
+  // Prerendered, it draws nothing until the module has given it a board.
+  ready() {
+    return this.state !== undefined || !this.prerendered;
+  }
 
   async connectedCallback() {
     super.connectedCallback();
@@ -82,39 +117,16 @@ class KanbanBoard extends LitElement {
     this.change(b => b.move(id, column, position));
   }
 
-  static styles = css`
-    :host { display: block; }
-    form { display: flex; gap: .5rem; }
-    input { flex: 1; font: inherit; padding: .45rem .6rem; border: 1px solid #c8c3b8; border-radius: 6px; }
-    button { font: inherit; padding: .45rem .9rem; border: 0; border-radius: 6px; background: #2f4b3a; color: white; cursor: pointer; }
-    .message { min-height: 1.5em; margin: .5rem 0; color: #a33a1f; }
-    .columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
-    section { background: #efebe3; border-radius: 10px; padding: .75rem; min-height: 12rem; }
-    section.doing { background: #e8eee4; }
-    section.done { background: #e6e9ef; }
-    h2 { font-size: .95rem; margin: 0 0 .6rem; display: flex; justify-content: space-between; }
-    .count { font-weight: normal; color: #6d675c; }
-    kanban-card { display: block; margin-bottom: .5rem; }
-
-    /* The cards' transitions (change): each card has a name of its own.
-       Only the cards and the columns themselves take part, so * is the
-       cards (Chrome 157 doesn't match a view-transition-class here). A
-       card only in the new state was added; one only in the old, removed;
-       the columns are always in both. */
-    ::view-transition { pointer-events: none; }
-    ::view-transition-group(*) { animation-duration: .25s; animation-timing-function: ease-in-out; }
-    ::view-transition-new(*):only-child { animation: card-in .2s ease-out; }
-    ::view-transition-old(*):only-child { animation: card-out .15s ease-in; }
-    @keyframes card-in { from { opacity: 0; scale: .92; } }
-    @keyframes card-out { to { opacity: 0; scale: .92; } }
-    @media (prefers-reduced-motion: reduce) {
-      ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
-    }
-  `;
 }
 
-class KanbanCard extends LitElement {
+class KanbanCard extends keepPrerendered(LitElement) {
   static properties = { card: { attribute: false }, column: { type: Number }, editing: { state: true } };
+  static styles = cardStyles;
+
+  // A prerendered card has no card until the board draws it.
+  ready() {
+    return this.card !== undefined;
+  }
 
   render() {
     const { id, title } = this.card;
@@ -137,6 +149,7 @@ class KanbanCard extends LitElement {
   // given another card drops the edit of the one it had (the input's blur,
   // when it goes, must not rename the new card).
   willUpdate(changed) {
+    super.willUpdate(changed);
     const old = changed.get('card');
     if (this.editing && old && old.id !== this.card.id) {
       this.cancelled = true;
@@ -163,17 +176,6 @@ class KanbanCard extends LitElement {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
 
-  static styles = css`
-    article { display: flex; align-items: center; gap: .5rem; background: white; border-radius: 8px;
-              padding: .55rem .6rem; box-shadow: 0 1px 2px #0002; cursor: grab; }
-    .title { flex: 1; overflow-wrap: anywhere; }
-    input { flex: 1; font: inherit; padding: .1rem .3rem; }
-    .actions { display: flex; gap: .15rem; }
-    button { border: 0; background: none; font-size: 1.1rem; line-height: 1; padding: .15rem .35rem;
-             border-radius: 4px; cursor: pointer; color: #555; }
-    button:hover:not(:disabled) { background: #eee; }
-    button:disabled { opacity: .25; cursor: default; }
-  `;
 }
 
 customElements.define('kanban-board', KanbanBoard);

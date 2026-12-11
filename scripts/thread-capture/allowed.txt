@@ -1,0 +1,2 @@
+# Reports of scripts/thread-capture/check.sh that are fine, one per line:
+#   <report> # why it is fine

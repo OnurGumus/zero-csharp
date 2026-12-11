@@ -317,6 +317,16 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         private static extern void ZeroRemoveFaultFilter(void* filter);
 
+        // Whether this thread is inside a fault filter: win/runtime.c's, the
+        // one lib/ArenaGuard.cs sets through sigaction, or this file's
+        // (ZeroAddFaultFilter calls it between the two). efi/runtime.c's
+        // says no.
+        [DllImport("*"), SuppressGCTransition]
+        private static extern int ZeroInFaultHandler();
+
+        // For CatchFrames.Fail: see there.
+        internal static bool InHandler() => ZeroInFaultHandler() != 0;
+
         // Whether the function at pc has an exception handler of its own
         // (__try/__except, a C++ catch), from its unwind data: win/runtime.c's
         // (efi/runtime.c's says no).
@@ -404,6 +414,10 @@ namespace System.Runtime
         private const int SegmentationFault = 11, ArithmeticFault = 8;
         private static int s_busSignal;
 
+        // For CatchFrames.Fail: whether this thread is inside a fault's
+        // signal handler (SignalChain.InHandler).
+        internal static bool InHandler() => SignalChain.InHandler();
+
         // The actions there were before, 256 bytes for each of the three
         // signals (more than any system's struct sigaction): from calloc.
         private static byte* s_previous;
@@ -487,8 +501,10 @@ namespace System.Runtime
         [UnmanagedCallersOnly, NoAlloc, NoLock]
         private static void OnSignal(int signal, byte* information, byte* context)
         {
+            SignalChain.EnterHandler();
             if (!Take(signal, information, context))
                 PassOn(signal, information, context);
+            SignalChain.LeaveHandler();
         }
 
         // Whether the fault was this code's, and the thread made to throw.

@@ -119,6 +119,7 @@ SMALL_SAMPLES=(
     SmallConsoleError
     SmallLayouts
     SmallUnaligned
+    SmallTypeShapes
 )
 ALL_SAMPLES=(
     Tiny
@@ -153,6 +154,7 @@ ALL_SAMPLES=(
     Kernels
     Strings
     StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3
@@ -701,10 +703,12 @@ fi
 
 # unwind_flags SAMPLE: a sample built without either diagnostic trace leaves out the
 # unwind tables too, 15 to 20% of a program: nothing else reads them
-# (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why).
+# (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why). On arm64 the traces
+# follow frame records instead (arm64.S's ZeroBacktrace), so every sample
+# leaves them out.
 unwind_flags() {
     local flags=" $(bflat_flags "$1" | tr '\n' ' ') "
-    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; then
+    if [ -z "${KEEP_SYMBOLS:-}" ] && { [ "$BFLAT_ARCH" = arm64 ] || { [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; }; }; then
         echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
     fi
 }
@@ -780,9 +784,16 @@ sample_sources() {
         echo samples/Queries.cs
         return
     fi
-    # The Kanban page's rules (web/Kanban/KanbanBoard.cs), tested natively.
+    # The Kanban page's rules and HTML (web/Kanban), tested natively.
     if [ "$1" = KanbanRules ]; then
-        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs
+        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs web/Kanban/KanbanHtml.cs
+        return
+    fi
+    # A page's prerender (web/<Name>/prerender/, built and run by build_wasm):
+    # its C#, and the page's C# files that export nothing to the page.
+    if [[ "$1" == *Prerender ]] && [ -d "web/${1%Prerender}/prerender" ]; then
+        echo web/"${1%Prerender}"/prerender/*.cs
+        grep -L UnmanagedCallersOnly web/"${1%Prerender}"/*.cs
         return
     fi
     if [ "$1" = ExceptionTraceOff ]; then
@@ -1069,6 +1080,13 @@ build_wasm() {
             mkdir -p "$page"
             cp "bin/wasm/$name.wasm" web/zero-dom.js "$page/"
             cp -R "web/$name/wwwroot/." "$page/"
+            # A prerender (web/<Name>/prerender/): a native program, built
+            # for this machine and run, that writes the page with its first
+            # state already in it.
+            if [ -d "web/$name/prerender" ]; then
+                build_native "${name}Prerender"
+                "bin/${name}Prerender" "web/$name/wwwroot" "$page"
+            fi
         fi
     done
 }
@@ -1116,12 +1134,13 @@ zero_bitcode() {
 }
 
 # The source generators of the SDK (sdk/ZeroCSharp.Json, for [JsonSerializable]
-# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`), which
+# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`;
+# sdk/ZeroCSharp.Shapes, for [Shape(typeof(T))]), which
 # bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
 # host before the build, for the samples that need them, and writes what they
 # generate to bin/gen/<sample>.g.cs (sample_sources).
 needs_generators() {
-    grep -q '\[JsonSerializable\|new XmlSerializer(' "$1"
+    grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
 }
 
 generate_sources() {
@@ -1228,6 +1247,19 @@ build_dos_link() {
 # anyway. So disassemble each program and refuse anything newer than a 386 and
 # its 387 coprocessor. $1: llvm-objdump; the rest: samples.
 NEWER_THAN_386='^(cmov|fcmov|fu?comip? |fisttp|bswap|cmpxchg|xadd|cpuid|rdtsc|rdmsr|wrmsr|rdpmc|invd|wbinvd|invlpg|sysenter|sysexit|ud2|prefetch|cvt|nopw|nopl|[lms]fence|pause|emms|fxsave|fxrstor|popcnt|lzcnt|tzcnt|movbe|<unknown>)|xmm|ymm|%mm[0-7]'
+
+# LLVM writes a count of trailing zeros as `rep bsf` (which disassembles as
+# tzcnt) whenever it doesn't optimize for size: on a 386 that's `nop; bsf`,
+# in place (sdk/ZeroCSharp.Bitcode/DosBsf.cs says why). $1: llvm-objdump; the
+# rest: samples.
+plain_bsf() {
+    local objdump=$1 name addresses
+    shift
+    for name in "$@"; do
+        addresses=$("$objdump" -d --no-show-raw-insn "bin/dos/$name.exe" | awk '$2 ~ /^tzcnt[lw]?$/ { print $1 }')
+        [ -z "$addresses" ] || zero_bitcode dos-bsf "bin/dos/$name.exe" $addresses
+    done
+}
 
 check_386() {
     local objdump=$1 name bad
@@ -1671,10 +1703,12 @@ build_win() {
         echo "[bflat] $name -> $WIN_BIN/$name.exe"
         # /entry: bflat names __managed__Main, which expects argc and argv;
         # zero_start (win/start.c) makes them first. The later /entry wins.
+        # /stack: the main thread's 8 MB, as on Linux and macOS and as lib/'s
+        # worker threads have (lib/Threads.cs NativeThread), not 1 MB.
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
-            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
+            --ldflags "/entry:zero_start /stack:8388608 /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
     done
 }
@@ -2427,9 +2461,9 @@ case "$TARGET" in
         # F# projects: zerocore as fsc wants it, the BCL types fsc needs, and
         # FSharp.Core. Only the .NET SDK is needed, so it runs on the host.
         fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"
-        # What each public method of zerocore (the microcontrollers'), lib/
-        # and FSharp.Core allocates or waits for, for the warning ZERO027
-        # about handlers (scripts/no-alloc/Summary.cs). Also on the host.
+        # What each public method of zerocore (each of its builds above),
+        # lib/ and FSharp.Core allocates or waits for, for the warning
+        # ZERO027 (scripts/no-alloc/Summary.cs). Also on the host.
         scripts/no-alloc/check.sh --summary "$PAYLOAD_DIR"
         # Windows x64 and arm64: the same win/ files, for each architecture.
         for WIN_ARCH in x64 arm64; do
@@ -2475,8 +2509,9 @@ case "$TARGET" in
             "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
         cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
         # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
-        # TLS stay out, all but X25519, which .NET has no type for.)
-        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs
+        # TLS stay out, all but X25519, which .NET has no type for, and so does
+        # WebUtility: lib/ has only HtmlEncode, and would hide .NET's whole class.)
+        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs "$PAYLOAD_DIR/dotnet/lib/WebUtility.cs"
         cp lib/CryptoX25519.cs "$PAYLOAD_DIR/dotnet/lib/"
         # compat/ for programs with lib/ compiled in, and compat-zero/ with
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own
@@ -2522,6 +2557,9 @@ case "$TARGET" in
         # The XmlSerializer generator, for lib/'s XmlSerializer.
         echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The [Shape] generator, for lib/Shapes.cs.
+        echo "[dotnet] sdk/ZeroCSharp.Shapes -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Shapes -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         # The code that carries [ThreadStatic] fields between fibers' threads
         # on ZeroTarget=dotnet (dotnet/ZeroCompat/Fibers.cs).
         echo "[dotnet] sdk/ZeroCSharp.ThreadStatics -> $PAYLOAD_DIR/analyzers"
@@ -2660,12 +2698,14 @@ case "$TARGET" in
         run dos-link "$@"
         objdump=$(dirname "$DOS_CLANG")/llvm-objdump
         [ -x "$objdump" ] || objdump=$(command -v llvm-objdump || true)
-        if [ -n "$objdump" ]; then
-            check_386 "$objdump" "$@"
-            echo "[dos]   checked: no instruction newer than a 386/387"
-        else
-            echo "[dos]   (not checked for instructions newer than a 386: no llvm-objdump found)"
+        # Needed, not only for the check: plain_bsf makes LLVM's code 386 code.
+        if [ -z "$objdump" ]; then
+            echo "Error: no llvm-objdump next to $DOS_CLANG or on PATH: needed to make the programs 386 code. Run ./setup.sh --dos" >&2
+            exit 1
         fi
+        plain_bsf "$objdump" "$@"
+        check_386 "$objdump" "$@"
+        echo "[dos]   checked: no instruction newer than a 386/387"
         ;;
     c64)
         check_c64

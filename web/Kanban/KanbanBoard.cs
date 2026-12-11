@@ -40,6 +40,18 @@ public sealed class KanbanBoard
 
     public KanbanBoard() => _column.AsSpan().Fill(-1);
 
+    // The cards a new board starts with. The page's module (Page.cs) and the
+    // page it's prerendered into (prerender/Prerender.cs) both start here, so
+    // the board drawn before the module loads is the board it has.
+    public void AddStartingCards()
+    {
+        Add("Write the board's rules in C#", out int rules);
+        Add("Draw it with Lit", out int lit);
+        Add("Ship it", out _);
+        Move(rules, Column.Done, 0);
+        Move(lit, Column.Doing, 0);
+    }
+
     public int Count(Column column) => _count[(int)column];
 
     public int CardAt(Column column, int index) =>

@@ -660,13 +660,17 @@ internal static class NameConstraints
     {
         if (tag == DerReader.Utf8String)
             return value.ToArray();
-        int width = tag == DerReader.BmpString ? 2 : tag == DerReader.UniversalString ? 4
+        // log2 of the bytes a character takes, or -1. A shift, not a
+        // division by the width: LLVM divides by a power of two it doesn't
+        // know with tzcnt, which a 386 (the DOS target) doesn't have.
+        int shift = tag == DerReader.BmpString ? 1 : tag == DerReader.UniversalString ? 2
             : tag == DerReader.PrintableString || tag == DerReader.TeletexString || tag == DerReader.Ia5String
-                || tag == VisibleString || tag == NumericString ? 1
-            : 0;
-        if (width == 0 || value.Length % width != 0)
+                || tag == VisibleString || tag == NumericString ? 0
+            : -1;
+        if (shift < 0 || (value.Length & ((1 << shift) - 1)) != 0)
             return null;
-        Bytes utf8 = new Bytes(value.Length / width * 4);
+        int width = 1 << shift;
+        Bytes utf8 = new Bytes((value.Length >> shift) * 4);
         for (int i = 0; i < value.Length; i += width)
         {
             int c = 0;

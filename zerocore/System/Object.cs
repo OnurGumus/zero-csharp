@@ -522,6 +522,11 @@ namespace System
         private nint _extraFunctionPointerOrData;
         private nint _functionPointer;
 
+        /// <summary>The object an instance method is called on, or the first
+        /// argument a closed static delegate binds; null for a static method
+        /// (as .NET).</summary>
+        public object Target => _firstParameter == (object)this ? _helperObject : _firstParameter;
+
         // A delegate to an instance method: call _functionPointer with _firstParameter as `this`.
         private void InitializeClosedInstance(object firstParameter, nint functionPointer)
         {

@@ -112,7 +112,10 @@ static class ArmTarget
             var command = new List<string> { "run", "--rm", "-w", work };
             foreach (string folder in mounts)
                 command.AddRange(["-v", $"{folder}:{folder}"]);
-            command.Add("ubuntu:24.04");
+            // The tools are Linux arm64 builds: say so, or a local ubuntu:24.04
+            // pulled for amd64 (for another tool) would run them under emulation,
+            // which fails with "no such file or directory".
+            command.AddRange(["--platform", "linux/arm64", "ubuntu:24.04"]);
             command.Add(clang);
             command.AddRange(arguments);
             return C64.Capture("docker", command);

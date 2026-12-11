@@ -12,8 +12,8 @@ one is fixed nothing builds, and nothing runs to tell you whether what you've ch
 works.
 
 The way through is a slope with a working program at every stop. NativeAOT is the first stop: it
-asks for most of what zero mode asks for (no reflection, no code made at run time), while the
-program keeps .NET's library and garbage collector. After that, the program moves to zero mode one
+asks for much of what zero mode asks for (reflection only over what the build can see, no code
+made at run time), while the program keeps .NET's library and garbage collector. After that, the program moves to zero mode one
 component at a time, as a library that builds for both. The program stays an ordinary NativeAOT
 program and keeps running until only `Main` is left to move.
 
@@ -33,6 +33,15 @@ program and keeps running until only `Main` is left to move.
 ```
 
 Each arrow is a change you can test and commit on its own.
+
+## Before you start
+
+The program has to target .NET 11 or later: the libraries it will reference build their .NET half
+for `net11.0`, and ZeroCSharp.Sdk refuses older frameworks (ZERO001). Move it to .NET 11 first if
+it is older, as its own change.
+
+Build on macOS or Linux. The SDK builds the .NET half of a zero library only there for now
+(ZERO016 on Windows); Windows is one of the targets you can build for from either.
 
 ## Publish with NativeAOT first
 
@@ -65,6 +74,11 @@ change the port would need anyway, and here you make it while the rest of the pr
 With `PublishAot` set, `dotnet run` and the debugger already run the program as NativeAOT would,
 without code made at run time, so a test run shows what a warning means before you publish.
 
+No warnings doesn't mean no reflection. NativeAOT keeps reflection it can follow at build time,
+such as `typeof(Order).GetProperties()` on a type it can see, and publishes it without a word. Zero
+mode has no reflection at all, so look for `System.Reflection` and `Type` members in the code as
+well, and replace those the same way.
+
 Fix every warning before going on: the program at this stop is the one each later step is compared
 with.
 
@@ -83,7 +97,7 @@ data model. Move its files into a new library project that builds for zero mode 
 </Project>
 ```
 
-The program keeps its own SDK, its framework and `PublishAot`, and references the library as any
+The program keeps its own SDK, its `net11.0` framework and `PublishAot`, and references the library as any
 .NET project would:
 
 ```xml
@@ -117,7 +131,8 @@ It builds the moved code as zero mode does, and each error is one thing to chang
 | Error | Change |
 |---|---|
 | A .NET type or member that isn't there | The zero version from [What to use instead](what-to-use-instead.html), or a C function through `[DllImport]` |
-| CS9360, CS9362, CS9389 and the other memory safety errors | `unsafe { }` around the line, with a `// SAFETY:` comment ([Errors from classic unsafe code](../concepts/safety-rules.html#errors-from-classic-unsafe-code)) |
+| CS9360, CS9362 and the other memory safety errors at a call or a pointer use | `unsafe { }` around the line, with a `// SAFETY:` comment ([Errors from classic unsafe code](../concepts/safety-rules.html#errors-from-classic-unsafe-code)) |
+| CS9389, an `extern` (`[DllImport]`) that doesn't say whether it is safe | `safe extern` on the declaration when calling it can't break memory safety, `unsafe extern` when it can; a block at the call doesn't fix the declaration |
 | ZERO007, a call that is unsafe in F# | The same, with `[<Safety "why">]` |
 
 Code that compiles isn't done yet. Zero mode never runs a `catch` block, so an error the caller
@@ -153,8 +168,8 @@ bin/Debug/zero03/osx-arm64/EngineCheck
 dotnet bin/Debug/net11.0/EngineCheck.dll
 ```
 
-The two should print the same. Use `linux-x64` or `win-x64` in place of `osx-arm64` for your
-machine. With [`Arena.DebugChecks`](../how-to/memory/catch-arena-mistakes.html) on, which a Debug build turns on
+The two should print the same. On Linux, use `linux-x64` or `linux-arm64` in place of
+`osx-arm64`. With [`Arena.DebugChecks`](../how-to/memory/catch-arena-mistakes.html) on, which a Debug build turns on
 for you, the native run also stops at an arena used after it was freed, or by two threads at once.
 If the program has tests, they can call the component in this project the same way.
 

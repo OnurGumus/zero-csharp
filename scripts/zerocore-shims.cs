@@ -14,8 +14,8 @@ namespace System.Runtime
     }
 }
 
-// zerocore's [ScopeSafe] (System/Attributes.cs), read only by
-// scripts/static-stores; nothing reads it under .NET.
+// zerocore's marks (System/Attributes.cs) for its own checks; nothing
+// reads them under .NET.
 namespace System.Runtime.CompilerServices
 {
     [AttributeUsage(AttributeTargets.Field)]
@@ -23,6 +23,11 @@ namespace System.Runtime.CompilerServices
     {
         public ScopeSafeAttribute(string why, params string[] methods) { }
     }
+
+    // zerocore's [AllocatesOnce] (System/Attributes.cs), read only by
+    // scripts/no-alloc.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class AllocatesOnceAttribute : Attribute { }
 }
 
 // zerocore's mark for structs whose Equals(object) keeps nothing

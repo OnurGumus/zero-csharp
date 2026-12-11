@@ -16,7 +16,7 @@ milliseconds, and the page talks to it as to any other JavaScript module. That l
 split the work between the page and C#:
 
 ```text
-Lit for the view, C# for the state               web/Kanban, about 58 KB
+Lit for the view, C# for the state               web/Kanban, about 59 KB
 
   <kanban-board> (Lit) ── kanban_move(id, column, position) ──▶ KanbanBoard
   draws what it gets   ◀── the whole board, as JSON ─────────── cards, rules
@@ -55,6 +55,8 @@ Kanban/
   wwwroot/
     index.html            the page
     kanban.js             its Lit components
+    kanban-board.css      their styles
+    kanban-card.css
     board.js              the module's functions, for kanban.js
 ```
 
@@ -63,7 +65,7 @@ everything in `wwwroot` together:
 
 ```text
 bin/Debug/zero03/wasm/
-  Kanban.wasm  zero-dom.js  index.html  kanban.js  board.js
+  Kanban.wasm  zero-dom.js  index.html  kanban.js  kanban-board.css ...
 ```
 
 That folder is the site. Browsers don't load a module from a `file:` URL, so serve it, with any web
@@ -82,7 +84,8 @@ NativeAOT-LLVM and the WASI SDK, and on a Mac it needs Docker
 ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
 
 The repository has this project, ready to build: `web/Kanban`, with `KanbanBoard.cs`, `Page.cs` and
-`wwwroot` as above. Copy them next to the `.csproj`.
+`wwwroot` as above, and the prerender of [the last step](#show-the-board-before-the-module-loads).
+Copy them next to the `.csproj`.
 
 ## Lit for the view, C# for the state
 
@@ -314,6 +317,142 @@ Chrome and Edge 147 on); other browsers show the change at once.
 Lit comes from a CDN in this sample (`lit-core.min.js`); a project with a bundler would import it from
 npm instead. Nothing on the C# side changes either way.
 
+### Show the board before the module loads
+
+So far the page arrives empty: the board appears once Lit has come from its CDN and the module has
+been fetched, compiled and started. On a slow connection that is a blank space where the board will
+be, and with JavaScript off it stays blank.
+
+The board the page starts with is known when the page is built: `KanbanBoard` starts every board
+with the same cards. So the same C# can write that board into the page beforehand. A small native
+program does it when the page is built, with the module's own `KanbanBoard.cs`:
+
+```text
+dotnet build
+  Kanban.csproj   ──▶ Kanban.wasm, zero-dom.js, wwwroot/ ──▶ bin/.../wasm/
+  prerender/      ──▶ a native program, run once:
+                      KanbanBoard + KanbanHtml ──▶ bin/.../wasm/index.html,
+                                                   the board already in it
+```
+
+`KanbanHtml.cs` writes what `kanban.js` draws, with each shadow root written out as a
+`<template shadowrootmode="open">` ([declarative shadow
+DOM](https://developer.mozilla.org/docs/Web/HTML/Element/template#shadowrootmode)) and the
+components' styles in it, which is why those are in `.css` files that Lit loads too:
+
+<!-- sample: web/Kanban/KanbanHtml.cs html -->
+```csharp
+// What goes inside <kanban-board>: its shadow root, with a shadow root
+// for each card.
+public static void Write(StringBuilder html, KanbanBoard board,
+    string boardStyles, string cardStyles)
+{
+    html.Append("<template shadowrootmode=\"open\"><style>")
+        .Append(boardStyles).Append("</style>")
+        .Append("<form><input name=\"title\" placeholder=\"A new card\"")
+        .Append(" aria-label=\"New card's title\" autocomplete=\"off\">")
+        .Append("<button>Add</button></form>")
+        .Append("<p class=\"message\" role=\"status\"></p>")
+        .Append("<div class=\"columns\">");
+    for (int c = 0; c < 3; c++)
+    {
+        var column = (Column)c;
+        html.Append("<section class=\"").Append(Name(column)).Append("\">")
+            .Append("<h2>").Append(Heading(column))
+            .Append(" <span class=\"count\">").Append(board.Count(column));
+        if (column == Column.Doing)
+            html.Append(" of ").Append(board.DoingLimit);
+        html.Append("</span></h2>");
+        for (int i = 0; i < board.Count(column); i++)
+            WriteCard(html, board, board.CardAt(column, i), c, cardStyles);
+        html.Append("</section>");
+    }
+    html.Append("</div></template>");
+}
+```
+
+The program reads `wwwroot/index.html`, puts the board inside its `<kanban-board>` and writes the
+page into the output folder:
+
+<!-- sample: web/Kanban/prerender/Prerender.cs prerender -->
+```csharp
+public static int Main(string[] args)
+{
+    if (args.Length != 2)
+    {
+        Console.Error.WriteLine("usage: Prerender WWWROOT OUT");
+        return 2;
+    }
+    string page = File.ReadAllText(Path.Combine(args[0], "index.html"));
+    int at = page.IndexOf(Board, StringComparison.Ordinal);
+    if (at < 0)
+    {
+        Console.Error.WriteLine($"no {Board} in {args[0]}/index.html");
+        return 1;
+    }
+    at += Board.Length;
+
+    var board = new KanbanBoard();
+    board.AddStartingCards();
+    var html = new StringBuilder();
+    html.Append(page, 0, at);
+    KanbanHtml.Write(html, board,
+        File.ReadAllText(Path.Combine(args[0], "kanban-board.css")),
+        File.ReadAllText(Path.Combine(args[0], "kanban-card.css")));
+    html.Append(page, at, page.Length - at);
+    File.WriteAllText(Path.Combine(args[1], "index.html"), html.ToString());
+    return 0;
+}
+```
+
+It is a project of its own, `prerender/Prerender.csproj`, built for the machine you build on:
+
+```xml
+<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../KanbanBoard.cs;../KanbanHtml.cs" />
+  </ItemGroup>
+</Project>
+```
+
+`Kanban.csproj` leaves its C# out and runs it once the page is in the output folder:
+
+```xml
+<ItemGroup>
+  <Compile Remove="prerender/**" />
+</ItemGroup>
+<Target Name="Prerender" AfterTargets="ZeroWasmPage">
+  <PropertyGroup>
+    <PageFrom>"$(MSBuildProjectDirectory)/wwwroot"</PageFrom>
+    <PageTo>"$(TargetDir)wasm"</PageTo>
+  </PropertyGroup>
+  <Exec Command="dotnet run --project prerender -- $(PageFrom) $(PageTo)" />
+</Target>
+```
+
+In the browser, `kanban.js` finds each component's shadow root already there. Attaching a new one
+would empty it, so Lit takes the root as it is and draws nothing until the module has given it a
+board; the first real render then replaces the prerendered one, at the same size:
+
+```js
+createRenderRoot() {
+  if (!this.shadowRoot) return super.createRenderRoot();
+  this.prerendered = this.shadowRoot.childNodes.length > 0;
+  adoptStyles(this.shadowRoot, this.constructor.elementStyles);
+  return this.shadowRoot;
+}
+```
+
+This isn't Lit's own server rendering, which writes markers into the HTML so the client can take it
+over in place (hydration) and needs Node to render. Here Lit draws over the prerendered board
+instead, and the markup is in two places, `KanbanHtml.cs` and `kanban.js`, which have to change
+together. In return the board is C# all the way down: the same `KanbanBoard` writes the page, runs
+in the browser and runs in `KanbanRules`. What's typed or clicked in the moment before the module
+takes over is lost.
+
 ## Custom elements in C#
 
 `<zero-counter>` needs no framework: the module implements the element itself and changes its DOM
@@ -463,7 +602,7 @@ python3 -m http.server -d web  # open http://localhost:8000/counter.html
 ```
 
 A folder under `web/` is a page module: `build.sh` compiles its C# and copies its `wwwroot` next to
-the module, as the SDK does. `./test.sh` runs `KanbanRules`, and `./test.sh --wasm` tests both
+the module, as the SDK does, then builds and runs its `prerender` folder, if it has one. `./test.sh` runs `KanbanRules`, and `./test.sh --wasm` tests both
 modules under Node: `tests/web-kanban.mjs` through `board.js`, and `tests/web-counter.mjs` with a
 small fake DOM (attributes, clicks, events leaving the shadow root, elements removed and added
 again, and elements added while the module is busy).

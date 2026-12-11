@@ -30,6 +30,7 @@ namespace Internal.Runtime
 
         // module: the module's TypeManager slot. A bflat program is one
         // module, so the region recorded at startup is the one.
+        [AllocatesOnce] // one per thread and type, kept in the thread's storage
         internal static object GetThreadStaticBaseForType(void* module, int typeTlsIndex)
         {
             if ((uint)typeTlsIndex >= (uint)s_count)

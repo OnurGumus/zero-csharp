@@ -19,5 +19,10 @@ ok   moving and renaming allocate nothing
 ok   64 cards fit, the 65th doesn't
 ok   a freed id is used again
 ok   each result has a message
+ok   titles are escaped in the HTML
+ok   the prerendered board: a shadow root with the board's styles
+ok   its columns, with Doing's limit
+ok   the starting cards, each in a shadow root of its own
+ok   no left arrow in To do, no right arrow in Done
 
 All checks passed.

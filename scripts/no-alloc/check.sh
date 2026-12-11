@@ -6,10 +6,10 @@
 #
 # Usage:  scripts/no-alloc/check.sh [bin]   (default: bin, after ./build.sh)
 #         scripts/no-alloc/check.sh --summary <payload>
-#                 writes <payload>/no-alloc-summary.txt for the SDK's ZERO027
+#                 writes <payload>/no-alloc/<build>.txt for the SDK's ZERO027
 #         scripts/no-alloc/check.sh --self-test
-#                 builds test/Cases.cs and checks that exactly the reports in
-#                 test/expected.txt come out
+#                 builds test/Cases.cs and test/FsCases.fs and checks
+#                 that exactly the reports in test/expected.txt come out
 # Needs:  the .NET 10 SDK (or newer).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,8 +35,11 @@ cat > "$work/NoAlloc.csproj" <<'PROJ'
 PROJ
 dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 2; }
 
-# The SDK's summary (Summary.cs): what a program's handler calls in the
-# payload's zerocore (the microcontrollers'), lib/ and F# libraries.
+# The SDK's summaries (Summary.cs): what a program's handler calls in lib/,
+# the F# libraries and each of the payload's zerocore builds, one file per
+# build in <payload>/no-alloc/: desktop (Linux, macOS, iOS, Android: ref/),
+# llp64 (Windows, UEFI), c64 (the C64, the Commander X16) and arm (the
+# microcontrollers). Each zerocore allocates and waits in its own places.
 if [ "${1:-}" = --summary ]; then
     payload=${2:?--summary needs the payload directory}
     # FSharp.Core as build.sh --sdk-payload builds it (ref/fsharp), and any
@@ -45,18 +48,36 @@ if [ "${1:-}" = --summary ]; then
     for dll in "$payload"/ref/fsharp/FSharp.Core.dll "$payload"/ref/FSharp.Printf.dll "$payload"/ref/FSharp.Control.dll "$payload"/ref/Thoth.Json.dll; do
         [ -f "$dll" ] && fsharp+=("$dll")
     done
-    dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc-summary.txt" \
-        "$payload/native/arm/System.Private.CoreLib.dll" "$payload/ref/BflatLib.dll" ${fsharp[@]+"${fsharp[@]}"}
-    exit $?
+    mkdir -p "$payload/no-alloc"
+    for core in desktop:ref llp64:native/llp64 c64:native/c64 arm:native/arm; do
+        dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc/${core%%:*}.txt" \
+            "$payload/${core#*:}/System.Private.CoreLib.dll" "$payload/ref/BflatLib.dll" ${fsharp[@]+"${fsharp[@]}"} || exit $?
+    done
+    exit 0
 fi
 
 if [ "${1:-}" = --self-test ]; then
     dotnet build "$here/test/Cases.csproj" -v quiet -nologo > "$work/cases.log" 2>&1 || { cat "$work/cases.log"; exit 2; }
     cases=$here/test/obj/Cases/bin/Debug/net10.0
+    # The F# cases, built outside the repository as NoAlloc is.
+    mkdir "$work/fs"
+    cp "$here/test/FsCases.fs" "$work/fs/"
+    cat > "$work/fs/FsCases.fsproj" <<'PROJ'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="FsCases.fs" />
+  </ItemGroup>
+</Project>
+PROJ
+    dotnet build "$work/fs" -c Release -o "$work/fs/out" -v quiet -nologo > "$work/fscases.log" 2>&1 || { cat "$work/fscases.log"; exit 2; }
     : > "$work/none.txt"
     dotnet "$work/out/NoAlloc.dll" "$work/none.txt" \
-        "$cases/System.Private.CoreLib.dll" "$cases/BflatLib.dll" "$cases/Cases.dll" \
-        | grep -E "^(Cases|Throwing)::" > "$work/reports.txt" || true
+        "$cases/System.Private.CoreLib.dll" "$cases/BflatLib.dll" "$cases/Cases.dll" "$work/fs/out/FsCases.dll" \
+        | grep -E "^(Cases|Throwing|FsCases)::" > "$work/reports.txt" || true
     if diff -u "$here/test/expected.txt" "$work/reports.txt"; then
         echo "ok: the self-test's $(wc -l < "$here/test/expected.txt" | tr -d ' ') reports, and nothing on the cases that are fine"
         exit 0

@@ -28,11 +28,7 @@ public static class Page
     // Runs once, from zero_start: a board to start with.
     public static void Main()
     {
-        s_board.Add("Write the board's rules in C#", out int rules);
-        s_board.Add("Draw it with Lit", out int lit);
-        s_board.Add("Ship it", out _);
-        s_board.Move(rules, Column.Done, 0);
-        s_board.Move(lit, Column.Doing, 0);
+        s_board.AddStartingCards();
         Console.WriteLine("kanban ready");
     }
 

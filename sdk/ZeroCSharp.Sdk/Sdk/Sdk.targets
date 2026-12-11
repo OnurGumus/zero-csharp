@@ -1169,13 +1169,13 @@
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
-      <!-- The unwind tables go only without either diagnostic trace
-           (StackTraceSupport or ZeroAllocationReport),
-           and not when the program links a C library (ZeroLinkLibrary): lld
+      <!-- The unwind tables go without either diagnostic trace
+           (StackTraceSupport or ZeroAllocationReport), and on linux-arm64
+           with them too (its traces follow frame records), but not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and (('$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true') or '$(ZeroTarget)' == 'linux-arm64') and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -1340,7 +1340,7 @@
                 Condition="'$(ZeroNativeLibrary)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')" />
       <_ZeroArg Include="--ldflags --soname=$(AssemblyName).so"
                 Condition="'$(ZeroNativeLibrary)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64') and !$(AssemblyName.Contains(' '))" />
-      <_ZeroArg Include="--os windows --ldflags /entry:zero_start --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)start.obj&quot; --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(_ZeroWindows)' == 'true' and '$(ZeroNativeLibrary)' != 'true'" />
+      <_ZeroArg Include="--os windows --ldflags /entry:zero_start --ldflags /stack:8388608 --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)start.obj&quot; --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(_ZeroWindows)' == 'true' and '$(ZeroNativeLibrary)' != 'true'" />
       <!-- A Windows native library: bflat links it /dll with a .def file of
            the entry points; zero_dll_start (win/library.c) sets up zerocore
            when it loads. -->
@@ -1830,26 +1830,81 @@
     to Interrupts.Attach, Board.StartTicks or Pin.OnChange), or a method
     marked [NoAlloc] or [NoLock], that allocates or may wait for a lock,
     in its own code or through what it calls in zerocore, lib/ and the F#
-    libraries (payload/no-alloc-summary.txt, from scripts/no-alloc).
-    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. For the microcontrollers
-    (pico2, r4), whose zerocore the summary is, and for libraries (whatever
-    their ZeroTarget: a library's code can end up in a microcontroller
-    program, and a program checks only its own code, not a library's).
-    Not for other programs: their zerocore allocates and locks elsewhere
-    (scripts/no-alloc checks zerocore's and lib/'s signal handlers on the
-    desktops' build). ZeroHandlersCheck=false turns it off.
+    libraries (payload/no-alloc/*.txt, from scripts/no-alloc).
+    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. A program is checked against
+    the summary of the zerocore its target builds with: each allocates and
+    waits in its own places (malloc, pthread locks, fibers). A library
+    against all four at once, whatever its ZeroTarget: its code can end up in
+    a program for any of them, and a program checks only its own code, not
+    a library's; but a native library (NativeLib=Shared), built for one
+    target, against that target's. Not on .NET (_ZeroDotnet): its runtime
+    isn't zerocore. With ZeroTargets, in each target's own build, not the
+    one that starts them. Checked once per target: obj/ is shared, so the
+    stamp is named for the target. ZeroHandlersCheck=false turns it off.
   -->
+  <PropertyGroup>
+    <_ZeroHandlerSummaries>$(ZeroSdkRoot)payload/no-alloc/desktop.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/no-alloc/llp64.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroSdkRoot)payload/no-alloc/c64.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
+  </PropertyGroup>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
-          Condition="('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4' or ('$(OutputType)' == 'Library' and '$(ZeroTarget)' != 'dotnet')) and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc-summary.txt')"
-          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-handlers-check.stamp">
-    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(ZeroSdkRoot)payload/no-alloc-summary.txt">
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
+          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries)" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
     </ZeroFSharpNative>
     <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
-    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
-    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
+    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
+    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
     <ItemGroup>
-      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.stamp" />
+      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" />
+    </ItemGroup>
+  </Target>
+  <!--
+    C# and F#, programs and libraries: the warning ZERO028 for an arena, an
+    ArenaList or a Dict shared between threads without a lock. A lambda
+    given to Task.RunOnThread that captures one, which the method then uses
+    again (or gives to a second thread) before it waits for the first; a
+    Parallel.For or parallel query (Where, Select) body that adds to, grows,
+    removes from or allocates in one that every thread reaches, directly or
+    through what it calls in zerocore and lib/. The rules are
+    scripts/thread-capture's, compiled into zero-bitcode (ThreadCapture.cs).
+    What Arena.DebugChecks stops a Debug program for, when the timing shows
+    it; this sees it in the code. Not on .NET, whose lib/ is built
+    differently. ZeroThreadCaptureCheck=false turns it off;
+    <NoWarn>ZERO028</NoWarn> keeps the check and drops the warning.
+  -->
+  <Target Name="ZeroThreadCaptureCheck" AfterTargets="CoreCompile"
+          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroThreadCaptureCheck)' != 'false'"
+          Inputs="@(IntermediateAssembly);@(ReferencePath)" Outputs="$(IntermediateOutputPath)zero-thread-capture-check.stamp">
+    <PropertyGroup>
+      <_ZeroThreadCaptureDotnet>$(DOTNET_HOST_PATH)</_ZeroThreadCaptureDotnet>
+      <_ZeroThreadCaptureDotnet Condition="'$(_ZeroThreadCaptureDotnet)' == ''">dotnet</_ZeroThreadCaptureDotnet>
+      <_ZeroThreadCaptureRsp>$(IntermediateOutputPath)zero-thread-capture.rsp</_ZeroThreadCaptureRsp>
+    </PropertyGroup>
+    <!-- zerocore and lib/ first, then every library the program references
+         (packages, project references), whose code a body's calls are
+         followed into too: a response file, past cmd.exe's length limit. -->
+    <ItemGroup>
+      <_ZeroThreadCaptureReference Include="$(ZeroSdkRoot)payload/ref/System.Private.CoreLib.dll;$(ZeroSdkRoot)payload/ref/BflatLib.dll" />
+      <_ZeroThreadCaptureReference Include="@(ReferencePath->'%(FullPath)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_ZeroThreadCaptureRsp)" Lines="@(_ZeroThreadCaptureReference->'&quot;%(Identity)&quot;')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- A warning the build can do without, as ZERO027: if the tool fails
+         (IL it doesn't follow), the build goes on, saying so quietly. -->
+    <Exec Command="&quot;$(_ZeroThreadCaptureDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; thread-capture &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;@$(_ZeroThreadCaptureRsp)&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroThreadCaptureLines" />
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroThreadCaptureExit" />
+    </Exec>
+    <Message Importance="low" Condition="'$(_ZeroThreadCaptureExit)' != '0'" Text="ZeroCSharp.Sdk: the check for arenas and collections shared between threads (ZERO028) was skipped: zero-bitcode thread-capture exited with $(_ZeroThreadCaptureExit)." />
+    <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
+    <Touch Files="$(IntermediateOutputPath)zero-thread-capture-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroThreadCaptureExit)' == '0' and '@(_ZeroThreadCaptureLines)' == ''" />
+    <Delete Files="$(IntermediateOutputPath)zero-thread-capture-check.stamp" Condition="'$(_ZeroThreadCaptureExit)' != '0' or '@(_ZeroThreadCaptureLines)' != ''" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-thread-capture-check.stamp;$(_ZeroThreadCaptureRsp)" />
     </ItemGroup>
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">

@@ -1,4 +1,4 @@
-<!-- Runs the SDK's source generators (sdk/ZeroCSharp.Json, sdk/ZeroCSharp.Xml) for build.sh, which
+<!-- Runs the SDK's source generators (sdk/ZeroCSharp.Json, sdk/ZeroCSharp.Xml, sdk/ZeroCSharp.Shapes) for build.sh, which
      compiles with bflat: bflat has no way to run them. A host tool, built on
      first use, as zero-bitcode is. -->
 <Project Sdk="Microsoft.NET.Sdk">
@@ -14,5 +14,6 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <ProjectReference Include="../ZeroCSharp.Json/ZeroCSharp.Json.csproj" />
     <ProjectReference Include="../ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" />
+    <ProjectReference Include="../ZeroCSharp.Shapes/ZeroCSharp.Shapes.csproj" />
   </ItemGroup>
 </Project>

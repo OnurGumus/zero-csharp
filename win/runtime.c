@@ -190,15 +190,44 @@ static u32 run_thread(void *parameter)
     return 0;
 }
 
-int pthread_create(Handle *thread, void *attributes, void *(*start)(void *), void *argument)
+// pthread_attr_t as lib/Threads.cs's NativeThread uses it: the stack size
+// only, which CreateThread reserves (0: the program's default).
+typedef struct { u64 stack_size; } ThreadAttributes;
+
+int pthread_attr_init(ThreadAttributes *attributes)
+{
+    attributes->stack_size = 0;
+    return 0;
+}
+
+int pthread_attr_setstacksize(ThreadAttributes *attributes, u64 size)
+{
+    attributes->stack_size = size;
+    return 0;
+}
+
+int pthread_attr_getstacksize(ThreadAttributes *attributes, u64 *size)
+{
+    *size = attributes->stack_size;
+    return 0;
+}
+
+int pthread_attr_destroy(ThreadAttributes *attributes)
 {
     (void)attributes;
+    return 0;
+}
+
+int pthread_create(Handle *thread, ThreadAttributes *attributes, void *(*start)(void *), void *argument)
+{
+    u64 stack_size = attributes ? attributes->stack_size : 0;
     ThreadStart *parameter = HeapAlloc(GetProcessHeap(), 0, sizeof(ThreadStart));
     if (!parameter)
         return 11; // EAGAIN
     parameter->start = start;
     parameter->argument = argument;
-    *thread = CreateThread(0, 0, run_thread, parameter, 0, 0);
+    // STACK_SIZE_PARAM_IS_A_RESERVATION: reserved, committed as it grows.
+    *thread = CreateThread(0, stack_size, run_thread, parameter, stack_size ? 0x10000 : 0, 0);
     if (!*thread) {
         HeapFree(GetProcessHeap(), 0, parameter);
         return 11;
@@ -760,6 +789,40 @@ static int in_backtrace(void)
     return 0;
 }
 
+// The threads inside a fault filter (fault_filter, or zerocore's through
+// ZeroAddFaultFilter), one per slot, 0 in a free one: zerocore's
+// CatchFrames.Fail asks (ZeroInFaultHandler) and makes no exception there,
+// where its HeapAlloc could be in the middle of the one the fault stopped.
+// No thread-local slot: TlsGetValue is fine here, but making one isn't.
+// With every slot taken the thread isn't recorded, and Fail makes its
+// exception as it did before.
+#define HANDLER_SLOTS 64
+static volatile u32 handler_threads[HANDLER_SLOTS];
+
+static int enter_handler(void)
+{
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__sync_bool_compare_and_swap(&handler_threads[i], 0, thread))
+            return i;
+    return -1;
+}
+
+static void leave_handler(int slot)
+{
+    if (slot >= 0)
+        __atomic_store_n(&handler_threads[slot], 0, __ATOMIC_RELEASE);
+}
+
+int ZeroInFaultHandler(void)
+{
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__atomic_load_n(&handler_threads[i], __ATOMIC_ACQUIRE) == thread)
+            return 1;
+    return 0;
+}
+
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
@@ -769,7 +832,9 @@ static int fault_filter(void *pointers)
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
+        int slot = enter_handler();
         handler(11, information, 0);
+        leave_handler(slot);
     }
     return 0; // EXCEPTION_CONTINUE_SEARCH
 }
@@ -823,9 +888,20 @@ void ZeroManagedCode(void **start, void **end)
     *end = (void *)managed_code_last;
 }
 
+static int (*zerocore_filter)(void *pointers);
+
+static int zerocore_filter_call(void *pointers)
+{
+    int slot = enter_handler();
+    int result = zerocore_filter(pointers);
+    leave_handler(slot);
+    return result;
+}
+
 void *ZeroAddFaultFilter(int (*filter)(void *pointers))
 {
-    return AddVectoredExceptionHandler(1, filter);
+    zerocore_filter = filter;
+    return AddVectoredExceptionHandler(1, zerocore_filter_call);
 }
 
 void ZeroRemoveFaultFilter(void *filter)

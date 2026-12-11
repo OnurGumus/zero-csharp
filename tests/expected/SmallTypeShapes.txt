@@ -1,0 +1,6 @@
+Person { Name = "Ann", Age = 30, Favorite = Blue, Home = Point { X = 1, Y = 2 }, Tags = ["a", "b"], Scores = [7, 8, 9] }
+Person { Name = "Bob", Age = 0, Favorite = 3, Home = null, Tags = null, Scores = null }
+null
+Point { X = -3, Y = 4 }
+Gauge { Small = 200, Huge = 18446744073709551615, Level = Low, Big = 18446744073709551614, class = "x", Derived = Derived { Value = "v", Count = 2 } }
+All checks passed.
