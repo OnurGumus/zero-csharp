@@ -25,7 +25,8 @@
 //                                 checks at run time
 //
 // Prove.Assume(c) in a spec limits its inputs (a precondition). A method
-// marked [ProveFails] instead must fail: those keep the check honest.
+// marked [ProveFails] instead must fail: those keep the check honest. With
+// a reason "skipped: ..." it must be skipped for that reason instead.
 // X.IsSupported of hardware intrinsics is false: the proof covers the
 // software path, the one the 8-, 16- and 32-bit targets run. Each spec is
 // proved for each native int width in PROVE_WIDTHS (check.sh sets them per
@@ -249,9 +250,14 @@ foreach (var d in done)
     // failure beside it is a failure of its own. No question may go
     // unanswered either: "z3 says unknown" beside the expected failure isn't
     // a counterexample.
+    // A reason "skipped: ..." says what the prover can't decide: the spec
+    // must be skipped for it, never proved.
     bool ok = d.MustFail
-        ? (d.Refuted || d.Reason is not null && d.Result.StartsWith("relies on")) && !d.Result.Contains("z3 says unknown")
-          && (d.Reason is null || d.Result.Split("\n       ").All(p => d.Reason.Split('|').Any(p.Contains)))
+        ? d.Reason is { } why && why.StartsWith("skipped: ", StringComparison.Ordinal)
+          ? d.Result.StartsWith("skipped: ", StringComparison.Ordinal)
+            && why["skipped: ".Length..].Split('|').Select(r => r.Trim()).Any(r => r.Length > 0 && d.Result.Contains(r))
+          : (d.Refuted || d.Reason is not null && d.Result.StartsWith("relies on")) && !d.Result.Contains("z3 says unknown")
+            && (d.Reason is null || d.Result.Split("\n       ").All(p => d.Reason.Split('|').Any(p.Contains)))
         : d.Result.StartsWith("proved");
     string result = d.Result;
     if (result.StartsWith("proved") && d.Relies.Count > 0)
@@ -562,7 +568,9 @@ sealed record RefV(int Mem, Val Offset);
 // of a type than Proof.PoolLimit), which fails the path that reaches it.
 // A Val with Ref set as well is one of those paths: that object, Smt the
 // id it was told apart by.
-sealed record ObjV(int[] Regions, string Beyond = null);
+// Type: the declared type it was read as (a class derived from it, or one
+// that implements it, at run time).
+sealed record ObjV(int[] Regions, string Beyond = null, string Type = null);
 
 // The address of an argument or local that holds a span.
 sealed record HeldV(bool IsArg, int Index);
@@ -685,7 +693,7 @@ sealed class Smt
                 int[] regions = ObjectRegions(a).Union(ObjectRegions(b)).Order().ToArray();
                 // Two paths one reference split into: that reference again.
                 Val id = a.Obj is not null && b.Obj is not null && a.Smt == b.Smt ? new(a.Smt, 32, null) : Ite(c, ia, ib);
-                return new(id.Smt, 0, id.K, Null: Compare("=", id, Const(0, 32)), Obj: new(regions, a.Obj?.Beyond ?? b.Obj?.Beyond));
+                return new(id.Smt, 0, id.K, Null: Compare("=", id, Const(0, 32)), Obj: new(regions, a.Obj?.Beyond ?? b.Obj?.Beyond, a.Obj?.Type is string t && t == b.Obj?.Type ? t : null));
             }
             if (a.Obj is not null || b.Obj is not null)
                 throw new Unsupported("an object reference meets something that isn't one");
@@ -1023,7 +1031,7 @@ sealed class Proof(World world, int nativeWidth)
                     string one = string.Join(" ", cases.Select(k => $"(= {id.Smt} {IdOf(k).Smt})"));
                     _s.Defs.Append($"(assert (or {(mayBeNull ? $"(= {id.Smt} (_ bv0 32)) " : "")}{one}))\n");
                     _choiceInputs.Add((name, id.Smt));
-                    args[i] = new(id.Smt, 0, null, Null: mayBeNull ? _s.Compare("=", id, Smt.Const(0, 32)) : Cond.False, Obj: new(cases.ToArray()));
+                    args[i] = new(id.Smt, 0, null, Null: mayBeNull ? _s.Compare("=", id, Smt.Const(0, 32)) : Cond.False, Obj: new(cases.ToArray(), Type: slot.Type));
                     continue;
                 }
                 Layout l = LayoutOf(slot.Type);
@@ -1260,6 +1268,11 @@ sealed class Proof(World world, int nativeWidth)
         return isNull.K == false ? IdOf(at.Mem) : _s.Ite(isNull, Smt.Const(0, 32), IdOf(at.Mem));
     }
 
+    // The type a reference was declared as, or null when not known.
+    string DeclaredType(Val v)
+        => v.Obj is not null && v.Ref is null ? v.Obj.Type
+         : v.Ref is { } at && at.Mem != EmptyRegion() && _regions[at.Mem].IsObject ? _regions[at.Mem].Fields?.Type : null;
+
     int[] ObjectRegions(Val v)
         => v.Obj is not null && v.Ref is null ? v.Obj.Regions
          : v.Ref is { } at && at.Mem != EmptyRegion() && Smt.NullOf(v).K != true ? [at.Mem] : [];
@@ -1323,14 +1336,17 @@ sealed class Proof(World world, int nativeWidth)
     // A reference read from a field of type `type`: null, an object already
     // modelled that can be one, or one not seen yet (of each type it can
     // be, while there are fewer than PoolLimit of that type).
-    Val ObjectFrom(Val id, string type, string where)
+    // A method's result may also be one of the objects the caller made and
+    // passed it (made), which no field holds.
+    Val ObjectFrom(Val id, string type, string where, IEnumerable<int> made = null)
     {
         string key = where + " " + type;
         if (_loaded.TryGetValue(key, out Val known))
             return known;
+        var madeHere = made?.ToHashSet() ?? [];
         var regions = new List<int>();
         for (int k = 0; k < _regions.Count; k++)
-            if (_regions[k].IsObject && (_regions[k].PreExisting || _escapedAll || _escaped.Contains(k)) && CanBe(k, type))
+            if (_regions[k].IsObject && (madeHere.Contains(k) || _regions[k].PreExisting || _escapedAll || _escaped.Contains(k)) && CanBe(k, type))
                 regions.Add(k);
         string beyond = null;
         var types = ConcreteTypes(type);
@@ -1345,7 +1361,7 @@ sealed class Proof(World world, int nativeWidth)
             _pooled[t] = n + 1;
             regions.Add(MakeObject($"{TypeShort(t)}#{n + 1}", t, types is not null));
         }
-        Val v = new(id.Smt, 0, id.K, Null: _s.Compare("=", id, Smt.Const(0, 32)), Obj: new(regions.ToArray(), beyond));
+        Val v = new(id.Smt, 0, id.K, Null: _s.Compare("=", id, Smt.Const(0, 32)), Obj: new(regions.ToArray(), beyond, type));
         _loaded[key] = v;
         return v;
     }
@@ -1372,53 +1388,87 @@ sealed class Proof(World world, int nativeWidth)
             return true;
         if (depth > 32)
             return null;
+        // Unknown (a type not read on the way) only if nothing else says yes.
+        bool unknown = false;
         for (string t = type; t is not null;)
         {
             if (t == of)
                 return true;
             if (!world.Types.TryGetValue(t.IndexOf('<') is >= 0 and int lt ? t[..lt] : t, out var d) || d is not var (dm, dh))
-                return null;
+            {
+                unknown = true;
+                break;
+            }
             var td = dm.R.GetTypeDefinition(dh);
             foreach (var ih in td.GetInterfaceImplementations())
             {
                 string name = dm.TypeName(dm.R.GetInterfaceImplementation(ih).Interface);
-                if (name == of)
+                bool? one = name == of ? true : IsA(name, of, depth + 1);
+                if (one == true)
                     return true;
-                if (IsA(name, of, depth + 1) is not false)
-                    return IsA(name, of, depth + 1);
+                if (one is null)
+                    unknown = true;
             }
             t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
         }
-        return false;
+        return unknown ? null : false;
     }
 
     // The types an object declared as `type` can be, when every one is
     // known: sealed, or a closed hierarchy (only its own assembly can derive
     // from it: not visible outside it, or no constructor it can call), each
     // class of it that isn't abstract. Null for an open one.
+    readonly Dictionary<string, List<string>> _concrete = new();
     List<string> ConcreteTypes(string type)
+    {
+        if (!_concrete.TryGetValue(type, out var list))
+            _concrete[type] = list = FindConcreteTypes(type);
+        return list;
+    }
+
+    List<string> FindConcreteTypes(string type)
     {
         if (!world.Types.TryGetValue(type, out var d) || d is not var (m, h))
             return null;
         var td = m.R.GetTypeDefinition(h);
         if ((td.Attributes & TypeAttributes.Sealed) != 0)
             return [type];
-        if (td.GetGenericParameters().Count > 0 || !Closed(m, td))
+        if (td.GetGenericParameters().Count > 0 || !Closed(m, td) || !FriendsRead(m))
             return null;
         var list = new List<string>();
-        foreach (var th in m.R.TypeDefinitions)
+        // Its own assembly's types, and its friends' ([InternalsVisibleTo]),
+        // which FriendsRead found among those read.
+        foreach (Module mm in world.Modules)
+        foreach (var th in mm.R.TypeDefinitions)
         {
-            var t = m.R.GetTypeDefinition(th);
-            if ((t.Attributes & TypeAttributes.Interface) != 0 || t.BaseType.IsNil || IsValueType(m, t))
+            if (mm == m && th == h)
                 continue;
-            string name = m.TypeName(th);
+            var t = mm.R.GetTypeDefinition(th);
+            if ((t.Attributes & TypeAttributes.Interface) != 0 || t.BaseType.IsNil)
+                continue;
+            string name = mm.TypeName(th);
+            // A struct that implements it is one too, boxed: not laid out
+            // as the hierarchy's classes are.
+            // Unknown (a base or interface on the way has a name two
+            // assemblies read define): it may be one, so the set isn't known.
+            // Its own name may be one too (every assembly has the compiler's
+            // embedded attributes): it is looked at by its definition.
+            bool? isA = IsA(mm, t, type);
+            if (isA is null && NamesTwice(mm, t))
+                return null;
+            if (IsValueType(mm, t))
+            {
+                if (isA == true)
+                    return null;
+                continue;
+            }
             // A class whose bases leave the assemblies read derives from a
             // type of another assembly, so not from this closed one.
-            if (th == h || IsA(name, type) != true)
+            if (isA != true)
                 continue;
             // Each class of it closed too: one another assembly can derive
             // from opens the whole hierarchy.
-            if (t.GetGenericParameters().Count > 0 || (t.Attributes & TypeAttributes.Sealed) == 0 && !Closed(m, t))
+            if (t.GetGenericParameters().Count > 0 || (t.Attributes & TypeAttributes.Sealed) == 0 && !(Closed(mm, t) && FriendsRead(mm)))
                 return null;
             if ((t.Attributes & TypeAttributes.Abstract) == 0)
                 list.Add(name);
@@ -1426,6 +1476,74 @@ sealed class Proof(World world, int nativeWidth)
         if ((td.Attributes & (TypeAttributes.Abstract | TypeAttributes.Interface)) == 0)
             list.Insert(0, type);
         return list;
+    }
+
+    // IsA for a type given by its definition.
+    bool? IsA(Module m, TypeDefinition t, string of)
+    {
+        bool unknown = false;
+        var names = t.GetInterfaceImplementations().Select(ih => m.TypeName(m.R.GetInterfaceImplementation(ih).Interface)).ToList();
+        if (!t.BaseType.IsNil)
+            names.Add(m.TypeName(t.BaseType));
+        foreach (string n in names)
+        {
+            bool? one = IsA(n, of);
+            if (one == true)
+                return true;
+            if (one is null)
+                unknown = true;
+        }
+        return unknown ? null : false;
+    }
+
+    // Does a base or interface of this type (or of those) have a name that
+    // more than one type read has?
+    bool NamesTwice(Module m, TypeDefinition t, int depth = 0)
+    {
+        if (depth > 32)
+            return true;
+        var names = t.GetInterfaceImplementations().Select(ih => m.TypeName(m.R.GetInterfaceImplementation(ih).Interface)).ToList();
+        if (!t.BaseType.IsNil)
+            names.Add(m.TypeName(t.BaseType));
+        foreach (string n in names)
+        {
+            string open = n.IndexOf('<') is >= 0 and int lt ? n[..lt] : n;
+            if (!world.Types.TryGetValue(open, out var d))
+                continue;
+            if (d is not var (dm, dh) || NamesTwice(dm, dm.R.GetTypeDefinition(dh), depth + 1))
+                return true;
+        }
+        return false;
+    }
+
+    // Are all the assemblies this one shows its internals to
+    // ([InternalsVisibleTo]) among those read? One that isn't could derive
+    // from its internal types or call its internal constructors.
+    readonly Dictionary<Module, bool> _friendsRead = new();
+    bool FriendsRead(Module m)
+    {
+        if (_friendsRead.TryGetValue(m, out bool known))
+            return known;
+        // A module without a manifest (a netmodule) has no friends of its own.
+        bool all = true;
+        foreach (var ca in m.R.IsAssembly ? m.R.GetAssemblyDefinition().GetCustomAttributes() : [])
+        {
+            var a = m.R.GetCustomAttribute(ca);
+            string attr = a.Constructor.Kind switch
+            {
+                HandleKind.MemberReference => m.TypeName(m.R.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent),
+                HandleKind.MethodDefinition => m.TypeName(m.R.GetMethodDefinition((MethodDefinitionHandle)a.Constructor).GetDeclaringType()),
+                _ => null,
+            };
+            if (attr != "System.Runtime.CompilerServices.InternalsVisibleToAttribute")
+                continue;
+            var blob = m.R.GetBlobReader(a.Value);
+            blob.ReadUInt16();  // prolog
+            string friend = blob.ReadSerializedString()?.Split(',')[0].Trim();
+            if (!world.Modules.Any(x => x.R.IsAssembly && string.Equals(x.R.GetString(x.R.GetAssemblyDefinition().Name), friend, StringComparison.OrdinalIgnoreCase)))
+                all = false;
+        }
+        return _friendsRead[m] = all;
     }
 
     static bool Closed(Module m, TypeDefinition td)
@@ -1461,27 +1579,101 @@ sealed class Proof(World world, int nativeWidth)
     Callee Override(Callee callee, string type)
     {
         string name = callee.Key[(callee.Key.IndexOf("::", StringComparison.Ordinal) + 2)..callee.Key.IndexOf('(')];
+        string declared = callee.Key[..callee.Key.IndexOf("::", StringComparison.Ordinal)];
+        // A class's method: its slot, from the class that declares it down
+        // to `type`. An override takes it over; a `new virtual` method
+        // starts a slot of its own, which the call doesn't reach (nor what
+        // overrides that one).
+        var chain = new List<string>();
+        for (string t = type; t is not null;)
+        {
+            chain.Add(t);
+            if (t == declared || !world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
+                break;
+            var bt = dm.R.GetTypeDefinition(dh).BaseType;
+            t = bt.IsNil ? null : dm.TypeName(bt);
+        }
+        if (chain[^1] == declared)
+        {
+            Callee current = callee;
+            // Below a `new virtual` method only an explicit .override of
+            // the slot (IL can name it; C# can't) still takes it over.
+            bool hidden = false;
+            for (int i = chain.Count - 2; i >= 0; i--)
+            {
+                if (!world.Types.TryGetValue(chain[i], out var d) || d is not var (dm, dh))
+                    throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs");
+                var td = dm.R.GetTypeDefinition(dh);
+                Callee next = null;
+                // An explicit .override names the slot by the method that
+                // filled it: the declared one, or one since (a covariant
+                // override names its base's).
+                foreach (var ih in td.GetMethodImplementations())
+                {
+                    var impl = dm.R.GetMethodImplementation(ih);
+                    string slot = world.Resolve(dm, impl.MethodDeclaration).Key;
+                    if (slot == current.Key || slot == callee.Key)
+                        next = world.Resolve(dm, impl.MethodBody) with { MethodArgs = callee.MethodArgs };
+                }
+                // An override by name has the signature of the method it
+                // overrides, return type and all.
+                if (next is null && !hidden && world.ByKey(World.Key(chain[i], name, current.Sig)) is { } own)
+                {
+                    var attrs = own.M.R.GetMethodDefinition(own.H).Attributes;
+                    if ((attrs & MethodAttributes.Virtual) == 0)
+                        continue;
+                    if ((attrs & MethodAttributes.NewSlot) != 0)
+                    {
+                        hidden = true;
+                        continue;
+                    }
+                    next = new(own, own.Key, [], callee.MethodArgs, current.Sig, true);
+                }
+                if (next is not null)
+                    current = next;
+            }
+            return current;
+        }
+        // An interface's method: the nearest class (from `type` up) that
+        // lists the interface maps it, to its explicit implementation or to
+        // its (or a base's) virtual method of that name. A class below that
+        // reaches the method through its slot: an override takes it over, a
+        // `new virtual` method doesn't, as above.
         for (string t = type; t is not null;)
         {
             if (!world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
                 break;
             var td = dm.R.GetTypeDefinition(dh);
-            // An interface's method implemented by name (explicitly).
             foreach (var ih in td.GetMethodImplementations())
             {
                 var impl = dm.R.GetMethodImplementation(ih);
                 if (world.Resolve(dm, impl.MethodDeclaration).Key == callee.Key)
-                {
-                    var body = world.Resolve(dm, impl.MethodBody);
-                    return body with { MethodArgs = callee.MethodArgs };
-                }
+                    return Slot(world.Resolve(dm, impl.MethodBody) with { MethodArgs = callee.MethodArgs });
             }
-            if (world.ByKey(World.Key(t, name, callee.Sig)) is { } own
-                && (own.M.R.GetMethodDefinition(own.H).Attributes & MethodAttributes.Virtual) != 0)
-                return new(own, own.Key, [], callee.MethodArgs, callee.Sig, true);
+            if (td.GetInterfaceImplementations().Any(ii => dm.TypeName(dm.R.GetInterfaceImplementation(ii).Interface) == declared))
+            {
+                for (string b = t; b is not null;)
+                {
+                    if (!world.Types.TryGetValue(b, out var bd) || bd is not var (bm, bh))
+                        break;
+                    if (world.ByKey(World.Key(b, name, callee.Sig)) is { } own
+                        && (own.M.R.GetMethodDefinition(own.H).Attributes & MethodAttributes.Virtual) != 0)
+                        return Slot(new(own, own.Key, [], callee.MethodArgs, callee.Sig, true));
+                    var bb = bm.R.GetTypeDefinition(bh).BaseType;
+                    b = bb.IsNil ? null : bm.TypeName(bb);
+                }
+                // None by name: a base's explicit implementation maps it.
+            }
             t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
         }
         throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs");
+
+        // The method found runs unless a class below overrides its slot.
+        Callee Slot(Callee found)
+            => found.Def is null ? throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs")
+             : found.Key[..found.Key.IndexOf("::", StringComparison.Ordinal)] == type
+               || (found.Def.M.R.GetMethodDefinition(found.Def.H).Attributes & MethodAttributes.Final) != 0
+                ? found : Override(found, type);
     }
 
     // A string literal: its UTF-16 code units in memory of their own.
@@ -1983,7 +2175,7 @@ sealed class Proof(World world, int nativeWidth)
                         // followed like a call, one on a closed hierarchy by
                         // each override; another may run anything.
                         var callee = world.Resolve(m, MetadataTokens.EntityHandle(il.ReadInt32()));
-                        writes = callee.Def is null || callee.TypeArgs.Length > 0
+                        writes = callee.Def is null
                             || Targets(callee) is not { } targets || targets.Any(t => WritesMemory(t, depth + 1));
                         continue;
                     }
@@ -2034,14 +2226,18 @@ sealed class Proof(World world, int nativeWidth)
     // A value for Contract.Result<T>(), or null for a method that returns
     // nothing or something Result can't stand for.
     int _results;
-    Val FreshResult(string type)
+    Val FreshResult(string type, Val[] passed = null)
     {
         if (type != "Void" && TrySlotOf(type) is { Kind: 'r', Type: not null } obj && !type.EndsWith('&') && obj.Type != "array")
         {
             // An object: any the caller can know of, or one it can't (one
-            // not seen yet stands for it).
+            // not seen yet stands for it). Of those the caller made, the
+            // ones passed in; one passed in may lead to any it made.
+            var made = (passed ?? []).SelectMany(ObjectRegions).Where(k => _regions[k].IsObject && !_regions[k].PreExisting).ToList();
+            if (made.Count > 0)
+                made.AddRange(Enumerable.Range(0, _regions.Count).Where(k => _regions[k].IsObject && !_regions[k].PreExisting));
             Val id = _s.Fresh($"result{_results++}", 32);
-            return ObjectFrom(id, type, id.Smt);
+            return ObjectFrom(id, type, id.Smt, made);
         }
         if (type == "Void" || TrySlotOf(type) is not { Kind: 's' } slot)
             return null;
@@ -2544,6 +2740,13 @@ sealed class Proof(World world, int nativeWidth)
             return !IsSealed(type) || Implements(type, of);
         if (typeInterface)
             return !IsSealed(of) || Implements(of, type);
+        // Two classes: one derived from the other, either way.
+        return Derives(type, of) || Derives(of, type);
+    }
+
+    // Is `type` the class `of` or derived from it (a base not read: maybe)?
+    bool Derives(string type, string of)
+    {
         for (string t = type; t is not null;)
         {
             if (t == of)
@@ -2806,10 +3009,16 @@ sealed class Proof(World world, int nativeWidth)
             }
             if (a.Obj is not null && a.Ref is null || b.Obj is not null && b.Ref is null)
             {
-                // A reference that is one of several objects: by id.
+                // A reference that is one of several objects: by id. Of two
+                // types no object can be both (classes neither derived from
+                // the other, say), only when both are null.
                 Val ia = ObjectId(a) ?? throw new Unsupported("comparing an object reference with something else");
                 Val ib = ObjectId(b) ?? throw new Unsupported("comparing an object reference with something else");
-                return op == "=" ? _s.Compare("=", ia, ib) : throw new Unsupported("comparing references by " + op);
+                if (op != "=")
+                    throw new Unsupported("comparing references by " + op);
+                if (DeclaredType(a) is string ta && DeclaredType(b) is string tb && ta != tb && !Related(ta, tb) && !Related(tb, ta))
+                    return _s.And(_s.Compare("=", ia, Smt.Const(0, 32)), _s.Compare("=", ib, Smt.Const(0, 32)));
+                return _s.Compare("=", ia, ib);
             }
             if (a.Ref is not null && b.Ref is not null)
             {
@@ -2960,7 +3169,7 @@ sealed class Proof(World world, int nativeWidth)
                             }
                 }
                 string returns = Subst(callee.Sig.ReturnType, methodArgs);
-                var pass = new Pass { CallSite = Where(method, pc), Result = FreshResult(returns) };
+                var pass = new Pass { CallSite = Where(method, pc), Result = FreshResult(returns, cargs) };
                 if (pass.Result is null && returns != "Void")
                     throw new Unsupported($"the result of {Short(callee.Def.Key)}, which has a contract, of type {returns}");
                 var before = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem, pass);
@@ -3517,23 +3726,31 @@ sealed class Proof(World world, int nativeWidth)
                 return null;
             var list = new List<MethodRef>();
             foreach (string t in types)
-                if (Override(callee, t).Def is { } d && !list.Contains(d))
+            {
+                // One whose body isn't in the assemblies read may do anything.
+                if (Override(callee, t).Def is not { } d)
+                    return null;
+                if (!list.Contains(d))
                     list.Add(d);
+            }
             return list;
         }
         catch (Unsupported) { return null; }
     }
 
-    // C#'s generated == and != of a record (class or struct): `o != null`
-    // is a null test, and the comparison reads only. Only when every class
-    // the record can be (sealed, or each of a closed hierarchy) has the
-    // Equals the compiler wrote: `left.Equals(right)` runs the actual
-    // class's, and one written by hand may answer or do anything.
+    // C#'s generated == and != of a record class: `o != null` is a null
+    // test, and the comparison reads only. Only when every class the record
+    // can be (sealed, or each of a closed hierarchy), and each record it
+    // derives from, has the Equals and EqualityContract the compiler wrote:
+    // `left.Equals(right)` runs the actual class's, which runs its bases',
+    // and one written by hand may answer or do anything. (A record struct
+    // has neither <Clone>$ nor EqualityContract: not recognized, so its ==
+    // runs as written.)
     bool RecordEquality(MethodRef method) => RecordClasses(method) is not null;
 
-    // The record classes (with their bases up to the operator's own) whose
-    // generated Equals a record's == or != can run; null when it isn't one,
-    // or a hand-written or unknown Equals could run.
+    // The record classes (with every base record) whose generated Equals a
+    // record's == or != can run; null when it isn't one, or a hand-written
+    // or unknown Equals or EqualityContract could run.
     List<(Module M, TypeDefinition T)> RecordClasses(MethodRef method)
     {
         var md = method.M.R.GetMethodDefinition(method.H);
@@ -3544,12 +3761,12 @@ sealed class Proof(World world, int nativeWidth)
         if (!own.GetMethods().Any(h => method.M.R.GetString(method.M.R.GetMethodDefinition(h).Name) is "<Clone>$" or "get_EqualityContract"))
             return null;
         string owner = method.M.TypeName(md.GetDeclaringType());
-        if ((own.Attributes & TypeAttributes.Sealed) == 0 && !IsValueType(method.M, own) && ConcreteTypes(owner) is null)
+        if (IsValueType(method.M, own) || ConcreteTypes(owner) is not { } classes)
             return null;
         var list = new List<(Module, TypeDefinition)>();
-        foreach (string t in IsValueType(method.M, own) ? [owner] : ConcreteTypes(owner))
+        foreach (string t in classes)
         {
-            for (string n = t; n is not null; )
+            for (string n = t; n is not null and not "System.Object"; )
             {
                 if (!world.Types.TryGetValue(n, out var d) || d is not var (m, h))
                     return null;
@@ -3557,12 +3774,12 @@ sealed class Proof(World world, int nativeWidth)
                 foreach (var mh in td.GetMethods())
                 {
                     var e = m.R.GetMethodDefinition(mh);
-                    if (m.R.GetString(e.Name) == "Equals" && !m.Has(e.GetCustomAttributes(), "CompilerGeneratedAttribute"))
+                    if (m.R.GetString(e.Name) is "Equals" or "get_EqualityContract" && !m.Has(e.GetCustomAttributes(), "CompilerGeneratedAttribute"))
                         return null;
                 }
                 if (!list.Contains((m, td)))
                     list.Add((m, td));
-                n = n == owner || td.BaseType.IsNil ? null : m.TypeName(td.BaseType);
+                n = td.BaseType.IsNil ? null : m.TypeName(td.BaseType);
             }
         }
         return list;
@@ -3951,7 +4168,7 @@ sealed class Proof(World world, int nativeWidth)
                 string model = "";
                 int j = i + 2;
                 while (j < lines.Length && !lines[j].StartsWith('#')) model += lines[j++].Trim() + " ";
-                problems.Add($"{o.What} at {o.Where} when {Describe(model)}");
+                problems.Add($"{o.What} at {o.Where}" + (Describe(model) is { Length: > 0 } shown ? $" when {shown}" : ""));
             }
             else
                 problems.Add($"{o.What} at {o.Where}: z3 says {answer}");
@@ -4000,6 +4217,7 @@ sealed class Proof(World world, int nativeWidth)
         _mentioned.Clear();
         // ((v #x80000000) (w #x0000000000000001))
         var parts = new List<string>();
+        bool inputs = _inputs.Count + _spanInputs.Count + _objectInputs.Count + _choiceInputs.Count + _nullInputs.Count > 0;
         var nulls = _nullInputs.Where(n => model.Contains($"({n}_null true)", StringComparison.Ordinal)).ToHashSet();
         foreach (string n in nulls)
             parts.Add($"{n[3..]} = null");
@@ -4071,7 +4289,10 @@ sealed class Proof(World world, int nativeWidth)
                 from = $" from byte {Convert.ToUInt64(st.Groups[1].Value, 16)} of {spanMem[3..^4]}'s memory";
             parts.Add($"{name[3..]} = {n} items{from} [{string.Join(" ", bytes)}{(total > 16 ? " ..." : "")}]");
         }
-        return parts.Count == 0 ? model.Trim() : string.Join(", ", parts);
+        // Nothing shown: a spec without inputs gets no text (Z3's model then
+        // names only the prover's own functions); one with inputs of a kind
+        // not shown here gets the model as Z3 wrote it.
+        return parts.Count > 0 ? string.Join(", ", parts) : inputs ? model.Trim() : "";
     }
 
     // A span input's k-th byte as SMT: in its own memory, or from its start

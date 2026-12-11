@@ -51,8 +51,123 @@ sealed class PBox(int v)
     public int P => V;
 }
 
+// A `new virtual` method starts a slot of its own: a call through the
+// base runs the base's method, one through Loud the newest override.
+class Speaker
+{
+    internal Speaker() { }
+    public virtual int Say() => 1;
+}
+
+class Loud : Speaker
+{
+    internal Loud() { }
+    public new virtual int Say() => 2;
+}
+
+sealed class Louder : Loud
+{
+    public override int Say() => 3;
+}
+
+// Open: another assembly may derive from either.
+public class Vehicle
+{
+    public int Wheels;
+}
+
+public class Car : Vehicle { }
+
+sealed class Tally
+{
+    public int N;
+}
+
+// Called through an interface: Quiet doesn't write, but a struct (boxed)
+// implements it too, so the classes aren't all its objects.
+interface IBump
+{
+    void Bump(Tally t);
+}
+
+sealed class Quiet : IBump
+{
+    void IBump.Bump(Tally t) { }
+}
+
+struct Noisy : IBump
+{
+    void IBump.Bump(Tally t) => t.N++;
+}
+
+// IStep reaches StepA.Step: StepB's `new virtual` method has a slot of its
+// own, which the interface doesn't map.
+interface IStep
+{
+    void Step(Tally t);
+}
+
+abstract class StepA : IStep
+{
+    internal StepA() { }
+    public virtual void Step(Tally t) => t.N++;
+}
+
+class StepB : StepA
+{
+    internal StepB() { }
+    public new virtual void Step(Tally t) { }
+}
+
+class ChainNode
+{
+    public int Tag;
+}
+
+sealed class Chain : ChainNode
+{
+    public Chain N;
+    public ChainNode Any;
+}
+
 static class Heap
 {
+    [Prove]
+    static bool BaseSlot() => ((Speaker)new Louder()).Say() == 1;
+
+    [Prove]
+    static bool NewSlot() => ((Loud)new Louder()).Say() == 3;
+
+    // A Vehicle may be a Car, or a class derived from it the proof can't see.
+    [ProveFails("skipped: a type test (Car)")]
+    static bool NotACar(Vehicle v) => v is not Car;
+
+    // A field holding a Link can't hold the Sq: a comparison knows it.
+    [Prove]
+    static bool NextIsNotASquare(Link a, Sq s) => a == null || s == null || (object)a.Next != s;
+
+    // A contract's result can be an object the caller made and passed it.
+    static Link Same(Link a)
+    {
+        Contract.Requires(a != null);
+        Contract.Ensures(Contract.Result<Link>() == a);
+        return a;
+    }
+
+    [Prove]
+    static bool SameOfNew()
+    {
+        var x = new Link { Value = 3 };
+        return Same(x).Value == 3;
+    }
+
+    [ProveFails("returns false")]
+    static bool SameOfNewWrong()
+    {
+        var x = new Link { Value = 3 };
+        return Same(x).Value == 1;
+    }
+
     // The next link may be null.
     [ProveFails("uses a field of null")]
     static bool NextUnchecked(Link a) => a == null || a.Next.Value == a.Next.Value;
@@ -221,4 +336,69 @@ static class Heap
     // Its Ensures is all a caller learns: not which link it is.
     [ProveFails("returns false")]
     static bool EitherIsA(Link a) => a == null || Either(a) == a;
+
+    // Its own proof can't tell which Bump runs.
+    [ProveFails("skipped: a virtual call to IBump::Bump")]
+    static void BumpThrough(IBump b, Tally t)
+    {
+        Contract.Requires(b != null && t != null);
+        b.Bump(t);
+    }
+
+    // Quiet doesn't write, but Noisy may be the one passed.
+    [ProveFails("returns false")]
+    static bool TallyKept(Tally t)
+    {
+        if (t == null)
+            return true;
+        int n = t.N;
+        BumpThrough(new Quiet(), t);
+        return t.N == n;
+    }
+
+    static void StepThrough(IStep s, Tally t)
+    {
+        Contract.Requires(s != null && t != null);
+        s.Step(t);
+    }
+
+    // The only IStep is a StepB, whose Step through IStep is StepA's.
+    [ProveFails("returns false")]
+    static bool StepKept(Tally t)
+    {
+        if (t == null)
+            return true;
+        int n = t.N;
+        StepThrough(new StepB(), t);
+        return t.N == n;
+    }
+
+    // A contract's result is never an object the caller made and kept.
+    static Link Fresh()
+    {
+        Contract.Ensures(Contract.Result<Link>() != null);
+        return new Link();
+    }
+
+    [Prove]
+    static bool FreshIsNotKept()
+    {
+        var x = new Link { Value = 3 };
+        var r = Fresh();
+        r.Value = 5;
+        return x.Value == 3;
+    }
+
+    // The fifth Chain is past the pool: read again through a ChainNode field it
+    // is still one that may be none of the first four.
+    [ProveFails("returns false")]
+    static bool FifthReadAsNode(Chain a)
+    {
+        if (a?.N?.N?.N?.N is not { } e || e.N is not { } f)
+            return true;
+        Chain b = a.N, c = b.N, d = c.N;
+        a.Any = f;
+        ChainNode g = a.Any;
+        return g == a || g == b || g == c || g == d || g == e;
+    }
 }

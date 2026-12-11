@@ -156,6 +156,8 @@ loop over a span bounds the length with `Prove.UpTo(span.Length, n)`, and the re
 
 A method marked `[ProveFails]` must fail instead, and with a reason, for that reason. These keep the
 prover honest: a mistake planted on purpose that the prover stops finding means the prover broke.
+A reason that starts with `skipped:`, such as `[ProveFails("skipped: a type test (Car)")]`, marks
+something the prover can't decide: the spec must be skipped for it, and is never proved.
 
 <!-- sample: scripts/prove/specs/Specs.cs prove-fails -->
 ```csharp
