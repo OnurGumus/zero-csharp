@@ -39,15 +39,19 @@ using System.Runtime.CompilerServices;
 namespace TypeShapes;
 
 /// <summary>
-/// Asks the generator (sdk/ZeroCSharp.Shapes) for the shape of a type, and of
-/// every type it reaches, as structs nested in the partial class it is on.
-/// The shapes take their types' names, so the attribute, seen from inside
-/// the class, finds the shape: in a class nested in a generic type, name the
-/// type in full (<c>typeof(global::App.Person)</c>).
+/// Asks for shapes. In C#, <c>[Shape(typeof(T))]</c> on a static partial
+/// class asks the generator (sdk/ZeroCSharp.Shapes) for T's shape and the
+/// shapes of every type T reaches, as structs nested in that class. The
+/// shapes take their types' names, so the attribute, seen from inside the
+/// class, finds the shape: in a class nested in a generic type, name the
+/// type in full (<c>typeof(global::App.Person)</c>). In F#, <c>[&lt;Shape&gt;]</c>
+/// on a record, union or enum asks zero-fsshapes (sdk/ZeroCSharp.FSharpShapes)
+/// for <c>TShape</c> and the shapes of the types it reaches.
 /// </summary>
-[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum, AllowMultiple = true)]
 public sealed class ShapeAttribute : Attribute
 {
+    public ShapeAttribute() { }
     public ShapeAttribute(Type type) { }
 }
 

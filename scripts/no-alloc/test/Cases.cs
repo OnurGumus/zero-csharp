@@ -6,7 +6,7 @@ using System;
 using System.Threading;
 using Hardware;
 
-[AttributeUsage(AttributeTargets.Method)]
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
 sealed class NoAllocAttribute : Attribute { }
 
 [AttributeUsage(AttributeTargets.Method)]

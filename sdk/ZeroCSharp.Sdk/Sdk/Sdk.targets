@@ -270,6 +270,68 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    F# shapes (lib/Shapes.cs): C#'s [Shape] generator can't see F# types, so
+    zero-fsshapes (sdk/ZeroCSharp.FSharpShapes) type-checks the project with
+    the F# compiler service before fsc does, writes the shapes of its
+    [<Shape>] types to obj/.../zero-shapes/Shapes.g.fs, and says where that
+    file goes: after the last file declaring a type it walks, so the files
+    after it can use the shapes. Only for projects with a file whose
+    attributes name Shape, and on every target, .NET included.
+  -->
+  <Target Name="ZeroFSharpShapes" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroFSharpShapes)' != 'false'">
+    <ItemGroup>
+      <_ZeroShapeSource Include="@(CompileBefore);@(Compile);@(CompileAfter)" />
+      <!-- An attribute list naming Shape in any order, spacing or
+           qualification ([<Struct; Shape>], [< TypeShapes.Shape >]); a file
+           that only seems to costs a run that finds no [<Shape>] type. -->
+      <_ZeroShapeMarked Include="@(_ZeroShapeSource)"
+                        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(_ZeroShapeSource.FullPath)')), '\[&lt;[^\]]*?\bShape(Attribute)?\b'))" />
+    </ItemGroup>
+    <PropertyGroup Condition="'@(_ZeroShapeMarked)' != ''">
+      <_ZeroShapesDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'zero-shapes'))</_ZeroShapesDir>
+      <_ZeroShapesHost>$(DOTNET_HOST_PATH)</_ZeroShapesHost>
+      <_ZeroShapesHost Condition="'$(_ZeroShapesHost)' == ''">dotnet</_ZeroShapesHost>
+      <ZeroFSharpShapesTool Condition="'$(ZeroFSharpShapesTool)' == ''">$(ZeroSdkRoot)payload/tools/zero-fsshapes/zero-fsshapes.dll</ZeroFSharpShapesTool>
+    </PropertyGroup>
+    <ItemGroup Condition="'@(_ZeroShapeMarked)' != ''">
+      <_ZeroShapeDefine Include="$(DefineConstants)" />
+      <_ZeroShapeArg Include="--out:$(_ZeroShapesDir)Shapes.g.fs" />
+      <_ZeroShapeArg Include="--order:$(_ZeroShapesDir)order.txt" />
+      <!-- As fsc gets them: zerocore is System.Runtime.dll to it. -->
+      <_ZeroShapeArg Include="--noframework" />
+      <_ZeroShapeArg Include="--targetprofile:netcore" />
+      <_ZeroShapeArg Include="--simpleresolution" />
+      <_ZeroShapeArg Include="@(_ZeroShapeDefine->'--define:%(Identity)')" />
+      <_ZeroShapeArg Include="@(ReferencePath->'-r:%(FullPath)')" />
+      <_ZeroShapeArg Include="@(_ZeroShapeSource->'%(FullPath)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(_ZeroShapesDir)" Condition="'@(_ZeroShapeMarked)' != ''" />
+    <WriteLinesToFile File="$(_ZeroShapesDir)args.rsp" Lines="@(_ZeroShapeArg)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Condition="'@(_ZeroShapeMarked)' != ''" />
+    <!-- The tool's errors are lines MSBuild reads as errors (file(line,col):
+         error ZERO027: ...), which fail the build by themselves; a failure
+         without one gets an error of its own, not MSB3073's command line. -->
+    <Exec Command="&quot;$(_ZeroShapesHost)&quot; &quot;$(ZeroFSharpShapesTool)&quot; @&quot;$(_ZeroShapesDir)args.rsp&quot;"
+          IgnoreExitCode="true" Condition="'@(_ZeroShapeMarked)' != ''">
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroShapesExit" />
+    </Exec>
+    <Error Code="ZERO027" Text="zero-fsshapes, which writes the shapes of [&lt;Shape&gt;] types, failed (exit code $(_ZeroShapesExit)); ZERO_FSSHAPES_DEBUG=1 prints what the F# compiler reported"
+           Condition="'$(_ZeroShapesExit)' != '' and '$(_ZeroShapesExit)' != '0'" />
+    <ReadLinesFromFile File="$(_ZeroShapesDir)order.txt" Condition="'@(_ZeroShapeMarked)' != ''">
+      <Output TaskParameter="Lines" ItemName="_ZeroShapeOrder" />
+    </ReadLinesFromFile>
+    <!-- fsc compiles CompileBefore, Compile, CompileAfter in that order: all
+         of them, in the order zero-fsshapes gave, go into Compile. -->
+    <ItemGroup Condition="'@(_ZeroShapeOrder)' != ''">
+      <CompileBefore Remove="@(CompileBefore)" />
+      <CompileAfter Remove="@(CompileAfter)" />
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(_ZeroShapeOrder)" />
+    </ItemGroup>
+  </Target>
+
   <!-- Like dotnet build -r <rid>: a chosen target's program goes in a folder
        named after it, so programs for several targets sit side by side; the
        default build's goes in the output folder itself. Here, after the project
@@ -844,7 +906,7 @@
   <Target Name="ZeroWasmPage" AfterTargets="ZeroWasmBuild" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page'">
     <PropertyGroup>
-      <_ZeroPageDir>$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))/</_ZeroPageDir>
+      <_ZeroPageDir>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))))</_ZeroPageDir>
       <_ZeroWwwroot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/wwwroot/'))</_ZeroWwwroot>
     </PropertyGroup>
     <ItemGroup>

@@ -36,8 +36,9 @@ Nothing runs while the program starts and nothing is looked up by name: a
 shape is ordinary code, compiled for the visitors it is used with, and a type
 with no shape costs nothing.
 
-Shapes are experimental: the API is in `lib/Shapes.cs`, the generator in
-`sdk/ZeroCSharp.Shapes`, and they may still change.
+Shapes are experimental: the API is in `lib/Shapes.cs`, the generators in
+`sdk/ZeroCSharp.Shapes` (C#) and `sdk/ZeroCSharp.FSharpShapes` (F#), and they
+may still change.
 
 ## Ask for a shape
 
@@ -315,11 +316,66 @@ each method directly. Two things would break that:
 
 ## In F#
 
-The generator is a C# one and can't see F# types, so an F# program writes
-its shapes by hand. A shape is a struct that implements `IShape`, calls the
-visitor for each part of the value, and hands over the shapes of its members
-(`Shapes.Int32Shape`, `Shapes.StringShape` and the others for the built-in
-types). For these types:
+An F# type asks for its shape with `[<Shape>]` on the type itself. Put the
+types in a file of their own:
+
+<!-- sample: sdk/test/fixtures/fsshapesgen/Types.fs types-gen -->
+```fsharp no-check reason="uses lib/'s TypeShapes: the SDK test fsharp_generated_shapes builds and runs it"
+type Point = { X: int; Y: int }
+
+type Figure =
+    | Circle of radius: int
+    | Rect of width: int * height: int
+    | Label of string * Point
+    | Group of Figure list // reaches itself
+    | Empty
+
+[<Shape>]
+type Sketch = { Name: string; Origin: Point; Figures: Figure list }
+```
+
+Before fsc runs, the SDK reads the project with the F# compiler and writes
+`SketchShape`, and a shape for every type `Sketch` reaches (`PointShape`,
+`FigureShape`, `ListOfFigureShape`), into a file it adds to the build. Each
+shape takes its type's name and `Shape`, and holds the value:
+
+<!-- sample: sdk/test/fixtures/fsshapesgen/Program.fs print-gen -->
+```fsharp no-check reason="uses lib/'s TypeShapes: the SDK test fsharp_generated_shapes builds and runs it"
+let sketch =
+    { Name = "logo"
+      Origin = { X = 1; Y = 2 }
+      Figures = [ Circle 3; Group [ Rect(4, 5); Empty ] ] }
+Shape.Line(SketchShape sketch)
+```
+
+```text
+Sketch { Name = "logo", Origin = Point { X = 1, Y = 2 }, Figures = [Circle { radius = 3 }, Group { Item = [Rect { width = 4, height = 5 }, Empty {}] }] }
+```
+
+A union case is an object named after the case, and a field without a name
+takes the one F# gives it (`Item`, or `Item1`, `Item2` and so on).
+
+F# sees only what earlier files declare, so the generated file goes right
+after the last file that declares a type it walks, and a shape can only be
+used in the files after that one:
+
+```text
+Types.fs          Point, Figure, [<Shape>] Sketch
+Shapes.g.fs       SketchShape, PointShape, ...      (written by the build)
+Program.fs        Shape.Line(SketchShape sketch)
+```
+
+Using a shape in the file that declares its type stops the build with
+`ZERO027`, naming the file to move that code out of. The tool walks records,
+unions, enums, options and value options, tuples, F# lists, arrays and
+`ResizeArray`; a generic type, a class or a function stops the build with
+`ZERO027` too. Write the shape of such a type by hand.
+
+### Write a shape by hand
+
+A shape is a struct that implements `IShape`, calls the visitor for each part
+of the value, and hands over the shapes of its members (`Shapes.Int32Shape`,
+`Shapes.StringShape` and the others for the built-in types). For these types:
 
 <!-- sample: sdk/test/fixtures/fsshapes/Program.fs types-fs -->
 ```fsharp

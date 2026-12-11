@@ -32,6 +32,12 @@ sealed class ProveFailsAttribute(string reason = null) : Attribute
 [AttributeUsage(AttributeTargets.Method)]
 sealed class SeparateInputsAttribute : Attribute;
 
+// Allocates nothing on any path that doesn't fail anyway, as lib's and
+// zerocore's [NoAlloc] (found by name): no new object or array, no malloc,
+// no call to a contracted method that isn't [NoAlloc] too.
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
+sealed class NoAllocAttribute : Attribute;
+
 static class Prove
 {
     // A precondition: the proof covers only inputs where c holds.

@@ -332,7 +332,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll tools/zero-fsshapes/zero-fsshapes.dll tools/zero-fsshapes/FSharp.Compiler.Service.dll tools/zero-fsshapes/THIRD-PARTY-NOTICES.txt analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -556,8 +556,10 @@ test_wasm_target() {
     if [ ! -s "$wasm" ]; then fail "$name" "no $wasm"; return; fi
     if [ "$(head -c 4 "$wasm" | od -An -tx1 | tr -d ' \n')" != 0061736d ]; then fail "$name" "native.wasm isn't a WebAssembly module"; return; fi
     # A second build has nothing to do.
+    # The module not written again is the signal, not the log's wording.
+    touch "$WORK/wasm.stamp"
     if ! run_in "$dir" wasm-again build -p:ZeroTarget=wasm -v:n; then fail "$name" "the second build failed"; return; fi
-    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
+    if [ "$wasm" -nt "$WORK/wasm.stamp" ]; then fail "$name" "the second build compiled again"; return; fi
     if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
     if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
     page=$(fixture wasmpage)
@@ -570,8 +572,9 @@ test_wasm_target() {
     if [ ! -s "$out/index.html" ] || [ ! -s "$out/js/page.js" ] || [ ! -s "$out/extra.css" ]; then fail "$name" "the page wasn't copied next to the module"; return; fi
     # A changed page is copied again, though the module is up to date.
     echo '<p>changed</p>' >> "$page/wwwroot/index.html"
+    touch "$WORK/wasmpage.stamp"
     if ! run_in "$page" wasm-page-again build -v:n; then fail "$name" "the page module's second build failed"; return; fi
-    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "a changed page compiled the module again"; return; fi
+    if [ "$wasm" -nt "$WORK/wasmpage.stamp" ]; then fail "$name" "a changed page compiled the module again"; return; fi
     if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
     if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
     if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
@@ -608,7 +611,8 @@ test_web_tutorial() {
     for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
         if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
     done
-    if ! grep -q "serve .*wasm/" "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    # wasm\ on Windows: the folder ends in the system's separator.
+    if ! grep -qE 'serve .*wasm[/\\]' "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
     # Prerendered: the starting board is in the page.
     if ! grep -q 'shadowrootmode="open"' "$out/index.html" || ! grep -q '>Ship it</span>' "$out/index.html"; then
         fail "$name" "the page wasn't prerendered"; return
@@ -3319,6 +3323,84 @@ test_fsharp_shapes() {
     pass "$name"
 }
 
+# F# shapes written by zero-fsshapes (sdk/ZeroCSharp.FSharpShapes) for the
+# [<Shape>] types of Types.fs: records, unions that reach themselves, enums,
+# lists, options, arrays, tuples. Both ways fsc optimizes, on the C64 where
+# this host builds for it, and on .NET with the same output.
+test_fsharp_generated_shapes() {
+    local name="F# generated shapes" dir exe opt prg
+    can_build "$name" || return
+    dir=$(fixture fsshapesgen)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsshapesgen build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsshapesgen")
+        "$exe" > "$WORK/fsshapesgen.out" 2>&1
+        if ! same_output "$WORK/fsshapesgen.out" "$dir/expected.txt" "$WORK/fsshapesgen.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 600 "$WORK/fsshapesgen.diff")"; return
+        fi
+    done
+    # A second build with nothing changed writes nothing: fsc has no reason to run.
+    # GNU stat first: its -f is file-system status, which prints free-block
+    # counts that change between builds; BSD stat refuses -c and prints nothing.
+    local gen="$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" stamp
+    stamp=$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")
+    if [ -z "$stamp" ]; then fail "$name" "no obj/Debug/$TFM/zero-shapes/Shapes.g.fs"; return; fi
+    sleep 1
+    if ! run_in "$dir" fsshapesgen-again build -p:Optimize=false; then fail "$name" "the second build failed"; return; fi
+    if [ "$stamp" != "$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")" ]; then
+        fail "$name" "a build with nothing changed wrote Shapes.g.fs again"; return
+    fi
+    # A shape used in the file that declares its type: F# reads files in
+    # order and Shapes.g.fs comes after it, so the tool says where to move it.
+    cp "$dir/Types.fs" "$WORK/fsshapesgen-Types.fs"
+    printf '\nlet early = DrawingShape { Title = ""; Layers = [] }\n' >> "$dir/Types.fs"
+    if run_in "$dir" fsshapesgen-early build; then
+        cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+        fail "$name" "a shape used before Shapes.g.fs built"; return
+    fi
+    cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+    if ! grep -q "error ZERO027: DrawingShape is generated after Types.fs" "$LOG"; then
+        fail "$name" "no ZERO027 for a shape used before Shapes.g.fs: $(grep -m3 error "$LOG")"; return
+    fi
+    # [<Shape>] spelled another way still runs the tool (the SDK only runs
+    # it for files whose attributes name Shape).
+    sed 's/\[<Shape>\]/[< TypeShapes.Shape >]/' "$WORK/fsshapesgen-Types.fs" > "$dir/Types.fs"
+    if ! run_in "$dir" fsshapesgen-spelled build; then
+        cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+        fail "$name" "[< TypeShapes.Shape >] didn't build: $(grep -m3 error "$LOG")"; return
+    fi
+    cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11; then
+        if ! run_in "$dir" fsshapesgen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        LOG=$WORK/fsshapesgen-dotnet.txt
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/fsshapesgen.dll); then fail "$name" "the .NET program failed"; return; fi
+        if ! same_output "$LOG" "$dir/expected.txt" "$WORK/fsshapesgen.diff"; then
+            fail "$name" "on .NET it printed: $(head -c 600 "$WORK/fsshapesgen.diff")"; return
+        fi
+    fi
+    if ! c64_usable; then pass "$name (native and .NET: this host doesn't build for the C64)"; return; fi
+    if ! run_in "$dir" fsshapesgen-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+    prg=$dir/bin/Debug/$TFM/c64/fsshapesgen.prg
+    echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"
+    if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no VICE: built, not run)"
+        pass "$name"
+        return
+    fi
+    mkdir -p bin/c64
+    cp "$prg" bin/c64/FsShapesGen.prg
+    cp "$prg.elf" bin/c64/FsShapesGen.prg.elf
+    LOG=$WORK/fsshapesgen-c64.log
+    if ! c64/run.sh FsShapesGen > "$WORK/fsshapesgen-c64.out" 2> "$LOG"; then
+        fail "$name" "the C64 program failed: $(tr '\n' ' ' < "$WORK/fsshapesgen-c64.out")"; return
+    fi
+    if ! same_output "$WORK/fsshapesgen-c64.out" "$dir/expected-c64.txt" "$WORK/fsshapesgen.diff"; then
+        fail "$name" "printed on the C64: $(cat "$WORK/fsshapesgen.diff")"; return
+    fi
+    pass "$name"
+}
+
 # Thoth.Json (fsharp/thoth/): decoders, encoders, codecs and their error
 # messages, against .NET's output with the Thoth.Json packages; both ways fsc
 # optimizes.
@@ -4011,7 +4093,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

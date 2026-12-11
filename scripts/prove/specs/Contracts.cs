@@ -168,3 +168,158 @@ static class Copying
         CopyFirst(a, a);
     }
 }
+
+// [NoAlloc] across contracts: a path that allocates fails, but one its
+// Requires rules out isn't taken, and a contracted callee counts as
+// allocating unless it is [NoAlloc] too.
+static class NoAllocs
+{
+    [NoAlloc]
+    static int Doubled(int n)
+    {
+        Contract.Requires(n >= 0 && n <= 1000);
+        Contract.Ensures(Contract.Result<int>() == 2 * n);
+        return 2 * n;
+    }
+
+    static int Halved(int n)
+    {
+        Contract.Requires(n >= 0);
+        Contract.Ensures(Contract.Result<int>() == n / 2);
+        return n / 2;
+    }
+
+    // The array only for counts its Requires rules out.
+    [NoAlloc]
+    static int Small(int count)
+    {
+        Contract.Requires(count >= 0 && count <= 8);
+        Contract.Ensures(Contract.Result<int>() == 2 * count);
+        if (count > 8)
+            return new int[count].Length;
+        return Doubled(count);
+    }
+
+    [NoAlloc]
+    [ProveFails("allocates: new array")]
+    static bool Buffered(int count)
+    {
+        Prove.Assume(count >= 0 && count <= 8);
+        return new int[count].Length == count;
+    }
+
+    [NoAlloc]
+    [ProveFails("allocates: calls NoAllocs::Halved")]
+    static bool CallsUnmarked(int n)
+    {
+        Prove.Assume(n >= 0 && n <= 1000);
+        return Halved(n) <= n;
+    }
+}
+
+// A contracted struct constructor marked [NoAlloc]: making the struct
+// allocates nothing, and its callers may say so.
+struct Level
+{
+    public int Value;
+
+    [NoAlloc]
+    public Level(int value)
+    {
+        Contract.Requires(value >= 0 && value <= 9);
+        Value = value;
+    }
+}
+
+sealed class BadLevelException(int[] tried) : Exception
+{
+    public int[] Tried { get; } = tried;
+}
+
+static class NoAllocChecks
+{
+    [NoAlloc]
+    static int MakesLevel(int value)
+    {
+        Contract.Requires(value >= 0 && value <= 9);
+        return new Level(value).Value >= 0 ? 1 : 0;
+    }
+
+    // The old way of writing a Requires: what the throw's arguments make
+    // is on a path the method's own proof rules out.
+    [NoAlloc]
+    static int Checked(int value)
+    {
+        if (value < 0)
+            throw new BadLevelException(new int[1]);
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // Made in the block, but on the path that doesn't throw too.
+    [NoAlloc]
+    [ProveFails("allocates: new array")]
+    static int CheckedLate(int value)
+    {
+        int[] tried = new int[1];
+        if (value < 0)
+            throw new BadLevelException(tried);
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // Found by its mark alone: an effect check, its result not asked for.
+    [NoAlloc]
+    static bool IsSmall(int value) => value < 10;
+}
+
+// Allocations the contract block rules out, wherever they are made in it.
+sealed class NativeFailureException(nint at) : Exception
+{
+    public nint At { get; } = at;
+}
+
+static class NoAllocBlocks
+{
+    static int[] MakeTried() => new int[1];
+
+    // In a helper the throw's argument calls.
+    [NoAlloc]
+    static int CheckedThroughHelper(int value)
+    {
+        if (value < 0)
+            throw new BadLevelException(MakeTried());
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // In a Requires, only for inputs it forbids.
+    [NoAlloc]
+    static int RequiresAllocatesWhenBroken(int n)
+    {
+        Contract.Requires(n >= 0 || new int[1].Length == 0);
+        return n;
+    }
+
+    // From the C heap, in the throw's argument.
+    [NoAlloc]
+    static int CheckedNative(int value)
+    {
+        if (value < 0)
+            unsafe { throw new NativeFailureException((nint)System.Runtime.InteropServices.NativeMemory.Alloc(1)); }
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // The helper's array on the path that doesn't throw: still fails.
+    [NoAlloc]
+    [ProveFails("allocates: new array")]
+    static int HelperBeforeCheck(int value)
+    {
+        int[] tried = MakeTried();
+        if (value < 0)
+            throw new BadLevelException(tried);
+        Contract.EndContractBlock();
+        return value;
+    }
+}
