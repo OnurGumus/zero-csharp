@@ -1700,6 +1700,13 @@ sealed class Proof(World world, int nativeWidth)
                     if (slot == current.Key || slot == callee.Key)
                         next = world.Resolve(dm, impl.MethodBody) with { MethodArgs = callee.MethodArgs };
                 }
+                // A slot a .override filled with a method of another name
+                // (B.G for A.F): a later override of that name by name may or
+                // may not take A.F over too (PreserveBaseOverrides).
+                if (next is null && current.Key != callee.Key && MethodName(current.Key) != name
+                    && world.ByKey(World.Key(chain[i], MethodName(current.Key), current.Sig)) is { } renamed
+                    && (renamed.M.R.GetMethodDefinition(renamed.H).Attributes & MethodAttributes.Virtual) != 0)
+                    throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs (a renamed override)");
                 // An override by name has the signature of the method it
                 // overrides, return type and all.
                 if (next is null && !hidden && world.ByKey(World.Key(chain[i], name, current.Sig)) is { } own)
@@ -1714,13 +1721,6 @@ sealed class Proof(World world, int nativeWidth)
                     }
                     next = new(own, own.Key, [], callee.MethodArgs, current.Sig, true);
                 }
-                // A slot a .override filled with a method of another name
-                // (B.G for A.F): a later override of that name by name may or
-                // may not take A.F over too (PreserveBaseOverrides).
-                if (next is null && current.Key != callee.Key && MethodName(current.Key) != name
-                    && world.ByKey(World.Key(chain[i], MethodName(current.Key), current.Sig)) is { } renamed
-                    && (renamed.M.R.GetMethodDefinition(renamed.H).Attributes & MethodAttributes.Virtual) != 0)
-                    throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs (a renamed override)");
                 if (next is not null)
                     current = next;
             }
@@ -3944,6 +3944,14 @@ sealed class Proof(World world, int nativeWidth)
                 {
                     var e = m.R.GetMethodDefinition(mh);
                     if (m.R.GetString(e.Name) is "Equals" or "get_EqualityContract" && !m.Has(e.GetCustomAttributes(), "CompilerGeneratedAttribute"))
+                        return null;
+                }
+                // An IL .override can fill an Equals or EqualityContract slot
+                // with a method of another name: not the compiler's.
+                foreach (var ih in td.GetMethodImplementations())
+                {
+                    var impl = m.R.GetMethodImplementation(ih);
+                    if (MethodName(world.Resolve(m, impl.MethodDeclaration).Key) is "Equals" or "get_EqualityContract")
                         return null;
                 }
                 if (!list.Contains((m, td)))
