@@ -1,0 +1,287 @@
+Where: 5 8 9
+Where with index: 5 8 9
+Select: 50 30 80 10 90 20
+Select with index: 0:5 1:3 2:8 3:1 4:9 5:2
+SelectMany: a b c d e
+SelectMany with index: a0 b0 c1 d1
+SelectMany with result: Ada1 Ada2 Bob1 Bob2
+OfType<string>: two four
+OfType<int>: 1 3
+Cast<int>: 1 2 3
+Cast to its own type is the same: True
+Cast<string> from objects: p q
+a List<string> is an ICollection<object>: False
+a List<string> is an IList<object>: False
+a List from an iterator: 3
+Cast<object> of a List<string>: 2
+AsEnumerable: 1 2
+Index: (0, a) (1, b) (2, c)
+Where over an iterator: 3 6 9
+OrderBy age: Bob Cem Fay Ada Eve Dee
+OrderByDescending age: Dee Ada Eve Bob Cem Fay
+OrderBy city ThenBy age: Cem Fay Ada Bob Eve Dee
+OrderBy city ThenByDescending name: Fay Cem Ada Eve Bob Dee
+OrderByDescending age ThenBy city ThenByDescending name: Dee Ada Eve Fay Cem Bob
+Order: 1 1 2 3
+OrderDescending: 3 2 1 1
+Order strings: Apple Cherry apple banana pear
+Order strings, ordinal: Apple Cherry apple banana pear
+OrderBy length, stable: pear Apple apple banana Cherry
+OrderByDescending length, stable: banana Cherry Apple apple pear
+pairs by value desc then key: [a, 3] [b, 2] [c, 2]
+Order doubles: NaN -1 0 2.5
+Order nullables: null 1 3
+making it ran: 
+sorted: Cem Ada Bob Dee
+reading it ran: city London city Paris city London city Rome age 36 age 25 age 25 age 41
+again: Cem Ada Bob Dee
+reading it again ran: city London city Paris city London city Rome age 36 age 25 age 25 age 41
+Count of an OrderBy: 4
+Count ran: 
+First of an OrderBy: Cem
+First ran: city London age 36 city Paris city London age 25 city Rome
+Last of an OrderBy: Dee
+Last ran: city London age 36 city Paris age 25 city London city Rome age 41
+First with a test: Cem
+First with a test ran: city London city Paris city London city Rome age 36 age 25 age 25 age 41 test Cem
+Last with a test: Bob
+Last with a test ran: test Ada city London age 36 test Bob city Paris age 25 test Cem city London test Dee
+LastOrDefault with a test: null
+LastOrDefault with a test ran: 
+ElementAt of an OrderBy: Bob
+ElementAt ran: city London city Paris city London city Rome age 36 age 25 age 25 age 41
+Any of an OrderBy over an iterator: True
+Any ran: key 1 key 2 key 3
+Take of an OrderBy: Ada Bob
+Skip of an OrderBy: Eve Fay
+First: 4
+First > 5: 7
+FirstOrDefault empty: 0
+FirstOrDefault empty, -1: -1
+FirstOrDefault > 100, -1: -1
+Last: 5
+Last of a list: 7
+Last == 7 of a list: 7
+Last of a list with a test ran: 7
+Last == 7 of an iterator: 7
+Last of an iterator with a test ran: 4 7 2 9 7
+LastOrDefault empty: 0
+LastOrDefault empty, 42: 42
+Single: 5
+Single == 9: 9
+SingleOrDefault empty: 0
+SingleOrDefault == 3, 33: 33
+Single == 9 tested: 9
+Single with a test ran: 4 7 2 9 7
+ElementAt 2: 3
+ElementAt ^1: 5
+ElementAt ^2 of a list: 9
+ElementAtOrDefault 10: 0
+ElementAtOrDefault -1: 0
+ElementAtOrDefault ^9: 0
+FirstOrDefault of strings, none: null
+Any: True
+Any empty: False
+Any > 3: True
+All > 0: True
+All of empty: True
+Contains 3: True
+Contains A, ignoring case: True
+SequenceEqual: True
+SequenceEqual shorter: False
+SequenceEqual ignoring case: True
+Count: 7
+Count even: 2
+LongCount: 3
+LongCount odd: 2
+TryGetNonEnumeratedCount of a list: True 2
+TryGetNonEnumeratedCount of an iterator: False 0
+TryGetNonEnumeratedCount of an iterator's OrderBy: False 0
+Sum int: 11
+Sum long: 5000000001
+Sum float: 0.6
+Sum double: 0.6000000000000001
+Sum decimal: 0.6
+Sum int?: 3
+Sum double? of nulls: 0
+Sum with selector: 188
+Sum empty: 0
+Min int: -1
+Max int: 7
+Min double with NaN: NaN
+Max double with NaN: 1
+Max double all NaN: NaN
+Min float: -0.5
+Min decimal: -0.5
+Min int?: 2
+Max int? of nulls: null
+Min long?, empty: null
+Min of strings: apple
+Max of strings: pear
+Min of no strings: null
+Min with comparer: Apple
+Max with selector: 41
+Min with selector to string: London
+MinBy age: Bob
+MaxBy age: Dee
+MaxBy name length then first: Ada
+MinBy of nothing: null
+Average int: 2.75
+Average long: 1.5
+Average float: 2.3333333
+Average double: 2
+Average decimal: 1.6666666666666666666666666667
+Average int?: 2.5
+Average int? of nulls: null
+Average with selector: 31.333333333333332
+Average of -0, an array: +0
+Average of -0, a List<float>: +0
+Average of -0, an iterator: -0
+Average of null, -0 float?: -0
+Average of null, -0 double?: -0
+Aggregate: 120
+Aggregate with seed: 0-1-2-3-4
+Aggregate with result: 1000
+CountBy city: [London, 3] [Paris, 2] [Rome, 1]
+AggregateBy city ages: [London, 86] [Paris, 61] [Rome, 41]
+AggregateBy with seed selector: [36, 36:AdaEve] [25, 25:BobCemFay] [41, 41:Dee]
+Take 2: 1 2
+Take 0: 
+Take 10: 1 2 3 4 5 6
+Skip 4: 5 6
+Skip -1: 1 2 3 4 5 6
+TakeLast 2: 5 6
+TakeLast 9: 1 2 3 4 5 6
+SkipLast 2: 1 2 3 4
+SkipLast 0: 1 2 3 4 5 6
+TakeWhile < 4: 1 2 3
+TakeWhile index < 2: 1 2
+SkipWhile < 4: 4 5 6
+SkipWhile index < 5: 6
+Take 2..4: 3 4
+Take ^3..: 4 5 6
+Take ..^2: 1 2 3 4
+Take ^4..^1: 3 4 5
+Take 1..^1: 2 3 4 5
+Take ^2..5: 5
+Take ^2..^3: 
+Take 3..^5: 
+Take ^4..4 of an array: 3 4
+Chunk 4: [1 2 3 4] [5 6]
+Chunk 3: 3 3
+Chunk 10: 6
+Take 2 reads: 2
+Take 2 ran: 1 2
+Distinct: 1 2 3 4 5
+Distinct ignoring case: a b
+DistinctBy city: Ada Bob Dee
+Union: 1 2 3 4 5 6
+UnionBy last digit: 11 22 43
+Intersect: 4 5
+IntersectBy age: Bob Dee
+Except: 1 2 3
+ExceptBy city: Bob Dee
+Distinct with nulls: x null
+Concat: 1 2 3 1 2
+Zip: (1, a) (2, b)
+Zip with selector: 10 40 90
+Zip three: (1, a, True) (2, b, False)
+Reverse: 4 3 2 1
+Append: 1 2 3 4
+Prepend: 0 1 2 3
+Append Prepend Append: 0 1 2 3 4 5
+DefaultIfEmpty: 0
+DefaultIfEmpty 7: 7
+DefaultIfEmpty not empty: 1 2 3
+GroupBy city: London = Ada Cem Fay (3)
+GroupBy city: Paris = Bob Eve (2)
+GroupBy city: Rome = Dee (1)
+GroupBy age, names: 36 = Ada Eve
+GroupBy age, names: 25 = Bob Cem Fay
+GroupBy age, names: 41 = Dee
+GroupBy with result: London:3 Paris:2 Rome:1
+GroupBy with element and result: 36:AE 25:BCF 41:D
+GroupBy ignoring case: a=2 B=2 c=1
+GroupBy null keys: x=1 null=2 y=1
+GroupBy of nothing: 0
+ToLookup count: 3
+ToLookup Paris: Bob Eve
+ToLookup Oslo: 0
+ToLookup contains Rome: True
+ToLookup contains Oslo: False
+ToLookup keys: London Paris Rome
+ToLookup by age 25: Bob Cem Fay
+Lookup ApplyResultSelector: London3 Paris2 Rome1
+a group is a list: 3 Cem 2 True
+Join: Ada/UK Ada/Canada Bob/France Cem/UK Cem/Canada Eve/France Fay/UK Fay/Canada
+GroupJoin: UK:3 France:2 Germany:0 Canada:3
+LeftJoin: Ada/UK Ada/Canada Bob/France Cem/UK Cem/Canada Dee/- Eve/France Fay/UK Fay/Canada
+RightJoin: Ada/UK Cem/UK Fay/UK Bob/France Eve/France -/Germany Ada/Canada Cem/Canada Fay/Canada
+Join ignoring case: Aa Aa bB
+Join null keys: xx
+Join of no outer items, keys: 0
+Join of nothing ran: 
+ToList: 4: 1 2 3 4
+ToArray: 4: 1 2 3 4
+ToArray of a list: 2
+ToDictionary: Paris 6
+ToDictionary with element: [Ada, 36] [Bob, 25] [Cem, 25] [Dee, 41] [Eve, 36] [Fay, 25]
+ToDictionary ignoring case: True True
+ToDictionary of pairs: [Ada, 36] [Dee, 41] [Eve, 36]
+ToDictionary of tuples: [1, one] [2, two]
+ToHashSet: 3: 3 1 2
+ToHashSet ignoring case: 1
+Range: 5 6 7 8
+Range empty: 0
+Range at the top: 2147483646 2147483647
+Repeat: ab ab ab
+Empty: 0
+making a query ran: 
+read after the list changed: 10 30 50
+reading it ran: w1 s1 w2 w3 s3 w5 s5
+Count: 3
+Count ran: w1 s1 w2 w3 s3 w5 s5
+First: 10
+First ran: w1 s1
+Any: True
+Any ran: w1 s1
+ToList then Count: 3
+ToList ran: w1 s1 w2 w3 s3 w5 s5
+two enumerators: 2 1
+two enumerators ran: x1 x1 x2
+Distinct then OrderBy: 1 3
+Distinct then OrderBy ran: k3 k1
+making a GroupBy ran: 
+GroupBy keys: 1 0
+reading it ran: g1 g0 g1 g0
+SequenceEqual stops at the first difference: False
+SequenceEqual ran: a1 a2 a3
+Zip stops at the shorter: 2
+Zip ran: a1 a2 a3
+where orderby select: Ada@London Eve@Paris Dee@Rome
+let: A36 C25 D41 E36 F25
+group by into: London:Ada,Cem,Fay Paris:Bob,Eve Rome:Dee
+join: Ada/UK Bob/France Cem/UK Eve/France Fay/UK
+join into: UK:3 France:2
+from from: 21 31 32
+group by: 1 = a d
+group by: 2 = bb cc
+array.Reverse() is a query, not in place: 2 1 3 / 3 1 2
+array.Contains: True
+array.Where: 3 2
+array.Select: 4 2 3
+array.Count(): 3
+array.First(): 3
+array.Sum(): 6
+string.Where: 1 2
+string.Reverse: cba
+string.Count(): 2
+string.Distinct: b a n
+list.Select: 8 10
+list.Count(): 2
+dictionary.Where: [b, 2]
+dictionary.Keys.Order: b a
+dictionary.Values.Sum: 3
+set.Max: 6
+queue.Last: 8
+stack.First: 8

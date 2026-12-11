@@ -85,7 +85,7 @@ namespace System.Collections.Generic
             return left;
         }
 
-        private static void IntrospectiveSort<T, TComparer>(Span<T> keys, TComparer comparer)
+        internal static void IntrospectiveSort<T, TComparer>(Span<T> keys, TComparer comparer)
             where TComparer : ISortComparer<T>
         {
             if (keys.Length > 1)

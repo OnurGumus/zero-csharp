@@ -1,0 +1,87 @@
+Where, null source: ArgumentNullException: Value cannot be null. (Parameter 'source')
+Where, null predicate: ArgumentNullException: Value cannot be null. (Parameter 'predicate')
+Select, null selector: ArgumentNullException: Value cannot be null. (Parameter 'selector')
+SelectMany, null selector: ArgumentNullException: Value cannot be null. (Parameter 'selector')
+OrderBy, null key selector: ArgumentNullException: Value cannot be null. (Parameter 'keySelector')
+ThenBy, null key selector: ArgumentNullException: Value cannot be null. (Parameter 'keySelector')
+GroupBy, null element selector: ArgumentNullException: Value cannot be null. (Parameter 'elementSelector')
+Join, null inner: ArgumentNullException: Value cannot be null. (Parameter 'inner')
+Join, null result selector: ArgumentNullException: Value cannot be null. (Parameter 'resultSelector')
+Zip, null second: ArgumentNullException: Value cannot be null. (Parameter 'second')
+Concat, null first: ArgumentNullException: Value cannot be null. (Parameter 'first')
+Aggregate, null func: ArgumentNullException: Value cannot be null. (Parameter 'func')
+ToDictionary, null key selector: ArgumentNullException: Value cannot be null. (Parameter 'keySelector')
+Sum, null source: ArgumentNullException: Value cannot be null. (Parameter 'source')
+Count, null source: ArgumentNullException: Value cannot be null. (Parameter 'source')
+First, null source: ArgumentNullException: Value cannot be null. (Parameter 'source')
+Contains, null source: ArgumentNullException: Value cannot be null. (Parameter 'source')
+SequenceEqual, null second: no exception
+Cast, null source: ArgumentNullException: Value cannot be null. (Parameter 'source')
+MinBy, null key selector: ArgumentNullException: Value cannot be null. (Parameter 'keySelector')
+Reverse, null array: ArgumentNullException: Value cannot be null. (Parameter 'source')
+First of nothing: InvalidOperationException: Sequence contains no elements
+First of an empty iterator: InvalidOperationException: Sequence contains no elements
+First with no match: InvalidOperationException: Sequence contains no matching element
+Last of nothing: InvalidOperationException: Sequence contains no elements
+Last with no match: InvalidOperationException: Sequence contains no matching element
+Single of nothing: InvalidOperationException: Sequence contains no elements
+Single of many: InvalidOperationException: Sequence contains more than one element
+Single of many, an iterator: InvalidOperationException: Sequence contains more than one element
+Single with no match: InvalidOperationException: Sequence contains no matching element
+Single with two matches: InvalidOperationException: Sequence contains more than one matching element
+SingleOrDefault of many: InvalidOperationException: Sequence contains more than one element
+SingleOrDefault with two matches: InvalidOperationException: Sequence contains more than one matching element
+ElementAt 5 of an iterator: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'index')
+ElementAt -1 of an iterator: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'index')
+ElementAt 5 of a list: ArgumentOutOfRangeException: Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')
+ElementAt ^5 of an iterator: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'index')
+Min of nothing: InvalidOperationException: Sequence contains no elements.
+Max of no doubles: InvalidOperationException: Sequence contains no elements
+Min of no decimals: InvalidOperationException: Sequence contains no elements.
+MaxBy of no ints: InvalidOperationException: Sequence contains no elements
+Min of no strings: no exception
+Min of no int?: no exception
+Average of nothing: InvalidOperationException: Sequence contains no elements
+Average of no floats: InvalidOperationException: Sequence contains no elements
+Aggregate of nothing: InvalidOperationException: Sequence contains no elements
+an OrderBy's First of nothing: InvalidOperationException: Sequence contains no elements
+an OrderBy's Last of nothing: InvalidOperationException: Sequence contains no elements
+Sum past int.MaxValue: OverflowException: Arithmetic operation resulted in an overflow.
+Sum past long.MinValue: OverflowException: Arithmetic operation resulted in an overflow.
+Sum of int? past int.MaxValue: OverflowException: Arithmetic operation resulted in an overflow.
+Average past long.MaxValue: OverflowException: Arithmetic operation resulted in an overflow.
+Infinity
+Sum of floats past float.MaxValue: no exception
+Chunk 0: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'size')
+Range, negative count: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'count')
+Range past int.MaxValue: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'count')
+Repeat, negative count: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'count')
+ToDictionary, a key twice: ArgumentException: An item with the same key has already been added. Key: a
+ToDictionary, a null key: ArgumentNullException: Value cannot be null. (Parameter 'key')
+CountBy, a null key: ArgumentNullException: Value cannot be null. (Parameter 'key')
+a group can't change: NotSupportedException: Specified method is not supported.
+a group's item past its end: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'index')
+a group copied to a short array: ArgumentException: Destination array was not long enough. Check the destination index, length, and the array's lower bounds. (Parameter 'destinationArray')
+a group copied before an array: ArgumentOutOfRangeException: destinationIndex ('-1') must be greater than or equal to '0'. (Parameter 'destinationIndex')
+Actual value was -1.
+a group copied to no array: ArgumentNullException: Value cannot be null. (Parameter 'destinationArray')
+making a query that will throw for 0: no exception
+reading it: ArgumentException: zero
+reading it again: ArgumentException: zero
+NaN
+Min stops at NaN: no exception
+NaN
+Min of double? stops at NaN: no exception
+NaN
+Min with selector stops at NaN: no exception
+Max goes on past NaN: FormatException: read past the NaN
+an OrderBy whose comparer throws, read: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+its First: FormatException: the comparer failed
+its Any: FormatException: the comparer failed
+its Last: FormatException: the comparer failed
+a ThenBy whose comparer throws, read: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+its First with a test: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+an OrderBy whose key selector throws, read: FormatException: no key
+its First: FormatException: no key
+making a First that has nothing: no exception
+asking for it: InvalidOperationException: Sequence contains no elements

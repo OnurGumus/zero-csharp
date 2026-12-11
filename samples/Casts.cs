@@ -160,11 +160,14 @@ public static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static object Opaque(object o) => o;
 
-    static IEnumerable<string> Letters()
+    static IEnumerable<string> Words()
     {
         yield return "a";
         yield return "b";
     }
+
+    // In shared generic code, as List<T>'s constructor tests its argument.
+    static bool IsCollection<T>(IEnumerable<T> items) => items is ICollection<T>;
 
     enum OtherDay : int { }
     enum UnsignedByte : byte { }
@@ -278,11 +281,13 @@ public static class Program
         // an IComparable<string>, which no variance makes an IComparable<int>.
         Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
             && !(circle is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
-        // ICollection<T> isn't variant, though the compiler marks it so for
-        // arrays: an iterator (an IEnumerable<string>) simply isn't one. This
-        // is what List<T>'s constructor asks, which then copies item by item
-        // (not done here: List<T> would grow this sample 15 KB on the R4).
-        Check("a sequence that isn't an ICollection<T>", !(Opaque(Letters()) is ICollection<string>));
+        // An iterator is an IEnumerable<string>, which is variant, but no
+        // variance makes it an ICollection<string> or IList<string>: it has
+        // neither in any instantiation (these carry the variance flag only
+        // for arrays' sake).
+        // (samples/Linq.cs checks List<T>'s side: Casts stays without
+        // List<T>, which would double its size on the R4.)
+        Check("an iterator isn't an ICollection<T>", !IsCollection(Words()) && !(Opaque(Words()) is IList<string>));
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });
