@@ -45,6 +45,12 @@ sealed class Box
     public int Count;
 }
 
+sealed class PBox(int v)
+{
+    public int V = v;
+    public int P => V;
+}
+
 static class Heap
 {
     // The next link may be null.
@@ -180,6 +186,36 @@ static class Heap
             return true;
         Link e = Either(a);
         return e.Value == e.Value;
+    }
+
+    // C# calls a property with callvirt; on a sealed class it is a plain
+    // call, which only reads.
+    static int GetP(PBox b)
+    {
+        Contract.Requires(b != null);
+        Contract.Ensures(Contract.Result<int>() == b.V);
+        return b.P;
+    }
+
+    [Prove]
+    static bool NewPBox(int v) => GetP(new PBox(v)) == v;
+
+    // A virtual call on a closed hierarchy runs one of its overrides, and
+    // none of them writes: the box keeps its content.
+    static int CornersOf(Figure f)
+    {
+        Contract.Requires(f != null);
+        return f.Corners();
+    }
+
+    [Prove]
+    static bool CornersKeepsContent(Box b)
+    {
+        if (b == null || b.Content == null)
+            return true;
+        Figure c = b.Content;
+        CornersOf(c);
+        return b.Content == c;
     }
 
     // Its Ensures is all a caller learns: not which link it is.

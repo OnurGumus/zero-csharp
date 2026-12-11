@@ -244,6 +244,11 @@ struct is its bytes, and an object is memory of its own with its fields in order
 C#'s and F#'s. An instance call is followed when nothing can override the method (not virtual, or
 sealed).
 
+A caller that uses a method's contract keeps what it knew of memory only when nothing the method
+runs writes memory. A virtual call counts as a write, unless nothing can override it or every
+override of a closed hierarchy (see below) reads only. A record's `o != null` is a null test,
+and doesn't count as a write when the record's fields are numbers, enums or strings.
+
 `Contract.OldValue` lets an `Ensures` speak of a field before and after:
 
 ```csharp no-sample

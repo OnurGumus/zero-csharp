@@ -13,6 +13,14 @@ sealed record Order(int Total, Tier Tier, bool Coupon);
 
 readonly record struct Parcel(int Grams, bool Express);
 
+// Its own Equals says a null is equal: == runs it, so != null isn't a
+// null test.
+sealed record Odd(int X)
+{
+    public bool Equals(Odd other) => true;
+    public override int GetHashCode() => X;
+}
+
 sealed class Account
 {
     public int Balance;
@@ -163,6 +171,28 @@ static class NullChecks
     [Prove] static bool RecordNe(Order o) => o != null ? o.Total == o.Total : true;
     [Prove] static bool RecordIsNot(Order o) => o is not null ? o.Total == o.Total : true;
     [Prove] static bool RecordNeResult(Order o) { Prove.Assume(o == null); return !(o != null); }
+
+    [ProveFails("returns false")]
+    static bool OddNeIsNullTest(Odd o) => (o != null) == (o is not null);
+
+    // `o != null` in a Requires: the generated operator only reads, so
+    // what the caller knows of o survives the call.
+    static int Discount(Order o)
+    {
+        Contract.Requires(o != null && o.Total >= 0);
+        Contract.Ensures(Contract.Result<int>() >= 0);
+        Contract.Ensures(Contract.Result<int>() <= o.Total);
+        return o.Total / 10;
+    }
+
+    [Prove]
+    static bool DiscountNeverExceedsTotal(Order o)
+    {
+        if (o == null || o.Total < 0)
+            return true;
+        int total = o.Total;
+        return Discount(o) <= total;
+    }
 }
 
 // A contract block runs before the body and again after it, and each part
