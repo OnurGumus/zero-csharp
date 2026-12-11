@@ -15,33 +15,31 @@ program.
 ## A WASI program
 
 `WordCount` counts the lines, words and characters of its standard input, as `wc` does. It is
-written as for .NET, with `Console.ReadLine`, so each line is a string that is never freed: fine for
-a file of a few megabytes ([Read input](../text/read-input.html) shows the buffer version for more):
+written as for .NET, reading a character at a time with `Console.Read`, which allocates nothing, so
+any size of input fits ([Read input](../text/read-input.html) shows the other ways to read):
 
 <!-- sample: samples/WordCount.cs count -->
 ```csharp
 public static int Main(string[] args)
 {
     int lines = 0, words = 0, chars = 0;
-    string? line;
-    while ((line = Console.ReadLine()) != null)
+    bool inWord = false;
+    int c;
+    while ((c = Console.Read()) >= 0)
     {
-        lines++;
-        chars += line.Length + 1;   // and its newline
-        bool inWord = false;
-        foreach (char c in line)
+        chars++;
+        if (c == '\n')
+            lines++;
+        if (char.IsWhiteSpace((char)c))
+            inWord = false;
+        else if (!inWord)
         {
-            if (char.IsWhiteSpace(c))
-                inWord = false;
-            else if (!inWord)
-            {
-                inWord = true;
-                words++;
-            }
+            inWord = true;
+            words++;
         }
     }
     Console.WriteLine($"{lines} lines, {words} words, {chars} chars");
-    return lines == 0 ? 1 : 0;
+    return chars == 0 ? 1 : 0;
 }
 ```
 
@@ -74,7 +72,7 @@ wasmtime run bin/Debug/zero03/wasm/WordCount.wasm < notes.txt
 
 The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime; on a Mac it needs Docker
 ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
-Optimized and stripped, as `./build.sh --wasm WordCount` makes it, the module is 24 KB.
+Optimized and stripped, as `./build.sh --wasm WordCount` makes it, the module is 22 KB.
 
 A WASI module sees only the folders its runtime grants it. `File.ReadAllText("notes.txt")` works
 under `wasmtime run --dir=. ...`, and fails with the file not found without it.

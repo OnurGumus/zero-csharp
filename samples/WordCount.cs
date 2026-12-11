@@ -2,9 +2,10 @@
 // does. The same program is a native one and a WebAssembly (WASI) module:
 //   ./build.sh WordCount && ./run.sh WordCount < some.txt
 //   ./build.sh --wasm WordCount && ./run.sh --wasm WordCount < some.txt
-// Written as for .NET: each line Console.ReadLine returns is a new string
-// that is never freed. Fine for a file of a few MB; for more, read into a
-// buffer with In.ReadLine (docs: Read input from the user).
+// Read a character at a time with Console.Read, as for .NET: nothing is
+// allocated, so any size of input fits. As wc counts: a line is a '\n' (a
+// last line without one isn't counted), and every character read counts,
+// '\r' and '\n' included.
 
 using System;
 
@@ -16,25 +17,23 @@ public static class Program
     public static int Main(string[] args)
     {
         int lines = 0, words = 0, chars = 0;
-        string? line;
-        while ((line = Console.ReadLine()) != null)
+        bool inWord = false;
+        int c;
+        while ((c = Console.Read()) >= 0)
         {
-            lines++;
-            chars += line.Length + 1;   // and its newline
-            bool inWord = false;
-            foreach (char c in line)
+            chars++;
+            if (c == '\n')
+                lines++;
+            if (char.IsWhiteSpace((char)c))
+                inWord = false;
+            else if (!inWord)
             {
-                if (char.IsWhiteSpace(c))
-                    inWord = false;
-                else if (!inWord)
-                {
-                    inWord = true;
-                    words++;
-                }
+                inWord = true;
+                words++;
             }
         }
         Console.WriteLine($"{lines} lines, {words} words, {chars} chars");
-        return lines == 0 ? 1 : 0;
+        return chars == 0 ? 1 : 0;
     }
     // docs:end
 }
