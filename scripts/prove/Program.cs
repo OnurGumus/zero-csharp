@@ -924,9 +924,13 @@ sealed class Proof(World world, int nativeWidth)
             Oblige(st, Cond.False, what, f.Method, pc);
     }
 
+    // The module of the code proved.
+    Module _code;
+
     public void RunSpec(Module m, MethodDefinitionHandle h, string z3)
     {
         _z3 = z3;
+        _code = m;
         _s.ObjectId = ObjectId;
         _s.ObjectRegions = ObjectRegions;
         var md = m.R.GetMethodDefinition(h);
@@ -1096,7 +1100,10 @@ sealed class Proof(World world, int nativeWidth)
                 _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true, Logical: true, Fields: l,
                     Exact: instance && i == 0 ? IsSealed(slot.Type) : concrete is [var only] && only == slot.Type, PreExisting: true));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
-                FirstIds(_regions.Count - 1, name + "_mem");
+                // A constructor's object is new: its fields zero (below), not
+                // objects there before.
+                if (!(instance && i == 0 && !l.IsValueType && m.R.GetString(md.Name) == ".ctor"))
+                    FirstIds(_regions.Count - 1, name + "_mem");
                 // A class's constructor runs on the object new just made: its
                 // fields zero. (A call to it but through newobj is refused.)
                 if (instance && i == 0 && !l.IsValueType && m.R.GetString(md.Name) == ".ctor")
@@ -1357,9 +1364,11 @@ sealed class Proof(World world, int nativeWidth)
     {
         if (_escapedAll)
             return;
-        // A field of an F# type in an F# type isn't null either (F# can't
-        // make it so but with Unchecked.defaultof).
-        Module owner = world.Types.TryGetValue(_regions[region].Fields.Type, out var d) && d is var (dm, _) ? dm : null;
+        // In a proof of F# code, a field of an F# type in an F# type (and
+        // its bases F#'s too: a C# base's field may be left null) isn't null
+        // either (F# can't make it so but with Unchecked.defaultof). C# code
+        // can make one with null, so its proofs don't take that.
+        Module owner = _code is { IsFSharp: true } && AllFSharp(_regions[region].Fields.Type) ? _code : null;
         foreach (var (_, offset, slot) in _regions[region].Fields.Fields)
             if (slot.Kind == 'o')
             {
@@ -1368,6 +1377,19 @@ sealed class Proof(World world, int nativeWidth)
                 if (owner is not null && NeverNullInFSharp(owner, slot.Type))
                     _s.Defs.Append($"(assert (not (= {id.Smt} (_ bv0 32))))\n");
             }
+    }
+
+    // A type and each of its bases (but object) defined in F#.
+    bool AllFSharp(string type)
+    {
+        for (int depth = 0; type is not null && type != "System.Object" && depth < 32; depth++)
+        {
+            if (!world.Types.TryGetValue(type, out var d) || d is not var (dm, dh) || !dm.IsFSharp)
+                return false;
+            var bt = dm.R.GetTypeDefinition(dh).BaseType;
+            type = bt.IsNil ? null : dm.TypeName(bt);
+        }
+        return type is null || type == "System.Object";
     }
 
     // Objects shown in a counterexample: inputs' and those reached.
@@ -1451,7 +1473,9 @@ sealed class Proof(World world, int nativeWidth)
             }
             t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
         }
-        return unknown ? null : false;
+        // A constructed generic type: variance (I<out T>) isn't modelled, so
+        // no is unknown.
+        return unknown || of.Contains('<') ? null : false;
     }
 
     // The types an object declared as `type` can be, when every one is

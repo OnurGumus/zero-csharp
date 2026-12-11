@@ -47,3 +47,11 @@ let legsOfAny (a: Animal) =
 
 [<ProveFails("casts a Bird to Dog")>]
 let everyAnimalIsADog (a: Animal) = (a :?> Dog).Legs() = 4
+
+// A constructor's object is new: its F# field is null until the
+// constructor stores it, not "never null". Its division by zero is found.
+type Ledger =
+    val Buyer: Customer
+    val Total: int
+    [<ProveFails("divides by zero")>]
+    new(c: Customer, d: int) = { Buyer = c; Total = 100 / d }

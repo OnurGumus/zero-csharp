@@ -138,6 +138,22 @@ class GetHider : GetBase, IGet
     protected new virtual int Get() => 2;
 }
 
+// Covariant: a VC, an IOut<string>, is an IOut<object> too.
+interface IOut<out T>
+{
+    T Get();
+}
+
+abstract class VBase
+{
+    internal VBase() { }
+}
+
+sealed class VC : VBase, IOut<string>
+{
+    public string Get() => null;
+}
+
 class ChainNode
 {
     public int Tag;
@@ -446,4 +462,8 @@ static class Heap
             return true;
         return SixthTag(a) < 5;
     }
+
+    // Variance isn't modelled: the type test can't say no.
+    [ProveFails("skipped: a type test (IOut")]
+    static bool NotAnOutOfObject(VBase b) => b is not IOut<object>;
 }
