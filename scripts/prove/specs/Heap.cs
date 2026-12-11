@@ -119,6 +119,25 @@ class StepB : StepA
     public new virtual void Step(Tally t) { }
 }
 
+// The interface reaches GetBase.Get: GetHider's protected `new virtual`
+// method implements nothing.
+interface IGet
+{
+    int Get();
+}
+
+class GetBase : IGet
+{
+    internal GetBase() { }
+    public virtual int Get() => 1;
+}
+
+class GetHider : GetBase, IGet
+{
+    internal GetHider() { }
+    protected new virtual int Get() => 2;
+}
+
 class ChainNode
 {
     public int Tag;
@@ -401,4 +420,7 @@ static class Heap
         ChainNode g = a.Any;
         return g == a || g == b || g == c || g == d || g == e;
     }
+
+    [Prove]
+    static bool HiddenIsNotTheInterfaces() => ((IGet)new GetHider()).Get() == 1;
 }

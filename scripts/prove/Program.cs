@@ -1656,8 +1656,10 @@ sealed class Proof(World world, int nativeWidth)
                 {
                     if (!world.Types.TryGetValue(b, out var bd) || bd is not var (bm, bh))
                         break;
+                    // Implicitly, only a public virtual method implements it
+                    // (a non-public one hides nothing from the interface).
                     if (world.ByKey(World.Key(b, name, callee.Sig)) is { } own
-                        && (own.M.R.GetMethodDefinition(own.H).Attributes & MethodAttributes.Virtual) != 0)
+                        && (own.M.R.GetMethodDefinition(own.H).Attributes & (MethodAttributes.Virtual | MethodAttributes.MemberAccessMask)) == (MethodAttributes.Virtual | MethodAttributes.Public))
                         return Slot(new(own, own.Key, [], callee.MethodArgs, callee.Sig, true));
                     var bb = bm.R.GetTypeDefinition(bh).BaseType;
                     b = bb.IsNil ? null : bm.TypeName(bb);
@@ -2151,11 +2153,13 @@ sealed class Proof(World world, int nativeWidth)
         if (!writes)
         {
             var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
+            var landings = BranchTargets(il);
             int op = 0;
             while (!writes && il.RemainingBytes > 0)
             {
-                // A record's == or != with null just before: a null test.
-                bool afterNull = op == (int)ILOpCode.Ldnull;
+                // A record's == or != with null just before, on every way
+                // there (no branch lands on the call): a null test.
+                bool afterNull = op == (int)ILOpCode.Ldnull && !landings.Contains(il.Offset);
                 op = il.ReadByte();
                 if (op == 0xFE)
                     op = 0xFE00 | il.ReadByte();
@@ -2377,6 +2381,34 @@ sealed class Proof(World world, int nativeWidth)
             il.Offset += OperandSize(code);
         }
         return found;
+    }
+
+    // The offsets branches and switches jump to.
+    static HashSet<int> BranchTargets(BlobReader il)
+    {
+        var targets = new HashSet<int>();
+        while (il.RemainingBytes > 0)
+        {
+            int op = il.ReadByte();
+            if (op == 0xFE)
+                op = 0xFE00 | il.ReadByte();
+            var code = (ILOpCode)op;
+            if (code == ILOpCode.Switch)
+            {
+                int n = (int)il.ReadUInt32();
+                int end = il.Offset + 4 * n;
+                for (int i = 0; i < n; i++)
+                    targets.Add(end + il.ReadInt32());
+            }
+            else if (code.IsBranch())
+            {
+                int d = code.GetBranchOperandSize() == 1 ? il.ReadSByte() : il.ReadInt32();
+                targets.Add(il.Offset + d);
+            }
+            else
+                il.Offset += OperandSize(code);
+        }
+        return targets;
     }
 
     static int OperandSize(ILOpCode code)
@@ -3557,7 +3589,8 @@ sealed class Proof(World world, int nativeWidth)
                 {
                     Val b = Pop(), a = Pop();
                     Cond isNull = Smt.NullOf(a.IsNullLiteral ? b : a);
-                    Push(_s.FromCond(key.Contains("op_Equality") ? isNull : _s.Not(isNull)));
+                    bool equality = callee.Def.M.R.GetString(callee.Def.M.R.GetMethodDefinition(callee.Def.H).Name) == "op_Equality";
+                    Push(_s.FromCond(equality ? isNull : _s.Not(isNull)));
                     Next(); return;
                 }
                 if (code == ILOpCode.Callvirt && Overridable(callee.Def))

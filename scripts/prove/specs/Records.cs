@@ -19,6 +19,19 @@ readonly record struct Parcel(int Grams, bool Express);
 // null test, which writes nothing.
 sealed record Sack(Link Item);
 
+// A field whose Equals writes: a record's == of two non-null ones runs it.
+sealed class Clicker
+{
+    public int N;
+    public override bool Equals(object o) { N++; return false; }
+    public override int GetHashCode() => 0;
+}
+
+sealed record Wrap(Clicker X);
+
+// A record named like its operator: `!=` is still not `==`.
+sealed record op_EqualityRecord(int X);
+
 // A record with a static constructor, which runs before its == and may
 // throw: not taken as a null test.
 sealed record Counted(int X)
@@ -221,6 +234,28 @@ static class NullChecks
         Weigh(new Sack(l));
         return l.Value == v;
     }
+
+    // `a == (c ? null : b)`: null only on one way to the call. Its own
+    // proof stops at the record's EqualityContract (typeof).
+    [ProveFails("skipped: IL Ldtoken")]
+    static bool SameWrap(Wrap a, Wrap b, bool c)
+    {
+        Contract.Requires(a != null && b != null);
+        return a == (c ? null : b);
+    }
+
+    [ProveFails("returns false")]
+    static bool SameKeepsClicks(Wrap a, Wrap b)
+    {
+        if (a == null || b == null || a.X is not { } x || b.X == null)
+            return true;
+        int n = x.N;
+        SameWrap(a, b, false);
+        return x.N == n;
+    }
+
+    [Prove]
+    static bool NamedLikeOperator(op_EqualityRecord r) => (r != null) == (r is not null);
 
     [ProveFails("skipped: the static constructor of Counted")]
     static bool CountedNullTest(Counted c) => (c == null) == (c is null);
