@@ -182,9 +182,12 @@ namespace System.Linq
         public static float Average(this IEnumerable<float> source)
         {
             if (source == null) throw Error.ArgumentNull("source");
+            // An array or a List<T> .NET sums as a span, from 0, so a lone -0
+            // averages to +0 there; anything else from its first item (-0).
+            bool fromZero = IsSpanSource(source);
             using IEnumerator<float> e = source.GetEnumerator();
             if (!e.MoveNext()) throw Error.NoElements();
-            double sum = e.Current;
+            double sum = fromZero ? 0.0 + e.Current : e.Current;
             long count = 1;
             while (e.MoveNext())
             {
@@ -197,9 +200,12 @@ namespace System.Linq
         public static double Average(this IEnumerable<double> source)
         {
             if (source == null) throw Error.ArgumentNull("source");
+            // An array or a List<T> .NET sums as a span, from 0, so a lone -0
+            // averages to +0 there; anything else from its first item (-0).
+            bool fromZero = IsSpanSource(source);
             using IEnumerator<double> e = source.GetEnumerator();
             if (!e.MoveNext()) throw Error.NoElements();
-            double sum = e.Current;
+            double sum = fromZero ? 0.0 + e.Current : e.Current;
             long count = 1;
             while (e.MoveNext())
             {
@@ -263,7 +269,8 @@ namespace System.Linq
             {
                 if (value.HasValue)
                 {
-                    sum += value.GetValueOrDefault();
+                    // From the first value, as .NET: -0 alone stays -0.
+                    sum = count == 0 ? value.GetValueOrDefault() : sum + value.GetValueOrDefault();
                     count++;
                 }
             }
@@ -279,7 +286,8 @@ namespace System.Linq
             {
                 if (value.HasValue)
                 {
-                    sum += value.GetValueOrDefault();
+                    // From the first value, as .NET: -0 alone stays -0.
+                    sum = count == 0 ? value.GetValueOrDefault() : sum + value.GetValueOrDefault();
                     count++;
                 }
             }
@@ -323,12 +331,18 @@ namespace System.Linq
             using IEnumerator<T> e = source.GetEnumerator();
             if (!e.MoveNext()) throw NoElements(source);
             T value = e.Current;
+            if (!max && IsNaN(value))
+                return value;
             while (e.MoveNext())
             {
                 T x = e.Current;
                 int c = x.CompareTo(value);
                 if (max ? c > 0 : c < 0)
+                {
                     value = x;
+                    if (!max && IsNaN(value))
+                        return value;
+                }
             }
             return value;
         }
@@ -344,10 +358,31 @@ namespace System.Linq
                 T x = item.GetValueOrDefault();
                 int c = value.HasValue ? x.CompareTo(value.GetValueOrDefault()) : (max ? 1 : -1);
                 if (max ? c > 0 : c < 0)
+                {
                     value = x;
+                    if (!max && IsNaN(x))
+                        return value;
+                }
             }
             return value;
         }
+
+        // Min of float or double stops at the first NaN, which nothing is
+        // below, without reading further, as .NET's does (an item after it
+        // that throws isn't reached). Max goes on: NaN is below every number.
+        private static bool IsNaN<T>(T value)
+        {
+            if (typeof(T) == typeof(float))
+                return float.IsNaN(System.Runtime.CompilerServices.Unsafe.As<T, float>(ref value));
+            if (typeof(T) == typeof(double))
+                return double.IsNaN(System.Runtime.CompilerServices.Unsafe.As<T, double>(ref value));
+            return false;
+        }
+
+        // What .NET's TryGetSpan takes: an array, or a List<T> of exactly
+        // that type (not a class derived from it).
+        private static unsafe bool IsSpanSource<T>(IEnumerable<T> source)
+            => source is T[] || (source is List<T> list && list.m_pEEType == Internal.Runtime.MethodTable.Of<List<T>>());
 
         public static int Min(this IEnumerable<int> source) => MinMax(source, false);
         public static long Min(this IEnumerable<long> source) => MinMax(source, false);

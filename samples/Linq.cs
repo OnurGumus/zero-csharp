@@ -49,6 +49,8 @@ public static class Program
 
     static void Show<T>(string name, IEnumerable<T> items) => Console.WriteLine($"{name}: {Join(items)}");
 
+    static string Sign(double zero) => double.IsNegative(zero) ? "-0" : "+0";
+
     static void Show(string name, string value) => Console.WriteLine($"{name}: {value ?? "null"}");
 
     // Zero mode can't box a T?: printed without.
@@ -238,6 +240,7 @@ public static class Program
         Show("LongCount odd", numbers.LongCount(x => x % 2 == 1));
         Show("TryGetNonEnumeratedCount of a list", new List<int> { 1, 2 }.TryGetNonEnumeratedCount(out int c1) + " " + c1);
         Show("TryGetNonEnumeratedCount of an iterator", Numbers(2).TryGetNonEnumeratedCount(out int c2) + " " + c2);
+        Show("TryGetNonEnumeratedCount of an iterator's OrderBy", Numbers(2).OrderBy(x => x).TryGetNonEnumeratedCount(out int c3) + " " + c3);
     }
 
     static void Arithmetic()
@@ -280,6 +283,13 @@ public static class Program
         Show("Average int?", new int?[] { 1, null, 4 }.Average());
         Show("Average int? of nulls", new int?[] { null }.Average());
         Show("Average with selector", s_people.Average(p => p.Age));
+        // .NET sums an array or a List<T> from 0, and anything else from its
+        // first item: a lone -0 averages to +0 or -0.
+        Show("Average of -0, an array", Sign(new double[] { -0.0 }.Average()));
+        Show("Average of -0, a List<float>", Sign(new List<float> { -0f }.Average()));
+        Show("Average of -0, an iterator", Sign(Numbers(1).Select(x => -0.0).Average()));
+        Show("Average of null, -0 float?", Sign(new float?[] { null, -0f }.Average().GetValueOrDefault()));
+        Show("Average of null, -0 double?", Sign(new double?[] { null, -0.0 }.Average().GetValueOrDefault()));
         Show("Aggregate", Numbers(5).Aggregate((a, b) => a * b));
         Show("Aggregate with seed", Numbers(4).Aggregate("0", (acc, x) => acc + "-" + x));
         Show("Aggregate with result", Numbers(4).Aggregate(0, (acc, x) => acc + x, acc => acc * 100));

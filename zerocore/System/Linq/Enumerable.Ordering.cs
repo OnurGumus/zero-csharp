@@ -9,6 +9,17 @@
 // as .NET's do (First with a test sorts), and Count doesn't run the key
 // selectors at all.
 //
+// A comparer that throws while the items are sorted comes out wrapped in
+// InvalidOperationException ("Failed to compare two elements in the
+// array."), as .NET's sort wraps it; a key selector's throw comes out as it
+// is. First, Last and Any go through the items once and don't wrap, as in
+// .NET. Where .NET sorts only part (ElementAt, Take, Skip: its own partial
+// sort, which doesn't wrap) or not at all (Contains), this sorts everything,
+// so a comparer's throw there comes out wrapped where .NET's doesn't (a
+// partial sort as .NET's: issue #539). The wrapping happens only where a
+// throw can be caught (lib's Catch.Run was called): elsewhere the throw
+// ends the program either way.
+//
 // ThenBy reaches the OrderedEnumerable it is given directly: .NET calls the
 // interface's CreateOrderedEnumerable<TKey>, a generic virtual method, which
 // zero mode can't call. An IOrderedEnumerable of a program's own isn't
@@ -216,7 +227,7 @@ namespace System.Linq
         }
     }
 
-    internal abstract class EnumerableSorter<TElement>
+    internal abstract unsafe class EnumerableSorter<TElement> : ICallUnderMark
     {
         internal abstract void ComputeKeys(TElement[] elements);
 
@@ -229,9 +240,15 @@ namespace System.Linq
             int[] map = new int[elements.Length];
             for (int i = 0; i < map.Length; i++)
                 map[i] = i;
-            ArraySortHelper.IntrospectiveSort(new Span<int>(map), new ByKeys(this));
+            // Only comparers run in the sort: the keys are made above.
+            Exception thrown = CollectionMemory.CallUnderMark(this, Unsafe.AsPointer(ref map));
+            if (thrown != null)
+                throw new InvalidOperationException("Failed to compare two elements in the array.", thrown);
             return map;
         }
+
+        void ICallUnderMark.Call(void* state)
+            => ArraySortHelper.IntrospectiveSort(new Span<int>(Unsafe.AsRef<int[]>(state)), new ByKeys(this));
 
         private readonly struct ByKeys : ISortComparer<int>
         {

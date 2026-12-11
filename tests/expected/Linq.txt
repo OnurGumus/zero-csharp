@@ -96,6 +96,7 @@ LongCount: 3
 LongCount odd: 2
 TryGetNonEnumeratedCount of a list: True 2
 TryGetNonEnumeratedCount of an iterator: False 0
+TryGetNonEnumeratedCount of an iterator's OrderBy: False 0
 Sum int: 11
 Sum long: 5000000001
 Sum float: 0.6
@@ -133,6 +134,11 @@ Average decimal: 1.6666666666666666666666666667
 Average int?: 2.5
 Average int? of nulls: null
 Average with selector: 31.333333333333332
+Average of -0, an array: +0
+Average of -0, a List<float>: +0
+Average of -0, an iterator: -0
+Average of null, -0 float?: -0
+Average of null, -0 double?: -0
 Aggregate: 120
 Aggregate with seed: 0-1-2-3-4
 Aggregate with result: 1000

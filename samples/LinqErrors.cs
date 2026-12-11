@@ -25,6 +25,23 @@ public static class Program
             yield return i;
     }
 
+    // Yields NaN, then throws: Min stops at the NaN without reading on.
+    static IEnumerable<float> NaNThenThrow()
+    {
+        yield return 5f;
+        yield return float.NaN;
+        throw new FormatException("read past the NaN");
+    }
+
+    static IEnumerable<double?> NullableNaNThenThrow()
+    {
+        yield return null;
+        yield return double.NaN;
+        throw new FormatException("read past the NaN");
+    }
+
+    static readonly IComparer<int> s_failing = Comparer<int>.Create((a, b) => throw new FormatException("the comparer failed"));
+
     // The exception's type, by name (zero mode has no reflection).
     static string Kind(Exception e) =>
         e is ArgumentNullException ? "ArgumentNullException"
@@ -36,12 +53,14 @@ public static class Program
         : e is DivideByZeroException ? "DivideByZeroException"
         : e is NotSupportedException ? "NotSupportedException"
         : e is InvalidCastException ? "InvalidCastException"
+        : e is FormatException ? "FormatException"
         : "Exception";
 
     static void Try(string name, Action body)
     {
         Exception e = Catch.Run(body);
-        Console.WriteLine(e == null ? $"{name}: no exception" : $"{name}: {Kind(e)}: {e.Message}");
+        Console.WriteLine(e == null ? $"{name}: no exception"
+            : $"{name}: {Kind(e)}: {e.Message}{(e.InnerException != null ? " <- " + Kind(e.InnerException) : "")}");
     }
 
     public static int Main()
@@ -122,6 +141,23 @@ public static class Program
         Try("reading it", () => divided.ToList());
         Try("reading it again", () => divided.Count());
         IEnumerable<int> first = null;
+        Try("Min stops at NaN", () => Console.WriteLine(NaNThenThrow().Min()));
+        Try("Min of double? stops at NaN", () => Console.WriteLine(NullableNaNThenThrow().Min().GetValueOrDefault()));
+        Try("Min with selector stops at NaN", () => Console.WriteLine(NaNThenThrow().Min(x => (double)x)));
+        Try("Max goes on past NaN", () => Console.WriteLine(NaNThenThrow().Max()));
+
+        // A comparer's throw comes out wrapped where .NET's sort wraps it
+        // (not where it goes through the items once); a key selector's as it
+        // is.
+        Try("an OrderBy whose comparer throws, read", () => Numbers(3).OrderBy(x => x, s_failing).ToList());
+        Try("its First", () => Numbers(3).OrderBy(x => x, s_failing).First());
+        Try("its Any", () => Numbers(3).OrderBy(x => x, s_failing).Any());
+        Try("its Last", () => Numbers(3).OrderBy(x => x, s_failing).Last());
+        Try("a ThenBy whose comparer throws, read", () => Numbers(3).OrderBy(x => 0).ThenBy(x => x, s_failing).ToList());
+        Try("its First with a test", () => Numbers(3).OrderBy(x => 0).ThenBy(x => x, s_failing).First(x => x > 0));
+        Try("an OrderBy whose key selector throws, read", () => Numbers(3).OrderBy<int, int>(x => throw new FormatException("no key")).ToList());
+        Try("its First", () => Numbers(3).OrderBy<int, int>(x => throw new FormatException("no key")).First());
+
         Try("making a First that has nothing", () => first = s_none.Where(x => x > 0));
         Try("asking for it", () => first.First());
         return 0;
