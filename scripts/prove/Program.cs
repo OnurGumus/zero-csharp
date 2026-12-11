@@ -3743,8 +3743,11 @@ sealed class Proof(World world, int nativeWidth)
         }
         Cond isNull = _s.Compare("=", id, Smt.Const(0, 32));
         Fork(isNull, NullLiteral);
-        if (o.Obj.Beyond is string why)
-            Oblige(st, _s.Or(any, isNull), why, method, pc);
+        // Past what is modelled: a failure even where the callee's own
+        // checks are quiet (its contract run at a call), or that object's
+        // paths would just be gone.
+        if (o.Obj.Beyond is string why && st.Path.K != false)
+            _obligations.Add(new(st.Path, _s.Or(any, isNull), why, Where(method, pc)));
     }
 
     // The methods a virtual call can run: the one named when nothing can

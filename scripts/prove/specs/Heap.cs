@@ -423,4 +423,27 @@ static class Heap
 
     [Prove]
     static bool HiddenIsNotTheInterfaces() => ((IGet)new GetHider()).Get() == 1;
+
+    // Its Ensures reads the sixth Chain, past the pool.
+    [ProveFails("reaches more Chain objects")]
+    static int SixthTag(Chain a)
+    {
+        Contract.Requires(a?.N?.N?.N?.N?.N != null);
+        Contract.Ensures(Contract.Result<int>() == a.N.N.N.N.N.Tag);
+        return a.N.N.N.N.N.Tag;
+    }
+
+    // Five Chains with tags 0 to 4, so five different ones: the sixth may be
+    // a new one, of any tag. Not the caller's to prove from what the pool
+    // models.
+    [ProveFails("reaches more Chain objects")]
+    static bool SixthIsOneOfFive(Chain a)
+    {
+        if (a?.N?.N?.N?.N?.N is not { } f)
+            return true;
+        Chain b = a.N, c = b.N, d = c.N, e = d.N;
+        if (a.Tag != 0 || b.Tag != 1 || c.Tag != 2 || d.Tag != 3 || e.Tag != 4)
+            return true;
+        return SixthTag(a) < 5;
+    }
 }
