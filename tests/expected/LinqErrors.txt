@@ -68,5 +68,20 @@ a group copied to no array: ArgumentNullException: Value cannot be null. (Parame
 making a query that will throw for 0: no exception
 reading it: ArgumentException: zero
 reading it again: ArgumentException: zero
+NaN
+Min stops at NaN: no exception
+NaN
+Min of double? stops at NaN: no exception
+NaN
+Min with selector stops at NaN: no exception
+Max goes on past NaN: FormatException: read past the NaN
+an OrderBy whose comparer throws, read: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+its First: FormatException: the comparer failed
+its Any: FormatException: the comparer failed
+its Last: FormatException: the comparer failed
+a ThenBy whose comparer throws, read: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+its First with a test: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+an OrderBy whose key selector throws, read: FormatException: no key
+its First: FormatException: no key
 making a First that has nothing: no exception
 asking for it: InvalidOperationException: Sequence contains no elements

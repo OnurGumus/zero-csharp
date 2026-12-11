@@ -961,8 +961,12 @@ namespace System.Linq
             }
             if (source is OrderedEnumerable<TSource> ordered)
             {
+                // -1 when only enumerating would tell: .NET's count is 0 then.
                 count = ordered.GetCount(onlyIfCheap: true);
-                return count >= 0;
+                if (count >= 0)
+                    return true;
+                count = 0;
+                return false;
             }
             if (source is ICollection untyped)
             {
