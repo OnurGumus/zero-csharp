@@ -1,0 +1,11 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The C64 walks a smaller part of the types: see Program.fs. -->
+    <DefineConstants Condition="'$(ZeroTarget)' == 'c64'">$(DefineConstants);SMALL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Types.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+</Project>

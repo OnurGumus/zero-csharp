@@ -278,6 +278,17 @@ jobs:
         run: |
           scripts/no-alloc/check.sh
           scripts/no-alloc/check.sh --self-test
+      # An arena, ArenaList or Dict shared between threads without a lock:
+      # used again after Task.RunOnThread before waiting for that thread, or
+      # added to, grown or allocated in by a Parallel.For or parallel query
+      # body on every thread at once (what Arena.DebugChecks catches at run
+      # time, when the timing shows it). Reads the same IL.
+      - name: Arenas and collections shared between threads
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: |
+          scripts/thread-capture/check.sh
+          scripts/thread-capture/check.sh --self-test
       # Catch blocks zerocore and lib/ compile for zero mode, where a throw
       # never reaches one: code that silently never runs, usually ported
       # from .NET (scripts/dead-catches). Reads the same IL, every zerocore

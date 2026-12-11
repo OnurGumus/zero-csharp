@@ -1,6 +1,10 @@
 Cases::AllocatesBeforeBranch: allocates: new System.Int32[]
+Cases::AllocatesBeforeCaughtThrow: allocates: new Object
 Cases::AllocatesBeforeLoop: allocates: new System.Int32[]
+Cases::AllocatesBeforeLoopThenThrow: allocates: new System.Int32[]
 Cases::AllocatesInCatchingTry: allocates: new Object
+Cases::AllocatesJustBeforeCaughtThrow: allocates: new Object
+Cases::AllocatesLocal: allocates: Cases::LocalAlloc: LocalAlloc
 Cases::BoxAs: allocates: box System.Int32
 Cases::Boxes: allocates: box System.Int32
 Cases::CallsDelegate: allocates: calls Func`1::Invoke, a delegate, code the check can't see
@@ -18,4 +22,6 @@ Cases::Spins: may wait: spins on a lock (Cases::Spins loops back to Interlocked:
 Cases::TakesLock: may wait: Monitor::Enter
 Cases::UsesCache: allocates on its first use: Cases::Cached: new Object
 Cases::UsesCacheThrough: allocates: Cases::CachedThrough: calls Func`1::Invoke, a delegate, code the check can't see
+FsCases::AsInterface: allocates: box System.Int32
+FsCases::AsValueType: allocates: box System.Int32
 Throwing::ThrowsMayWait: may wait: new ArgumentOutOfRangeException on a throw's path (malloc may wait for a lock)

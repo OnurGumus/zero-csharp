@@ -70,6 +70,14 @@
 // Ensures its callers need (often the exact result: Result == ...), and run
 // check.sh again.
 //
+// [NoAlloc] (by name, as lib's and zerocore's): a method so marked fails
+// on every path that makes a class object or an array, calls malloc,
+// calloc, realloc or NativeMemory's Alloc*, or calls a contracted method
+// that isn't [NoAlloc] too (its body isn't run, so its proof must say so).
+// A path that fails anyway isn't counted, and one its Requires rule out
+// isn't taken: scripts/no-alloc says "may allocate", this says on which
+// inputs. Box isn't modelled at all (a spec that boxes is skipped).
+//
 // Arrays of numbers are kept as spans are: a region of their own and a
 // length, an argument any length; ldelem and stelem are checked against it,
 // new T[n] against a negative n.
@@ -183,8 +191,10 @@ bool HasContract(MethodDefinitionHandle h)
 }
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
-    // A [Prove] spec, or any method of the specs that states a contract.
+    // A [Prove] spec, a [NoAlloc] method, or any method of the specs that
+    // states a contract.
     if (!specs.HasAttribute(h, "ProveFailsAttribute") && !specs.HasAttribute(h, "ProveAttribute")
+        && !specs.HasAttribute(h, "NoAllocAttribute")
         && !HasContract(h))
         continue;
     if (only is { Length: > 0 } && specs.R.GetString(specs.R.GetMethodDefinition(h).Name) != only)
@@ -823,6 +833,31 @@ sealed class Proof(World world, int nativeWidth)
     readonly List<(string Name, int ElemBytes, string Mem, string Start)> _spanInputs = new();
     readonly List<(string Name, Layout Layout)> _objectInputs = new();
     string _z3;
+    // The method proved is marked [NoAlloc]: every path that reaches a new
+    // object or array, malloc, or a contracted method not marked [NoAlloc]
+    // fails. A path that fails anyway (a throw: its exception, a failed
+    // check) isn't counted, as scripts/no-alloc doesn't count it.
+    bool _noAlloc;
+    // Allocations in the method's own contract block (also in what it calls
+    // from there), and the paths the block rules out: a Requires or Assume
+    // that fails, a throw before EndContractBlock (an old-style Requires).
+    // An allocation is fine where the input is one of those, as the method's
+    // own proof doesn't take that path (`if (bad) throw new X(new int[1])`).
+    readonly List<Obligation> _blockAllocs = new();
+    readonly List<Cond> _ruledOut = new();
+    int _inOwnBlock;  // calls run from the method's own contract block
+
+    bool InOwnBlock(Frame f, int pc) => OldStyleRequires(f, pc) || _inOwnBlock > 0;
+
+    void Allocates(State st, string what, Frame f, int pc)
+    {
+        if (!_noAlloc || st.Path.K == false || _quiet > 0)
+            return;
+        if (InOwnBlock(f, pc))
+            _blockAllocs.Add(new(st.Path, Cond.False, what, Where(f.Method, pc)));
+        else
+            Oblige(st, Cond.False, what, f.Method, pc);
+    }
 
     public void RunSpec(Module m, MethodDefinitionHandle h, string z3)
     {
@@ -837,8 +872,10 @@ sealed class Proof(World world, int nativeWidth)
         var self = world.Resolve(m, h).Def;
         bool contracted = Contracts(self).Has;
         bool marked = m.HasAttribute(h, "ProveAttribute") || m.HasAttribute(h, "ProveFailsAttribute");
-        // A spec of another type is checked only for what fails on the way.
-        bool returnsBool = sig.ReturnType == "Boolean" && (marked || !contracted);
+        _noAlloc = m.HasAttribute(h, "NoAllocAttribute");
+        // A spec of another type is checked only for what fails on the way;
+        // so is one found only by its contract or its [NoAlloc].
+        bool returnsBool = sig.ReturnType == "Boolean" && (marked || !contracted && !_noAlloc);
         var names = md.GetParameters().Select(p => m.R.GetParameter(p)).Where(p => p.SequenceNumber > 0)
             .OrderBy(p => p.SequenceNumber).Select(p => m.R.GetString(p.Name)).ToList();
         // An instance method's object (or struct) is an input too: `this`,
@@ -1002,6 +1039,9 @@ sealed class Proof(World world, int nativeWidth)
         }
         var pass = contracted ? new Pass { Where = where, Result = FreshResult(sig.ReturnType) } : null;
         var rets = Run(self, args, [], Cond.True, mem, pass);
+        Cond thrown = _ruledOut.Aggregate(Cond.False, _s.Or);
+        foreach (var a in _blockAllocs)
+            _obligations.Add(a with { Prop = thrown });
         foreach (var ret in rets)
         {
             if (returnsBool)
@@ -1700,6 +1740,8 @@ sealed class Proof(World world, int nativeWidth)
     {
         if (f.Pass?.CallSite is string site && st.Path.K != false && c.K != true && _quiet == 0)
             _obligations.Add(new(st.Path, c, $"breaks the Assume of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), site));
+        else if (f.Pass is { CallSite: null, After: false })
+            _ruledOut.Add(_s.And(st.Path, _s.Not(c)));
         st.Path = _s.And(st.Path, c);
     }
 
@@ -1744,7 +1786,10 @@ sealed class Proof(World world, int nativeWidth)
                     st.Path = _s.And(st.Path, c);
                 }
                 else
+                {
+                    _ruledOut.Add(_s.And(st.Path, _s.Not(c)));
                     st.Path = _s.And(st.Path, c);  // the method's own Requires
+                }
                 return true;
             }
             case "Ensures":
@@ -2519,6 +2564,10 @@ sealed class Proof(World world, int nativeWidth)
                 // block before (Requires), the memory it may change, the
                 // block after (Ensures).
                 Relies.Add(callee.Def);
+                // Its proof says nothing of what it allocates unless it is
+                // [NoAlloc] too: then that is proved with the rest.
+                if (_noAlloc && !callee.Def.M.HasAttribute(callee.Def.H, "NoAllocAttribute"))
+                    Allocates(st, $"allocates: calls {Short(callee.Def.Key)}, whose contract doesn't say [NoAlloc]", f, pc);
                 // Its proof took `this` as never null; a `call` (not callvirt)
                 // doesn't check, so this caller must.
                 // Its proof took `this` as a whole object or struct of its
@@ -2574,7 +2623,12 @@ sealed class Proof(World world, int nativeWidth)
                 finally { _quiet--; }
             }
             else
-                crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem);
+            {
+                bool fromBlock = InOwnBlock(f, pc);
+                if (fromBlock) _inOwnBlock++;
+                try { crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem); }
+                finally { if (fromBlock) _inOwnBlock--; }
+            }
             result = null;
             if (crets.Count == 0)
                 return false; // every path through it fails, and is reported
@@ -2692,6 +2746,7 @@ sealed class Proof(World world, int nativeWidth)
                 // A negative length throws OverflowException; one that doesn't
                 // fit 32 bits isn't modeled.
                 Oblige(st, _s.Compare("bvsge", n, Smt.Const(0, n.Width)), "makes an array of negative length", method, pc);
+                Allocates(st, "allocates: new array", f, pc);
                 Val len = _s.Resize(n, 32, true);
                 if (n.Width > 32)
                     Oblige(st, _s.Compare("bvsle", n, Smt.Const(int.MaxValue, n.Width)), "makes an array too long", method, pc);
@@ -2887,6 +2942,8 @@ sealed class Proof(World world, int nativeWidth)
             case ILOpCode.Throw:
                 if (!OldStyleRequires(f, pc))
                     Oblige(st, Cond.False, "throws", method, pc);
+                else
+                    _ruledOut.Add(st.Path);
                 return;
             case ILOpCode.Newobj:
             {
@@ -2908,6 +2965,8 @@ sealed class Proof(World world, int nativeWidth)
                 // by running its constructor on it.
                 string type = key[..key.IndexOf("::", StringComparison.Ordinal)];
                 Layout l = LayoutOf(type);
+                if (!l.IsValueType)
+                    Allocates(st, "allocates: new " + type, f, pc);
                 var cargs = PopArgs(callee, [], 1);
                 _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType, Logical: true, Fields: l));
                 int region = _regions.Count - 1;
@@ -3037,6 +3096,13 @@ sealed class Proof(World world, int nativeWidth)
     public int? Bound;
 
     // Calls handled by name. Returns false for an ordinary call.
+    static bool IsNativeAlloc(string name)
+        => name is "System.Runtime.InteropServices.NativeMemory::Alloc" or "System.Runtime.InteropServices.NativeMemory::AllocZeroed"
+                or "System.Runtime.InteropServices.NativeMemory::AlignedAlloc" or "System.Runtime.InteropServices.NativeMemory::Realloc"
+                or "System.Runtime.InteropServices.NativeMemory::AlignedRealloc" or "System.Runtime.InteropServices.Marshal::AllocHGlobal"
+            || name.EndsWith("::malloc", StringComparison.Ordinal) || name.EndsWith("::calloc", StringComparison.Ordinal)
+            || name.EndsWith("::realloc", StringComparison.Ordinal);
+
     bool Special(Callee callee, string[] typeArgs, string[] methodArgs, State st, Frame f, int pc, out bool dies)
     {
         string key = callee.Key;
@@ -3071,6 +3137,22 @@ sealed class Proof(World world, int nativeWidth)
         if (key.StartsWith("Internal.Runtime.CompilerHelpers.ThrowHelpers::Fail(", StringComparison.Ordinal))
         {
             Oblige(st, Cond.False, "throws", method, pc);
+            dies = true;
+            return true;
+        }
+        // Memory from the C heap: in a [NoAlloc] method the path fails
+        // there (elsewhere the call is one this check doesn't model).
+        if (_noAlloc && IsNativeAlloc(Short(key)))
+        {
+            Allocates(st, "allocates: calls " + Short(key), f, pc);
+            // In the contract block the path may go on to a throw that rules
+            // it out: the memory is a number nothing reads through here.
+            if (InOwnBlock(f, pc))
+            {
+                for (int i = ArgCount(key); i > 0; i--) Pop();
+                stack.Add(_s.Fresh($"allocated{_results++}", nativeWidth));
+                return true;
+            }
             dies = true;
             return true;
         }

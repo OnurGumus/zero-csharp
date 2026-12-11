@@ -1,0 +1,31 @@
+<!-- zero-fsshapes: writes the shapes (lib/Shapes.cs) of an F# project's
+     [<Shape>] types before fsc compiles it. C#'s source generator can't see
+     F# types and F# has no generators, so this type-checks the project with
+     the F# compiler service and writes Shapes.g.fs, which the SDK compiles
+     after the files that declare those types (Sdk.targets, ZeroFSharpShapes). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>zero-fsshapes</AssemblyName>
+    <!-- Runs on whichever .NET is installed, 10 or newer. -->
+    <RollForward>Major</RollForward>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Run as "dotnet zero-fsshapes.dll" on every host: no native launcher. -->
+    <UseAppHost>false</UseAppHost>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+    <!-- Its licenses travel with the tool (the SDK package's payload). -->
+    <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Its own copy, not the .NET SDK's: the API it is compiled against is
+         the one it runs with, whichever SDK the user has. -->
+    <PackageReference Include="FSharp.Compiler.Service" Version="43.14.102" />
+    <!-- The one FSharp.Compiler.Service is built with: it asks for exactly this. -->
+    <PackageReference Update="FSharp.Core" Version="11.0.102" />
+  </ItemGroup>
+</Project>

@@ -1,10 +1,11 @@
 plain text
 &lt;b&gt;Tom &amp; Jerry&#39;s &quot;show&quot;&lt;/b&gt;
-caf&#233; &#160; &#255; Ā
+caf&#233; &#160; &#255; \u0100
 smile &#128512; end
-lone � high
-lone � low
-�� swapped
+lone \uFFFD high
+lone \uFFFD low
+\uFFFD\uFFFD swapped
 
+&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;
 null stays null
 nothing to encode: the same string

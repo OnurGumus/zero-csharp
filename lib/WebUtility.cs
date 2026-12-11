@@ -11,6 +11,8 @@
 // string with nothing to encode comes back as it is, and null as null.
 // What differs from .NET: there is no HtmlDecode, UrlEncode or UrlDecode yet.
 
+using System.Runtime.InteropServices;
+
 namespace System.Net;
 
 public static class WebUtility
@@ -27,8 +29,11 @@ public static class WebUtility
         if (counted > int.MaxValue)
             throw new OutOfMemoryException();
         int length = (int)counted;
-        // Short text is encoded on the stack, so only the string is left behind.
-        Span<char> output = length <= 256 ? stackalloc char[length] : new char[length];
+        // The length is known, so the encoding goes straight into the string:
+        // nothing else is allocated, which no-GC zero mode would never free.
+        string result = string.Allocate(length);
+        Span<char> output;
+        unsafe { output = MemoryMarshal.CreateSpan(ref result.FirstChar, length); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
         int at = 0;
         for (int i = 0; i < value.Length; i++)
         {
@@ -56,7 +61,7 @@ public static class WebUtility
                     break;
             }
         }
-        return new string(output.Slice(0, at));
+        return result;
     }
 
     // The encoded length, counted the way HtmlEncode writes; a long, as six

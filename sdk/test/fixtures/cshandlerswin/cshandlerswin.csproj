@@ -1,0 +1,6 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>win-x64</ZeroTarget>
+  </PropertyGroup>
+</Project>

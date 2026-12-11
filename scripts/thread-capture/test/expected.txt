@@ -1,0 +1,34 @@
+Cases/<AwaitsTooLate>d__10::MoveNext: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases/Cache`1::ForAddsToGenericStatic: the body given to Parallel.For changes s_list (ArenaList`1::Add), on every thread at once
+Cases::AddsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::AssignedInThread: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::AwaiterTakenEarly: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::FieldOfThis: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ForAddsThroughHelper: the body given to Parallel.For changes state (Cases::Fill -> ArenaList`1::Add), on every thread at once
+Cases::ForAddsToCaptured: the body given to Parallel.For changes list (ArenaList`1::Add), on every thread at once
+Cases::ForAddsToClassField: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
+Cases::ForAddsToState: the body given to Parallel.For changes state (ArenaList`1::Add), on every thread at once
+Cases::ForAddsToStatic: the body given to Parallel.For changes s_list (ArenaList`1::Add), on every thread at once
+Cases::ForAddsToTupleItem: the body given to Parallel.For changes state.Item1 (ArenaList`1::Add), on every thread at once
+Cases::ForAllocatesInState: the body given to Parallel.For changes state (Arena::Alloc), on every thread at once
+Cases::ForAppliesAfterFunctionPointer: the body given to Parallel.For changes state (Cases::Apply -> ArenaList`1::Add), on every thread at once
+Cases::ForArrayElement: the body given to Parallel.For changes state.[] (ArenaList`1::Add), on every thread at once
+Cases::ForCallsA: the body given to Parallel.For changes state (Cases::A -> ArenaList`1::Add), on every thread at once
+Cases::ForCallsB: the body given to Parallel.For changes state (Cases::B -> Cases::A -> ArenaList`1::Add), on every thread at once
+Cases::ForCastsState: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
+Cases::ForCopiesIntoState: the body given to Parallel.For changes state.Item2 (ArenaList`1::Clone), on every thread at once
+Cases::ForCreatesInState: the body given to Parallel.For changes state (ArenaList`1::Create), on every thread at once
+Cases::ForFillsAfterMatrix: the body given to Parallel.For changes state (Cases::Fill -> ArenaList`1::Add), on every thread at once
+Cases::ForSemaphoreIsNoLock: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
+Cases::ForSetsDict: the body given to Parallel.For changes state (Dict`2::Set), on every thread at once
+Cases::ForTryEnterMisses: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
+Cases::InLoop: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::LockedOnOneSide: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::OnlyLooks: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::PendingReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ThisAndLocal: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::TwoThreads: gives list to a second thread (Task.RunOnThread) while the first may still use it
+Cases::WhereAddsToCaptured: the body given to ParallelQuery.Where changes seen (ArenaList`1::Add), on every thread at once
+Cases::WhereStructAdds: the body given to ParallelQuery.Where changes Seen (ArenaList`1::Add), on every thread at once

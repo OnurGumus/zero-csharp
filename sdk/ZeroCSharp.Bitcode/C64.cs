@@ -101,7 +101,10 @@ static class C64
                 .Distinct(StringComparer.Ordinal);
             foreach (string folder in folders)
                 docker.AddRange(["-v", $"{folder}:{folder}"]);
-            docker.Add("ubuntu:24.04");
+            // The tools are Linux arm64 builds: say so, or a local ubuntu:24.04
+            // pulled for amd64 (for another tool) would run them under emulation,
+            // which fails with "no such file or directory".
+            docker.AddRange(["--platform", "linux/arm64", "ubuntu:24.04"]);
             docker.Add(Path.Combine(ilcFolder, "tools", "ilc"));
             docker.AddRange(ilcArgs);
             RunLogged("docker", docker, Path.Combine(outDir, "ilc.log"), "NativeAOT-LLVM (in Docker)");

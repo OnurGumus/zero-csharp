@@ -19,7 +19,7 @@ using System;
 /// called outside any handler, it makes the exception as usual, and the
 /// check doesn't say so: keep a signal handler's checks from failing.
 /// </summary>
-[AttributeUsage(AttributeTargets.Method)]
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
 public sealed class NoAllocAttribute : Attribute { }
 
 /// <summary>

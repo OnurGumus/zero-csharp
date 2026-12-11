@@ -1,0 +1,496 @@
+// What scripts/thread-capture must report, and what it must let through:
+// `check.sh --self-test` checks this file's reports against expected.txt.
+// Each method is one case; the bad ones are bugs on purpose.
+
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+sealed class Holder
+{
+    public ArenaList<int> List;
+    public object Gate = new object();
+    public SemaphoreSlim Semaphore = new SemaphoreSlim(1, 1);
+}
+
+struct AddsToList : ISeqPredicate<int>
+{
+    public ArenaList<int> Seen;
+    public bool Invoke(int item) => Seen.Add(item);
+}
+
+struct ReadsList : ISeqPredicate<int>
+{
+    public ArenaList<int> Seen;
+    public bool Invoke(int item) => item < Seen.Count;
+}
+
+public sealed class Cases
+{
+    // A generic type's statics are named through member references.
+    static class Cache<T>
+    {
+        static ArenaList<int> s_list;
+
+        public static void ForAddsToGenericStatic()
+        {
+            Parallel.For(0, 100, 0, static (_, i) => s_list.Add(i));
+        }
+    }
+
+    static Arena s_arena = Arena.Create(4096);
+    static ArenaList<int> s_list = ArenaList<int>.Create(s_arena);
+    [ThreadStatic] static ArenaList<int> t_list;
+    ArenaList<int> _list;
+    Task _pending;
+
+    // ---- RunOnThread: used again before the wait ----
+
+    public static void AddsAfterHandOff()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        list.Add(2);
+        t.Wait();
+    }
+
+    public static int ReadsAfterHandOff()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        int n = list.Count;
+        t.Wait();
+        return n;
+    }
+
+    public static void TwoThreads()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task a = Task.RunOnThread(() => { list.Add(1); });
+        Task b = Task.RunOnThread(() => { list.Add(2); });
+        a.Wait();
+        b.Wait();
+    }
+
+    public void FieldOfThis()
+    {
+        Task t = Task.RunOnThread(() => { _list.Add(1); });
+        _list.Add(2);
+        t.Wait();
+    }
+
+    public static async Task AwaitsTooLate()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        list.Add(2);
+        await t;
+    }
+
+    public static int ResultTooLate()
+    {
+        Dict<int, int> map = Dict<int, int>.Create(s_arena);
+        Task<int> t = Task.RunOnThread(() => { map.Set(1, 1); return 1; });
+        map.Set(2, 2);
+        return t.Result;
+    }
+
+    public static void InLoop()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        for (int i = 0; i < 2; i++)
+        {
+            int j = i;
+            Task t = Task.RunOnThread(() => { list.Add(j); });
+            list.Add(-j);
+            t.Wait();
+        }
+    }
+
+    public void ThisAndLocal()
+    {
+        int k = 3;
+        Task t = Task.RunOnThread(() => { _list.Add(k); });
+        _list.Add(4);
+        t.Wait();
+    }
+
+    public static int AssignedInThread()
+    {
+        ArenaList<int> list = default;
+        Task t = Task.RunOnThread(() => { list = ArenaList<int>.Create(s_arena); });
+        int n = list.Count;
+        t.Wait();
+        return n;
+    }
+
+    public static void AwaiterTakenEarly()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        var awaiter = t.GetAwaiter();
+        list.Add(2);
+        awaiter.GetResult();
+    }
+
+    public static void OnlyLooks()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        if (!t.IsCompleted)
+            list.Add(2);
+        t.Wait();
+    }
+
+    public static void LockedOnOneSide()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        object gate = new object();
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        lock (gate)
+            list.Add(2);
+        t.Wait();
+    }
+
+    public void PendingReplaced()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        _pending = Task.RunOnThread(() => { list.Add(1); });
+        _pending = Task.CompletedTask;
+        _pending.Wait(); // not the thread's task
+        list.Add(2);
+    }
+
+    // ---- RunOnThread: fine ----
+
+    public static void LockedOnBothSides()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        object gate = new object();
+        Task t = Task.RunOnThread(() => { lock (gate) list.Add(1); });
+        lock (gate)
+            list.Add(2);
+        t.Wait();
+    }
+
+    public static async Task AwaitsAfterYield()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        await Task.Yield();
+        await t;
+        list.Add(2);
+    }
+
+    // t is used after an await, so the state machine keeps it in a field.
+    public static async Task<bool> WaitsForKeptTask()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        t.Wait();
+        list.Add(2);
+        await Task.Yield();
+        return t.IsCompleted;
+    }
+
+    public static void WaitAllFirst()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task a = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(a);
+        list.Add(2);
+    }
+
+    public static void WaitsFirst()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        t.Wait();
+        list.Add(2);
+    }
+
+    public static async Task AwaitsFirst()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        await Task.RunOnThread(() => { list.Add(1); });
+        list.Add(2);
+    }
+
+    public static void NewListEachRound()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            ArenaList<int> list = ArenaList<int>.Create(s_arena);
+            Task.RunOnThread(() => { list.Add(1); });
+        }
+    }
+
+    public static void NotUsedAgain()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task.RunOnThread(() => { list.Add(1); }).Wait();
+    }
+
+    public static void OtherCaptureUsed()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        int count = 0;
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        count++;
+        t.Wait();
+        Console.WriteLine(count);
+    }
+
+    // ---- Parallel.For: changed on every thread ----
+
+    public static void ForAddsToState()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) => l.Add(i));
+    }
+
+    public static void ForAllocatesInState()
+    {
+        Arena arena = Arena.Create(4096);
+        Parallel.For(0, 100, arena, static (a, i) => a.Alloc(16));
+    }
+
+    public static void ForSetsDict()
+    {
+        Dict<int, int> map = Dict<int, int>.Create(s_arena);
+        Parallel.For(0, 100, map, static (m, i) => m.Set(i, i));
+    }
+
+    public static void ForAddsToCaptured()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, 0, (_, i) => list.Add(i));
+    }
+
+    public static void ForAddsToTupleItem()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, (list, 7), static (s, i) => s.list.Add(i + s.Item2));
+    }
+
+    public static void ForAddsThroughHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) => Fill(l, i));
+    }
+
+    static void Fill(ArenaList<int> into, int i) => into.Add(i);
+
+    public static void ForAddsToClassField()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, holder, static (h, i) => h.List.Add(i));
+    }
+
+    public static long WhereAddsToCaptured(ArenaList<int> items)
+    {
+        ArenaList<int> seen = ArenaList<int>.Create(s_arena);
+        return items.AsParallel().Where(x => seen.Add(x)).Count();
+    }
+
+    public static long WhereStructAdds(ArenaList<int> items)
+    {
+        var p = new AddsToList { Seen = ArenaList<int>.Create(s_arena) };
+        return items.AsParallel().Where(p).Count();
+    }
+
+    public static void ForCreatesInState()
+    {
+        Arena arena = Arena.Create(4096);
+        Parallel.For(0, 100, arena, static (a, i) => ArenaList<int>.Create(a));
+    }
+
+    public static void ForCopiesIntoState()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, (list, s_arena), static (s, i) => s.list.Clone(s.Item2));
+    }
+
+    public static void ForTryEnterMisses()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, holder, static (h, i) =>
+        {
+            if (!Monitor.TryEnter(h.Gate))
+                h.List.Add(i);
+            else
+                Monitor.Exit(h.Gate);
+        });
+    }
+
+    public static void ForAddsToStatic()
+    {
+        Parallel.For(0, 100, 0, static (_, i) => s_list.Add(i));
+    }
+
+    // Two methods that call each other: the first body works out A, and B
+    // while A is still being worked out; the second must still see B add.
+    public static void ForCallsA()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) => A(l, i));
+    }
+
+    public static void ForCallsB()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) => B(l, i));
+    }
+
+    static void A(ArenaList<int> into, int i)
+    {
+        B(into, i - 1);
+        into.Add(i);
+    }
+
+    static void B(ArenaList<int> into, int i)
+    {
+        if (i > 0)
+            A(into, i);
+    }
+
+    public static void ForSemaphoreIsNoLock()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, holder, static (h, i) =>
+        {
+            h.Semaphore.Wait();
+            h.List.Add(i);
+            h.Semaphore.Release();
+        });
+    }
+
+    public static void ForCastsState()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, (object)holder, static (s, i) => ((Holder)s).List.Add(i));
+    }
+
+    public static void ForArrayElement()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, new[] { list }, static (s, i) => s[0].Add(i));
+    }
+
+    // A parameter after a rectangular array or a function pointer is
+    // still read as what it is.
+    static void Fill(int[,] data, ArenaList<int> list) => list.Add(data[0, 0]);
+    static unsafe void Apply(delegate*<int, int> f, ArenaList<int> list) { unsafe { list.Add(f(1)); } } // SAFETY: a test case; never run.
+    static int Twice(int x) => 2 * x;
+
+    public static void ForFillsAfterMatrix()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (s, i) => Fill(new int[1, 1], s));
+    }
+
+    public static void ForAppliesAfterFunctionPointer()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (s, i) => { unsafe { Apply(&Twice, s); } }); // SAFETY: a test case; never run.
+    }
+
+    // ---- Parallel.For: fine ----
+
+    public static void ForSizeAsState()
+    {
+        Parallel.For(0, 100, (nuint)4096, static (size, i) =>
+        {
+            Arena own = Arena.Create(size);
+            own.Alloc(16);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
+
+    public static void ForReplacesState()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) =>
+        {
+            Arena own = Arena.Create(4096);
+            l = ArenaList<int>.Create(own);
+            l.Add(i);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
+
+    public static void ForClonesIntoOwn()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) =>
+        {
+            Arena own = Arena.Create(4096);
+            ArenaList<int> mine = l.Clone(own);
+            mine.Add(i);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
+
+    public static void ForArenaOfStateSize()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, (list, (nuint)4096), static (s, i) =>
+        {
+            Arena own = Arena.Create(s.Item2);
+            own.Alloc(16);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
+
+    public static void ForAddsToThreadStatic()
+    {
+        Parallel.For(0, 100, 0, static (_, i) =>
+        {
+            t_list = ArenaList<int>.Create(Arena.Create(4096));
+            t_list.Add(i);
+        });
+    }
+
+    public static void ForReads()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        list.Add(1);
+        int[] counts = new int[100];
+        Parallel.For(0, 100, (list, counts), static (s, i) => s.counts[i] = s.list.Count + s.list.Get(0));
+    }
+
+    public static void ForWritesOwnItem()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        for (int i = 0; i < 100; i++)
+            list.Add(0);
+        Parallel.For(0, 100, list, static (l, i) => l.Set(i, i));
+    }
+
+    public static void ForUnderLock()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, holder, static (h, i) =>
+        {
+            lock (h.Gate)
+                h.List.Add(i);
+        });
+    }
+
+    public static void ForOwnArena()
+    {
+        Parallel.For(0, 100, 0, static (_, i) =>
+        {
+            Arena own = Arena.Create(4096);
+            ArenaList<int> mine = ArenaList<int>.Create(own);
+            mine.Add(i);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
+
+    public static long WhereStructReads(ArenaList<int> items)
+    {
+        var p = new ReadsList { Seen = ArenaList<int>.Create(s_arena) };
+        return items.AsParallel().Where(p).Count();
+    }
+}

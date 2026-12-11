@@ -5,6 +5,7 @@
 
 using System;
 using System.Net;
+using System.Text;
 
 namespace WebEncodeSample;
 
@@ -21,16 +22,33 @@ public static class Program
         "lone \ude00 low",
         "\ude00\ud83d swapped",
         "",
+        new string('<', 65),    // encoded, longer than 256 characters
     };
 
     public static int Main()
     {
         foreach (string input in s_inputs)
-            Console.WriteLine(WebUtility.HtmlEncode(input));
+            Console.WriteLine(Show(WebUtility.HtmlEncode(input)!));
         Console.WriteLine(WebUtility.HtmlEncode(null) == null ? "null stays null" : "null changed");
         string plain = s_inputs[0];
         Console.WriteLine(ReferenceEquals(WebUtility.HtmlEncode(plain), plain)
             ? "nothing to encode: the same string" : "nothing to encode: a copy");
         return 0;
+    }
+
+    // Each character outside printable ASCII as \uXXXX, so what is checked is
+    // HtmlEncode's answer: writing to the console would turn a surrogate left
+    // in it into U+FFFD by itself.
+    static string Show(string text)
+    {
+        var sb = new StringBuilder();
+        foreach (char c in text)
+        {
+            if (c < ' ' || c > '~')
+                sb.Append("\\u").Append(((int)c).ToString("X4"));
+            else
+                sb.Append(c);
+        }
+        return sb.ToString();
     }
 }

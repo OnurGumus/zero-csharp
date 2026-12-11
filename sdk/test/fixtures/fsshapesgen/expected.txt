@@ -1,0 +1,5 @@
+Sketch { Name = "logo", Origin = Point { X = 1, Y = 2 }, Figures = [Circle { radius = 3 }, Group { Item = [Rect { width = 4, height = 5 }, Empty {}] }] }
+Drawing { Title = "logo", Layers = [Layer { Name = "base", Origin = Point { X = 1, Y = -2 }, Figures = [Circle { radius = 3 }, Rect { width = 4, height = 5 }, Label { Item1 = "hi", Item2 = Point { X = 0, Y = 0 } }, Group { Item = [Empty {}] }], Tint = Blue, Shade = Red, Size = Size { Width = 2.5, Height = 7 }, Weights = [1, 2], Tags = ["a"], Pair = [9, "nine"], Huge = 18446744073709551615, Bits = Max, Visible = true, Initial = 'x' }, Layer { Name = "base", Origin = Point { X = 1, Y = -2 }, Figures = [Circle { radius = 3 }, Rect { width = 4, height = 5 }, Label { Item1 = "hi", Item2 = Point { X = 0, Y = 0 } }, Group { Item = [Empty {}] }], Tint = null, Shade = 3, Size = null, Weights = [1, 2], Tags = null, Pair = [9, "nine"], Huge = 18446744073709551615, Bits = Max, Visible = true, Initial = 'x' }] }
+Note { Text = "buy", Done = false, type = 1 }
+Branch { Item = [Leaf {}, Branch { Item = [] }] }
+hash ok

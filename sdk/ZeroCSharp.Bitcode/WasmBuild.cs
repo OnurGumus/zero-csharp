@@ -82,6 +82,13 @@ static class WasmBuild
         Tools.Run(clang, ["-target", "wasm32-wasip1", "-O2", "-msimd128", "-c", Path.Combine(runtimeDir, "simd.c"),
             "-o", Path.Combine(objDir, "simd.o")], "compiling simd.c");
 
+        // The program's code is compiled for wasip2, the triple NativeAOT-LLVM
+        // generated it for; simd.c and the link are wasip1, as in build.sh: a
+        // WASI 0.2 exit only says success or failure, and a program's exit
+        // code must reach the caller. Both are wasm32 objects with the same C
+        // ABI; the triple only picks the C library and start files the link
+        // uses, and --fatal-warnings below turns a mismatched signature into
+        // an error.
         var link = new List<string> { "-target", "wasm32-wasip1", "-Os" };
         link.AddRange(Directory.GetFiles(objDir, "*.o").Order(StringComparer.Ordinal));
         link.Add(Path.Combine(runtimeDir, "runtime.c"));

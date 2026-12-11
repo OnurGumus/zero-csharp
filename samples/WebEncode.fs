@@ -36,12 +36,25 @@ let mutable inputs =
        "lone \ud83d high"
        "lone \ude00 low"
        "\ude00\ud83d swapped"
-       "" |]
+       ""
+       String('<', 65) |] // encoded, longer than 256 characters
+
+// Each character outside printable ASCII (but the line end Render adds) as
+// \uXXXX, so what is checked is HtmlEncode's answer: writing to the console
+// would turn a surrogate left in it into U+FFFD by itself.
+let show (text: string) =
+    let sb = StringBuilder()
+    for c in text do
+        if (c < ' ' && c <> '\n') || c > '~' then
+            sb.Append("\\u").Append((int c).ToString("X4")) |> ignore
+        else
+            sb.Append(c) |> ignore
+    sb.ToString()
 
 [<EntryPoint>]
 let main _ =
     for input in inputs do
-        Console.Write(Html.Render(Html.Text input))
+        Console.Write(show (Html.Render(Html.Text input)))
     Console.WriteLine(
         if isNull (WebUtility.HtmlEncode null) then "null stays null"
         else "null changed")

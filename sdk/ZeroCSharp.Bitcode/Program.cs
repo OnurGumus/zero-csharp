@@ -33,6 +33,8 @@
 //                                               board and shows its console (Board.cs)
 //   zero-bitcode qemu-run MACHINE PROGRAM.elf NAME  runs one in QEMU, with its
 //                                               arguments (Qemu.cs)
+//   zero-bitcode thread-capture PROGRAM.dll DLL...  ZERO028: arenas and collections
+//                                               shared between threads (ThreadCapture.cs)
 //   zero-bitcode wasm-bitcode, wasm-link, wasm-run  a WebAssembly module, and
 //                                               running one with wasmtime (WasmBuild.cs)
 //
@@ -75,7 +77,7 @@ static class Program
                zero-bitcode c64-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
-               zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--page]
+               zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
                zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]
                zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
@@ -97,6 +99,7 @@ static class Program
                zero-bitcode run-named MAP PROGRAM [ARG...]
                zero-bitcode board-run BOARD.elf BOARD.uf2 [--serial PORT] [--timeout SECONDS] [-- ARG...]
                zero-bitcode qemu-run MACHINE PROGRAM.elf NAME [-- ARG...]
+               zero-bitcode thread-capture PROGRAM.dll [REFERENCE.dll...]
         """;
 
     // @FILE: the arguments in FILE, separated by white space, "quoted" when
@@ -245,6 +248,8 @@ static class Program
                     return Board.Run(args[1..]);
                 case "qemu-run":
                     return Qemu.Run(args[1..]);
+                case "thread-capture" when args.Length >= 2:
+                    return global::ThreadCaptureCommand.Run(args[1], args[2..]);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 1;
