@@ -794,28 +794,44 @@ static int in_backtrace(void)
 // CatchFrames.Fail asks (ZeroInFaultHandler) and makes no exception there,
 // where its HeapAlloc could be in the middle of the one the fault stopped.
 // No thread-local slot: TlsGetValue is fine here, but making one isn't.
-// With every slot taken the thread isn't recorded, and Fail makes its
-// exception as it did before.
+// A filter entered inside another on the same thread (a fault in a filter)
+// finds its thread there and takes no second slot. With every slot taken
+// the thread is counted in unmarked_handlers instead, and while that isn't
+// 0 every thread counts as inside a filter: a failed check anywhere ends
+// the program rather than the unmarked thread making its exception.
 #define HANDLER_SLOTS 64
+#define HANDLER_ALREADY_MARKED -1
+#define HANDLER_UNMARKED -2
 static volatile u32 handler_threads[HANDLER_SLOTS];
+static volatile int unmarked_handlers;
 
+// The slot taken, for leave_handler.
 static int enter_handler(void)
 {
     u32 thread = GetCurrentThreadId();
+    // Only this thread writes its own id in or out.
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__atomic_load_n(&handler_threads[i], __ATOMIC_ACQUIRE) == thread)
+            return HANDLER_ALREADY_MARKED;
     for (int i = 0; i < HANDLER_SLOTS; i++)
         if (__sync_bool_compare_and_swap(&handler_threads[i], 0, thread))
             return i;
-    return -1;
+    __atomic_add_fetch(&unmarked_handlers, 1, __ATOMIC_SEQ_CST);
+    return HANDLER_UNMARKED;
 }
 
 static void leave_handler(int slot)
 {
-    if (slot >= 0)
+    if (slot == HANDLER_UNMARKED)
+        __atomic_sub_fetch(&unmarked_handlers, 1, __ATOMIC_SEQ_CST);
+    else if (slot >= 0)
         __atomic_store_n(&handler_threads[slot], 0, __ATOMIC_RELEASE);
 }
 
 int ZeroInFaultHandler(void)
 {
+    if (__atomic_load_n(&unmarked_handlers, __ATOMIC_ACQUIRE) != 0)
+        return 1;
     u32 thread = GetCurrentThreadId();
     for (int i = 0; i < HANDLER_SLOTS; i++)
         if (__atomic_load_n(&handler_threads[i], __ATOMIC_ACQUIRE) == thread)

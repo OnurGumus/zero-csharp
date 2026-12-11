@@ -183,24 +183,46 @@ namespace System.Runtime
             => Environment.FailFast("Casts that need generic variance aren't supported");
 
         // Whether variance might turn type into target, told cheaply (a
-        // program with interface casts carries this): type, or one of its
-        // interfaces, must have variance itself, and variance never applies
+        // program with interface casts carries this). Variance never applies
         // to structs, so an IEnumerable<int> (one type parameter, a struct
-        // for it) is never reached by variance. Otherwise it may be.
+        // for it) is never reached by variance. Otherwise, as in .NET's
+        // ImplementsInterface, it can only make type a target through
+        // another instantiation of target's own generic definition that type
+        // implements (an IEnumerable<string> as an IEnumerable<object>): an
+        // object with no such interface isn't a target whatever the variance.
+        // That matters for ICollection<T> and IList<T>, which aren't variant
+        // but carry the variance flag (arrays are variant through them): an
+        // iterator, an IEnumerable<string>, tested as an ICollection<string>
+        // (new List<string>(iterator), LINQ's ToArray) is simply not one.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool MayVary(MethodTable* type, MethodTable* target)
         {
-            if (target->GenericDefinition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
+            MethodTable* definition = target->GenericDefinition;
+            if (definition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
                 return false;
-            if (type->HasGenericVariance)
+            // ICollection<T> and IList<T> carry the flag only because an
+            // array is variant through them: no other type is (a List<string>
+            // is no ICollection<object>, in .NET either).
+            if (!type->IsParameterized && IsArrayOnlyVariant(definition))
+                return false;
+            // Only an instantiation that may vary carries the variance flag.
+            if (type->HasGenericVariance && type->GenericDefinition == definition)
                 return true;
             MethodTable** map = type->InterfaceMap;
             for (int i = 0; i < type->NumInterfaces; i++)
             {
-                if (map[i]->HasGenericVariance)
+                if (map[i]->HasGenericVariance && map[i]->GenericDefinition == definition)
                     return true;
             }
             return false;
+        }
+
+        // IList<T> and ICollection<T> have one type parameter, neither in
+        // nor out.
+        private static bool IsArrayOnlyVariant(MethodTable* definition)
+        {
+            byte* variance = definition->GenericVariance;
+            return variance != null && definition->BaseSize == 1 && (*variance & 3) == 0;
         }
 
         private static bool IsValueType(MethodTable* type) => type->IsValueType;

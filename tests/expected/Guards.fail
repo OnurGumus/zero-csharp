@@ -32,6 +32,7 @@ throw-null|Unhandled exception: NullReferenceException
 fault-null|Unhandled exception: NullReferenceException
 fault-divide|Unhandled exception: DivideByZeroException
 signal-sent|Sending SIGSEGV
+signal-handlers-full|IndexOutOfRangeException
 throw-in-static-constructor|Unhandled exception: the settings are missing
 throw-in-parallel-for|Unhandled exception: thrown in a Parallel.For
 threads-list|Arena "shared":|Arena.DebugChecks: an ArenaList was used by two threads at once

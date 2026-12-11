@@ -1,0 +1,1134 @@
+// The abstract run over one method's IL that scripts/thread-capture and the
+// SDK's ZERO028 share the rules of (Program.cs says what is reported).
+//
+// Two kinds of run:
+//
+//   hand-offs  over every method: finds the delegates given to another
+//              thread (Task.RunOnThread, Parallel.For, a parallel query's
+//              Where or Select), and after a RunOnThread, the captured
+//              arenas and collections the method still uses before it
+//              waits for that thread
+//   changes    over a body that runs on several threads at once, with the
+//              arguments that every thread shares (the closure, the state):
+//              whether it adds to, grows, removes from or allocates in
+//              something reached from them, here or in what it calls,
+//              outside a lock
+
+// (Also compiled into the SDK's zero-bitcode, whose project has nullable on.)
+#nullable disable
+
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+
+enum VKind : byte { Plain, Shared, LocalAddress, Obj, Fn, Delegate, Task, Unknown }
+
+// What a stack slot or local holds. Shared: reached from what the threads
+// share (Key: how, for reports). Obj: an object or struct the method can
+// name again (Key: "this", "new@12", "this.<>8__1"). Fn: ldftn's method
+// (Token). Delegate: a delegate over Fn's method (Token) and an Obj (Key).
+// Task: what a RunOnThread at Id returned. Src: the local or argument a
+// plain value was loaded from ("loc:2", "arg:1"), for what F# closures copy.
+readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Token = 0, int Id = -1, string Src = null)
+{
+    public static readonly V Plain = new(VKind.Plain);
+
+    // Values only go up: Plain (or an object) -> a delegate or task ->
+    // Unknown -> Shared, so a loop's states settle. Unknown is two values
+    // that differ, and is used as Plain is.
+    public static V Join(V a, V b)
+    {
+        if (a == b)
+            return a;
+        if (a.Kind == VKind.Shared)
+            return a;
+        if (b.Kind == VKind.Shared)
+            return b;
+        if (a.Kind == VKind.Unknown || b.Kind == VKind.Unknown)
+            return new V(VKind.Unknown);
+        // C# caches a lambda that captures nothing in a static: the
+        // delegate made on one path is the one read on the other.
+        if (a.Kind == VKind.Delegate && b.Kind == VKind.Plain)
+            return a;
+        if (b.Kind == VKind.Delegate && a.Kind == VKind.Plain)
+            return b;
+        // An async method's awaiter: the task's on the path that didn't
+        // wait, read back from the state machine's field on the one that
+        // resumed. Either way it's that task's.
+        if (a.Kind == VKind.Task && b.Kind is VKind.Plain or VKind.Obj)
+            return a;
+        if (b.Kind == VKind.Task && a.Kind is VKind.Plain or VKind.Obj)
+            return b;
+        return new V(VKind.Unknown);
+    }
+}
+
+// One captured value given to a thread that hasn't been waited for: the
+// field of an object ("obj:new@12.list") or an F# closure's copy of a local
+// or argument ("loc:2"), what to call it, and the RunOnThread (Id).
+// Locked: the thread's lambda takes a lock (so a use under a lock here is
+// taken to be under the same one).
+readonly record struct Hand(string Target, string What, int Id, bool Locked = false);
+
+sealed class FlowState : IFlowState<FlowState>
+{
+    public V[] Locals;
+    public List<V> Stack;
+    public int Held;               // locks held (Monitor, Lock, SpinLock)
+    public HashSet<Hand> Handed;   // given to a thread, not waited for
+
+    public FlowState Copy() => new() { Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held, Handed = new HashSet<Hand>(Handed) };
+
+    public FlowState EmptyStack(bool withException)
+    {
+        var s = new FlowState { Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed };
+        if (withException)
+            s.Stack.Add(V.Plain);
+        return s;
+    }
+
+    public bool Join(FlowState other)
+    {
+        bool changed = false;
+        for (int l = 0; l < Locals.Length; l++)
+        {
+            V v = V.Join(Locals[l], other.Locals[l]);
+            if (v != Locals[l])
+            {
+                Locals[l] = v;
+                changed = true;
+            }
+        }
+        for (int s = 0; s < Math.Min(Stack.Count, other.Stack.Count); s++)
+        {
+            V v = V.Join(Stack[s], other.Stack[s]);
+            if (v != Stack[s])
+            {
+                Stack[s] = v;
+                changed = true;
+            }
+        }
+        // Unlocked on one path: unlocked. Handed on one path: handed.
+        if (other.Held < Held)
+        {
+            Held = other.Held;
+            changed = true;
+        }
+        foreach (Hand h in other.Handed)
+            changed |= Handed.Add(h);
+        return changed;
+    }
+}
+
+sealed class Capture
+{
+    // The types the run-time two-threads check guards (Arena.DebugChecks):
+    // not safe to use from two threads at once.
+    static readonly HashSet<string> Guarded = new() { "Arena", "ArenaList`1", "Dict`2", "Dict`3" };
+
+    // Their members that add, grow, remove or allocate. Reads, and writes
+    // of one item in place (ArenaList.Set, a span's item), are left alone:
+    // threads that each write their own index are the usual parallel loop.
+    static readonly Dictionary<string, HashSet<string>> Changes = new()
+    {
+        ["ArenaList`1"] = new() { "Add", "AddRange", "RemoveAt", "RemoveFirst", "Clear", "Sort" },
+        ["Dict`2"] = new() { "Set", "TryAdd", "Remove", "RemoveWhere", "Clear" },
+        ["Dict`3"] = new() { "Set", "TryAdd", "Remove", "RemoveWhere", "Clear" },
+    };
+    // Arena: everything but these reads.
+    static readonly HashSet<string> ArenaReads = new() { "IsLive", "Dump", "Save", "Equals", "GetHashCode", "ToString" };
+
+    // Only the enters that always take the lock: a TryEnter may not have it,
+    // and the check doesn't tell its branches apart. Not SemaphoreSlim:
+    // lib/'s is for one thread's fibers, not for threads.
+    static readonly HashSet<string> LockEnters = new()
+    {
+        "Monitor::Enter", "Monitor::ReliableEnter", "Lock::Enter", "Lock::EnterScope", "SpinLock::Enter",
+    };
+    static readonly HashSet<string> LockExits = new()
+    {
+        "Monitor::Exit", "Lock::Exit", "Lock/Scope::Dispose", "SpinLock::Exit",
+    };
+
+    readonly World _world;
+    // Changes: (method, shared arguments) -> the chain that changes one, or "".
+    readonly Dictionary<(MethodRef, int), string> _changes = new();
+    readonly Dictionary<MethodRef, Dictionary<int, string>> _ctorStores = new();
+
+    public Capture(World world) => _world = world;
+
+    // ---- the hand-offs ----
+
+    // Reports of one method's hand-offs, as "Type::Method: what"; with
+    // where, also the IL offset each report was first made at (for the
+    // SDK's warning, the line of the use or of the hand-off).
+    public void HandOffs(Module m, MethodDefinitionHandle h, SortedSet<string> found, Dictionary<string, int> where = null)
+    {
+        Instruction[] il = m.Body(h);
+        if (il is null || !il.Any(i => i.Op is 0x28 or 0x6F && IsHandOff(m.ResolveCallee(i.Token).Name)))
+            return;
+        var run = new Run(this, m, h, il, roots: null, found) { Offsets = where };
+        run.Go();
+    }
+
+    static bool IsHandOff(string name) => name is "Task::RunOnThread" or "Parallel::For"
+        or "ParallelQuery`4::Where" or "ParallelQuery`4::Select";
+
+    // ---- the changes ----
+
+    // The chain by which method changes something reached from the
+    // arguments in shared (a bit per argument, `this` as 0), outside a
+    // lock; null if it doesn't.
+    // A result found while a call cycle's method was still being run (its
+    // answer then taken as "no change") is kept only if it is a change: a
+    // "no change" is worked out again next time.
+    readonly HashSet<(MethodRef, int)> _running = new();
+    bool _readRunning;
+
+    public string ChangesShared(MethodRef method, int shared)
+    {
+        if (shared == 0)
+            return null;
+        if (_running.Contains((method, shared)))
+        {
+            _readRunning = true;
+            return null;
+        }
+        if (_changes.TryGetValue((method, shared), out string known))
+            return known.Length == 0 ? null : known;
+        var roots = new Dictionary<int, string>();
+        for (int a = 0; a < 32; a++)
+            if ((shared & (1 << a)) != 0)
+                roots[a] = "";
+        bool outer = _readRunning;
+        _readRunning = false;
+        _running.Add((method, shared));
+        string chain = Changes1(method, roots, statics: false);
+        _running.Remove((method, shared));
+        if (chain is not null || !_readRunning)
+            _changes[(method, shared)] = chain ?? "";
+        _readRunning |= outer;
+        return chain;
+    }
+
+    // The same with the roots named, for a body's report: its closure's
+    // fields by their own names, its state as "state". With statics, the
+    // statics of the body's own assembly that hold a Guarded type count as
+    // shared too ([ThreadStatic] ones aren't: each thread has its own);
+    // not in what it calls, where lib/'s own statics would be.
+    public string Changes1(MethodRef method, Dictionary<int, string> roots, bool statics = true)
+    {
+        Instruction[] il = method.Module.Body(method.Handle);
+        if (il is null)
+            return null;
+        var reasons = new SortedSet<string>(StringComparer.Ordinal);
+        new Run(this, method.Module, method.Handle, il, roots, reasons) { Statics = statics }.Go();
+        return reasons.Count > 0 ? reasons.Min : null;
+    }
+
+    // Every method a body given to other threads may be: a delegate's
+    // target, or a struct predicate's or selector's Invoke.
+    sealed class Run
+    {
+        readonly Capture _c;
+        readonly Module _m;
+        readonly MethodDefinitionHandle _h;
+        readonly Instruction[] _il;
+        readonly Dictionary<int, string> _roots; // null: a hand-offs run
+        readonly SortedSet<string> _found;
+        readonly string _where;
+        readonly bool _instance;
+        readonly string _ownType;
+        // F# closures made here: object -> field -> what was copied into it.
+        readonly Dictionary<string, Dictionary<string, string>> _copies = new();
+        // A closure stored in another's field (C#'s CS$<>8__locals1, its
+        // <>4__this): "new@30.CS$<>8__locals1" -> "new@12".
+        readonly Dictionary<string, string> _aliases = new();
+
+        string Resolve(string key) => _aliases.TryGetValue(key, out string alias) ? alias : key;
+
+        public Run(Capture c, Module m, MethodDefinitionHandle h, Instruction[] il, Dictionary<int, string> roots, SortedSet<string> found)
+        {
+            _c = c;
+            _m = m;
+            _h = h;
+            _il = il;
+            _roots = roots;
+            _found = found;
+            _where = m.MethodName(h);
+            MethodDefinition def = m.Reader.GetMethodDefinition(h);
+            _instance = def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static) is false;
+            _ownType = m.FullName(def.GetDeclaringType());
+            _dataParams = DataParameters(m, def, _instance);
+        }
+
+        // Which arguments hold a number, a bool, a char or a string: a copy,
+        // never shared, even as a body's state (Parallel.For(0, n, size, ...)).
+        static bool[] DataParameters(Module m, MethodDefinition def, bool instance)
+        {
+            BlobReader blob = m.Reader.GetBlobReader(def.Signature);
+            SignatureHeader header = blob.ReadSignatureHeader();
+            if (header.IsGeneric)
+                blob.ReadCompressedInteger();
+            int count = blob.ReadCompressedInteger();
+            var data = new bool[count + (instance ? 1 : 0)];
+            SkipType(ref blob); // the return type
+            for (int p = 0; p < count; p++)
+            {
+                BlobReader peek = blob;
+                data[p + (instance ? 1 : 0)] = IsData(peek.ReadSignatureTypeCode());
+                SkipType(ref blob);
+            }
+            return data;
+        }
+
+        bool HandOffRun => _roots is null;
+        readonly bool[] _dataParams;
+        int _argBase; // arguments are kept in Locals from here: starg changes them
+        public Dictionary<string, int> Offsets;
+        public bool Statics;
+        // A task kept in a field (an async method's state machine keeps its
+        // locals there in a Debug build): "this.<t>5__2" -> the task.
+        readonly Dictionary<string, V> _taskFields = new();
+        int _at; // the offset of the instruction being run
+
+        public void Go()
+        {
+            _argBase = IlFlow.LocalCount(_m, _h);
+            var locals = Enumerable.Repeat(V.Plain, _argBase + _dataParams.Length).ToArray();
+            for (int k = 0; k < _dataParams.Length; k++)
+                locals[_argBase + k] = Arg(k);
+            var start = new FlowState
+            {
+                Locals = locals,
+                Stack = new List<V>(),
+                Handed = new HashSet<Hand>(),
+            };
+            IlFlow.Run(_m, _h, _il, start, Step);
+        }
+
+        void Report(string what)
+        {
+            string report = HandOffRun ? $"{_where}: {what}" : what;
+            _found.Add(report);
+            if (Offsets is not null && (!Offsets.TryGetValue(report, out int known) || _at < known))
+                Offsets[report] = _at;
+        }
+
+        V Pop(FlowState s)
+        {
+            if (s.Stack.Count == 0)
+                return V.Plain;
+            V v = s.Stack[^1];
+            s.Stack.RemoveAt(s.Stack.Count - 1);
+            return v;
+        }
+
+        static V Seen(FlowState s, V v) => v.Kind == VKind.LocalAddress && v.Local < s.Locals.Length ? s.Locals[v.Local] : v;
+
+        V Arg(int k)
+        {
+            if (_roots is not null && _roots.TryGetValue(k, out string name) && !(k < _dataParams.Length && _dataParams[k]))
+                return new V(VKind.Shared, Key: name);
+            if (k == 0 && _instance)
+                return new V(VKind.Obj, Key: "this");
+            return new V(VKind.Plain, Src: "arg:" + k);
+        }
+
+        V LoadArg(FlowState s, int k)
+        {
+            V v = _argBase + k < s.Locals.Length ? s.Locals[_argBase + k] : Arg(k);
+            return v.Kind == VKind.Plain ? new V(VKind.Plain, Src: "arg:" + k) : v;
+        }
+
+        V LoadLocal(FlowState s, int l)
+        {
+            V v = l < s.Locals.Length ? s.Locals[l] : V.Plain;
+            return v.Kind == VKind.Plain ? new V(VKind.Plain, Src: "loc:" + l) : v;
+        }
+
+        // A load of a local or argument a thread was given a copy of.
+        // Not under a lock when the thread's lambda takes one too: it's
+        // taken to be the same lock. (Which lock isn't followed.)
+        void Used(FlowState s, string src)
+        {
+            foreach (Hand hand in s.Handed)
+                if (hand.Target == src && !(s.Held > 0 && hand.Locked))
+                    Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
+        }
+
+        void UsedField(FlowState s, V obj, string field)
+        {
+            if (obj.Kind != VKind.Obj)
+                return;
+            string target = "obj:" + obj.Key + "." + field;
+            foreach (Hand hand in s.Handed)
+                if (hand.Target == target && !(s.Held > 0 && hand.Locked))
+                    Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
+        }
+
+        static string Path(string key, string field) => key.Length == 0 ? field : key + "." + field;
+
+        bool Step(int n, FlowState s)
+        {
+            Instruction i = _il[n];
+            _at = i.Offset;
+            int op = i.Op;
+            switch (op)
+            {
+                case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02)); s.Stack.Add(LoadArg(s, op - 0x02)); return true; // ldarg.0-3
+                case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarg
+                case 0x0F or 0xFE0A: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarga
+                case 0x10 or 0xFE0B:                                                                                    // starg
+                {
+                    V v = Pop(s);
+                    if (_argBase + i.Operand < s.Locals.Length)
+                        s.Locals[_argBase + i.Operand] = v with { Src = null };
+                    return true;
+                }
+                case 0x74 or 0x75 or 0xA5 or 0x79: return true;                                                         // castclass, isinst, unbox.any, unbox: the same object
+                case 0x9A or 0xA3 or 0x8F:                                                                              // ldelem.ref, ldelem, ldelema
+                {
+                    Pop(s);
+                    V array = Seen(s, Pop(s));
+                    // An element of a shared array is shared, unless it's data.
+                    bool data = op != 0x9A && _c.TypeIsData(_m, i.Token);
+                    s.Stack.Add(array.Kind == VKind.Shared && !data ? new V(VKind.Shared, Key: Path(array.Key, "[]")) : V.Plain);
+                    return true;
+                }
+                case >= 0x06 and <= 0x09: Used(s, "loc:" + (op - 0x06)); s.Stack.Add(LoadLocal(s, op - 0x06)); return true; // ldloc.0-3
+                case 0x11 or 0xFE0C: Used(s, "loc:" + i.Operand); s.Stack.Add(LoadLocal(s, i.Operand)); return true;  // ldloc
+                case 0x12 or 0xFE0D: Used(s, "loc:" + i.Operand); s.Stack.Add(new V(VKind.LocalAddress, Local: i.Operand)); return true; // ldloca
+                case >= 0x0A and <= 0x0D: Store(s, op - 0x0A, Pop(s)); return true;                                     // stloc.0-3
+                case 0x13 or 0xFE0E: Store(s, i.Operand, Pop(s)); return true;                                          // stloc
+                case 0x25: s.Stack.Add(s.Stack.Count > 0 ? s.Stack[^1] : V.Plain); return true;                        // dup
+                case 0x26: Pop(s); return true;                                                                         // pop
+                case 0x27 or 0x7A or 0xDC or 0xFE1A: s.Stack.Clear(); return false;                                     // jmp, throw, endfinally, rethrow
+                case 0xFE11: Pop(s); return false;                                                                      // endfilter
+                case 0x2A: s.Stack.Clear(); return false;                                                               // ret
+                case 0x2B or 0x38: return false;                                                                        // br
+                case 0xDD or 0xDE: s.Stack.Clear(); return false;                                                       // leave
+                case 0x2C or 0x2D or 0x39 or 0x3A or 0x45: Pop(s); return true;                                         // brfalse, brtrue, switch
+                case (>= 0x2E and <= 0x37) or (>= 0x3B and <= 0x44): Pop(s); Pop(s); return true;                      // compare and branch
+                case 0x28 or 0x6F or 0x73: Call(n, s); return true;                                                     // call, callvirt, newobj
+                case 0x29:                                                                                              // calli
+                {
+                    BlobReader sig = _m.Reader.GetBlobReader(_m.Reader.GetStandaloneSignature((StandaloneSignatureHandle)MetadataTokens.EntityHandle(i.Token)).Signature);
+                    SignatureHeader header = sig.ReadSignatureHeader();
+                    int count = sig.ReadCompressedInteger() + (header.IsInstance ? 1 : 0);
+                    bool returns = sig.ReadSignatureTypeCode() != SignatureTypeCode.Void;
+                    Pop(s);
+                    for (int a = 0; a < count; a++)
+                        Pop(s);
+                    if (returns)
+                        s.Stack.Add(V.Plain);
+                    return true;
+                }
+                case 0x71:                                                                                              // ldobj
+                {
+                    V address = Seen(s, Pop(s));
+                    s.Stack.Add(address.Kind is VKind.Shared or VKind.Obj ? address : V.Plain);
+                    return true;
+                }
+                case 0x7B or 0x7C:                                                                                      // ldfld, ldflda
+                {
+                    V obj = Seen(s, Pop(s));
+                    string field = FieldName(i.Token);
+                    UsedField(s, obj, field);
+                    if (obj.Kind == VKind.Obj && _taskFields.TryGetValue(obj.Key + "." + field, out V task))
+                    {
+                        s.Stack.Add(task);
+                        return true;
+                    }
+                    s.Stack.Add(obj.Kind switch
+                    {
+                        // A number or string read from what's shared is a copy:
+                        // what's made from it (an arena of that size) isn't shared.
+                        VKind.Shared => _c.FieldIsData(_m, i.Token) ? V.Plain : new V(VKind.Shared, Key: Path(obj.Key, field)),
+                        VKind.Obj => new V(VKind.Obj, Key: Resolve(obj.Key + "." + field)),
+                        _ => V.Plain,
+                    });
+                    return true;
+                }
+                case 0x7D:                                                                                              // stfld
+                {
+                    V v = Pop(s);
+                    V obj = Pop(s);
+                    UsedField(s, Seen(s, obj), FieldName(i.Token));
+                    if (HandOffRun && Seen(s, obj).Kind == VKind.Obj && v.Kind == VKind.Obj)
+                        _aliases[Seen(s, obj).Key + "." + FieldName(i.Token)] = v.Key;
+                    if (HandOffRun && v.Kind == VKind.Task)
+                    {
+                        if (Seen(s, obj).Kind == VKind.Obj)
+                            _taskFields[Seen(s, obj).Key + "." + FieldName(i.Token)] = v;
+                        else
+                            Lose(s, v);
+                    }
+                    else if (HandOffRun && Seen(s, obj).Kind == VKind.Obj)
+                        _taskFields.Remove(Seen(s, obj).Key + "." + FieldName(i.Token)); // no longer that task
+                    // A struct local with a shared value in a field is shared.
+                    if (obj.Kind == VKind.LocalAddress && v.Kind == VKind.Shared && obj.Local < s.Locals.Length)
+                        s.Locals[obj.Local] = v;
+                    return true;
+                }
+                case 0x81 or (>= 0x51 and <= 0x57) or 0xDF:                                                            // stobj, stind
+                {
+                    V v = Pop(s);
+                    V address = Pop(s);
+                    if (address.Kind == VKind.LocalAddress)
+                        Store(s, address.Local, v);
+                    else
+                        Lose(s, v);
+                    return true;
+                }
+                case 0xA2 or 0xA4 or (>= 0x9B and <= 0xA1):                                                            // stelem
+                {
+                    V v = Pop(s);
+                    Pop(s);
+                    Pop(s);
+                    // Task.WaitAll(a, b) and WhenAll get their tasks in an array.
+                    Lose(s, v);
+                    return true;
+                }
+                case 0x80:                                                                                              // stsfld
+                    Lose(s, Pop(s));
+                    return true;
+                case 0x7E or 0x7F:                                                                                      // ldsfld, ldsflda
+                    s.Stack.Add(Statics && !HandOffRun && _c.SharedStatic(_m, i.Token) is { } staticName
+                        ? new V(VKind.Shared, Key: staticName)
+                        : V.Plain);
+                    return true;
+                case 0xFE15:                                                                                            // initobj
+                {
+                    V address = Pop(s);
+                    if (address.Kind == VKind.LocalAddress)
+                        Store(s, address.Local, V.Plain);
+                    return true;
+                }
+                case 0xFE06: s.Stack.Add(new V(VKind.Fn, Token: i.Token)); return true;                                // ldftn
+                case 0xFE07: Pop(s); s.Stack.Add(new V(VKind.Fn, Token: i.Token)); return true;                        // ldvirtftn
+            }
+            var (pops, pushes) = IlFlow.Effect(op);
+            for (int p = 0; p < pops; p++)
+                Pop(s);
+            for (int p = 0; p < pushes; p++)
+                s.Stack.Add(V.Plain);
+            return true;
+        }
+
+        // A task put where the check doesn't follow it (an array for
+        // WaitAll or WhenAll, a static, a pointer): it may be waited for
+        // there, so its uses are no longer reported.
+        static void Lose(FlowState s, V v)
+        {
+            if (v.Kind == VKind.Task)
+                s.Handed.RemoveWhere(hand => hand.Id == v.Id);
+        }
+
+        static void Store(FlowState s, int local, V v)
+        {
+            if (local < s.Locals.Length)
+                s.Locals[local] = v.Kind == VKind.LocalAddress ? V.Plain : v with { Src = null };
+        }
+
+        string FieldName(int token)
+        {
+            EntityHandle handle = MetadataTokens.EntityHandle(token);
+            MetadataReader r = _m.Reader;
+            return handle.Kind switch
+            {
+                HandleKind.FieldDefinition => r.GetString(r.GetFieldDefinition((FieldDefinitionHandle)handle).Name),
+                HandleKind.MemberReference => r.GetString(r.GetMemberReference((MemberReferenceHandle)handle).Name),
+                _ => "?",
+            };
+        }
+
+        static string TypeOf(string calleeName) => calleeName[..calleeName.IndexOf("::", StringComparison.Ordinal)];
+        static string MemberOf(string calleeName) => calleeName[(calleeName.IndexOf("::", StringComparison.Ordinal) + 2)..];
+
+        void Call(int n, FlowState s)
+        {
+            Instruction i = _il[n];
+            Callee callee = _m.ResolveCallee(i.Token);
+            bool newobj = i.Op == 0x73;
+            int argCount = callee.ParameterCount + (callee.HasThis && !newobj ? 1 : 0);
+            var args = new V[argCount];
+            for (int a = argCount - 1; a >= 0; a--)
+                args[a] = Pop(s);
+            string name = callee.Name;
+            string type = name.Contains("::") ? TypeOf(name) : "?";
+            string member = name.Contains("::") ? MemberOf(name) : name;
+
+            if (LockEnters.Contains(name))
+                s.Held++;
+            else if (LockExits.Contains(name) && s.Held > 0)
+                s.Held--;
+
+            if (HandOffRun)
+                HandOff(n, s, callee, args, newobj);
+            else
+                Change(s, callee, args, newobj, type, member);
+
+            // What comes back.
+            // A list or Dict made or cloned into an arena is shared only if
+            // the arena is: list.Clone(own) of a shared list is the caller's.
+            int fromArg = Guarded.Contains(type) && member is "Create" or "Clone" && callee.HasThis && !newobj ? 1 : 0;
+            bool anyShared = args.Skip(fromArg).Any(a => Seen(s, a).Kind == VKind.Shared) && !_c.ReturnsData(_m, i.Token);
+            V result = V.Plain;
+            if (anyShared)
+                result = new V(VKind.Shared, Key: args.Skip(fromArg).Select(a => Seen(s, a)).First(a => a.Kind == VKind.Shared).Key);
+            if (newobj)
+            {
+                if (HandOffRun && IsDelegateCtor(callee) && args.Length == 2 && args[1].Kind == VKind.Fn)
+                    result = new V(VKind.Delegate, Key: args[0].Kind == VKind.Obj ? args[0].Key : null, Token: args[1].Token);
+                else if (HandOffRun && result.Kind == VKind.Plain)
+                {
+                    result = new V(VKind.Obj, Key: "new@" + i.Offset);
+                    // Made again (a loop's next round): a new object, which
+                    // no thread has been given yet.
+                    s.Handed.RemoveWhere(hand => hand.Target.StartsWith("obj:" + result.Key + ".", StringComparison.Ordinal));
+                    NoteCopies(result.Key, callee, args);
+                }
+                s.Stack.Add(result);
+                return;
+            }
+            V receiver = args.Length > 0 && callee.HasThis ? Seen(s, args[0]) : V.Plain;
+            if (HandOffRun && receiver.Kind == VKind.Task && TaskOrAwaiter(type))
+            {
+                // Waiting: Wait, Result, an awaiter's GetResult. GetAwaiter
+                // and ConfigureAwait only get ready to; IsCompleted and the
+                // like only look.
+                if (member is "Wait" or "get_Result" or "GetResult")
+                    s.Handed.RemoveWhere(hand => hand.Id == receiver.Id);
+                else if (member is "GetAwaiter" or "ConfigureAwait")
+                    result = receiver;
+                foreach (V a in args.Skip(1))
+                    Lose(s, a);
+            }
+            else if (HandOffRun)
+            {
+                // A task given to anything else (WaitAll, WhenAll, a list):
+                // the check loses it, so it stops reporting its uses.
+                foreach (V a in args)
+                    Lose(s, Seen(s, a));
+            }
+            if (callee.ReturnsValue)
+            {
+                if (HandOffRun && result.Kind == VKind.Plain && name == "Task::RunOnThread")
+                    result = new V(VKind.Task, Id: i.Offset);
+                s.Stack.Add(result);
+            }
+        }
+
+        static bool TaskOrAwaiter(string type) => type is "Task" or "Task`1" or "ValueTask" or "ValueTask`1"
+            || type.Contains("Awaiter", StringComparison.Ordinal) || type.Contains("Awaitable", StringComparison.Ordinal);
+
+        static bool IsDelegateCtor(Callee callee)
+        {
+            string type = callee.Name.Split("::")[0];
+            return callee.Name.EndsWith("::.ctor") && callee.ParameterCount == 2
+                && (type is "Action" or "MulticastDelegate" || type.StartsWith("Action`") || type.StartsWith("Func`"));
+        }
+
+        // An F# closure's constructor copies its arguments into fields:
+        // which local or argument went into which field.
+        void NoteCopies(string obj, Callee ctor, V[] args)
+        {
+            if (ctor.Targets.Count != 1 || !args.Any(a => a.Src is not null))
+                return;
+            Dictionary<int, string> stores = _c.CtorStores(ctor.Targets[0]);
+            var copies = new Dictionary<string, string>();
+            foreach (var (param, field) in stores)
+                if (param - 1 < args.Length && args[param - 1].Src is { } src)
+                    copies[field] = src;
+            if (copies.Count > 0)
+                _copies[obj] = copies;
+        }
+
+        void HandOff(int n, FlowState s, Callee callee, V[] args, bool newobj)
+        {
+            if (newobj || !IsHandOff(callee.Name) || args.Length == 0)
+                return;
+            string api = callee.Name.Replace("`4", "").Replace("::", ".");
+            if (callee.Name == "Task::RunOnThread")
+            {
+                V d = args[0];
+                if (d.Kind != VKind.Delegate || d.Key is null || _m.ResolveCallee(d.Token).Targets is not [var body])
+                    return;
+                foreach (string[] path in _c.GuardedFieldsUsed(body))
+                {
+                    string key = d.Key;
+                    for (int link = 0; link < path.Length - 1; link++)
+                        key = Resolve(key + "." + path[link]);
+                    string field = path[^1];
+                    var targets = new List<string> { "obj:" + key + "." + field };
+                    if (path.Length == 1 && _copies.TryGetValue(d.Key, out var copies) && copies.TryGetValue(field, out string src))
+                        targets.Add(src);
+                    foreach (string target in targets)
+                    {
+                        if (s.Handed.Any(hand => hand.Target == target))
+                            Report($"gives {field} to a second thread (Task.RunOnThread) while the first may still use it");
+                        s.Handed.Add(new Hand(target, field, _il[n].Offset, _c.TakesLock(body)));
+                    }
+                }
+                return;
+            }
+
+            // Parallel.For(from, to, state, body); Where/Select(body) or
+            // (state, body), or a struct with an Invoke.
+            V last = args[^1];
+            bool withState = callee.Name == "Parallel::For" || callee.ParameterCount == 2;
+            if (last.Kind == VKind.Delegate)
+            {
+                if (_m.ResolveCallee(last.Token).Targets is not [var body])
+                    return;
+                MethodDefinition def = body.Module.Reader.GetMethodDefinition(body.Handle);
+                bool instance = !def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static);
+                var roots = new Dictionary<int, string>();
+                if (instance)
+                    roots[0] = "";
+                if (withState)
+                    roots[instance ? 1 : 0] = "state";
+                ReportChanges(api, body, roots);
+            }
+            else if (!withState && GenericArgument(_il[n].Token) is var (tm, th))
+            {
+                // A struct predicate or selector: its fields are what each thread shares.
+                foreach (MethodDefinitionHandle mh in tm.Reader.GetTypeDefinition(th).GetMethods())
+                    if (tm.Reader.GetString(tm.Reader.GetMethodDefinition(mh).Name).EndsWith("Invoke", StringComparison.Ordinal))
+                        ReportChanges(api, new MethodRef(tm, mh), new Dictionary<int, string> { [0] = "" });
+            }
+        }
+
+        void ReportChanges(string api, MethodRef body, Dictionary<int, string> roots)
+        {
+            if (_c.Changes1(body, roots) is { } chain)
+                Report($"the body given to {api} changes {chain}, on every thread at once");
+        }
+
+        // A call's first generic method argument, if it is a type of the
+        // analyzed modules.
+        (Module, TypeDefinitionHandle)? GenericArgument(int token)
+        {
+            EntityHandle handle = MetadataTokens.EntityHandle(token);
+            if (handle.Kind != HandleKind.MethodSpecification)
+                return null;
+            BlobReader blob = _m.Reader.GetBlobReader(_m.Reader.GetMethodSpecification((MethodSpecificationHandle)handle).Signature);
+            blob.ReadByte(); // 0x0A
+            if (blob.ReadCompressedInteger() < 1)
+                return null;
+            SignatureTypeCode code = blob.ReadSignatureTypeCode();
+            if (code == SignatureTypeCode.GenericTypeInstance)
+                code = blob.ReadSignatureTypeCode();
+            if (code != SignatureTypeCode.TypeHandle)
+                return null;
+            return _m.World.Type(_m.TypeName(blob.ReadTypeHandle()));
+        }
+
+        // A changes run: a call that changes what's shared.
+        void Change(FlowState s, Callee callee, V[] args, bool newobj, string type, string member)
+        {
+            if (s.Held > 0)
+                return;
+            V receiver = !newobj && callee.HasThis && args.Length > 0 ? Seen(s, args[0]) : V.Plain;
+            if (Guarded.Contains(type))
+            {
+                bool changes = type == "Arena"
+                    ? !ArenaReads.Contains(member) && !member.StartsWith("get_", StringComparison.Ordinal)
+                    : Changes.TryGetValue(type, out var set) && set.Contains(member);
+                if (changes && receiver.Kind == VKind.Shared && !newobj)
+                {
+                    Report(Describe(receiver.Key, callee.Name));
+                    return;
+                }
+                // ArenaList.Create(shared), Dict.Create(shared), list.Clone(shared):
+                // allocates in a shared arena given as an argument.
+                int first = !newobj && callee.HasThis ? 1 : 0;
+                if (member is "Create" or ".ctor" or "Clone")
+                    for (int a = first; a < args.Length; a++)
+                        if (Seen(s, args[a]) is { Kind: VKind.Shared } arg)
+                        {
+                            Report(Describe(arg.Key, callee.Name));
+                            return;
+                        }
+                return;
+            }
+            int shared = 0;
+            for (int a = 0; a < args.Length; a++)
+                if (Seen(s, args[a]).Kind == VKind.Shared)
+                    shared |= 1 << (newobj ? a + 1 : a);
+            if (shared == 0)
+                return;
+            foreach (MethodRef target in callee.Targets)
+                if (_c.ChangesShared(target, shared) is { } chain)
+                {
+                    string key = args.Select(a => Seen(s, a)).First(a => a.Kind == VKind.Shared).Key;
+                    Report(Describe(key, callee.Name + " -> " + chain[(chain.IndexOf(" (", StringComparison.Ordinal) + 2)..^1]));
+                    return;
+                }
+        }
+
+        // "list (ArenaList`1::Add)"; a callee's own report is "x (chain)".
+        static string Describe(string key, string chain) => $"{(key.Length == 0 ? "what it was given" : key)} ({chain})";
+    }
+
+    // The guarded fields of a closure (or of `this`) that a delegate's
+    // body reads or writes, as paths from the body's `this`: a field whose
+    // type is, or holds, an arena or collection of Guarded, reached
+    // directly or through the closure's links to others
+    // (ldarg.0; ldfld CS$<>8__locals1; ldfld list).
+    readonly Dictionary<MethodRef, List<string[]>> _fieldsUsed = new();
+    // Whether a method takes a lock itself (lock, Monitor.Enter, Lock.Enter,
+    // EnterScope, SpinLock.Enter).
+    readonly Dictionary<MethodRef, bool> _takesLock = new();
+    public bool TakesLock(MethodRef body)
+    {
+        if (_takesLock.TryGetValue(body, out bool known))
+            return known;
+        Instruction[] il = body.Module.Body(body.Handle);
+        bool takes = il is not null && il.Any(i => i.Op is 0x28 or 0x6F && LockEnters.Contains(body.Module.ResolveCallee(i.Token).Name));
+        return _takesLock[body] = takes;
+    }
+
+    public List<string[]> GuardedFieldsUsed(MethodRef body)
+    {
+        if (_fieldsUsed.TryGetValue(body, out var known))
+            return known;
+        var paths = new List<string[]>();
+        Module m = body.Module;
+        Instruction[] il = m.Body(body.Handle);
+        if (il is not null)
+            for (int n = 1; n < il.Length; n++)
+            {
+                if (il[n].Op is not (0x7B or 0x7C or 0x7D))
+                    continue;
+                // A store into the closure's own field (list = ... in the
+                // lambda): the value comes between, so by the field's owner.
+                if (il[n].Op == 0x7D)
+                {
+                    if (FieldOf(m, il[n].Token) is { } stored
+                        && stored.GetDeclaringType() == m.Reader.GetMethodDefinition(body.Handle).GetDeclaringType()
+                        && HoldsGuarded(m, stored.Signature))
+                    {
+                        string[] one = { m.Reader.GetString(stored.Name) };
+                        if (!paths.Any(p => p.SequenceEqual(one)))
+                            paths.Add(one);
+                    }
+                    continue;
+                }
+                // A link to the next field, not the end of a path.
+                if (n + 1 < il.Length && il[n + 1].Op is 0x7B or 0x7C)
+                    continue;
+                // Back through ldfld links to ldarg.0.
+                var path = new List<string>();
+                int k = n - 1;
+                while (k >= 0 && il[k].Op == 0x7B)
+                    k--;
+                if (k < 0 || il[k].Op != 0x02)
+                    continue;
+                bool whole = true;
+                for (int link = k + 1; link <= n; link++)
+                {
+                    FieldDefinition? f = FieldOf(m, il[link].Token);
+                    if (f is null)
+                    {
+                        whole = false;
+                        break;
+                    }
+                    path.Add(m.Reader.GetString(f.Value.Name));
+                    if (link == n && !HoldsGuarded(m, f.Value.Signature))
+                        whole = false;
+                }
+                if (whole && !paths.Any(p => p.SequenceEqual(path)))
+                    paths.Add(path.ToArray());
+            }
+        _fieldsUsed[body] = paths;
+        return paths;
+    }
+
+    // A field token's definition, in this module (a generic closure's
+    // field through its member reference).
+    static FieldDefinition? FieldOf(Module m, int token)
+    {
+        EntityHandle handle = MetadataTokens.EntityHandle(token);
+        if (handle.Kind == HandleKind.FieldDefinition)
+            return m.Reader.GetFieldDefinition((FieldDefinitionHandle)handle);
+        if (handle.Kind != HandleKind.MemberReference)
+            return null;
+        MemberReference r = m.Reader.GetMemberReference((MemberReferenceHandle)handle);
+        string name = m.Reader.GetString(r.Name);
+        if (m.World.Type(m.TypeName(r.Parent)) is not var (tm, th) || tm != m)
+            return null;
+        foreach (FieldDefinitionHandle fh in m.Reader.GetTypeDefinition(th).GetFields())
+            if (m.Reader.GetString(m.Reader.GetFieldDefinition(fh).Name) == name)
+                return m.Reader.GetFieldDefinition(fh);
+        return null;
+    }
+
+    // Whether a field holds a number, a bool, a char or a string (for a
+    // generic type's field, as its type arguments make it): a copy, not a
+    // way to what's shared.
+    public bool FieldIsData(Module m, int token)
+    {
+        EntityHandle handle = MetadataTokens.EntityHandle(token);
+        MetadataReader r = m.Reader;
+        if (handle.Kind == HandleKind.FieldDefinition)
+        {
+            BlobReader blob = r.GetBlobReader(r.GetFieldDefinition((FieldDefinitionHandle)handle).Signature);
+            blob.ReadByte();
+            return IsData(blob.ReadSignatureTypeCode());
+        }
+        if (handle.Kind != HandleKind.MemberReference)
+            return false;
+        MemberReference member = r.GetMemberReference((MemberReferenceHandle)handle);
+        BlobReader sig = r.GetBlobReader(member.Signature);
+        sig.ReadByte();
+        SignatureTypeCode code = sig.ReadSignatureTypeCode();
+        if (code != SignatureTypeCode.GenericTypeParameter)
+            return IsData(code);
+        int index = sig.ReadCompressedInteger();
+        if (member.Parent.Kind != HandleKind.TypeSpecification)
+            return false;
+        BlobReader spec = r.GetBlobReader(r.GetTypeSpecification((TypeSpecificationHandle)member.Parent).Signature);
+        if (spec.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
+            return false;
+        spec.ReadSignatureTypeCode();
+        spec.ReadTypeHandle();
+        int count = spec.ReadCompressedInteger();
+        if (index >= count)
+            return false;
+        for (int a = 0; a < index; a++)
+            SkipType(ref spec);
+        return IsData(spec.ReadSignatureTypeCode());
+    }
+
+    // Whether a call returns data (as FieldIsData), from its signature.
+    public bool ReturnsData(Module m, int token)
+    {
+        EntityHandle handle = MetadataTokens.EntityHandle(token);
+        MetadataReader r = m.Reader;
+        if (handle.Kind == HandleKind.MethodSpecification)
+            handle = r.GetMethodSpecification((MethodSpecificationHandle)handle).Method;
+        BlobHandle signature = handle.Kind switch
+        {
+            HandleKind.MethodDefinition => r.GetMethodDefinition((MethodDefinitionHandle)handle).Signature,
+            HandleKind.MemberReference => r.GetMemberReference((MemberReferenceHandle)handle).Signature,
+            _ => default,
+        };
+        if (signature.IsNil)
+            return false;
+        BlobReader blob = r.GetBlobReader(signature);
+        SignatureHeader header = blob.ReadSignatureHeader();
+        if (header.IsGeneric)
+            blob.ReadCompressedInteger();
+        blob.ReadCompressedInteger();
+        return IsData(blob.ReadSignatureTypeCode());
+    }
+
+    // Whether a type token names a number, bool, char or string (an array
+    // element's type).
+    public bool TypeIsData(Module m, int token)
+    {
+        EntityHandle handle = MetadataTokens.EntityHandle(token);
+        if (handle.Kind is not (HandleKind.TypeReference or HandleKind.TypeDefinition))
+            return false;
+        return m.TypeName(handle) is "System.Boolean" or "System.Char" or "System.SByte" or "System.Byte"
+            or "System.Int16" or "System.UInt16" or "System.Int32" or "System.UInt32" or "System.Int64"
+            or "System.UInt64" or "System.Single" or "System.Double" or "System.IntPtr" or "System.UIntPtr"
+            or "System.String";
+    }
+
+    static bool IsData(SignatureTypeCode code) => code is SignatureTypeCode.Boolean or SignatureTypeCode.Char
+        or SignatureTypeCode.SByte or SignatureTypeCode.Byte or SignatureTypeCode.Int16 or SignatureTypeCode.UInt16
+        or SignatureTypeCode.Int32 or SignatureTypeCode.UInt32 or SignatureTypeCode.Int64 or SignatureTypeCode.UInt64
+        or SignatureTypeCode.Single or SignatureTypeCode.Double or SignatureTypeCode.IntPtr or SignatureTypeCode.UIntPtr
+        or SignatureTypeCode.String;
+
+    static void SkipType(ref BlobReader blob)
+    {
+        SignatureTypeCode code = blob.ReadSignatureTypeCode();
+        switch (code)
+        {
+            case SignatureTypeCode.GenericTypeInstance:
+                blob.ReadSignatureTypeCode();
+                blob.ReadTypeHandle();
+                int count = blob.ReadCompressedInteger();
+                for (int a = 0; a < count; a++)
+                    SkipType(ref blob);
+                break;
+            case SignatureTypeCode.TypeHandle:
+                blob.ReadTypeHandle();
+                break;
+            case SignatureTypeCode.SZArray or SignatureTypeCode.Pointer or SignatureTypeCode.ByReference:
+                SkipType(ref blob);
+                break;
+            case SignatureTypeCode.GenericTypeParameter or SignatureTypeCode.GenericMethodParameter:
+                blob.ReadCompressedInteger();
+                break;
+            case SignatureTypeCode.RequiredModifier or SignatureTypeCode.OptionalModifier:
+                blob.ReadTypeHandle();
+                SkipType(ref blob);
+                break;
+            case SignatureTypeCode.Pinned or SignatureTypeCode.Sentinel:
+                SkipType(ref blob);
+                break;
+            case SignatureTypeCode.Array:
+            {
+                // int[,]: the element type, then the shape (ECMA-335 II.23.2.13).
+                SkipType(ref blob);
+                blob.ReadCompressedInteger(); // rank
+                int sizes = blob.ReadCompressedInteger();
+                for (int k = 0; k < sizes; k++)
+                    blob.ReadCompressedInteger();
+                int lowerBounds = blob.ReadCompressedInteger();
+                for (int k = 0; k < lowerBounds; k++)
+                    blob.ReadCompressedSignedInteger();
+                break;
+            }
+            case SignatureTypeCode.FunctionPointer:
+            {
+                // delegate*<int, int>: a whole method signature.
+                SignatureHeader header = blob.ReadSignatureHeader();
+                if (header.IsGeneric)
+                    blob.ReadCompressedInteger();
+                int parameters = blob.ReadCompressedInteger();
+                SkipType(ref blob); // the return type
+                for (int k = 0; k < parameters; k++)
+                    SkipType(ref blob);
+                break;
+            }
+        }
+    }
+
+    // A static of the module's own that holds a Guarded type and isn't
+    // [ThreadStatic]: its name, or null.
+    readonly Dictionary<(Module, int), string> _sharedStatics = new();
+    public string SharedStatic(Module m, int token)
+    {
+        if (_sharedStatics.TryGetValue((m, token), out string known))
+            return known;
+        string name = null;
+        // A generic type's static is named through a member reference: its
+        // definition in this module, if it's there.
+        if (FieldOf(m, token) is { } f)
+        {
+            bool threadStatic = false;
+            foreach (CustomAttributeHandle ah in f.GetCustomAttributes())
+            {
+                CustomAttribute a = m.Reader.GetCustomAttribute(ah);
+                EntityHandle type = a.Constructor.Kind switch
+                {
+                    HandleKind.MethodDefinition => m.Reader.GetMethodDefinition((MethodDefinitionHandle)a.Constructor).GetDeclaringType(),
+                    HandleKind.MemberReference => m.Reader.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent,
+                    _ => default,
+                };
+                threadStatic |= !type.IsNil && m.TypeName(type).EndsWith("ThreadStaticAttribute", StringComparison.Ordinal);
+            }
+            if (!threadStatic && HoldsGuarded(m, f.Signature))
+                name = m.Reader.GetString(f.Name);
+        }
+        _sharedStatics[(m, token)] = name;
+        return name;
+    }
+
+    // Whether a field's type is, or holds (in a field, a type argument), one of Guarded.
+    bool HoldsGuarded(Module m, BlobHandle signature)
+    {
+        BlobReader blob = m.Reader.GetBlobReader(signature);
+        blob.ReadByte(); // FIELD
+        return TypeHolds(m, ref blob, new HashSet<string>());
+    }
+
+    bool TypeHolds(Module m, ref BlobReader blob, HashSet<string> seen)
+    {
+        SignatureTypeCode code = blob.ReadSignatureTypeCode();
+        while (code is SignatureTypeCode.RequiredModifier or SignatureTypeCode.OptionalModifier)
+        {
+            blob.ReadTypeHandle();
+            code = blob.ReadSignatureTypeCode();
+        }
+        switch (code)
+        {
+            case SignatureTypeCode.GenericTypeInstance:
+            {
+                blob.ReadSignatureTypeCode();
+                string name = m.TypeName(blob.ReadTypeHandle());
+                bool holds = Guarded.Contains(Short(name)) || DefinitionHolds(name, seen);
+                int count = blob.ReadCompressedInteger();
+                for (int a = 0; a < count; a++)
+                    holds |= TypeHolds(m, ref blob, seen);
+                return holds;
+            }
+            case SignatureTypeCode.TypeHandle:
+            {
+                string name = m.TypeName(blob.ReadTypeHandle());
+                return Guarded.Contains(Short(name)) || DefinitionHolds(name, seen);
+            }
+            case SignatureTypeCode.SZArray or SignatureTypeCode.Pointer or SignatureTypeCode.ByReference:
+                return TypeHolds(m, ref blob, seen);
+            case SignatureTypeCode.GenericTypeParameter or SignatureTypeCode.GenericMethodParameter:
+                blob.ReadCompressedInteger();
+                return false;
+            default:
+                return false; // a primitive, string, object, an array with bounds (not here)
+        }
+    }
+
+    // Whether a type of the analyzed modules has a field that holds one.
+    bool DefinitionHolds(string typeName, HashSet<string> seen)
+    {
+        if (!seen.Add(typeName) || _world.Type(typeName) is not var (m, th))
+            return false;
+        foreach (FieldDefinitionHandle fh in m.Reader.GetTypeDefinition(th).GetFields())
+        {
+            FieldDefinition f = m.Reader.GetFieldDefinition(fh);
+            if (f.Attributes.HasFlag(System.Reflection.FieldAttributes.Static))
+                continue;
+            BlobReader blob = m.Reader.GetBlobReader(f.Signature);
+            blob.ReadByte();
+            if (TypeHolds(m, ref blob, seen))
+                return true;
+        }
+        return false;
+    }
+
+    static string Short(string typeName)
+    {
+        int dot = typeName.LastIndexOf('.');
+        return dot >= 0 ? typeName[(dot + 1)..] : typeName;
+    }
+
+    // An F# closure's constructor: ldarg.0; ldarg k; stfld F, for each k.
+    public Dictionary<int, string> CtorStores(MethodRef ctor)
+    {
+        if (_ctorStores.TryGetValue(ctor, out var known))
+            return known;
+        var stores = new Dictionary<int, string>();
+        Instruction[] il = ctor.Module.Body(ctor.Handle);
+        if (il is not null)
+            for (int n = 2; n < il.Length; n++)
+            {
+                if (il[n].Op != 0x7D || il[n - 2].Op != 0x02)
+                    continue;
+                int k = il[n - 1].Op switch
+                {
+                    0x03 => 1, 0x04 => 2, 0x05 => 3,
+                    0x0E or 0xFE09 => il[n - 1].Operand,
+                    _ => -1,
+                };
+                if (k < 1)
+                    continue;
+                EntityHandle handle = MetadataTokens.EntityHandle(il[n].Token);
+                MetadataReader r = ctor.Module.Reader;
+                string field = handle.Kind switch
+                {
+                    HandleKind.FieldDefinition => r.GetString(r.GetFieldDefinition((FieldDefinitionHandle)handle).Name),
+                    HandleKind.MemberReference => r.GetString(r.GetMemberReference((MemberReferenceHandle)handle).Name),
+                    _ => null,
+                };
+                if (field is not null)
+                    stores[k] = field;
+            }
+        _ctorStores[ctor] = stores;
+        return stores;
+    }
+}

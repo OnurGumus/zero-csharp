@@ -15,6 +15,7 @@
 // and so are stores of a string[] into an object[][].
 
 using System;
+using System.Collections.Generic;
 
 namespace CastsSample;
 
@@ -159,6 +160,12 @@ public static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static object Opaque(object o) => o;
 
+    static IEnumerable<string> Letters()
+    {
+        yield return "a";
+        yield return "b";
+    }
+
     enum OtherDay : int { }
     enum UnsignedByte : byte { }
     enum UnsignedShort : ushort { }
@@ -271,6 +278,11 @@ public static class Program
         // an IComparable<string>, which no variance makes an IComparable<int>.
         Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
             && !(circle is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
+        // ICollection<T> isn't variant, though the compiler marks it so for
+        // arrays: an iterator (an IEnumerable<string>) simply isn't one. This
+        // is what List<T>'s constructor asks, which then copies item by item
+        // (not done here: List<T> would grow this sample 15 KB on the R4).
+        Check("a sequence that isn't an ICollection<T>", !(Opaque(Letters()) is ICollection<string>));
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

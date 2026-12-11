@@ -265,7 +265,7 @@ namespace System.Runtime.CompilerServices
     // A method that must not allocate (malloc, new, box), or wait for a lock,
     // through anything it calls: one an interrupt or a signal can run in the
     // middle of malloc or of a lock's holder. scripts/no-alloc checks it.
-    [AttributeUsage(AttributeTargets.Method)]
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
     internal sealed class NoAllocAttribute : Attribute { }
 
     [AttributeUsage(AttributeTargets.Method)]

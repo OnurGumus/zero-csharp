@@ -15,7 +15,8 @@
 //
 //   allocates      newobj of a class, newarr, box, zerocore's allocators
 //                  (RuntimeExports.RhpNew*, NewArray), malloc, calloc,
-//                  realloc, free
+//                  realloc, free; Windows' HeapAlloc, LocalAlloc,
+//                  CoTaskMemAlloc, ... and their frees
 //   waits          Monitor, Lock, SemaphoreSlim, Thread.Sleep, Join, ...;
 //                  lib's lock internals (LockOwner, MonitorTable); a spin
 //                  lock (a loop back to Interlocked.CompareExchange(ref x,
@@ -152,7 +153,16 @@ sealed partial class NoAlloc
     // that allocates each time).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocatesEach = new();
 
-    static readonly HashSet<string> Allocators = new(StringComparer.Ordinal) { "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc" };
+    static readonly HashSet<string> Allocators = new(StringComparer.Ordinal)
+    {
+        "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc",
+        // Windows' heaps, which take the process heap's lock as malloc does.
+        "HeapAlloc", "HeapReAlloc", "HeapFree", "RtlAllocateHeap", "RtlReAllocateHeap", "RtlFreeHeap",
+        "LocalAlloc", "LocalReAlloc", "LocalFree", "GlobalAlloc", "GlobalReAlloc", "GlobalFree",
+        "CoTaskMemAlloc", "CoTaskMemRealloc", "CoTaskMemFree", "SysAllocString", "SysAllocStringLen",
+        "SysAllocStringByteLen", "SysReAllocString", "SysReAllocStringLen", "SysFreeString",
+        "_aligned_malloc", "_aligned_realloc", "_aligned_free", "_aligned_offset_malloc", "_aligned_offset_realloc",
+    };
     static readonly HashSet<string> Waits = new(StringComparer.Ordinal)
     {
         "Monitor::Enter", "Monitor::TryEnter", "Monitor::Wait", "Monitor::ReliableEnter",
@@ -276,6 +286,28 @@ sealed partial class NoAlloc
         if (definition.BaseType.IsNil)
             return name == "System.Object";
         return owner.TypeName(definition.BaseType) is not ("System.ValueType" or "System.Enum");
+    }
+
+    // Whether a type is a struct or an enum, from its definition in any
+    // module; false when not found (not proven).
+    bool IsValueType(Module m, EntityHandle type)
+    {
+        if (type.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference))
+            return false;
+        string name = m.TypeName(type);
+        Module owner = m;
+        TypeDefinitionHandle handle;
+        if (type.Kind == HandleKind.TypeDefinition)
+            handle = (TypeDefinitionHandle)type;
+        else if (_world.Type(name) is var (tm, th))
+            (owner, handle) = (tm, th);
+        else
+            return false;
+        if (name is "System.ValueType" or "System.Enum")
+            return false;
+        TypeDefinition definition = owner.Reader.GetTypeDefinition(handle);
+        return (definition.Attributes & TypeAttributes.Interface) == 0 && !definition.BaseType.IsNil
+            && owner.TypeName(definition.BaseType) is "System.ValueType" or "System.Enum";
     }
 
     // A fixed point: a method does it if it does directly, or a callee does.
@@ -407,10 +439,11 @@ sealed partial class NoAlloc
                     // compare with null): the compiler folds the box away.
                     // Not `value is IFormattable f`, which keeps the box.
                     // unbox.any only to the boxed type or a value type: to
-                    // a class it is castclass and keeps the box (`(T)(object)x`
-                    // with T object).
+                    // a class, an interface, System.ValueType or System.Enum
+                    // it is castclass and keeps the box (`(T)(object)x` with
+                    // T object, `(IComparable)(object)x`).
                     bool Unboxes(Instruction unbox) => unbox.Op == 0xA5
-                        && (unbox.Token == i.Token || IsClass(m, MetadataTokens.EntityHandle(unbox.Token)) == false);
+                        && (unbox.Token == i.Token || IsValueType(m, MetadataTokens.EntityHandle(unbox.Token)));
                     if (n + 1 < il.Length && (Unboxes(il[n + 1])
                         || il[n + 1].Op == 0x75 && n + 2 < il.Length && (il[n + 2].Op is 0x2C or 0x2D or 0x39 or 0x3A
                             || Unboxes(il[n + 2])

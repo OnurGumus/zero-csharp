@@ -33,8 +33,8 @@ namespace System.Runtime
 #if WASM || LLP64 || ZERO_DOTNET
         // Only Linux, Android and macOS mark their handlers (win/runtime.c
         // marks Windows' itself); no pthread_self to import elsewhere.
-        internal static void EnterHandler() { }
-        internal static void LeaveHandler() { }
+        internal static int EnterHandler() => 0;
+        internal static void LeaveHandler(int slot) { }
         internal static bool InHandler() => false;
 #else
         [DllImport("libc"), SuppressGCTransition]
@@ -45,48 +45,67 @@ namespace System.Runtime
         // (EnterHandler, LeaveHandler). Not a thread static: the first read
         // on a thread would calloc its storage. Not the signal mask either:
         // a program may block these signals on its threads for good. A
-        // program's own signal handlers aren't marked. 64 threads at once at
-        // most; one past them goes unmarked.
-        private unsafe struct HandlerThreads { public fixed long Ids[64]; }
+        // program's own signal handlers aren't marked.
+        // One slot per thread: a handler called inside another on the same
+        // thread (ArenaGuard's passing a fault on to Faults', or a fault in
+        // a handler) finds its thread there and takes none. Each handler
+        // frees the slot it took by its number, so one that runs between a
+        // read and a clear of another's can't free the wrong one.
+        // With all 64 taken, the thread is counted in s_unmarked instead,
+        // and while that isn't 0 every thread counts as inside a handler:
+        // a failed check anywhere ends the program, as in a handler, rather
+        // than letting the unmarked one make its exception.
+        private const int Slots = 64;
+        private const int AlreadyMarked = -1, Unmarked = -2;
+        private unsafe struct HandlerThreads { public fixed long Ids[Slots]; }
         private static HandlerThreads s_handlerThreads;
+        private static int s_unmarked;
 
-        internal static unsafe void EnterHandler()
+        // The slot taken, for LeaveHandler.
+        internal static unsafe int EnterHandler()
         {
             long me = pthread_self();
             fixed (long* ids = s_handlerThreads.Ids)
             {
-                for (int i = 0; i < 64; i++)
-                {
-                    if (System.Threading.Interlocked.CompareExchange(ref ids[i], me, 0) == 0)
-                        return;
-                }
-            }
-        }
-
-        internal static unsafe void LeaveHandler()
-        {
-            long me = pthread_self();
-            fixed (long* ids = s_handlerThreads.Ids)
-            {
-                for (int i = 0; i < 64; i++)
+                // Only this thread writes its own number in or out.
+                for (int i = 0; i < Slots; i++)
                 {
                     if (System.Threading.Volatile.Read(ref ids[i]) == me)
-                    {
-                        System.Threading.Volatile.Write(ref ids[i], 0);
-                        return;
-                    }
+                        return AlreadyMarked;
+                }
+                for (int i = 0; i < Slots; i++)
+                {
+                    if (System.Threading.Interlocked.CompareExchange(ref ids[i], me, 0) == 0)
+                        return i;
                 }
             }
+            System.Threading.Interlocked.Increment(ref s_unmarked);
+            return Unmarked;
+        }
+
+        internal static unsafe void LeaveHandler(int slot)
+        {
+            if (slot == Unmarked)
+            {
+                System.Threading.Interlocked.Decrement(ref s_unmarked);
+                return;
+            }
+            if (slot < 0)
+                return;
+            fixed (long* ids = s_handlerThreads.Ids)
+                System.Threading.Volatile.Write(ref ids[slot], 0);
         }
 
         // For CatchFrames.Fail (through Faults): whether this thread is
-        // inside a marked handler.
+        // inside a marked handler, or some thread in an unmarked one.
         internal static unsafe bool InHandler()
         {
+            if (System.Threading.Volatile.Read(ref s_unmarked) != 0)
+                return true;
             long me = pthread_self();
             fixed (long* ids = s_handlerThreads.Ids)
             {
-                for (int i = 0; i < 64; i++)
+                for (int i = 0; i < Slots; i++)
                 {
                     if (System.Threading.Volatile.Read(ref ids[i]) == me)
                         return true;

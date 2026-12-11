@@ -106,6 +106,31 @@ Arena.DebugChecks: an ArenaList was used by two threads at once. Give each threa
 Give each thread its own arena and list instead (a `Parallel.For` iteration can use `Arena.Scratch`,
 which is per thread), and gather the results after the loop.
 
+The build sees most of these before the program runs. Warning ZERO028 reports, in C# and F#, an
+arena, `ArenaList` or `Dict` that a `Parallel.For` or parallel query (`Where`, `Select`) body adds
+to, grows, removes from or allocates in, when every thread reaches the same one (through the state,
+a captured variable or a static field), outside a `lock`; and one that a lambda given to `Task.RunOnThread`
+captures, which the method uses again before it waits for that thread:
+
+```text
+Program.cs(25,9): warning ZERO028: Program.UsedBeforeWait uses list after giving
+  it to a thread (Task.RunOnThread), before waiting for that thread. ...
+Program.cs(79,9): warning ZERO028: Program.AddsThroughStrDict the body given to
+  Parallel.For changes state (StrDict`1::Set -> StrDict`1::Grow ->
+  Arena::AllocArray), on every thread at once. ...
+```
+
+It follows the body into what it calls, `lib/`'s code included (above, a `StrDict` growing into its
+arena), but not through a delegate or an interface. Static fields count in the body's own code,
+not in code it calls; a `[ThreadStatic]` one is each thread's own and isn't reported. A
+`Monitor.TryEnter` doesn't count as a lock, since the check doesn't see which branch has it, and
+neither does `SemaphoreSlim`, which in zero mode is for one thread's fibers. A use after
+`Task.RunOnThread` under a `lock` isn't reported when the thread's lambda takes a lock too: the check
+takes it to be the same one, and doesn't follow which lock it is. Reading from every thread, and each thread writing its own
+item in place (`list.Set(i, x)`, a span's `[i]`), is fine and isn't reported. Not on .NET.
+`<ZeroThreadCaptureCheck>false</ZeroThreadCaptureCheck>` turns the check off,
+`<NoWarn>$(NoWarn);ZERO028</NoWarn>` only the warning.
+
 Here a list is used after its arena was reset:
 
 <!-- sample: samples/Guards.cs list-after-reset -->

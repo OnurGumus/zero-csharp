@@ -2152,7 +2152,14 @@ public class ZeroFSharpNative : Task
     // As scripts/no-alloc/Program.cs: native functions that allocate, and
     // that block, by import name.
     private static readonly HashSet<string> HandlerAllocators = new HashSet<string>(StringComparer.Ordinal)
-        { "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc" };
+    {
+        "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc",
+        "HeapAlloc", "HeapReAlloc", "HeapFree", "RtlAllocateHeap", "RtlReAllocateHeap", "RtlFreeHeap",
+        "LocalAlloc", "LocalReAlloc", "LocalFree", "GlobalAlloc", "GlobalReAlloc", "GlobalFree",
+        "CoTaskMemAlloc", "CoTaskMemRealloc", "CoTaskMemFree", "SysAllocString", "SysAllocStringLen",
+        "SysAllocStringByteLen", "SysReAllocString", "SysReAllocStringLen", "SysFreeString",
+        "_aligned_malloc", "_aligned_realloc", "_aligned_free", "_aligned_offset_malloc", "_aligned_offset_realloc",
+    };
     private static readonly HashSet<string> HandlerNativeWaits = new HashSet<string>(StringComparer.Ordinal)
     {
         "pthread_mutex_lock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_join",

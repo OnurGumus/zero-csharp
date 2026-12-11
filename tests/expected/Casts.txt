@@ -4,7 +4,7 @@ PASS (T)x (5 checks)
 PASS generics (4 checks)
 PASS structs (3 checks)
 PASS enums (8 checks)
-PASS arrays (11 checks)
+PASS arrays (12 checks)
 PASS interface calls (7 checks)
 PASS delegates (3 checks)
 

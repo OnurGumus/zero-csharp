@@ -2541,6 +2541,11 @@ case "$TARGET" in
         echo "[dotnet] sdk/ZeroCSharp.Bitcode -> $PAYLOAD_DIR/tools/zero-bitcode"
         dotnet publish sdk/ZeroCSharp.Bitcode -c Release -o "$PAYLOAD_DIR/tools/zero-bitcode" -v q -nologo
         rm -f "$PAYLOAD_DIR/tools/zero-bitcode/"*.pdb
+        # zero-fsshapes, which writes the shapes of an F# project's [<Shape>]
+        # types before fsc compiles it, with its own F# compiler service.
+        echo "[dotnet] sdk/ZeroCSharp.FSharpShapes -> $PAYLOAD_DIR/tools/zero-fsshapes"
+        dotnet publish sdk/ZeroCSharp.FSharpShapes -c Release -o "$PAYLOAD_DIR/tools/zero-fsshapes" -v q -nologo
+        rm -f "$PAYLOAD_DIR/tools/zero-fsshapes/"*.pdb
         # The [LibraryImport] generator, which the C# compiler loads.
         echo "[dotnet] sdk/ZeroCSharp.LibraryImport -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.LibraryImport -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo

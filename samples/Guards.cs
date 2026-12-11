@@ -59,6 +59,7 @@ public static class Program
             Console.WriteLine("  fault-null           a null dereference after a Catch.Run, outside it");
             Console.WriteLine("  fault-divide         an integer division by zero after a Catch.Run, outside it");
             Console.WriteLine("  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)");
+            Console.WriteLine("  signal-handlers-full a failed check in a 65th thread's SIGSEGV handler, 64 others in theirs (Linux, macOS)");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
             Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
@@ -184,6 +185,7 @@ public static class Program
             case "fault-null": FaultNull(); break;
             case "fault-divide": FaultDivide(Opaque(0)); break;
             case "signal-sent": SignalSent(); break;
+            case "signal-handlers-full": SignalHandlersFull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
             case "throw-in-parallel-for": ThrowInParallelFor(); break;
             case "threads-list": ThreadsList(); break;
@@ -774,6 +776,58 @@ public static class Program
 
     [DllImport("*")]
     static safe extern int raise(int signal);
+
+    // zerocore marks a thread inside a fault's signal handler, in 64 slots,
+    // so that a failed check there ends the program instead of making its
+    // exception (malloc may be in the middle of an update). The program's
+    // own SIGSEGV handler, which Catch.Run's passes sent signals on to, holds
+    // 64 threads in it; then a 65th thread gets no slot, and a failed check
+    // in its handler, inside a Catch.Run, must still stop the program.
+    static int s_inHandlers;
+
+    static void SignalHandlersFull()
+    {
+        // Constant false on the one-thread builds (-d WASM: microcontrollers,
+        // WebAssembly, DOS, the C64), so 64 threads cost them no flash.
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsAndroid())
+            return;
+        unsafe
+        {
+            // SAFETY: a whole struct sigaction, in this system's layout, with
+            // a handler that takes the signal number alone (no SA_SIGINFO).
+            byte* action = stackalloc byte[256];
+            new Span<byte>(action, 256).Clear();
+            delegate* unmanaged<int, void> handler = &OnSignalHeld;
+            *(void**)(action + (OperatingSystem.IsAndroid() ? 8 : 0)) = handler;
+            sigaction(11, action, null);
+        }
+        // Catch.Run's handler goes in front of it.
+        Catch.Run(static () => { });
+        // RunOnThread's 64 workers, then this thread.
+        for (int i = 0; i < 64; i++)
+            System.Threading.Tasks.Task.RunOnThread(static () => { raise(11); });
+        while (System.Threading.Volatile.Read(ref s_inHandlers) < 64)
+            usleep(1000);
+        raise(11);
+        Console.WriteLine("The failed check was caught in an unmarked handler");
+    }
+
+    [UnmanagedCallersOnly]
+    static void OnSignalHeld(int signal)
+    {
+        if (System.Threading.Interlocked.Increment(ref s_inHandlers) <= 64)
+        {
+            while (true)
+                usleep(100_000);
+        }
+        Catch.Run(static () => { int[] two = new int[2]; s_faultSink = two[Opaque(5)]; });
+    }
+
+    [DllImport("*")]
+    static unsafe extern int sigaction(int signal, void* action, void* previous);
+
+    [DllImport("*")]
+    static safe extern int usleep(uint microseconds);
 
     // A type whose static constructor throws.
     static class Settings

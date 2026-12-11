@@ -108,6 +108,10 @@ Report test results as they were: what ran, on which targets, what failed, what 
   handlers) must not allocate or take a lock through anything they call. Mark a new signal handler.
   `check.sh --summary` writes what programs' handlers are checked against (SDK warning ZERO027),
   into the payload; a change to what a public method allocates changes what users are warned about.
+- **Arenas and collections shared between threads** (`scripts/thread-capture/check.sh`, CI): a
+  captured arena/`ArenaList`/`Dict` used after `Task.RunOnThread` before the wait, or changed by a
+  `Parallel.For`/parallel query body on every thread, outside a lock. The same files are compiled
+  into zero-bitcode for SDK warning ZERO028; `--self-test` checks the check.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.
 - **`dotnet/known-differences*.txt`.** Only where .NET is the one that differs or can't do it,

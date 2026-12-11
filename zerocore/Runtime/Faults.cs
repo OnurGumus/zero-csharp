@@ -501,10 +501,10 @@ namespace System.Runtime
         [UnmanagedCallersOnly, NoAlloc, NoLock]
         private static void OnSignal(int signal, byte* information, byte* context)
         {
-            SignalChain.EnterHandler();
+            int slot = SignalChain.EnterHandler();
             if (!Take(signal, information, context))
                 PassOn(signal, information, context);
-            SignalChain.LeaveHandler();
+            SignalChain.LeaveHandler(slot);
         }
 
         // Whether the fault was this code's, and the thread made to throw.

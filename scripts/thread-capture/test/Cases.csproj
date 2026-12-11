@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The self-test of check.sh: the cases, compiled against zerocore and lib/ (see Directory.Build.props). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Cases.cs" />
+    <ProjectReference Include="../../../lib/BflatLib.csproj" />
+    <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
+  </ItemGroup>
+</Project>

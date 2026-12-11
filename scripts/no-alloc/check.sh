@@ -8,8 +8,8 @@
 #         scripts/no-alloc/check.sh --summary <payload>
 #                 writes <payload>/no-alloc/<build>.txt for the SDK's ZERO027
 #         scripts/no-alloc/check.sh --self-test
-#                 builds test/Cases.cs and checks that exactly the reports in
-#                 test/expected.txt come out
+#                 builds test/Cases.cs and test/FsCases.fs and checks
+#                 that exactly the reports in test/expected.txt come out
 # Needs:  the .NET 10 SDK (or newer).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -59,10 +59,25 @@ fi
 if [ "${1:-}" = --self-test ]; then
     dotnet build "$here/test/Cases.csproj" -v quiet -nologo > "$work/cases.log" 2>&1 || { cat "$work/cases.log"; exit 2; }
     cases=$here/test/obj/Cases/bin/Debug/net10.0
+    # The F# cases, built outside the repository as NoAlloc is.
+    mkdir "$work/fs"
+    cp "$here/test/FsCases.fs" "$work/fs/"
+    cat > "$work/fs/FsCases.fsproj" <<'PROJ'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="FsCases.fs" />
+  </ItemGroup>
+</Project>
+PROJ
+    dotnet build "$work/fs" -c Release -o "$work/fs/out" -v quiet -nologo > "$work/fscases.log" 2>&1 || { cat "$work/fscases.log"; exit 2; }
     : > "$work/none.txt"
     dotnet "$work/out/NoAlloc.dll" "$work/none.txt" \
-        "$cases/System.Private.CoreLib.dll" "$cases/BflatLib.dll" "$cases/Cases.dll" \
-        | grep -E "^(Cases|Throwing)::" > "$work/reports.txt" || true
+        "$cases/System.Private.CoreLib.dll" "$cases/BflatLib.dll" "$cases/Cases.dll" "$work/fs/out/FsCases.dll" \
+        | grep -E "^(Cases|Throwing|FsCases)::" > "$work/reports.txt" || true
     if diff -u "$here/test/expected.txt" "$work/reports.txt"; then
         echo "ok: the self-test's $(wc -l < "$here/test/expected.txt" | tr -d ' ') reports, and nothing on the cases that are fine"
         exit 0

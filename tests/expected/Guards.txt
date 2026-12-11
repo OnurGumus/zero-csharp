@@ -32,6 +32,7 @@ Usage: Guards <case>, where the case is one of:
   fault-null           a null dereference after a Catch.Run, outside it
   fault-divide         an integer division by zero after a Catch.Run, outside it
   signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)
+  signal-handlers-full a failed check in a 65th thread's SIGSEGV handler, 64 others in theirs (Linux, macOS)
   throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run
   throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run
   threads-list         one List added to from every thread of a Parallel.For (DebugChecks)

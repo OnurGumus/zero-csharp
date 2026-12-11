@@ -462,7 +462,7 @@ public partial struct Arena
         {
             // A failed check from here on ends the program without making
             // its exception (CatchFrames.Fail).
-            SignalChain.EnterHandler();
+            int slot = SignalChain.EnterHandler();
             // SAFETY: the system passes its siginfo_t. The list is read
             // without the lock: the thread that faulted may hold it, and an
             // entry only ever grows. The count first, then the list, both
@@ -482,7 +482,7 @@ public partial struct Arena
                 byte* previous = s_previousActions + (signal == SegmentationFault ? 0 : ActionRoom);
                 SignalChain.PassOn(signal, information, context, previous, s_layout);
             }
-            SignalChain.LeaveHandler();
+            SignalChain.LeaveHandler(slot);
         }
     }
 
