@@ -154,6 +154,28 @@ sealed class VC : VBase, IOut<string>
     public string Get() => null;
 }
 
+// IM on a CM runs BM's explicit IM.M, not AM's public M: the base that
+// lists the interface maps it explicitly before any method by name.
+interface IM
+{
+    int M();
+}
+
+class AM
+{
+    internal AM() { }
+    public virtual int M() => 1;
+}
+
+abstract class BM : AM, IM
+{
+    int IM.M() => 2;
+}
+
+sealed class CM : BM, IM
+{
+}
+
 class ChainNode
 {
     public int Tag;
@@ -466,4 +488,7 @@ static class Heap
     // Variance isn't modelled: the type test can't say no.
     [ProveFails("skipped: a type test (IOut")]
     static bool NotAnOutOfObject(VBase b) => b is not IOut<object>;
+
+    [Prove]
+    static bool ExplicitInBase() => ((IM)new CM()).M() == 2;
 }

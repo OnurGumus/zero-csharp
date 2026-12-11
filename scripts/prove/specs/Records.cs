@@ -257,6 +257,23 @@ static class NullChecks
     [Prove]
     static bool NamedLikeOperator(op_EqualityRecord r) => (r != null) == (r is not null);
 
+    // `null != s`: null loaded first, still only a null test.
+    static int WeighReversed(Sack s)
+    {
+        Contract.Requires(null != s);
+        return 1;
+    }
+
+    [Prove]
+    static bool WeighReversedKeepsLink(Link l)
+    {
+        if (l == null)
+            return true;
+        int v = l.Value;
+        WeighReversed(new Sack(l));
+        return l.Value == v;
+    }
+
     [ProveFails("skipped: the static constructor of Counted")]
     static bool CountedNullTest(Counted c) => (c == null) == (c is null);
 }

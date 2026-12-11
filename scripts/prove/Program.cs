@@ -1603,8 +1603,14 @@ sealed class Proof(World world, int nativeWidth)
                 continue;
             var blob = m.R.GetBlobReader(a.Value);
             blob.ReadUInt16();  // prolog
-            string friend = blob.ReadSerializedString()?.Split(',')[0].Trim();
-            if (!world.Modules.Any(x => x.R.IsAssembly && string.Equals(x.R.GetString(x.R.GetAssemblyDefinition().Name), friend, StringComparison.OrdinalIgnoreCase)))
+            // "Name" or "Name, PublicKey=...": a strong-named friend is that
+            // name with that key; one of the name but another key is not it.
+            string[] parts = (blob.ReadSerializedString() ?? "").Split(',');
+            string friend = parts[0].Trim();
+            string key = parts.Skip(1).Select(p => p.Trim()).FirstOrDefault(p => p.StartsWith("PublicKey=", StringComparison.OrdinalIgnoreCase))?["PublicKey=".Length..];
+            if (!world.Modules.Any(x => x.R.IsAssembly && x.R.GetAssemblyDefinition() is var ad
+                    && string.Equals(x.R.GetString(ad.Name), friend, StringComparison.OrdinalIgnoreCase)
+                    && (key is null || string.Equals(Convert.ToHexString(x.R.GetBlobBytes(ad.PublicKey)), key, StringComparison.OrdinalIgnoreCase))))
                 all = false;
         }
         return _friendsRead[m] = all;
@@ -1638,6 +1644,9 @@ sealed class Proof(World world, int nativeWidth)
         }
         return true;
     }
+
+    static string MethodName(string key)
+        => key[(key.IndexOf("::", StringComparison.Ordinal) + 2)..key.IndexOf('(')];
 
     // The method a virtual call on an object of exactly `type` runs.
     Callee Override(Callee callee, string type)
@@ -1693,6 +1702,13 @@ sealed class Proof(World world, int nativeWidth)
                     }
                     next = new(own, own.Key, [], callee.MethodArgs, current.Sig, true);
                 }
+                // A slot a .override filled with a method of another name
+                // (B.G for A.F): a later override of that name by name may or
+                // may not take A.F over too (PreserveBaseOverrides).
+                if (next is null && current.Key != callee.Key && MethodName(current.Key) != name
+                    && world.ByKey(World.Key(chain[i], MethodName(current.Key), current.Sig)) is { } renamed
+                    && (renamed.M.R.GetMethodDefinition(renamed.H).Attributes & MethodAttributes.Virtual) != 0)
+                    throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs (a renamed override)");
                 if (next is not null)
                     current = next;
             }
@@ -1720,6 +1736,14 @@ sealed class Proof(World world, int nativeWidth)
                 {
                     if (!world.Types.TryGetValue(b, out var bd) || bd is not var (bm, bh))
                         break;
+                    // A base's own mapping: its explicit implementation first.
+                    if (b != t)
+                        foreach (var ih in bm.R.GetTypeDefinition(bh).GetMethodImplementations())
+                        {
+                            var impl = bm.R.GetMethodImplementation(ih);
+                            if (world.Resolve(bm, impl.MethodDeclaration).Key == callee.Key)
+                                return Slot(world.Resolve(bm, impl.MethodBody) with { MethodArgs = callee.MethodArgs });
+                        }
                     // Implicitly, only a public virtual method implements it
                     // (a non-public one hides nothing from the interface).
                     if (world.ByKey(World.Key(b, name, callee.Sig)) is { } own
@@ -2218,12 +2242,17 @@ sealed class Proof(World world, int nativeWidth)
         {
             var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
             var landings = BranchTargets(il);
-            int op = 0;
+            int op = 0, before = 0, opAt = -1;
             while (!writes && il.RemainingBytes > 0)
             {
-                // A record's == or != with null just before, on every way
-                // there (no branch lands on the call): a null test.
-                bool afterNull = op == (int)ILOpCode.Ldnull && !landings.Contains(il.Offset);
+                // A record's == or != with null as one operand, on every way
+                // there (no branch lands between): a null test. `x == null`
+                // loads null last; `null == x` first, then a plain load.
+                bool plainLoad = op is (>= (int)ILOpCode.Ldarg_0 and <= (int)ILOpCode.Ldloc_3) or (int)ILOpCode.Ldarg_s or (int)ILOpCode.Ldloc_s;
+                bool afterNull = !landings.Contains(il.Offset)
+                    && (op == (int)ILOpCode.Ldnull || before == (int)ILOpCode.Ldnull && plainLoad && !landings.Contains(opAt));
+                before = op;
+                opAt = il.Offset;
                 op = il.ReadByte();
                 if (op == 0xFE)
                     op = 0xFE00 | il.ReadByte();
