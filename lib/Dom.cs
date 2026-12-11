@@ -1,7 +1,7 @@
 // The DOM of the web page a WebAssembly module runs in, as web/zero-dom.js
 // offers it to the module.
 //
-// A page module (docs/how-to/make-web-components.md) is C# compiled to a
+// A page module (docs/how-to/web/make-web-components.md) is C# compiled to a
 // WebAssembly module that stays loaded in a page: the page calls its exports
 // when one of its custom elements is added or removed and when the user
 // clicks, and the module changes the page through these imports. Nodes are

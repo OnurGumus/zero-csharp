@@ -12,7 +12,7 @@
     <Authors>Zero C# contributors</Authors>
     <Description>Andrej Karpathy's stories260K, a 260,000-parameter language model trained on children's stories, and its 512-token tokenizer, compiled in for zero-mode C# programs: Llama.Create(Stories260K.Model, Stories260K.Tokenizer, arena). dotnet new zerollama makes a program that tells stories with it.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/how-to/run-a-language-model.html</PackageProjectUrl>
+    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/how-to/speed/run-a-language-model.html</PackageProjectUrl>
     <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
     <PackageTags>llama;language-model;tinystories;native;zero</PackageTags>
   </PropertyGroup>

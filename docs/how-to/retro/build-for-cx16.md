@@ -5,14 +5,15 @@ index: 4
 
 # Build for the Commander X16
 
-`./build.sh --cx16` compiles a sample, `lib/` and zerocore to a `.prg` file for a
-[Commander X16](https://www.commanderx16.com/): a 65C02 at 8 MHz with 512 KB of ROM, 2 MB of banked
-RAM and the VERA video chip. It is the Commodore 64 pipeline with another memory map: the same C#,
-compiled to LLVM bitcode, rewritten for 16-bit addresses and compiled by llvm-mos, which has a `cx16`
-platform. [Build for the Commodore 64](build-for-c64.html) explains the pipeline and its limits.
+**This target is community-maintained,** by [AMersch](https://github.com/AMersch), and **CI doesn't
+run it**: its tests need x16emu and the X16's ROM. The SDK's own tests build a program for it, but
+changes to the C64's runtime aren't carried over by themselves, so it can fall behind.
 
-**This target is community-maintained,** by [AMersch](https://github.com/AMersch). CI doesn't wait for it
-(its tests need x16emu and the X16's ROM), and changes to the C64's runtime aren't carried over by themselves.
+A [Commander X16](https://www.commanderx16.com/) is a 65C02 at 8 MHz with 512 KB of ROM, 2 MB of
+banked RAM and the VERA video chip. It takes the Commodore 64's road with another memory map: the
+same C#, compiled to LLVM bitcode, rewritten for 16-bit addresses and compiled by llvm-mos, which has
+a `cx16` platform. [Build for the Commodore 64](build-for-c64.html) and
+[Fit in 50 KB](fit-in-50-kb.html) cover what the two share.
 
 The X16 has far more memory than a C64 (512 KB of banked RAM as the emulator starts, up to 2 MB), but a
 program's pointers are 16 bits, so what it can address directly is the fixed RAM from $0801 to $9EFF:
@@ -35,9 +36,8 @@ doesn't download it, but says whether it and its ROM are found. Put it on the `P
 ## From a project (`dotnet build`)
 
 The SDK builds for the X16 as for the C64: `dotnet build -p:ZeroTarget=cx16` makes
-`bin/Debug/<framework>/cx16/NAME.prg`, and, for a program whose code doesn't fit the fixed RAM, a `.BNK` file
-next to it, which belongs with it on the disk. The target is in the SDK packages from
-0.18.0 on:
+`bin/Debug/zero03/cx16/NAME.prg`, and, for a program whose code doesn't fit the fixed RAM, a `.BNK`
+file next to it, which belongs with it on the disk:
 
 ```bash
 dotnet new zero -o Hello && cd Hello
@@ -45,12 +45,12 @@ dotnet build -p:ZeroTarget=cx16
 x16emu -prg bin/Debug/zero03/cx16/Hello.prg -run -fsroot bin/Debug/zero03/cx16
 ```
 
-`dotnet run` doesn't start an emulator. The first build downloads NativeAOT-LLVM and llvm-mos into the user's
-cache. On a Mac, NativeAOT-LLVM runs in a container: the `docker` command must be there (Docker Desktop, Colima,
-or a `docker` link to Podman), and the project and the package cache must be in folders it can mount. The
-X16's classes (`CX16`, which holds `Bitmap`, `Tiles`, `Affine`, `Fm` and `Pcm`, and `Banks` and `Disk`) are in the package's
-library; calling them in a program built for another target fails at the link. Linux arm64 can't build for the
-X16 (llvm-mos has no build for it).
+`dotnet run` doesn't start an emulator. The first build downloads NativeAOT-LLVM and llvm-mos; on a
+Mac it needs Docker, and Linux arm64 can't build for the X16
+([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
+The X16's classes (`CX16`, which holds `Bitmap`, `Tiles`, `Affine`, `Fm` and `Pcm`, and `Banks` and
+`Disk`) are in the package's library; calling them in a program built for another target fails at
+the link.
 
 ## The machine, from C#
 
@@ -733,16 +733,7 @@ Only code moves: the data, the heap and the stack stay in fixed RAM. The data ba
 start after the code banks, so such a program has that many fewer. A program that fits has no `.BNK`
 file, and nothing is different. The work is in `sdk/ZeroCSharp.Bitcode/X16.cs`.
 
-An X16 has no standard output and no exit code, so `run.sh --cx16` uses the emulator's debug
-registers, which `cx16/runtime.c` finds by reading $9FBE and $9FBF ("1" and "6" in the emulator):
-
-- **Output:** every character a program prints is also written to $9FBB, which the emulator prints on its
-  standard output as it is.
-- **Exit code:** written to $9FB9, which the emulator reports as `User debug 1: $xx`. `cx16/watch.py`
-  ends the emulator when it sees it, with the code as its own exit code. A run that hasn't finished
-  after `X16_TIMEOUT` seconds (default 600) is stopped and exits with 124.
-- **Input:** the emulator can't type into the keyboard, so the text goes into a cartridge image
-  (`-cartbin`, ROM bank 32) that `cx16/runtime.c` reads instead of the keyboard, in the emulator only.
-
-On a real X16 these registers aren't there: the runtime leaves them alone, and a program ends at BASIC's
-`READY.`.
+An X16 has no standard output and no exit code, so `run.sh --cx16` reads the emulator's debug
+registers, which `cx16/runtime.c` writes each character and the exit code to, and feeds input through
+a cartridge image; `cx16/run.sh` and `cx16/watch.py` have the details. On a real X16 those registers
+aren't there: the runtime leaves them alone, and a program ends at BASIC's `READY.`.

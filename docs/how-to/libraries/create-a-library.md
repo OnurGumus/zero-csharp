@@ -214,7 +214,7 @@ public static ArenaList<Point> Corners(Rect rect, Arena arena)
 **Return errors, don't throw them.** A `throw` in a library ends the program that called it, unless
 the program runs the call in [`Catch.Run`](../errors/recover-from-errors.html), which costs it more code and
 skips the `finally` blocks in between. Return a `bool` with an `out` value, or a
-[union](../../concepts/limits.html) of a result and an error, and let the program decide.
+[union](../../concepts/what-works.html#unions) of a result and an error, and let the program decide.
 
 **Keep helpers `internal`.** Programs can't see `internal` members, so the library can change them
 without breaking anyone:

@@ -5,49 +5,45 @@ index: 4
 
 # Run it on WebAssembly
 
-The same program, unchanged, builds as a WebAssembly module for WASI. bflat itself can't target
-WebAssembly, so this build takes a different compiler for the last step: NativeAOT-LLVM turns the IL
-into LLVM bitcode, and the WASI SDK's clang links it with WASI's C library.
+The same program, unchanged, builds as a WebAssembly module for WASI, which wasmtime runs. bflat
+itself can't target WebAssembly, so this build takes a different compiler for the last step:
+NativeAOT-LLVM turns the IL into LLVM bitcode, and the WASI SDK's clang links it with WASI's C
+library.
 
-## Get the toolchain
+## With dotnet
+
+From the next SDK release, a project builds for WebAssembly with `ZeroTarget=wasm`, and `dotnet run`
+runs the module with wasmtime:
+
+```bash
+dotnet build -p:ZeroTarget=wasm     # bin/Debug/zero03/wasm/Hello.wasm
+dotnet run -p:ZeroTarget=wasm
+```
+
+The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime, and on a Mac it needs Docker
+([Targets that download tools](install-with-dotnet.html#targets-that-download-tools)).
+
+## With the repository
 
 ```bash
 ./setup.sh --wasm
-```
-
-This downloads NativeAOT-LLVM, the WASI SDK and wasmtime into `tools/wasm`: about 900 MB unpacked, most of
-it the WASI SDK. It only has to run once.
-
-## Build and run
-
-```bash
 ./build.sh --wasm Hello
 ./run.sh --wasm Hello
 ```
+
+`setup.sh --wasm` downloads the same tools into `tools/wasm`, about 900 MB unpacked, once.
 
 ```text
 Hello from zero-mode!
 ```
 
-The module is `bin/wasm/Hello.wasm`, about 17 KB stripped. `run.sh --wasm` runs it with wasmtime,
-which is the runtime the repository tests; the module targets WASI 0.1.
+The module is `bin/wasm/Hello.wasm`, a few tens of KB stripped (Tiny, the smallest sample, is 17 KB).
+`Console` and `In` write and read through WASI's C library, and `[DllImport("libc")]` binds to it, so
+`Minimal`, which calls `puts`, works too.
 
-`Console` and `In` write and read through WASI's C library, so programs that use them run unchanged.
-A program that calls the C library itself, as `Minimal` calls `puts`, works too: on WebAssembly,
-`[DllImport("libc")]` binds to WASI's C library.
-
-## What's different
-
-Pointers are 32 bits, so anything that prints a size or an address prints a different number. There
-is one thread and no fibers, C# code gets no SIMD (`TensorPrimitives` and `lib/`'s kernels call
-simd128 code written in C instead), and native code can't call back into C#. The test suite compares each sample's
-output with its native build's, except where it can't match: Arena and Collections print
-pointer-sized byte counts, and Simd and Kernels print timings, so only their exit codes are checked.
-
-The same modules also run [in your browser](browser.html), on this site.
-
-For the details (what the toolchain does, the shadow stack, and what doesn't carry over), see
-[Build for WebAssembly](../how-to/web/build-for-webassembly.html) and
-[How the targets work](../concepts/targets.html).
+Pointers are 32 bits, there is one thread and no fibers, and a `throw` can't be caught:
+[Build for WebAssembly](../how-to/web/build-for-webassembly.html#whats-different) lists what differs.
+The same modules also run [in your browser](browser.html), on this site, and a module can be part of
+a web page: [Make web components](../how-to/web/make-web-components.html).
 
 Next: the same program [on DOS](dos.html).

@@ -7,7 +7,7 @@
 // "--frames N" stops after N frames and prints where the square ended up
 // (with SDL_VIDEO_DRIVER=dummy or offscreen, it runs without a display).
 //
-// Guide: https://onurgumus.github.io/zero-csharp/how-to/make-a-game-window.html
+// Guide: https://onurgumus.github.io/zero-csharp/how-to/platforms/make-a-game-window.html
 
 using System;
 using Sdl3;

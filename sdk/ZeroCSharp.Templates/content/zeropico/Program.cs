@@ -7,7 +7,7 @@
 // in the terminal.
 //
 // Board (the LED, hardware registers, the timer) is in the SDK's library:
-// https://onurgumus.github.io/zero-csharp/how-to/build-for-microcontrollers.html
+// https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-microcontrollers.html
 using System;
 using System.Runtime.InteropServices;
 

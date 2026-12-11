@@ -16,11 +16,13 @@ Most of what follows comes from three facts about zero mode:
 
 1. **There is no runtime.** The program is C# compiled ahead of time to native code. What runtime code
    it has comes from the core library, `zerocore/`, which is ordinary C# in this repository.
-2. **Nothing is ever freed for you.** `new` calls `calloc`, and there is no garbage collector to give
-   the memory back. Short-lived data goes in arenas, which free everything at once.
-3. **Exceptions can't be caught.** When something goes wrong, including a `throw`, the program prints
+2. **Nothing is ever freed for you.** `new` works, but there is no garbage collector to give the
+   memory back, so a program that keeps allocating grows. When that matters, short-lived data goes in
+   arenas, which free everything at once.
+3. **`catch` blocks don't run.** When something goes wrong, including a `throw`, the program prints
    a message and ends, unless the code runs inside
-   [`Catch.Run`](../how-to/errors/recover-from-errors.html), which gets the `throw` back as a value.
+   [`Catch.Run`](../how-to/errors/recover-from-errors.html), which gets the exception back as a
+   value.
 
 ## The vocabulary
 
@@ -34,9 +36,9 @@ Most of what follows comes from three facts about zero mode:
 - A **mark** remembers an arena's position, and a **scope** frees back to it when a `using` block ends.
 - A **span** is a view of characters or elements that someone else owns. Reading through one allocates
   nothing.
-- A **target** is where the program runs: native Linux, macOS or Windows, Android, the iOS
-  simulator, WebAssembly, DOS, UEFI with no operating system, the Commodore 64, a microcontroller,
-  or .NET's own runtime.
+- A **target** is where the program runs: Linux, macOS or Windows, Android, the iOS simulator,
+  WebAssembly, UEFI with no operating system, DOS, the Commodore 64 or the Commander X16, a
+  microcontroller (Arm or RISC-V), a GPU, or .NET's own runtime.
 
 ## The pages
 
@@ -48,10 +50,10 @@ Most of what follows comes from three facts about zero mode:
   avoid allocating, and where strings that must be kept come from.
 - [The memory safety rules](safety-rules.html): C# 15's updated memory safety rules, and how `lib/`
   uses `unsafe` to mark the operations that can leave pointers dangling.
-- [Targets](targets.html): how one source becomes a native Linux, macOS, Windows or Android program,
-  a WebAssembly module, a DOS program for a 386, a UEFI program, a Commodore 64 or microcontroller
-  program, GPU kernels, and an ordinary .NET program.
-- [Limits](limits.html): what zero mode supports, what it doesn't, and the known issues with their
-  workarounds.
+- [Targets](targets.html): every target in one table, with what it needs and how it is tested, and
+  how one source becomes a program for each.
+- [Limits](limits.html): what doesn't port from .NET, what to use instead, and the known issues.
+- [What works as in .NET](what-works.html): records, unions, casts, comparers, binary formats and the
+  other parts that work as in .NET, with what they cost here.
 
 Read them in order, or, if you read only one, read [Memory without a GC](memory.html).

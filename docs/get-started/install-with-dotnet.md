@@ -23,12 +23,12 @@ the code.
   export PATH="$HOME/.dotnet:$PATH"
   ```
 - **Linux (x64 or arm64), Windows (x64) or a Mac with Apple Silicon to build programs.** Each builds
-  for Linux x64, Linux arm64, Windows x64 and macOS on Apple Silicon, and for the other targets in
+  for Linux, Windows (x64 and arm64) and macOS on Apple Silicon, and for the other targets in
   [Build for another target](#build-for-another-target). The packages are
   tested on GitHub's Windows and macOS runners, and on Ubuntu 22.04 and 24.04, Debian 12 and Fedora 41
   with nothing but the .NET SDK installed. No Xcode is needed on a Mac.
 - **On an Intel Mac,** everything except the last step works: the editor, compiling, libraries and
-  `dotnet pack`. Building a program stops with an error that says so. For WebAssembly and DOS,
+  `dotnet pack`. Building a program stops with an error that says so. For DOS and RISC-V,
   [install from the repository](install.html).
 
 ## Make a program
@@ -94,170 +94,66 @@ release.
 ## Build for another target
 
 The `ZeroTarget` property picks what to build for; by default it's the machine you build on. A
-program for a chosen target goes in a folder named after it, as `dotnet build -r` does for .NET, so
-programs for several targets sit side by side:
+program for a chosen target goes in a folder named after it, so programs for several targets sit
+side by side:
 
 ```bash
 dotnet build -p:ZeroTarget=win-x64        # bin/Debug/zero03/win-x64/Hello.exe
 dotnet build -p:ZeroTarget=linux-arm64    # bin/Debug/zero03/linux-arm64/Hello
-dotnet build -p:ZeroTarget=linux-x64      # from Windows: bin\Debug\zero03\linux-x64\Hello
-dotnet build -p:ZeroTarget=osx-arm64      # bin/Debug/zero03/osx-arm64/Hello, for Apple Silicon Macs
-dotnet build -p:ZeroTarget=iossimulator-arm64  # bin/Debug/zero03/iossimulator-arm64/Hello, for the iOS simulator
-dotnet build -p:ZeroTarget=android-arm64  # bin/Debug/zero03/android-arm64/Hello, for Android
-dotnet build -p:ZeroTarget=uefi-x64       # bin/Debug/zero03/uefi-x64/Hello.efi, no OS needed
-dotnet build -p:ZeroTarget=c64            # bin/Debug/zero03/c64/Hello.prg, for a Commodore 64
-dotnet build -p:ZeroTarget=pico2          # bin/Debug/zero03/pico2/Hello.uf2, for a Raspberry Pi Pico 2
+dotnet build -p:ZeroTarget=osx-arm64      # bin/Debug/zero03/osx-arm64/Hello
+dotnet build -p:ZeroTarget=uefi-x64       # bin/Debug/zero03/uefi-x64/Hello.efi
+dotnet build -p:ZeroTarget=c64            # bin/Debug/zero03/c64/Hello.prg
 ```
 
-`uefi-x64` and `uefi-arm64` make a program the PC's firmware starts by itself, with no operating
-system: [Build for UEFI](../how-to/platforms/build-for-uefi.html) shows how to run one in QEMU or boot a PC
-with it.
+`dotnet build -r` and `RuntimeIdentifier` don't pick the target: the SDK ignores them, so
+`dotnet build -r linux-x64` on a Mac still makes a Mac program, in a folder named `linux-x64`. Use
+`ZeroTarget`. `dotnet clean` removes the programs of every target.
 
-`c64` makes a program for the Commodore 64. Its first build downloads two compilers into a cache in
-your user folder, and on a Mac it needs Docker: see
-[Build for the Commodore 64](../how-to/retro/build-for-c64.html#with-dotnet-build).
-
-`pico2` and `r4` make a program for a microcontroller, a Raspberry Pi Pico 2 or an Arduino Uno R4,
-the same way, and `dotnet run` runs it in QEMU. `dotnet new zeropico` starts such a project: see
-[Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html#with-dotnet-build).
-
-`iossimulator-arm64` makes a console program for the iOS simulator on an Apple Silicon Mac, and
-`dotnet run` runs it there: see [The iOS simulator](#the-ios-simulator) below.
-
-`android-arm64` makes a command-line program for Android on arm64, and `dotnet run` runs it on a
-phone or emulator through adb: see [Android](#android) below.
-
-`dotnet clean` removes all of them.
-
-A macOS program needs no Mac and no Xcode to build: bflat compiles it, and the package's lld links it
-against a list of macOS's C functions that the SDK carries (`libSystem.tbd`). It runs on macOS 12 or
-newer on Apple Silicon, with an ad-hoc signature, which is what a Mac needs to run a program built
-there or copied over without a quarantine flag (a browser download gets one: `xattr -d
-com.apple.quarantine Hello` clears it). It can call macOS's C library (libc, libm, pthreads): the
-list has what zerocore and `lib/` use and the C functions programs commonly import (stdio, stdlib,
-string, time, unistd, dlfcn, math). A C function it lacks fails the link with
-`undefined symbol: _name`. List it in a `.tbd` of your own, with libSystem's name, and add that to the
-link with `ZeroNativeInput`:
-
-```yaml
---- !tapi-tbd
-tbd-version:     4
-targets:         [ arm64-macos ]
-install-name:    '/usr/lib/libSystem.B.dylib'
-exports:
-  - targets:     [ arm64-macos ]
-    symbols:     [ _getline, _wcslen ]
-...
-```
-
-```xml
-<ItemGroup>
-  <ZeroNativeInput Include="more-libc.tbd" />
-</ItemGroup>
-```
-
-Other libraries work the same way, with their own `.tbd` or `.dylib`. On every target, a project can
-also name a C library with a `ZeroLinkLibrary` item, which programs using the project inherit, packed
-or not: see [Make a game window](../how-to/platforms/make-a-game-window.html), which uses SDL 3 that way.
-
-| Property | Values | Default |
+| `ZeroTarget` | Makes | More |
 |---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4`, `dotnet` | the build machine's |
-| `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/platforms/build-for-several-targets.html)) | none |
-| `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
-| `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
-| `ZeroAdb` | the adb `dotnet run` runs an `android-arm64` program through | `ANDROID_HOME`'s, else Android Studio's, else `adb` on `PATH` |
-| `ZeroOptimizeFor` | `None` (bflat's `-O0`), `Speed`, or `Size` (bflat's `-Os`) | `None` in Debug, `Speed` otherwise |
-| `ZeroStripSymbols` | `true`: no debug information and no symbol table, about half of a Linux or macOS program; a Linux program also leaves out its section headers (about 2.5 KB), which tools that change a program after it's built (patchelf, objcopy, strip) need, and its unwind tables (see `ZeroUnwindTables`); `false` keeps them all, for a debugger or those tools | `false` in Debug, `true` otherwise |
-| `ZeroUnwindTables` | Linux programs with `ZeroStripSymbols`: `false` leaves out the unwind tables (15 to 20% of a program), which only the crash trace reads; `true` keeps them. Unset, they're left out unless `StackTraceSupport` is `true` or the program links a C library (`ZeroLinkLibrary`), whose C++ code may need its own to throw | unset |
-| `ZeroIdeographOrders` | `false`: leave out Chinese's, Japanese's and Korean's own orders of ideographs (pinyin, strokes, Japan's, hanja by their reading), about 300 KB of a program that compares with those cultures; they then sort ideographs by radical and strokes, as other cultures do (see [Strings](../concepts/strings.html)) | `true` |
-| `StackTraceSupport` | `true`: a program that stops on a mistake prints, under why, a line of addresses saying where it was, and the build writes the linker's map next to it, which `dotnet run` and the `ZeroNameTrace` target name them from (see [Debug a program](../how-to/errors/debug-a-program.html)); about 1.4 KB on Linux, 600 bytes on macOS | `true` in Debug, `false` otherwise |
-| `ZeroTraceNames` | `false`: `dotnet run` starts the program directly, without naming the methods of its trace | `true` |
-| `ZeroDebugChecks` | `true`: `Arena.DebugChecks` on from the program's first arena (see [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET, `false` otherwise |
-| `ZeroGuardPages` | `true`: `Arena.GuardPages` on from the program's first arena | `true` in Debug for Linux, macOS, Windows and the iOS simulator, except native libraries; `false` otherwise |
-| `ZeroInstructionSet` | passed to bflat as `-m`, e.g. `x86-64-v3` or `dotprod` (see [Use SIMD](../how-to/speed/use-simd.html)) | none |
-| `ZeroDllImports` | more libraries whose `[DllImport]`s are bound when linking, besides `libc` and `libm.so.6`, which always are | none |
-| `ZeroLibraryPath` | folders, separated by `;`, searched first for the C libraries `ZeroLinkLibrary` names (see [Make a game window](../how-to/platforms/make-a-game-window.html)) | none |
-| `NativeLib` | `Shared`, with `OutputType` `Library`: a native library in `native/` instead of a zero library (see [Build a native library](../how-to/libraries/build-a-native-library.html)) | none |
+| `linux-x64`, `linux-arm64` | a Linux program, needing only the C library | [Your first program](first-program.html) |
+| `osx-arm64` | a macOS program for Apple Silicon, macOS 12 or newer; no Mac or Xcode needed to build it | [Call C libraries](../how-to/platforms/call-c-libraries.html#macoss-c-library) |
+| `win-x64`, `win-arm64` | a Windows program | [Targets](../concepts/targets.html#windows-x64-and-arm64) |
+| `iossimulator-arm64`, `android-arm64` | a command-line program for the iOS simulator or Android | [Build for Android and the iOS simulator](../how-to/platforms/build-for-android-and-ios.html) |
+| `uefi-x64`, `uefi-arm64` | a program the PC's firmware starts, with no operating system | [Build for UEFI](../how-to/platforms/build-for-uefi.html) |
+| `wasm` | a WebAssembly module, for WASI or a web page (from the next SDK release) | [Build for WebAssembly](../how-to/web/build-for-webassembly.html) |
+| `c64`, `cx16` | a program for the Commodore 64 or the Commander X16 | [Build for the Commodore 64](../how-to/retro/build-for-c64.html) |
+| `pico2`, `r4` | a program for the Raspberry Pi Pico 2 or the Arduino Uno R4; `dotnet run` runs it in QEMU | [Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html) |
+| `dotnet` | an ordinary .NET program, run by .NET's runtime | [Build for .NET](../how-to/platforms/build-for-dotnet.html) |
 
-The build log shows bflat's arguments on a `bflat arguments:` line (`dotnet build -v:n`).
+[Targets](../concepts/targets.html) says which are tested how, and which need the repository instead
+(DOS and RISC-V).
 
-Set them on the command line with `-p:`, or in the project file. A Debug build (what `dotnet build`
-and `dotnet run` make) isn't optimized, so a debugger stops on every line and shows every variable
-([Debug a program](../how-to/errors/debug-a-program.html)); `-c Release` builds an optimized program, the one
-to time and ship. `dotnet publish` builds Release, and copies the program to the publish folder. It
-needs nothing next to it, unless a C library it links with has a file for run time, like SDL's
-`SDL3.dll` on Windows: that's copied too.
+### Targets that download tools
 
-## Call C functions
+`wasm`, `c64`, `cx16`, `pico2` and `r4` compile through NativeAOT-LLVM, which turns C# into LLVM
+bitcode, and another compiler for the last step: the WASI SDK, [llvm-mos](https://llvm-mos.org/) or
+[Arm Toolchain for Embedded](https://github.com/arm/arm-toolchain). The first build for such a target
+downloads what it needs, from 150 MB to a few hundred, from the tools' own releases. Each download is
+checked against the hash the SDK names, and kept in a cache in your user folder for every project
+after that: `~/.cache/zerocsharp/tools` (or `$XDG_CACHE_HOME/zerocsharp/tools`), or
+`%LOCALAPPDATA%\ZeroCSharp\tools` on Windows. `ZERO_TOOLS_CACHE` picks another folder.
 
-`[DllImport]` and `[LibraryImport]` both call C functions, bound when the program links. A
-`[LibraryImport]` method is `static partial`, as in .NET, and the SDK's source generator writes it as
-a `[DllImport]` of the same function:
+- **On a Mac, Docker has to be running.** Microsoft publishes no NativeAOT-LLVM for Apple Silicon, so
+  the build runs its Linux version in a container. Docker Desktop works, and so do free alternatives
+  such as [Colima](https://github.com/abiosoft/colima) (`brew install colima docker`, then
+  `colima start`) or Podman with a `docker` link. The project and the NuGet package cache must be in
+  folders the container can mount.
+- **Linux arm64 can't build for the C64 or the X16:** llvm-mos has no build for it.
 
-<!-- sample: sdk/test/fixtures/libraryimport/Program.cs imports -->
-```csharp
-[LibraryImport("libc", EntryPoint = "abs")]
-[UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-public static partial int Abs(int value);
+## Debug and Release
 
-[LibraryImport("libc")]
-internal static safe partial nuint strlen(byte* s);
-```
+A Debug build (what `dotnet build` and `dotnet run` make) isn't optimized, so a debugger stops on
+every line and shows every variable ([Debug a program](../how-to/errors/debug-a-program.html)). It
+also catches more: on the desktops it checks arenas for misuse, maps freed arena memory no-access so
+a use after free stops the program, and, on arm64, lists what the program leaked when `Main` returns
+([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)). `-c Release` builds an
+optimized program without those checks, the one to time and ship. `dotnet publish` builds Release,
+and copies the program to the publish folder. It needs nothing next to it, unless a C library it
+links with has a file for run time, like SDL's `SDL3.dll` on Windows: that's copied too.
 
-There is no marshalling: what the method takes and returns is what C sees. That's numbers other than
-`bool` and `char`, pointers, function pointers, enums, and structs of these. A
-`string`, `bool` or `ref` parameter, `SetLastError` or `[MarshalAs]` is an error, `ZERO013`; a generic
-method, or one in a type that isn't `partial`, is `ZERO012`. A method marked neither `safe` nor
-`unsafe` is safe to call, as in .NET.
-
-The SDK runs a second generator, for `JsonSerializer`'s `[JsonSerializable]` contexts, the same way
-(see [Turn objects into JSON and back](../how-to/text/serialize-json.html)). A member it can't serialize
-yet, such as a `DateTime` or an interface, is an error that names the member, `ZERO019`.
-A third writes the code of each `new XmlSerializer(typeof(T))` (see
-[Turn objects into XML and back](../how-to/text/serialize-xml.html)): a member it can't serialize is an
-error that names it, `ZERO020`, and a serializer whose type isn't a `typeof` is a warning.
-
-A source generator of your own runs the same way, from a project or a NuGet package: see
-[Generate code at build time](../how-to/libraries/generate-code-at-build-time.html).
-
-## The iOS simulator
-
-An `iossimulator-arm64` program is built the same way as a macOS one, on any machine: iOS runs the
-same arm64 code, and the package's lld links it against the same list of C functions, which names
-both systems. It's a console program, with no app bundle, which the simulator runs the way test runners
-start programs there. On an Apple Silicon Mac with Xcode's iOS platform, `dotnet run` runs it: in the
-simulator that is booted, or else in the first iPhone simulator, which it boots, through `xcrun
-simctl spawn`. The program starts in the project's folder, as with the other targets, gets its
-arguments, and its exit code is `dotnet run`'s:
-
-```bash
-dotnet run -p:ZeroTarget=iossimulator-arm64 -- some arguments
-```
-
-A simulator program is a Mac process with iOS's C library: passing there shows that the code runs on
-iOS, not that it fits an iPhone, where only a signed app runs, inside its own folder, with a 1 MB
-stack on the main thread. Programs only: no native libraries (`NativeLib=Shared`) and no `ZeroGpu`.
-
-## Android
-
-An `android-arm64` program is built on any machine, as a Linux one is: bflat links it against
-Android's C library, Bionic, which the bflat package carries, so the Android NDK isn't needed. It's a
-command-line program, the kind `adb shell` runs, with no app around it; it's position-independent, as
-Android requires, and aligned for the 16 KB pages of newer phones. `dotnet run` runs it on the phone
-(with USB debugging on) or emulator that adb finds, after copying it to `/data/local/tmp/zero` there,
-where adb may run programs. Its arguments, standard input and output, and exit code pass through:
-
-```bash
-dotnet run -p:ZeroTarget=android-arm64 -- some arguments
-```
-
-The program runs in `/data/local/tmp/zero` on the device, so a relative path names a file there, not
-in the project. adb comes from `ANDROID_HOME`, or else the folder Android Studio installs it in, or
-else `PATH`; `ZeroAdb` names another, and adb's own `ANDROID_SERIAL` picks one of several devices.
-Without adb or a device, `dotnet run` says which is missing. On Windows, `dotnet run` passes an
-argument with a space in it as two. Programs only: no native libraries (`NativeLib=Shared`) and no
-`ZeroGpu`.
+[SDK properties](sdk-properties.html) lists every property a project can set, with its default in
+Debug and Release.
 
 ## What dotnet build does
 
@@ -275,6 +171,15 @@ and `net11.0` ([Build for several targets](../how-to/platforms/build-for-several
 The compiler is pinned to the one bflat uses (Roslyn 5.12), so C# 15's unions and the
 [memory safety rules](../concepts/safety-rules.html) work in `dotnet build` whatever your SDK's own
 compiler is.
+
+The SDK runs source generators of its own where .NET would use reflection or a marshaller:
+`[LibraryImport]` ([Call C libraries](../how-to/platforms/call-c-libraries.html)),
+`JsonSerializer`'s `[JsonSerializable]` contexts
+([Turn objects into JSON and back](../how-to/text/serialize-json.html); a member it can't serialize
+yet is error `ZERO019`), and each `new XmlSerializer(typeof(T))`
+([Turn objects into XML and back](../how-to/text/serialize-xml.html); `ZERO020`). A generator of your
+own runs the same way, from a project or a NuGet package
+([Generate code at build time](../how-to/libraries/generate-code-at-build-time.html)).
 
 ## Editors
 

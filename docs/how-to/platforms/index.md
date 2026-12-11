@@ -16,9 +16,11 @@ index: 10
 - [Build for UEFI](build-for-uefi.html): programs the firmware starts with no operating system, running
   them in QEMU, and booting a real PC from a USB stick.
 - [Build for microcontrollers](build-for-microcontrollers.html): the Raspberry Pi Pico 2 and the
-  Arduino Uno R4, in QEMU; what fits in their RAM and flash, and why `float` beats `double` there.
+  Arduino Uno R4, in QEMU or on a real Pico 2, and RISC-V; what fits in their RAM and flash, and why
+  `float` beats `double` there.
 - [Use the Pico 2's hardware](use-pico2-hardware.html): pins, buses, timers, PIO, both
   cores and USB, with the names `System.Device.Gpio` uses.
-- Android and the iOS simulator: command-line programs, run through adb or `xcrun simctl`; see
-  [Android](../../get-started/install-with-dotnet.html#android) and
-  [The iOS simulator](../../get-started/install-with-dotnet.html#the-ios-simulator).
+- [Build for Android and the iOS simulator](build-for-android-and-ios.html): command-line programs
+  (not MAUI apps) run through adb or `xcrun simctl`, built on any machine.
+- [Call C libraries](call-c-libraries.html): `[DllImport]` and `[LibraryImport]` bound when linking,
+  with no marshalling; linking a library, and macOS's C functions.

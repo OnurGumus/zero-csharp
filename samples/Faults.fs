@@ -1,6 +1,6 @@
 // Test: a null dereference, or an integer division by zero, inside
 // Catch.result (lib/Catch.cs's Catch.Run as F# has it) comes back as the
-// exception .NET raises: the part docs/how-to/recover-from-errors.md shows
+// exception .NET raises: the part docs/how-to/errors/recover-from-errors.md shows
 // next to Faults.cs's. Exit code = number of failed checks. The SDK's tests
 // (fsharp_doc_samples) build it as an F# zero project's Program.fs and
 // compare what it prints with tests/expected/Faults.fs.txt.

@@ -142,8 +142,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 - [Make web components](web/make-web-components.html): a page module from a `.csproj`, a Kanban board
   with Lit for the view and C# for the state, and custom elements written in C#.
-- [Build for WebAssembly](web/build-for-webassembly.html): the toolchain, building and running a WASI
-  module, and what differs from the native build.
+- [Build for WebAssembly](web/build-for-webassembly.html): a WASI program from a `.csproj`, run with
+  wasmtime, and what differs from the native build.
 
 ## [Platforms](platforms/index.html)
 
@@ -158,12 +158,14 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 - [Build for UEFI](platforms/build-for-uefi.html): programs the firmware starts with no operating system, running
   them in QEMU, and booting a real PC from a USB stick.
 - [Build for microcontrollers](platforms/build-for-microcontrollers.html): the Raspberry Pi Pico 2 and the
-  Arduino Uno R4, in QEMU; what fits in their RAM and flash, and why `float` beats `double` there.
+  Arduino Uno R4, in QEMU or on a real Pico 2, and RISC-V; what fits in their RAM and flash, and why
+  `float` beats `double` there.
 - [Use the Pico 2's hardware](platforms/use-pico2-hardware.html): pins, buses, timers, PIO, both
   cores and USB, with the names `System.Device.Gpio` uses.
-- Android and the iOS simulator: command-line programs, run through adb or `xcrun simctl`; see
-  [Android](../get-started/install-with-dotnet.html#android) and
-  [The iOS simulator](../get-started/install-with-dotnet.html#the-ios-simulator).
+- [Build for Android and the iOS simulator](platforms/build-for-android-and-ios.html): command-line
+  programs (not MAUI apps) run through adb or `xcrun simctl`, built on any machine.
+- [Call C libraries](platforms/call-c-libraries.html): `[DllImport]` and `[LibraryImport]` bound when
+  linking, with no marshalling; linking a library, and macOS's C functions.
 
 ## [Retro machines](retro/index.html)
 
@@ -171,8 +173,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   running a program on a real machine.
 - [Draw on the VGA screen](retro/draw-on-vga.html): graphics mode, colors, drawing a frame without flicker,
   and reading the keyboard under DOS.
-- [Build for the Commodore 64](retro/build-for-c64.html): the toolchain, what fits in 50 KB and what each
-  feature costs, the screen and sprites, a game, and running a program in VICE.
+- [Build for the Commodore 64](retro/build-for-c64.html): building with `dotnet build`, running in VICE
+  and on a real machine, a game, the screen, sprites and the keyboard.
+- [Fit in 50 KB](retro/fit-in-50-kb.html): the C64's memory, what each feature costs, and the stacks.
 - [Build for the Commander X16](retro/build-for-cx16.html): the same pipeline for a 65C02 with 38 KB of directly
   addressable RAM, banked RAM for data and code, files on the SD card, and running a program in x16emu
   (community-maintained).

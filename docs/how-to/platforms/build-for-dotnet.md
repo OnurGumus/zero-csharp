@@ -19,8 +19,8 @@ and ship a library that any .NET project can install.
           |                                   |
    native binary, no runtime          .NET program (net11.0)
    arenas, no garbage collector       .NET's runtime, debugger, profilers
-   Linux, macOS, Windows, DOS,        macOS and Linux
-   C64, UEFI, boards, WebAssembly     any .NET project can use its libraries
+   Linux, macOS, Windows, Android,    macOS and Linux
+   UEFI, WebAssembly, C64, boards     any .NET project can use its libraries
 ```
 
 It needs the .NET SDK 11 and runs on macOS and Linux. Windows isn't supported yet.
@@ -52,7 +52,10 @@ one package serves zero programs and .NET programs alike.
 ### Publish with NativeAOT
 
 `lib/` makes no code while the program runs, so the .NET build can also be published as a
-NativeAOT program, in both modes below, without a trim or AOT warning from `lib/`:
+NativeAOT program, in both modes below, without a trim or AOT warning from `lib/`. A program that
+uses fibers (`Fiber.Run`, channels, `await` on `lib/`'s tasks) needs the next SDK release for that:
+with 0.21.0, a project that sets `PublishAot` stops at its first fiber with
+`PlatformNotSupportedException`, even under `dotnet run`.
 
 ```bash
 dotnet publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true

@@ -589,7 +589,7 @@ test_wasm_target() {
     fi
 }
 
-# The tutorial's project (docs/how-to/make-web-components.md): web/Kanban
+# The tutorial's project (docs/how-to/web/make-web-components.md): web/Kanban
 # copied next to the page's .csproj builds, the prerender project writes the
 # page with the board in it, and the output folder is the site, which
 # tests/web-kanban.mjs tests as the repository's build.
@@ -4681,7 +4681,7 @@ test_fsharp_doc_samples() {
     pass "$name"
 }
 
-# docs/how-to/use-simd.md's ZeroInstructionSet, per target architecture: the
+# docs/how-to/speed/use-simd.md's ZeroInstructionSet, per target architecture: the
 # Simd sample takes its SIMD path, and the result matches the scalar one.
 test_simd_instruction_set() {
     local name="simd instruction set" dir out

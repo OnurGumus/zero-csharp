@@ -1,4 +1,4 @@
-// Example: Smallest possible bflat binary (~9 KB on Linux x64).
+// Example: Smallest possible bflat binary (~6 KB on Linux x64).
 // Build: ./build.sh Tiny   (build.sh adds -Os)
 
 using System.Runtime.InteropServices;

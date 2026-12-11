@@ -849,7 +849,7 @@
     in Docker), and the WASI SDK's clang (zero-bitcode wasm-link), downloaded
     on the first such build into the same cache. The module is a WASI program,
     which dotnet run runs with wasmtime. With ZeroWasmModule=page it is a module
-    for a web page instead (docs/how-to/make-web-components.md): it stays
+    for a web page instead (docs/how-to/web/make-web-components.md): it stays
     loaded after Main returns, its [UnmanagedCallersOnly(EntryPoint = ...)]
     methods are its exports, and ZeroWasmPage copies zero-dom.js, the page's
     half, and the project's page (wwwroot/) next to it.

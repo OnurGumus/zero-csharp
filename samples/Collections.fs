@@ -1,5 +1,5 @@
 // Test: the library's collections from F#, the parts
-// docs/how-to/choose-a-collection.md shows next to Collections.cs's and
+// docs/how-to/memory/choose-a-collection.md shows next to Collections.cs's and
 // Links.cs's. Exit code = number of failed checks. The SDK's tests
 // (fsharp_doc_samples) build it as an F# zero project's Program.fs and compare
 // what it prints with tests/expected/Collections.fs.txt.

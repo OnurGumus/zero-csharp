@@ -1,5 +1,5 @@
 // Test: fibers, channels, pipes, timers and task { } from F#, the parts
-// docs/how-to/use-fibers.md shows next to Fibers.cs's, Tasks.cs's and
+// docs/how-to/concurrency/use-fibers.md shows next to Fibers.cs's, Tasks.cs's and
 // Timers.cs's (and the async file and Catch examples of the files and errors
 // pages). Exit code = number of failed checks. The SDK's tests
 // (fsharp_doc_samples) build it as an F# zero project's Program.fs and compare

@@ -130,6 +130,7 @@ SAMPLES=(
     Directories
     Dice
     Pipe
+    WordCount
     Env
     Simd
     Kernels

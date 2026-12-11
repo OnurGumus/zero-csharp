@@ -10,7 +10,7 @@
      For an Arduino Uno R4 (r4), it makes r4/ZeroPico1.elf, for QEMU only so
      far. The first build downloads the compilers it needs (about 400 MB,
      once). On a Mac, Docker has to be running.
-     Guide: https://onurgumus.github.io/zero-csharp/how-to/build-for-microcontrollers.html -->
+     Guide: https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-microcontrollers.html -->
 <Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>
     <OutputType>Exe</OutputType>

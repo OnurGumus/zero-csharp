@@ -9,8 +9,9 @@ index: 11
   running a program on a real machine.
 - [Draw on the VGA screen](draw-on-vga.html): graphics mode, colors, drawing a frame without flicker,
   and reading the keyboard under DOS.
-- [Build for the Commodore 64](build-for-c64.html): the toolchain, what fits in 50 KB and what each
-  feature costs, the screen and sprites, a game, and running a program in VICE.
+- [Build for the Commodore 64](build-for-c64.html): building with `dotnet build`, running in VICE
+  and on a real machine, a game, the screen, sprites and the keyboard.
+- [Fit in 50 KB](fit-in-50-kb.html): the C64's memory, what each feature costs, and the stacks.
 - [Build for the Commander X16](build-for-cx16.html): the same pipeline for a 65C02 with 38 KB of directly
   addressable RAM, banked RAM for data and code, files on the SD card, and running a program in x16emu
   (community-maintained).

@@ -1,5 +1,5 @@
 // Example: the Pico 2's hardware from C#, one short program per part, for
-// docs/how-to/use-pico2-hardware.md. Board only: ./build.sh --pico2
+// docs/how-to/platforms/use-pico2-hardware.md. Board only: ./build.sh --pico2
 // PicoHardware, then ./run.sh --pico2 --board PicoHardware <part>, with the
 // wiring the page shows for that part. With no part, it blinks the LED and
 // prints the chip's temperature, which need no wiring.

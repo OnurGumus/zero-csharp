@@ -5,9 +5,11 @@ index: 1
 
 # Make web components
 
-A page that wants C# in the browser usually gets a whole runtime with it: several megabytes to
-download and start before anything shows, and a framework between the code and the DOM, so using an
-ordinary custom element, an attribute or a DOM event means going through its interop layer.
+A page that wants C# in the browser usually gets a whole runtime with it. Blazor WebAssembly ships
+.NET's runtime, compiled to WebAssembly, and the framework's assemblies, to download and start
+before anything shows (the `wasm-tools` workload compiles the app ahead of time, but still with the
+runtime), and it puts a framework between the code and the DOM: using an ordinary custom element, an
+attribute or a DOM event means going through its interop layer.
 
 A zero-mode module is small enough to skip all that: tens of kilobytes, started in a few
 milliseconds, and the page talks to it as to any other JavaScript module. That leaves two ways to
@@ -77,17 +79,9 @@ python3 -m http.server -d bin/Debug/zero03/wasm    # open http://localhost:8000
 `dotnet run` doesn't run a page module; it says to serve the folder. Without `ZeroWasmModule`, the
 project is a WASI program instead, which `dotnet run` runs with wasmtime.
 
-The first build downloads what WebAssembly needs beyond the .NET SDK: NativeAOT-LLVM, which compiles
-C# to LLVM bitcode, and the WASI SDK, whose clang links the module (about 200 MB, 650 MB unpacked;
-more on Windows). They are checked against the hashes the SDK names and stay in a cache in your user
-folder (`~/.cache/zerocsharp/tools`, or `%LOCALAPPDATA%\ZeroCSharp\tools` on Windows;
-`ZERO_TOOLS_CACHE` picks another) for every project after that. It builds on Linux x64 and arm64,
-Windows x64 and Apple Silicon Macs:
-
-- **On a Mac, Docker has to be running.** Microsoft publishes no NativeAOT-LLVM for Apple Silicon, so
-  the build runs its Linux version in a container, as [for the C64](../retro/build-for-c64.html). Docker
-  Desktop works, and so do free alternatives such as [Colima](https://github.com/abiosoft/colima)
-  (`brew install colima docker`, then `colima start`) or Podman.
+`ZeroTarget=wasm` and `ZeroWasmModule` come with the next SDK release. The first build downloads
+NativeAOT-LLVM and the WASI SDK, and on a Mac it needs Docker
+([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
 
 The repository has this project, ready to build: `web/Kanban`, with `KanbanBoard.cs`, `Page.cs` and
 `wwwroot` as above, and the prerender of [the last step](#show-the-board-before-the-module-loads).

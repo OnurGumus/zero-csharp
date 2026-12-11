@@ -251,7 +251,7 @@
       <div>
         <h1>C# and F# with nothing underneath</h1>
         <p class="lede">A fork of bflat compiles C# and F# straight to a small native program: no .NET runtime, no garbage collector, nothing to install where it runs.</p>
-        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/write-fsharp.html">write F#</a>). Ordinary code works as it is: <code>new</code>, lists, dictionaries and strings, with memory freed when the program ends. When memory matters, put the busy part in a scope, and everything it made is freed at once. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
+        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/fsharp/write-fsharp.html">write F#</a>). Ordinary code works as it is: <code>new</code>, lists, dictionaries and strings, with memory freed when the program ends. When memory matters, put the busy part in a scope, and everything it made is freed at once. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
         <div class="actions">
           <a class="button primary" href="get-started/index.html">Get started</a>
           <a class="button" href="tutorial/index.html">Build the quiz tutorial</a>
@@ -376,7 +376,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           <h2 id="c64-title">And a Commodore 64</h2>
           <p>The repository also builds for the home computer from 1982: a 1 MHz 6502 with 64 KB of memory. The same bitcode as for WebAssembly is rewritten for 16-bit addresses and compiled by llvm-mos.</p>
           <p>Thirty-nine of the test programs run there, and so does this game: records, a union and pattern matching, sprites, the keyboard, and music on the SID chip, in 37 KB, with nothing allocated while it plays.</p>
-          <p><a href="how-to/build-for-c64.html">Build for the Commodore 64</a></p>
+          <p><a href="how-to/retro/build-for-c64.html">Build for the Commodore 64</a></p>
           <p class="note">Recorded in the VICE emulator. A project builds for the C64 with <code>dotnet build -p:ZeroTarget=c64</code> (on a Mac, with Docker running).</p>
         </div>
         <video controls preload="none" poster="img/c64-llm.jpg" aria-label="An F# language model telling a story on a Commodore 64, in VICE, sped up, with its music">
@@ -386,7 +386,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           <h3>A language model, in F#</h3>
           <p>Karpathy's stories260K, a Llama-style model of 260,000 parameters, tells a story on the same machine. Its weights wait in a 512 KB RAM Expansion Unit, and the C64 copies in a row at a time.</p>
           <p>All of the program is F#, in integers only: int8 weights, struct unions, active patterns, and units of measure that keep an REU address from passing for a C64 one. Its next token matches the floating-point model's 98% of the time, at about a minute a token.</p>
-          <p><a href="how-to/build-for-c64.html#a-language-model">The language model</a></p>
+          <p><a href="how-to/retro/build-for-c64.html#a-language-model">The language model</a></p>
           <p class="note">Recorded in the VICE emulator: 28 minutes of C64 time, sped up.</p>
         </div>
       </div>
@@ -410,7 +410,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           <li>
             <h3>Collections that live in arenas</h3>
             <p><code>ArenaList</code>, <code>Dict</code>, and their versions for references and string keys, all handles into an arena. .NET's <code>List&lt;T&gt;</code> and <code>Dictionary</code> are there too.</p>
-            <a href="how-to/choose-a-collection.html">Choose a collection</a>
+            <a href="how-to/memory/choose-a-collection.html">Choose a collection</a>
           </li>
           <li>
             <h3>C# 15, with the safety rules on</h3>

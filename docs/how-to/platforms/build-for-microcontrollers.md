@@ -5,18 +5,20 @@ index: 5
 
 # Build for microcontrollers
 
-`./build.sh --pico2` and `./build.sh --r4` compile a sample, `lib/` and zerocore for a Cortex-M
-microcontroller: the one on a Raspberry Pi Pico 2 or on an Arduino Uno R4. It is the same C#, with
-classes, interfaces, generics, lambdas, arenas, strings and collections, on a chip with no operating
-system.
+On .NET, C# reaches a microcontroller through .NET nanoFramework or Meadow, each an interpreter or
+runtime of its own on the chip, or stays on a Linux board such as a Raspberry Pi with .NET IoT's
+`System.Device.Gpio`. Here the C# is compiled to the chip's own machine code, with no runtime under
+it: classes, interfaces, generics, lambdas, arenas, strings and collections, on a chip with no
+operating system, for a Raspberry Pi Pico 2 or an Arduino Uno R4.
 
 | Board | Chip | Processor | RAM | Flash |
 |---|---|---|---|---|
 | Raspberry Pi Pico 2 (`--pico2`) | RP2350 | Cortex-M33, 150 MHz, with a single-precision FPU | 520 KB | 4 MB |
 | Arduino Uno R4 (`--r4`) | Renesas RA4M1 | Cortex-M4, 48 MHz, with a single-precision FPU | 32 KB | 256 KB |
 
-The programs run in QEMU, on the board it emulates with the same processor. `--pico2` also makes each
-program for the real Pico 2 ([below](#on-a-real-pico-2)); the Uno R4 is QEMU only so far.
+The programs run in QEMU, on the board it emulates with the same processor. A Pico 2 program also
+runs on the real board ([below](#on-a-real-pico-2)); the Uno R4 is QEMU only so far. The Pico 2's
+RISC-V cores are a [third target](#risc-v), in the repository only.
 
 ## With dotnet build
 
@@ -63,14 +65,8 @@ USB-serial adapter on GP0 and GP1. `dotnet run` reads the first USB serial port 
 ends, such as one blinking forever, runs until Ctrl+C; `-p:ZeroBoardTimeout=60` gives up after a
 minute instead. On Windows this hasn't been tried on a board yet.
 
-The first build downloads what the target needs beyond the .NET SDK: NativeAOT-LLVM, which compiles
-C# to LLVM bitcode, and [Arm Toolchain for Embedded](https://github.com/arm/arm-toolchain), which
-compiles that for the board, about 400 MB together. They come from their own releases, are checked
-against the hashes the SDK names, and stay in a cache in your user folder
-(`~/.cache/zerocsharp/tools`, or `%LOCALAPPDATA%\ZeroCSharp\tools` on Windows; `ZERO_TOOLS_CACHE`
-picks another) for every project after that. It builds on Linux x64 and arm64, Windows x64, and Apple
-Silicon Macs, where Docker has to be running: both compilers run there in a Linux container, as for
-[the C64](../retro/build-for-c64.html#with-dotnet-build).
+The first build downloads NativeAOT-LLVM and Arm Toolchain for Embedded, and on a Mac it needs
+Docker ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
 
 The rest of this page is about the repository's scripts, which build and test its samples.
 
@@ -218,7 +214,8 @@ A method marked `[NoAlloc]` or `[NoLock]` gets the same check, in C# and F#: mar
 handler calls. The check runs in every build but .NET's, against what the library does on that
 target (on Linux, `lock` waits on a pthread mutex; on a Pico 2, on interrupts held off), and in
 libraries against every target at once, so a library's marked methods are checked where it is
-built.
+built ([Check at build time](../errors/check-at-build-time.html)). It comes with the next SDK
+release; 0.21.0 doesn't have it.
 Calls the check can't follow (a delegate, an interface method, another library's code) are
 reported as such. It doesn't see shared state: printing a
 literal or an interpolated string allocates nothing, but if the main program was in the middle of
@@ -344,6 +341,24 @@ Both processors do `float` arithmetic in hardware and `double` arithmetic in sof
 times slower. C# makes literals and `Math` double, so for loops that need speed (sensors, games,
 audio), write `1.5f` and use `MathF`. The RP2350 also has a coprocessor that speeds up `double`; this
 build doesn't use it yet.
+
+## RISC-V
+
+The Pico 2's RP2350 has two RISC-V cores (Hazard3) beside its two Arm ones. The repository builds the
+same programs for them, from the same bitcode, with clang and picolibc for 32-bit RISC-V in a Docker
+image (`docker/riscv.Dockerfile`), and runs them on QEMU's empty RISC-V machine, through the same
+semihosting:
+
+```bash
+./build.sh --riscv Strings          # bin/riscv/Strings.elf
+./run.sh --riscv Strings
+./test.sh --riscv                   # every sample that doesn't need Arm's hardware
+```
+
+It is in the repository only, with no SDK target, and hasn't run on a real Pico 2's RISC-V cores.
+The samples that use Arm's interrupt controller, SysTick or the Pico's peripherals are left out
+(`NOT_RISCV` in `build.sh`); `lib/`'s timer interrupts are untested there, since QEMU's empty machine
+has no timer. Programs are a little bigger than for the Cortex-M33: Tiny is 20 KB of flash.
 
 ## How it works
 
