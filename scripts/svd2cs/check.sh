@@ -49,6 +49,8 @@ cat > "$work/Check.csproj" <<'PROJ'
     <Nullable>disable</Nullable>
     <RollForward>Major</RollForward>
     <NoWarn>CS1591</NoWarn>
+    <!-- lib/ code built for .NET, as the SDK's .NET target builds it -->
+    <DefineConstants>$(DefineConstants);ZERO_DOTNET</DefineConstants>
   </PropertyGroup>
 </Project>
 PROJ

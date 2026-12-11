@@ -1,0 +1,15 @@
+Drawing { Name = "logo", Origin = Point { X = 1, Y = 2 }, Figures = [Circle { radius = 3 }, Rect { width = 4, height = 5 }, Empty {}] }
+Rect { width = 6, height = 7 }
+hash ok
+Drawing
+  Name: logo
+  Origin: Point
+    X: 1
+    Y: 2
+  Figures: 3 items
+    Circle
+      radius: 3
+    Rect
+      width: 4
+      height: 5
+    Empty

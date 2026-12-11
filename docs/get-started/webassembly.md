@@ -47,7 +47,7 @@ pointer-sized byte counts, and Simd and Kernels print timings, so only their exi
 The same modules also run [in your browser](browser.html), on this site.
 
 For the details (what the toolchain does, the shadow stack, and what doesn't carry over), see
-[Build for WebAssembly](../how-to/build-for-webassembly.html) and
+[Build for WebAssembly](../how-to/web/build-for-webassembly.html) and
 [How the targets work](../concepts/targets.html).
 
 Next: the same program [on DOS](dos.html).

@@ -2,6 +2,7 @@
 """Build the documentation site from the Markdown pages in docs/ (see docs/README.md)."""
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ EXAMPLES_PROJECT = ROOT / '.livedocs/examples/Examples.fsproj'
 # Everything else in docs/ (plans, specs, notes) stays out of the site.
 SECTIONS = {
     'get-started': 'Get started',
+    'from-dotnet': 'From .NET',
     'tutorial': 'Tutorial',
     'concepts': 'Concepts',
     'how-to': 'Task guides',
@@ -34,6 +36,47 @@ SOCIAL_IMAGE = 'img/social.png?v=3'
 SOCIAL_IMAGE_ALT = ('Zero C#, C# with nothing underneath. Kept: C# 15, real generics, interfaces, '
                     'records and lambdas. Left out: the garbage collector and the .NET runtime. '
                     'Runs on Linux, macOS, Windows, WebAssembly, DOS and UEFI.')
+# Search synonyms. Each entry is one topic's names: a page that mentions any of them, by the
+# pattern, gets all of the words added (hidden) to what Pagefind indexes; and a search for one of
+# the spellings in "typed" is rewritten to those words first. So "F#" finds pages that say
+# "fsharp", and "wasm" pages that say only "WebAssembly". Pagefind splits "F#", "C#" and ".NET"
+# into nothing useful, hence the rewrite.
+SYNONYMS = [
+    # (pattern that finds the topic on a page, words indexed, spellings a search may use)
+    (r'F#|\bfsharp\b|\.fsproj\b', 'fsharp', ['f#', 'f sharp']),
+    (r'C#|\bcsharp\b|\.csproj\b', 'csharp', ['c#', 'c sharp']),
+    (r'\.NET\b|\bdotnet\b', 'dotnet', ['.net']),
+    (r'WebAssembly|\bwasm\b|\bWASI\b', 'webassembly wasm wasi', ['web assembly']),
+    (r'Commodore 64|\bC64\b', 'c64 commodore', ['commodore 64']),
+    (r'Commander X16|\bX16\b|\bcx16\b', 'cx16 x16 commander', ['commander x16']),
+    (r'Pico 2|Uno R4|microcontroller|\bRP2350\b', 'microcontroller pico arduino embedded',
+     ['micro controller', 'mcu']),
+    (r'\bGPU\b|\bMetal\b|\bCUDA\b', 'gpu metal cuda', []),
+    (r'garbage collector|\bGC\b', 'gc garbage collector', ['garbage collection']),
+    (r'\bfibers?\b|green thread', 'fiber fibers coroutine green', ['green threads', 'coroutines']),
+    (r'\basync\b|\bawait\b', 'async await', []),
+    (r'\bLINQ\b|AsQuery\(', 'linq query', []),
+    (r'regular expression|\bRegex\b', 'regex regular expression', ['regexp']),
+    (r'\bTLS\b|\bHTTPS\b|SslStream', 'tls https ssl', []),
+    (r'Catch\.Run|\bexceptions?\b|\bthrow\b', 'exception exceptions catch throw', ['try catch']),
+    (r'\bNativeAOT\b|PublishAot', 'nativeaot aot publishaot', ['native aot']),
+    (r'\bZ3\b|\bprover\b|Contract\.', 'z3 prover proof contracts', ['theorem prover', 'code contracts']),
+    (r'\[NoAlloc\]|\[NoLock\]|ZERO027', 'noalloc nolock interrupt', ['no alloc', 'no lock']),
+    (r'\bSIMD\b|Vector128|Vector256', 'simd vector intrinsics', []),
+    (r'\bDOS\b|FreeDOS', 'dos freedos msdos', ['ms-dos']),
+]
+
+# The search rewrite's code: each spelling, as a whole word, becomes its indexed words.
+SEARCH_REWRITE = r'''window.zeroSearchTerm = (term) => {
+  let text = ' ' + term.toLowerCase() + ' ';
+  for (const [typed, words] of Object.entries(zeroSpellings)) {
+    const escaped = typed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp('(^|[\\s(])' + escaped + '(?=[\\s),.;:!?]|$)', 'g');
+    text = text.replace(pattern, '$1' + words);
+  }
+  return text.trim();
+};
+'''
 # Files and folders copied into the site as they are.
 ASSETS = ['index.html', 'content', 'fonts', 'img']
 
@@ -44,29 +87,58 @@ def run(*command):
         raise SystemExit(f'Documentation build failed at: {" ".join(command)}')
 
 
+def front_matter(source):
+    """The page's front matter, and its "index: <n>" (its place in the sidebar)."""
+    body = source.read_text(encoding='utf-8')
+    front = re.match(r'---\n(.*?)\n---\n', body, re.S)
+    if not front:
+        raise SystemExit(f'{source.relative_to(ROOT)}: missing front matter')
+    order = re.search(r'^index: (\d+)$', front[1], re.M)
+    if not order:
+        raise SystemExit(f'{source.relative_to(ROOT)}: front matter has no "index: <n>"')
+    return body, front, int(order[1])
+
+
+def groups():
+    """The sidebar's groups inside sections: each folder in a section, which needs an index.md
+    whose title labels the group and whose index orders it among the section's pages."""
+    found = {}
+    for section in SECTIONS:
+        for folder in sorted(p for p in (DOCS / section).iterdir() if p.is_dir()):
+            index = folder / 'index.md'
+            if not index.is_file():
+                raise SystemExit(f'{folder.relative_to(ROOT)}: a group needs an index.md')
+            body, front, order = front_matter(index)
+            title = re.search(r'^title: (.*)$', front[1], re.M)
+            found[f'{section}/{folder.name}'] = (order, title[1].strip() if title else folder.name)
+    return found
+
+
 def prepare():
     """Copy the pages into .livedocs/content, named so FsLiveDocs orders them as the front matter says."""
     if CONTENT.exists():
         shutil.rmtree(CONTENT)
     CONTENT.mkdir(parents=True)
     pages = []
+    subgroups = groups()
     for number, section in enumerate(SECTIONS, 1):
-        for source in sorted((DOCS / section).glob('*.md')):
-            body = source.read_text(encoding='utf-8')
-            front = re.match(r'---\n(.*?)\n---\n', body, re.S)
-            if not front:
-                raise SystemExit(f'{source.relative_to(ROOT)}: missing front matter')
-            order = re.search(r'^index: (\d+)$', front[1], re.M)
-            if not order:
-                raise SystemExit(f'{source.relative_to(ROOT)}: front matter has no "index: <n>"')
+        for source in sorted((DOCS / section).rglob('*.md')):
+            body, front, order = front_matter(source)
+            relative = source.relative_to(DOCS / section)
+            if len(relative.parts) > 2:
+                raise SystemExit(f'{source.relative_to(ROOT)}: groups don\'t nest')
             # FsLiveDocs orders folders and files by a numeric prefix and drops it from the address.
-            name = 'index.md' if source.stem == 'index' else f'{int(order[1]):03d}-{source.stem}.md'
-            target = CONTENT / f'{number * 100 + 50:03d}-{section}' / name
+            name = 'index.md' if source.stem == 'index' else f'{order:03d}-{source.stem}.md'
+            target = CONTENT / f'{number * 100 + 50:03d}-{section}'
+            if len(relative.parts) == 2:
+                group = relative.parts[0]
+                target /= f'{subgroups[f"{section}/{group}"][0]:03d}-{group}'
+            target /= name
             target.parent.mkdir(parents=True, exist_ok=True)
             # Front matter keys FsLiveDocs doesn't know are removed from the front matter only.
             matter = re.sub(r'^(?:category|categoryindex|index): .*\n', '', front[0], flags=re.M)
             target.write_text(matter + body[front.end():], encoding='utf-8')
-            pages.append(f'{section}/{source.stem}.html')
+            pages.append(f'{section}/{relative.with_suffix(".html").as_posix()}')
     return pages
 
 
@@ -116,6 +188,14 @@ def finish(pages):
             shutil.copytree(source, OUTPUT / name, dirs_exist_ok=True)
         else:
             shutil.copyfile(source, OUTPUT / name)
+    # The search rewrite, from SYNONYMS: each spelling a search may use becomes the indexed words.
+    spellings = {typed: indexed for _, indexed, typed_list in SYNONYMS for typed in typed_list}
+    (OUTPUT / 'content/search.js').write_text(
+        '// Written by scripts/build-docs.py from its SYNONYMS table.\n'
+        f'const zeroSpellings = {json.dumps(spellings, sort_keys=True)};\n' + SEARCH_REWRITE,
+        encoding='utf-8')
+    # The sidebar's labels: each section's, and each group's from its index.md title.
+    labels = [*SECTIONS.items(), *((group, label) for group, (_, label) in groups().items())]
     for page in OUTPUT.rglob('*.html'):
         text = page.read_text(encoding='utf-8')
         if 'id="sidebar-root"' not in text:
@@ -137,9 +217,9 @@ def finish(pages):
         text = re.sub(r'<div data-sidebar-section="true">\s*<h3 id="api-reference".*?</ul>\s*</div>', '',
                       text, flags=re.S)
         # Sidebar sections are named after their folders; give them their labels.
-        for section, label in SECTIONS.items():
+        for section, label in labels:
             text = re.sub(rf'(data-docs-group="{section}"><summary[^>]*><span>)[^<]*(</span>)',
-                          rf'\g<1>{label}\g<2>', text)
+                          lambda m: m[1] + label + m[2], text)
         # Guides use the base prose size on every screen width; FsLiveDocs enlarges it from md up.
         text = re.sub(r'(<main\b[^>]*class="[^"]*?)\s+md:prose-lg', r'\1', text, count=1)
         # Link previews (Open Graph and Twitter): the page's title, its address and the site's card.
@@ -152,6 +232,21 @@ def finish(pages):
         if 'rel="icon"' not in text:
             text = text.replace('</head>', f'<link rel="icon" href="{up}img/favicon.svg" type="image/svg+xml">'
                                            '</head>', 1)
+        # Search synonyms (SYNONYMS): the other names of the page's topics, hidden, for Pagefind.
+        main = re.search(r'<main\b.*?</main>', text, re.S)
+        if main and 'data-zero-synonyms' not in text:
+            body = re.sub(r'<[^>]+>', ' ', main[0])
+            words = ' '.join(indexed for pattern, indexed, _ in SYNONYMS if re.search(pattern, body))
+            if words:
+                text = text.replace('</main>', f'<span data-zero-synonyms class="sr-only">{words}</span></main>', 1)
+        # Searches are rewritten with the same table before Pagefind sees them.
+        if 'content/search.js' not in text:
+            text = text.replace('<script src="../pagefind/pagefind-ui.js">'.replace('../', up),
+                                f'<script src="{up}content/search.js"></script>'
+                                f'<script src="{up}pagefind/pagefind-ui.js">', 1)
+            text = text.replace("new PagefindUI({ element: '#search-ui', showSubResults: true })",
+                                "new PagefindUI({ element: '#search-ui', showSubResults: true, "
+                                "processTerm: window.zeroSearchTerm })", 1)
         # Search indexes page content only, not navigation.
         if 'data-pagefind-body' not in text:
             text, found = re.subn(r'<main(?=[\s>])', '<main data-pagefind-body', text, count=1)
@@ -161,6 +256,21 @@ def finish(pages):
     missing = [page for page in pages if not (OUTPUT / page).is_file()]
     if missing:
         raise SystemExit('Pages missing from the site: ' + ', '.join(missing))
+    # Pages that moved (docs/redirects.txt): a page at each old address sends the reader on.
+    for line in (DOCS / 'redirects.txt').read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        old, new = line.split()
+        page = OUTPUT / old
+        if page.exists():
+            raise SystemExit(f'docs/redirects.txt: {old} is a page again; drop its line')
+        target = os.path.relpath(OUTPUT / new, page.parent).replace(os.sep, '/')
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                        f'<meta http-equiv="refresh" content="0; url={target}">'
+                        f'<link rel="canonical" href="{SITE_URL}{new}"><title>Moved</title></head>'
+                        f'<body><a href="{target}">This page has moved.</a></body></html>\n',
+                        encoding='utf-8')
     print(f'Built {len(pages)} pages.', flush=True)
 
 

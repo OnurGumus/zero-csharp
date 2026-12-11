@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kanban: Lit for the view, C# for the state</title>
+<script type="module" src="kanban.js"></script>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem;
+         color: #26231e; background: #faf8f4; }
+  h1 { margin-bottom: .25rem; }
+  .intro { color: #5c574d; margin-top: 0; }
+
+</style>
+</head>
+<body>
+<h1>Kanban</h1>
+<p class="intro">Lit draws the board; the cards, their order and the rules (titles of at most 60
+characters, at most three cards in Doing) are C# compiled to WebAssembly. Drag cards between columns,
+or use the arrows; double-click a title to rename it.</p>
+<kanban-board src="Kanban.wasm"></kanban-board>
+</body>
+</html>

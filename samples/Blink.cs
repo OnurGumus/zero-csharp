@@ -6,7 +6,9 @@
 // It also checks itself, as the tests do: that the handler ran as often as
 // asked, that the LED followed, and that a hardware register reads back.
 // "Blink throw" throws from the handler while Main is inside a Catch.Run,
-// which must stop the program (test.sh checks that it does).
+// which must stop the program (test.sh checks that it does); "Blink fail"
+// fails an index check there instead, which must stop it without making
+// the exception (in a handler, malloc may be the code it interrupted).
 
 using System;
 using System.Runtime.InteropServices;
@@ -109,6 +111,14 @@ public static class Program
     [UnmanagedCallersOnly]
     static void OnThrowingTick() => throw new InvalidOperationException("thrown in an interrupt handler");
 
+    // Read by the failing handler: a static, so the build can't see the
+    // index is out of range.
+    static readonly int[] s_three = [1, 2, 3];
+    static int s_index = 3;
+
+    [UnmanagedCallersOnly]
+    static void OnFailingTick() => s_shared += s_three[s_index];
+
     // A throw in an interrupt handler ends the program, also when the code
     // it interrupted is inside a Catch.Run: jumping from the handler into
     // that code would leave the processor in the interrupt for good.
@@ -196,9 +206,14 @@ public static class Program
         return s_stale == 0 ? 0 : 1;
     }
 
-    static int ThrowInHandler()
+    static int ThrowInHandler(bool fail)
     {
-        Exception caught = Catch.Run(static () =>
+        Exception caught = Catch.Run(fail ? static () =>
+        {
+            unsafe { Board.StartTicks(20, &OnFailingTick); }
+            while (true)
+                Board.WaitForInterrupt();
+        } : static () =>
         {
             unsafe { Board.StartTicks(20, &OnThrowingTick); }
             while (true)
@@ -210,8 +225,8 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        if (args.Length > 0 && args[0] == "throw")
-            return ThrowInHandler();
+        if (args.Length > 0 && args[0] is "throw" or "fail")
+            return ThrowInHandler(args[0] == "fail");
         if (args.Length > 0 && args[0] == "atomic")
             return AtomicUnderInterrupts();
         if (args.Length > 0 && args[0] == "order")

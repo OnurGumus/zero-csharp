@@ -1,0 +1,22 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <!-- The project of docs/how-to/make-web-components.md: test_web_tutorial
+       copies web/Kanban (its C#, wwwroot/ and prerender/) here, as the page
+       says to. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The prerender is a program of its own. -->
+    <Compile Remove="prerender/**" />
+  </ItemGroup>
+  <!-- The page again, with the starting board in it. -->
+  <Target Name="Prerender" AfterTargets="ZeroWasmPage">
+    <PropertyGroup>
+      <PageFrom>"$(MSBuildProjectDirectory)/wwwroot"</PageFrom>
+      <PageTo>"$(TargetDir)wasm"</PageTo>
+    </PropertyGroup>
+    <Exec Command="dotnet run --project prerender -- $(PageFrom) $(PageTo)" />
+  </Target>
+</Project>

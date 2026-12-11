@@ -154,7 +154,16 @@ public static class RegisterIndex
     public static nuint Offset(int n, int first, int count, uint stride)
     {
         if ((uint)(n - first) >= (uint)count)
+        {
+#if ZERO_DOTNET
             throw new System.ArgumentOutOfRangeException(nameof(n), "no such register in the set");
+#else
+            // As a failed bounds check: in an interrupt handler it ends the
+            // program without making the exception (issue #450).
+            Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(
+                Internal.Runtime.CompilerHelpers.RuntimeFailure.ArgumentOutOfRange, "no such register in the set (Parameter 'n')");
+#endif
+        }
         return (nuint)((uint)(n - first) * stride);
     }
 }

@@ -1,0 +1,10 @@
+plain text
+&lt;b&gt;Tom &amp; Jerry&#39;s &quot;show&quot;&lt;/b&gt;
+caf&#233; &#160; &#255; Ā
+smile &#128512; end
+lone � high
+lone � low
+�� swapped
+
+null stays null
+nothing to encode: the same string

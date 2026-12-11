@@ -5,6 +5,8 @@
 //   zero-bitcode wasm2mos IN.o OUT MODULE.ll... a WebAssembly object file's data
 //                                               and functions, for the 6502
 //   zero-bitcode wasm2i386 IN.o OUT             the same, for the 386 (DOS)
+//   zero-bitcode dos-bsf PROGRAM.exe ADDRESS... a DOS program's rep bsf made a 386's
+//                                               bsf (DosBsf.cs)
 //   zero-bitcode wasm2arm IN.o OUT              the same, for Cortex-M
 //   zero-bitcode wasm2riscv IN.o OUT            the same, for 32-bit RISC-V
 //   zero-bitcode elf2uf2 IN.elf OUT.uf2         a Pico 2 program as a UF2 file (Uf2.cs)
@@ -31,6 +33,8 @@
 //                                               board and shows its console (Board.cs)
 //   zero-bitcode qemu-run MACHINE PROGRAM.elf NAME  runs one in QEMU, with its
 //                                               arguments (Qemu.cs)
+//   zero-bitcode wasm-bitcode, wasm-link, wasm-run  a WebAssembly module, and
+//                                               running one with wasmtime (WasmBuild.cs)
 //
 // They began as Python scripts (c64/ll2mos.py, c64/wasm2mos.py,
 // dos/wasm2i386.py, removed after the port was checked to write the same
@@ -63,6 +67,7 @@ static class Program
         Usage: zero-bitcode ll2mos OUTDIR IN.ll...
                zero-bitcode wasm2mos IN.o OUT MODULE.ll...
                zero-bitcode wasm2i386 IN.o OUT
+               zero-bitcode dos-bsf PROGRAM.exe ADDRESS...
                zero-bitcode wasm2arm IN.o OUT
                zero-bitcode wasm2riscv IN.o OUT
                zero-bitcode elf2uf2 IN.elf OUT.uf2
@@ -70,11 +75,14 @@ static class Program
                zero-bitcode c64-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
+               zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--page]
+               zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]
+               zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
                zero-bitcode check-volatile ASSEMBLY.dll...
-               zero-bitcode tools ilc|llvm-mos|arm
+               zero-bitcode tools ilc|llvm-mos|arm|wasi-sdk|wasmtime
                zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll...
                zero-bitcode ll2ptx OUT.ll ASSEMBLY IN.ll...
                zero-bitcode gpu-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
@@ -149,6 +157,9 @@ static class Program
                 case "wasm2i386" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Target());
                     return 0;
+                case "dos-bsf" when args.Length >= 2:
+                    DosBsf.Run(args[1], args[2..]);
+                    return 0;
                 case "wasm2arm" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Arm());
                     return 0;
@@ -170,6 +181,14 @@ static class Program
                 case "cx16-link":
                     C64.Link(args[1..], new X16Target());
                     return 0;
+                case "wasm-bitcode":
+                    WasmBuild.Bitcode(args[1..]);
+                    return 0;
+                case "wasm-link":
+                    WasmBuild.Link(args[1..]);
+                    return 0;
+                case "wasm-run":
+                    return WasmBuild.Run(args[1..]);
                 case "arm-bitcode":
                     ArmTarget.Bitcode(args[1..]);
                     return 0;

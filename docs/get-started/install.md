@@ -62,9 +62,9 @@ Then let `setup.sh` check them. On macOS it also builds the container image:
 
 WebAssembly and DOS need more tools, which `./setup.sh --wasm` and `./setup.sh --dos` download. Their
 pages say what: [WebAssembly](webassembly.html), [DOS](dos.html). So do the Commodore 64
-(`./setup.sh --c64`, [Build for the Commodore 64](../how-to/build-for-c64.html)) and the
+(`./setup.sh --c64`, [Build for the Commodore 64](../how-to/retro/build-for-c64.html)) and the
 microcontrollers (`./setup.sh --arm`,
-[Build for microcontrollers](../how-to/build-for-microcontrollers.html)); the other targets are in
+[Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html)); the other targets are in
 [Targets](../concepts/targets.html).
 
 Next: [build your first program](first-program.html).

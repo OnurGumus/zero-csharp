@@ -1,0 +1,129 @@
+// A WebAssembly module from IL (ZeroTarget=wasm), as ./build.sh --wasm builds
+// one:
+//
+//   zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
+//       NativeAOT-LLVM, as for the C64 (C64.cs) but optimized for speed.
+//       CORE.dll is zerocore's WebAssembly build (-d WASM -d WASM_SIMD). On a
+//       Mac it runs in a Linux container. --page: a page module (below): IN.dll's
+//       [UnmanagedCallersOnly(EntryPoint = ...)] methods are compiled and
+//       their names written to OUTDIR/exports.txt.
+//
+//   zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]
+//       The WASI SDK's clang: the bitcode in OBJDIR -> OUT.wasm, linked with
+//       RUNTIMEDIR's runtime.c (zerocore's native half) and simd.c (simd128
+//       kernels) and WASI's C library. --page links a WASI reactor instead of
+//       a command: RUNTIMEDIR's reactor.c is its zero_start, which runs Main,
+//       and the module stays loaded after Main returns, for a web page to call
+//       its exports (web/zero-dom.js); each name in exports.txt is exported.
+//
+//   zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]
+//       Runs a module with wasmtime, which may read and write the current
+//       directory, as ./run.sh --wasm does. Its exit code is the program's.
+//
+// The WASI SDK and wasmtime come from the cache (Tools.cs), downloaded on the
+// first build; NativeAOT-LLVM too.
+using System.Diagnostics;
+
+namespace ZeroBitcode;
+
+static class WasmBuild
+{
+    static ToolFailure Fail(string message) => new("zero-bitcode", message);
+
+    public static void Bitcode(string[] args)
+    {
+        bool page = args.Contains("--page");
+        string[] rest = args.Where(a => a != "--page").ToArray();
+        if (rest.Length < 3)
+            throw Fail("usage: zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]");
+        string name = Path.GetFileNameWithoutExtension(rest[0]);
+        string outDir = Path.GetFullPath(rest[1]);
+        string[] extra = page
+            ? [$"--generateunmanagedentrypoints:{name}", $"--exportsfile:{Path.Combine(outDir, "exports.txt")}", "--export-unmanaged-entrypoints"]
+            : [];
+        C64.Bitcode(rest, "wasm-bitcode", "-O", extra: extra);
+    }
+
+    public static void Link(string[] args)
+    {
+        bool page = false;
+        string? wasiSdk = null;
+        var positional = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--page")
+                page = true;
+            else if (args[i] == "--wasi-sdk" && i + 1 < args.Length)
+                wasiSdk = args[++i];
+            else
+                positional.Add(args[i]);
+        }
+        if (positional.Count != 4)
+            throw Fail("usage: zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]");
+        string objDir = Path.GetFullPath(positional[0]);
+        string name = positional[1];
+        string runtimeDir = Path.GetFullPath(positional[2]);
+        string output = Path.GetFullPath(positional[3]);
+        string clang = Path.Combine(wasiSdk ?? Tools.WasiSdkFolder(), "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
+
+        // The code, one bitcode file per part. A larger unroll budget than
+        // -O2's, as build.sh gives it: the null check on every ref into an
+        // array (#407) makes a loop look bigger than it is.
+        foreach (string bc in Directory.GetFiles(objDir, name + ".*.bc"))
+        {
+            Tools.Run(clang, [bc, "-c", "-o", Path.ChangeExtension(bc, ".o"), "-target", "wasm32-unknown-wasip2", "-O2",
+                "-mllvm", "-combiner-global-alias-analysis=false", "-mllvm", "-disable-lsr",
+                "-mllvm", "-unroll-threshold=500"], "compiling the program's code");
+        }
+        // The data: a WebAssembly object file already.
+        File.Copy(Path.Combine(objDir, name + ".bc"), Path.Combine(objDir, name + ".data.o"), overwrite: true);
+        // simd128 is in every WebAssembly engine since 2021 (Chrome 91,
+        // Firefox 89, Safari 16.4, wasmtime, Node 16.4).
+        Tools.Run(clang, ["-target", "wasm32-wasip1", "-O2", "-msimd128", "-c", Path.Combine(runtimeDir, "simd.c"),
+            "-o", Path.Combine(objDir, "simd.o")], "compiling simd.c");
+
+        var link = new List<string> { "-target", "wasm32-wasip1", "-Os" };
+        link.AddRange(Directory.GetFiles(objDir, "*.o").Order(StringComparer.Ordinal));
+        link.Add(Path.Combine(runtimeDir, "runtime.c"));
+        if (page)
+        {
+            link.AddRange(["-mexec-model=reactor", Path.Combine(runtimeDir, "reactor.c")]);
+            string exports = Path.Combine(objDir, "exports.txt");
+            if (File.Exists(exports))
+            {
+                foreach (string line in File.ReadAllLines(exports))
+                {
+                    if (line.Trim().Length > 0)
+                        link.Add($"-Wl,--export={line.Trim()}");
+                }
+            }
+        }
+        // --no-stack-first: WASI SDK 34 puts the stack first by default, which
+        // clashes with the 1 KB global base. --fatal-warnings: a signature in
+        // runtime.c that no longer matches what NativeAOT-LLVM's code calls
+        // would otherwise only be a warning, and a trap when it runs.
+        link.AddRange(["-lm", "-o", output, "-Wl,--no-stack-first", "-Wl,--global-base=1024", "-Wl,-z,stack-size=1048576",
+            "-Wl,--strip-all", "-Wl,--gc-sections", "-Wl,--fatal-warnings"]);
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        Tools.Run(clang, link, "linking the module");
+    }
+
+    public static int Run(string[] args)
+    {
+        int dashes = Array.IndexOf(args, "--");
+        string[] mine = dashes < 0 ? args : args[..dashes];
+        string[] programArgs = dashes < 0 ? [] : args[(dashes + 1)..];
+        if (mine.Length != 1)
+            throw Fail("usage: zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]");
+        string program = Path.GetFullPath(mine[0]);
+        if (!File.Exists(program))
+            throw Fail($"no {program}: build the program first");
+        string wasmtime = Path.Combine(Tools.WasmtimeFolder(), OperatingSystem.IsWindows() ? "wasmtime.exe" : "wasmtime");
+        var info = new ProcessStartInfo(wasmtime) { ArgumentList = { "run", "--dir=.", program } };
+        foreach (string arg in programArgs)
+            info.ArgumentList.Add(arg);
+        using Process process = Process.Start(info) ?? throw Fail($"couldn't start {wasmtime}");
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+}

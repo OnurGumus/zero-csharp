@@ -1,0 +1,14 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <!-- A module for a web page: test_wasm_target puts samples/ZeroCounter.cs
+       here and runs it through tests/web-counter.mjs. Its page (wwwroot/
+       and extra.css) is copied next to the module. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Besides wwwroot/: a file from elsewhere goes next to the module. -->
+    <ZeroPageFile Include="extra.css" />
+  </ItemGroup>
+</Project>

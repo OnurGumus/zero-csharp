@@ -295,6 +295,7 @@ namespace System.Globalization
         // any object scope the program has open (Runtime/ObjectAllocator.cs, Lasting).
         public static CultureInfo InvariantCulture
         {
+            [System.Runtime.CompilerServices.AllocatesOnce] // kept in s_invariant
             get
             {
                 if (s_invariant == null)

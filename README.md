@@ -57,11 +57,11 @@ On an Apple Silicon Mac, `dotnet new zerogpu` makes a program whose C# kernels r
 Metal (`<ZeroGpu>Metal</ZeroGpu>`; it needs Xcode, its Metal Toolchain and Docker). On Linux,
 `<ZeroGpu>Cuda</ZeroGpu>` runs them on NVIDIA GPUs instead (experimental; it needs a clang 18 or later).
 
-More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/coming-from-dotnet.html),
+More: [From .NET](https://onurgumus.github.io/zero-csharp/from-dotnet/index.html),
 [Install with dotnet](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html),
 [the tutorial](https://onurgumus.github.io/zero-csharp/tutorial/index.html),
-[Build a native library](https://onurgumus.github.io/zero-csharp/how-to/build-a-native-library.html),
-[Debug a program](https://onurgumus.github.io/zero-csharp/how-to/debug-a-program.html).
+[Build a native library](https://onurgumus.github.io/zero-csharp/how-to/libraries/build-a-native-library.html),
+[Debug a program](https://onurgumus.github.io/zero-csharp/how-to/errors/debug-a-program.html).
 For Claude Code, this repository is a plugin marketplace whose plugin teaches it zero mode's rules
 and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus/zero-csharp`
 ([Write programs with Claude Code](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html#write-programs-with-claude-code)).
@@ -99,12 +99,12 @@ and the Commodore 64 go through [NativeAOT-LLVM](https://github.com/dotnet/runti
 instead of bflat's own code generator. The DOS build runs under the HX DOS extender and is tested on
 an emulated 386 with 4 MB. A UEFI program is started by the PC's firmware, from a USB stick or in QEMU,
 and has no operating system or C library under it.
-[Build for UEFI](https://onurgumus.github.io/zero-csharp/how-to/build-for-uefi.html) shows how. On the
+[Build for UEFI](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-uefi.html) shows how. On the
 Commodore 64 the same bitcode is rewritten for 16-bit addresses and compiled by
 [llvm-mos](https://llvm-mos.org/); the samples that fit in its memory run there, in the VICE emulator
-([Build for the Commodore 64](https://onurgumus.github.io/zero-csharp/how-to/build-for-c64.html)). The
+([Build for the Commodore 64](https://onurgumus.github.io/zero-csharp/how-to/retro/build-for-c64.html)). The
 microcontrollers take the same bitcode to Arm's own clang, and run in QEMU for now
-([Build for microcontrollers](https://onurgumus.github.io/zero-csharp/how-to/build-for-microcontrollers.html)).
+([Build for microcontrollers](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-microcontrollers.html)).
 The GPU target compiles a program twice: whole, for macOS, and its kernels (C# methods marked
 `[RuntimeExport("Name")]`) through NativeAOT-LLVM's bitcode into AIR, the LLVM dialect Apple's
 Metal compiler reads (`zero-bitcode ll2air`); `lib/Gpu.cs` launches them. It needs Apple's Metal Toolchain
@@ -117,7 +117,7 @@ run it yet. RISC-V reuses the microcontrollers' bitcode and runs in QEMU, with n
 target yet. On .NET, `lib/` is compiled into the program and keeps its own types (`ZeroDotnetTypes=Net`
 swaps in .NET's), so a program can be checked on CoreCLR, under a moving GC (`dotnet/test.sh
 --gc-stress`), against the same expected output; `dotnet/known-differences*.txt` lists where .NET
-answers differently ([Build for .NET](https://onurgumus.github.io/zero-csharp/how-to/build-for-dotnet.html)).
+answers differently ([Build for .NET](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-dotnet.html)).
 [Targets](https://onurgumus.github.io/zero-csharp/concepts/targets.html) explains how each one is built.
 
 ## What works
@@ -161,7 +161,7 @@ An `.fsproj` with `ZeroCSharp.Sdk` builds the same way, against a small FSharp.C
 Not there yet: `%A` (it needs reflection), `dict` and `ResizeArray` (.NET's `List` and
 `Dictionary` are there), and `try ... with` outside `async` and `task` (it compiles, but a raised
 exception ends the program; `Catch.result` gets it back).
-[Write a program in F#](https://onurgumus.github.io/zero-csharp/how-to/write-fsharp.html) has the
+[Write a program in F#](https://onurgumus.github.io/zero-csharp/how-to/fsharp/write-fsharp.html) has the
 details.
 
 ## Memory

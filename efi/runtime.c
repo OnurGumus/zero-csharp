@@ -739,6 +739,12 @@ int pthread_create(void **thread, void *attributes, void *(*start)(void *), void
     return 0;
 }
 
+// lib/Threads.cs sets a thread's stack size first: nothing to set here.
+int pthread_attr_init(void *attributes) { (void)attributes; return 0; }
+int pthread_attr_setstacksize(void *attributes, __SIZE_TYPE__ size) { (void)attributes; (void)size; return 0; }
+int pthread_attr_getstacksize(void *attributes, __SIZE_TYPE__ *size) { (void)attributes; *size = 0; return 0; }
+int pthread_attr_destroy(void *attributes) { (void)attributes; return 0; }
+
 int pthread_join(void *thread, void **result)
 {
     (void)thread;
@@ -873,6 +879,7 @@ void *ZeroImageStart(void) { return 0; }
 // address 0 reads), so no code to watch either.
 void ZeroManagedCode(void **start, void **end) { *start = 0; *end = 0; }
 void *ZeroAddFaultFilter(void *filter) { (void)filter; return 0; }
+int ZeroInFaultHandler(void) { return 0; }
 void ZeroRemoveFaultFilter(void *filter) { (void)filter; }
 int ZeroHasExceptionHandler(u64 pc) { (void)pc; return 0; }
 void *ZeroImageEnd(void) { return 0; }

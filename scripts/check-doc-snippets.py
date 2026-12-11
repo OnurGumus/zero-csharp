@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
-SECTIONS = ['get-started', 'tutorial', 'concepts', 'how-to', 'reference']
+SECTIONS = ['get-started', 'from-dotnet', 'tutorial', 'concepts', 'how-to', 'reference']
 WIDTH = 80  # what a code frame shows at desktop width without scrolling
 CHECKED = {'csharp', 'cs', 'c#', 'fsharp', 'fs', 'f#'}
 OPEN = re.compile(r'^( *)(`{3,}|~{3,})([^`\s]*)(.*)$')
@@ -88,7 +88,7 @@ def pages(only=()):
         yield from (Path(page).resolve() for page in only)
         return
     for section in SECTIONS:
-        yield from sorted((DOCS / section).glob('*.md'))
+        yield from sorted((DOCS / section).rglob('*.md'))
 
 
 def main():

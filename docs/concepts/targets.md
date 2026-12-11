@@ -29,7 +29,7 @@ WebAssembly, DOS, the Commodore 64 and the microcontrollers, because that build 
 differently.
 
 The SDK works the same way: a project that lists several targets in `ZeroTargets` compiles its IL
-once and runs only the last step for each ([Build for several targets](../how-to/build-for-several-targets.html)).
+once and runs only the last step for each ([Build for several targets](../how-to/platforms/build-for-several-targets.html)).
 
 ## Native Linux
 
@@ -201,7 +201,7 @@ What differs from the native build:
   versions pinned in `env.sh` as a set.
 
 [Run on WebAssembly](../get-started/webassembly.html) and
-[Build for WebAssembly](../how-to/build-for-webassembly.html) have the commands.
+[Build for WebAssembly](../how-to/web/build-for-webassembly.html) have the commands.
 
 ## DOS on a 386
 
@@ -245,8 +245,8 @@ What the DOS target needs, and how it stays honest:
 ./run.sh --dos --window Vga    # shows the DOS screen
 ```
 
-[Run on DOS](../get-started/dos.html), [Build for DOS](../how-to/build-for-dos.html) and
-[Draw on VGA](../how-to/draw-on-vga.html) go further.
+[Run on DOS](../get-started/dos.html), [Build for DOS](../how-to/retro/build-for-dos.html) and
+[Draw on VGA](../how-to/retro/draw-on-vga.html) go further.
 
 ## The Commodore 64
 
@@ -302,7 +302,7 @@ What the C64 target needs, and how it stays honest:
 ./run.sh --c64 --window C64Demo     # shows its screen
 ```
 
-[Build for the Commodore 64](../how-to/build-for-c64.html) goes further.
+[Build for the Commodore 64](../how-to/retro/build-for-c64.html) goes further.
 
 ## Microcontrollers
 
@@ -326,7 +326,7 @@ write to it would otherwise pass unnoticed.
 ./run.sh --pico2 Llama              # the language model, on an emulated Cortex-M33
 ```
 
-[Build for microcontrollers](../how-to/build-for-microcontrollers.html) goes further.
+[Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html) goes further.
 
 ## UEFI, with no operating system
 
@@ -344,7 +344,7 @@ library, so `efi/` supplies the few C functions zerocore and `lib/` call, on top
   wall clock from the firmware's, and threads that run to their end when they're created.
 - **`efi/machine.c`**: what [`Uefi`](../reference/uefi.html) wraps: graphics, keyboard, files, the
   PC speaker, power. It has the same members as `Dos`, so the Vga game runs on both. It also has
-  `fopen` and the other file functions [`File`](../how-to/read-and-write-files.html) calls.
+  `fopen` and the other file functions [`File`](../how-to/system/read-and-write-files.html) calls.
 - **`efi/libm/`**: the math functions, from musl. On Windows they come from the system's C library;
   here nothing else would provide them.
 
@@ -353,7 +353,7 @@ library, so `efi/` supplies the few C functions zerocore and `lib/` call, on top
 ./run.sh --uefi --window Vga   # shows the screen
 ```
 
-[Build for UEFI](../how-to/build-for-uefi.html) covers running it and booting a real PC.
+[Build for UEFI](../how-to/platforms/build-for-uefi.html) covers running it and booting a real PC.
 
 ## The GPU (Metal)
 
@@ -382,7 +382,7 @@ SDK builds the same way with `<ZeroGpu>Metal</ZeroGpu>`; it links with Xcode's o
 package's lld can't read the library descriptions in Xcode's newest SDK. AIR isn't documented by
 Apple, so a new Xcode can break this target.
 
-[Run code on the GPU](../how-to/run-code-on-the-gpu.html) shows how to write and launch kernels.
+[Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html) shows how to write and launch kernels.
 
 ## NVIDIA GPUs (CUDA)
 
@@ -420,5 +420,5 @@ dotnet/test.sh                 # every sample, on .NET
 dotnet/test.sh --gc-stress     # the GC moving objects every few ms
 ```
 
-[Build for .NET](../how-to/build-for-dotnet.html) has the SDK's side, and `dotnet/README.md` the
+[Build for .NET](../how-to/platforms/build-for-dotnet.html) has the SDK's side, and `dotnet/README.md` the
 details.

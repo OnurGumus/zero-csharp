@@ -18,8 +18,11 @@
 // TaskCompletionSource on another thread (where there are threads), as
 // `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
-// pending as the object scope that made it ends (Arena.DebugChecks): each
-// must end the program with a message. `Tasks forwarded` awaits faults
+// pending as the object scope that made it ends (Arena.DebugChecks), as
+// `Tasks thread-call-in-scope` does a Task.RunOnThread call (and `Tasks
+// thread-target-in-scope` one on an object in the arena it resets) and `Tasks
+// file-in-scope` an async file operation (where there are threads): each must
+// end the program with a message. `Tasks forwarded` awaits faults
 // that Task.Run and WaitAsync passed on: nothing may be reported. test.sh
 // checks them.
 // Build: ./build.sh Tasks
@@ -238,6 +241,25 @@ public static class Program
         return turns;
     }
     // docs:end
+
+    // Uses 2 MB of its stack, if it's on another thread than the one that
+    // set Caller.t_here (where RunOnThread has no threads, it runs there, on
+    // a smaller stack). In a class of its own: a [ThreadStatic] next to other
+    // statics makes ILC's Windows debug info fail ("Failed to load type
+    // TypeManagerSlot"), as zerocore's FiberExecution notes.
+    static class Caller
+    {
+        [ThreadStatic] internal static bool t_here;
+    }
+
+    static int BigStack()
+    {
+        if (Caller.t_here)
+            return 2;
+        Span<byte> big = stackalloc byte[2 << 20];
+        big.Fill(1);
+        return big[0] + big[big.Length - 1];
+    }
 
     // Another system thread, as a C library's callback thread would be: it
     // completes sources made on the fibers' thread.
@@ -609,6 +631,55 @@ public static class Program
         }
     }
 
+    // The same with a call on another thread, or a file read there: the
+    // worker would run the freed lambda, the I/O thread read into a freed
+    // buffer, and Fiber.Run then complete a freed task.
+    static void ThreadWorkInScope(bool file)
+    {
+        // Its own file to read: the program's path can be gone (a rebuild
+        // replaced it), and then the read fails before it starts. test.sh
+        // removes it after; where it runs elsewhere (a device), Tasks' own
+        // run removes it, as it does after its FileStream checks.
+        if (file)
+            File.WriteAllBytes("TASKSX.TMP", new byte[64 * 1024]);
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(4096, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            // (The lambda captures a local: one that captures nothing would
+            // be cached in a static field, which the check finds first.)
+            int milliseconds = 200;
+            if (file)
+                _ = File.ReadAllBytesAsync("TASKSX.TMP");
+            else
+                _ = System.Threading.Tasks.Task.RunOnThread(() => Spin(milliseconds));
+        }
+    }
+
+    sealed class Spinner
+    {
+        internal int Milliseconds = 200;
+        internal int Run() => Spin(Milliseconds);
+    }
+
+    // A call on another thread whose delegate is made outside the arena but
+    // whose receiver is in it: resetting the arena would free the object
+    // the worker is using.
+    static void ThreadTargetInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(4096, "frame");
+        Spinner spinner;
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            spinner = new Spinner();
+        _ = System.Threading.Tasks.Task.RunOnThread(spinner.Run);
+        unsafe { frame.Reset(); } // SAFETY: the check under test stops it
+    }
+
     static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "hog")
@@ -649,6 +720,16 @@ public static class Program
         if (args.Length > 0 && args[0] == "delay-in-scope")
         {
             DelayInScope();
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "thread-target-in-scope")
+        {
+            ThreadTargetInScope();
+            return 0;
+        }
+        if (args.Length > 0 && args[0] is "thread-call-in-scope" or "file-in-scope")
+        {
+            ThreadWorkInScope(args[0] == "file-in-scope");
             return 0;
         }
         if (args.Length > 0 && args[0] == "full")
@@ -1444,6 +1525,17 @@ public static class Program
             Exception thrownThere = await Catch.RunAsync(() => Task.RunOnThread(() => { throw new FormatException("action"); }));
             Check("and an Action's", thrownThere is FormatException && thrownThere.Message == "action");
             Check("the pool still works", await Task.RunOnThread(() => 6) == 6);
+
+            // A worker's stack is 8 MB, as the main thread's: left to the
+            // system, it was 512 KB on macOS. (Only where there are threads;
+            // elsewhere the call runs here, on a smaller stack.)
+            if (!small && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
+                || OperatingSystem.IsAndroid()))
+            {
+                Caller.t_here = true;
+                Check("a 2 MB stackalloc there", await Task.RunOnThread(BigStack) == 2);
+                Caller.t_here = false;
+            }
         }
         End("RunOnThread");
         // ThreadCompletionSource (lib/ThreadCompletion.cs): completed on

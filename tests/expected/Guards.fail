@@ -78,7 +78,7 @@ scratch-outer-refs|Arena.Scratch: a ScratchRefList added to inside a nested Aren
 scratch-outer-text|Arena.Scratch: a ScratchText appended to inside a nested Arena.Scratch
 ptr-null|Ptr: Value of a null Ptr
 ptr-after-reset|Arena "links":|Arena.DebugChecks: Ptr used after its item was freed
-register-index|Unhandled exception: no such register in the set (Parameter 'n')
+register-index|no such register in the set (Parameter 'n')
 custom-format|Unhandled exception: Custom numeric formats such as "0.00" aren't supported in zero mode
 bad-format-item|Unhandled exception: Input string was not in a correct format.
 pool-removed|Pool: the handle's item was removed or moved

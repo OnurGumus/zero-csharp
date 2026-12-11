@@ -1566,14 +1566,18 @@ public partial struct Arena
     // nothing sets it, the reads fold to null and the class drops out.
     internal static class QueuedWork
     {
-        internal static delegate*<byte*, byte*, string> s_into;
+        internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+        internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
+        internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
-    // objects here. With debug checks on: stops it if a static field or
-    // current culture points into memory about to be freed. Only an object created inside an
+    // objects here. With debug checks on: stops it if a static field,
+    // current culture, or this thread's unfinished async work (an async
+    // method, Task.Delay, Task.RunOnThread call or async file operation)
+    // points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
     static unsafe void CheckObjectsBeforeFree(State* state, Mark* mark, bool destroying)
@@ -1606,9 +1610,16 @@ public partial struct Arena
                 if (culture != null)
                     Fail(state, name + ": " + culture + " points at an object it is about to free. Restore the previous culture before the scope ends.");
 #endif
-                string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
+                // Each set by the first use of what it looks at.
+                string work = null;
+                if (start < end && QueuedWork.s_into != null)
+                    work = QueuedWork.s_into(start, end);
+                if (work == null && start < end && QueuedWork.s_threadCalls != null)
+                    work = QueuedWork.s_threadCalls(start, end);
+                if (work == null && start < end && QueuedWork.s_fileJobs != null)
+                    work = QueuedWork.s_fileJobs(start, end);
                 if (work != null)
-                    Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");
+                    Fail(state, name + ": " + work + " hasn't finished, and memory it uses is about to be freed. Await it first.");
             }
         }
     }

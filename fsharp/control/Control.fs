@@ -493,8 +493,7 @@ namespace Microsoft.FSharp.Control
 
     // ----------------------------------------------------------------- task
 
-    /// Code inside task { }: given the runner and what comes next. (Not a
-    /// delegate: fsc gives those BeginInvoke, which needs IAsyncResult.)
+    /// Code inside task { }: given the runner and what comes next.
     type TaskCode<'T> = Runner -> ('T -> unit) -> unit
 
     /// Builds task { }: starts at once, on the caller's stack, and gives a

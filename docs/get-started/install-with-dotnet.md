@@ -41,7 +41,7 @@ dotnet build
 ```
 
 `dotnet new zero` makes a project, with a `.vscode` folder for debugging it in VS Code
-([Debug a program](../how-to/debug-a-program.html)), and this program, which reads a name into a
+([Debug a program](../how-to/errors/debug-a-program.html)), and this program, which reads a name into a
 buffer on the stack and greets it:
 
 <!-- sample: sdk/ZeroCSharp.Templates/content/zero/Program.cs file -->
@@ -110,16 +110,16 @@ dotnet build -p:ZeroTarget=pico2          # bin/Debug/zero03/pico2/Hello.uf2, fo
 ```
 
 `uefi-x64` and `uefi-arm64` make a program the PC's firmware starts by itself, with no operating
-system: [Build for UEFI](../how-to/build-for-uefi.html) shows how to run one in QEMU or boot a PC
+system: [Build for UEFI](../how-to/platforms/build-for-uefi.html) shows how to run one in QEMU or boot a PC
 with it.
 
 `c64` makes a program for the Commodore 64. Its first build downloads two compilers into a cache in
 your user folder, and on a Mac it needs Docker: see
-[Build for the Commodore 64](../how-to/build-for-c64.html#with-dotnet-build).
+[Build for the Commodore 64](../how-to/retro/build-for-c64.html#with-dotnet-build).
 
 `pico2` and `r4` make a program for a microcontroller, a Raspberry Pi Pico 2 or an Arduino Uno R4,
 the same way, and `dotnet run` runs it in QEMU. `dotnet new zeropico` starts such a project: see
-[Build for microcontrollers](../how-to/build-for-microcontrollers.html#with-dotnet-build).
+[Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html#with-dotnet-build).
 
 `iossimulator-arm64` makes a console program for the iOS simulator on an Apple Silicon Mac, and
 `dotnet run` runs it there: see [The iOS simulator](#the-ios-simulator) below.
@@ -158,12 +158,12 @@ exports:
 
 Other libraries work the same way, with their own `.tbd` or `.dylib`. On every target, a project can
 also name a C library with a `ZeroLinkLibrary` item, which programs using the project inherit, packed
-or not: see [Make a game window](../how-to/make-a-game-window.html), which uses SDL 3 that way.
+or not: see [Make a game window](../how-to/platforms/make-a-game-window.html), which uses SDL 3 that way.
 
 | Property | Values | Default |
 |---|---|---|
 | `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4`, `dotnet` | the build machine's |
-| `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/build-for-several-targets.html)) | none |
+| `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/platforms/build-for-several-targets.html)) | none |
 | `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
 | `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
 | `ZeroAdb` | the adb `dotnet run` runs an `android-arm64` program through | `ANDROID_HOME`'s, else Android Studio's, else `adb` on `PATH` |
@@ -171,20 +171,20 @@ or not: see [Make a game window](../how-to/make-a-game-window.html), which uses 
 | `ZeroStripSymbols` | `true`: no debug information and no symbol table, about half of a Linux or macOS program; a Linux program also leaves out its section headers (about 2.5 KB), which tools that change a program after it's built (patchelf, objcopy, strip) need, and its unwind tables (see `ZeroUnwindTables`); `false` keeps them all, for a debugger or those tools | `false` in Debug, `true` otherwise |
 | `ZeroUnwindTables` | Linux programs with `ZeroStripSymbols`: `false` leaves out the unwind tables (15 to 20% of a program), which only the crash trace reads; `true` keeps them. Unset, they're left out unless `StackTraceSupport` is `true` or the program links a C library (`ZeroLinkLibrary`), whose C++ code may need its own to throw | unset |
 | `ZeroIdeographOrders` | `false`: leave out Chinese's, Japanese's and Korean's own orders of ideographs (pinyin, strokes, Japan's, hanja by their reading), about 300 KB of a program that compares with those cultures; they then sort ideographs by radical and strokes, as other cultures do (see [Strings](../concepts/strings.html)) | `true` |
-| `StackTraceSupport` | `true`: a program that stops on a mistake prints, under why, a line of addresses saying where it was, and the build writes the linker's map next to it, which `dotnet run` and the `ZeroNameTrace` target name them from (see [Debug a program](../how-to/debug-a-program.html)); about 1.4 KB on Linux, 600 bytes on macOS | `true` in Debug, `false` otherwise |
+| `StackTraceSupport` | `true`: a program that stops on a mistake prints, under why, a line of addresses saying where it was, and the build writes the linker's map next to it, which `dotnet run` and the `ZeroNameTrace` target name them from (see [Debug a program](../how-to/errors/debug-a-program.html)); about 1.4 KB on Linux, 600 bytes on macOS | `true` in Debug, `false` otherwise |
 | `ZeroTraceNames` | `false`: `dotnet run` starts the program directly, without naming the methods of its trace | `true` |
-| `ZeroDebugChecks` | `true`: `Arena.DebugChecks` on from the program's first arena (see [Catch arena mistakes](../how-to/catch-arena-mistakes.html)) | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET, `false` otherwise |
+| `ZeroDebugChecks` | `true`: `Arena.DebugChecks` on from the program's first arena (see [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET, `false` otherwise |
 | `ZeroGuardPages` | `true`: `Arena.GuardPages` on from the program's first arena | `true` in Debug for Linux, macOS, Windows and the iOS simulator, except native libraries; `false` otherwise |
-| `ZeroInstructionSet` | passed to bflat as `-m`, e.g. `x86-64-v3` or `dotprod` (see [Use SIMD](../how-to/use-simd.html)) | none |
+| `ZeroInstructionSet` | passed to bflat as `-m`, e.g. `x86-64-v3` or `dotprod` (see [Use SIMD](../how-to/speed/use-simd.html)) | none |
 | `ZeroDllImports` | more libraries whose `[DllImport]`s are bound when linking, besides `libc` and `libm.so.6`, which always are | none |
-| `ZeroLibraryPath` | folders, separated by `;`, searched first for the C libraries `ZeroLinkLibrary` names (see [Make a game window](../how-to/make-a-game-window.html)) | none |
-| `NativeLib` | `Shared`, with `OutputType` `Library`: a native library in `native/` instead of a zero library (see [Build a native library](../how-to/build-a-native-library.html)) | none |
+| `ZeroLibraryPath` | folders, separated by `;`, searched first for the C libraries `ZeroLinkLibrary` names (see [Make a game window](../how-to/platforms/make-a-game-window.html)) | none |
+| `NativeLib` | `Shared`, with `OutputType` `Library`: a native library in `native/` instead of a zero library (see [Build a native library](../how-to/libraries/build-a-native-library.html)) | none |
 
 The build log shows bflat's arguments on a `bflat arguments:` line (`dotnet build -v:n`).
 
 Set them on the command line with `-p:`, or in the project file. A Debug build (what `dotnet build`
 and `dotnet run` make) isn't optimized, so a debugger stops on every line and shows every variable
-([Debug a program](../how-to/debug-a-program.html)); `-c Release` builds an optimized program, the one
+([Debug a program](../how-to/errors/debug-a-program.html)); `-c Release` builds an optimized program, the one
 to time and ship. `dotnet publish` builds Release, and copies the program to the publish folder. It
 needs nothing next to it, unless a C library it links with has a file for run time, like SDL's
 `SDL3.dll` on Windows: that's copied too.
@@ -212,14 +212,14 @@ method, or one in a type that isn't `partial`, is `ZERO012`. A method marked nei
 `unsafe` is safe to call, as in .NET.
 
 The SDK runs a second generator, for `JsonSerializer`'s `[JsonSerializable]` contexts, the same way
-(see [Turn objects into JSON and back](../how-to/serialize-json.html)). A member it can't serialize
+(see [Turn objects into JSON and back](../how-to/text/serialize-json.html)). A member it can't serialize
 yet, such as a `DateTime` or an interface, is an error that names the member, `ZERO019`.
 A third writes the code of each `new XmlSerializer(typeof(T))` (see
-[Turn objects into XML and back](../how-to/serialize-xml.html)): a member it can't serialize is an
+[Turn objects into XML and back](../how-to/text/serialize-xml.html)): a member it can't serialize is an
 error that names it, `ZERO020`, and a serializer whose type isn't a `typeof` is a warning.
 
 A source generator of your own runs the same way, from a project or a NuGet package: see
-[Generate code at build time](../how-to/generate-code-at-build-time.html).
+[Generate code at build time](../how-to/libraries/generate-code-at-build-time.html).
 
 ## The iOS simulator
 
@@ -264,13 +264,13 @@ argument with a space in it as two. Programs only: no native libraries (`NativeL
 It compiles your code twice. First the C# compiler compiles it against zerocore and `lib/`, the way
 your editor sees it, into an IL `.dll`: this is where C# errors come from, and `System.Reflection` or
 any other .NET API that zero mode doesn't have is an error here. Then bflat compiles the same sources into the
-native program, with zerocore, `lib/` and any [zero libraries](../how-to/create-a-library.html) the
+native program, with zerocore, `lib/` and any [zero libraries](../how-to/libraries/create-a-library.html) the
 project references. Both compile with the project's `LangVersion`, `Features` and `DefineConstants`.
 bflat runs again only when a source, a referenced library or a property changed.
 
 The target framework is always the SDK's: a project that sets `TargetFramework` gets error ZERO001.
 For zero and .NET together, use `ZeroTargets` with `dotnet`, or `TargetFrameworks` with `zero03`
-and `net11.0` ([Build for several targets](../how-to/build-for-several-targets.html)).
+and `net11.0` ([Build for several targets](../how-to/platforms/build-for-several-targets.html)).
 
 The compiler is pinned to the one bflat uses (Roslyn 5.12), so C# 15's unions and the
 [memory safety rules](../concepts/safety-rules.html) work in `dotnet build` whatever your SDK's own
@@ -284,7 +284,7 @@ may treat preview features a little differently. For example, the C# extension f
 11.9.41, bundles Roslyn 5.14.
 
 VS Code with the C# extension has been checked on a Mac and works with these projects, including the
-[debugging setup](../how-to/debug-a-program.html) the templates bring. Other editors,
+[debugging setup](../how-to/errors/debug-a-program.html) the templates bring. Other editors,
 and VS Code on Linux and Windows, haven't been checked yet. If yours disagrees with `dotnet build`,
 `dotnet build` is right.
 
@@ -347,9 +347,9 @@ docs it reads are refreshed by the skill itself, without updating anything.
 
 - [Your first program](first-program.html) goes through what a zero-mode program can and can't do,
   with the repository's build.
-- [Create a reusable library](../how-to/create-a-library.html): `dotnet new zerolib`, references and
+- [Create a reusable library](../how-to/libraries/create-a-library.html): `dotnet new zerolib`, references and
   packages.
-- [Write a program in F#](../how-to/write-fsharp.html): `dotnet new zero -lang F#` makes an F#
+- [Write a program in F#](../how-to/fsharp/write-fsharp.html): `dotnet new zero -lang F#` makes an F#
   project, built the same way.
-- [Run a language model](../how-to/run-a-language-model.html): `dotnet new zerollama` makes a
+- [Run a language model](../how-to/speed/run-a-language-model.html): `dotnet new zerollama` makes a
   program that tells stories with a small language model compiled into it.

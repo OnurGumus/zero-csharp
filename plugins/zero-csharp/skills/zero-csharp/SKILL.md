@@ -53,23 +53,23 @@ comments are the API reference.
 | Need | Read |
 |---|---|
 | Install, templates, every MSBuild property, `[DllImport]`/`[LibraryImport]` | `docs/get-started/install-with-dotnet.md` |
-| .NET habit → what to use here (table), what compiles but behaves differently | `docs/get-started/coming-from-dotnet.md` |
-| Arenas, scopes, lifetimes | `docs/concepts/memory.md`, `docs/how-to/free-memory-yourself.md`, `keep-a-string.md` |
+| .NET habit → what to use here (table), what compiles but behaves differently | `docs/from-dotnet/what-to-use-instead.md` |
+| Arenas, scopes, lifetimes | `docs/concepts/memory.md`, `docs/how-to/memory/free-memory-yourself.md`, `keep-a-string.md` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
 | What's missing, known issues | `docs/concepts/limits.md` |
-| Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/format-text.md`, `read-input.md` |
-| Collections, LINQ (`AsQuery()`), regex | `docs/how-to/choose-a-collection.md`, `query-data.md`, `match-patterns.md` |
-| Errors (`Catch.Run`, unions) | `docs/how-to/recover-from-errors.md` |
-| Guard messages, debug checks | `docs/how-to/catch-arena-mistakes.md`, `debug-a-program.md` |
-| Files, paths, streams, processes, env | `docs/how-to/read-and-write-files.md`, `work-with-paths-and-directories.md`, `use-streams.md`, `start-programs.md`, `use-the-environment.md` |
-| JSON, XML (readers and source-generated serializers) | `docs/how-to/read-and-write-json.md`, `serialize-json.md`, `read-and-write-xml.md`, `serialize-xml.md` |
-| Network, TLS, crypto | `docs/how-to/use-the-network.md`, `use-https.md`, `use-cryptography.md` |
-| Fibers, async/await, channels, threads, `Parallel.For` | `docs/how-to/use-fibers.md`, `run-in-parallel.md` |
-| Dates, clock, random | `docs/how-to/work-with-dates-and-times.md`, `use-the-clock-and-random-numbers.md` |
-| SIMD, tensors, GPU kernels | `docs/how-to/use-simd.md`, `use-tensors.md`, `run-code-on-the-gpu.md` |
-| Windows/games (SDL 3), C libraries | `docs/how-to/make-a-game-window.md` |
-| Libraries, packages, native `.so/.dll/.dylib` | `docs/how-to/create-a-library.md`, `build-a-native-library.md` |
-| F# (printf, collections, CE builders, task/async/MailboxProcessor, scopes, what's missing) | `docs/how-to/write-fsharp.md` |
+| Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/text/format-text.md`, `read-input.md` |
+| Collections, LINQ (`AsQuery()`), regex | `docs/how-to/memory/choose-a-collection.md`, `query-data.md`, `match-patterns.md` |
+| Errors (`Catch.Run`, unions) | `docs/how-to/errors/recover-from-errors.md` |
+| Guard messages, debug checks | `docs/how-to/memory/catch-arena-mistakes.md`, `debug-a-program.md` |
+| Files, paths, streams, processes, env | `docs/how-to/system/read-and-write-files.md`, `work-with-paths-and-directories.md`, `use-streams.md`, `start-programs.md`, `use-the-environment.md` |
+| JSON, XML (readers and source-generated serializers) | `docs/how-to/text/read-and-write-json.md`, `serialize-json.md`, `read-and-write-xml.md`, `serialize-xml.md` |
+| Network, TLS, crypto | `docs/how-to/network/use-the-network.md`, `use-https.md`, `use-cryptography.md` |
+| Fibers, async/await, channels, threads, `Parallel.For` | `docs/how-to/concurrency/use-fibers.md`, `run-in-parallel.md` |
+| Dates, clock, random | `docs/how-to/system/work-with-dates-and-times.md`, `use-the-clock-and-random-numbers.md` |
+| SIMD, tensors, GPU kernels | `docs/how-to/speed/use-simd.md`, `use-tensors.md`, `run-code-on-the-gpu.md` |
+| Windows/games (SDL 3), C libraries | `docs/how-to/platforms/make-a-game-window.md` |
+| Libraries, packages, native `.so/.dll/.dylib` | `docs/how-to/libraries/create-a-library.md`, `build-a-native-library.md` |
+| F# (printf, collections, CE builders, task/async/MailboxProcessor, scopes, what's missing) | `docs/how-to/fsharp/write-fsharp.md` |
 | One target in depth | `docs/concepts/targets.md` (all targets; the only page for Linux, Windows, macOS, iOS simulator, Android), and `docs/how-to/build-for-{c64,cx16,dos,dotnet,uefi,webassembly,microcontrollers}.md` (`microcontrollers` covers `pico2` and `r4`, plus `use-pico2-hardware.md`). For iOS and Android with dotnet, see `install-with-dotnet.md` |
 | A walk through one program | `docs/tutorial/` |
 | `ZERO0nn` build error | `grep -rn ZERO0nn docs/ sdk/ZeroCSharp.Sdk/Sdk/` |
@@ -160,10 +160,10 @@ dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
 | `c64` | `.prg` (+ `.prg.elf`) | VICE (below); first build downloads compilers; on a Mac it needs `docker`; not from Linux arm64 (no llvm-mos build there) |
 | `cx16` | `.prg` (+ `.BNK`) | `x16emu`; needs SDK 0.18.0+; not from Linux arm64 |
 | `pico2`, `r4` | Pico 2: `.uf2` (copy to the board), `.elf`, `qemu/*.elf`; R4: QEMU only so far | `dotnet run` runs it in QEMU; first build downloads ~400 MB of tools; on a Mac Docker must run; start with `dotnet new zeropico` |
-| `dotnet` | `bin/<cfg>/net11.0/App.dll`, framework-dependent | `dotnet bin/Debug/net11.0/App.dll`; .NET debugger, profilers; `docs/how-to/build-for-dotnet.md` |
+| `dotnet` | `bin/<cfg>/net11.0/App.dll`, framework-dependent | `dotnet bin/Debug/net11.0/App.dll`; .NET debugger, profilers; `docs/how-to/platforms/build-for-dotnet.md` |
 
 - Several at once: `<ZeroTargets>linux-x64;win-x64;c64;dotnet</ZeroTargets>`
-  (`docs/how-to/build-for-several-targets.md`). `dotnet build` builds them all, but `dotnet run`
+  (`docs/how-to/platforms/build-for-several-targets.md`). `dotnet build` builds them all, but `dotnet run`
   and `dotnet publish` take one target. Publish each with its own folder, because native targets
   share `bin/Release/zero03/publish/` and the second publish replaces the first:
   `dotnet publish -p:ZeroTarget=win-x64 -o publish/win-x64`.

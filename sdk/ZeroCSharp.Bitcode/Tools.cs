@@ -6,6 +6,8 @@
 //   zero-bitcode tools ilc         prints NativeAOT-LLVM's folder (downloading it)
 //   zero-bitcode tools llvm-mos    prints llvm-mos's folder
 //   zero-bitcode tools arm         prints Arm Toolchain for Embedded's folder
+//   zero-bitcode tools wasi-sdk    prints the WASI SDK's folder
+//   zero-bitcode tools wasmtime    prints wasmtime's folder
 //
 // The cache is ZERO_TOOLS_CACHE if set; otherwise %LOCALAPPDATA%\ZeroCSharp\tools
 // on Windows and $XDG_CACHE_HOME/zerocsharp/tools (~/.cache/zerocsharp/tools)
@@ -49,6 +51,98 @@ static class Tools
         ["linux-arm64"] = ("Linux-AArch64.tar.xz", "df3b055d05659d8fda710d820e6c1ceff7bca3234c5067abe82a16e781d8de99"),
         ["win-x64"] = ("Windows-x86_64.zip", "f1aec4fd8ae5c74186c00f620a8c1eea9d03d4d51db2eba5bcd4e707b4c19fe7"),
     };
+
+    // The WASI SDK: clang, wasm-ld and WASI's C library, for WebAssembly
+    // (WasmBuild.cs). Versions as env.sh. Every host gets its own build.
+    public const string WasiSdkVersion = "34.0";
+    static readonly Dictionary<string, string> WasiSdkSha256 = new()
+    {
+        ["x86_64-linux"] = "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4",
+        ["arm64-linux"] = "f7e243dff54d60bcc576e94d6166b69f410f2500ae4a9ceef34315be10e77971",
+        ["arm64-macos"] = "9c59398106b417f8f14913380fdf0097a8cc0ff4af9eb3ce0065a859e88d49e9",
+        ["x86_64-macos"] = "87d27fa8adc68dee59bfbf2e22a6d34ef717c34d6bf1d8af2a56fc929d9ce0eb",
+        ["x86_64-windows"] = "cccb5c323a9b34f0349a9b09e8804a0a7632c68c3310f4b5f437ed57d7e71d8f",
+        ["arm64-windows"] = "45e1c71f3e965621e7b98ebe1d37b0e4b1f77f3e8072113ffb4534e67b1a4b7c",
+    };
+
+    // wasmtime: runs a WebAssembly program for dotnet run (WasmBuild.cs).
+    public const string WasmtimeVersion = "v50.0.1";
+    static readonly Dictionary<string, (string File, string Sha256)> Wasmtime = new()
+    {
+        ["x86_64-linux"] = ("x86_64-linux.tar.xz", "685466455dd42a14774a86c36c8f2e45cbb9bd6d92a850139315df60a75498a5"),
+        ["arm64-linux"] = ("aarch64-linux.tar.xz", "d737e077416d78fbfb0a008229ec27d6a0fd5a4924874b8c38b293c850cf4094"),
+        ["arm64-macos"] = ("aarch64-macos.tar.xz", "960e5216c7ebd7e9b45e6561d15821b8b801b7d54aee28c7b91921aeb30c65c8"),
+        ["x86_64-macos"] = ("x86_64-macos.tar.xz", "ea1818fa8cbb51524847ab2ad22197e0051594fdc96cbd0cc2afb65832e11925"),
+        ["x86_64-windows"] = ("x86_64-windows.zip", "c3646ee2de8cfcefe532e75852e1fd2728d78c3fcc43251794803a698d1c30ca"),
+        ["arm64-windows"] = ("aarch64-windows.zip", "2fe15ad13e1ed2f975ff530a335aa6cc8cd63548517321fc9e96ab1dec9db046"),
+    };
+
+    // This machine as the WASI SDK names its builds: arm64-macos and so on.
+    static string WasiHost()
+    {
+        string arch = RuntimeInformation.OSArchitecture switch
+        {
+            Architecture.X64 => "x86_64",
+            Architecture.Arm64 => "arm64",
+            _ => throw Fail($"the WASI SDK has no build for this machine ({RuntimeInformation.OSArchitecture})"),
+        };
+        if (OperatingSystem.IsMacOS()) return arch + "-macos";
+        if (OperatingSystem.IsLinux()) return arch + "-linux";
+        if (OperatingSystem.IsWindows()) return arch + "-windows";
+        throw Fail($"the WASI SDK has no build for this machine ({RuntimeInformation.OSDescription})");
+    }
+
+    /// <summary>The WASI SDK's folder (with bin/clang in it), downloaded if needed.</summary>
+    public static string WasiSdkFolder()
+    {
+        string host = WasiHost();
+        string file = $"wasi-sdk-{WasiSdkVersion}-{host}.tar.gz";
+        string folder = Path.Combine(CacheRoot(), $"wasi-sdk-{WasiSdkVersion}-{host}");
+        Ensure(folder, $"the WASI SDK {WasiSdkVersion} ({host})",
+            $"https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-{WasiSdkVersion.Split('.')[0]}/{file}",
+            WasiSdkSha256[host], (archive, into) =>
+            {
+                MoveOnlyFolder(archive, file, into);
+                MakeExecutable(Path.Combine(into, "bin"));
+            });
+        return folder;
+    }
+
+    /// <summary>wasmtime's folder (with the wasmtime program in it), downloaded if needed.</summary>
+    public static string WasmtimeFolder()
+    {
+        string host = WasiHost();
+        var (suffix, sha256) = Wasmtime[host];
+        string file = $"wasmtime-{WasmtimeVersion}-{suffix}";
+        string folder = Path.Combine(CacheRoot(), $"wasmtime-{WasmtimeVersion}-{host}");
+        Ensure(folder, $"wasmtime {WasmtimeVersion} ({host})",
+            $"https://github.com/bytecodealliance/wasmtime/releases/download/{WasmtimeVersion}/{file}",
+            sha256, (archive, into) =>
+            {
+                MoveOnlyFolder(archive, file, into);
+                MakeExecutable(into);
+            });
+        return folder;
+    }
+
+    // Unpacks an archive that holds one folder, as `into`.
+    static void MoveOnlyFolder(string archive, string file, string into)
+    {
+        string unpacked = into + ".unpack";
+        if (Directory.Exists(unpacked))
+            Directory.Delete(unpacked, recursive: true);
+        Directory.CreateDirectory(unpacked);
+        if (file.EndsWith(".zip", StringComparison.Ordinal))
+            ZipFile.ExtractToDirectory(archive, unpacked);
+        else
+            Unpack(archive, file, unpacked, executables: null);
+        string[] top = Directory.GetDirectories(unpacked);
+        if (top.Length != 1)
+            throw Fail($"{file} doesn't hold one folder, as expected");
+        Directory.Delete(into);
+        Directory.Move(top[0], into);
+        Directory.Delete(unpacked, recursive: true);
+    }
 
     public static string CacheRoot()
     {
@@ -283,7 +377,9 @@ static class Tools
             ["ilc"] => Ilc(),
             ["llvm-mos"] => LlvmMosFolder(),
             ["arm"] => ArmFolder(),
-            _ => throw Fail("usage: zero-bitcode tools ilc|llvm-mos|arm"),
+            ["wasi-sdk"] => WasiSdkFolder(),
+            ["wasmtime"] => WasmtimeFolder(),
+            _ => throw Fail("usage: zero-bitcode tools ilc|llvm-mos|arm|wasi-sdk|wasmtime"),
         };
         Console.WriteLine(folder);
     }

@@ -46,8 +46,10 @@ static class C64
     // optimize: --Os for the C64 (50 KB for everything), -O for the
     // microcontrollers (Arm.cs), whose flash has room for speed, and for the
     // GPU; entryPoints: also compile IN.dll's [RuntimeExport] methods, called
-    // or not (the GPU's kernels).
-    public static void Bitcode(string[] args, string command = "c64-bitcode", string optimize = "--Os", bool entryPoints = false)
+    // or not (the GPU's kernels); extra: more of ILC's arguments (WasmBuild.cs's
+    // for a page module's exports).
+    public static void Bitcode(string[] args, string command = "c64-bitcode", string optimize = "--Os", bool entryPoints = false,
+        IEnumerable<string>? extra = null)
     {
         if (args.Length < 3)
             throw Fail($"usage: zero-bitcode {command} IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...]");
@@ -84,6 +86,8 @@ static class C64
         else
             ilcArgs.Add("--verbose");
         ilcArgs.AddRange(features);
+        if (extra != null)
+            ilcArgs.AddRange(extra);
         ilcArgs.Add($"-o:{Path.Combine(outDir, name + ".bc")}");
         if (OperatingSystem.IsMacOS())
         {
@@ -124,7 +128,7 @@ static class C64
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            throw Fail("building for the C64, a microcontroller or the GPU on a Mac needs Docker, to run NativeAOT-LLVM's Linux build. "
+            throw Fail("building for the C64, a microcontroller, WebAssembly or the GPU on a Mac needs Docker, to run NativeAOT-LLVM's Linux build. "
                        + "Install Docker Desktop, or a free alternative such as Colima (brew install colima docker) or Podman, and start it.");
         }
         if (!running)

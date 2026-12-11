@@ -31,35 +31,35 @@ With zerocore, as `build.sh` builds it:
   numbers, dates, names and casing (Turkish i); others throw `CultureNotFoundException`. Formats of
   your own work, and `CurrentCulture` is per thread. Comparing and sorting with one of those
   cultures follows its language's order, as .NET does with ICU (see [Cultures](strings.html#cultures)
-  and [Sorting in a language's order](strings.html#sorting-in-a-languages-order)).
+  and [Sorting in a language's order](../how-to/text/use-cultures-and-sort-text.html#sorting-in-a-languages-order)).
 - **Dates and times**: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`,
   `TimeZoneInfo`, `ISOWeek` and `Stopwatch`, with .NET's results, messages and formats; local time
-  from the system's zone (see [Work with dates and times](../how-to/work-with-dates-and-times.html)).
+  from the system's zone (see [Work with dates and times](../how-to/system/work-with-dates-and-times.html)).
 - **Guid**: parsing, formatting and comparing everywhere; `NewGuid` and `CreateVersion7` where the
-  system has random bytes (see [Unique identifiers](../how-to/use-cryptography.html#unique-identifiers)).
+  system has random bytes (see [Unique identifiers](../how-to/network/use-cryptography.html#unique-identifiers)).
 - **Records and anonymous types**: value equality, `with`, deconstruction and the generated `ToString`;
   `typeof` and `GetType()` for comparing types. With no reflection, a `Type` has no name, and a class
   without its own `ToString` prints `object`.
 - **Delegates and lambdas** (they allocate), `try`/`finally` and `using`.
 - **Function pointers, P/Invoke and `[UnmanagedCallersOnly]` callbacks**, and native libraries
   whose `[UnmanagedCallersOnly]` methods .NET and C programs call
-  ([Build a native library](../how-to/build-a-native-library.html)).
-- **Threads**: [`Parallel.For`](../how-to/run-in-parallel.html) runs a loop on every processor, with
-  `Interlocked`, `Volatile` and [`lock`](../how-to/run-in-parallel.html#lock-shared-data) (on any
+  ([Build a native library](../how-to/libraries/build-a-native-library.html)).
+- **Threads**: [`Parallel.For`](../how-to/concurrency/run-in-parallel.html) runs a loop on every processor, with
+  `Interlocked`, `Volatile` and [`lock`](../how-to/concurrency/run-in-parallel.html#lock-shared-data) (on any
   object, or a `System.Threading.Lock`) for shared state, and `[ThreadStatic]` fields for per-thread
-  state. [`Task.RunOnThread`](../how-to/use-fibers.html#run-a-blocking-call-on-another-thread) runs a
+  state. [`Task.RunOnThread`](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) runs a
   blocking call on another thread. There is no `Thread` class.
 - **`async` and `await`**, with `Task`, `ValueTask`, `CancellationToken` and `TimeProvider`, on
-  [fibers](../how-to/use-fibers.html#use-async-and-await) rather than a thread pool. Sockets and files
+  [fibers](../how-to/concurrency/use-async-and-await.html) rather than a thread pool. Sockets and files
   have their async methods. A throw in an async method faults its task, and awaiting a faulted or
   canceled task throws, which ends the program unless a
-  [`Catch.Run`](../how-to/recover-from-errors.html#async-code) is waiting for it.
+  [`Catch.Run`](../how-to/errors/recover-from-errors.html#async-code) is waiting for it.
 - **`Math` and `MathF`**, and `Main(string[] args)` and top-level statements.
 - **.NET's collections**: `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>` and
-  `Stack<T>`, with .NET's results (see [Choose a collection](../how-to/choose-a-collection.html)).
+  `Stack<T>`, with .NET's results (see [Choose a collection](../how-to/memory/choose-a-collection.html)).
 - **Some of .NET's libraries, in `lib/`**: files, paths, directories and streams, sockets,
-  [`Process`](../how-to/start-programs.html), [`Utf8JsonReader` and
-  `Utf8JsonWriter`](../how-to/read-and-write-json.html), and [HTTPS](../how-to/use-https.html)
+  [`Process`](../how-to/system/start-programs.html), [`Utf8JsonReader` and
+  `Utf8JsonWriter`](../how-to/text/read-and-write-json.html), and [HTTPS](../how-to/network/use-https.html)
   with `SslStream`.
 - **`System.Numerics`**: `Complex`, `Vector2`, `Vector3`, `Vector4`, `Matrix3x2`, `Matrix4x4`,
   `Quaternion` and `Plane`, with .NET's members, on every target (see
@@ -69,7 +69,7 @@ With zerocore, as `build.sh` builds it:
   [below](#tensorprimitives)).
 - **`Tensor<T>` and `TensorSpan<T>`** (`System.Numerics.Tensors`): n-dimensional arrays and
   matrices with views, broadcasting and the `Tensor` class's math, for `float` (see
-  [Work with tensors and matrices](../how-to/use-tensors.html)).
+  [Work with tensors and matrices](../how-to/speed/use-tensors.html)).
 - **`Half`, `BitOperations` and `BitArray`**, with .NET's names and results: half-precision
   numbers, bit counts and scans on the processor's own instructions where it has them, and arrays
   of bits.
@@ -206,7 +206,7 @@ an error that happens once, but not for a function called in a loop. There, writ
 hand: a struct marked `[Union]` that keeps its cases in its own fields, with a constructor and a
 `TryGetValue` for each case. The compiler treats it as a union (`return new BadChar { ... }`
 converts to it, and a `switch` takes it apart) without allocating anything.
-[Build for the Commodore 64](../how-to/build-for-c64.html#a-game) has one: a game's `Outcome`, made 50
+[Build for the Commodore 64](../how-to/retro/build-for-c64.html#a-game) has one: a game's `Outcome`, made 50
 times a second.
 
 Casts to interfaces work as in .NET, except that a failed `(T)x` ends the program instead of throwing:
@@ -311,7 +311,7 @@ They differ from .NET in three ways:
 - **They are plain structs.** .NET hands the vectors to the processor's SIMD registers; zero mode's
   compiler does that only for types marked `[Intrinsic]`, so here each operation is scalar code,
   which works on every target. Use `Vector128<T>` or `lib/Kernels.cs` for SIMD loops
-  ([Use SIMD](../how-to/use-simd.html)).
+  ([Use SIMD](../how-to/speed/use-simd.html)).
 - **`Complex.Tan`, `Tanh` and `Atan` are more accurate.** .NET's formulas cancel near `Tan`'s poles
   (where its results are off in the fourth digit) and for `Atan` of small values; zerocore's don't,
   and agree with a 40-digit reference. Elsewhere the results agree with .NET's to within a few units
@@ -367,7 +367,7 @@ only in a program built for it: `-m x86-64-v3` with bflat, or with the SDK
 <ZeroInstructionSet Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'">x86-64-v3</ZeroInstructionSet>
 ```
 
-Such a program needs AVX2 and FMA (Haswell, 2013, or newer); see [Use SIMD](../how-to/use-simd.html).
+Such a program needs AVX2 and FMA (Haswell, 2013, or newer); see [Use SIMD](../how-to/speed/use-simd.html).
 Without it, the SSE2 code runs. arm64 needs nothing: NEON is always there.
 
 - **Arithmetic gives the same bits** as .NET's and the plain loop's: each element is still one IEEE
@@ -405,7 +405,7 @@ their variants, `DegreesToRadians`, `Ieee754Remainder`, `ILogB`, `RootN`, `Avera
 `Exp10M1` work in double, so they keep their digits near 0, where `Exp(x) - 1` cancels.
 
 `Tensor<T>`, `TensorSpan<T>` and the `Tensor` class build on these for tensors of any rank: see
-[Work with tensors and matrices](../how-to/use-tensors.html).
+[Work with tensors and matrices](../how-to/speed/use-tensors.html).
 
 ### Binary formats, hex and Base64
 
@@ -480,9 +480,9 @@ Check("IEquatable<T> struct, compared without allocating",
 ```
 
 Every primitive and `string` implements `IComparable<T>`; strings compare by character code (see
-[Coming from .NET](../get-started/coming-from-dotnet.html#what-compiles-but-behaves-differently)).
+[What to use instead](../from-dotnet/what-to-use-instead.html#things-that-compile-but-behave-differently)).
 Enums compare by their value, and `Nullable<T>` puts null first. Spans, `ArenaList<T>` and `RefList<T>`
-sort with these comparers ([Choose a collection](../how-to/choose-a-collection.html#sort-and-iterate)).
+sort with these comparers ([Choose a collection](../how-to/memory/choose-a-collection.html#sort-and-iterate)).
 
 ### Caller information and Debug.Assert
 
@@ -555,62 +555,8 @@ Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 
 ### NativeMemory
 
-`NativeMemory.Alloc`, `AllocZeroed` and `Free` work as in .NET, on the target's `calloc` and `free`,
-so they work on every target, the C64 included (where one block can't be larger than 65,520 bytes).
-It is the one way to free memory by hand, for code shared with .NET that already does: a buffer
-handed to C, or one whose size is known only when the program runs. In new code, prefer an
-[arena](memory.html), which frees many blocks at once and catches mistakes with `Arena.DebugChecks`.
-
-<!-- sample: samples/Core.cs native-memory -->
-```csharp
-// The attributes are for .NET's analyzers; zero mode ignores them.
-[SupportedOSPlatform("linux"), SupportedOSPlatform("windows")]
-[UnsupportedOSPlatform("browser")]
-static bool AllocatesAndFrees(int count)
-{
-    unsafe
-    {
-        // SAFETY: items is freed once, after its last use.
-        int* items =
-            (int*)NativeMemory.Alloc((nuint)count, sizeof(int));
-        for (int i = 0; i < count; i++)
-            items[i] = i * 3;
-        bool kept = true;
-        for (int i = 0; i < count; i++)
-            kept &= items[i] == i * 3;
-        NativeMemory.Free(items);
-        return kept;
-    }
-}
-```
-
-`calloc` zeroes what it returns, so `Alloc` hands out zeroed memory too, unlike .NET's. `Alloc(0)`
-returns a valid pointer that `Free` takes, and `Free(null)` does nothing. Where .NET throws
-`OutOfMemoryException`, for a size the system can't give or a count times size that overflows, zero
-mode ends the program:
-
-```text
-NativeMemory: the size overflows
-```
-
-`Realloc` keeps a block's bytes, up to the new size, and may move it. What it adds isn't zeroed, as
-in .NET: `realloc` doesn't say how large the block was.
-
-`AlignedAlloc(size, alignment)` returns a block whose address is a multiple of `alignment`, which
-must be a power of two, for a cache line or a page. Resize it with `AlignedRealloc` and free it
-with `AlignedFree`, not `Realloc` or `Free`. `AlignedAlloc` is built on `calloc` too, so it works
-on every target and zeroes its memory. An alignment that isn't a power of two ends the program, where .NET throws `ArgumentException`:
-
-```text
-NativeMemory: the alignment isn't a power of two
-```
-
-Nothing checks a block after it is freed: using it then, or freeing it twice, is the same mistake
-it is in C. [Free memory yourself](../how-to/free-memory-yourself.html) wraps a block in a struct
-that frees it with `using`.
-
-`[SupportedOSPlatform]`, `[UnsupportedOSPlatform]` and `[ConstantExpected]` are there for code
-shared with .NET builds, whose analyzers read them. In zero mode they compile and do nothing.
+`NativeMemory` works as in .NET, on every target; what differs is in
+[Free memory yourself](../how-to/memory/free-memory-yourself.html#what-differs-from.net).
 
 ### OperatingSystem and CLong
 
@@ -678,7 +624,7 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   block you free yourself.
 - **Catching exceptions.** `throw` is a panic, like Rust's `panic!` built with `panic = "abort"`:
   it prints the exception's message and ends the program, unless a
-  [`Catch.Run`](../how-to/recover-from-errors.html) is waiting for it, in which case it jumps back
+  [`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it, in which case it jumps back
   there. Nothing unwinds either way, so no `catch` block runs, and neither do the `finally` blocks
   and `using` disposals between the `throw` and `Main` (or `Catch.Run`). A failed cast, an index out
   of range or an overflow in `checked` code throws what .NET throws, so `Catch.Run` gets it back.
@@ -692,13 +638,13 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
 - **Variance.** Casting or dispatching through it (`IEnumerable<string>` as `IEnumerable<object>`,
   `string[]` as `object[]`) aborts with a message saying so, instead of answering wrongly.
 - **Most of the base class library.** Of .NET's collections only those above (`lib/` has
-  [the rest, on arenas](../how-to/choose-a-collection.html)), no LINQ (use
-  [`lib/Seq.cs`](../how-to/query-data.html)), of `System.IO` only
-  [`File`](../how-to/read-and-write-files.html),
-  [`Path`, `Directory`](../how-to/work-with-paths-and-directories.html) and
-  [the streams](../how-to/use-streams.html), no time zone database (see
-  [Work with dates and times](../how-to/work-with-dates-and-times.html#whats-different-from.net)),
-  no `System.Random` (use [`lib/`'s `Random`](../how-to/use-the-clock-and-random-numbers.html)), no reflection (a `Type`
+  [the rest, on arenas](../how-to/memory/choose-a-collection.html)), no LINQ (use
+  [`lib/Seq.cs`](../how-to/memory/query-data.html)), of `System.IO` only
+  [`File`](../how-to/system/read-and-write-files.html),
+  [`Path`, `Directory`](../how-to/system/work-with-paths-and-directories.html) and
+  [the streams](../how-to/system/use-streams.html), no time zone database (see
+  [Work with dates and times](../how-to/system/work-with-dates-and-times.html#whats-different-from.net)),
+  no `System.Random` (use [`lib/`'s `Random`](../how-to/system/use-random-numbers.html)), no reflection (a `Type`
   only compares), no `Thread`, and no boxing of `Nullable<T>`.
 - **Comparing a struct of your own that overrides only `Equals(object)` allocates.** A struct's
   default `Equals` compares field by field, as in .NET, and `EqualityComparer<T>` (so `Dict` and

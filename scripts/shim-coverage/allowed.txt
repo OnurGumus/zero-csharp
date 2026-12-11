@@ -37,6 +37,7 @@ wasm,dos,uefi,arm,c64: ProcessNative::* # no processes to start here: lib/Proces
 wasm: Fiber::* # no fibers on WebAssembly: its stack can't be switched (lib/Fibers.cs)
 c64: Parallel::* # no threads on the C64
 c64: WorkerThreads::* # no threads on the C64
+c64: NativeThread::* # no threads on the C64
 c64: ThreadInbox::* # no threads on the C64
 c64: FileThread::* # no files or threads on the C64
 c64: File::* # no files on the C64

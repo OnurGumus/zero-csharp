@@ -436,3 +436,44 @@ namespace Microsoft.FSharp.Core.CompilerServices
     [<CompilerMessage("This type is for compiler use and should not be used directly", 1204, IsHidden = true)>]
     type SupportsWhenTEnum = class end
 
+
+    // The attributes a type provider's output carries: the runtime assembly names
+    // its design-time one, and generated types are described for the editor.
+    // fsc reads them by name, so a library built for zero03 can name a provider.
+
+    /// <summary>Place this attribute on a runtime assembly to indicate that there is a
+    /// corresponding design-time DLL that contains a type provider.</summary>
+    [<System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = false)>]
+    [<Sealed>]
+    type TypeProviderAssemblyAttribute(assemblyName: string) =
+        inherit System.Attribute()
+        new () = TypeProviderAssemblyAttribute(null)
+        member _.AssemblyName = assemblyName
+
+    /// <summary>A type provider may provide an instance of this attribute to indicate
+    /// the documentation to show for a provided type or member.</summary>
+    [<System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = false)>]
+    [<Sealed>]
+    type TypeProviderXmlDocAttribute(commentText: string) =
+        inherit System.Attribute()
+        member _.CommentText = commentText
+
+    /// <summary>A type provider may provide an instance of this attribute to indicate
+    /// the definition location for a provided type or member.</summary>
+    [<System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = false)>]
+    [<Sealed>]
+    type TypeProviderDefinitionLocationAttribute() =
+        inherit System.Attribute()
+        let mutable filePath : string = null
+        let mutable line : int = 0
+        let mutable column : int = 0
+        member _.FilePath with get() = filePath and set v = filePath <- v
+        member _.Line with get() = line and set v = line <- v
+        member _.Column with get() = column and set v = column <- v
+
+    /// <summary>Indicates that a code editor should hide all System.Object methods
+    /// from the intellisense menus for instances of a provided type.</summary>
+    [<System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = false)>]
+    [<Sealed>]
+    type TypeProviderEditorHideMethodsAttribute() =
+        inherit System.Attribute()

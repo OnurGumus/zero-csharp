@@ -19,15 +19,15 @@ The same source builds for many targets:
 - **WebAssembly** (WASI), run with wasmtime.
 - **DOS on a 386**, run under FreeDOS in an emulator, or on old hardware.
 - **UEFI**, x64 or arm64: a program the PC's firmware starts with no operating system, run in QEMU
-  or booted from a USB stick ([Build for UEFI](../how-to/build-for-uefi.html)).
+  or booted from a USB stick ([Build for UEFI](../how-to/platforms/build-for-uefi.html)).
 - **Microcontrollers**: the Raspberry Pi Pico 2 and the Arduino Uno R4, run in QEMU
-  ([Build for microcontrollers](../how-to/build-for-microcontrollers.html)).
+  ([Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html)).
 - **.NET**, as an ordinary .NET program, for .NET's debugger and profilers
-  ([Build for .NET](../how-to/build-for-dotnet.html)).
+  ([Build for .NET](../how-to/platforms/build-for-dotnet.html)).
 
 Programs that are small enough also build for a **Commodore 64**, an 8-bit machine with 50 KB for a
-program ([Build for the Commodore 64](../how-to/build-for-c64.html)). And a program's kernels can
-run on the GPU ([Run code on the GPU](../how-to/run-code-on-the-gpu.html)).
+program ([Build for the Commodore 64](../how-to/retro/build-for-c64.html)). And a program's kernels can
+run on the GPU ([Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html)).
 
 Without a runtime, some of C# is missing, and memory works differently: `new` allocates and nothing
 ever frees it, so programs allocate from arenas that they free all at once. The repository's core
@@ -47,7 +47,7 @@ terms.
 Or skip the installing: [run the samples in your browser](browser.html), compiled to WebAssembly from
 this site's version of the code.
 
-If you know C# from .NET, [Coming from .NET](coming-from-dotnet.html) maps what you use there to what
+If you know C# from .NET, [Coming from .NET](../from-dotnet/what-to-use-instead.html) maps what you use there to what
 you use here.
 
 Then the [tutorial](../tutorial/index.html) builds a small interactive program step by step, the

@@ -206,7 +206,6 @@ public static class Program
         }
     }
 
-    // docs:turns
     // You and the model take turns adding to one story. The model's memory
     // (its key/value cache) keeps every token so far, so each turn only feeds
     // the new tokens: yours, then the ones it picks, until it ends two
@@ -261,6 +260,7 @@ public static class Program
                 position = 0;
                 token = 1;
             }
+            // docs:turns
             for (int i = 1; i < count; i++)
             {
                 // SAFETY: the logits aren't used.
@@ -294,10 +294,10 @@ public static class Program
                     sentences++;
                 token = next;
             }
+            // docs:end
             Console.WriteLine();
         }
     }
-    // docs:end
 
     // UTF-16 to UTF-8; returns the byte count. output needs 3 bytes per char.
     static int Utf8(ReadOnlySpan<char> s, Span<byte> output)

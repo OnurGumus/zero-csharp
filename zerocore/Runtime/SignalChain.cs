@@ -30,6 +30,72 @@ namespace System.Runtime
     // older ones and lib/'s (dotnet/ZeroLib compiles this file with lib/).
     internal static class SignalChain
     {
+#if WASM || LLP64 || ZERO_DOTNET
+        // Only Linux, Android and macOS mark their handlers (win/runtime.c
+        // marks Windows' itself); no pthread_self to import elsewhere.
+        internal static void EnterHandler() { }
+        internal static void LeaveHandler() { }
+        internal static bool InHandler() => false;
+#else
+        [DllImport("libc"), SuppressGCTransition]
+        private static extern nint pthread_self();
+
+        // The threads inside a fault's signal handler, Faults.OnSignal or
+        // lib/ArenaGuard.cs's OnFault, each of which marks its thread
+        // (EnterHandler, LeaveHandler). Not a thread static: the first read
+        // on a thread would calloc its storage. Not the signal mask either:
+        // a program may block these signals on its threads for good. A
+        // program's own signal handlers aren't marked. 64 threads at once at
+        // most; one past them goes unmarked.
+        private unsafe struct HandlerThreads { public fixed long Ids[64]; }
+        private static HandlerThreads s_handlerThreads;
+
+        internal static unsafe void EnterHandler()
+        {
+            long me = pthread_self();
+            fixed (long* ids = s_handlerThreads.Ids)
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    if (System.Threading.Interlocked.CompareExchange(ref ids[i], me, 0) == 0)
+                        return;
+                }
+            }
+        }
+
+        internal static unsafe void LeaveHandler()
+        {
+            long me = pthread_self();
+            fixed (long* ids = s_handlerThreads.Ids)
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    if (System.Threading.Volatile.Read(ref ids[i]) == me)
+                    {
+                        System.Threading.Volatile.Write(ref ids[i], 0);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // For CatchFrames.Fail (through Faults): whether this thread is
+        // inside a marked handler.
+        internal static unsafe bool InHandler()
+        {
+            long me = pthread_self();
+            fixed (long* ids = s_handlerThreads.Ids)
+            {
+                for (int i = 0; i < 64; i++)
+                {
+                    if (System.Threading.Volatile.Read(ref ids[i]) == me)
+                        return true;
+                }
+            }
+            return false;
+        }
+#endif
+
         // The three layouts of struct sigaction and siginfo_t.
         internal const int Glibc = 0, MacOS = 1, Bionic = 2;
 

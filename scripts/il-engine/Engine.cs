@@ -607,7 +607,8 @@ sealed partial class Module
     // it as well as the newobj. A block starts at the method's start, at a
     // branch's target, and after a branch, return, throw, leave or
     // endfinally.
-    public static bool[] ThrowPaths(Instruction[] il, Func<int, bool> endsInThrow)
+    public static bool[] ThrowPaths(Instruction[] il, Func<int, bool> endsInThrow,
+        IReadOnlyList<(int Start, int End)> caught = null)
     {
         var starts = new HashSet<int> { 0 };
         foreach (Instruction i in il)
@@ -636,6 +637,82 @@ sealed partial class Module
                 on[k] = true;
                 if (starts.Contains(il[k].Offset))
                     break;
+            }
+        }
+        // A block whose every way on leads to a throw is on its path too:
+        // `string m = "0x" + x.ToString(); throw new IOException(m switch
+        // ...)` builds its message over several blocks before the one that
+        // throws. Not one that returns, leaves a finally or loops back
+        // forever. Only a throw or rethrow starts it, not a call that never
+        // returns: a method with no ret may be an endless loop, and the
+        // code before it runs every time. And not inside a try that has a
+        // catch (caught: the try ranges, end exclusive): the method may
+        // catch the throw and go on.
+        var blocks = new List<(int First, int Last)>();
+        for (int n = 0; n < il.Length; n++)
+            if (n == 0 || starts.Contains(il[n].Offset))
+                blocks.Add((n, n));
+            else
+                blocks[^1] = (blocks[^1].First, n);
+        var blockAt = new Dictionary<int, int>(blocks.Count);
+        for (int b = 0; b < blocks.Count; b++)
+            blockAt[il[blocks[b].First].Offset] = b;
+        var thrown = new bool[blocks.Count];
+        for (int b = 0; b < blocks.Count; b++)
+            thrown[b] = il[blocks[b].Last].Op is 0x7A or 0xFE1A;
+        bool InCatchingTry(int b)
+        {
+            if (caught is null)
+                return false;
+            foreach (var (start, end) in caught)
+                if (il[blocks[b].First].Offset < end && il[blocks[b].Last].Offset >= start)
+                    return true;
+            return false;
+        }
+        List<int> Successors(int b)
+        {
+            Instruction last = il[blocks[b].Last];
+            var next = new List<int>();
+            void To(int offset)
+            {
+                if (blockAt.TryGetValue(offset, out int target))
+                    next.Add(target);
+            }
+            if (last.Op is 0x2A or 0xDC or 0xDD or 0xDE)
+                return null;                                    // ret, endfinally, leave: not a throw's
+            if (last.Op is 0x7A or 0xFE1A)
+                return next;                                    // already marked
+            if (last.Op is 0x2B or 0x38)
+                To(last.Operand);                               // br
+            else if (last.Op is (>= 0x2C and <= 0x37) or (>= 0x39 and <= 0x44))
+            {
+                To(last.Operand);
+                To(last.Next);
+            }
+            else if (last.Op == 0x45)
+            {
+                foreach (int target in last.Targets)
+                    To(target);
+                To(last.Next);
+            }
+            else
+                To(last.Next);
+            return next;
+        }
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (int b = 0; b < blocks.Count; b++)
+            {
+                if (thrown[b] || InCatchingTry(b))
+                    continue;
+                List<int> next = Successors(b);
+                if (next is null || next.Count == 0 || !next.All(t => thrown[t]))
+                    continue;
+                for (int k = blocks[b].First; k <= blocks[b].Last; k++)
+                    on[k] = true;
+                thrown[b] = true;
+                changed = true;
             }
         }
         return on;

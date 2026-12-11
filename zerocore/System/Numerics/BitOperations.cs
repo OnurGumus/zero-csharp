@@ -153,9 +153,10 @@ namespace System.Numerics
             if (X86Base.IsSupported)
                 return (int)X86Base.BitScanForward(value);
 #if WASM
-            // LLVM turns the popcount below into its cttz, which it compiles
-            // to tzcnt (rep bsf) for DOS, where the 386 check refuses it.
-            // Halving the search doesn't look like cttz to it.
+            // Halving the search on the bitcode targets: on the 6502 it's 184
+            // bytes where the popcount below is 400, and LLVM's cttz, which
+            // that popcount becomes, isn't checked on the GPU or RISC-V.
+            // (On DOS, cttz is a rep bsf, which build.sh's plain_bsf fixes.)
             int count = 0;
             if ((value & 0xFFFF) == 0) { count += 16; value >>= 16; }
             if ((value & 0xFF) == 0) { count += 8; value >>= 8; }

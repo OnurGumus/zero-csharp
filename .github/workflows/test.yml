@@ -1,8 +1,10 @@
 # Builds the samples and runs ./test.sh on every target CI can run:
 # Linux x64 and arm64, Android arm64 (in a container), macOS on Apple Silicon,
 # the iOS simulator, Windows x64 (under Wine, and on Windows), Windows arm64,
-# WebAssembly, UEFI x64 and arm64 (in QEMU, on OVMF), and .NET's own runtime on Linux x64 (dotnet/). DOS isn't here: it runs under an emulated 386 for 15 minutes
-# and more, so run ./test.sh --dos locally. The GPU's kernels are checked up to
+# WebAssembly, UEFI x64 and arm64 (in QEMU, on OVMF), and .NET's own runtime on Linux x64 (dotnet/). DOS is only
+# built here (the dos job), which checks that every program has only 386
+# instructions: it runs under an emulated 386 for 15 minutes and more, so run
+# ./test.sh --dos locally. The GPU's kernels are checked up to
 # Metal (./test.sh --gpu-air) and to CUDA's ptxas (./build.sh --cuda), not run:
 # run ./test.sh --gpu on a Mac.
 #
@@ -693,6 +695,57 @@ jobs:
           export PATH="/usr/lib/llvm-15/bin:$nvcc_dir/bin:$PATH"
           ./build.sh --cuda
 
+  # DOS: the same bitcode as WebAssembly, compiled for a 386. Running it under
+  # an emulated 386 takes too long for CI (./test.sh --dos, locally), but the
+  # build checks every program for instructions newer than a 386, the mistake
+  # that slips through unseen (most emulators run them anyway). Ubuntu 24.04,
+  # for LLVM 18: clang has to read NativeAOT-LLVM's bitcode.
+  dos:
+    needs: bflat
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore the WebAssembly tools
+        id: wasm-tools
+        uses: actions/cache@v4
+        with:
+          path: zero-csharp/tools/wasm
+          key: wasm-tools-${{ hashFiles('zero-csharp/env.sh') }}
+      - name: Install what bflat and the build need
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang-18 llvm-18
+      - name: Download the WebAssembly tools
+        if: steps.wasm-tools.outputs.cache-hit != 'true'
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./setup.sh --wasm
+      - name: Build (only 386 instructions)
+        working-directory: zero-csharp
+        # bash -eo pipefail: a failed build fails the step through tee.
+        shell: bash
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          # build.sh finds llvm-objdump beside it, for the check.
+          DOS_CLANG: /usr/lib/llvm-18/bin/clang
+        run: |
+          ./build.sh --dos 2>&1 | tee dos-build.log
+          # Without llvm-objdump build.sh skips the check with a note: refuse that.
+          if grep -q 'not checked for instructions newer than a 386' dos-build.log; then exit 1; fi
+
   # The Commodore 64: llvm-mos (x64 Linux build) and VICE from Ubuntu, with the
   # ROMs ./setup.sh --c64 fetches from VICE's source release. VICE has no mode
   # without a window, so it gets a virtual screen (xvfb-run).
@@ -936,7 +989,7 @@ jobs:
   # failed or was cancelled, or when changes couldn't tell.
   all-tests:
     name: all tests
-    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers, riscv]
+    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, dos, c64, dotnet, harnesses, microcontrollers, riscv]
     if: always()
     runs-on: ubuntu-24.04
     steps:

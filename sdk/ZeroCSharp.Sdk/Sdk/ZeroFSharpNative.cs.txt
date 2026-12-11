@@ -2058,7 +2058,9 @@ public class ZeroFSharpNative : Task
     // that waits for it waits forever. Handlers, and methods marked [NoAlloc]
     // or [NoLock], are followed through the program's own code; a call into
     // zerocore, lib/ or the F# libraries is looked up in the summary
-    // scripts/no-alloc wrote into the package (payload/no-alloc-summary.txt).
+    // scripts/no-alloc wrote into the package for the zerocore the target
+    // builds with (payload/no-alloc/*.txt); a library's in all of them, which
+    // HandlerSummary then lists separated by ';'.
     // What the check can't see (a delegate, a function pointer, an interface
     // or overridable member, another library's code) is reported too, as
     // code that might do either. A throw's path may allocate (the program
@@ -2070,6 +2072,63 @@ public class ZeroFSharpNative : Task
 
     private sealed class HandlerSummaryLine { public string Flags, Allocates, Waits; public string[] Members; }
     private static readonly Dictionary<string, Dictionary<string, HandlerSummaryLine>> s_handlerSummaries = new Dictionary<string, Dictionary<string, HandlerSummaryLine>>();
+
+    // Several summaries (a library's): one line per method, which allocates,
+    // waits or can't be seen if it does in any of them, with that one's
+    // chain and the targets it's for; a struct's (S: its constructor
+    // allocates nothing) only if it is in all of them.
+    private static readonly Dictionary<string, string> SummaryTargets = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        { "desktop", "Linux, macOS, Android" }, { "llp64", "Windows, UEFI" },
+        { "c64", "the C64, the X16" }, { "arm", "the microcontrollers" },
+    };
+
+    private static Dictionary<string, HandlerSummaryLine> ReadHandlerSummaries(string paths)
+    {
+        string[] each = paths.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+        if (each.Length == 1) return ReadHandlerSummary(each[0]);
+        var merged = new Dictionary<string, HandlerSummaryLine>(StringComparer.Ordinal);
+        var listedIn = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (string path in each)
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
+            string target = "on " + (SummaryTargets.TryGetValue(name, out string targets) ? targets : name) + ": ";
+            foreach (KeyValuePair<string, HandlerSummaryLine> entry in ReadHandlerSummary(path))
+            {
+                HandlerSummaryLine line = entry.Value;
+                listedIn[entry.Key] = listedIn.TryGetValue(entry.Key, out int n) ? n + 1 : 1;
+                if (!merged.TryGetValue(entry.Key, out HandlerSummaryLine had))
+                {
+                    merged[entry.Key] = had = new HandlerSummaryLine { Flags = line.Flags, Allocates = "", Waits = "", Members = line.Members };
+                    if (line.Flags.IndexOf('A') >= 0) had.Allocates = target + line.Allocates;
+                    if (line.Flags.IndexOf('W') >= 0) had.Waits = target + line.Waits;
+                    continue;
+                }
+                string flags = "";
+                foreach (char flag in "AWU")
+                    if (had.Flags.IndexOf(flag) >= 0 || line.Flags.IndexOf(flag) >= 0) flags += flag;
+                if (had.Flags.IndexOf('S') >= 0 && line.Flags.IndexOf('S') >= 0) flags += "S";
+                if (had.Allocates.Length == 0 && line.Flags.IndexOf('A') >= 0) had.Allocates = target + line.Allocates;
+                if (had.Waits.Length == 0 && line.Flags.IndexOf('W') >= 0) had.Waits = target + line.Waits;
+                had.Flags = flags.Length == 0 ? "-" : flags;
+                if (line.Members.Length > 0)
+                {
+                    var members = new List<string>(had.Members);
+                    foreach (string member in line.Members)
+                        if (!members.Contains(member)) members.Add(member);
+                    had.Members = members.ToArray();
+                }
+            }
+        }
+        // Not in every summary: not a struct's in the ones that lack it.
+        foreach (KeyValuePair<string, HandlerSummaryLine> entry in merged)
+            if (listedIn[entry.Key] < each.Length && entry.Value.Flags.IndexOf('S') >= 0)
+            {
+                string flags = entry.Value.Flags.Replace("S", "");
+                entry.Value.Flags = flags.Length == 0 ? "-" : flags;
+            }
+        return merged;
+    }
 
     private static Dictionary<string, HandlerSummaryLine> ReadHandlerSummary(string path)
     {
@@ -2144,7 +2203,7 @@ public class ZeroFSharpNative : Task
     private void CheckHandlers()
     {
         Clean = true;
-        Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummary(HandlerSummary);
+        Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummaries(HandlerSummary);
         int methods = _rows[MethodDef], types = _rows[TypeDef];
         _methodOwner = Owners(5, methods);
         _fieldOwner = Owners(4, _rows[Field]);
@@ -2447,7 +2506,7 @@ public class ZeroFSharpNative : Task
             string what = handler ? " runs in an interrupt and " : " is marked [" + (root.Value[0] && root.Value[1] ? "NoAlloc, NoLock" : root.Value[0] ? "NoAlloc" : "NoLock") + "] and ";
             var messages = new List<string>();
             if (root.Value[0] && does[0][m] != null)
-                messages.Add(name + what + "allocates: " + Chain(0, m) + ". An interrupt can come in the middle of malloc, which the allocation"
+                messages.Add(name + what + "allocates: " + Chain(0, m) + ". An interrupt or a signal can come in the middle of malloc, which the allocation"
                     + " would corrupt. Keep it to fixed memory (static fields, stackalloc, a RingBuffer made beforehand).");
             if (root.Value[1] && does[1][m] != null)
                 messages.Add(name + what + "may wait for a lock: " + Chain(1, m) + ". If the code it interrupted holds the lock, it waits forever."

@@ -59,6 +59,6 @@ there runs on a 386. QEMU's `486` model can't tell the difference. `run.sh` uses
 installed. `build.sh` also checks every DOS program after linking, when it finds an `llvm-objdump`, and fails if
 it finds an instruction newer than the 386 and 387.
 
-For memory needs, real hardware and what else differs, see [Build for DOS](../how-to/build-for-dos.html).
+For memory needs, real hardware and what else differs, see [Build for DOS](../how-to/retro/build-for-dos.html).
 
 Next: the [tutorial](../tutorial/index.html).

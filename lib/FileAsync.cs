@@ -72,6 +72,7 @@ sealed partial class FileThread : Fiber.IoWaiter
     struct Job
     {
         public Job* Next;
+        public Job* OutNext, OutPrev; // the waiting side's list of jobs out (Arena's checks): its alone
         public int Kind;
         public nint Stream;
         public nint Buffer;
@@ -109,6 +110,7 @@ sealed partial class FileThread : Fiber.IoWaiter
 #endif
     int _out;                           // jobs queued and not yet completed
     bool _waiting;
+    Job* _outFirst;                     // those jobs, for Arena's checks
 
     FileThread(Shared* shared) => _shared = shared;
 
@@ -193,6 +195,11 @@ sealed partial class FileThread : Fiber.IoWaiter
         unsafe
         {
             // SAFETY: the job is the caller's, the fds Shared's.
+            job->OutNext = _outFirst;
+            if (_outFirst != null)
+                _outFirst->OutPrev = job;
+            _outFirst = job;
+            Arena.QueuedWork.s_fileJobs = &JobsInto;
             Push(ref _shared->Queued, job);
             byte wake = 1;
             write(_shared->WakeWrite, &wake, 1); // after the push: the I/O thread sees the job
@@ -231,6 +238,12 @@ sealed partial class FileThread : Fiber.IoWaiter
                 done = job->Next;
                 Task<int> task = job->Task;
                 int result = (int)job->Result;
+                if (job->OutPrev != null)
+                    job->OutPrev->OutNext = job->OutNext;
+                else
+                    _outFirst = job->OutNext;
+                if (job->OutNext != null)
+                    job->OutNext->OutPrev = job->OutPrev;
                 job->Task = null!;
                 free(job);
                 _out--;
@@ -239,6 +252,30 @@ sealed partial class FileThread : Fiber.IoWaiter
         }
         if (_out > 0 && !_waiting)
             Wait();
+    }
+
+    // Arena.QueuedWork.s_fileJobs: an operation of this thread's, not
+    // finished, whose task or buffer is in [start, end), memory about to be
+    // freed (the I/O thread may still be reading or writing the buffer).
+    static string JobsInto(byte* start, byte* end)
+    {
+        FileThread? thread = t_thread;
+        if (thread == null)
+            return null;
+        unsafe
+        {
+            // SAFETY: the list is this thread's; a job on it isn't freed yet,
+            // and only its addresses are read.
+            for (Job* job = thread._outFirst; job != null; job = job->OutNext)
+            {
+                if (System.Runtime.CompilerServices.AsyncMethods.Inside(job->Task, start, end))
+                    return "an async file operation";
+                byte* buffer = (byte*)job->Buffer;
+                if (buffer != null && buffer < end && buffer + job->Length > start)
+                    return "an async file operation";
+            }
+        }
+        return null;
     }
 
     // The I/O thread: C calls and the shared lists only, no objects.

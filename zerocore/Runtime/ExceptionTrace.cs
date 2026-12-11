@@ -1,5 +1,6 @@
 using Internal.Runtime;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 using System.Threading;
 
 namespace System.Runtime
@@ -47,13 +48,14 @@ namespace System.Runtime
         // one throw's trace and half of another's.
         private const nint Writing = -1;
 
-        // Called once at startup: glibc's backtrace loads libgcc_s and
-        // allocates on its first call, which a first throw on a fiber's small
-        // stack, or with memory gone, mustn't have to do.
+        // Called once at startup: glibc's backtrace (x64's ZeroBacktrace)
+        // loads libgcc_s and allocates on its first call, which a first throw
+        // on a fiber's small stack, or with memory gone, mustn't have to do.
+        // arm64's walks frame records and needs nothing.
         internal static void Prepare()
         {
 #if !WASM
-            if (OperatingSystem.IsLinux())
+            if (OperatingSystem.IsLinux() && X86Base.IsSupported)
             {
                 void* frame;
                 Platform.ZeroBacktrace(&frame, 1);

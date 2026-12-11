@@ -85,8 +85,12 @@ public static class Program
         if (s_stall != null)
             return Stall(tcp, tls);
 
-        tls.Write(System.Text.Encoding.ASCII.GetBytes(
-            $"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: zero-csharp\r\nConnection: close\r\n\r\n"));
+        // docs:https-request
+        // No HttpClient: write the HTTP/1.1 request yourself, then read
+        // the response until the server closes the connection.
+        string request = $"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+            + "User-Agent: zero-csharp\r\nConnection: close\r\n\r\n";
+        tls.Write(System.Text.Encoding.ASCII.GetBytes(request));
         byte[] buffer = new byte[16384];
         long total = 0;
         string firstLine = null;
@@ -102,6 +106,7 @@ public static class Program
             }
             total += n;
         }
+        // docs:end
         Console.WriteLine($"{firstLine}: {total} bytes");
         return 0;
     }

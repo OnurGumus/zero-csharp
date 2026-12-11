@@ -6,7 +6,7 @@
 #
 # Usage:  scripts/no-alloc/check.sh [bin]   (default: bin, after ./build.sh)
 #         scripts/no-alloc/check.sh --summary <payload>
-#                 writes <payload>/no-alloc-summary.txt for the SDK's ZERO027
+#                 writes <payload>/no-alloc/<build>.txt for the SDK's ZERO027
 #         scripts/no-alloc/check.sh --self-test
 #                 builds test/Cases.cs and checks that exactly the reports in
 #                 test/expected.txt come out
@@ -35,8 +35,11 @@ cat > "$work/NoAlloc.csproj" <<'PROJ'
 PROJ
 dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 2; }
 
-# The SDK's summary (Summary.cs): what a program's handler calls in the
-# payload's zerocore (the microcontrollers'), lib/ and F# libraries.
+# The SDK's summaries (Summary.cs): what a program's handler calls in lib/,
+# the F# libraries and each of the payload's zerocore builds, one file per
+# build in <payload>/no-alloc/: desktop (Linux, macOS, iOS, Android: ref/),
+# llp64 (Windows, UEFI), c64 (the C64, the Commander X16) and arm (the
+# microcontrollers). Each zerocore allocates and waits in its own places.
 if [ "${1:-}" = --summary ]; then
     payload=${2:?--summary needs the payload directory}
     # FSharp.Core as build.sh --sdk-payload builds it (ref/fsharp), and any
@@ -45,9 +48,12 @@ if [ "${1:-}" = --summary ]; then
     for dll in "$payload"/ref/fsharp/FSharp.Core.dll "$payload"/ref/FSharp.Printf.dll "$payload"/ref/FSharp.Control.dll "$payload"/ref/Thoth.Json.dll; do
         [ -f "$dll" ] && fsharp+=("$dll")
     done
-    dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc-summary.txt" \
-        "$payload/native/arm/System.Private.CoreLib.dll" "$payload/ref/BflatLib.dll" ${fsharp[@]+"${fsharp[@]}"}
-    exit $?
+    mkdir -p "$payload/no-alloc"
+    for core in desktop:ref llp64:native/llp64 c64:native/c64 arm:native/arm; do
+        dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc/${core%%:*}.txt" \
+            "$payload/${core#*:}/System.Private.CoreLib.dll" "$payload/ref/BflatLib.dll" ${fsharp[@]+"${fsharp[@]}"} || exit $?
+    done
+    exit 0
 fi
 
 if [ "${1:-}" = --self-test ]; then

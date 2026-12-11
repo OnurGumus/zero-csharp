@@ -13,6 +13,10 @@
       "href": "get-started/index.html"
     },
     {
+      "label": "From .NET",
+      "href": "from-dotnet/index.html"
+    },
+    {
       "label": "Tutorial",
       "href": "tutorial/index.html"
     },

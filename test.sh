@@ -101,6 +101,7 @@ SMALL_SAMPLES=(
     SmallConsoleError
     SmallLayouts
     SmallUnaligned
+    SmallTypeShapes
 )
 SAMPLES=(
     Tiny
@@ -134,6 +135,7 @@ SAMPLES=(
     Kernels
     Strings
     StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3
@@ -195,21 +197,23 @@ SAMPLES=(
     XDocuments
     XmlDocuments
     XmlSerialization
+    KanbanRules
+    FirstPort
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors, Cultures, JsonErrors, LinqErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
+# and Catches, CryptoErrors, Cultures, JsonErrors, LinqErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
 # needs a stack walk, which WebAssembly and UEFI don't have.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
-NOT_PAGE=" Files Streams Directories "
+NOT_PAGE=" Files Streams Directories FirstPort "
 # Simd and Kernels print timings, so only their exit code is checked.
 TIMED=" Simd Kernels Fibers Tasks "
 # Arena and Collections print byte counts that depend on the pointer size, so
@@ -993,6 +997,19 @@ run_all() {
             echo "ok   Blink throw (stopped, as it must be)"
         fi
 
+        # A failed index check there: stopped too, with FailFast's message
+        # and no exception made (no "Unhandled exception"): making one would
+        # be a malloc in the handler (issue #450).
+        status=0
+        out=$("${run[@]}" Blink fail < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"IndexOutOfRangeException"* ]] || [[ "$out" == *"Unhandled exception"* ]]; then
+            echo "FAIL Blink fail: not stopped with FailFast's message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink fail (stopped, as it must be)"
+        fi
+
         # Interlocked's additions must survive an interrupt handler adding
         # to the same counter. QEMU runs this one instruction at a time, so
         # that interrupts come in anywhere; the plain counter beside it must
@@ -1124,14 +1141,15 @@ run_all() {
     # method busy past Fiber.WatchdogMilliseconds must end the program with a
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call hasn't finished" "thread-target-in-scope|a Task.RunOnThread call hasn't finished" "file-in-scope|an async file operation hasn't finished") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
             status=0
             out=$("${run[@]}" Tasks "$arg" < /dev/null 2>&1) || status=$?
+            rm -f TASKSX.TMP # file-in-scope's, left by the stop
             if [ "$status" = 0 ] || [[ "$out" != *"$message"* ]]; then
                 echo "FAIL Tasks $arg: not stopped with the message (exit code $status)"
                 echo "$out" | tail -3 | sed 's/^/       /'
@@ -1261,8 +1279,8 @@ test_wasm() {
     fi
 }
 
-# <zero-counter>: a module for a page (WEB_SAMPLES in build.sh), not a
-# program, so it isn't in SAMPLES. tests/web-counter.mjs loads it through
+# <zero-counter> and the Kanban page: modules for a page (WEB_SAMPLES and
+# web/<Name>/ in build.sh), not programs, so they aren't in SAMPLES. tests/web-counter.mjs loads it through
 # web/zero-dom.js with a fake DOM and clicks its buttons.
 test_web_component() {
     local out status=0
@@ -1278,6 +1296,20 @@ test_web_component() {
         failures=$((failures + 1))
     else
         echo "ok   ZeroCounter (its own checks)"
+    fi
+    # The Kanban page (web/Kanban): its module through board.js, as the page
+    # calls it; build.sh leaves both in bin/wasm/Kanban/.
+    status=0
+    if ! ./build.sh --wasm Kanban > /dev/null; then
+        echo "FAIL Kanban: didn't build"; failures=$((failures + 1)); return
+    fi
+    out=$(node tests/web-kanban.mjs bin/wasm/Kanban 2>&1) || status=$?
+    if [ "$status" != 0 ] || [[ "$out" != *"All checks passed."* ]]; then
+        echo "FAIL Kanban: exit code $status"
+        echo "$out" | grep -v '^ok' | tail -8 | sed 's/^/       /'
+        failures=$((failures + 1))
+    else
+        echo "ok   Kanban (its own checks)"
     fi
 }
 

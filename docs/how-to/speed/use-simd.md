@@ -1,0 +1,229 @@
+---
+title: Use SIMD
+index: 1
+---
+
+# Use SIMD
+
+zerocore has two kinds of SIMD, under the names .NET gives them:
+
+- **`Vector64<T>`, `Vector128<T>` and `Vector256<T>`**, with .NET's cross-platform operations
+  (`+`, `Sqrt`, `Min`, `GreaterThan`, `Sum`, `LoadUnsafe`, ...). One source for every target.
+- **The hardware intrinsics**, a subset: `AdvSimd`, `Dp` (SDOT) and `ArmBase` (`clz`, `rbit`) on
+  arm64, and `Sse`, `Sse2`, `Avx`, `Avx2`, `Fma`, `X86Base`, `Lzcnt`, `Popcnt` and `Bmi1` on x64.
+  One path per instruction set.
+
+The compiler replaces each call with its instruction. What differs from .NET:
+
+| .NET | Here |
+|---|---|
+| `IsSupported` is decided when the program starts, from the CPU it finds | It is decided at build time, from the `-m` flags: zero mode has no run-time CPU detection |
+| `Vector<T>`, whose width is the machine's | Not there: write `Vector128<T>`, or `Vector256<T>` for 8 floats at a time |
+| `Vector512<T>`, AVX-512 | Not there |
+| Every hardware intrinsic | The ones listed above; others can be added ([below](#watch-out-for)) |
+
+## Write it once with `Vector128<T>`
+
+A loop written with `AdvSimd` runs on arm64 only, one with `Avx` on x64 only, and every other
+target needs a scalar copy. `Vector128<T>` says what to do, not which instruction to use:
+
+<!-- sample: samples/Vectors.cs portable -->
+```csharp
+// y = a * x + y, four floats at a time; the last few one by one.
+static void ScaleAdd(float a, ReadOnlySpan<float> x, Span<float> y)
+{
+    int i = 0;
+    for (; i + Vector128<float>.Count <= x.Length; i += 4)
+    {
+        Vector128<float> xs = Vector128.Create(x[i..]);
+        Vector128<float> ys = Vector128.Create((ReadOnlySpan<float>)y[i..]);
+        (a * xs + ys).CopyTo(y[i..]);
+    }
+    for (; i < x.Length; i++)
+        y[i] = a * x[i] + y[i];
+}
+```
+
+The same method compiles to each target's own code:
+
+| Target | `Vector128<T>` | `Vector256<T>` |
+|---|---|---|
+| arm64 | NEON instructions | two NEON halves |
+| x64 | SSE2 instructions | two SSE2 halves; AVX with `-m x86-64-v3` |
+| WebAssembly, DOS, C64, microcontrollers | the operation's C# body, element by element: same answers, no speed-up | the same |
+
+`Vector128.IsHardwareAccelerated` says which applies (a constant, like `IsSupported`). Each
+operation answers as .NET 11's does on every target, including float details: `Min` and `Max`
+order -0 below +0 and return NaN when either side is NaN, and conversions from float saturate.
+`samples/Vectors.cs` runs every operation for each element type and checks the output against .NET's.
+
+What's there: arithmetic and bitwise operators, comparisons (and their `All`/`Any` forms), `Abs`,
+`Sqrt`, `Min`, `Max`, `Floor`, `Ceiling`, `Round`, `Truncate`, shifts, `ConditionalSelect`, `Sum`,
+`Dot`, `ExtractMostSignificantBits`, the conversions between int and float types, `Create` in all its
+forms, elements and halves, `As*`, and loads and stores (`LoadUnsafe`, `StoreUnsafe`, `CopyTo`).
+What's not yet: `Shuffle`, `Narrow`, `Widen`, the math functions (`Exp`, `Log`, `Sin`, ...),
+`FusedMultiplyAdd`, the `*Native` and saturating forms, the `IsNaN` family, `IndexOf`, and
+`Vector512<T>`.
+
+## Know what `IsSupported` means here
+
+When bflat compiles for a target, it replaces `IsSupported` with `true` or `false` according to the
+instruction sets that target's baseline and the `-m` flags include:
+
+| Target | Without `-m` | With `-m` |
+|---|---|---|
+| arm64 | `AdvSimd` (NEON) and `ArmBase` are true; `Dp` is false | `-m dotprod`: `Dp` is true (ARMv8.2+, such as Apple M1 or Cortex-A76) |
+| x64 | `Sse`, `Sse2`, `X86Base` are true; `Avx`, `Avx2`, `Fma`, `Lzcnt`, `Popcnt`, `Bmi1` are false | `-m x86-64-v3`: all are true (Haswell, 2013, or newer) |
+| WebAssembly, DOS, C64, microcontrollers | all false (see below for WebAssembly) | not applicable |
+
+Each check is a constant in the compiled program, not a test at run time. The other side of that: a
+binary built with `-m x86-64-v3` assumes AVX2 and FMA. Zero mode doesn't detect
+the CPU, so run it only on machines that have them.
+
+## Pass the `-m` flag
+
+With the .NET SDK, the project's `ZeroInstructionSet` property is passed as `-m`. The instruction set
+depends on the target's architecture, so set it per target:
+
+```xml
+<PropertyGroup>
+  <ZeroInstructionSet Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'">x86-64-v3</ZeroInstructionSet>
+  <ZeroInstructionSet Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'osx-arm64'">dotprod</ZeroInstructionSet>
+</PropertyGroup>
+```
+
+In the repository, `build.sh` passes the flag only to a few samples (Simd, Kernels, Llama and the
+`*Avx` ones), in its `bflat_flags` function: `-m x86-64-v3` on x64 and `-m dotprod` on arm64. To
+give your own sample SIMD, add its name to that line:
+
+```bash
+Simd | Kernels | Llama | TensorsAvx | QueriesAvx | Avx2Ops)
+    if [ "$BFLAT_ARCH" = x64 ]; then echo -m x86-64-v3; else echo -m dotprod; fi ;;
+```
+
+`TensorPrimitives` (`System.Numerics.Tensors`) follows the same flags: its arithmetic, sums, `Exp`,
+`Sigmoid`, `Tanh` and `SoftMax` use NEON on arm64, and on x64 SSE2, or AVX with `-m x86-64-v3`
+(see [What works](../../concepts/limits.html#tensorprimitives)). `build.sh` builds its sample twice on
+x64, as `Tensors` (SSE2) and `TensorsAvx`, so both paths are tested. `Seq`'s `Sum`, `Min` and `Max`
+use the vectors too ([Query data](../memory/query-data.html#write-a-query)), tested with AVX2 as `QueriesAvx`.
+
+`lib/` itself is built once as IL. Each program's build compiles the parts it uses for its own `-m`
+flags, so one `BflatLib.dll` gives NEON code on arm64 and AVX2 code on x64.
+
+## Write the paths
+
+Test the instruction set you need, from the most specific to none, and keep a scalar path at the end.
+`samples/Simd.cs` reports which path it compiled:
+
+<!-- sample: samples/Simd.cs path -->
+```csharp
+Console.WriteLine(AdvSimd.Arm64.IsSupported
+    ? "NEON (AdvSimd), 4 floats per instruction"
+    : Fma.IsSupported ? "AVX + FMA, 8 floats per instruction"
+    : "scalar (no SIMD ISA enabled)");
+```
+
+The vector loops themselves load through pointers (`AdvSimd.LoadVector128(a + i)`,
+`Avx.LoadVector256(a + i)`), so data usually lives in an arena. Allocate it aligned:
+
+<!-- sample: samples/Simd.cs aligned -->
+```csharp
+// 64-byte alignment: a full cache line, and aligned for any vector width.
+float* a = arena.AllocArray<float>(N, align: 64);
+float* b = arena.AllocArray<float>(N, align: 64);
+if (a == null || b == null)
+    return 1;
+```
+
+Alignment is per allocation in an arena, any power of two. 64 bytes is a full cache line, and aligned
+for any vector width.
+
+`Simd.cs` does its loads inside `unsafe` blocks, marks the functions that take raw pointers `unsafe`,
+and states in a `<safety>` comment how many floats each pointer must cover.
+
+## Use the ready-made kernels
+
+`lib/Kernels.cs` has SIMD math for LLM inference, each with NEON, AVX2+FMA, WebAssembly simd128 and
+scalar paths (and `DotI8` in 6502 assembly on the C64). Every
+kernel handles any length: vector loops cover the bulk and a scalar loop the tail.
+
+| Kernel | Does |
+|---|---|
+| `Dot(a, b, n)` | sum of `a[i] * b[i]` |
+| `MatVec(y, W, x, rows, cols)` | `y[r] = dot(W[r, :], x)` for a row-major matrix |
+| `DotI8(a, b, n)` | exact int8 dot product; values must be in [-127, 127] |
+| `Exp(x, y, n)` | `y[i] = exp(x[i])`; `x` and `y` may be the same buffer |
+| `Softmax(x, n)` | in place: `exp(x - max) / sum` |
+| `Silu(x, n)` | in place: `x / (1 + exp(-x))` |
+| `RmsNorm(y, x, weight, n, eps)` | `x / sqrt(mean(x^2) + eps) * weight` |
+| `Kernels.Path` | `"NEON"`, `"AVX2+FMA"`, `"wasm simd128"` or `"scalar"` |
+
+They take raw pointers and are `unsafe`: the caller guarantees each pointer covers `n` elements. The
+Kernels sample uses an odd length on purpose, to exercise the scalar tails:
+
+<!-- sample: samples/Kernels.cs buffers -->
+```csharp
+const int N = 1003; // odd on purpose: exercises the scalar tails
+float* x = arena.AllocArray<float>(N, align: 64);
+float* y = arena.AllocArray<float>(N, align: 64);
+float* w = arena.AllocArray<float>(N, align: 64);
+float* refv = arena.AllocArray<float>(N, align: 64);
+```
+
+<!-- sample: samples/Kernels.cs softmax -->
+```csharp
+// ---- Softmax ----
+for (int i = 0; i < N; i++) { x[i] = Random(-20f, 20f); refv[i] = x[i]; }
+Kernels.Softmax(x, N);
+```
+
+`DotI8` uses SDOT on arm64, which needs `-m dotprod`, and AVX2 on x64. `Exp` is Cephes' `expf`, and
+clamps its input to [-87.33, 88.72], so results below 2^-126 come out as about 1.2e-38 instead of a
+subnormal or 0. The Kernels sample checks it against libm over 2 million values and requires a
+relative error below 4e-7.
+
+## Build and run
+
+Put [`samples/Simd.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Simd.cs) in a zero project's `Program.cs`, with the property above,
+then `dotnet build -c Release` and run `bin/Release/zero03/<project>`: a Debug build isn't optimized,
+which leaves its timings meaningless. In the repository:
+
+```bash
+./build.sh Simd Kernels
+./run.sh Simd
+./run.sh Kernels
+```
+
+Simd checks its SIMD dot product against the scalar one and times both; the README reports it 12x
+faster on Apple Silicon. Kernels checks every kernel against a scalar or double-precision reference,
+exits with the number of failed checks, and times softmax against scalar libm (7x faster on Apple
+Silicon, per the README). `test.sh` checks only their exit codes, since timings vary.
+
+## Watch out for
+
+- **Only some hardware intrinsics exist.** zerocore declares the `AdvSimd`, `Avx` and other
+  instruction-set operations that zerocore and `lib/` use. To add one, declare it in
+  `zerocore/Intrinsics/` with the name and signature it has in .NET; the compiler does the rest.
+  `Vector64`, `Vector128` and `Vector256` are written by `scripts/gen-vectors.py`: add their
+  operations there.
+- **zerocore doesn't mark methods `unsafe` for callers.** .NET 11 does, under the updated memory
+  safety rules: `Vector128.LoadUnsafe` and `StoreUnsafe` need an `unsafe` block there and not here.
+  Write the block, so the code builds on both.
+- **WebAssembly's SIMD is in C.** NativeAOT-LLVM can't compile vector instructions for WebAssembly
+  (`Vector128<T>` runs there, as its C# bodies),
+  and it can't vectorize C# loops either: it checks every memory access for null, and the loop
+  vectorizer won't touch a loop that can leave from the middle. So `wasm/simd.c` holds simd128
+  kernels for `TensorPrimitives` and `Kernels.cs`, and they call them when
+  `System.Runtime.Intrinsics.Wasm.PackedSimd.IsSupported` (true only in the WebAssembly build).
+  To vectorize your own code there, add a kernel to that file and call it with
+  `[DllImport("*")]` behind the same check. Simd's own NEON and AVX paths have no WebAssembly path.
+- **No SIMD on DOS.** DOS doesn't build Simd or Kernels: a 386 has no SIMD instructions.
+- **UEFI works like the native targets.** The table above applies to `uefi-x64` and `uefi-arm64`.
+  The firmware leaves AVX off, so `efi/start.c` turns it on before `Main`; without that, a
+  `-m x86-64-v3` program would stop at its first AVX instruction. In QEMU, `run.sh --uefi` passes
+  `-cpu max` or `-cpu host` so the emulated processor has AVX2 and FMA.
+- **Time it with `Clock.Monotonic`.** It counts nanoseconds on a clock that only moves forward, on
+  every target (see [Measure how long something takes](../system/work-with-dates-and-times.html#measure-how-long-something-takes)).
+
+See also: the [`Kernels` reference](../../reference/kernels.html),
+[What zero mode is](../../concepts/zero-mode.html), and [Limits](../../concepts/limits.html).

@@ -30,7 +30,7 @@ cd Quiz
 ```
 
 For F#, make it with `dotnet new zero -lang F# -o Quiz` instead ([Write a program in
-F#](../how-to/write-fsharp.html)).
+F#](../how-to/fsharp/write-fsharp.html)).
 
 Each step's page shows the parts that matter; the whole program is in the repository's `samples/`
 folder, linked from each page. Put it in `Program.cs` (or `Program.fs`) in place of what's there, then

@@ -307,8 +307,8 @@
     <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->
-    <_ZeroKnownTargets>;linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4;</_ZeroKnownTargets>
-    <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
+    <_ZeroKnownTargets>;linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4;</_ZeroKnownTargets>
+    <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'wasm' or '$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
     <!-- Apple's platforms: bflat compiles a Mach-O object (as macOS), and the
          package's ld64.lld links it. The iOS simulator runs the same arm64
          code; its object is marked as built for it first (ZeroNativeBuild). -->
@@ -781,6 +781,92 @@
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroArmQemuOutput) (for QEMU: dotnet run)" Condition="'$(ZeroTarget)' == 'pico2'" />
   </Target>
 
+  <!--
+    WebAssembly (wasm): the same IL and bitcode as for the microcontrollers,
+    against zerocore's WebAssembly build (zero-bitcode wasm-bitcode; on a Mac
+    in Docker), and the WASI SDK's clang (zero-bitcode wasm-link), downloaded
+    on the first such build into the same cache. The module is a WASI program,
+    which dotnet run runs with wasmtime. With ZeroWasmModule=page it is a module
+    for a web page instead (docs/how-to/make-web-components.md): it stays
+    loaded after Main returns, its [UnmanagedCallersOnly(EntryPoint = ...)]
+    methods are its exports, and ZeroWasmPage copies zero-dom.js, the page's
+    half, and the project's page (wwwroot/) next to it.
+  -->
+  <Target Name="ZeroWasmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
+          Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm'"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroBitcodeOptionsFile)"
+          Outputs="$(ZeroNativeOutput)">
+    <Error Condition="'$(ZeroWasmModule)' != '' and '$(ZeroWasmModule)' != 'page'"
+           Text="ZeroWasmModule is page (a module for a web page) or empty (a WASI program), not '$(ZeroWasmModule)'." />
+    <Error Condition="'@(_ZeroNativeSourceHere)' != ''"
+           Text="ZeroTarget wasm doesn't compile a project's own C or assembly (ZeroNativeSource) yet: give those items a ZeroTarget that leaves wasm out." />
+    <PropertyGroup>
+      <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
+      <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
+      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <_ZeroWasmPage Condition="'$(ZeroWasmModule)' == 'page'">--page</_ZeroWasmPage>
+    </PropertyGroup>
+    <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
+    <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
+    <Message Text="bflat arguments: $(ZeroNativeArgs)" />
+    <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
+    </Exec>
+    <PropertyGroup>
+      <_ZeroIlcText>@(_ZeroIlcOutput)</_ZeroIlcText>
+    </PropertyGroup>
+    <!-- ZERO022, as in ZeroNativeBuild: this ILC lays out CStruct, not CUnion. -->
+    <ItemGroup Condition="'$(_ZeroIlcExitCode)' != '0' and $(_ZeroIlcText.Contains('ThrowTypeLoadException'))">
+      <_ZeroLayoutAssembly Include="@(IntermediateAssembly->'%(FullPath)');@(ZeroLibraryReference->'%(FullPath)')" />
+    </ItemGroup>
+    <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
+    <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode wasm-bitcode exited with code $(_ZeroIlcExitCode)." />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroWasmPage)" />
+    <!-- (No [Comptime] check, ZERO017, here yet: it reads the static
+         constructors left in the program from its ELF symbols, and a module
+         has none.) -->
+    <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
+  </Target>
+
+  <!-- A page module's page: zero-dom.js, and the project's wwwroot/ folder
+       (its HTML, JavaScript, styles, pictures), next to the module, so that
+       folder is the site to serve. ZeroPageFile items add to wwwroot/'s (or
+       replace them, with ZeroDefaultPageFiles=false); each goes to its path
+       under wwwroot/, or to its file name if it's elsewhere. A target of its
+       own, after the module's: a changed page is copied again even when the
+       module is up to date. -->
+  <ItemGroup Condition="'$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page' and '$(ZeroDefaultPageFiles)' != 'false'">
+    <ZeroPageFile Include="wwwroot/**" />
+  </ItemGroup>
+  <Target Name="ZeroWasmPage" AfterTargets="ZeroWasmBuild" BeforeTargets="IncrementalClean"
+          Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page'">
+    <PropertyGroup>
+      <_ZeroPageDir>$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))/</_ZeroPageDir>
+      <_ZeroWwwroot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/wwwroot/'))</_ZeroWwwroot>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroPageCopy Include="@(ZeroPageFile->'%(FullPath)')">
+        <InWwwroot>$([System.String]::Copy('%(FullPath)').StartsWith('$(_ZeroWwwroot)'))</InWwwroot>
+      </_ZeroPageCopy>
+    </ItemGroup>
+    <ItemGroup>
+      <_ZeroPageCopy Condition="'%(InWwwroot)' == 'true'">
+        <Destination>$(_ZeroPageDir)$([MSBuild]::MakeRelative('$(_ZeroWwwroot)', '%(FullPath)'))</Destination>
+      </_ZeroPageCopy>
+      <_ZeroPageCopy Condition="'%(InWwwroot)' != 'true'">
+        <Destination>$(_ZeroPageDir)%(Filename)%(Extension)</Destination>
+      </_ZeroPageCopy>
+    </ItemGroup>
+    <Copy SourceFiles="$(ZeroNativeDir)zero-dom.js" DestinationFolder="$(_ZeroPageDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_ZeroPageCopy)" DestinationFiles="@(_ZeroPageCopy->'%(Destination)')" SkipUnchangedFiles="true" />
+    <Warning Condition="'@(ZeroPageFile)' == ''"
+             Text="A page module with no page: put its HTML and JavaScript in wwwroot/ (copied next to the module), or list them as ZeroPageFile items." />
+    <Message Importance="high" Text="$(MSBuildProjectName) -> serve $(_ZeroPageDir) (python3 -m http.server -d &quot;$(_ZeroPageDir)&quot;) and open its page in a browser" />
+  </Target>
+
   <!-- ZERO024 runs even when native compilation was skipped: changing
        NoWarn or WarningsAsErrors must take effect without recompiling.
        AfterTargets also runs after a target skipped by its condition, so
@@ -792,7 +878,7 @@
   <Target Name="_ZeroFSharpTableCheckArm" AfterTargets="ZeroArmBuild"
           Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'" DependsOnTargets="ZeroFSharpTableCheck" />
   <Target Name="ZeroFSharpTableCheck"
-          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroBuildsNative)' == 'true' and ('$(ZeroOptimizeFor)' != 'None' or '$(_ZeroBitcodeTarget)' == 'true')">
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' != 'wasm' and ('$(ZeroOptimizeFor)' != 'None' or '$(_ZeroBitcodeTarget)' == 'true')">
     <PropertyGroup>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).elf</_ZeroTableElf>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroArmQemuOutput)</_ZeroTableElf>
@@ -1083,13 +1169,13 @@
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
-      <!-- The unwind tables go only without either diagnostic trace
-           (StackTraceSupport or ZeroAllocationReport),
-           and not when the program links a C library (ZeroLinkLibrary): lld
+      <!-- The unwind tables go without either diagnostic trace
+           (StackTraceSupport or ZeroAllocationReport), and on linux-arm64
+           with them too (its traces follow frame records), but not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and (('$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true') or '$(ZeroTarget)' == 'linux-arm64') and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -1102,6 +1188,7 @@
       <ZeroNativeOutput Condition="'$(_ZeroWindows)' == 'true'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroNativeOutput).efi</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
+      <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroNativeOutput).wasm</ZeroNativeOutput>
       <!-- StackTraceSupport or ZeroAllocationReport: the linker's map beside the program, where
            zero-bitcode name-trace (and dotnet run, through run-named) finds
            the methods for the offsets of a failing program's trace. -->
@@ -1253,7 +1340,7 @@
                 Condition="'$(ZeroNativeLibrary)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')" />
       <_ZeroArg Include="--ldflags --soname=$(AssemblyName).so"
                 Condition="'$(ZeroNativeLibrary)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64') and !$(AssemblyName.Contains(' '))" />
-      <_ZeroArg Include="--os windows --ldflags /entry:zero_start --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)start.obj&quot; --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(_ZeroWindows)' == 'true' and '$(ZeroNativeLibrary)' != 'true'" />
+      <_ZeroArg Include="--os windows --ldflags /entry:zero_start --ldflags /stack:8388608 --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)start.obj&quot; --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(_ZeroWindows)' == 'true' and '$(ZeroNativeLibrary)' != 'true'" />
       <!-- A Windows native library: bflat links it /dll with a .def file of
            the entry points; zero_dll_start (win/library.c) sets up zerocore
            when it loads. -->
@@ -1369,7 +1456,7 @@
   <!-- Every target's program and command line that a build may have made. -->
   <Target Name="ZeroNativeFiles">
     <ItemGroup>
-      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4" />
+      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4" />
       <ZeroNativeFile Include="$(OutDir)$(AssemblyName);$(OutDir)$(AssemblyName).exe" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName)')" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName).exe')" />
@@ -1505,6 +1592,21 @@
     <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; qemu-run $(_ZeroQemuMachine) &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ZeroQemuProgram)'))&quot; &quot;$(AssemblyName)&quot; --</RunArguments>
     <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
   </PropertyGroup>
+
+  <!-- dotnet run of a WebAssembly program: with wasmtime, through zero-bitcode
+       wasm-run (WasmBuild.cs), as the repository's run.sh runs them with - -wasm:
+       the program may read and write the current directory. -->
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' != 'page'">
+    <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
+    <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>
+    <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; wasm-run &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)wasm/$(AssemblyName).wasm'))&quot; --</RunArguments>
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
+  </PropertyGroup>
+  <!-- A page module runs in a web page, not on its own. -->
+  <Target Name="ZeroCheckWasmPageRun" BeforeTargets="ComputeRunArguments"
+          Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page'">
+    <Error Text="A page module (ZeroWasmModule=page) runs in a web page: serve its folder, $(OutDir)wasm/, with your page (which loads it with zero-dom.js) from a web server, and open the page in a browser." />
+  </Target>
 
   <!-- ZeroRun=board: on a real Pico 2 instead, through zero-bitcode board-run
        (Board.cs), as the repository's arm/board.sh runs them. dotnet run's
@@ -1728,26 +1830,36 @@
     to Interrupts.Attach, Board.StartTicks or Pin.OnChange), or a method
     marked [NoAlloc] or [NoLock], that allocates or may wait for a lock,
     in its own code or through what it calls in zerocore, lib/ and the F#
-    libraries (payload/no-alloc-summary.txt, from scripts/no-alloc).
-    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. For the microcontrollers
-    (pico2, r4), whose zerocore the summary is, and for libraries (whatever
-    their ZeroTarget: a library's code can end up in a microcontroller
-    program, and a program checks only its own code, not a library's).
-    Not for other programs: their zerocore allocates and locks elsewhere
-    (scripts/no-alloc checks zerocore's and lib/'s signal handlers on the
-    desktops' build). ZeroHandlersCheck=false turns it off.
+    libraries (payload/no-alloc/*.txt, from scripts/no-alloc).
+    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. A program is checked against
+    the summary of the zerocore its target builds with: each allocates and
+    waits in its own places (malloc, pthread locks, fibers). A library
+    against all four at once, whatever its ZeroTarget: its code can end up in
+    a program for any of them, and a program checks only its own code, not
+    a library's; but a native library (NativeLib=Shared), built for one
+    target, against that target's. Not on .NET (_ZeroDotnet): its runtime
+    isn't zerocore. With ZeroTargets, in each target's own build, not the
+    one that starts them. Checked once per target: obj/ is shared, so the
+    stamp is named for the target. ZeroHandlersCheck=false turns it off.
   -->
+  <PropertyGroup>
+    <_ZeroHandlerSummaries>$(ZeroSdkRoot)payload/no-alloc/desktop.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/no-alloc/llp64.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroSdkRoot)payload/no-alloc/c64.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
+  </PropertyGroup>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
-          Condition="('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4' or ('$(OutputType)' == 'Library' and '$(ZeroTarget)' != 'dotnet')) and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc-summary.txt')"
-          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-handlers-check.stamp">
-    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(ZeroSdkRoot)payload/no-alloc-summary.txt">
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
+          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries)" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
     </ZeroFSharpNative>
     <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
-    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
-    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
+    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
+    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
     <ItemGroup>
-      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.stamp" />
+      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" />
     </ItemGroup>
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">

@@ -1,0 +1,17 @@
+---
+title: Libraries and interop
+index: 12
+---
+
+# Libraries and interop
+
+- [Create a reusable library](create-a-library.html): a folder in `libs/` that every program can use,
+  how it's built, and how to design its API for zero mode.
+- [Build a native library](build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET
+  (`[DllImport]`) and C programs call, its exports, and the limits that carry over.
+- [Write C and assembly](write-c-and-assembly.html): a routine in C or assembly for the targets that
+  need it, C# for the rest, picked at build time by a feature switch.
+- [Generate code at build time](generate-code-at-build-time.html): a source generator of your own
+  that reads a file while the program builds and hands it over as constants, on every target.
+- [Build tables at compile time](build-tables-at-compile-time.html): lookup tables in the program's
+  data instead of built at startup, `[Comptime]` and ZERO017, and tables in F#.

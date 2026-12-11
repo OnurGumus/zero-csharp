@@ -1,14 +1,21 @@
+Cases::AllocatesBeforeBranch: allocates: new System.Int32[]
+Cases::AllocatesBeforeLoop: allocates: new System.Int32[]
+Cases::AllocatesInCatchingTry: allocates: new Object
+Cases::BoxAs: allocates: box System.Int32
 Cases::Boxes: allocates: box System.Int32
 Cases::CallsDelegate: allocates: calls Func`1::Invoke, a delegate, code the check can't see
 Cases::CatchesThrow: allocates: new Action
 Cases::FailsLocked: may wait: Cases::FailLocked: Monitor::Enter
+Cases::KeepsBox: allocates: box ?
 Cases::MakesArrayInHelper: allocates: Cases::Helper: new System.Int32[]
 Cases::MakesObject: allocates: new Object
 Cases::OnLine: allocates: new Object
-Cases::OnMarked: allocates: System.Threading.Monitor::Enter -> MonitorTable::Enter -> LockOwner::get_Current -> Fiber::get_CurrentRecord -> Fiber::get_This -> Fiber::calloc: calloc
+Cases::OnMarked: allocates: System.Threading.Monitor::Enter -> MonitorTable::Enter -> LockOwner::Track: calls Catch/Tracker::HoldLock, overridable, code the check can't see
 Cases::OnMarked: may wait: Monitor::Enter
-Cases::ReadsTable: allocates: Table::.cctor -> Table::MakeEntries: new System.Int32[]
+Cases::ReadsTable: allocates on its first use: Table::.cctor -> Table::MakeEntries: new System.Int32[]
 Cases::Sleeps: may wait: Cases::usleep: usleep
 Cases::Spins: may wait: spins on a lock (Cases::Spins loops back to Interlocked::CompareExchange)
 Cases::TakesLock: may wait: Monitor::Enter
+Cases::UsesCache: allocates on its first use: Cases::Cached: new Object
+Cases::UsesCacheThrough: allocates: Cases::CachedThrough: calls Func`1::Invoke, a delegate, code the check can't see
 Throwing::ThrowsMayWait: may wait: new ArgumentOutOfRangeException on a throw's path (malloc may wait for a lock)

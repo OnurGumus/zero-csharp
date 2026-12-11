@@ -341,6 +341,7 @@ public static partial class Fiber
 
     static Scheduler* This
     {
+        [AllocatesOnce] // one per thread, kept in t_scheduler
         get
         {
             Scheduler* s = t_scheduler;

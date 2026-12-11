@@ -93,6 +93,12 @@ int pthread_create(void *thread, void *attributes, void *(*start)(void *), void 
     return 38; // ENOSYS
 }
 
+// lib/Threads.cs sets a thread's stack size first: nothing to set here.
+int pthread_attr_init(void *attributes) { (void)attributes; return 0; }
+int pthread_attr_setstacksize(void *attributes, __SIZE_TYPE__ size) { (void)attributes; (void)size; return 0; }
+int pthread_attr_getstacksize(void *attributes, __SIZE_TYPE__ *size) { (void)attributes; *size = 0; return 0; }
+int pthread_attr_destroy(void *attributes) { (void)attributes; return 0; }
+
 // No pipes (lib/FileAsync.cs then reads and writes files without its I/O
 // thread, blocking, as there are no threads either).
 int pipe(int fds[2])

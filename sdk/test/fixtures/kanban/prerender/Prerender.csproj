@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <!-- The tutorial's prerender: a native program for this machine, with the
+       page's board and its HTML. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../KanbanBoard.cs;../KanbanHtml.cs" />
+  </ItemGroup>
+</Project>

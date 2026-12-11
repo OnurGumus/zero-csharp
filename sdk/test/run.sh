@@ -312,7 +312,7 @@ test_payload_complete() {
     # start: a program's entry point; library: a native library's startup
     # (NativeLib=Shared); runtime: what both share.
     for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll \
-             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc-summary.txt \
+             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm}.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
@@ -327,11 +327,12 @@ test_payload_complete() {
              native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
+             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/zero-dom.js \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -534,6 +535,92 @@ test_c64_target() {
     if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
     if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
     pass "$name"
+}
+
+# ZeroTarget=wasm: a WASI program, which dotnet run runs with wasmtime, and a
+# module for a web page (ZeroWasmModule=page): samples/ZeroCounter.cs, checked
+# by tests/web-counter.mjs against the zero-dom.js the build put next to it.
+# NativeAOT-LLVM runs on Linux and Windows x64; a Mac runs it in Docker.
+test_wasm_target() {
+    local name="wasm target" dir wasm page out
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|linux-arm64|win-x64) ;;
+        osx-arm64)
+            if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
+        *) skip "$name" "not a host for WebAssembly"; return ;;
+    esac
+    dir=$(fixture native wasm)
+    if ! run_in "$dir" wasm build -p:ZeroTarget=wasm; then fail "$name" "dotnet build failed"; return; fi
+    wasm=$dir/bin/Debug/$TFM/wasm/native.wasm
+    if [ ! -s "$wasm" ]; then fail "$name" "no $wasm"; return; fi
+    if [ "$(head -c 4 "$wasm" | od -An -tx1 | tr -d ' \n')" != 0061736d ]; then fail "$name" "native.wasm isn't a WebAssembly module"; return; fi
+    # A second build has nothing to do.
+    if ! run_in "$dir" wasm-again build -p:ZeroTarget=wasm -v:n; then fail "$name" "the second build failed"; return; fi
+    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
+    if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
+    page=$(fixture wasmpage)
+    cp "$ROOT/samples/ZeroCounter.cs" "$page/"
+    if ! run_in "$page" wasm-page build; then fail "$name" "the page module's build failed"; return; fi
+    wasm=$page/bin/Debug/$TFM/wasm/wasmpage.wasm
+    out=$page/bin/Debug/$TFM/wasm
+    if [ ! -s "$wasm" ] || [ ! -s "$out/zero-dom.js" ]; then fail "$name" "no wasmpage.wasm and zero-dom.js"; return; fi
+    # The page: wwwroot/ as it is, and a ZeroPageFile from elsewhere.
+    if [ ! -s "$out/index.html" ] || [ ! -s "$out/js/page.js" ] || [ ! -s "$out/extra.css" ]; then fail "$name" "the page wasn't copied next to the module"; return; fi
+    # A changed page is copied again, though the module is up to date.
+    echo '<p>changed</p>' >> "$page/wwwroot/index.html"
+    if ! run_in "$page" wasm-page-again build -v:n; then fail "$name" "the page module's second build failed"; return; fi
+    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "a changed page compiled the module again"; return; fi
+    if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
+    if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
+    if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
+    if command -v node > /dev/null 2>&1; then
+        sed "s|'../web/zero-dom.js'|'./bin/Debug/$TFM/wasm/zero-dom.js'|" "$ROOT/tests/web-counter.mjs" > "$page/web-counter.mjs"
+        if ! (cd "$page" && node web-counter.mjs "$wasm") > "$WORK/wasm-page-node.log" 2>&1; then
+            fail "$name" "tests/web-counter.mjs failed on the page module (see $WORK/wasm-page-node.log)"; return
+        fi
+        pass "$name"
+    else
+        pass "$name (page module not run: no node)"
+    fi
+}
+
+# The tutorial's project (docs/how-to/make-web-components.md): web/Kanban
+# copied next to the page's .csproj builds, the prerender project writes the
+# page with the board in it, and the output folder is the site, which
+# tests/web-kanban.mjs tests as the repository's build.
+test_web_tutorial() {
+    local name="web components tutorial" dir out
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|linux-arm64|win-x64) ;;
+        osx-arm64)
+            if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
+        *) skip "$name" "not a host for WebAssembly"; return ;;
+    esac
+    dir=$(fixture kanban)
+    cp "$ROOT"/web/Kanban/*.cs "$dir/"
+    cp -R "$ROOT/web/Kanban/wwwroot" "$dir/"
+    cp "$ROOT"/web/Kanban/prerender/*.cs "$dir/prerender/"
+    if ! run_in "$dir" kanban build; then fail "$name" "dotnet build failed"; return; fi
+    out=$dir/bin/Debug/$TFM/wasm
+    for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
+        if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
+    done
+    if ! grep -q "serve .*wasm/" "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    # Prerendered: the starting board is in the page.
+    if ! grep -q 'shadowrootmode="open"' "$out/index.html" || ! grep -q '>Ship it</span>' "$out/index.html"; then
+        fail "$name" "the page wasn't prerendered"; return
+    fi
+    if command -v node > /dev/null 2>&1; then
+        if ! node "$ROOT/tests/web-kanban.mjs" "$out" > "$WORK/kanban-node.log" 2>&1; then
+            fail "$name" "tests/web-kanban.mjs failed on the project's output (see $WORK/kanban-node.log)"; return
+        fi
+        pass "$name"
+    else
+        pass "$name (module not run: no node)"
+    fi
 }
 
 # ZeroTarget=cx16, the Commander X16: built as for the C64, by the same hosts. A
@@ -1352,7 +1439,7 @@ EOF
 # traces. The baseline includes a list object, but not its freed backing arrays
 # or the arena's scoped array. Lasting() deliberately escapes that arena.
 test_allocation_report() {
-    local name="allocation report" dir exe map out base bytes count added mode status allocations frame
+    local name="allocation report" dir exe map out base bytes count added mode status allocations frame tables
     can_build "$name" || return
     dir=$(fixture allocationreport)
     exe=$(exe "$dir/bin/Release/$TFM/allocationreport")
@@ -1365,10 +1452,15 @@ test_allocation_report() {
     fi
     if ! run_in "$dir" allocationreport-on build -c Release -v:n -p:ZeroAllocationReport=true -p:StackTraceSupport=false -p:ZeroUnwindTables=false; then fail "$name" "opt-in build failed"; return; fi
     if [ ! -s "$map" ]; then fail "$name" "Release opt-in wrote no map"; return; fi
+    # The report walks the stack: through the unwind tables on x64, so they
+    # stay; through frame records on linux-arm64, so they go there.
+    tables=present
+    if [ "$HOST_RID" = linux-arm64 ]; then tables=absent; fi
     if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.AllocationReport=true' "$LOG" ||
        ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG" ||
-       grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then
-        fail "$name" "opt-in didn't preserve unwind tables independently of crash tracing"; return
+       { [ "$tables" = present ] && grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; } ||
+       { [ "$tables" = absent ] && ! grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; }; then
+        fail "$name" "opt-in didn't keep the unwind tables it needs (expected: $tables)"; return
     fi
     base=$("$exe" 0 2>&1 | tr -d '\r')
     bytes=$(sed -n 's/^never freed: \([0-9]*\) bytes in [0-9]* allocations$/\1/p' <<< "$base")
@@ -3173,6 +3265,60 @@ test_fsharp_collections() {
     pass "$name"
 }
 
+# Shapes (lib/Shapes.cs) in a C# SDK project: the SDK carries the [Shape]
+# generator (sdk/ZeroCSharp.Shapes) and runs it. SPIKE (branch type-shapes-spike).
+test_csharp_shapes() {
+    local name="C# shapes" dir exe
+    can_build "$name" || return
+    dir=$(fixture csshapes)
+    if ! run_in "$dir" csshapes build; then fail "$name" "dotnet build failed"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/csshapes")
+    "$exe" > "$WORK/csshapes.out" 2>&1
+    if ! same_output "$WORK/csshapes.out" "$dir/expected.txt" "$WORK/csshapes.diff"; then
+        fail "$name" "printed: $(head -c 300 "$WORK/csshapes.diff")"; return
+    fi
+    pass "$name"
+}
+
+# Shapes (lib/Shapes.cs) from F#: hand-written shapes of a record, a union
+# and a list, through lib's struct visitors, which zero mode resolves only if
+# fsc calls them constrained (no generic virtual methods); both ways fsc
+# optimizes, then on the C64. SPIKE (branch type-shapes-spike).
+test_fsharp_shapes() {
+    local name="F# shapes" dir exe opt prg
+    can_build "$name" || return
+    dir=$(fixture fsshapes)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsshapes build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsshapes")
+        "$exe" > "$WORK/fsshapes.out" 2>&1
+        if ! same_output "$WORK/fsshapes.out" "$dir/expected.txt" "$WORK/fsshapes.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 300 "$WORK/fsshapes.diff")"; return
+        fi
+    done
+    if ! c64_usable; then pass "$name (native only: this host doesn't build for the C64)"; return; fi
+    if ! run_in "$dir" fsshapes-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+    prg=$dir/bin/Debug/$TFM/c64/fsshapes.prg
+    echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"
+    if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no VICE: built, not run)"
+        pass "$name"
+        return
+    fi
+    mkdir -p bin/c64
+    cp "$prg" bin/c64/FsShapes.prg
+    cp "$prg.elf" bin/c64/FsShapes.prg.elf
+    LOG=$WORK/fsshapes-c64.log
+    if ! c64/run.sh FsShapes > "$WORK/fsshapes-c64.out" 2> "$LOG"; then
+        fail "$name" "the C64 program failed: $(tr '\n' ' ' < "$WORK/fsshapes-c64.out")"; return
+    fi
+    if ! same_output "$WORK/fsshapes-c64.out" "$dir/expected.txt" "$WORK/fsshapes.diff"; then
+        fail "$name" "printed on the C64: $(cat "$WORK/fsshapes.diff")"; return
+    fi
+    pass "$name"
+}
+
 # Thoth.Json (fsharp/thoth/): decoders, encoders, codecs and their error
 # messages, against .NET's output with the Thoth.Json packages; both ways fsc
 # optimizes.
@@ -3455,14 +3601,14 @@ test_statics_filled_on_first_use() {
 
 # ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
 # [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
-# through lib/ (the package's no-alloc-summary.txt), in programs for the
-# Pico 2 and in a library built for the host. Each fixture line
+# through lib/ (the package's no-alloc/*.txt), in programs for the Pico 2
+# and the host, and in a library built for the host. Each fixture line
 # marked "// warns" warns, and nothing else. Only the IL (ZeroBuildsNative=false): the check runs
 # after CoreCompile, and the pico2 link needs Docker on a Mac.
 test_handlers_that_allocate() {
     local name="handlers that allocate or wait" fixture file dir want got
     can_build "$name" || return
-    for fixture in cshandlers:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
+    for fixture in cshandlers:Program.cs cshandlershost:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
         file=${fixture#*:}
         dir=$(fixture "${fixture%%:*}")
         want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
@@ -3486,6 +3632,11 @@ test_handlers_that_allocate() {
     if ! grep -q "warning ZERO027: Handlers.CallsDelegate runs in an interrupt and calls code the check can't see" "$WORK/cshandlers.log"; then
         fail "$name" "a delegate's call isn't reported"; return
     fi
+    # Checked once per target: the same project built for the Pico 2 after
+    # the host (obj/ shared, the IL unchanged) is checked again, against
+    # the microcontrollers' summary.
+    if ! run_in "$WORK/cshandlershost" cshandlershost-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlershost failed"; return; fi
+    if ! grep -q 'warning ZERO027: Program.Locks' "$LOG"; then fail "$name" "the Pico 2 build after the host's wasn't checked"; return; fi
     # ZeroHandlersCheck=false turns it off.
     if ! run_in "$WORK/cshandlers" cshandlers-off build -p:ZeroBuildsNative=false -p:ZeroHandlersCheck=false --no-incremental; then fail "$name" "the build with ZeroHandlersCheck=false failed"; return; fi
     if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "ZeroHandlersCheck=false still warned"; return; fi
@@ -3804,7 +3955,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
@@ -3824,7 +3975,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles 
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 
@@ -4390,6 +4541,7 @@ FSHARP_DOC_SAMPLES=(
     Faults
     Fibers
     SmallConsoleError
+    WebEncode
 )
 test_fsharp_doc_samples() {
     local name="F# doc samples" s dir input out expected code

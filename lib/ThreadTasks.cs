@@ -22,6 +22,9 @@
 // - it may touch only what nothing else touches meanwhile, or use
 //   Interlocked: not this thread's tasks, channels, semaphores or fibers,
 //   nor lib's collections or arenas if they're shared;
+// - on another thread, it has at least an 8 MB stack, as the main thread
+//   has on Linux and macOS (lib/Threads.cs); where the call runs here (no
+//   threads), it has this fiber's;
 // - objects it makes with new are fine (zerocore's allocator is
 //   thread-safe), and so is returning them;
 // - static constructors aren't thread-safe: touch a type's statics first.
@@ -81,6 +84,7 @@ namespace System.Threading.Tasks
     {
         void Run();
         void Done();
+        Delegate Callee { get; } // what Run calls (Arena's checks)
     }
 
     // The worker writes only _value and _thrown; the task's own state is set
@@ -94,6 +98,8 @@ namespace System.Threading.Tasks
         Exception? _thrown;
 
         public void Run() => _thrown = Catch.Run(function, out _value);
+
+        public Delegate Callee => function;
 
         public void Done()
         {
@@ -112,6 +118,8 @@ namespace System.Threading.Tasks
         Exception? _thrown;
 
         public void Run() => _thrown = Catch.Run(action);
+
+        public Delegate Callee => action;
 
         public void Done()
         {
@@ -135,7 +143,6 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern int poll(void* fds, nuint count, int timeout);
-    [DllImport("libc")] static unsafe extern int pthread_create(nint* thread, void* attributes, delegate* unmanaged<void*, void*> start, void* argument);
     [DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
     [DllImport("libc")] static unsafe extern void free(void* memory);
 
@@ -145,6 +152,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     struct Job
     {
         public Job* Next;
+        public Job* OutNext, OutPrev; // the calling thread's list of jobs out (Arena's checks): its alone
         public Worker* Worker;
 #if ZERO_DOTNET
         nint _work; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
@@ -186,6 +194,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
 #endif
     int _out;
     bool _waiting;
+    Job* _outFirst;                     // the jobs out, for Arena's checks
 
     WorkerThreads(Shared* shared, Worker** workers)
     {
@@ -270,7 +279,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
             worker->WakeWrite = fds[1];
             worker->Shared = _shared;
             nint thread = 0;
-            if (pthread_create(&thread, null, &Work, worker) != 0)
+            if (NativeThread.Start(&thread, &Work, worker) != 0)
                 return null; // the pipe and worker are kept: rare, and small
             _workers[_count++] = worker;
             return worker;
@@ -304,6 +313,11 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
                 Environment.FailFast("Task.RunOnThread: out of memory");
             job->Worker = chosen;
             job->Work = work;
+            job->OutNext = _outFirst;
+            if (_outFirst != null)
+                _outFirst->OutPrev = job;
+            _outFirst = job;
+            Arena.QueuedWork.s_threadCalls = &CallsInto;
             chosen->Busy++;
             Push(ref chosen->Queued, job);
             byte wake = 1;
@@ -342,6 +356,12 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
                 Job* job = done;
                 done = job->Next;
                 IThreadWork work = job->Work;
+                if (job->OutPrev != null)
+                    job->OutPrev->OutNext = job->OutNext;
+                else
+                    _outFirst = job->OutNext;
+                if (job->OutNext != null)
+                    job->OutNext->OutPrev = job->OutPrev;
                 job->Worker->Busy--;
                 job->Work = null!;
                 free(job);
@@ -351,6 +371,29 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
         }
         if (_out > 0 && !_waiting)
             Wait();
+    }
+
+    // Arena.QueuedWork.s_threadCalls: a call of this thread's, not finished,
+    // whose task, delegate or the delegate's target is in [start, end), memory about to be freed.
+    // (A lambda's closure is made with its delegate, so in the same scope.)
+    static string CallsInto(byte* start, byte* end)
+    {
+        WorkerThreads? pool = t_pool;
+        if (pool == null)
+            return null;
+        unsafe
+        {
+            // SAFETY: the list is this thread's; a job on it isn't freed yet.
+            for (Job* job = pool._outFirst; job != null; job = job->OutNext)
+            {
+                IThreadWork work = job->Work;
+                if (System.Runtime.CompilerServices.AsyncMethods.Inside(work, start, end)
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee, start, end)
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee.Target, start, end))
+                    return "a Task.RunOnThread call";
+            }
+        }
+        return null;
     }
 
     // A worker thread: waits for jobs and runs them, for the program's life.

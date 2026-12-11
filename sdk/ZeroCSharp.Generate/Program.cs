@@ -28,7 +28,7 @@ var parse = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.No
     .WithFeatures(new[] { new KeyValuePair<string, string>("updated-memory-safety-rules", "true") });
 var trees = library.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path)).ToList();
 var options = new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Disable);
-var generators = new[] { new ZeroCSharp.Json.JsonGenerator().AsSourceGenerator(), new ZeroCSharp.Xml.XmlGenerator().AsSourceGenerator() };
+var generators = new[] { new ZeroCSharp.Json.JsonGenerator().AsSourceGenerator(), new ZeroCSharp.Xml.XmlGenerator().AsSourceGenerator(), new ZeroCSharp.Shapes.ShapeGenerator().AsSourceGenerator() };
 
 Directory.CreateDirectory(outDir);
 int status = 0;

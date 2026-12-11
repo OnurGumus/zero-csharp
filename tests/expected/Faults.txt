@@ -17,5 +17,6 @@ ok   int.MinValue / -1 throws OverflowException
 ok   and so does long.MinValue / -1
 ok   int.MinValue / 1 is no fault
 ok   400 faults in a row are each caught
+ok   after them, a failed check still throws
 ok   a fault on another thread comes back to that thread's Catch.Run
 ok   an inner Catch.Run keeps its fault from the outer

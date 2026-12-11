@@ -63,6 +63,7 @@ public static class Program
         Sets();
         QueuesAndStacks();
         Memory();
+        OrdinaryCode();
         NearMaxLength();
         return s_failures;
     }
@@ -259,10 +260,12 @@ public static class Program
         a.Owner = values;
         Same("ContainsValue whose Equals grows it", "True 59", values.ContainsValue(b) + " " + values.Capacity);
 
+        // docs:collections-marshal
         // A value changed in place, without a second lookup.
         var wordCounts = new Dictionary<string, int>();
         foreach (string word in new[] { "a", "b", "a", "c", "a" })
             CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, word, out _)++;
+        // docs:end
         CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, "b", out bool hadB) += 5;
         CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, "d", out bool hadD);
         ref int a10 = ref CollectionsMarshal.GetValueRefOrNullRef(wordCounts, "a");
@@ -419,6 +422,58 @@ public static class Program
         Same("still its own bits after the arena is reset", "True True False", bits[3] + " " + bits[200] + " " + bits[100]);
         unsafe { frame.Destroy(); } // SAFETY: done with it
         Section("memory");
+    }
+
+    // Code written for .NET, unchanged, in an object scope: the dictionary,
+    // the list and the strings go into the arena, and the end of the scope
+    // frees them. The one result to keep is copied out first.
+    static void OrdinaryCode()
+    {
+        Arena requests = Arena.Create(4096, "requests");
+        Arena keep = Arena.Create(4096, "keep");
+        string[] lines = { "a b a c", "x y x x", "b b c c" };
+        nuint empty = requests.Used;
+        bool emptiedEachTime = true;
+        List<string> kept = null;
+        for (int round = 0; round < 300; round++)
+        {
+            string line = lines[round % lines.Length];
+            // Only the latest round's result is kept.
+            unsafe { keep.Reset(); } // SAFETY: the last round's copy isn't used again
+            // docs:object-scope-dotnet
+            Arena.ObjectScope objects;
+            // SAFETY: nothing made in the block is used after it; the
+            // result is copied out into `keep` first.
+            unsafe { objects = requests.OpenObjectScope(); }
+            using (objects)
+            {
+                // Code written for .NET, as it is.
+                var counts = new Dictionary<string, int>();
+                foreach (string word in line.Split(' '))
+                {
+                    counts.TryGetValue(word, out int n);
+                    counts[word] = n + 1;
+                }
+                var repeated = new List<string>();
+                foreach (KeyValuePair<string, int> pair in counts)
+                    if (pair.Value > 1)
+                        repeated.Add($"{pair.Key} x{pair.Value}");
+
+                // Keep the list: copy it, and its strings, into `keep`.
+                Arena.ObjectScope into;
+                // SAFETY: keep isn't reset while `kept` is in use.
+                unsafe { into = keep.AllocateObjectsHere(); }
+                using (into)
+                    kept = requests.CopyOut(repeated);
+            }   // counts, repeated and the strings are freed here
+            // docs:end
+            emptiedEachTime &= requests.Used == empty;
+        }
+        Check("each round gives back everything it made", emptiedEachTime);
+        Same("the copy outlives the scope", "b x2 c x2", Join(kept));
+        unsafe { requests.Destroy(); } // SAFETY: nothing from it is used
+        Same("and its arena", "b x2 c x2", Join(kept));
+        Section("ordinary code in an object scope");
     }
 
     // Doubling stops at Array.MaxLength (0x7FFFFFC7): a StringBuilder of

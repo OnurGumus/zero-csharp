@@ -328,3 +328,20 @@ namespace System.Diagnostics.CodeAnalysis
         public string Message { get; }
     }
 }
+
+namespace System
+{
+    // fsc gives every delegate type BeginInvoke and EndInvoke, as .NET's have, and
+    // their signatures name these. Without them, fsc names an assembly that doesn't
+    // exist in their place and bflat refuses the program. Nothing calls them: a zero
+    // program has no asynchronous delegate calls. .NET's IAsyncResult also has
+    // AsyncWaitHandle, left out because zerocore has no WaitHandle.
+    public interface IAsyncResult
+    {
+        bool IsCompleted { get; }
+        object AsyncState { get; }
+        bool CompletedSynchronously { get; }
+    }
+
+    public delegate void AsyncCallback(IAsyncResult ar);
+}

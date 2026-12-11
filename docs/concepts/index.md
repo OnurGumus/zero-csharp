@@ -20,7 +20,7 @@ Most of what follows comes from three facts about zero mode:
    the memory back. Short-lived data goes in arenas, which free everything at once.
 3. **Exceptions can't be caught.** When something goes wrong, including a `throw`, the program prints
    a message and ends, unless the code runs inside
-   [`Catch.Run`](../how-to/recover-from-errors.html), which gets the `throw` back as a value.
+   [`Catch.Run`](../how-to/errors/recover-from-errors.html), which gets the `throw` back as a value.
 
 ## The vocabulary
 

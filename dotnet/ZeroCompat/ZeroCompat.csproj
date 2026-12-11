@@ -21,7 +21,7 @@
     <!-- Only .NET types, or built on lib/'s tasks: real .NET has them (../NetTypes.props). -->
     <Compile Remove="@(ZeroLibOwnTypes->'../../lib/%(Identity).cs')" />
     <!-- lib/'s own cryptography and TLS: .NET's are used (X25519 stays, .NET has no type by that name). -->
-    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs" />
+    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs;../../lib/WebUtility.cs" />
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="*.cs" />
     <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->

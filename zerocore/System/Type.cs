@@ -26,6 +26,7 @@ namespace System
 
         public static Type GetTypeFromHandle(RuntimeTypeHandle handle) => Of((MethodTable*)handle._value);
 
+        [System.Runtime.CompilerServices.AllocatesOnce] // one per type, kept in s_entries
         internal static Type Of(MethodTable* type)
         {
             for (Entry* e = (Entry*)System.Threading.Volatile.Read(ref s_entries); e != null; e = e->Next)

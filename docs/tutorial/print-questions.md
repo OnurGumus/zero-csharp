@@ -83,7 +83,7 @@ whole line goes to the C library's `write` when the line ends (or sooner, in pie
 the 256-byte buffer).
 
 Holes take numbers, `bool`, `char`, strings and spans, with an alignment (`{x,5}`, `{x,-5}`) and a
-format (`{x:D4}`, `{x:X}`, `{price:F2}`). [Format text](../how-to/format-text.html) lists them.
+format (`{x:D4}`, `{x:X}`, `{price:F2}`). [Format text](../how-to/text/format-text.html) lists them.
 
 </div>
 
