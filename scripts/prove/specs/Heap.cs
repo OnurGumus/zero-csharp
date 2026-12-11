@@ -491,4 +491,8 @@ static class Heap
 
     [Prove]
     static bool ExplicitInBase() => ((IM)new CM()).M() == 2;
+
+    // A Link implements no IOut<...>: it isn't one, variance or not.
+    [Prove]
+    static bool LinkIsNoOut(Link l) => (object)l is not IOut<object>;
 }

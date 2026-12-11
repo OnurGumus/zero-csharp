@@ -1384,7 +1384,7 @@ sealed class Proof(World world, int nativeWidth)
     {
         for (int depth = 0; type is not null && type != "System.Object" && depth < 32; depth++)
         {
-            if (!world.Types.TryGetValue(type, out var d) || d is not var (dm, dh) || !dm.IsFSharp)
+            if (!world.Types.TryGetValue(OpenName(type), out var d) || d is not var (dm, dh) || !dm.IsFSharp)
                 return false;
             var bt = dm.R.GetTypeDefinition(dh).BaseType;
             type = bt.IsNil ? null : dm.TypeName(bt);
@@ -1456,7 +1456,11 @@ sealed class Proof(World world, int nativeWidth)
         {
             if (t == of)
                 return true;
-            if (!world.Types.TryGetValue(t.IndexOf('<') is >= 0 and int lt ? t[..lt] : t, out var d) || d is not var (dm, dh))
+            // The same generic type with other arguments (IOut<string> for
+            // IOut<object>): variance isn't modelled, so it may be.
+            if (of.Contains('<') && OpenName(t) == OpenName(of))
+                unknown = true;
+            if (!world.Types.TryGetValue(OpenName(t), out var d) || d is not var (dm, dh))
             {
                 unknown = true;
                 break;
@@ -1473,9 +1477,7 @@ sealed class Proof(World world, int nativeWidth)
             }
             t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
         }
-        // A constructed generic type: variance (I<out T>) isn't modelled, so
-        // no is unknown.
-        return unknown || of.Contains('<') ? null : false;
+        return unknown ? null : false;
     }
 
     // The types an object declared as `type` can be, when every one is
@@ -1645,6 +1647,9 @@ sealed class Proof(World world, int nativeWidth)
         return true;
     }
 
+    // A constructed generic type's name without its type arguments.
+    static string OpenName(string type) => type.IndexOf('<') is >= 0 and int lt ? type[..lt] : type;
+
     static string MethodName(string key)
         => key[(key.IndexOf("::", StringComparison.Ordinal) + 2)..key.IndexOf('(')];
 
@@ -1657,13 +1662,20 @@ sealed class Proof(World world, int nativeWidth)
         // to `type`. An override takes it over; a `new virtual` method
         // starts a slot of its own, which the call doesn't reach (nor what
         // overrides that one).
+        // A generic base (B<int>) by its open name: one that declares a
+        // method of the name may override it with a signature in its type
+        // parameters, which a lookup by signature can't match: not known.
         var chain = new List<string>();
         for (string t = type; t is not null;)
         {
+            t = OpenName(t);
             chain.Add(t);
             if (t == declared || !world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
                 break;
-            var bt = dm.R.GetTypeDefinition(dh).BaseType;
+            var gtd = dm.R.GetTypeDefinition(dh);
+            if (gtd.GetGenericParameters().Count > 0 && gtd.GetMethods().Any(mh => dm.R.GetString(dm.R.GetMethodDefinition(mh).Name) == name))
+                throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs (a generic base declares {name})");
+            var bt = gtd.BaseType;
             t = bt.IsNil ? null : dm.TypeName(bt);
         }
         if (chain[^1] == declared)
@@ -1719,7 +1731,7 @@ sealed class Proof(World world, int nativeWidth)
         // its (or a base's) virtual method of that name. A class below that
         // reaches the method through its slot: an override takes it over, a
         // `new virtual` method doesn't, as above.
-        for (string t = type; t is not null;)
+        for (string t = OpenName(type); t is not null;)
         {
             if (!world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
                 break;
@@ -1736,6 +1748,9 @@ sealed class Proof(World world, int nativeWidth)
                 {
                     if (!world.Types.TryGetValue(b, out var bd) || bd is not var (bm, bh))
                         break;
+                    if (bm.R.GetTypeDefinition(bh).GetGenericParameters().Count > 0
+                        && bm.R.GetTypeDefinition(bh).GetMethods().Any(mh => bm.R.GetString(bm.R.GetMethodDefinition(mh).Name) == name))
+                        throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs (a generic base declares {name})");
                     // A base's own mapping: its explicit implementation first.
                     if (b != t)
                         foreach (var ih in bm.R.GetTypeDefinition(bh).GetMethodImplementations())
@@ -1750,11 +1765,11 @@ sealed class Proof(World world, int nativeWidth)
                         && (own.M.R.GetMethodDefinition(own.H).Attributes & (MethodAttributes.Virtual | MethodAttributes.MemberAccessMask)) == (MethodAttributes.Virtual | MethodAttributes.Public))
                         return Slot(new(own, own.Key, [], callee.MethodArgs, callee.Sig, true));
                     var bb = bm.R.GetTypeDefinition(bh).BaseType;
-                    b = bb.IsNil ? null : bm.TypeName(bb);
+                    b = bb.IsNil ? null : OpenName(bm.TypeName(bb));
                 }
                 // None by name: a base's explicit implementation maps it.
             }
-            t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
+            t = td.BaseType.IsNil ? null : OpenName(dm.TypeName(td.BaseType));
         }
         throw new Unsupported($"which method a virtual call to {Short(callee.Key)} on a {type} runs");
 
