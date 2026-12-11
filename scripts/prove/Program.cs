@@ -2151,9 +2151,12 @@ sealed class Proof(World world, int nativeWidth)
         if (!writes)
         {
             var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
+            int op = 0;
             while (!writes && il.RemainingBytes > 0)
             {
-                int op = il.ReadByte();
+                // A record's == or != with null just before: a null test.
+                bool afterNull = op == (int)ILOpCode.Ldnull;
+                op = il.ReadByte();
                 if (op == 0xFE)
                     op = 0xFE00 | il.ReadByte();
                 var code = (ILOpCode)op;
@@ -2184,7 +2187,7 @@ sealed class Proof(World world, int nativeWidth)
                         // A constructor writes its new object, which is no
                         // one else's, and maybe statics: followed like a call.
                         var callee = world.Resolve(m, MetadataTokens.EntityHandle(il.ReadInt32()));
-                        if (callee.Def is not null && RecordEquality(callee.Def) && !RecordFieldsWrite(callee.Def))
+                        if (callee.Def is not null && RecordEquality(callee.Def) && (afterNull || !RecordFieldsWrite(callee.Def)))
                             continue;
                         if (callee.Key.StartsWith(ContractType, StringComparison.Ordinal)
                             || callee.Key.StartsWith("System.Diagnostics.Debug::", StringComparison.Ordinal)
@@ -3761,7 +3764,10 @@ sealed class Proof(World world, int nativeWidth)
         if (!own.GetMethods().Any(h => method.M.R.GetString(method.M.R.GetMethodDefinition(h).Name) is "<Clone>$" or "get_EqualityContract"))
             return null;
         string owner = method.M.TypeName(md.GetDeclaringType());
-        if (IsValueType(method.M, own) || ConcreteTypes(owner) is not { } classes)
+        // Its static constructor runs first and may throw: with one, the
+        // call is left as written (Run skips it).
+        if (IsValueType(method.M, own) || ConcreteTypes(owner) is not { } classes
+            || own.GetMethods().Any(c => method.M.R.GetString(method.M.R.GetMethodDefinition(c).Name) == ".cctor"))
             return null;
         var list = new List<(Module, TypeDefinition)>();
         foreach (string t in classes)

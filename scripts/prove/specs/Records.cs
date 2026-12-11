@@ -15,6 +15,17 @@ readonly record struct Parcel(int Grams, bool Express);
 
 // Its own Equals says a null is equal: == runs it, so != null isn't a
 // null test.
+// A record whose fields hold objects: its == with null is still only a
+// null test, which writes nothing.
+sealed record Sack(Link Item);
+
+// A record with a static constructor, which runs before its == and may
+// throw: not taken as a null test.
+sealed record Counted(int X)
+{
+    public static readonly object Gate = new object();
+}
+
 sealed record Odd(int X)
 {
     public bool Equals(Odd other) => true;
@@ -193,6 +204,26 @@ static class NullChecks
         int total = o.Total;
         return Discount(o) <= total;
     }
+
+    static int Weigh(Sack s)
+    {
+        Contract.Requires(s != null);
+        return 1;
+    }
+
+    // Weigh writes nothing: the link keeps its value.
+    [Prove]
+    static bool WeighKeepsLink(Link l)
+    {
+        if (l == null)
+            return true;
+        int v = l.Value;
+        Weigh(new Sack(l));
+        return l.Value == v;
+    }
+
+    [ProveFails("skipped: the static constructor of Counted")]
+    static bool CountedNullTest(Counted c) => (c == null) == (c is null);
 }
 
 // A contract block runs before the body and again after it, and each part
