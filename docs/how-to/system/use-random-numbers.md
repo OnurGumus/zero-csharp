@@ -20,7 +20,7 @@ for repeated use. As with other objects, an instance allocated in an arena belon
 
 The default constructor uses a clock-based starting seed and a counter, so even calls on the
 same clock tick get distinct seeds. On a board without a running clock, two boots can still
-produce the same sequence. `Random.FromClock()` remains available in zero mode.
+produce the same sequence.
 
 ## Roll dice
 
@@ -75,8 +75,7 @@ For keys, tokens and passwords use
 
 If you relied on the old `new Random(42)` sequence, change it to `new SeededRandom(42)`.
 An integer literal now selects the signed `Random(int)` constructor, which follows .NET's
-sequence. `samples/RandomApi.cs` checks it against .NET. Zero mode also keeps the
-`Random(ulong)` overload for callers that want the xoshiro sequence in a class.
+sequence. `samples/RandomApi.cs` checks it against .NET.
 
 `SeededRandom` is a mutable struct. Copy it to replay the next numbers or pass it by
 reference to advance the original stream.

@@ -557,7 +557,7 @@ i32 cs_read(i32 file, char *buffer, u32 count)
 //     jiffies, so that it has sixtieths of a second and costs no more reads.
 //   1, the monotonic clock: the jiffies since power-on, plus an arbitrary start
 //     (a monotonic clock's origin is not defined) taken from the hardware's
-//     random bits, which makes Random.FromClock() differ from run to run even
+//     random bits, which makes SeededRandom.FromClock() differ from run to run even
 //     when the real-time clock isn't set.
 // In the headless emulator no frames pass, and the clock stands still: what a program
 // sleeps there is added here, so that sleepers wake and timers fire.

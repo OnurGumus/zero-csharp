@@ -1,6 +1,6 @@
 // System.Random for zero mode. An int seed selects the subtractive sequence
 // used by .NET for compatibility. The original xoshiro stream lives in
-// SeededRandom and is also available through the ulong constructor.
+// SeededRandom.
 #nullable enable
 using System.Numerics;
 using System.Threading;
@@ -27,13 +27,7 @@ public sealed class Random
     static ulong NewSeed() => Seeds.Start + (uint)Interlocked.Increment(ref Seeds.Count) * 0x9E3779B97F4A7C15UL;
 
     /// <summary>Creates a generator with a fresh seed.</summary>
-    public Random() : this(NewSeed()) { }
-
-    /// <summary>Creates a generator with a fresh seed, as with new Random().</summary>
-    public static Random FromClock() => new Random();
-
-    /// <summary>Uses the original, target-independent xoshiro256** sequence.</summary>
-    public Random(ulong seed) => _stream = new SeededRandom(seed);
+    public Random() => _stream = new SeededRandom(NewSeed());
 
     /// <summary>Uses the same signed-seed sequence as .NET.</summary>
     public Random(int seed)
@@ -133,8 +127,7 @@ public sealed class Random
     }
 
     /// <summary>64 random bits.</summary>
-    public ulong NextUInt64() => _table == null ? _stream.NextUInt64()
-        : (uint)Next(1 << 22) | ((ulong)Next(1 << 22) << 22) | ((ulong)Next(1 << 20) << 44);
+    ulong NextUInt64() => (uint)Next(1 << 22) | ((ulong)Next(1 << 22) << 22) | ((ulong)Next(1 << 20) << 44);
 
     /// <summary>A nonnegative number below long.MaxValue.</summary>
     public long NextInt64() => NextInt64(0, long.MaxValue);

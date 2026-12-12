@@ -37,12 +37,6 @@ public static class Program
         Random shared = Random.Shared;
         if (shared.Next(0) != 0 || shared.NextInt64(7, 7) != 7 || shared.Next(1, 7) is < 1 or > 6)
             return 2;
-#if !ZERO_DOTNET_BCL
-        var legacy = new Random(42UL);
-        var replay = new SeededRandom(42);
-        if (legacy.NextUInt64() != replay.NextUInt64() || legacy.Next(1, 7) != replay.Next(1, 7))
-            return 3;
-#endif
         return 0;
     }
 }
