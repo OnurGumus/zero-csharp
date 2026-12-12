@@ -28,6 +28,11 @@ const server = createServer(async (req, res) => {
     assert.equal(text, 'héllo');
     res.writeHead(201, { 'x-reply': 'ok' });
     res.end('pong');
+  } else if (req.url === '/head' || req.url === '/cached') {
+    const head = req.url === '/head';
+    assert.equal(req.method, head ? 'HEAD' : 'GET');
+    res.writeHead(head ? 200 : 304, { 'content-length': '123', 'content-encoding': 'gzip' });
+    res.end();
   } else {
     assert.equal(req.url, '/missing');
     res.writeHead(404);

@@ -18,16 +18,20 @@ export function http(memory) {
           headers.append(field.slice(0, colon), field.slice(colon + 1));
         }
         const body = bn < 0 ? undefined : new Uint8Array(memory().buffer, bp, bn).slice();
+        const method = text(mp, mn);
         const response = await fetch(text(up, un), {
-          method: text(mp, mn), headers, body, signal: controller.signal, redirect: 'manual',
+          method, headers, body, signal: controller.signal, redirect: 'manual',
         });
         if (!response.status) return -1;
         // Fetch removed chunk framing and may have decoded the content.
-        // Frame these bytes afresh for the same parser as native HTTP.
+        // HEAD and 304 carry metadata for the representation, with no
+        // body to reframe. Keep its reported length and encoding.
+        const metadataOnly = method.toUpperCase() === 'HEAD' || response.status === 304;
         let head = 'HTTP/1.1 ' + response.status + ' ' + response.statusText + '\r\n';
         for (const [name, value] of response.headers) {
-          if (!['content-length', 'transfer-encoding', 'content-encoding'].includes(name))
-            head += name + ': ' + value + '\r\n';
+          if (name === 'transfer-encoding') continue;
+          if (!metadataOnly && (name === 'content-length' || name === 'content-encoding')) continue;
+          head += name + ': ' + value + '\r\n';
         }
         if (head.length > 65500 || head.split('\r\n').some(line => line.length > 8192)) {
           controller.abort();
@@ -45,7 +49,8 @@ export function http(memory) {
             parts.push(value);
           }
         }
-        head += 'Content-Length: ' + size + '\r\n\r\n';
+        if (!metadataOnly) head += 'Content-Length: ' + size + '\r\n';
+        head += '\r\n';
         if (head.length > 65536 || size + head.length > 0x7fffffff) return -1;
         reply = [Uint8Array.from(head, c => c.charCodeAt(0)), ...parts];
         return size + head.length;

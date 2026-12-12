@@ -16,7 +16,23 @@ internal static class Http11
         using var client = new TcpClient(endpoint.Host, endpoint.Port);
         client.SendTimeout = client.ReceiveTimeout = timeout;
         NetworkStream network = client.GetStream();
-        using var tls = endpoint.Secure ? new SslStream(network, true) : null;
+        if (!endpoint.Secure)
+            return Exchange(network, null, endpoint, method, headers, body, limit);
+
+        // A throw jumps past using disposals in zero mode. Catch it here
+        // so Dispose clears TLS keys and buffers before the outer socket
+        // boundary handles the failure.
+        var tls = new SslStream(network, true);
+        Exception failure = Catch.Run(() => Exchange(network, tls, endpoint, method, headers, body, limit),
+            out HttpResponseMessage response);
+        tls.Dispose();
+        if (failure != null) throw failure;
+        return response;
+    }
+
+    static HttpResponseMessage Exchange(NetworkStream network, SslStream tls, Endpoint endpoint,
+        string method, string headers, byte[] body, int limit)
+    {
         if (tls != null && !tls.TryAuthenticateAsClient(new SslClientAuthenticationOptions
             { TargetHost = endpoint.Host, ApplicationProtocols = [SslApplicationProtocol.Http11] }, out string error))
             throw new HttpRequestException(error);

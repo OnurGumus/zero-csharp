@@ -12,6 +12,37 @@ static class Program
         if (!ok) throw new Exception(name);
     }
 
+    static void AddDefaultHeader(HttpClient client)
+    {
+        Arena scratch = Arena.Create(4096);
+        unsafe
+        {
+            // SAFETY: headers retain their own copies across allocator changes.
+            using (scratch.AllocateObjectsHere())
+            {
+                string name = new string("X-Test".AsSpan());
+                string value = new string("yes".AsSpan());
+                nuint start = scratch.Used;
+                client.DefaultRequestHeaders.Add(name, value);
+                Check(scratch.Used == start, "header home");
+            }
+            scratch.Destroy();
+        }
+    }
+
+    static string Header(HttpContent content, string name)
+    {
+        foreach (string value in content.Headers.GetValues(name)) return value;
+        throw new Exception(name);
+    }
+
+    static void CheckMetadata(HttpResponseMessage reply, HttpStatusCode status)
+    {
+        Check(reply.StatusCode == status && reply.Content.ReadAsByteArray().Length == 0 &&
+            Header(reply.Content, "Content-Length") == "123" &&
+            Header(reply.Content, "Content-Encoding") == "gzip", "representation headers");
+    }
+
 #if !PAGE
     static void Download(string url)
     {
@@ -59,12 +90,19 @@ static class Program
         Reply(listener, "GET /get?q=1", "100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;v=x\r\nhe\r\n3\r\nllo\r\n0\r\nX-End: yes\r\n\r\n");
         Reply(listener, "POST /post", "201 Created\r\nX-Reply: ok\r\nContent-Length: 4\r\n\r\npong", "héllo");
         Reply(listener, "GET /missing", "404 Not Found\r\n\r\nmissing");
+        const string metadata = "\r\nContent-Length: 123\r\nContent-Encoding: gzip\r\n\r\n";
+        Reply(listener, "HEAD /head", "200 OK" + metadata);
+        Reply(listener, "GET /cached", "304 Not Modified" + metadata);
         Reply(listener, "GET /truncated", "200 OK\r\nContent-Length: 8\r\n\r\ntoo");
         Reply(listener, "GET /conflict", "200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
         Reply(listener, "GET /chunk", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n@\r\n123456789\r\n0\r\n\r\n");
         Reply(listener, "GET /overflow", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100000000\r\n\r\n");
         Reply(listener, "GET /exact", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\nA\r\n0123456789\r\n0\r\n\r\n");
         Reply(listener, "GET /large", "200 OK\r\nContent-Length: 10000\r\n\r\n");
+        // Drop a TLS connection during the handshake, then serve another request.
+        using (var peer = listener.AcceptTcpClient())
+            Check(peer.GetStream().ReadByte() == 22, "TLS handshake");
+        Reply(listener, "GET /after", "200 OK\r\nContent-Length: 2\r\n\r\nok");
     }
 #endif
 
@@ -84,7 +122,7 @@ static class Program
         string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
         Task server = Task.Run(() => Serve(listener));
 #endif
-        client.DefaultRequestHeaders.Add("X-Test", "yes");
+        AddDefaultHeader(client);
         var headers = client.DefaultRequestHeaders;
         Check(headers.TryGetValues("X-Test", out var values) &&
             values is not System.Collections.Generic.List<string> &&
@@ -97,6 +135,10 @@ static class Program
         using var missing = await client.GetAsync(url + "/missing");
         Check(!missing.IsSuccessStatusCode && missing.StatusCode == HttpStatusCode.NotFound &&
             missing.Content.ReadAsString() == "missing", "status");
+        using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, url + "/head"));
+        CheckMetadata(head, HttpStatusCode.OK);
+        using var cached = await client.GetAsync(url + "/cached");
+        CheckMetadata(cached, HttpStatusCode.NotModified);
 #if !PAGE
         Check(Catch.Run(() => missing.EnsureSuccessStatusCode()) is HttpRequestException, "ensure");
         Check(Catch.Run(() => client.GetAsync(url + "/truncated").Wait()) is HttpRequestException, "truncated");
@@ -109,6 +151,9 @@ static class Program
         Check(Catch.Run(() => client.GetAsync(url + "/large").Wait()) is HttpRequestException, "limit");
         Check(Catch.Run(() => client.Get(url + "/\r\nInjected: 1")) is ArgumentException, "request injection");
         Check(Catch.Run(() => client.DefaultRequestHeaders.Add("Bad", "x\r\ny")) is FormatException, "header injection");
+        string secure = "https" + url.Substring(4);
+        Check(Catch.Run(() => client.GetAsync(secure).Wait()) is HttpRequestException, "TLS failure");
+        Check(await client.GetStringAsync(url + "/after") == "ok", "after TLS failure");
         server.Wait();
         listener.Stop();
         using var offline = new HttpRequestMessage(HttpMethod.Get, url);

@@ -119,7 +119,22 @@ static class Program
         using var zip = new MemoryStream();
         using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, true))
         {
-            using (var first = archive.CreateEntry("héllo/a.txt").Open()) first.Write(data);
+            // The archive and its output outlive the caller's arena.
+            Arena scratch = Arena.Create(4096);
+            unsafe
+            {
+                // SAFETY: both the name and the input are copied by the archive.
+                using (scratch.AllocateObjectsHere())
+                {
+                    string name = new string("héllo/a.txt".AsSpan());
+                    nuint start = scratch.Used;
+                    var entry = archive.CreateEntry(name);
+                    Check(scratch.Used == start && !ReferenceEquals(name, entry.FullName), "entry home");
+                    using var first = entry.Open();
+                    first.Write(data);
+                }
+                scratch.Destroy();
+            }
             using (var next = archive.CreateEntry("other", CompressionLevel.NoCompression).Open()) next.WriteByte(42);
             archive.CreateEntry("empty");
         }

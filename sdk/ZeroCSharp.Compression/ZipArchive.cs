@@ -38,7 +38,16 @@ public sealed class ZipArchiveEntry
 // Single-disk, classic ZIP. The central directory has the authoritative sizes,
 // so we can read both patched local headers and trailing data descriptors.
 public sealed class ZipArchive : IDisposable
+#if !NET
+    , IHasCollectionHome
+#endif
 {
+#if !NET
+    // The archive writes every name again when it closes, even if the
+    // scope in which the entry was created is already gone.
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+#endif
     const uint Local = 0x04034b50, Central = 0x02014b50, End = 0x06054b50;
     readonly Stream _stream;
     readonly bool _leaveOpen;
@@ -160,6 +169,10 @@ public sealed class ZipArchive : IDisposable
         if (Mode != ZipArchiveMode.Create) throw new NotSupportedException();
         if (string.IsNullOrEmpty(entryName)) throw new ArgumentException("An entry needs a name.");
         if ((uint)compressionLevel > 3) throw new ArgumentOutOfRangeException(nameof(compressionLevel));
+#if !NET
+        using var home = _home.Enter();
+        if (home.Changed) entryName = new string(entryName.AsSpan());
+#endif
         byte[] name = Encoding.UTF8.GetBytes(entryName);
         if (name.Length > 65535 || _entries.Count >= 65534) throw new NotSupportedException("ZIP format limit.");
         if (_active != null) throw new IOException("Close the current entry before creating another.");
@@ -221,6 +234,10 @@ public sealed class ZipArchive : IDisposable
         _pending = null;
         entry.Offset = _offset;
         Header(entry, false);
+#if !NET
+        // Dispose also closes an entry left open by the caller.
+        using var home = _home.Enter();
+#endif
         Stream sink = new OutputStream(this);
         if (entry.Method == 8) sink = new DeflateStream(sink, entry.Level);
         return _active = new EntryStream(entry, sink, null);

@@ -22,8 +22,11 @@ namespace System.Net
 
 namespace System.Net.Http.Headers
 {
-    public sealed class HttpHeaders
+    public sealed class HttpHeaders : IHasCollectionHome
     {
+        CollectionHome _home = CollectionHome.Here();
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
         readonly Dictionary<string, List<string>> _fields = new(StringComparer.OrdinalIgnoreCase);
 
         internal static bool Token(string text)
@@ -40,8 +43,14 @@ namespace System.Net.Http.Headers
             ArgumentNullException.ThrowIfNull(value);
             foreach (char c in value)
                 if ((c < 32 && c != '\t') || c == 127 || c > 255) throw new FormatException("Invalid header value.");
-            if (!_fields.TryGetValue(name, out var values)) _fields.Add(name, values = new List<string>());
-            values.Add(value);
+            // Default headers can outlive the scope that supplied them.
+            using var home = _home.Enter();
+            if (!_fields.TryGetValue(name, out var values))
+            {
+                if (home.Changed) name = new string(name.AsSpan());
+                _fields.Add(name, values = new List<string>());
+            }
+            values.Add(home.Changed ? new string(value.AsSpan()) : value);
         }
 
         public bool Contains(string name) => _fields.ContainsKey(name);
