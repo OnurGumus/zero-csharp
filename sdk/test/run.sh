@@ -4698,7 +4698,8 @@ test_port_check() {
     if ! run_in "$dir" port-fs zero check fs/App.fsproj --framework net10.0; then fail "$name" "clean F# failed"; return; fi
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
-    for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" "Exception handling differences (3)" "Review.fs(7," "Review.fs(8," "Possible allocations in loops (1)"; do
+    for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
+        "Exception handling differences (4)" "Review.fs(7," "Review.fs(8," "Review.fs(13," "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done
     if [ -d "$dir/cs/obj" ] || [ -d "$dir/fs/obj" ]; then fail "$name" "built inside the input project"; return; fi
