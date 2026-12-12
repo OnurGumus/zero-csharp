@@ -909,7 +909,13 @@ test_native_source() {
         pass "$name"
         return
     fi
+    local imports
+    imports=$(fixture fsmosimports)
     for target in c64 cx16; do
+        if run_in "$imports" mos-imports-$target build -p:ZeroTarget=$target; then fail "$name" "$target accepted native integers in an import"; return; fi
+        if ! grep -q 'ZERO032: .*return type.*UIntPtr' "$LOG" || ! grep -q 'ZERO032: .*parameter 3.*IntPtr' "$LOG" || grep -q 'ZERO032: .*parameter [12] ' "$LOG"; then
+            fail "$name" "$target should reject only the native integer result and parameter 3"; return
+        fi
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi

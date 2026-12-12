@@ -109,6 +109,12 @@ it was last compiled is an input of the build: changing one builds the program a
 | `osx-arm64`, `iossimulator-arm64` | `zn_sum_bytes` in C, `_zn_sum_bytes` in assembly (Apple's prefix for C names) |
 | `c64`, `cx16` | `cs_zn_sum_bytes` (the 6502 runtime's prefix for C# imports) |
 
+On the C64 and X16, declare pointer arguments and results with a pointer type such as
+`byte*` in C# or F#. The SDK rejects `nint`, `nuint`, `IntPtr`, `UIntPtr`, and F#'s
+`nativeint` and `unativeint` passed by value in imports (ZERO032). The compiler lowers
+them to 32-bit integers, which use different registers from 16-bit pointers.
+The check covers import declarations in your project and zero libraries, even unused ones.
+
 A prefix of your own, such as `zn_`, keeps the name away from the C library's. On the 6502, C's `int` is
 16 bits: C#'s `int` is C's `long`. llvm-mos passes a pointer in `__rc2` and `__rc3`, a `long` in A, X,
 `__rc4` and `__rc5` (low byte first), and returns a `long` in A, X, `__rc2` and `__rc3`. A Cortex-M

@@ -749,6 +749,12 @@
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
+    <!-- Check project imports before ILC erases the distinction between
+         native integers and int32. Framework imports have their own ABI. -->
+    <ItemGroup>
+      <_ZeroMosAssembly Include="@(IntermediateAssembly->'%(FullPath)');@(ZeroLibraryReference->'%(FullPath)')" />
+    </ItemGroup>
+    <ZeroFSharpNative Assembly="%(_ZeroMosAssembly.Identity)" CheckMosImports="true" />
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
          big by ...") on standard error, which Exec logs at normal
          importance: a plain dotnet build shows only "exited with code 1"
