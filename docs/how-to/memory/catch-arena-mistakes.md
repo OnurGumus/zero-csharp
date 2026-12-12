@@ -280,7 +280,7 @@ Existing arenas keep the mode they were created with.
 
 ## Check for leaks
 
-The [leak report](#find-leaks) runs at program exit in native builds. Use these
+When enabled, the [leak report](#find-leaks) runs at program exit in native builds. Use these
 checks to test a particular operation or to check arena lifetimes on .NET.
 
 **Find a missing `Destroy`.** Turn on `Arena.LeakChecks` before creating the arenas

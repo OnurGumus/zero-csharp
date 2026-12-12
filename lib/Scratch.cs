@@ -760,8 +760,8 @@ public partial struct Arena
     public static void Scratch(ScratchAction action)
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        using var cleanup = new ScratchCleanup(thread, mark);
-        action(new ScratchScope(thread));
+        try { action(new ScratchScope(thread)); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, with a state the action can read and change, passed by ref.</summary>
@@ -769,16 +769,16 @@ public partial struct Arena
         where TState : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        using var cleanup = new ScratchCleanup(thread, mark);
-        action(new ScratchScope(thread), ref state);
+        try { action(new ScratchScope(thread), ref state); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, returning the action's result, which can't come from the scope's memory.</summary>
     public static TResult Scratch<TResult>(ScratchFunc<TResult> func)
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        using var cleanup = new ScratchCleanup(thread, mark);
-        return func(new ScratchScope(thread));
+        try { return func(new ScratchScope(thread)); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, with a state and a result.</summary>
@@ -786,8 +786,8 @@ public partial struct Arena
         where TState : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        using var cleanup = new ScratchCleanup(thread, mark);
-        return func(new ScratchScope(thread), ref state);
+        try { return func(new ScratchScope(thread), ref state); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>
@@ -800,8 +800,8 @@ public partial struct Arena
         where TInput : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        using var cleanup = new ScratchCleanup(thread, mark);
-        action(new ScratchScope(thread), input);
+        try { action(new ScratchScope(thread), input); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, returning the action's result.</summary>
@@ -809,8 +809,8 @@ public partial struct Arena
         where TInput : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        using var cleanup = new ScratchCleanup(thread, mark);
-        return func(new ScratchScope(thread), input);
+        try { return func(new ScratchScope(thread), input); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     static ScratchThread* EnterScratch(out Mark mark)
@@ -1059,6 +1059,9 @@ public partial struct Arena
             // SAFETY: nothing uses the arena's memory any more (see
             // ScratchAfterCatch); the copy of Arena outlives the ScratchThread.
             Arena arena = own->Arena;
+            // Reset invalidates own. If rebuilding the record throws,
+            // a later call must see an empty key.
+            SwapScratch(null);
             arena.Reset();
             ScratchThread* thread = NewScratchThread(arena);
             if (Platform.pthread_setspecific(s_scratchKey, thread) != 0)
@@ -1087,8 +1090,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            action(new ScratchScope(thread));
+            try { action(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1102,8 +1105,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            action(new ScratchScope(thread), ref state);
+            try { action(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1116,8 +1119,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            return func(new ScratchScope(thread));
+            try { return func(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1131,8 +1134,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            return func(new ScratchScope(thread), ref state);
+            try { return func(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1146,8 +1149,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            action(new ScratchScope(thread), input);
+            try { action(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1161,8 +1164,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            return func(new ScratchScope(thread), input);
+            try { return func(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1188,8 +1191,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            action(new ScratchScope(thread));
+            try { action(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1204,8 +1207,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            action(new ScratchScope(thread), ref state);
+            try { action(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1219,8 +1222,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            return func(new ScratchScope(thread));
+            try { return func(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1235,8 +1238,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            return func(new ScratchScope(thread), ref state);
+            try { return func(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1251,8 +1254,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            action(new ScratchScope(thread), input);
+            try { action(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1267,8 +1270,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            using var cleanup = new BufferCleanup(thread, previous);
-            return func(new ScratchScope(thread), input);
+            try { return func(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1317,19 +1320,9 @@ public partial struct Arena
         }
     }
 
-    // Real .NET unwinds using blocks even on a throw. Release the handles
+    // Real .NET runs finally blocks even on a throw. Release the handles
     // while the stack frame (or the pin on a caller's buffer) is still live.
-    // Zero-mode throws skip Dispose and use ScratchAfterCatch instead.
-    readonly ref struct BufferCleanup(ScratchThread* thread, void* previous)
-    {
-        public void Dispose() => LeaveBuffer(thread, previous);
-    }
-
-    readonly ref struct ScratchCleanup(ScratchThread* thread, Mark mark)
-    {
-        public void Dispose() => LeaveScratch(thread, mark);
-    }
-
+    // Zero-mode throws skip finally and use ScratchAfterCatch instead.
     static void LeaveBuffer(ScratchThread* thread, void* previous)
     {
         unsafe
@@ -1352,6 +1345,8 @@ public partial struct Arena
         }
     }
 
+    // Share the restore code across callbacks on small targets.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     static void LeaveScratch(ScratchThread* thread, Mark mark)
     {
         // SAFETY: only the scope and its lists and text allocate from the
