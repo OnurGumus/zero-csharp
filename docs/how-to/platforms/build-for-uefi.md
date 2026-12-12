@@ -51,8 +51,10 @@ using Machine = Dos;
 #endif
 ```
 
-bflat defines `UEFI` when it builds for UEFI; the SDK's first compile, which your editor sees,
-doesn't, so the editor shows the `Dos` branch. UEFI reports key presses but not releases, so `KeyDown`
+When you select `uefi-x64` or `uefi-arm64`, both the SDK's first compile and bflat define
+`UEFI`. In SDK 0.22.0 only bflat defined it, so the editor showed the `Dos` branch.
+
+UEFI reports key presses but not releases, so `KeyDown`
 counts a key as held until its repeats stop: about half a second after a single press. `Uefi` also has
 `Shutdown` and `Reboot`.
 

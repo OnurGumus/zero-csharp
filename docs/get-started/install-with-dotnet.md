@@ -105,9 +105,9 @@ dotnet build -p:ZeroTarget=uefi-x64       # bin/Debug/zero03/uefi-x64/Hello.efi
 dotnet build -p:ZeroTarget=c64            # bin/Debug/zero03/c64/Hello.prg
 ```
 
-`dotnet build -r` and `RuntimeIdentifier` don't pick the target: the SDK ignores them, so
-`dotnet build -r linux-x64` on a Mac still makes a Mac program, in a folder named `linux-x64`. Use
-`ZeroTarget`. `dotnet clean` removes the programs of every target.
+Use `dotnet build -p:ZeroTarget=linux-x64` to select Linux x64. In zero mode the SDK
+rejects `-r` and `RuntimeIdentifier` (ZERO030). SDK 0.22.0 and earlier silently ignored them
+when choosing the target. `dotnet clean` removes the programs of every target.
 
 | `ZeroTarget` | Makes | More |
 |---|---|---|

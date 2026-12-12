@@ -9,7 +9,7 @@
   <PropertyGroup>
     <ZeroNativeIncludePath>shared</ZeroNativeIncludePath>
     <!-- AnswerFeature: the sources' Feature; another name than the C#'s
-         [FeatureSwitchDefinition] stops the build (ZERO025). -->
+         [FeatureSwitchDefinition] stops the build (ZERO029). -->
     <AnswerFeature Condition="'$(AnswerFeature)' == ''">Fixture.NativeAnswer</AnswerFeature>
     <!-- TwoFeatures=true: two names, one with a space after it and one
          the SDK's own: each checked as ILC gets it (split, trimmed). -->

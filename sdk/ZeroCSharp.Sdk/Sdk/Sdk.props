@@ -192,7 +192,7 @@
          builds only; the C# that calls the code checks it, and the other
          targets run the C# beside the call. A Feature that no
          [FeatureSwitchDefinition] in the program, its libraries or the
-         SDK's names stops the build (ZERO025; a switch only in
+         SDK's names stops the build (ZERO029; a switch only in
          ILLink.Substitutions.xml doesn't count). [DllImport("libc")] NAME calls
          NAME (cs_NAME on the C64 and the X16; _NAME in macOS and iOS
          assembly, as C names are there). The C64 and the X16 compile it with
