@@ -111,7 +111,7 @@ pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the e
 pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-underrun|Arena "prefix":|Arena.GuardUnderruns: memory just before the start of an allocation was used (an underrun)
-arena-leak|Arena "forgotten" created at|Guards.cs:|used 4 of|Arena.LeakChecks: an arena was left without Destroy
+arena-leak|Arena "forgotten" created in ArenaLeak:|used 4 of|Arena.LeakChecks: an arena was left without Destroy
 heap-allocation|Arena.GuardHeapAllocations: an object would be allocated on the heap
 format-overflow|Arena.GuardHeapAllocations: an object would be allocated on the heap
 arena-growth|Arena.AssertNoGrowth: more arena bytes in use

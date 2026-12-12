@@ -48,7 +48,7 @@ public partial struct Arena
         {
             internal Entry* Next;
             internal State* State;
-            internal nint File;
+            internal nint Member;
             internal int Line;
         }
 
@@ -60,7 +60,7 @@ public partial struct Arena
             while (Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
         }
 
-        internal static void Add(State* state, string file, int line)
+        internal static void Add(State* state, string member, int line)
         {
             Entry* entry = (Entry*)malloc((nuint)sizeof(Entry));
             if (entry == null)
@@ -70,9 +70,9 @@ public partial struct Arena
                 // SAFETY: this node belongs to the registry until Remove.
                 entry->State = state;
 #if ZERO_DOTNET
-                entry->File = Kept.Address(file);
+                entry->Member = Kept.Address(member);
 #else
-                entry->File = Unsafe.As<string, nint>(ref file);
+                entry->Member = Unsafe.As<string, nint>(ref member);
 #endif
                 entry->Line = line;
                 Enter();
@@ -106,7 +106,7 @@ public partial struct Arena
                 if (entry != null)
                 {
 #if ZERO_DOTNET
-                    Kept.Free(entry->File);
+                    Kept.Free(entry->Member);
 #endif
                     free(entry);
                 }
@@ -124,14 +124,14 @@ public partial struct Arena
                 {
                     State* state = entry->State;
 #if ZERO_DOTNET
-                    string file = (string)Kept.Object(entry->File);
+                    string member = (string)Kept.Object(entry->Member);
 #else
-                    string file = Unsafe.As<nint, string>(ref entry->File);
+                    string member = Unsafe.As<nint, string>(ref entry->Member);
 #endif
                     Out.Write("Arena \"");
                     Out.Write(NameOf(state) ?? "(unnamed)");
-                    Out.Write("\" created at ");
-                    Out.Write(file ?? "?");
+                    Out.Write("\" created in ");
+                    Out.Write(member ?? "?");
                     Out.Write(':');
                     Out.Write((long)entry->Line);
                     Out.Line(", used ", (long)state->Used, " of ", (long)state->Capacity);

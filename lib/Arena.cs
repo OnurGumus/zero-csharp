@@ -378,11 +378,13 @@ public partial struct Arena
     /// fit under the cap, so it fails only when the request itself doesn't fit
     /// in what is left. A first block bigger than the cap is cut down to it.
     /// </summary>
+    // Member and line identify the call without embedding the build machine's
+    // source paths in every program, even on a microcontroller.
     // Not inlined: the leak report counts it as the one frame between the
     // program and its Add.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
-        nuint maxCapacity = 0, [CallerFilePath] string file = null, [CallerLineNumber] int line = 0)
+        nuint maxCapacity = 0, [CallerMemberName] string member = null, [CallerLineNumber] int line = 0)
     {
         if (GuardsFromBuild)
             ApplyBuildGuards();
@@ -457,7 +459,7 @@ public partial struct Arena
         }
 #endif
         if (s_track != null)
-            unsafe { s_track(state, file, line); } // SAFETY: created above, held until Destroy
+            unsafe { s_track(state, member, line); } // SAFETY: created above, held until Destroy
         return new Arena { _state = state };
     }
 
@@ -592,7 +594,7 @@ public partial struct Arena
     /// <summary>FromBuffer over an array, which real .NET's GC would move: pinned until Destroy.</summary>
     /// <safety>As for FromBuffer(void*, nuint), and the arena must be destroyed to let the array go.</safety>
     public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool throwOnOutOfMemory = false,
-        [CallerFilePath] string file = null, [CallerLineNumber] int line = 0)
+        [CallerMemberName] string member = null, [CallerLineNumber] int line = 0)
     {
         if (buffer == null)
             return default;
@@ -617,7 +619,7 @@ public partial struct Arena
                 // SAFETY: the state FromBuffer just made.
                 arena._state->Pinned = GCHandle.ToIntPtr(pin);
                 if (s_track != null)
-                    s_track(arena._state, file, line);
+                    s_track(arena._state, member, line);
             }
         return arena;
     }

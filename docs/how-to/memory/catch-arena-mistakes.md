@@ -286,7 +286,7 @@ checks to test a particular operation or to check arena lifetimes on .NET.
 **Find a missing `Destroy`.** Turn on `Arena.LeakChecks` before creating the arenas
 under test. After the work finishes and the workers have joined, call
 `Arena.AssertNoLeaks()`. It lists every tracked arena still alive, including its
-name, creation file and line, used bytes and capacity, then stops if it found any.
+name, the calling member and line number, used bytes and capacity, then stops if it found any.
 A reset keeps an arena alive. Turning tracking off only stops new registrations.
 
 Tracking covers `Arena.Create` and, on .NET, `FromBuffer(byte[])` because it pins
