@@ -9,6 +9,22 @@ import { pathToFileURL } from 'node:url';
 const dir = pathToFileURL(process.argv[2] + '/');
 const { load } = await import(new URL('zero-dom.js', dir));
 const { http } = await import(new URL('zero-http.js', dir));
+// Only the DOM surface used by the fixture. Events come from Node's
+// EventTarget, and the callbacks come from the real custom element class.
+let Probe;
+globalThis.HTMLElement = class extends EventTarget {
+  attachShadow() { return this.shadowRoot = { replaceChildren() {} }; }
+  connect() { this.isConnected = true; this.connectedCallback(); }
+  disconnect() { this.isConnected = false; this.disconnectedCallback(); }
+  click() { this.dispatchEvent(new Event('click')); }
+};
+globalThis.customElements = {
+  define(tag, kind) { assert.equal(tag, 'http-probe'); Probe = kind; }
+};
+
+let pause;
+const paused = new Promise(resolve => { pause = resolve; });
+let requests = 0;
 const server = createServer(async (req, res) => {
   if (req.url === '/http.wasm') {
     res.writeHead(200, { 'content-type': 'application/wasm' });
@@ -16,7 +32,10 @@ const server = createServer(async (req, res) => {
     return;
   }
   assert.equal(req.headers['x-test'], 'yes');
-  if (req.url === '/get?q=1') {
+  if (req.url === '/hold') {
+    if (++requests === 1) pause(res);
+    else res.end('next');
+  } else if (req.url === '/get?q=1') {
     assert.equal(req.method, 'GET');
     res.write('he');
     setTimeout(() => res.end('llo'), 5);
@@ -46,9 +65,31 @@ const fetch = globalThis.fetch;
 globalThis.fetch = (url, init) => fetch(new URL(url, origin), init);
 try {
   const lines = [];
-  await load(origin + '/http.wasm', { http, log: line => lines.push(line) });
+  const module = await load(origin + '/http.wasm', { http, log: line => lines.push(line) });
   assert.deepEqual(lines, ['HTTP passed']);
+  const element = new Probe();
+  element.connect();
+  await module.zero_idle();
+  const handles = [...element.zeroOwner.handles].sort();
+  element.click();
+  const held = await paused;
+  element.click(); // queued, then stale before the module can process it
+  element.disconnect();
+  element.connect();
+  const idle = module.zero_idle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(lines.slice(1), ['connected', 'started']);
+  held.end('resumed');
+  await idle;
+  assert.deepEqual(lines.slice(1), ['connected', 'started', 'resumed', 'disconnected', 'connected']);
+  assert.equal(requests, 1);
+  assert.deepEqual([...element.zeroOwner.handles].sort(), handles);
+  element.click(); // the replacement has exactly one active listener
+  await module.zero_idle();
+  assert.equal(requests, 2);
+  assert.deepEqual(lines.slice(-2), ['started', 'next']);
   console.log(lines[0]);
 } finally {
   server.close();
+  server.closeAllConnections();
 }

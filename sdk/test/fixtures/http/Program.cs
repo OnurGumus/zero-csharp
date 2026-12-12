@@ -4,6 +4,10 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
+#if PAGE
+using System.Runtime.InteropServices;
+using Web;
+#endif
 
 static class Program
 {
@@ -43,7 +47,33 @@ static class Program
             Header(reply.Content, "Content-Encoding") == "gzip", "representation headers");
     }
 
-#if !PAGE
+#if PAGE
+    // Suspend a real event handler in Fetch. The JS test reconnects its
+    // element while it waits, then checks the order of the queued exports.
+    [UnmanagedCallersOnly(EntryPoint = "zero_connected")]
+    static int Connected(int kind, int host, int root)
+    {
+        Dom.Listen(host, "click", host);
+        Console.WriteLine("connected");
+        return host;
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "zero_disconnected")]
+    static void Disconnected(int instance) => Console.WriteLine("disconnected");
+
+    [UnmanagedCallersOnly(EntryPoint = "zero_event")]
+    static void Event(int callback)
+    {
+        Console.WriteLine("started");
+        using var client = new HttpClient();
+        client.DefaultRequestHeaders.Add("X-Test", "yes");
+        Console.WriteLine(client.GetString("/hold"));
+    }
+
+    // A call queued after the reactions, to wait for them without a timer.
+    [UnmanagedCallersOnly(EntryPoint = "zero_idle")]
+    static void Idle() { }
+#else
     static void Download(string url)
     {
         // docs:http
@@ -110,6 +140,7 @@ static class Program
     {
         using var client = new HttpClient();
 #if PAGE
+        Dom.Define("http-probe", 1);
         string url = "";
 #else
         if (args.Length == 1)
@@ -135,7 +166,9 @@ static class Program
         using var missing = await client.GetAsync(url + "/missing");
         Check(!missing.IsSuccessStatusCode && missing.StatusCode == HttpStatusCode.NotFound &&
             missing.Content.ReadAsString() == "missing", "status");
-        using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, url + "/head"));
+        using var requestHead = new HttpRequestMessage(new HttpMethod("head"), url + "/head");
+        Check(requestHead.Method.Method == "head", "original method");
+        Check(client.TrySend(requestHead, out var head, out _), "lowercase HEAD");
         CheckMetadata(head, HttpStatusCode.OK);
         using var cached = await client.GetAsync(url + "/cached");
         CheckMetadata(cached, HttpStatusCode.NotModified);

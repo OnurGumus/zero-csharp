@@ -106,6 +106,19 @@ namespace System.Net.Http
         public static HttpMethod Options { get; } = new("OPTIONS");
         public string Method { get; }
 
+        // .NET keeps the original spelling in Method but sends standard
+        // methods in uppercase. Use that spelling for response framing too.
+        internal string WireName =>
+            Method.Equals("GET", StringComparison.OrdinalIgnoreCase) ? "GET" :
+            Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase) ? "HEAD" :
+            Method.Equals("POST", StringComparison.OrdinalIgnoreCase) ? "POST" :
+            Method.Equals("PUT", StringComparison.OrdinalIgnoreCase) ? "PUT" :
+            Method.Equals("DELETE", StringComparison.OrdinalIgnoreCase) ? "DELETE" :
+            Method.Equals("PATCH", StringComparison.OrdinalIgnoreCase) ? "PATCH" :
+            Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase) ? "OPTIONS" :
+            Method.Equals("TRACE", StringComparison.OrdinalIgnoreCase) ? "TRACE" :
+            Method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase) ? "CONNECT" : Method;
+
         public HttpMethod(string method)
         {
             if (!HttpHeaders.Token(method)) throw new FormatException("Invalid HTTP method.");

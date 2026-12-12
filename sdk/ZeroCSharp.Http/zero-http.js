@@ -26,7 +26,7 @@ export function http(memory) {
         // Fetch removed chunk framing and may have decoded the content.
         // HEAD and 304 carry metadata for the representation, with no
         // body to reframe. Keep its reported length and encoding.
-        const metadataOnly = method.toUpperCase() === 'HEAD' || response.status === 304;
+        const metadataOnly = method === 'HEAD' || response.status === 304;
         let head = 'HTTP/1.1 ' + response.status + ' ' + response.statusText + '\r\n';
         for (const [name, value] of response.headers) {
           if (name === 'transfer-encoding') continue;

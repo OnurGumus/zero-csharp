@@ -57,7 +57,7 @@ public sealed class HttpClient : IDisposable
             Endpoint.ValidateCharacters(url);
         else
             endpoint = new Endpoint(url);
-        string method = request.Method.Method;
+        string method = request.Method.WireName;
         if ((method == "GET" || method == "HEAD") && request.Content != null)
             throw new InvalidOperationException("GET and HEAD cannot have a body.");
         var fields = new StringBuilder();
