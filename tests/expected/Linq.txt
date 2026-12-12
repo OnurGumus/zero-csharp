@@ -16,6 +16,9 @@ a List from an iterator: 3
 Count through IEnumerable<object>: 2
 Current through IEnumerator<object>: x
 Index through IReadOnlyList<object>: y
+Array of variant interfaces: 2
+Variant delegate argument: result
+Array as list argument: 1
 Both variance directions: value
 Exact before variant: exact
 Cast<object> of a List<string>: 2

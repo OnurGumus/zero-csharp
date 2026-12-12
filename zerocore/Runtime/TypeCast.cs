@@ -54,6 +54,12 @@ namespace System.Runtime
             return null;
         }
 
+        // A string[,] is no object[]. An array's base size grows with its rank.
+        private static bool SameArrayShape(MethodTable* type, MethodTable* target)
+            => type->IsParameterized && type->ElementTypeKind == target->ElementTypeKind
+                && type->BaseSize == target->BaseSize
+                && (type->ElementTypeKind == SzArrayKind || type->ElementTypeKind == ArrayKind);
+
         // Whether an object of array type `type` is a `target`, an array
         // type: the same type, or by covariance, as in .NET, an array of
         // classes as an array of their base class or interface (a string[] is
@@ -65,11 +71,7 @@ namespace System.Runtime
         {
             if (type == target)
                 return true;
-            // The same kind of array: a string[,] is no object[] (an
-            // array's base size grows with its rank).
-            if (!type->IsParameterized || type->ElementTypeKind != target->ElementTypeKind
-                || type->BaseSize != target->BaseSize
-                || (type->ElementTypeKind != SzArrayKind && type->ElementTypeKind != ArrayKind))
+            if (!SameArrayShape(type, target))
                 return false;
             MethodTable* from = type->ElementType, to = target->ElementType;
             // An array of structs matches no other array type (.NET also lets
@@ -195,13 +197,23 @@ namespace System.Runtime
             if (!IsReference(from) || !IsReference(to))
                 return false;
             if (to->IsParameterized)
-                return ArrayFits(from, to);
+                return SameArrayShape(from, to) && ReferenceConversion(from->ElementType, to->ElementType);
             if (!to->IsInterface)
+            {
+                // A delegate can itself be a variant type argument.
+                if (to->HasGenericVariance && VariantMatch(from, to))
+                    return true;
                 return from->IsInterface ? to->BaseType == null : IsDerivedFrom(from, to);
+            }
             if (Implements(from, to))
                 return true;
             if (!to->HasGenericVariance)
                 return false;
+            // Only vectors can supply IList<T> and ICollection<T> for a
+            // reference supertype of their element. Ordinary lists cannot.
+            if (from->IsParameterized && from->ElementTypeKind == SzArrayKind
+                && to->IsGeneric && IsArrayOnlyVariant(to->GenericDefinition))
+                return ReferenceConversion(from->ElementType, to->FirstGenericArgument);
             if (VariantMatch(from, to))
                 return true;
             for (int i = 0; i < from->NumInterfaces; i++)

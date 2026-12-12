@@ -151,6 +151,12 @@ public static class Program
         Show("Current through IEnumerator<object>", sequence.First());
         IReadOnlyList<object> list = names;
         Show("Index through IReadOnlyList<object>", list[1]);
+        IEnumerable<IEnumerable<object>[]> arrays = new List<IEnumerable<string>[]> { new IEnumerable<string>[2] };
+        Show("Array of variant interfaces", arrays.First().Length);
+        IEnumerable<Func<object>> functions = new List<Func<string>> { () => "result" };
+        Show("Variant delegate argument", functions.First()());
+        IReadOnlyList<IList<object>> lists = new List<string[]> { new string[3] };
+        Show("Array as list argument", lists.Count);
         Show("Both variance directions", Map(new TextMap()));
         Show("Exact before variant", Map(new Both()));
         Show("Cast<object> of a List<string>", names.Cast<object>().Count());
