@@ -44,35 +44,45 @@ const keepPrerendered = Base => class extends Base {
 };
 
 class KanbanBoard extends keepPrerendered(LitElement) {
-  static properties = { state: { state: true }, error: { state: true } };
+  static properties = { state: { state: true } };
   static styles = boardStyles;
 
   // Prerendered, it draws nothing until the module has given it a board.
   ready() {
-    return !!this.error || this.state !== undefined || !this.prerendered;
+    return !this.broken && (this.state !== undefined || !this.prerendered);
   }
 
   connectedCallback() {
     super.connectedCallback();
-    if (!this.loading) this.loading = this.load();
+    this.loading ??= this.load();
   }
 
   async load() {
     try {
-      this.board ??= await openBoard(this.getAttribute('src') ?? 'Kanban.wasm');
-      this.state = this.board.snapshot();
-      this.error = undefined;
       await this.updateComplete;
+      this.board = await openBoard(this.getAttribute('src') ?? 'Kanban.wasm');
+      await this.show(this.board.snapshot());
     } catch (error) {
       this.failed(error);
-    } finally {
-      this.loading = undefined;
     }
   }
 
+  async show(next) {
+    if (this.broken) return;
+    this.state = next;
+    await this.updateComplete;
+    await Promise.all([...this.renderRoot.querySelectorAll('kanban-card')].map(c => c.updateComplete));
+  }
+
   failed(error) {
+    // A new Lit update can rethrow the previous render failure. Show the
+    // alert directly and leave it in place until the page is reloaded.
+    this.broken = true;
     console.error('Kanban board', error);
-    this.error = 'Could not display the board. Reload the page to try again.';
+    const alert = document.createElement('p');
+    alert.setAttribute('role', 'alert');
+    alert.textContent = 'Could not display the board. Reload the page to try again.';
+    this.renderRoot.replaceChildren(alert);
   }
 
   // The one way the board changes: C# does it, Lit draws the result, and a
@@ -86,11 +96,7 @@ class KanbanBoard extends keepPrerendered(LitElement) {
   // them after the board.
   change(f) {
     const next = f(this.board);
-    const show = async () => {
-      this.state = next;
-      await this.updateComplete;
-      await Promise.all([...this.renderRoot.querySelectorAll('kanban-card')].map(c => c.updateComplete));
-    };
+    const show = () => this.show(next);
     const columns = this.renderRoot.querySelector('.columns');
     if (columns?.startViewTransition) {
       const transition = columns.startViewTransition(show);
@@ -104,7 +110,6 @@ class KanbanBoard extends keepPrerendered(LitElement) {
   }
 
   render() {
-    if (this.error) return html`<p role="alert">${this.error}</p>`;
     if (!this.state) return html`<p>Loading the board…</p>`;
     const { message, board } = this.state;
     return html`
