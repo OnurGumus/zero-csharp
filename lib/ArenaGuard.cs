@@ -39,41 +39,6 @@ using System.Threading;
 public partial struct Arena
 {
     /// <summary>
-    /// Debugging aid, off by default, for finding memory that is used after it
-    /// was freed. Set it first thing in Main while testing. (The SDK's Debug
-    /// builds for Linux, macOS, Windows and the iOS simulator have it on from
-    /// the first arena, unless the program sets it first: ZeroGuardPages in a
-    /// project.) Arenas created from
-    /// then on, Arena.Scratch's among them, get their blocks as whole pages
-    /// from the system, and what Restore, Reset, Destroy or the end of a scope
-    /// frees is taken away for good: the pages can't be read or written, and
-    /// their addresses are never handed out again. Any use of freed memory
-    /// then stops the program at that access, whatever held on to it: a
-    /// pointer, a span, a collection, an object made in an object scope, a
-    /// static field, or the handle of a destroyed arena. The message names the
-    /// arena, if it has a name:
-    /// <code>
-    /// Arena "frame":
-    /// Arena.GuardPages: memory was used after Arena.Reset freed it
-    /// </code>
-    /// Under a debugger, the program stops at the line that used it.
-    /// - It finds only mistakes that run: test the paths you care about.
-    /// - A FromBuffer arena is left as it is (its memory is yours), and so is
-    ///   memory from ordinary <c>new</c> outside object scopes, which is never
-    ///   freed.
-    /// - It is slow and wasteful: system calls for every block and every
-    ///   scope, and at least a page (4 KB, or 16 KB on Apple hardware) per
-    ///   block. Every Save() ends the current block, so Capacity, BlockCount
-    ///   and Dump() show different numbers than without it, and memory is
-    ///   never at the address it had before.
-    /// - It works where the system can protect pages and has a 64-bit address
-    ///   space: Linux, macOS, Windows, Android and iOS (not on .NET, where
-    ///   the runtime handles page faults itself). Elsewhere setting it does
-    ///   nothing, and it reads back false.
-    /// It goes well with DebugChecks, which reports a stale collection with a
-    /// message of its own before the collection touches the freed memory.
-    /// </summary>
-    /// <summary>
     /// GuardPages, and more: arenas created from then on give every allocation
     /// pages of its own, placed so that it ends where a page without access
     /// begins. Reading or writing past the end of an allocation, through a
@@ -115,10 +80,65 @@ public partial struct Arena
             if (!value)
                 return;
             GuardPages = true;
+            s_guardUnderruns = false;
             s_guardOverruns = GuardPages;
         }
     }
 
+    /// <summary>
+    /// Put a page without access immediately before every allocation,
+    /// even for alignments larger than a page. As with GuardOverruns, this
+    /// enables GuardPages. The last direction enabled wins for new arenas.
+    /// </summary>
+    public static bool GuardUnderruns
+    {
+        get => s_guardUnderruns && GuardPages;
+        set
+        {
+            if (value)
+            {
+                GuardPages = true;
+                s_guardOverruns = false;
+            }
+            s_guardUnderruns = value && GuardPages;
+        }
+    }
+
+    /// <summary>
+    /// Debugging aid, off by default, for finding memory that is used after it
+    /// was freed. Set it first thing in Main while testing. (The SDK's Debug
+    /// builds for Linux, macOS, Windows and the iOS simulator have it on from
+    /// the first arena, unless the program sets it first: ZeroGuardPages in a
+    /// project.) Arenas created from
+    /// then on, Arena.Scratch's among them, get their blocks as whole pages
+    /// from the system, and what Restore, Reset, Destroy or the end of a scope
+    /// frees is taken away for good: the pages can't be read or written, and
+    /// their addresses are never handed out again. Any use of freed memory
+    /// then stops the program at that access, whatever held on to it: a
+    /// pointer, a span, a collection, an object made in an object scope, a
+    /// static field, or the handle of a destroyed arena. The message names the
+    /// arena, if it has a name:
+    /// <code>
+    /// Arena "frame":
+    /// Arena.GuardPages: memory was used after Arena.Reset freed it
+    /// </code>
+    /// Under a debugger, the program stops at the line that used it.
+    /// - It finds only mistakes that run: test the paths you care about.
+    /// - A FromBuffer arena is left as it is (its memory is yours), and so is
+    ///   memory from ordinary <c>new</c> outside object scopes, which is never
+    ///   freed.
+    /// - It is slow and wasteful: system calls for every block and every
+    ///   scope, and at least a page (4 KB, or 16 KB on Apple hardware) per
+    ///   block. Every Save() ends the current block, so Capacity, BlockCount
+    ///   and Dump() show different numbers than without it, and memory is
+    ///   never at the address it had before.
+    /// - It works where the system can protect pages and has a 64-bit address
+    ///   space: Linux, macOS, Windows, Android and iOS (not on .NET, where
+    ///   the runtime handles page faults itself). Elsewhere setting it does
+    ///   nothing, and it reads back false.
+    /// It goes well with DebugChecks, which reports a stale collection with a
+    /// message of its own before the collection touches the freed memory.
+    /// </summary>
     public static bool GuardPages
     {
         get
@@ -503,6 +523,7 @@ public partial struct Arena
             FreedByReset => "Arena.GuardPages: memory was used after Arena.Reset freed it",
             FreedByDestroy => "Arena.GuardPages: memory was used after Arena.Destroy freed it",
             NeverHandedOut => "Arena.GuardPages: memory past the end of an arena's block was used",
+            BeforeStart => "Arena.GuardUnderruns: memory just before the start of an allocation was used (an underrun)",
             PastTheEnd => "Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)",
             _ => "Arena.GuardPages: an arena was used after Arena.Destroy",
         });

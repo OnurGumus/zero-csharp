@@ -15,7 +15,9 @@ conditions to recover from, so they don't throw an exception a
 [`Catch.Run`](../errors/recover-from-errors.html) could get back: the program ends where the mistake
 is, and a debugger stops there.
 
-There are three checks, and they find different things:
+For a growing process, start with [leak and allocation checks](#check-for-leaks).
+For a stale pointer or an out-of-bounds access, choose a memory check below.
+Use [GuardUnderruns](#turn-on-arena.guardunderruns) for writes before a buffer.
 
 | | `Arena.DebugChecks` | `Arena.GuardPages` | `Arena.GuardOverruns` |
 |---|---|---|---|
@@ -259,6 +261,54 @@ It includes `GuardPages`, so freed memory loses all access too. Some things to k
 
 `ZERO_GUARD_OVERRUNS=1 ./test.sh` builds every sample with it on, and CI runs the arm64 Linux tests that
 way.
+
+## Turn on `Arena.GuardUnderruns`
+
+A negative index can overwrite a block header before a collection notices anything.
+Set `Arena.GuardUnderruns = true` before creating the arena. The first byte of every
+allocation follows an inaccessible page, even when the requested alignment is larger
+than a page. Reading or writing the preceding byte stops the program at that access.
+
+```text
+ | header and padding | no access | allocation | unused |
+                                  ^ first byte
+```
+
+This also enables `GuardPages`, with the same platform limits. Run underrun and
+overrun tests separately. The last direction enabled applies to new arenas.
+Existing arenas keep the mode they were created with.
+
+## Check for leaks
+
+The [leak report](#find-leaks) runs at program exit in native builds. Use these
+checks to test a particular operation or to check arena lifetimes on .NET.
+
+**Find a missing `Destroy`.** Turn on `Arena.LeakChecks` before creating the arenas
+under test. After the work finishes and the workers have joined, call
+`Arena.AssertNoLeaks()`. It lists every tracked arena still alive, including its
+name, creation file and line, used bytes and capacity, then stops if it found any.
+A reset keeps an arena alive. Turning tracking off only stops new registrations.
+
+Tracking covers `Arena.Create` and, on .NET, `FromBuffer(byte[])` because it pins
+the array. Thread-owned scratch caches and borrowed pointers and spans are excluded.
+On .NET, call `Destroy` on borrowed buffer arenas too, before the buffer expires,
+to release any name or reference handles.
+
+**Find an accidental heap allocation.** Warm up the code, then wrap the loop in
+`using (Arena.GuardHeapAllocations())`. In zero mode the first object that would
+go to the heap stops the program. This includes overflow from a formatting buffer.
+An object scope can still send objects to an arena. Each native thread and fiber
+has its own guard. On .NET, the check runs at disposal and counts all managed
+allocations on the current thread, including objects made inside object scopes.
+
+**Check a repeated operation.** Wrap the warmed-up loop in
+`using (frame.AssertNoGrowth())`. Keep `frame` alive until the block closes.
+The check reports an increase in used bytes, capacity, outstanding .NET handles,
+or cumulative heap allocations. Arena allocations restored before the check can
+pass. Heap allocations count even if their memory has since been freed. The heap
+counter is process-wide in zero mode, so run the test with unrelated workers idle.
+On .NET it measures only the current thread. Neither guard counts direct native
+allocations made outside the arena and object allocators.
 
 ## Name your arenas
 

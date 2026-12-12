@@ -340,6 +340,9 @@ public static class Catch
             HeldLocks locks = default;
             mark.Locks = &locks;
             ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocate, out void* context);
+#if !ZERO_DOTNET
+            bool guardHeap = ObjectAllocator.HeapGuardActive;
+#endif
             // Null until a thread calls Arena.Scratch (Scratch.cs).
             ScratchForCatch scratchRules = ScratchForCatch.s_instance;
             Arena.Mark scratchMark = default;
@@ -363,6 +366,9 @@ public static class Catch
             ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocateNow, out void* contextNow);
             if (allocateNow != allocate || contextNow != context)
                 ObjectAllocator.Set(allocate, context);
+#if !ZERO_DOTNET
+            ObjectAllocator.HeapGuardActive = guardHeap;
+#endif
             CloseAll(&mark);
             // Again: the callback may have been the first to call Scratch
             // (or ScratchOnStack, or Scratch with a buffer).

@@ -20,7 +20,7 @@ WIDTH = 80
 # The file can be a tuple of files, for partial classes split across them: the page's header comment
 # is the first file's, and a type's members come from every file, in order.
 PAGES = [
-    ('Arena.cs', ['Arena'], 'arena', 'Growable bump allocator: allocation, scopes, reset, debug checks.'),
+    (('Arena.cs', 'ArenaGuard.cs', 'ArenaDiagnostics.cs'), ['Arena'], 'arena', 'Growable bump allocator: allocation, scopes, reset, debug checks.'),
     ('Scratch.cs', ['Arena', 'ScratchScope', 'ScratchList', 'ScratchText', 'ScratchDict', 'ScratchHashSet', 'ScratchPool'], 'scratch', 'Temporary memory whose lifetime the compiler checks: Arena.Scratch, ScratchScope and its lists, text, dictionaries, sets and pools.'),
     ('List.cs', ['ArenaList'], 'list', 'Growable array of unmanaged items in an arena.'),
     ('Pool.cs', ['Pool', 'Handle'], 'pool', 'Items removed one by one, found by handles that notice when they are out of date: Pool<T> and Handle<T>.'),

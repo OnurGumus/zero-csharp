@@ -342,6 +342,22 @@ public static class Program
         // machine a few MB: fewer fibers, on smaller stacks.
         bool small = Fiber.DefaultStackSize < 64 * 1024;
 
+#if !ZERO_DOTNET
+        // The first fiber suspends a heap guard. Ordinary allocations on
+        // the other fiber must stay legal until the first one resumes.
+        Fiber.Spawn(0, static _ =>
+        {
+            using var guard = Arena.GuardHeapAllocations();
+            Fiber.Yield();
+        });
+        Fiber.Spawn(3, static size =>
+        {
+            if (new int[size].Length != size)
+                Environment.FailFast("unexpected array length");
+        });
+        Fiber.Run();
+#endif
+
         // docs:yield
         // Three fibers take turns: each logs its number and yields, so the
         // log interleaves them, in the order they were spawned.

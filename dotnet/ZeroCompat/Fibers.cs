@@ -47,6 +47,7 @@ public static partial class Fiber
     // leaves them here, and the one taking it picks them up.
     sealed class Carried
     {
+        public readonly int OwnerId = Environment.CurrentManagedThreadId;
         public readonly nint[] Values = new nint[Platform.MaxKeys + 2];
         public object[] Objects; // lib/'s [ThreadStatic] fields (ThreadStatics)
         public long[] Numbers;
@@ -135,10 +136,9 @@ public static partial class Fiber
     // The thread zero mode would be: what a fiber's thread and the thread
     // that runs it have in common, for lib/'s "is this the thread that made
     // it" checks (a lock's owner, a TaskCompletionSource's).
-    internal static nint ThreadIdentity
-    {
-        get { unsafe { return (nint)This; } } // SAFETY: only compared, never read through
-    }
+    // Merely asking for an identity must not allocate a scheduler or
+    // initialize a turn. All fibers carry the original thread's ID.
+    internal static nint ThreadIdentity => t_turn?.Carried.OwnerId ?? Environment.CurrentManagedThreadId;
 
     // lib/'s [ThreadStatic] fields: in zero mode the fibers of a thread share
     // them, being that thread (the scheduler's state, the queue of
