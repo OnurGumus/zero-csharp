@@ -206,8 +206,31 @@ namespace System.Runtime
 
         private static bool ReferenceConversion(MethodTable* from, MethodTable* to, Conversion* path)
         {
-            if (!IsReference(from) || !IsReference(to))
-                return false;
+            return IsReference(from) && IsReference(to) && Assignable(from, to, path);
+        }
+
+        // Array interface arguments are already objects, so boxed values can
+        // implement the element interface. Generic arguments still have to be
+        // references. Neither path uses the fail-fast runtime cast helpers.
+        internal static bool ArrayArgumentFits(object[] array, object value)
+            => value == null || Assignable(value.m_pEEType, array.m_pEEType->ElementType, null);
+
+        internal static void StoreInterfaceElement(object[] array, int index, object value, bool copy = false)
+        {
+            ref object element = ref ElementAt(array, index);
+            if (!ArrayArgumentFits(array, value))
+            {
+                if (copy)
+                    ThrowInvalidCast();
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+            }
+            element = value;
+        }
+
+        private static bool Assignable(MethodTable* from, MethodTable* to, Conversion* path)
+        {
+            if (from == to)
+                return true;
             for (Conversion* step = path; step != null; step = step->Previous)
                 if (step->From == from && step->To == to)
                     return false;

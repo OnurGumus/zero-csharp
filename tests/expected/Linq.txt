@@ -23,6 +23,11 @@ Read through IList<object>: a
 Write through IList<object>: b
 Search for unrelated object: -1
 Recursive conversion: first
+Store variant delegate: stored
+Copy variant delegate: stored
+Search before storing: -1
+Contains variant sequence: True
+Boxed array item: 42
 Both variance directions: value
 Exact before variant: exact
 Cast<object> of a List<string>: 2
