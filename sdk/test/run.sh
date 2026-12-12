@@ -4119,6 +4119,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
+    port_check first_port
     tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
@@ -4666,6 +4667,69 @@ test_extended_layout_dotnet() {
     if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/extended-layout.dll); then fail "$name" "the program failed"; return; fi
     if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
     pass "$name"
+}
+
+# Exercise the installed command on ordinary projects, including linked F#
+# sources, conditional Compile items, SDK imports and an excluded C# file.
+test_port_check() {
+    local name="dotnet zero check" dir code pattern
+    dir=$(fixture portcheck "port check")
+    if ! run_in "$dir" port-install tool install ZeroCSharp.Check --version "$VERSION" --source "$(native_path "$FEED")" --tool-path installed; then
+        fail "$name" "tool install failed"; return
+    fi
+    local PATH="$dir/installed:$PATH"
+    # Prime the SDK resolver with the unpublished test SDK from this feed.
+    if ! run_in "$(fixture fstoplevel port-sdk)" port-sdk msbuild -getProperty:ZeroSdkVersion; then
+        fail "$name" "could not resolve the SDK"; return
+    fi
+    if ! run_in "$dir" port-cs zero check cs/App.csproj; then fail "$name" "clean C# failed"; return; fi
+    if ! grep -q "1 source file checked with ZeroCSharp.Sdk/$VERSION" "$LOG"; then fail "$name" "wrong files or SDK"; return; fi
+    code=0; run_in "$dir" port-unknown zero check cs/App.csproj --framework net8.0 || code=$?
+    if [ "$code" != 2 ] || ! grep -q "Unknown framework" "$LOG"; then fail "$name" "accepted a nonexistent target"; return; fi
+    mv "$dir/cs/Program.cs" "$dir/cs/Original.txt"
+    mv "$dir/cs/Review.txt" "$dir/cs/Program.cs"
+    code=0; run_in "$dir" port-cs-review zero check cs/App.csproj || code=$?
+    if [ "$code" != 1 ]; then fail "$name" "C# findings exited with $code"; return; fi
+    for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Possible allocations in loops (1)"; do
+        if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "C# report missing $pattern"; return; fi
+    done
+    code=0; run_in "$dir" port-multi zero check fs/App.fsproj || code=$?
+    if [ "$code" != 2 ] || ! grep -q -- "--framework" "$LOG"; then fail "$name" "framework choice missing"; return; fi
+    if ! run_in "$dir" port-fs zero check fs/App.fsproj --framework net10.0; then fail "$name" "clean F# failed"; return; fi
+    code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
+    if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
+    for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" "Exception handling differences (1)" "Possible allocations in loops (1)"; do
+        if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
+    done
+    if [ -d "$dir/cs/obj" ] || [ -d "$dir/fs/obj" ]; then fail "$name" "built inside the input project"; return; fi
+    pass "$name"
+}
+
+# FirstPort.fs prints the C# sample's output. On .NET object scopes leave
+# allocations to the GC, so only the measured byte count can differ.
+test_first_port() {
+    local name="F# first port" dir
+    can_build "$name" || return
+    dir=$(fixture fstoplevel first-port)
+    cp "$ROOT/samples/FirstPort.fs" "$dir/Program.fs"
+    if ! run_in "$dir" first-port build; then fail "$name" "native build failed"; return; fi
+    LOG=$WORK/first-port.out
+    if ! (cd "$dir" && "$(exe "bin/Debug/$TFM/fstoplevel")") > "$LOG" ||
+       ! same_output "$LOG" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port.diff"; then
+        fail "$name" "native output differs"; return
+    fi
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11 ||
+       { [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        pass "$name (native only)"; return
+    fi
+    if ! run_in "$dir" first-port-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" ".NET build failed"; return; fi
+    LOG=$WORK/first-port-net.out
+    if ! (cd "$dir" && dotnet bin/Debug/net11.0/fstoplevel.dll) > "$LOG"; then fail "$name" ".NET run failed"; return; fi
+    sed 's/^1000 reports in a scope: the heap grew [0-9][0-9]*/1000 reports in a scope: the heap grew 0/' "$LOG" > "$LOG.normalized"
+    if ! same_output "$LOG.normalized" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port-net.diff"; then
+        fail "$name" ".NET output differs"; return
+    fi
+    pass "$name (native and .NET)"
 }
 
 # The docs' F# tabs: each samples/<Name>.fs here is the Program.fs of an F# zero
