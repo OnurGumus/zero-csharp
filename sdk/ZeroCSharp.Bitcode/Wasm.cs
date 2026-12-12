@@ -9,7 +9,7 @@
 //           WebAssembly linker would have filled in written as a symbol
 //           reference
 //   OUT.c   the few functions the file contains, translated to C (they are
-//           tiny accessors for static fields; anything else is refused)
+//           accessors for static fields and unboxing stubs)
 //
 // Target says what differs between processors. As it is, it is the 386 in a
 // 32-bit Windows object file (DOS): symbols get the leading underscore that C
@@ -506,18 +506,33 @@ static class Wasm
             return m.Types[(int)typeIndex];
         }
 
+        // Unboxing stubs adjust the boxed receiver with i32 arithmetic,
+        // but forward the other arguments and return value unchanged. Keep
+        // their scalar ABI all the way through the generated C function.
+        string Scalar(byte type) => type switch
+        {
+            I32 => "u32",
+            0x7E => "unsigned long long",
+            0x7D => "float",
+            0x7C => "double",
+            _ => throw Module.Fail($"unsupported WebAssembly scalar type 0x{type:x2}"),
+        };
+
         bool OfIntegers(long index)
         {
             var (parameters, results) = Types(index);
             return parameters.All(t => t == I32) && results.All(t => t == I32) && results.Count <= 1;
         }
 
-        (int Parameters, int Results) Signature(long index)
+        string Result(long index)
         {
-            if (!OfIntegers(index))
-                throw Module.Fail("only functions of 32-bit integers are supported");
-            var (parameters, results) = Types(index);
-            return (parameters.Count, results.Count);
+            var results = Types(index).Results;
+            // MOS uses separate wrappers for pointers and narrow integers.
+            if (target is Mos && !OfIntegers(index))
+                throw Module.Fail("only 32-bit integer signatures are supported on the 6502");
+            if (results.Count > 1)
+                throw Module.Fail("multiple results are not supported");
+            return results.Count == 0 ? "void" : Scalar(results[0]);
         }
 
         var decls = new List<string>();
@@ -534,22 +549,23 @@ static class Wasm
 
         // Declares a function with its real signature, so that calling it and
         // taking its address agree. Returns the name to call it by, its number
-        // of parameters, whether it has a result, and the name to take its
+        // of parameters, its C return type, and the name to take its
         // address by.
-        (string Name, int Count, int Results, string Real) Declare(long symbol)
+        (string Name, int Count, string Result, string Real) Declare(long symbol)
         {
             Symbol function = m.Symbols[(int)symbol];
-            var (count, results) = Signature(function.Index);
+            var (args, returnTypes) = Types(function.Index);
+            int count = args.Count, results = returnTypes.Count;
             string name = $"f{function.Index}";
-            string returns = results != 0 ? "u32" : "void";
+            string returns = Result(function.Index);
             var typed = TypedSignature(function.Name, count, results);
             if (typed is not { } t)
             {
-                string plain = $"{returns} {name}({(count == 0 ? "void" : string.Join(", ", Enumerable.Repeat("u32", count)))})"
+                string plain = $"{returns} {name}({(count == 0 ? "void" : string.Join(", ", args.Select(Scalar)))})"
                                + $" {CLabel(function.Name, target)};";
                 if (!decls.Contains(plain))
                     decls.Add(plain);
-                return (name, count, results, name);
+                return (name, count, returns, name);
             }
             string real = $"r{function.Index}";
             string decl = $"{t.Result} {real}({TypedParameters(t.Parameters)}) {CLabel(function.Name, target)};";
@@ -570,7 +586,7 @@ static class Wasm
                     decls.Add($"static {returns} {name}({parameters});");
                 }
             }
-            return (name, count, results, real);
+            return (name, count, returns, real);
         }
 
         string DeclareData(long symbol)
@@ -584,19 +600,20 @@ static class Wasm
         {
             var (localTypes, start, end, _) = m.Bodies[number];
             long index = imports + number;
-            var (nparams, nresults) = Signature(index);
-            if (localTypes.Any(t => t != I32))
-                throw Module.Fail("only 32-bit integer locals are supported");
-            int nlocals = nparams + localTypes.Count;
+            var (parameters, results) = Types(index);
+            int nparams = parameters.Count, nresults = results.Count;
+            string result = Result(index);
+            string[] locals = parameters.Concat(localTypes).Select(Scalar).ToArray();
+            int nlocals = locals.Length;
             var code = new List<string>();
             var stack = new List<string>();
             int temp = 0;
             int depth = 1;
             var r = new Reader(m.Data, start, end);
 
-            void Push(string expression)
+            void Push(string expression, string type = "u32")
             {
-                code.Add(Indent(depth) + $"u32 t{temp} = {expression};");
+                code.Add(Indent(depth) + $"{type} t{temp} = {expression};");
                 stack.Add($"t{temp}");
                 temp++;
             }
@@ -659,8 +676,11 @@ static class Wasm
                         break;
                     }
                     case 0x20:                      // local.get
-                        Push($"l{r.Uleb()}");
+                    {
+                        long local = r.Uleb();
+                        Push($"l{local}", locals[local]);
                         break;
+                    }
                     case 0x21:                      // local.set
                     {
                         long local = r.Uleb();
@@ -697,14 +717,14 @@ static class Wasm
                         int at = r.Pos;
                         r.Uleb();
                         Relocation entry = RelocAt(at, Module.FunctionIndexLeb);
-                        var (name, count, results, _) = Declare(entry.Symbol);
+                        var (name, count, callResult, _) = Declare(entry.Symbol);
                         var args = new List<string>();
                         for (int i = 0; i < count; i++)
                             args.Add(Pop());
                         args.Reverse();
                         string call = $"{name}({string.Join(", ", args)})";
-                        if (results != 0)
-                            Push(call);
+                        if (callResult != "void")
+                            Push(call, callResult);
                         else
                             code.Add(Indent(depth) + call + ";");
                         break;
@@ -724,15 +744,15 @@ static class Wasm
             if (depth != 0)
                 throw Module.Fail("unbalanced blocks in a function body");
 
-            string parametersText = nparams == 0 ? "void" : string.Join(", ", Enumerable.Range(0, nparams).Select(i => $"u32 l{i}"));
-            string head = $"{(nresults != 0 ? "u32" : "void")} f{index}({parametersText})";
+            string parametersText = nparams == 0 ? "void" : string.Join(", ", Enumerable.Range(0, nparams).Select(i => $"{locals[i]} l{i}"));
+            string head = $"{result} f{index}({parametersText})";
             string functionName = names[index];
             var typed = TypedSignature(functionName, nparams, nresults);
             var text = typed is null
                 ? new List<string> { $"// {functionName}", $"{head} {CLabel(functionName, target)};", head, "{" }
                 : new List<string> { $"// {functionName}", $"static {head};", $"static {head}", "{" };
             for (int i = nparams; i < nlocals; i++)
-                text.Add($"    u32 l{i} = 0;");
+                text.Add($"    {locals[i]} l{i} = 0;");
             text.AddRange(code);
             if (nresults != 0)
                 text.Add($"    return {Pop()};");
