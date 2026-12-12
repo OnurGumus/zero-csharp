@@ -718,6 +718,7 @@ namespace Microsoft.FSharp.Core
              // OverflowException for MinValue, which has no positive twin.
              when ^T : int32 = let x : int32 = retype value in retype (System.Math.Abs x)
              when ^T : int64 = let x : int64 = retype value in retype (System.Math.Abs x)
+             when ^T : nativeint = let x : nativeint = retype value in retype (System.Math.Abs x)
              when ^T : float = let x : float = retype value in retype (if x < 0.0 then -x else x)
              when ^T : float32 = let x : float32 = retype value in retype (if x < 0.0f then -x else x)
              when ^T : int16 = let x : int16 = retype value in retype (System.Math.Abs x)
