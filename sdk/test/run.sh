@@ -367,6 +367,10 @@ test_payload_complete() {
        ! grep -q "arm64-macos" "$payload/native/osx-arm64/libSystem.tbd"; then
         fail "payload complete" "libSystem.tbd doesn't name /usr/lib/libSystem.B.dylib for arm64-macos"; return
     fi
+    # Apple's clang emits this call for large stack frames in runtime.o.
+    if ! grep -qw ___chkstk_darwin "$payload/native/osx-arm64/libSystem.tbd"; then
+        fail "payload complete" "libSystem.tbd lacks the Darwin stack probe"; return
+    fi
     for f in start.o runtime.o zerocore.o launch.o; do
         if ! is_macho_arm64 "$payload/native/iossimulator-arm64/$f"; then fail "payload complete" "iossimulator-arm64/$f isn't arm64 Mach-O"; return; fi
         if [ "$(macho_platform "$payload/native/iossimulator-arm64/$f")" != 7 ]; then fail "payload complete" "iossimulator-arm64/$f isn't built for the iOS simulator"; return; fi
