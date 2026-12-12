@@ -1,6 +1,6 @@
 ---
 title: What to use instead
-index: 3
+index: 4
 ---
 
 # What to use instead
