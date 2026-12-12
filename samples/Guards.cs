@@ -25,129 +25,135 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.WriteLine("Usage: Guards <case>, where the case is one of:");
-            Console.WriteLine("  restore-order        an older mark restored before a newer one");
-            Console.WriteLine("  restore-other-arena  a mark restored in another arena");
-            Console.WriteLine("  restore-after-reset  a mark from before a Reset()");
-            Console.WriteLine("  list-after-reset     a list used after its arena was reset (DebugChecks)");
-            Console.WriteLine("  list-grew-in-scope   an older list that grew inside a scope, used after it (DebugChecks)");
-            Console.WriteLine("  shadow-overflow      recursion past the shadow stack's end (microcontrollers only)");
-            Console.WriteLine("  map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)");
-            Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
-            Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
-            Console.WriteLine("  list-index           a list index out of range");
-            Console.WriteLine("  array-index          an array index out of range");
-            Console.WriteLine("  span-index           a span index out of range");
-            Console.WriteLine("  span-slice           a span slice that ends past the span");
-            Console.WriteLine("  copy-too-short       a span copied into a shorter one");
-            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)");
-            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)");
-            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
-            Console.WriteLine("  copy-out-root-outside  Arena.CopyOut of a heap object that holds an arena's objects");
-            Console.WriteLine("  copy-out-heap-list  Arena.CopyOut of a heap List whose items are an arena's objects");
-            Console.WriteLine("  copy-out-same-arena  Arena.CopyOut while objects go into the same arena");
-            Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
-            Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
-            Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
-            Console.WriteLine("  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)");
-            Console.WriteLine("  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)");
-            Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
-            Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
-            Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
-            Console.WriteLine("  throw                a throw, inside a try with a matching catch");
-            Console.WriteLine("  throw-null           throw null");
-            Console.WriteLine("  fault-null           a null dereference after a Catch.Run, outside it");
-            Console.WriteLine("  fault-divide         an integer division by zero after a Catch.Run, outside it");
-            Console.WriteLine("  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)");
-            Console.WriteLine("  signal-handlers-full a failed check in a 65th thread's SIGSEGV handler, 64 others in theirs (Linux, macOS)");
-            Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
-            Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
-            Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
-            Console.WriteLine("  threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)");
-            Console.WriteLine("  threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)");
-            Console.WriteLine("  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)");
-            Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
-            Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
-            Console.WriteLine("  contract-requires    a Contract.Requires whose condition is false");
-            Console.WriteLine("  contract-assert      a Contract.Assert whose condition is false");
-            Console.WriteLine("  contract-assume      a Contract.Assume whose condition is false");
-            Console.WriteLine("  debug-fail           a Debug.Fail");
-            Console.WriteLine("  range-too-long       an array range that ends past the array");
-            Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
-            Console.WriteLine("  delegate-variance    a Func<string> cast to a Func<object>");
-            Console.WriteLine("  array-as-ilist       a string[] tested as an IList<object>");
-            Console.WriteLine("  list-as-enumerable   an IEnumerable<string> class tested as an IEnumerable<object>");
-            Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
-            Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
-            Console.WriteLine("  min-of-none          a query Min with no items");
-            Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
-            Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
-            Console.WriteLine("  abs-min-value        Math.Abs of int.MinValue, which has no positive twin");
-            Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
-            Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
-            Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
-            Console.WriteLine("  join-full            a Join whose arena runs out of memory for its lookup");
-            Console.WriteLine("  order-after-reset    an ordered query read after its arena was reset (DebugChecks)");
-            Console.WriteLine("  top-after-end        OrderBy(...).Take(n)'s Current read after its last item");
-            Console.WriteLine("  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)");
-            Console.WriteLine("  list-changed         a List changed while a query over it runs");
-            Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
-            Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
-            Console.WriteLine("  null-string-query    a query over a null string");
-            Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
-            Console.WriteLine("  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it");
-            Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
-            Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
-            Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
-            Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
-            Console.WriteLine("  scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one");
-            Console.WriteLine("  scratch-outer-list   a ScratchList added to inside a nested Arena.Scratch");
-            Console.WriteLine("  scratch-outer-refs   a ScratchRefList added to inside a nested Arena.Scratch");
-            Console.WriteLine("  scratch-outer-text   a ScratchText appended to inside a nested Arena.Scratch");
-            Console.WriteLine("  ptr-null             the Value of a null Ptr");
-            Console.WriteLine("  ptr-after-reset      a Ptr used after its arena was reset (DebugChecks)");
-            Console.WriteLine("  pool-removed         a Pool handle used after its item was removed");
-            Console.WriteLine("  pool-moved           a copy of a Pool handle used after Move");
-            Console.WriteLine("  scratch-pool-outer   a ScratchPool added to inside a nested Arena.Scratch");
-            Console.WriteLine("  pool-other           a Pool handle used with another pool");
-            Console.WriteLine("  scratch-dict-outer   a new key in a ScratchDict inside a nested Arena.Scratch");
-            Console.WriteLine("  scratch-set-outer    a new item in a ScratchHashSet inside a nested Arena.Scratch");
-            Console.WriteLine("  builder-index        a StrBuilder index out of range");
-            Console.WriteLine("  builder-replace-empty  a StrBuilder Replace of an empty string");
-            Console.WriteLine("  scratch-outer-edit   a ScratchText inserted into inside a nested Arena.Scratch");
-            Console.WriteLine("  scratch-limit        an Arena.Scratch callback allocating past Arena.ScratchMaxCapacity");
-            Console.WriteLine("  scratch-buffer-full  an Arena.Scratch callback allocating past the end of its buffer");
-            Console.WriteLine("  scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for");
-            Console.WriteLine("  scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive");
-            Console.WriteLine("  native-overflow      NativeMemory.Alloc with a count times size past the address space");
-            Console.WriteLine("  native-zeroed-overflow  the same for NativeMemory.AllocZeroed");
-            Console.WriteLine("  native-out-of-memory NativeMemory.Alloc of more than the system can give");
-            Console.WriteLine("  native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two");
-            Console.WriteLine("  native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment");
-            Console.WriteLine("  pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)");
-            Console.WriteLine("  pages-object-after-scope   an object made in an object scope, used after it (GuardPages)");
-            Console.WriteLine("  pages-field-after-scope    the same, kept in a field of an older object (GuardPages)");
-            Console.WriteLine("  pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)");
-            Console.WriteLine("  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)");
-            Console.WriteLine("  pages-after-destroy        memory used after its arena was destroyed (GuardPages)");
-            Console.WriteLine("  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)");
-            Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
-            Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
-            Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
-            Console.WriteLine("  pages-underrun             a byte written before a buffer (GuardUnderruns)");
-            Console.WriteLine("  arena-leak                 an arena left alive at a leak checkpoint");
-            Console.WriteLine("  heap-allocation            an object allocated inside GuardHeapAllocations");
-            Console.WriteLine("  format-overflow            a format buffer falling back to the heap");
-            Console.WriteLine("  arena-growth               an arena growing inside AssertNoGrowth");
-            Console.WriteLine("  heap-growth                the heap growing inside AssertNoGrowth");
-            Console.WriteLine("  array-too-long             an array longer than Array.MaxLength");
-            Console.WriteLine("  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength");
-            Console.WriteLine("  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)");
-            Console.WriteLine("  wrap32-format-scope-array  an array of nearly 4 GB inside a format scope (32-bit targets)");
-            Console.WriteLine("  big-concat-too-long        a string.Concat whose length is past 2^32 characters");
-            Console.WriteLine("  big-format-too-long        a number formatted to more than int.MaxValue characters");
-            Console.WriteLine("  big-date-too-long          a date formatted to more than int.MaxValue characters");
-            Console.WriteLine("  byte-count-too-large       Encoding.Unicode.GetByteCount of more bytes than an int holds");
+            // The Uno R4 has 256 KB of flash. Store the case list once
+            // as UTF-8 and send it straight to the output buffer.
+            Out.WriteUtf8("""
+                Usage: Guards <case>, where the case is one of:
+                  restore-order        an older mark restored before a newer one
+                  restore-other-arena  a mark restored in another arena
+                  restore-after-reset  a mark from before a Reset()
+                  list-after-reset     a list used after its arena was reset (DebugChecks)
+                  list-grew-in-scope   an older list that grew inside a scope, used after it (DebugChecks)
+                  shadow-overflow      recursion past the shadow stack's end (microcontrollers only)
+                  map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)
+                  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)
+                  builder-grew-in-place  the same for a StrBuilder (DebugChecks)
+                  list-index           a list index out of range
+                  array-index          an array index out of range
+                  span-index           a span index out of range
+                  span-slice           a span slice that ends past the span
+                  copy-too-short       a span copied into a shorter one
+                  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)
+                  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)
+                  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)
+                  copy-out-root-outside  Arena.CopyOut of a heap object that holds an arena's objects
+                  copy-out-heap-list  Arena.CopyOut of a heap List whose items are an arena's objects
+                  copy-out-same-arena  Arena.CopyOut while objects go into the same arena
+                  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
+                  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
+                  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
+                  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)
+                  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)
+                  scope-not-created    AllocateObjectsHere on an arena that was never created
+                  destroy-in-scope     an arena destroyed inside its own object scope
+                  copyout-after-close  CopyOut on an object scope's variable after `using` closed it
+                  throw                a throw, inside a try with a matching catch
+                  throw-null           throw null
+                  fault-null           a null dereference after a Catch.Run, outside it
+                  fault-divide         an integer division by zero after a Catch.Run, outside it
+                  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)
+                  signal-handlers-full a failed check in a 65th thread's SIGSEGV handler, 64 others in theirs (Linux, macOS)
+                  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run
+                  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run
+                  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)
+                  threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)
+                  threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)
+                  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)
+                  union-no-case        a switch on a union that holds none of its cases
+                  debug-assert         a Debug.Assert whose condition is false
+                  contract-requires    a Contract.Requires whose condition is false
+                  contract-assert      a Contract.Assert whose condition is false
+                  contract-assume      a Contract.Assume whose condition is false
+                  debug-fail           a Debug.Fail
+                  range-too-long       an array range that ends past the array
+                  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)
+                  delegate-variance    a Func<string> cast to a Func<object>
+                  array-as-ilist       a string[] tested as an IList<object>
+                  list-as-enumerable   an IEnumerable<string> class tested as an IEnumerable<object>
+                  sum-overflow         a query Sum that doesn't fit in an int
+                  seq-range-negative   Seq.Range with a negative count
+                  min-of-none          a query Min with no items
+                  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes
+                  sum-short            the same, straight over a span too short for lanes
+                  abs-min-value        Math.Abs of int.MinValue, which has no positive twin
+                  parallel-min-of-none an AsParallel Min with no items
+                  distinct-full        a Distinct whose arena runs out of memory
+                  order-full           an OrderBy whose arena runs out of memory
+                  join-full            a Join whose arena runs out of memory for its lookup
+                  order-after-reset    an ordered query read after its arena was reset (DebugChecks)
+                  top-after-end        OrderBy(...).Take(n)'s Current read after its last item
+                  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)
+                  list-changed         a List changed while a query over it runs
+                  set-changed          a HashSet changed while a query over it runs
+                  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere
+                  null-string-query    a query over a null string
+                  list-parallel-grown  a List grown by a lambda of AsParallel over it
+                  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
+                  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
+                  bad-base64           Convert.FromBase64String on text that isn't Base64
+                  string-builder-range a StringBuilder.Remove past the end
+                  bad-pattern          Regex.Create with a pattern that isn't valid
+                  scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one
+                  scratch-outer-list   a ScratchList added to inside a nested Arena.Scratch
+                  scratch-outer-refs   a ScratchRefList added to inside a nested Arena.Scratch
+                  scratch-outer-text   a ScratchText appended to inside a nested Arena.Scratch
+                  ptr-null             the Value of a null Ptr
+                  ptr-after-reset      a Ptr used after its arena was reset (DebugChecks)
+                  pool-removed         a Pool handle used after its item was removed
+                  pool-moved           a copy of a Pool handle used after Move
+                  scratch-pool-outer   a ScratchPool added to inside a nested Arena.Scratch
+                  pool-other           a Pool handle used with another pool
+                  scratch-dict-outer   a new key in a ScratchDict inside a nested Arena.Scratch
+                  scratch-set-outer    a new item in a ScratchHashSet inside a nested Arena.Scratch
+                  builder-index        a StrBuilder index out of range
+                  builder-replace-empty  a StrBuilder Replace of an empty string
+                  scratch-outer-edit   a ScratchText inserted into inside a nested Arena.Scratch
+                  scratch-limit        an Arena.Scratch callback allocating past Arena.ScratchMaxCapacity
+                  scratch-buffer-full  an Arena.Scratch callback allocating past the end of its buffer
+                  scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for
+                  scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive
+                  native-overflow      NativeMemory.Alloc with a count times size past the address space
+                  native-zeroed-overflow  the same for NativeMemory.AllocZeroed
+                  native-out-of-memory NativeMemory.Alloc of more than the system can give
+                  native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two
+                  native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
+                  pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
+                  pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
+                  pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
+                  pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
+                  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)
+                  pages-after-destroy        memory used after its arena was destroyed (GuardPages)
+                  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)
+                  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
+                  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
+                  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)
+                  pages-underrun             a byte written before a buffer (GuardUnderruns)
+                  arena-leak                 an arena left alive at a leak checkpoint
+                  heap-allocation            an object allocated inside GuardHeapAllocations
+                  format-overflow            a format buffer falling back to the heap
+                  arena-growth               an arena growing inside AssertNoGrowth
+                  heap-growth                the heap growing inside AssertNoGrowth
+                  array-too-long             an array longer than Array.MaxLength
+                  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength
+                  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)
+                  wrap32-format-scope-array  an array of nearly 4 GB inside a format scope (32-bit targets)
+                  big-concat-too-long        a string.Concat whose length is past 2^32 characters
+                  big-format-too-long        a number formatted to more than int.MaxValue characters
+                  big-date-too-long          a date formatted to more than int.MaxValue characters
+                  byte-count-too-large       Encoding.Unicode.GetByteCount of more bytes than an int holds
+
+                """u8);
+            Out.Flush();
             return 0;
         }
 

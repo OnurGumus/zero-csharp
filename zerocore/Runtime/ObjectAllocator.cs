@@ -59,7 +59,8 @@ namespace System.Runtime
         /// </summary>
         public static void* AllocateFromHeap(nuint size)
         {
-            CheckHeapGuard();
+            if (s_checkHeap != null)
+                s_checkHeap();
             System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
             if (AllocationReport.Enabled)
                 return AllocationReport.Allocate(size);
@@ -69,13 +70,9 @@ namespace System.Runtime
         // Only a program that enables the guard links its failure path.
         // Never keep guard state in the allocator context: object scopes
         // and static constructors temporarily replace that context.
-        private static delegate*<void> s_checkHeap;
-
-        internal static void CheckHeapGuard()
-        {
-            if (s_checkHeap != null)
-                s_checkHeap();
-        }
+        // Test the pointer at each heap entry point. The bitcode compiler
+        // can drop that test in programs that never install the guard.
+        internal static delegate*<void> s_checkHeap;
 
         internal static bool BeginHeapGuard()
         {

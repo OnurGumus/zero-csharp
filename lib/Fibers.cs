@@ -506,8 +506,12 @@ public static partial class Fiber
                 if (f->Allocate != mainAllocate || f->AllocateContext != mainContext)
                     System.Runtime.ObjectAllocator.Set(f->Allocate, f->AllocateContext);
 #if !ZERO_DOTNET
-                bool mainGuard = System.Runtime.ObjectAllocator.HeapGuardActive;
-                System.Runtime.ObjectAllocator.HeapGuardActive = f->GuardHeap;
+                bool mainGuard = false;
+                if (System.Runtime.ObjectAllocator.s_checkHeap != null)
+                {
+                    mainGuard = System.Runtime.ObjectAllocator.HeapGuardActive;
+                    System.Runtime.ObjectAllocator.HeapGuardActive = f->GuardHeap;
+                }
 #endif
                 void* mainScratch = Arena.SwapScratch(f->Scratch);
                 // Null in a program that never calls Catch.Run (Catch.cs).
@@ -537,8 +541,12 @@ public static partial class Fiber
                     if (f->Bottom[i] != Canary)
                         StackOverflowed(f);
 #if !ZERO_DOTNET
-                f->GuardHeap = System.Runtime.ObjectAllocator.HeapGuardActive;
-                System.Runtime.ObjectAllocator.HeapGuardActive = mainGuard;
+                // This fiber may have installed the first heap guard.
+                if (System.Runtime.ObjectAllocator.s_checkHeap != null)
+                {
+                    f->GuardHeap = System.Runtime.ObjectAllocator.HeapGuardActive;
+                    System.Runtime.ObjectAllocator.HeapGuardActive = mainGuard;
+                }
 #endif
                 f->Scratch = Arena.SwapScratch(mainScratch);
                 // The fiber may have been the first to call Catch.Run.

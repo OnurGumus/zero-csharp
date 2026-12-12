@@ -854,7 +854,7 @@ public partial struct Arena
     static ScratchThread* CreateOwnScratch()
     {
         Arena arena = Create(ScratchBlockSize, "scratch", throwOnOutOfMemory: true,
-            maxCapacity: ScratchMaxCapacity);
+            maxCapacity: ScratchMaxCapacity, file: null, line: 0);
         ScratchThread* thread = NewScratchThread(arena);
         KeptForGood(arena);
         // For Catch.Run: see ScratchForCatch.
