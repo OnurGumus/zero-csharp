@@ -13,6 +13,23 @@ Cast<string> from objects: p q
 a List<string> is an ICollection<object>: False
 a List<string> is an IList<object>: False
 a List from an iterator: 3
+Count through IEnumerable<object>: 2
+Current through IEnumerator<object>: x
+Index through IReadOnlyList<object>: y
+Array of variant interfaces: 2
+Variant delegate argument: result
+Array as list argument: 1
+Read through IList<object>: a
+Write through IList<object>: b
+Search for unrelated object: -1
+Recursive conversion: first
+Store variant delegate: stored
+Copy variant delegate: stored
+Search before storing: -1
+Contains variant sequence: True
+Boxed array item: 42
+Both variance directions: value
+Exact before variant: exact
 Cast<object> of a List<string>: 2
 AsEnumerable: 1 2
 Index: (0, a) (1, b) (2, c)

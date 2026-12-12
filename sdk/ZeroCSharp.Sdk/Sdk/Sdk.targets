@@ -367,6 +367,9 @@
     <ZeroLeakReport Condition="'$(ZeroLeakReport)' == ''">false</ZeroLeakReport>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
+    <ZeroVariantDispatch Condition="'$(ZeroVariantDispatch)' == '' and ('$(ZeroTarget)' == 'r4' or '$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')">false</ZeroVariantDispatch>
+    <_ZeroIlcFeatures Condition="'$(ZeroVariantDispatch)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.VariantDispatch=true</_ZeroIlcFeatures>
+    <_ZeroIlcFeatures Condition="'$(ZeroVariantDispatch)' == 'false'">$(_ZeroIlcFeatures) --feature:Zero.VariantDispatch=false</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->

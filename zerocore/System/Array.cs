@@ -166,13 +166,27 @@ namespace System
         T IList<T>.this[int index]
         {
             get => Items[index];
-            set => Items[index] = value;
+            set
+            {
+                // Through IList<object> the caller can supply a non-string to
+                // a string[]. Keep the store check even for sealed T.
+                if (VariantReferenceElements)
+                    Runtime.TypeCast.StoreInterfaceElement(Unsafe.As<object[]>(this), index, value);
+                else
+                    Items[index] = value;
+            }
         }
 
         T IReadOnlyList<T>.this[int index] => Items[index];
 
+        private static unsafe bool VariantReferenceElements
+            => Runtime.InterfaceDispatch.VariantDispatch && !Internal.Runtime.MethodTable.Of<T>()->IsValueType;
+
         int IList<T>.IndexOf(T item)
         {
+            // Check a wider argument before passing it to a typed comparer.
+            if (VariantReferenceElements && !Runtime.TypeCast.ArrayArgumentFits(Unsafe.As<object[]>(this), item))
+                return -1;
             T[] items = Items;
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = 0; i < items.Length; i++)
@@ -183,7 +197,7 @@ namespace System
 
         bool ICollection<T>.Contains(T item) => ((IList<T>)this).IndexOf(item) >= 0;
 
-        void ICollection<T>.CopyTo(T[] array, int arrayIndex)
+        unsafe void ICollection<T>.CopyTo(T[] array, int arrayIndex)
         {
             if (array == null)
                 throw new ArgumentNullException("destinationArray");
@@ -191,6 +205,15 @@ namespace System
                 throw new ArgumentOutOfRangeException("destinationIndex", "Non-negative number required.");
             if (array.Length - arrayIndex < Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
+            // The destination may have a different element type through a
+            // widened ICollection<T>. Check each element, including variance.
+            if (VariantReferenceElements && m_pEEType != array.m_pEEType)
+            {
+                object[] target = Unsafe.As<object[]>(array);
+                for (int i = 0; i < Length; i++)
+                    Runtime.TypeCast.StoreInterfaceElement(target, arrayIndex + i, Items[i], copy: true);
+                return;
+            }
             ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(Items), array, arrayIndex);
         }
 

@@ -31,6 +31,30 @@ sealed class Person
     public override string ToString() => Name;
 }
 
+interface ISink<in T> { string Accept(T value); }
+
+sealed class Recursive : ISink<ISink<Recursive>>, ISink<object>
+{
+    public string Accept(ISink<Recursive> value) => "first";
+    public string Accept(object value) => "fallback";
+}
+
+interface IMap<in T, out TResult>
+{
+    TResult Map(T value);
+}
+
+sealed class TextMap : IMap<object, string>
+{
+    public string Map(object value) => value.ToString();
+}
+
+sealed class Both : IMap<object, string>, IMap<string, object>
+{
+    string IMap<object, string>.Map(object value) => "variant";
+    object IMap<string, object>.Map(string value) => "exact";
+}
+
 public static class Program
 {
     static readonly StringBuilder s_log = new StringBuilder();
@@ -130,13 +154,48 @@ public static class Program
         Show("a List<string> is an ICollection<object>", (object)names is ICollection<object>);
         Show("a List<string> is an IList<object>", (object)names is IList<object>);
         Show("a List from an iterator", new List<int>(Numbers(3)).Count);
-        // Zero mode can't call through IEnumerable<object> e = names (#528);
-        // Cast<object>() gives the same sequence without variance.
+        IEnumerable<object> sequence = names;
+        Show("Count through IEnumerable<object>", sequence.Count());
+        Show("Current through IEnumerator<object>", sequence.First());
+        IReadOnlyList<object> list = names;
+        Show("Index through IReadOnlyList<object>", list[1]);
+        IEnumerable<IEnumerable<object>[]> arrays = new List<IEnumerable<string>[]> { new IEnumerable<string>[2] };
+        Show("Array of variant interfaces", arrays.First().Length);
+        IEnumerable<Func<object>> functions = new List<Func<string>> { () => "result" };
+        Show("Variant delegate argument", functions.First()());
+        IReadOnlyList<IList<object>> lists = new List<string[]> { new string[] { "a" } };
+        Show("Array as list argument", lists.Count);
+        Show("Read through IList<object>", lists[0][0]);
+        lists[0][0] = "b";
+        Show("Write through IList<object>", lists[0][0]);
+        Show("Search for unrelated object", lists[0].IndexOf(new object()));
+        IEnumerable<ISink<Recursive>> sinks = new List<Recursive> { new Recursive() };
+        Show("Recursive conversion", sinks.First().Accept(new Recursive()));
+        Func<string> text = () => "stored";
+        IList<Func<object>> delegates = new Func<object>[1];
+        delegates[0] = text;
+        Show("Store variant delegate", delegates[0]());
+        ICollection<Func<object>> source = new Func<string>[] { text };
+        Func<object>[] destination = new Func<object>[1];
+        source.CopyTo(destination, 0);
+        Show("Copy variant delegate", destination[0]());
+        IList<IEnumerable<object>> sequences = new IEnumerable<object>[1];
+        Show("Search before storing", sequences.IndexOf(names));
+        sequences[0] = names;
+        Show("Contains variant sequence", sequences.Contains(names));
+        IList<object> boxed = new object[1];
+        boxed[0] = 42;
+        Show("Boxed array item", boxed[0]);
+        Show("Both variance directions", Map(new TextMap()));
+        Show("Exact before variant", Map(new Both()));
         Show("Cast<object> of a List<string>", names.Cast<object>().Count());
         Show("AsEnumerable", numbers.AsEnumerable().Where(x => x < 3));
         Show("Index", "abc".Index());
         Show("Where over an iterator", Numbers(10).Where(x => x % 3 == 0));
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static object Map(IMap<string, object> map) => map.Map("value");
 
     static void Ordering()
     {

@@ -54,6 +54,12 @@ namespace System.Runtime
             return null;
         }
 
+        // A string[,] is no object[]. An array's base size grows with its rank.
+        private static bool SameArrayShape(MethodTable* type, MethodTable* target)
+            => type->IsParameterized && type->ElementTypeKind == target->ElementTypeKind
+                && type->BaseSize == target->BaseSize
+                && (type->ElementTypeKind == SzArrayKind || type->ElementTypeKind == ArrayKind);
+
         // Whether an object of array type `type` is a `target`, an array
         // type: the same type, or by covariance, as in .NET, an array of
         // classes as an array of their base class or interface (a string[] is
@@ -65,11 +71,7 @@ namespace System.Runtime
         {
             if (type == target)
                 return true;
-            // The same kind of array: a string[,] is no object[] (an
-            // array's base size grows with its rank).
-            if (!type->IsParameterized || type->ElementTypeKind != target->ElementTypeKind
-                || type->BaseSize != target->BaseSize
-                || (type->ElementTypeKind != SzArrayKind && type->ElementTypeKind != ArrayKind))
+            if (!SameArrayShape(type, target))
                 return false;
             MethodTable* from = type->ElementType, to = target->ElementType;
             // An array of structs matches no other array type (.NET also lets
@@ -161,11 +163,106 @@ namespace System.Runtime
         private static bool IsReference(MethodTable* type)
             => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
 
-        // Generic variance isn't supported: rather than a wrong answer (an
-        // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
-        // program stops, as for a cast to such an interface; but only where
-        // variance could change the answer (an Exception is no
-        // IComparable<string> whatever the variance).
+        // Contravariance can lead back to the same conversion, e.g. when
+        // C implements I<I<C>> and I<object>. Reject only that search path.
+        private struct Conversion
+        {
+            internal MethodTable* From;
+            internal MethodTable* To;
+            internal Conversion* Previous;
+        }
+
+        // Dispatch through an implicit variant conversion, e.g. a List<string>
+        // seen as IEnumerable<object>. Only reference arguments can vary.
+        internal static bool DispatchMatch(MethodTable* receiver, MethodTable* from, MethodTable* to)
+            => VariantMatch(from, to, null, receiver->IsParameterized && receiver->ElementTypeKind == SzArrayKind);
+
+        private static bool VariantMatch(MethodTable* from, MethodTable* to, Conversion* path, bool vector = false)
+        {
+            if (!from->HasGenericVariance || !from->IsGeneric || !to->IsGeneric)
+                return false;
+            MethodTable* definition = to->GenericDefinition;
+            if (from->GenericDefinition != definition)
+                return false;
+            byte* variance = definition->GenericVariance;
+            if (variance == null)
+                return false;
+            uint arity = definition->BaseSize;
+            for (int i = 0; i < arity; i++)
+            {
+                MethodTable* a = from->GenericArgument(arity, i);
+                MethodTable* b = to->GenericArgument(arity, i);
+                if (a == b)
+                    continue;
+                // Only a vector receiver varies through IList<T> or ICollection<T>.
+                if ((variance[i] == 1 || (vector && IsArrayOnlyVariant(definition))) && ReferenceConversion(a, b, path))
+                    continue;
+                if (variance[i] == 2 && ReferenceConversion(b, a, path))
+                    continue;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool ReferenceConversion(MethodTable* from, MethodTable* to, Conversion* path)
+        {
+            return IsReference(from) && IsReference(to) && Assignable(from, to, path);
+        }
+
+        // Array interface arguments are already objects, so boxed values can
+        // implement the element interface. Generic arguments still have to be
+        // references. Neither path uses the fail-fast runtime cast helpers.
+        internal static bool ArrayArgumentFits(object[] array, object value)
+            => value == null || Assignable(value.m_pEEType, array.m_pEEType->ElementType, null);
+
+        internal static void StoreInterfaceElement(object[] array, int index, object value, bool copy = false)
+        {
+            ref object element = ref ElementAt(array, index);
+            if (!ArrayArgumentFits(array, value))
+            {
+                if (copy)
+                    ThrowInvalidCast();
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+            }
+            element = value;
+        }
+
+        private static bool Assignable(MethodTable* from, MethodTable* to, Conversion* path)
+        {
+            if (from == to)
+                return true;
+            for (Conversion* step = path; step != null; step = step->Previous)
+                if (step->From == from && step->To == to)
+                    return false;
+            Conversion current = new Conversion { From = from, To = to, Previous = path };
+            if (to->IsParameterized)
+                return SameArrayShape(from, to) && ReferenceConversion(from->ElementType, to->ElementType, &current);
+            if (!to->IsInterface)
+            {
+                // A delegate can itself be a variant type argument.
+                if (to->HasGenericVariance && VariantMatch(from, to, &current))
+                    return true;
+                return from->IsInterface ? to->BaseType == null : IsDerivedFrom(from, to);
+            }
+            if (Implements(from, to))
+                return true;
+            if (!to->HasGenericVariance)
+                return false;
+            // Only vectors can supply IList<T> and ICollection<T> for a
+            // reference supertype of their element. Ordinary lists cannot.
+            if (from->IsParameterized && from->ElementTypeKind == SzArrayKind
+                && to->IsGeneric && IsArrayOnlyVariant(to->GenericDefinition))
+                return ReferenceConversion(from->ElementType, to->FirstGenericArgument, &current);
+            if (VariantMatch(from, to, &current))
+                return true;
+            for (int i = 0; i < from->NumInterfaces; i++)
+                if (VariantMatch(from->InterfaceMap[i], to, &current))
+                    return true;
+            return false;
+        }
+
+        // Runtime casts still stop where variance could change the answer.
+        // Implicit interface calls take the separate dispatch path above.
         private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)
         {
             if (Implements(type, target))
