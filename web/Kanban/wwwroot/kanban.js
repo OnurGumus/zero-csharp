@@ -4,7 +4,7 @@
 // again. <kanban-card> is one card: it only reports what the user did with
 // it, as events.
 
-import { LitElement, html, unsafeCSS, adoptStyles } from 'https://cdn.jsdelivr.net/gh/lit/dist@3/core/lit-core.min.js';
+import { LitElement, html, unsafeCSS } from 'https://cdn.jsdelivr.net/gh/lit/dist@3.3.3/core/lit-core.min.js';
 import { openBoard } from './board.js';
 
 const headings = { todo: 'To do', doing: 'Doing', done: 'Done' };
@@ -21,36 +21,58 @@ const [boardStyles, cardStyles] = await Promise.all(['kanban-board.css', 'kanban
 // the first real render replaces it.
 const keepPrerendered = Base => class extends Base {
   createRenderRoot() {
-    if (!this.shadowRoot) return super.createRenderRoot();
-    this.prerendered = this.shadowRoot.childNodes.length > 0;
-    adoptStyles(this.shadowRoot, this.constructor.elementStyles);
-    return this.shadowRoot;
+    // Keep the initial nodes separate from any style nodes Lit installs.
+    const initial = this.shadowRoot ? [...this.shadowRoot.childNodes] : [];
+    this.shadowRoot?.replaceChildren();
+    const root = super.createRenderRoot();
+    if (initial.length) {
+      this.prerendered = initial;
+      root.prepend(...initial);
+    }
+    return root;
   }
   shouldUpdate(changed) {
     return this.ready() && super.shouldUpdate(changed);
   }
   willUpdate(changed) {
     if (this.prerendered) {
-      this.prerendered = false;
-      this.renderRoot.replaceChildren();
+      for (const node of this.prerendered) node.remove();
+      this.prerendered = undefined;
     }
     super.willUpdate(changed);
   }
 };
 
 class KanbanBoard extends keepPrerendered(LitElement) {
-  static properties = { state: { state: true } };
+  static properties = { state: { state: true }, error: { state: true } };
   static styles = boardStyles;
 
   // Prerendered, it draws nothing until the module has given it a board.
   ready() {
-    return this.state !== undefined || !this.prerendered;
+    return !!this.error || this.state !== undefined || !this.prerendered;
   }
 
-  async connectedCallback() {
+  connectedCallback() {
     super.connectedCallback();
-    this.board ??= await openBoard(this.getAttribute('src') ?? 'Kanban.wasm');
-    this.state = this.board.snapshot();
+    if (!this.loading) this.loading = this.load();
+  }
+
+  async load() {
+    try {
+      this.board ??= await openBoard(this.getAttribute('src') ?? 'Kanban.wasm');
+      this.state = this.board.snapshot();
+      this.error = undefined;
+      await this.updateComplete;
+    } catch (error) {
+      this.failed(error);
+    } finally {
+      this.loading = undefined;
+    }
+  }
+
+  failed(error) {
+    console.error('Kanban board', error);
+    this.error = 'Could not display the board. Reload the page to try again.';
   }
 
   // The one way the board changes: C# does it, Lit draws the result, and a
@@ -70,12 +92,19 @@ class KanbanBoard extends keepPrerendered(LitElement) {
       await Promise.all([...this.renderRoot.querySelectorAll('kanban-card')].map(c => c.updateComplete));
     };
     const columns = this.renderRoot.querySelector('.columns');
-    if (columns?.startViewTransition) columns.startViewTransition(show).ready.catch(() => {});
-    else show();
+    if (columns?.startViewTransition) {
+      const transition = columns.startViewTransition(show);
+      transition.ready.catch(() => {}); // A skipped animation still updates the board.
+      Promise.all([transition.updateCallbackDone, transition.finished])
+        .catch(error => this.failed(error));
+    } else {
+      show().catch(error => this.failed(error));
+    }
     return next;
   }
 
   render() {
+    if (this.error) return html`<p role="alert">${this.error}</p>`;
     if (!this.state) return html`<p>Loading the board…</p>`;
     const { message, board } = this.state;
     return html`

@@ -32,6 +32,9 @@ public static class Page
         Console.WriteLine("kanban ready");
     }
 
+    // Input and SnapshotAt return pointers beyond their fixed blocks. This
+    // page module runs in zero mode, where no GC moves the buffers. Read the
+    // output before the next Snapshot, which can overwrite or replace it.
     // docs:exports
     // Where the page writes a title (UTF-16), and how many chars fit.
     [UnmanagedCallersOnly(EntryPoint = "kanban_input")]
