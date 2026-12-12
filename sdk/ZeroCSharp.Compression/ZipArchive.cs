@@ -179,7 +179,7 @@ public sealed class ZipArchive : IDisposable
 
     void Output(ReadOnlySpan<byte> bytes)
     {
-        if (_offset + bytes.Length >= uint.MaxValue) throw new NotSupportedException("ZIP64 is unsupported.");
+        if (!Zip32.CanAppendZipData(_offset, bytes.Length)) throw new NotSupportedException("ZIP64 is unsupported.");
         _stream.Write(bytes);
         _offset += bytes.Length;
     }
@@ -351,7 +351,7 @@ public sealed class ZipArchive : IDisposable
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             if (!CanWrite) throw new NotSupportedException();
-            if (entry.Size + buffer.Length >= uint.MaxValue) throw new NotSupportedException("ZIP64 is unsupported.");
+            if (!Zip32.CanAppendZipData(entry.Size, buffer.Length)) throw new NotSupportedException("ZIP64 is unsupported.");
             data.Write(buffer);
             _crc = Checksum.Crc32(_crc, buffer);
             entry.Size += buffer.Length;

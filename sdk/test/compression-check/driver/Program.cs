@@ -103,6 +103,19 @@ using (var writer = new Z.DeflateStream(output, Z.CompressionMode.Compress, true
     if (!buffer.AsSpan(0, read).SequenceEqual("flush"u8)) throw new Exception("Incomplete flush.");
 }
 
+// A stream can start near long.MaxValue. Reject the ZIP64 sentinel and
+// signed overflow before even the 22-byte end record reaches the stream.
+foreach (long position in new long[] { uint.MaxValue - 23L, uint.MaxValue - 22L, long.MaxValue })
+{
+    using var output = new PositionedStream(position);
+    bool rejected = false;
+    try { new Z.ZipArchive(output, Z.ZipArchiveMode.Create, true).Dispose(); }
+    catch (NotSupportedException) { rejected = true; }
+    bool fits = position == uint.MaxValue - 23L;
+    if (rejected == fits || output.Length != (fits ? 22 : 0))
+        throw new Exception("Wrong ZIP32 boundary.");
+}
+
 // Round-trip a forward-only ZIP output and corrupt a stored entry. The
 // content checksum must be checked when the caller reads through EOF.
 using (var zip = new MemoryStream())
@@ -136,6 +149,11 @@ Check(new Z.GZipStream(concat, Z.CompressionMode.Decompress), [0,1,2]);
 foreach (byte[] bad in new byte[][] { [7], [1,1,0,0,0], [3,2,0], [5,0,0,0], [255,255] })
     Reject(() => Codec(true, 0, new MemoryStream(bad), -1).CopyTo(Stream.Null));
 Console.WriteLine("Compression and ZIP agree with .NET 11 in both directions.");
+
+sealed class PositionedStream(long start) : MemoryStream
+{
+    public override long Position { get => start + base.Position; set => base.Position = value - start; }
+}
 
 sealed class ForwardOnly(Stream output) : Stream
 {
