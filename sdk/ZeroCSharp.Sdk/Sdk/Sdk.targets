@@ -5,7 +5,6 @@
        !ZERO there, ZERO && !ZERO_DOTNET in zero mode. -->
   <PropertyGroup>
     <DefineConstants>$(DefineConstants);ZERO</DefineConstants>
-    <DefineConstants Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(DefineConstants);UEFI</DefineConstants>
   </PropertyGroup>
 
   <!-- ZeroTarget=dotnet (see Sdk.props): an ordinary .NET program with lib/
@@ -338,6 +337,7 @@
        default build's goes in the output folder itself. Here, after the project
        and Directory.Build.targets, a ZeroTarget other than the host's is chosen. -->
   <PropertyGroup>
+    <DefineConstants Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(DefineConstants);UEFI</DefineConstants>
     <ZeroTargetFolder Condition="'$(ZeroTargetChosen)' == 'true' or '$(ZeroTarget)' != '$(ZeroHostRid)'">$(ZeroTarget)/</ZeroTargetFolder>
     <!-- The targets bflat doesn't compile for: it makes IL, NativeAOT-LLVM
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->

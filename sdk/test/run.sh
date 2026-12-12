@@ -2513,6 +2513,10 @@ test_target_from_directory_targets() {
     program=$dir/bin/Debug/$TFM/$target/dirtargets
     if [ "$target" = win-x64 ]; then is_pe "$program.exe"; else is_elf "$program" x86-64; fi \
         || { fail "$name" "no $target program in $target/"; return; }
+    sed -i.bak "s|<ZeroTarget>$target</ZeroTarget>|<ZeroTarget>uefi-x64</ZeroTarget>|" "$dir/Directory.Build.targets"
+    if ! run_in "$dir" dirtargets-uefi msbuild -getProperty:DefineConstants || ! grep -qw UEFI "$LOG"; then
+        fail "$name" "UEFI missing when Directory.Build.targets selects uefi-x64"; return
+    fi
     pass "$name"
 }
 
