@@ -85,6 +85,10 @@ static class Program
         Task server = Task.Run(() => Serve(listener));
 #endif
         client.DefaultRequestHeaders.Add("X-Test", "yes");
+        var headers = client.DefaultRequestHeaders;
+        Check(headers.TryGetValues("X-Test", out var values) &&
+            values is not System.Collections.Generic.List<string> &&
+            headers.GetValues("X-Test") is not System.Collections.Generic.List<string>, "private headers");
         Check(await client.GetStringAsync(url + "/get?q=1#fragment") == "hello", "get");
         using var reply = await client.PostAsync(url + "/post", new StringContent("héllo"));
         Check(reply.StatusCode == HttpStatusCode.Created && reply.Headers.Contains("x-reply"), "post status");

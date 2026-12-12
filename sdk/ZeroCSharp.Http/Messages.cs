@@ -47,11 +47,13 @@ namespace System.Net.Http.Headers
         public bool Contains(string name) => _fields.ContainsKey(name);
         public bool Remove(string name) => _fields.Remove(name);
         public void Clear() => _fields.Clear();
-        public IEnumerable<string> GetValues(string name) => _fields[name];
+        // Don't expose the mutable list. A caller could otherwise bypass
+        // validation by modifying a value between Add and Send.
+        public IEnumerable<string> GetValues(string name) => _fields[name].ToArray();
         public bool TryGetValues(string name, out IEnumerable<string> values)
         {
             bool found = _fields.TryGetValue(name, out var list);
-            values = list;
+            values = found ? list.ToArray() : null;
             return found;
         }
 
