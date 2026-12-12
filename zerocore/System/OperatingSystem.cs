@@ -9,9 +9,9 @@ namespace System
     // What a build of zerocore can't be answers false at build time, so the
     // branch for another system folds away (and its C functions needn't link):
     // in the -d WASM build (WebAssembly, DOS, the microcontrollers, the C64,
-    // the X16) only IsWasi asks, and the C64's build answers everything at
-    // build time. Windows and UEFI set IsWindows at native build time with
-    // a feature switch on the shared -d LLP64 assembly.
+    // the X16) the additional WASI define singles out WebAssembly.
+    // Windows and UEFI set IsWindows at native build time with a feature
+    // switch on the shared -d LLP64 assembly.
     //
     // UEFI, DOS, the microcontrollers, the C64 and the Commander X16 are none
     // of .NET's systems, so every Is* method is false there. The iOS simulator
@@ -54,8 +54,8 @@ namespace System
 
         public static bool IsBrowser() => false;
 
-#if WASM && !C64
-        public static bool IsWasi() => Runtime.Platform.ZeroSystem() == Wasi;
+#if WASI
+        public static bool IsWasi() => true;
 #else
         public static bool IsWasi() => false;
 #endif

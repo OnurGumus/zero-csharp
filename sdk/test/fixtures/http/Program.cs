@@ -1,0 +1,118 @@
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+
+static class Program
+{
+    static void Check(bool ok, string name)
+    {
+        if (!ok) throw new Exception(name);
+    }
+
+#if !PAGE
+    static void Download(string url)
+    {
+        // docs:http
+        using var client = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (client.TrySend(request, out var reply, out string error))
+        {
+            if (reply.IsSuccessStatusCode)
+                Console.WriteLine(reply.Content.ReadAsString());
+            else
+                Console.WriteLine((int)reply.StatusCode);
+        }
+        else
+            Console.WriteLine(error);
+        // docs:end
+    }
+
+    static void Reply(TcpListener listener, string request, string response, string content = "")
+    {
+        using var client = listener.AcceptTcpClient();
+        using var stream = client.GetStream();
+        string head = "";
+        while (!head.EndsWith("\r\n\r\n", StringComparison.Ordinal))
+        {
+            int c = stream.ReadByte();
+            Check(c >= 0 && head.Length < 1024, "request length");
+            head += (char)c;
+        }
+        Check(head.StartsWith(request + " HTTP/1.1\r\n", StringComparison.Ordinal), "request target");
+        Check(head.Contains("X-Test: yes\r\n"), "request headers");
+        if (content.Length > 0)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(content);
+            Check(head.Contains("Content-Length: " + bytes.Length + "\r\n"), "body length");
+            byte[] received = new byte[bytes.Length];
+            stream.ReadExactly(received);
+            Check(bytes.AsSpan().SequenceEqual(received), "post content");
+        }
+        stream.Write(Encoding.ASCII.GetBytes("HTTP/1.1 " + response));
+    }
+
+    static void Serve(TcpListener listener)
+    {
+        Reply(listener, "GET /get?q=1", "100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;v=x\r\nhe\r\n3\r\nllo\r\n0\r\nX-End: yes\r\n\r\n");
+        Reply(listener, "POST /post", "201 Created\r\nX-Reply: ok\r\nContent-Length: 4\r\n\r\npong", "héllo");
+        Reply(listener, "GET /missing", "404 Not Found\r\n\r\nmissing");
+        Reply(listener, "GET /truncated", "200 OK\r\nContent-Length: 8\r\n\r\ntoo");
+        Reply(listener, "GET /conflict", "200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+        Reply(listener, "GET /chunk", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n@\r\n123456789\r\n0\r\n\r\n");
+        Reply(listener, "GET /large", "200 OK\r\nContent-Length: 10000\r\n\r\n");
+    }
+#endif
+
+    static async Task Main(string[] args)
+    {
+        using var client = new HttpClient();
+#if PAGE
+        string url = "";
+#else
+        if (args.Length == 1)
+        {
+            Download(args[0]);
+            return;
+        }
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task server = Task.Run(() => Serve(listener));
+#endif
+        client.DefaultRequestHeaders.Add("X-Test", "yes");
+        Check(await client.GetStringAsync(url + "/get?q=1#fragment") == "hello", "get");
+        using var reply = await client.PostAsync(url + "/post", new StringContent("héllo"));
+        Check(reply.StatusCode == HttpStatusCode.Created && reply.Headers.Contains("x-reply"), "post status");
+        Check(reply.Content.Headers.Contains("Content-Length"), "content headers");
+        Check(await reply.Content.ReadAsStringAsync() == "pong", "post response");
+        using var missing = await client.GetAsync(url + "/missing");
+        Check(!missing.IsSuccessStatusCode && missing.StatusCode == HttpStatusCode.NotFound &&
+            missing.Content.ReadAsString() == "missing", "status");
+#if !PAGE
+        Check(Catch.Run(() => missing.EnsureSuccessStatusCode()) is HttpRequestException, "ensure");
+        Check(Catch.Run(() => client.GetAsync(url + "/truncated").Wait()) is HttpRequestException, "truncated");
+        Check(Catch.Run(() => client.GetAsync(url + "/conflict").Wait()) is HttpRequestException, "framing");
+        Check(Catch.Run(() => client.GetAsync(url + "/chunk").Wait()) is HttpRequestException, "chunk");
+        client.MaxResponseContentBufferSize = 10;
+        Check(Catch.Run(() => client.GetAsync(url + "/large").Wait()) is HttpRequestException, "limit");
+        Check(Catch.Run(() => client.Get(url + "/\r\nInjected: 1")) is ArgumentException, "request injection");
+        Check(Catch.Run(() => client.DefaultRequestHeaders.Add("Bad", "x\r\ny")) is FormatException, "header injection");
+        server.Wait();
+        listener.Stop();
+        using var offline = new HttpRequestMessage(HttpMethod.Get, url);
+        Check(!client.TrySend(offline, out var failed, out string error) &&
+            failed == null && error != null, "offline");
+#else
+        client.MaxResponseContentBufferSize = 1;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/get?q=1");
+        Check(!client.TrySend(request, out var failed, out string error) &&
+            failed == null && error != null, "body limit");
+        client.MaxResponseContentBufferSize = 100;
+        Check(client.TrySend(request, out var ok, out _) && ok.IsSuccessStatusCode, "recover");
+#endif
+        Console.WriteLine("HTTP passed");
+    }
+}
