@@ -162,6 +162,7 @@ let mutable minValue = Int32.MinValue
 let mutable minValue64 = Int64.MinValue
 let mutable minValue16 = Int16.MinValue
 let mutable minValue8 = SByte.MinValue
+let mutable minNative : nativeint = IntPtr.MinValue
 let overflows f = match Catch.result f with
                   | Error (:? OverflowException) -> true
                   | _ -> false
@@ -169,6 +170,8 @@ check "abs of Int32.MinValue throws" (overflows (fun () -> abs minValue |> ignor
 check "and of Int64, Int16 and SByte MinValue" (overflows (fun () -> abs minValue64 |> ignore)
                                                 && overflows (fun () -> abs minValue16 |> ignore)
                                                 && overflows (fun () -> abs minValue8 |> ignore))
+check "abs of nativeint MinValue throws" (overflows (fun () -> abs minNative |> ignore))
+check "abs keeps nativeint width" (abs (minNative + 1n) = IntPtr.MaxValue)
 check "while MinValue + 1 gives MaxValue" (abs (minValue + 1) = Int32.MaxValue
                                            && abs (minValue64 + 1L) = Int64.MaxValue
                                            && abs (minValue16 + 1s) = Int16.MaxValue

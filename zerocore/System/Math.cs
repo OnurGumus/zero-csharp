@@ -81,6 +81,7 @@ namespace System
         // costs 1.7 KB.
         public static int Abs(int value) => value < 0 ? checked(-value) : value;
         public static long Abs(long value) => value < 0 ? checked(-value) : value;
+        public static nint Abs(nint value) => value < 0 ? checked(-value) : value;
 
         // Clamp throws as .NET's does (ArgumentException when min > max)
         // through ThrowHelpers, not `throw new`: the exception is made only in

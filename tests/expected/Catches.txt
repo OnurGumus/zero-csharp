@@ -80,6 +80,8 @@ ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   and so does Math.Abs of int.MinValue, as on .NET
 ok   and of long, short and sbyte MinValue
+ok   native and signed integer Abs return the magnitude in the original type
+ok   native and signed integer Abs throw for MinValue
 ok   while MinValue + 1 gives MaxValue
 ok   a cast to the wrong type throws InvalidCastException
 ok   unboxing uint as int throws InvalidCastException

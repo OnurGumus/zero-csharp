@@ -478,6 +478,17 @@ public static class Program
         Exception e8 = Catch.Run(static () => { Numbers[0] = Math.Abs((sbyte)(sbyte.MinValue + Opaque(0))); });
         Check(e64 is OverflowException && e16 is OverflowException && e8 is OverflowException,
             "and of long, short and sbyte MinValue");
+        nint native = Math.Abs(nint.MinValue + 1 + Opaque(0));
+        Check(native == nint.MaxValue && nint.Abs(native) == native && int.Abs(Opaque(0)) == 0
+            && long.Abs(-7L) == 7 && short.Abs((short)-7) == 7 && sbyte.Abs((sbyte)-7) == 7,
+            "native and signed integer Abs return the magnitude in the original type");
+        Check(Catch.Run(static () => Numbers[0] = (int)Math.Abs(nint.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = (int)nint.Abs(nint.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = int.Abs(int.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = (int)long.Abs(long.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = short.Abs((short)(short.MinValue + Opaque(0)))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = sbyte.Abs((sbyte)(sbyte.MinValue + Opaque(0)))) is OverflowException,
+            "native and signed integer Abs throw for MinValue");
         Check(Math.Abs(int.MinValue + 1 + Opaque(0)) == int.MaxValue
             && Math.Abs(long.MinValue + 1 + Opaque(0)) == long.MaxValue
             && Math.Abs((short)(short.MinValue + 1 + Opaque(0))) == short.MaxValue
