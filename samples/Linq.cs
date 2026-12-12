@@ -31,6 +31,13 @@ sealed class Person
     public override string ToString() => Name;
 }
 
+sealed class Alias : IEquatable<Alias>
+{
+    public bool Equals(Alias other) => false;
+    public override bool Equals(object other) => other is Alias || other is string s && s == "alias";
+    public override int GetHashCode() => "alias".GetHashCode();
+}
+
 interface ISink<in T> { string Accept(T value); }
 
 sealed class Recursive : ISink<ISink<Recursive>>, ISink<object>
@@ -186,6 +193,9 @@ public static class Program
         IList<object> boxed = new object[1];
         boxed[0] = 42;
         Show("Boxed array item", boxed[0]);
+        IList<object> aliases = new Alias[] { new Alias() };
+        Show("Search by object equality", aliases.IndexOf("alias"));
+        Show("Contains by object equality", aliases.Contains(new Alias()));
         Show("Both variance directions", Map(new TextMap()));
         Show("Exact before variant", Map(new Both()));
         Show("Cast<object> of a List<string>", names.Cast<object>().Count());

@@ -212,19 +212,31 @@ namespace System.Runtime
         // Array interface arguments are already objects, so boxed values can
         // implement the element interface. Generic arguments still have to be
         // references. Neither path uses the fail-fast runtime cast helpers.
-        internal static bool ArrayArgumentFits(object[] array, object value)
-            => value == null || Assignable(value.m_pEEType, array.m_pEEType->ElementType, null);
-
-        internal static void StoreInterfaceElement(object[] array, int index, object value, bool copy = false)
+        internal static void StoreInterfaceElement(object[] array, int index, object value)
         {
             ref object element = ref ElementAt(array, index);
-            if (!ArrayArgumentFits(array, value))
-            {
-                if (copy)
-                    ThrowInvalidCast();
+            if (value != null && !Assignable(value.m_pEEType, array.m_pEEType->ElementType, null))
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
-            }
             element = value;
+        }
+
+        // The caller has checked the bounds and ruled out identical array
+        // types. Unrelated classes fail even for an empty source. For a
+        // downcast or an interface, check each element as Array.Copy does.
+        internal static void CopyInterfaceElements(object[] source, object[] destination, int index)
+        {
+            MethodTable* from = source.m_pEEType->ElementType;
+            MethodTable* to = destination.m_pEEType->ElementType;
+            bool upcast = Assignable(from, to, null);
+            if (!upcast && !from->IsInterface && !to->IsInterface && !Assignable(to, from, null))
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+            for (int i = 0; i < source.Length; i++)
+            {
+                object item = source[i];
+                if (!upcast && item != null && !Assignable(item.m_pEEType, to, null))
+                    ThrowInvalidCast();
+                ElementAt(destination, index + i) = item;
+            }
         }
 
         private static bool Assignable(MethodTable* from, MethodTable* to, Conversion* path)

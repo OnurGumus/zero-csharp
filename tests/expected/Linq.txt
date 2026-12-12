@@ -28,6 +28,8 @@ Copy variant delegate: stored
 Search before storing: -1
 Contains variant sequence: True
 Boxed array item: 42
+Search by object equality: 0
+Contains by object equality: True
 Both variance directions: value
 Exact before variant: exact
 Cast<object> of a List<string>: 2

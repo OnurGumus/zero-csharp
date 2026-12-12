@@ -184,9 +184,16 @@ namespace System
 
         int IList<T>.IndexOf(T item)
         {
-            // Check a wider argument before passing it to a typed comparer.
-            if (VariantReferenceElements && !Runtime.TypeCast.ArrayArgumentFits(Unsafe.As<object[]>(this), item))
+            // Reference arrays use object equality even when the caller
+            // searches for an object that cannot be stored in this array.
+            if (VariantReferenceElements)
+            {
+                object[] references = Unsafe.As<object[]>(this);
+                for (int i = 0; i < references.Length; i++)
+                    if (object.Equals(references[i], item))
+                        return i;
                 return -1;
+            }
             T[] items = Items;
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = 0; i < items.Length; i++)
@@ -209,9 +216,7 @@ namespace System
             // widened ICollection<T>. Check each element, including variance.
             if (VariantReferenceElements && m_pEEType != array.m_pEEType)
             {
-                object[] target = Unsafe.As<object[]>(array);
-                for (int i = 0; i < Length; i++)
-                    Runtime.TypeCast.StoreInterfaceElement(target, arrayIndex + i, Items[i], copy: true);
+                Runtime.TypeCast.CopyInterfaceElements(Unsafe.As<object[]>(this), Unsafe.As<object[]>(array), arrayIndex);
                 return;
             }
             ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(Items), array, arrayIndex);
