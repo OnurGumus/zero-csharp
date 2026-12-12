@@ -4,7 +4,7 @@
 // again. <kanban-card> is one card: it only reports what the user did with
 // it, as events.
 
-import { LitElement, html, unsafeCSS, adoptStyles } from 'https://cdn.jsdelivr.net/gh/lit/dist@3/core/lit-core.min.js';
+import { LitElement, html, unsafeCSS } from 'https://cdn.jsdelivr.net/gh/lit/dist@3.3.3/core/lit-core.min.js';
 import { openBoard } from './board.js';
 
 const headings = { todo: 'To do', doing: 'Doing', done: 'Done' };
@@ -21,18 +21,23 @@ const [boardStyles, cardStyles] = await Promise.all(['kanban-board.css', 'kanban
 // the first real render replaces it.
 const keepPrerendered = Base => class extends Base {
   createRenderRoot() {
-    if (!this.shadowRoot) return super.createRenderRoot();
-    this.prerendered = this.shadowRoot.childNodes.length > 0;
-    adoptStyles(this.shadowRoot, this.constructor.elementStyles);
-    return this.shadowRoot;
+    // Keep the initial nodes separate from any style nodes Lit installs.
+    const initial = this.shadowRoot ? [...this.shadowRoot.childNodes] : [];
+    this.shadowRoot?.replaceChildren();
+    const root = super.createRenderRoot();
+    if (initial.length) {
+      this.prerendered = initial;
+      root.prepend(...initial);
+    }
+    return root;
   }
   shouldUpdate(changed) {
     return this.ready() && super.shouldUpdate(changed);
   }
   willUpdate(changed) {
     if (this.prerendered) {
-      this.prerendered = false;
-      this.renderRoot.replaceChildren();
+      for (const node of this.prerendered) node.remove();
+      this.prerendered = undefined;
     }
     super.willUpdate(changed);
   }
@@ -44,13 +49,40 @@ class KanbanBoard extends keepPrerendered(LitElement) {
 
   // Prerendered, it draws nothing until the module has given it a board.
   ready() {
-    return this.state !== undefined || !this.prerendered;
+    return !this.broken && (this.state !== undefined || !this.prerendered);
   }
 
-  async connectedCallback() {
+  connectedCallback() {
     super.connectedCallback();
-    this.board ??= await openBoard(this.getAttribute('src') ?? 'Kanban.wasm');
-    this.state = this.board.snapshot();
+    this.loading ??= this.load();
+  }
+
+  async load() {
+    try {
+      await this.updateComplete;
+      this.board = await openBoard(this.getAttribute('src') ?? 'Kanban.wasm');
+      await this.show(this.board.snapshot());
+    } catch (error) {
+      this.failed(error);
+    }
+  }
+
+  async show(next) {
+    if (this.broken) return;
+    this.state = next;
+    await this.updateComplete;
+    await Promise.all([...this.renderRoot.querySelectorAll('kanban-card')].map(c => c.updateComplete));
+  }
+
+  failed(error) {
+    // A new Lit update can rethrow the previous render failure. Show the
+    // alert directly and leave it in place until the page is reloaded.
+    this.broken = true;
+    console.error('Kanban board', error);
+    const alert = document.createElement('p');
+    alert.setAttribute('role', 'alert');
+    alert.textContent = 'Could not display the board. Reload the page to try again.';
+    this.renderRoot.replaceChildren(alert);
   }
 
   // The one way the board changes: C# does it, Lit draws the result, and a
@@ -64,14 +96,16 @@ class KanbanBoard extends keepPrerendered(LitElement) {
   // them after the board.
   change(f) {
     const next = f(this.board);
-    const show = async () => {
-      this.state = next;
-      await this.updateComplete;
-      await Promise.all([...this.renderRoot.querySelectorAll('kanban-card')].map(c => c.updateComplete));
-    };
+    const show = () => this.show(next);
     const columns = this.renderRoot.querySelector('.columns');
-    if (columns?.startViewTransition) columns.startViewTransition(show).ready.catch(() => {});
-    else show();
+    if (columns?.startViewTransition) {
+      const transition = columns.startViewTransition(show);
+      transition.ready.catch(() => {}); // A skipped animation still updates the board.
+      Promise.all([transition.updateCallbackDone, transition.finished])
+        .catch(error => this.failed(error));
+    } else {
+      show().catch(error => this.failed(error));
+    }
     return next;
   }
 

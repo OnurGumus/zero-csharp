@@ -14,9 +14,9 @@
   <!-- The page again, with the starting board in it. -->
   <Target Name="Prerender" AfterTargets="ZeroWasmPage">
     <PropertyGroup>
-      <PageFrom>"$(MSBuildProjectDirectory)/wwwroot"</PageFrom>
-      <PageTo>"$(TargetDir)wasm"</PageTo>
+      <PageFrom>$(MSBuildProjectDirectory)/wwwroot</PageFrom>
+      <PageTo>$(TargetDir)wasm</PageTo>
     </PropertyGroup>
-    <Exec Command="dotnet run --project prerender -- $(PageFrom) $(PageTo)" />
+    <Exec Command="dotnet run --project prerender -- &quot;$(PageFrom)&quot; &quot;$(PageTo)&quot;" />
   </Target>
 </Project>
