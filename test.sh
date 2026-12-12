@@ -100,6 +100,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallBarriers
     SmallLayouts
     SmallUnaligned
     SmallTypeShapes
@@ -985,6 +986,23 @@ run_all() {
             failures=$((failures + 1))
         else
             echo "ok   Fibers hog (stopped, as it must be)"
+        fi
+    fi
+
+    # A single-threaded run cannot detect a missing or reversed fence.
+    # Check the actual IR compiled for each half of the publication sample.
+    if [[ "$target" = pico2 || "$target" = r4 ]] && [[ " ${samples[*]} " == *" SmallBarriers "* ]]; then
+        ir=bin/$target/obj/SmallBarriers
+        if awk '
+            /^define / { method = $0 }
+            /fence release/ && method ~ /__Publish\(/ { published = 1 }
+            /fence acquire/ && method ~ /__ReadPublished\(/ { readBack = 1 }
+            END { exit !(published && readBack) }
+        ' "$ir"/*.ll; then
+            echo "ok   SmallBarriers IR (release before publication, acquire on read)"
+        else
+            echo "FAIL SmallBarriers IR: expected release in Publish and acquire in ReadPublished (see $ir/*.ll)"
+            failures=$((failures + 1))
         fi
     fi
 
