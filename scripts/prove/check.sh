@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Proves the properties in specs/Specs.cs for every input, with Z3: see
-# Program.cs for what a spec is and what is checked.
+# Runs DotNetProve on the C# and F# specs compiled against zerocore.
 #
 # zerocore is built once per way build.sh builds it (build.sh's --all list),
 # because fallbacks live under #if WASM, LLP64 and the rest. The host build
@@ -13,30 +12,16 @@
 # Env:    PROVE_VARIANTS  only these builds ("host c64 fsharp"; default all)
 #         PROVE_TIMEOUT   seconds Z3 gets per question (default 300; out of
 #                        time counts as a failure)
-# Needs:  the .NET 10 SDK (or newer) and z3 on PATH, or in $Z3
+#         DOTNET_PROVE_DLL  use a prebuilt DotNetProve.dll instead of the pinned source
+# Needs:  Git, the .NET 10 SDK (or newer) and z3 on PATH, or in $Z3
 #         (pip install z3-solver, brew install z3, apt install z3).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
 z3=${Z3:-$(command -v z3 || true)}
 [ -n "$z3" ] || { echo "z3 not found: pip install z3-solver, or set Z3"; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-
-# Built outside the repository: its Directory.Build.props makes every
-# project a zero-mode one.
-cp "$here"/Program.cs "$work/"
-cat > "$work/Prove.csproj" <<'PROJ'
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>disable</Nullable>
-    <RollForward>Major</RollForward>
-  </PropertyGroup>
-</Project>
-PROJ
-dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 2; }
 
 status=0
 ran=0
@@ -57,14 +42,44 @@ in_fs() {
     grep -qE -- "^[[:space:]]*(let|and|member|static member|override|default)[[:space:]]+((inline|rec|private|internal)[[:space:]]+)*([A-Za-z_][A-Za-z0-9_]*\.)?$1\b" \
         "$here"/specs-fs/*.fs
 }
+spec=${1:-}
 csharp=1
-if [ -n "${1:-}" ]; then
-    in_cs "$1" || csharp=
-    if [ -z "$csharp" ] && ! in_fs "$1"; then
-        echo "FAIL no spec named $1" >&2
+if [ -n "$spec" ]; then
+    in_cs "$spec" || csharp=
+    if [ -z "$csharp" ] && ! in_fs "$spec"; then
+        echo "FAIL no spec named $spec" >&2
         exit 1
     fi
 fi
+
+# Use the same revision in CI and locally, even with edits in a sibling
+# checkout. Build outside this repo to avoid its zero-mode Directory.Build.props.
+prover=${DOTNET_PROVE_DLL:-}
+if [ -z "$prover" ]; then
+    revision=b0fa08e34f99487738b37243398c3711515bc271
+    source_repo=https://github.com/OnurGumus/DotNetProve.git
+    if git -C "$repo/../DotNetProve" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        source_repo="$repo/../DotNetProve"
+    fi
+    git init -q "$work/engine"
+    git -C "$work/engine" fetch -q --no-tags --depth=1 "$source_repo" "$revision" || {
+        echo "Cannot fetch DotNetProve $revision. Set DOTNET_PROVE_DLL to a local build to run offline." >&2
+        exit 2
+    }
+    git -C "$work/engine" checkout -q --detach "$revision"
+    dotnet build "$work/engine/src/DotNetProve/DotNetProve.csproj" -c Release -o "$work/out" -v quiet -nologo \
+        > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 2; }
+    prover="$work/out/DotNetProve.dll"
+elif [ ! -f "$prover" ]; then
+    echo "DOTNET_PROVE_DLL not found: $prover" >&2
+    exit 2
+fi
+
+prove() {
+    local widths=$1
+    shift
+    PROVE_ONLY="$spec" PROVE_WIDTHS="$widths" dotnet "$prover" --raw "$z3" "$@"
+}
 while read -r variant defines widths; do
     case " ${PROVE_VARIANTS:-$variant} " in *" $variant "*) ;; *) continue ;; esac
     [ -n "$csharp" ] || continue
@@ -75,8 +90,7 @@ while read -r variant defines widths; do
         || { cat "$work/specs.log"; exit 2; }
     echo "== zerocore for $variant${defines:+ ($defines)}"
     ran=$((ran + 1))
-    PROVE_ONLY=${1:-} PROVE_WIDTHS=$widths dotnet "$work/out/Prove.dll" "$z3" \
-        "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
+    prove "$widths" "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
 done <<'VARIANTS'
 host - 32,64
 llp64 LLP64 64
@@ -89,9 +103,8 @@ VARIANTS
 # The F# specs, against zerocore (the host build) as F# programs compile:
 # fsharp/build-core.sh's first steps, zerocore as System.Runtime.dll, its
 # shim and the small FSharp.Core. Once, as "fsharp".
-if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || in_fs "$1"; }; then
+if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "$spec" ] || in_fs "$spec"; }; then
     fs=$work/fsharp
-    repo=$(cd "$here/../.." && pwd)
     # The SDK fsharp/build-core.sh would use: ZERO_FSHARP_SDK, or the newest.
     sdk=${ZERO_FSHARP_SDK:-$(dotnet --list-sdks | awk '{v = $1; d = $2} END {if (v != "") {gsub(/[][]/, "", d); print d "/" v}}')}
     if [ -z "$sdk" ] || [ ! -f "$sdk/FSharp/fsc.dll" ]; then
@@ -118,8 +131,7 @@ if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || i
     } > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
     echo "== F# (zerocore for host)"
     ran=$((ran + 1))
-    PROVE_ONLY=${1:-} PROVE_WIDTHS=32,64 dotnet "$work/out/Prove.dll" "$z3" \
-        "$fs/System.Runtime.dll" "$fs/FSharp.Core.dll" "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
+    prove 32,64 "$fs/System.Runtime.dll" "$fs/FSharp.Core.dll" "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
 fi
 # Leave zerocore's editor build as it was.
 dotnet build "$here/specs/Specs.csproj" -v quiet -nologo > /dev/null 2>&1 || true

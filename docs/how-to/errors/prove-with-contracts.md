@@ -13,9 +13,9 @@ is *any* input that breaks the code.
 .NET had an answer once. Code Contracts let a method say what it needs (`Contract.Requires`) and what
 it promises (`Contract.Ensures`), and its static checker, `cccheck`, tried to prove those for every
 input. The tools stopped with .NET Framework; the `System.Diagnostics.Contracts` API is still in
-.NET 11, but nothing reads it. Here the same API is in zerocore, and the repository's prover,
-`scripts/prove`, checks it again: it reads the compiled IL, turns it into a formula and asks the Z3
-solver for an input that breaks it. When there is one, it names it.
+.NET 11. Here the same API is in zerocore. The repository uses
+[DotNetProve](https://github.com/OnurGumus/DotNetProve) to read the compiled IL, turn it into
+a formula and ask Z3 for an input that breaks the contract. When there is one, it names it.
 
 ```text
   tests and fuzzing                     scripts/prove
@@ -27,8 +27,8 @@ solver for an input that breaks it. When there is one, it names it.
   failing input it tried                e.g. v = 2147483648 (0x80000000)
 ```
 
-The `Contract` API comes with SDK 0.22.0. The prover is a tool in the repository, not in
-the SDK (see [Run it](#run-it)).
+The `Contract` API comes with SDK 0.22.0. The repository's
+[`check.sh` script](#run-it) builds the prover separately.
 
 ## Write a contract
 
@@ -235,9 +235,9 @@ prover proves every contract a proof relied on, and a proof that relied on one t
 reported as "relies on the contract of X", not as proved. Give a method the `Ensures` its callers
 need, often the exact result (`Contract.Result<int>() == ...`).
 
-`Contract.Assert` is checked and `Contract.Assume` assumed; both hold on the way in only, as
-`Requires` does. The other members (`Invariant`, `ForAll`, `Exists`, `ValueAtReturn` and the rest)
-aren't understood: a proof that reaches one is reported as skipped.
+The prover checks `Contract.Assert` and assumes `Contract.Assume`. In a contract block both
+apply on entry, as `Requires` does. A proof that reaches an unsupported contract member
+reports the reason it was skipped.
 
 ## Objects, arrays, records and null
 
@@ -324,6 +324,10 @@ say about it, not which object it is.
 An open hierarchy can have classes in assemblies the proof doesn't read. A type test or a virtual
 call that depends on the object's real class is skipped there.
 
+With zerocore, the prover can also follow a call through an internal interface when it knows
+all the implementations. Public interfaces stay open. On .NET, dynamic casts and COM can
+supply implementations at runtime, so even internal interfaces stay open.
+
 ## In F#
 
 The same contracts work from F#: `[Conditional]` applies to F# calls too. The prover's F# specs
@@ -337,11 +341,9 @@ taken as not null, since F# can't make them null (but with `Unchecked.defaultof`
 
 ## What it can't prove
 
-- **Floating point.** `float` and `double` aren't modelled; a spec that reaches one is
-  reported as skipped, with what stopped it, and a skipped spec fails the run.
-- **Fields that hold strings or arrays**, arrays of anything but numbers, static fields that hold
-  objects, type tests and virtual calls on an open hierarchy, and generic types other than
-  `Span<T>`: skipped too.
+- **Unsupported operations.** These include arrays of objects and virtual calls that need an
+  unknown implementation. See [DotNetProve's support guide](https://github.com/OnurGumus/DotNetProve/blob/main/docs/support.md)
+  for the limits on strings, arrays, floating point and other types.
 - **Linked data passed in.** At most 4 objects of a type are modelled (above), so walking a list a
   proof is given fails.
 - **Long loops.** Loops are unrolled up to 160 visits of each instruction, and loops over a span
@@ -358,22 +360,24 @@ scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
 ```
 
-It needs the .NET 10 SDK or newer and `z3` on `PATH`, or its path in `Z3`
-(`pip install z3-solver`, `brew install z3` or `apt install z3`). zerocore is built once per way
+It needs Git, the .NET 10 SDK or newer and `z3` on `PATH`, or its path in `Z3`.
+CI uses `pip install z3-solver==5.5.0.0`. The script builds the exact DotNetProve commit
+pinned in `scripts/prove/check.sh` in a temporary directory. It reads the commit from a
+sibling `../DotNetProve` clone if available, otherwise it fetches it from GitHub. Local
+edits in the sibling checkout do not change the proof. To test a different build or run
+offline, set `DOTNET_PROVE_DLL` to the path of a built `DotNetProve.dll`.
+
+zerocore is built once per way
 `build.sh` builds it, because the fallbacks live under `#if WASM`, `C64` and the rest: `host` (with
 32- and 64-bit native integers), `llp64`, `wasm`, `dos`, `c64`, `arm`, `cx16`, and `fsharp` for the
 F# specs. `PROVE_VARIANTS` picks some of them, a spec name as the argument picks one spec (and the
 contracts it relies on), and `PROVE_TIMEOUT` sets the seconds Z3 gets per question (300 by default;
-out of time counts as a failure). The exit code is 1 when a spec fails or is skipped.
+out of time counts as a failure). An unexpected failure or skip exits with code 1.
 
-For now this is a repository tool. The specs live in `scripts/prove/specs/` (C#) and
-`scripts/prove/specs-fs/` (F#), compiled against zerocore with `CONTRACTS_FULL` defined, and
-`check.sh` doesn't run in CI yet. Under the script, the prover is one program,
-`dotnet Prove.dll <z3> <assembly.dll> ... <specs.dll>`: it follows calls into the assemblies listed
-and proves the specs and contracts in the last one. Pointing it at your own code means building that
-code against zerocore, as `specs/Specs.csproj` does, which the SDK doesn't do for you; nobody has
-tried it on a program outside the repository yet. To prove something of your own today, write the
-spec next to the others.
+CI runs the same script for each variant. Add your own specs to `scripts/prove/specs/` (C#)
+or `scripts/prove/specs-fs/` (F#). The script builds them against zerocore with
+`CONTRACTS_FULL` defined and calls DotNetProve with `--raw`. This supplies the exact
+zerocore assemblies for that target and puts the specs assembly last.
 
 For the checks that run in every build, without Z3, see
 [Let the build check your code](check-at-build-time.html).
