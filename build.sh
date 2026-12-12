@@ -148,6 +148,7 @@ ALL_SAMPLES=(
     Processes
     Directories
     Dice
+    RandomApi
     Pipe
     WordCount
     Env
@@ -257,6 +258,7 @@ DOS_SAMPLES=(
     Faults
     ScratchCatches
     Dice
+    RandomApi
     Pipe
     Env
     Strings
@@ -427,6 +429,7 @@ ARM_SAMPLES=(
     Catches
     ScratchCatches
     Dice
+    RandomApi
     Pipe
     Env
     Strings
@@ -512,6 +515,7 @@ R4_SAMPLES=(
     Core
     Bits
     Dice
+    RandomApi
     Pipe
     Env
     QuizStep1

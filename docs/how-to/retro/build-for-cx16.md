@@ -530,7 +530,7 @@ For `PcmDemo` it measures the pitch and length of each sound, the speaker and th
 - **`Clock.Monotonic`:** the jiffies since power-on, plus a start somewhere in the first second, taken
   from the hardware's random bits (a monotonic clock's origin is up to the machine). That is what makes
   `Random.FromClock()` give different numbers on every run, even on a machine whose clock isn't set.
-- **`CX16.Entropy`:** 24 random bits from the KERNAL, for a seed: `new Random((ulong)CX16.Entropy)`.
+- **`CX16.Entropy`:** 24 random bits from the KERNAL, for a seed: `new SeededRandom((ulong)CX16.Entropy)`.
 
 `samples/ClockSeed.cs` tests these; it sets the clock and puts the time back (to the second).
 

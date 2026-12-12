@@ -86,8 +86,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 - [Work with dates and times](system/work-with-dates-and-times.html): `DateTime`, `DateTimeOffset`,
   `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET; reading ISO 8601 dates, `Stopwatch`,
   and `Clock` for small targets.
-- [Use random numbers](system/use-random-numbers.html): `Random` with .NET's methods, as a struct passed by
-  `ref`, giving the same numbers on every target.
+- [Use random numbers](system/use-random-numbers.html): `Random.Shared`, signed seeds and
+  reproducible xoshiro sequences with `SeededRandom`.
 
 ## [Network and security](network/index.html)
 

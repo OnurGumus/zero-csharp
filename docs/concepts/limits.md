@@ -23,7 +23,6 @@ libraries to `lib/`'s.
 | The thread pool | `Task.Run` starts a fiber on the same thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
 | Generic variance | Implicit interface calls work by default except on C64, Commander X16 and Uno R4. Runtime casts that need variance still stop the program. | [Enable variant dispatch](what-works.html#casts-and-variance), use the exact type or call `list.Cast<object>()` |
 | Boxing a `Nullable<T>` (`object o = (int?)5`) | Stops the program | Keep it unboxed; test `HasValue` |
-| `Random`, `Random.Shared` | `Random` is a struct with .NET's method names; `new Random()` gives the same numbers on every run, and there is no `Shared` | Pass it by `ref`; `Random.FromClock()` for numbers that change ([Use random numbers](../how-to/system/use-random-numbers.html)) |
 | `HttpClient` | Not there | [`SslStream`](../how-to/network/use-https.html) over a `TcpClient` |
 | `PriorityQueue`, `LinkedList`, `SortedDictionary` | Not there; `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` are | `ArenaPriorityQueue`, `ArenaLinkedList` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
 | `Avx2.IsSupported` checked at run time | A constant, decided when building | `ZeroInstructionSet` (`-m`): [Use SIMD](../how-to/speed/use-simd.html) |
