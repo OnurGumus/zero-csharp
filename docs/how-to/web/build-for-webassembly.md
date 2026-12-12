@@ -46,7 +46,7 @@ public static int Main(string[] args)
 From SDK 0.22.0 on, a project builds it for WebAssembly with `ZeroTarget=wasm`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>

@@ -6,7 +6,7 @@ index: 6
 # Compression, caching and HTTP
 
 To create a ZIP, keep a value between requests or fetch a web page, add the
-package you need to your C# or F# project. Each is a separate zero03 library.
+package you need to your C# or F# project with SDK 0.23.0 or later. Each is a separate zero03 library.
 Use the same NuGet source and version as the SDK. For a local build,
 `sdk/pack.sh` puts the SDK and the libraries in `sdk/feed/`.
 
