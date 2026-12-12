@@ -760,8 +760,8 @@ public partial struct Arena
     public static void Scratch(ScratchAction action)
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        action(new ScratchScope(thread));
-        LeaveScratch(thread, mark);
+        try { action(new ScratchScope(thread)); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, with a state the action can read and change, passed by ref.</summary>
@@ -769,17 +769,16 @@ public partial struct Arena
         where TState : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        action(new ScratchScope(thread), ref state);
-        LeaveScratch(thread, mark);
+        try { action(new ScratchScope(thread), ref state); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, returning the action's result, which can't come from the scope's memory.</summary>
     public static TResult Scratch<TResult>(ScratchFunc<TResult> func)
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        TResult result = func(new ScratchScope(thread));
-        LeaveScratch(thread, mark);
-        return result;
+        try { return func(new ScratchScope(thread)); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, with a state and a result.</summary>
@@ -787,9 +786,8 @@ public partial struct Arena
         where TState : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        TResult result = func(new ScratchScope(thread), ref state);
-        LeaveScratch(thread, mark);
-        return result;
+        try { return func(new ScratchScope(thread), ref state); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>
@@ -802,8 +800,8 @@ public partial struct Arena
         where TInput : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        action(new ScratchScope(thread), input);
-        LeaveScratch(thread, mark);
+        try { action(new ScratchScope(thread), input); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     /// <summary>The same, returning the action's result.</summary>
@@ -811,9 +809,8 @@ public partial struct Arena
         where TInput : allows ref struct
     {
         ScratchThread* thread = EnterScratch(out Mark mark);
-        TResult result = func(new ScratchScope(thread), input);
-        LeaveScratch(thread, mark);
-        return result;
+        try { return func(new ScratchScope(thread), input); }
+        finally { LeaveScratch(thread, mark); }
     }
 
     static ScratchThread* EnterScratch(out Mark mark)
@@ -856,15 +853,10 @@ public partial struct Arena
     [MethodImpl(MethodImplOptions.NoInlining)]
     static ScratchThread* CreateOwnScratch()
     {
-        // The arena throws rather than return null, and Create frees what it
-        // made before it throws. A ScratchMaxCapacity too small for the
-        // ScratchThread itself (a few dozen bytes) would lose that tiny
-        // arena on each try: hiding the marks here to stop the program
-        // instead cost every program with a scratch arena 400 bytes on the C64.
         Arena arena = Create(ScratchBlockSize, "scratch", throwOnOutOfMemory: true,
             maxCapacity: ScratchMaxCapacity);
-        KeptForGood(arena);
         ScratchThread* thread = NewScratchThread(arena);
+        KeptForGood(arena);
         // For Catch.Run: see ScratchForCatch.
         ScratchForCatch.s_instance = ArenaScratchForCatch.Instance;
         unsafe
@@ -880,9 +872,38 @@ public partial struct Arena
     // GuardOverruns), so the key can tag the address's lowest bit.
     static ScratchThread* NewScratchThread(Arena arena)
     {
-        ScratchThread* thread = arena.Alloc<ScratchThread>();
-        unsafe { thread->Arena = arena; } // SAFETY: the arena throws rather than return null
-        return thread;
+        // A tiny budget or buffer may fit the arena but not its first
+        // allocation. Destroy before throwing, even when Catch.Run jumps
+        // past cleanup and the caller never gets a ScratchThread.
+        unsafe
+        {
+            // SAFETY: a fresh arena, still private to this call.
+            ScratchThread* thread;
+#if !ZERO_DOTNET
+            // Without Catch.Run an allocation failure always stops the
+            // program. Keep the cleanup path out of small programs.
+            if (System.Runtime.CatchFrames.s_outOfMemory == null)
+                thread = arena.Alloc<ScratchThread>();
+            else
+#endif
+            {
+                arena._state->ThrowOnOutOfMemory = false;
+                thread = arena.Alloc<ScratchThread>();
+                if (thread == null)
+                {
+                    string name = arena.Name;
+                    bool buffer = arena._state->InBuffer;
+                    bool capped = arena._state->MaxCapacity != 0;
+                    arena.Destroy();
+                    System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
+                    FailNamed(name, buffer ? "Arena: out of memory (its buffer is full)" :
+                        capped ? "Arena: out of memory (it reached its maxCapacity)" : "Arena: out of memory");
+                }
+                arena._state->ThrowOnOutOfMemory = true;
+            }
+            thread->Arena = arena;
+            return thread;
+        }
     }
 
     static void CreateScratchKey()
@@ -1038,6 +1059,9 @@ public partial struct Arena
             // SAFETY: nothing uses the arena's memory any more (see
             // ScratchAfterCatch); the copy of Arena outlives the ScratchThread.
             Arena arena = own->Arena;
+            // Reset invalidates own. If rebuilding the record throws,
+            // a later call must see an empty key.
+            SwapScratch(null);
             arena.Reset();
             ScratchThread* thread = NewScratchThread(arena);
             if (Platform.pthread_setspecific(s_scratchKey, thread) != 0)
@@ -1066,8 +1090,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            action(new ScratchScope(thread));
-            LeaveBuffer(thread, previous);
+            try { action(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1081,8 +1105,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            action(new ScratchScope(thread), ref state);
-            LeaveBuffer(thread, previous);
+            try { action(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1095,9 +1119,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            TResult result = func(new ScratchScope(thread));
-            LeaveBuffer(thread, previous);
-            return result;
+            try { return func(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1111,9 +1134,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            TResult result = func(new ScratchScope(thread), ref state);
-            LeaveBuffer(thread, previous);
-            return result;
+            try { return func(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1127,8 +1149,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            action(new ScratchScope(thread), input);
-            LeaveBuffer(thread, previous);
+            try { action(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1142,9 +1164,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            TResult result = func(new ScratchScope(thread), input);
-            LeaveBuffer(thread, previous);
-            return result;
+            try { return func(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1170,8 +1191,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            action(new ScratchScope(thread));
-            LeaveBuffer(thread, previous);
+            try { action(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1186,8 +1207,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            action(new ScratchScope(thread), ref state);
-            LeaveBuffer(thread, previous);
+            try { action(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1201,9 +1222,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            TResult result = func(new ScratchScope(thread));
-            LeaveBuffer(thread, previous);
-            return result;
+            try { return func(new ScratchScope(thread)); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1218,9 +1238,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            TResult result = func(new ScratchScope(thread), ref state);
-            LeaveBuffer(thread, previous);
-            return result;
+            try { return func(new ScratchScope(thread), ref state); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1235,8 +1254,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            action(new ScratchScope(thread), input);
-            LeaveBuffer(thread, previous);
+            try { action(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1251,9 +1270,8 @@ public partial struct Arena
 #endif
         {
             ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-            TResult result = func(new ScratchScope(thread), input);
-            LeaveBuffer(thread, previous);
-            return result;
+            try { return func(new ScratchScope(thread), input); }
+            finally { LeaveBuffer(thread, previous); }
         }
     }
 
@@ -1302,9 +1320,9 @@ public partial struct Arena
         }
     }
 
-    // Puts back the thread's scratch state EnterBuffer found. The buffer's
-    // arena needs no Restore or Destroy: nothing of it is used
-    // again, and it owns no memory.
+    // Real .NET runs finally blocks even on a throw. Release the handles
+    // while the stack frame (or the pin on a caller's buffer) is still live.
+    // Zero-mode throws skip finally and use ScratchAfterCatch instead.
     static void LeaveBuffer(ScratchThread* thread, void* previous)
     {
         unsafe
@@ -1318,9 +1336,17 @@ public partial struct Arena
                 ((ScratchThread*)key)->Buffer = (ScratchThread*)previous;
             else
                 SwapScratch(previous);
+#if ZERO_DOTNET
+            // The buffer belongs to the caller, the GC handles and their
+            // backing storage to the arena. Destroy through a local copy.
+            Arena arena = thread->Arena;
+            arena.Destroy();
+#endif
         }
     }
 
+    // Share the restore code across callbacks on small targets.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     static void LeaveScratch(ScratchThread* thread, Mark mark)
     {
         // SAFETY: only the scope and its lists and text allocate from the
@@ -1339,9 +1365,8 @@ public partial struct Arena
     // Each thread's format buffer (OpenFormatScope): objects are bumped in
     // [Start, End); Outer is where they went before the scope, for a
     // ToString of the program's and for what doesn't fit. Made on a thread's
-    // (or fiber's) first printf, from malloc, and kept: a thread that ends
-    // leaves its buffer behind, as it would its own heap objects; a fiber's
-    // goes when it ends.
+    // (or fiber's) first printf and released at thread or fiber exit,
+    // unless a throw left a scope open (see FormatBuffers.Free).
     internal struct FormatBuffer
     {
         internal byte* Start;
@@ -1351,7 +1376,6 @@ public partial struct Arena
         internal int Depth;
     }
 
-    [ThreadStatic] static FormatBuffer* t_formatBuffer;
 
     // Fibers (Fibers.cs) each have a buffer of their own, made on their
     // first printf: a fiber can wait inside a format scope (in a value's
@@ -1365,10 +1389,42 @@ public partial struct Arena
     {
         internal static delegate*<void*, void*> s_swap;
 
+        // Threaded targets need a key with a destructor. A single-threaded
+        // target only switches this pointer when switching fibers.
+        static FormatBuffer* s_single;
+        static nuint s_key;
+        static int s_ready;
+
+        [UnmanagedCallersOnly]
+        static void Destroy(void* buffer) => Free(buffer);
+
+        internal static FormatBuffer* Current()
+        {
+            if (!ThreadsChecked)
+                return s_single;
+            unsafe
+            {
+                if (Volatile.Read(ref s_ready) != 2)
+                {
+                    if (Interlocked.CompareExchange(ref s_ready, 1, 0) == 0)
+                    {
+                        nuint key = 0;
+                        // SAFETY: the key holds only a live FormatBuffer or null.
+                        if (Platform.pthread_key_create(&key, (void*)(delegate* unmanaged<void*, void>)&Destroy) != 0)
+                            Environment.FailFast("Arena.OpenFormatScope: no thread-local key");
+                        s_key = key;
+                        Volatile.Write(ref s_ready, 2);
+                    }
+                    while (Volatile.Read(ref s_ready) != 2) { }
+                }
+                return (FormatBuffer*)Platform.pthread_getspecific(s_key);
+            }
+        }
+
         // A fiber's buffer once the fiber has ended: freed, unless a throw
         // jumped out of a scope in it (Depth above 0). Objects made there
         // may still be in use (an exception Catch.Run handed back, passed on
-        // to another fiber), so it stays, as a thread's does.
+        // to another fiber), so it stays.
         internal static void Free(void* buffer)
         {
             unsafe
@@ -1389,8 +1445,19 @@ public partial struct Arena
         // Puts buffer (null: none yet) in place, and returns what was there.
         internal static void* Swap(void* buffer)
         {
-            void* previous = t_formatBuffer;
-            t_formatBuffer = (FormatBuffer*)buffer;
+            void* previous = Current();
+            if (!ThreadsChecked)
+                s_single = (FormatBuffer*)buffer;
+            else
+            {
+                // SAFETY: Current initialized the key. The scheduler owns
+                // switched-out buffers, the key owns the current one.
+                unsafe
+                {
+                    if (Platform.pthread_setspecific(s_key, buffer) != 0)
+                        Environment.FailFast("Arena.OpenFormatScope: can't keep the thread's buffer");
+                }
+            }
             return previous;
         }
     }
@@ -1450,7 +1517,7 @@ public partial struct Arena
         {
             // SAFETY: the buffer is this thread's alone; scopes open and close
             // in reverse order, each putting back what it found.
-            FormatBuffer* buffer = t_formatBuffer;
+            FormatBuffer* buffer = FormatBuffers.Current();
             if (buffer == null)
             {
                 nuint size = FormatBufferSize;
@@ -1462,7 +1529,7 @@ public partial struct Arena
                 buffer->Ptr = buffer->Start;
                 buffer->End = buffer->Start + size;
                 buffer->Depth = 0;
-                t_formatBuffer = buffer;
+                FormatBuffers.Swap(buffer);
                 FormatBuffers.s_swap = &FormatBuffers.Swap;
             }
             // The outermost scope starts from an empty buffer. (After a throw

@@ -297,6 +297,10 @@ public static class Program
         InBuffer();
         ObjectScopeEdges();
         WithGuardPages();
+        CheckDiagnostics();
+#if ZERO_DOTNET
+        CheckHandles();
+#endif
 
         // docs:debug-checks
         // Debugging aid: arenas created while DebugChecks is on fill freed memory
@@ -321,6 +325,123 @@ public static class Program
         Arena.DebugChecks = false;
         return 0;
     }
+
+    static void CheckDiagnostics()
+    {
+        Arena.LeakChecks = true;
+        Arena.GuardUnderruns = true;
+        nuint alignment = Arena.GuardUnderruns ? 65536u : 16u;
+        Arena frame = Arena.Create(256, "diagnostics");
+        Arena other = Arena.Create(256, "second");
+        Arena.GuardUnderruns = false;
+        Arena.GuardPages = false;
+        // Existing guarded arenas must still be able to obtain new pages.
+        unsafe
+        {
+            byte* data = (byte*)frame.Alloc(17, align: alignment);
+            if (data == null || ((nuint)data & (alignment - 1)) != 0)
+                Environment.FailFast("guard page alignment");
+            data[0] = data[16] = 1;
+            frame.Reset(false);
+            using (frame.AssertNoGrowth())
+            using (Arena.GuardHeapAllocations())
+            using (Arena.GuardHeapAllocations())
+            {
+                using var temp = frame.OpenScope();
+                frame.AllocArray<int>(8);
+#if !ZERO_DOTNET
+                using var objects = frame.OpenObjectScope();
+                Opaque(new int[5]);
+#endif
+            }
+            Arena.LeakChecks = false;
+            frame.Destroy();
+            other.Destroy();
+        }
+        Arena.AssertNoLeaks();
+    }
+
+#if ZERO_DOTNET
+    static WeakReference s_weak;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Hold(scoped ScratchScope scratch, bool fail)
+    {
+        var value = new object();
+        s_weak = new WeakReference(value);
+        scratch.RefList<object>().Add(value);
+        if (fail)
+            throw new InvalidOperationException();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static WeakReference FailedName()
+    {
+        string name = new string('n', 32);
+        var weak = new WeakReference(name);
+        if (Arena.Create(nuint.MaxValue, name).IsCreated)
+            Environment.FailFast("impossible block size");
+        return weak;
+    }
+
+    static void CheckHandles()
+    {
+        WeakReference name = FailedName();
+        for (int i = 0; i < 6; i++)
+        {
+            bool fail = i >= 3;
+            try
+            {
+                if (i % 3 == 0)
+                    Arena.Scratch<bool>(fail, Hold);
+                else if (i % 3 == 1)
+                    Arena.ScratchOnStack<bool>(2048, fail, Hold);
+                else
+                    unsafe { Arena.Scratch<bool>(new byte[2048], fail, Hold); }
+                if (fail)
+                    Environment.FailFast("missing scratch exception");
+            }
+            catch (InvalidOperationException) when (fail) { }
+            GC.Collect();
+            if (s_weak.IsAlive || name.IsAlive)
+                Environment.FailFast("an arena kept a GC handle after cleanup");
+        }
+
+        // This budget holds the list, with no space for a spare handle table.
+        Arena tiny = Arena.Create(64, maxCapacity: 64);
+        var list = RefList<string>.Create(tiny, 1);
+        for (int round = 0; round < 2; round++)
+        {
+            using var check = round == 0 ? default : tiny.AssertNoGrowth();
+            for (int i = 0; i < 1000; i++)
+            {
+                for (int n = 0; n < 4; n++)
+                    if (!list.Add("item"))
+                        Environment.FailFast("list unexpectedly full");
+                if (list.Add("extra"))
+                    Environment.FailFast("list exceeded capacity");
+                list.Clear();
+            }
+        }
+        unsafe { tiny.Destroy(); }
+
+        Arena bounded = Arena.Create(1024, maxCapacity: 1024);
+        var map = RefDict<int, string>.Create(bounded, 4);
+        if (!map.Set(1, "item") || !map.Remove(1))
+            Environment.FailFast("map warm-up failed");
+        using (bounded.AssertNoGrowth())
+        {
+            for (int i = 0; i < 1000; i++)
+            {
+                map.Set(1, "item");
+                map.Set(1, null);
+                map.Set(1, "updated");
+                map.Remove(1);
+            }
+        }
+        unsafe { bounded.Destroy(); }
+    }
+#endif
 
     // Correct code must run the same with guard pages on: what a scope frees
     // is taken away, and everything older stays readable. (On a system
@@ -588,6 +709,7 @@ public static class Program
         unsafe { p->X = 3; } // SAFETY: p points at a Point in the buffer.
         Console.WriteLine($"FromBuffer 1024: capacity {local.Capacity}, 2000 bytes {(local.Alloc(2000) != null ? "allocated" : "refused")}");
         local.Dump();
+        unsafe { local.Destroy(); } // Release the name handle on .NET.
     }
 
     // Returns its argument, out of the compiler's sight, so that `+` in Main

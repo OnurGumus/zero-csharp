@@ -25,6 +25,7 @@ namespace System.Runtime
             public void* Context;
             public nint WaitingFor;
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
+            public bool GuardHeap;
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
@@ -58,10 +59,51 @@ namespace System.Runtime
         /// </summary>
         public static void* AllocateFromHeap(nuint size)
         {
+            CheckHeapGuard();
             System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
             if (AllocationReport.Enabled)
                 return AllocationReport.Allocate(size);
             return Platform.calloc(1, size);
+        }
+
+        // Only a program that enables the guard links its failure path.
+        // Never keep guard state in the allocator context: object scopes
+        // and static constructors temporarily replace that context.
+        private static delegate*<void> s_checkHeap;
+
+        internal static void CheckHeapGuard()
+        {
+            if (s_checkHeap != null)
+                s_checkHeap();
+        }
+
+        internal static bool BeginHeapGuard()
+        {
+            s_checkHeap = &CheckHeap;
+            bool previous = HeapGuardActive;
+            HeapGuardActive = true;
+            return previous;
+        }
+
+        // Saved and restored around a fiber switch and a Catch.Run jump.
+        internal static bool HeapGuardActive
+        {
+            get
+            {
+                Setting* setting = s_checkHeap == null ? null : (Setting*)CurrentSetting();
+                return setting != null && setting->GuardHeap;
+            }
+            set
+            {
+                if (s_checkHeap != null && value != HeapGuardActive)
+                    ((Setting*)CurrentThreadRecord())->GuardHeap = value;
+            }
+        }
+
+        private static void CheckHeap()
+        {
+            if (HeapGuardActive)
+                Environment.FailFast("Arena.GuardHeapAllocations: an object would be allocated on the heap");
         }
 
         // Gives back an object that came from calloc (made with no allocator
@@ -84,12 +126,30 @@ namespace System.Runtime
                 Platform.free(memory);
         }
 
+        // A thread can end with an allocator still installed. Drop both
+        // its fast-path count and the record owned by this key.
+        [System.Runtime.InteropServices.UnmanagedCallersOnly]
+        private static void FreeSetting(void* value)
+        {
+            if (((Setting*)value)->Allocate != null)
+                System.Threading.Interlocked.Decrement(ref s_threadsWithSetting);
+            // A fiber hands the thread its own list back before exit.
+            // The current list came from calloc in Arena.Held.
+            if (((Setting*)value)->Claims != null)
+                Platform.free(((Setting*)value)->Claims);
+            Platform.free(value);
+        }
+
         private static void CreateKey()
         {
             if (System.Threading.Interlocked.CompareExchange(ref s_keyState, Creating, NoKey) == NoKey)
             {
                 nuint key = 0;
-                if (Platform.pthread_key_create(&key, null) != 0)
+                void* destructor = null;
+#if !WASM
+                destructor = (delegate* unmanaged<void*, void>)&FreeSetting;
+#endif
+                if (Platform.pthread_key_create(&key, destructor) != 0)
                     Environment.FailFast("ObjectAllocator: no thread-local key");
                 s_key = key;
                 System.Threading.Volatile.Write(ref s_keyState, Ready);

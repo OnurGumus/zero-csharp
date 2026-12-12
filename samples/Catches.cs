@@ -200,6 +200,20 @@ public static class Program
 
     public static int Main()
     {
+        // The first scratch allocation must release its arena if the
+        // thread record doesn't fit. A later attempt can try again.
+        Arena.LeakChecks = true;
+        Arena.ScratchMaxCapacity = 1;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            Exception failure = Catch.Run(static () => Arena.Scratch(static s => { }));
+            if (!(failure is OutOfMemoryException))
+                Environment.FailFast("expected scratch initialization to fail");
+            Arena.AssertNoLeaks();
+        }
+        Arena.ScratchMaxCapacity = 0;
+        Arena.LeakChecks = false;
+
         // Nothing thrown: null.
         int ran = 0;
         Check(Catch.Run(() => ran++) == null && ran == 1, "a callback that returns gives null");
@@ -808,6 +822,19 @@ public static class Program
 #endif
         Check(copyFailures == 100, "a CopyOut that runs out of memory under Catch.Run is reported, every time");
         unsafe { copySource.Destroy(); copyTarget.Destroy(); copySmall.Destroy(); } // SAFETY: nothing from them is used after this
+
+#if !ZERO_DOTNET
+        // A zero-mode throw skips Dispose. A heap guard opened inside
+        // the callback must not block the next allocation outside it.
+        Exception ready = new InvalidOperationException("inside a heap guard");
+        e = Catch.Run(ref ready, static (ref Exception saved) =>
+        {
+            using var guard = Arena.GuardHeapAllocations();
+            throw saved;
+        });
+        if (e != ready)
+            Environment.FailFast("Catch.Run lost the guarded exception");
+#endif
 
         // The object allocator is put back.
         // (The exception itself was made inside the scope, so it's in the arena.)

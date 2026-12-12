@@ -134,6 +134,12 @@ public static class Program
             Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
             Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
             Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
+            Console.WriteLine("  pages-underrun             a byte written before a buffer (GuardUnderruns)");
+            Console.WriteLine("  arena-leak                 an arena left alive at a leak checkpoint");
+            Console.WriteLine("  heap-allocation            an object allocated inside GuardHeapAllocations");
+            Console.WriteLine("  format-overflow            a format buffer falling back to the heap");
+            Console.WriteLine("  arena-growth               an arena growing inside AssertNoGrowth");
+            Console.WriteLine("  heap-growth                the heap growing inside AssertNoGrowth");
             Console.WriteLine("  array-too-long             an array longer than Array.MaxLength");
             Console.WriteLine("  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength");
             Console.WriteLine("  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)");
@@ -312,6 +318,12 @@ public static class Program
             case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
             case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
             case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "pages-underrun": PagesUnderrun(); break;
+            case "arena-leak": ArenaLeak(); break;
+            case "heap-allocation": HeapAllocation(); break;
+            case "format-overflow": FormatOverflow(); break;
+            case "arena-growth": ArenaGrowth(false); break;
+            case "heap-growth": ArenaGrowth(true); break;
             case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
             case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
             case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
@@ -1430,6 +1442,50 @@ public static class Program
         byte* target = buffers.AllocArray<byte>(length);
         // C's memcpy, one byte too many: the fault comes from inside it.
         unsafe { System.Runtime.InteropServices.NativeMemory.Copy(source, target, (nuint)length + 1); }
+    }
+
+    static void PagesUnderrun()
+    {
+        Arena.GuardUnderruns = true;
+        Arena arena = Arena.Create(256, "prefix");
+        byte* bytes = (byte*)arena.Alloc(13, align: 65536);
+        unsafe { bytes[Opaque(-1)] = 1; }
+    }
+
+    static void ArenaLeak()
+    {
+        Arena.LeakChecks = true;
+        Arena forgotten = Arena.Create(256, "forgotten");
+        forgotten.Alloc<int>();
+        Arena.AssertNoLeaks();
+    }
+
+    static void HeapAllocation()
+    {
+        using (Arena.GuardHeapAllocations())
+            Boxed(new int[Opaque(4)]);
+    }
+
+    static void FormatOverflow()
+    {
+        using var guard = Arena.GuardHeapAllocations();
+        unsafe
+        {
+            using var format = Arena.OpenFormatScope();
+            Boxed(new byte[Opaque(8192)]);
+        }
+    }
+
+    static void ArenaGrowth(bool heap)
+    {
+        Arena arena = Arena.Create(256, "loop");
+        using (arena.AssertNoGrowth())
+        {
+            if (heap)
+                Boxed(new int[Opaque(4)]);
+            else
+                arena.Alloc<int>();
+        }
     }
 
     static void PagesArenaAfterDestroy()
