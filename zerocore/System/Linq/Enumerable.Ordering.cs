@@ -207,41 +207,42 @@ namespace System.Linq
         }
     }
 
-    // A half-open range of the original order. Fuse repeated skips and
-    // takes before reading the source, without adding two unbounded counts.
+    // Inclusive bounds keep Skip(int.MaxValue) distinct from an empty
+    // slice: its first lookup must still read the source. Clamp relative
+    // indices before adding the offset so chained slices cannot overflow.
     internal sealed class OrderedPartition<T> : IEnumerable<T>
     {
         private readonly OrderedEnumerable<T> _order;
-        private readonly int _start, _end;
+        private readonly int _start, _last;
 
-        private OrderedPartition(OrderedEnumerable<T> order, int start, int end)
+        private OrderedPartition(OrderedEnumerable<T> order, int start, int last)
         {
             _order = order;
             _start = start;
-            _end = end;
+            _last = last;
         }
 
-        internal static IEnumerable<T> Slice(IEnumerable<T> source, int start, int end)
+        internal static IEnumerable<T> Slice(IEnumerable<T> source, int start, int last)
         {
             if (source is OrderedEnumerable<T> order)
-                return new OrderedPartition<T>(order, start, end);
+                return new OrderedPartition<T>(order, start, last);
             if (source is not OrderedPartition<T> part)
                 return null;
-            int length = part._end - part._start;
-            if (start >= length)
+            int limit = part._last - part._start;
+            if (start > limit)
                 return [];
-            return new OrderedPartition<T>(part._order, part._start + start, part._start + Math.Min(length, end));
+            return new OrderedPartition<T>(part._order, part._start + start, part._start + Math.Min(limit, last));
         }
 
         internal int GetCount(bool onlyIfCheap)
         {
             int count = _order.GetCount(onlyIfCheap);
-            return count < 0 ? -1 : Math.Max(0, Math.Min(count, _end) - _start);
+            return count < 0 ? -1 : Math.Max(0, Math.Min(count - 1, _last) + 1 - _start);
         }
 
         internal T TryGetElementAt(int index, out bool found)
         {
-            if ((uint)index < (uint)(_end - _start))
+            if ((uint)index <= (uint)(_last - _start))
                 return _order.TryGetElementAt(_start + index, out found);
             found = false;
             return default;
@@ -250,13 +251,12 @@ namespace System.Linq
         internal T TryGetLast(out bool found)
         {
             T[] buffer = Enumerable.ToArray(_order.Source);
-            found = _start < Math.Min(_end, buffer.Length);
+            found = _start < buffer.Length;
             if (!found) return default;
-            if (_end < buffer.Length)
+            if (_last < buffer.Length - 1)
             {
-                int last = _end - 1;
-                int[] map = _order.GetSorter(null).PartialSort(buffer, last, last);
-                return buffer[map[last]];
+                int[] map = _order.GetSorter(null).PartialSort(buffer, _last, _last);
+                return buffer[map[_last]];
             }
 
             // The slice includes the overall maximum. As in Last on the
@@ -273,11 +273,11 @@ namespace System.Linq
         public IEnumerator<T> GetEnumerator()
         {
             T[] buffer = Enumerable.ToArray(_order.Source);
-            int end = Math.Min(_end, buffer.Length);
-            if (_start >= end)
+            int last = Math.Min(_last, buffer.Length - 1);
+            if (_start > last)
                 yield break;
-            int[] map = _order.GetSorter(null).PartialSort(buffer, _start, end - 1);
-            for (int i = _start; i < end; i++)
+            int[] map = _order.GetSorter(null).PartialSort(buffer, _start, last);
+            for (int i = _start; i <= last; i++)
                 yield return buffer[map[i]];
         }
 

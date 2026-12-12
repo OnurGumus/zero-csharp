@@ -85,6 +85,9 @@ its Skip: FormatException: the comparer failed
 its Skip and Take: FormatException: the comparer failed
 its Contains: no exception
 its Contains with comparer: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+max skip FirstOrDefault: FormatException: read past the NaN
+max skip Any: FormatException: read past the NaN
+skip past max: no exception
 3
 ordered tail Last: no exception
 3

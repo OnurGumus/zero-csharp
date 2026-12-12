@@ -159,6 +159,10 @@ public static class Program
         Try("its Skip and Take", () => Numbers(3).OrderBy(x => x, s_failing).Skip(1).Take(1).ToArray());
         Try("its Contains", () => Numbers(3).OrderBy(x => x, s_failing).Contains(2));
         Try("its Contains with comparer", () => Numbers(3).OrderBy(x => x, s_failing).Contains(2, null));
+        var tail = NaNThenThrow().Order().Skip(int.MaxValue);
+        Try("max skip FirstOrDefault", () => tail.FirstOrDefault());
+        Try("max skip Any", () => tail.Any());
+        Try("skip past max", () => tail.Skip(1).FirstOrDefault());
         var max = new[] { 3, 2, 1 }.OrderBy(x => x).ThenBy(x => x == 2 ? throw new FormatException("unused key") : x);
         Try("ordered tail Last", () => Console.WriteLine(max.Skip(1).Last()));
         Try("ordered tail LastOrDefault", () => Console.WriteLine(max.Skip(1).Take(2).LastOrDefault()));

@@ -219,7 +219,7 @@ namespace System.Linq
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (count <= 0) return [];
-            return OrderedPartition<TSource>.Slice(source, 0, count) ?? TakeIterator(source, count);
+            return OrderedPartition<TSource>.Slice(source, 0, count - 1) ?? TakeIterator(source, count);
         }
 
         private static IEnumerable<TSource> TakeIterator<TSource>(IEnumerable<TSource> source, int count)
@@ -250,7 +250,7 @@ namespace System.Linq
         }
 
         private static IEnumerable<TSource> TakeRangeIterator<TSource>(IEnumerable<TSource> source, int startIndex, int endIndex)
-            => OrderedPartition<TSource>.Slice(source, startIndex, endIndex) ?? TakeUnorderedRangeIterator(source, startIndex, endIndex);
+            => OrderedPartition<TSource>.Slice(source, startIndex, endIndex - 1) ?? TakeUnorderedRangeIterator(source, startIndex, endIndex);
 
         private static IEnumerable<TSource> TakeUnorderedRangeIterator<TSource>(IEnumerable<TSource> source, int startIndex, int endIndex)
         {
