@@ -146,6 +146,25 @@ public static class Program
         Span<byte> more = stackalloc byte[8];
         Check("ReadAtLeast at the end", memory.ReadAtLeast(more, 8, throwOnEndOfStream: false) == 5);
 
+        // Growing an outer stream in a temporary scope must not put the
+        // new buffer in the scope, even when the input comes from it.
+        var outer = new MemoryStream();
+        Arena scratch = Arena.Create(4096);
+        bool outside;
+        unsafe
+        {
+            // SAFETY: the stream copies the input and keeps its own buffer.
+            using (scratch.AllocateObjectsHere())
+            {
+                byte[] input = [1, 2, 3];
+                nuint start = scratch.Used;
+                outer.Write(input);
+                outside = scratch.Used == start;
+            }
+            scratch.Destroy();
+        }
+        Check("growth in a temporary scope", outside && outer.Length == 3 && outer.AsSpan()[2] == 3);
+
         // docs:fixed
         // Over a byte[] you give it, a MemoryStream never grows: memory is
         // bounded, and writing past the end ends the program.
