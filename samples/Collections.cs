@@ -187,18 +187,33 @@ public static class Program
         Console.WriteLine("--- ArenaList AddRange ---");
         var ranged = ArenaList<int>.Create(arena, 4);
         ranged.Add(1);
+        int* first = ranged.GetPtr(0);
+        nuint usedBeforeGrowth = arena.Used;
         bool grew = ranged.AddRange(stackalloc int[] { 2, 3, 4, 5, 6 });
+        // With a guard per allocation each buffer has to move.
+        if (!grew || ranged.Capacity != 8 || (!Arena.GuardOverruns && !Arena.GuardUnderruns &&
+            (ranged.GetPtr(0) != first || arena.Used != usedBeforeGrowth + 4 * sizeof(int))))
+            Environment.FailFast("ArenaList failed to extend its last buffer");
         Console.WriteLine($"AddRange grows to fit: {grew}, Count {ranged.Count}, last {ranged.Get(5)}");
         arena.Alloc<int>(); // so the next growth can't extend the buffer in place
         Span<int> own;
         unsafe { own = ranged.AsSpan(); } // SAFETY: growing leaves the old buffer allocated.
+        first = ranged.GetPtr(0);
         bool doubled = ranged.AddRange(own);
+        if (!doubled || ranged.Count != 12 || ranged.Capacity != 16 || ranged.GetPtr(0) == first)
+            Environment.FailFast("ArenaList failed to move its buffer");
+        for (int i = 0; i < ranged.Count; i++)
+            if (ranged.Get(i) != 1 + i % 6)
+                Environment.FailFast("ArenaList lost an item during self-append");
         Console.WriteLine($"AddRange of its own items: {doubled}, Count {ranged.Count}, [6] {ranged.Get(6)}, [11] {ranged.Get(11)}");
         Console.WriteLine($"AddRange of nothing: {ranged.AddRange(default)}, Count {ranged.Count}");
         Console.WriteLine($"AddRange on default(List): {notCreated.AddRange(stackalloc int[] { 1 })}");
         Arena capped = Arena.Create(64, maxCapacity: 64);
         var full = ArenaList<int>.Create(capped, 4);
+        usedBeforeGrowth = capped.Used;
         bool added = full.AddRange(stackalloc int[20]);
+        if (!full.IsCreated || added || full.Count != 0 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
+            Environment.FailFast("ArenaList changed after failed growth");
         Console.WriteLine($"AddRange past a full arena: {added}, Count {full.Count}");
         Console.WriteLine();
 

@@ -81,8 +81,11 @@ public static class Program
         ArenaList<int> none = default;
         Check("a list that wasn't created", none.Count == 0 && !none.Add(1));
         ArenaList<int> ranged = ArenaList<int>.Create(arena, 4);
-        Check("AddRange grows to fit", ranged.AddRange(stackalloc int[] { 1, 2, 3, 4, 5, 6 })
-            && ranged.Count == 6 && ranged.Capacity >= 6 && ranged.Get(5) == 6);
+        nuint used = arena.Used;
+        Check("fill without allocating", ranged.Add(1) && ranged.AddRange(stackalloc int[] { 2, 3, 4 })
+            && ranged.Count == 4 && ranged.Capacity == 4 && arena.Used == used);
+        Check("AddRange grows to fit", ranged.AddRange(stackalloc int[] { 5, 6 })
+            && ranged.Count == 6 && ranged.Capacity == 8 && ranged.Get(5) == 6);
         End("List");
 
         int[] numbers = [1, 2, 3, 4, 5];

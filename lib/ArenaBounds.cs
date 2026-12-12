@@ -33,7 +33,7 @@ public partial struct Arena
         return true;
     }
 
-    static bool TryArrayBytes(int count, uint elementSize, out nuint bytes)
+    internal static bool TryArrayBytes(int count, uint elementSize, out nuint bytes)
     {
         // The product of two 32-bit values fits in 64 bits, even on a
         // 32-bit target. Reject any loss when narrowing to a native size.
