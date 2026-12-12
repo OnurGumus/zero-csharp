@@ -48,6 +48,8 @@ namespace System.Linq
             if (source == null) throw Error.ArgumentNull("source");
             if (source is OrderedEnumerable<TSource> ordered)
                 return ordered.TryGetFirst(out found);
+            if (source is OrderedPartition<TSource> partition)
+                return partition.TryGetElementAt(0, out found);
             if (source is IList<TSource> list)
             {
                 if (list.Count > 0)
@@ -327,6 +329,10 @@ namespace System.Linq
         {
             if (index >= 0)
             {
+                if (source is OrderedEnumerable<TSource> ordered)
+                    return ordered.TryGetElementAt(index, out found);
+                if (source is OrderedPartition<TSource> partition)
+                    return partition.TryGetElementAt(index, out found);
                 using IEnumerator<TSource> e = source.GetEnumerator();
                 while (e.MoveNext())
                 {
@@ -375,6 +381,13 @@ namespace System.Linq
             if (source == null) throw Error.ArgumentNull("source");
             if (source is ICollection<TSource> collection)
                 return collection.Count != 0;
+            if (source is OrderedPartition<TSource> partition)
+            {
+                int count = partition.GetCount(onlyIfCheap: true);
+                if (count >= 0) return count != 0;
+                partition.TryGetElementAt(0, out bool found);
+                return found;
+            }
             if (source is OrderedEnumerable<TSource> ordered)
             {
                 int count = ordered.GetCount(onlyIfCheap: true);
@@ -411,6 +424,8 @@ namespace System.Linq
 
         public static bool Contains<TSource>(this IEnumerable<TSource> source, TSource value)
         {
+            if (source is OrderedEnumerable<TSource> ordered)
+                return Contains(ordered.Source, value);
             if (source is ICollection<TSource> collection)
                 return collection.Contains(value);
             return Contains(source, value, null);
@@ -471,6 +486,8 @@ namespace System.Linq
                 return collection.Count;
             if (source is OrderedEnumerable<TSource> ordered)
                 return ordered.GetCount(onlyIfCheap: false);
+            if (source is OrderedPartition<TSource> partition)
+                return partition.GetCount(onlyIfCheap: false);
             if (source is ICollection untyped)
                 return untyped.Count;
             int count = 0;

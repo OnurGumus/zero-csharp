@@ -218,7 +218,8 @@ namespace System.Linq
         public static IEnumerable<TSource> Take<TSource>(this IEnumerable<TSource> source, int count)
         {
             if (source == null) throw Error.ArgumentNull("source");
-            return count <= 0 ? [] : TakeIterator(source, count);
+            if (count <= 0) return [];
+            return OrderedPartition<TSource>.Slice(source, 0, count) ?? TakeIterator(source, count);
         }
 
         private static IEnumerable<TSource> TakeIterator<TSource>(IEnumerable<TSource> source, int count)
@@ -249,6 +250,9 @@ namespace System.Linq
         }
 
         private static IEnumerable<TSource> TakeRangeIterator<TSource>(IEnumerable<TSource> source, int startIndex, int endIndex)
+            => OrderedPartition<TSource>.Slice(source, startIndex, endIndex) ?? TakeUnorderedRangeIterator(source, startIndex, endIndex);
+
+        private static IEnumerable<TSource> TakeUnorderedRangeIterator<TSource>(IEnumerable<TSource> source, int startIndex, int endIndex)
         {
             using IEnumerator<TSource> e = source.GetEnumerator();
             int index = 0;
@@ -343,7 +347,9 @@ namespace System.Linq
         public static IEnumerable<TSource> Skip<TSource>(this IEnumerable<TSource> source, int count)
         {
             if (source == null) throw Error.ArgumentNull("source");
-            return SkipIterator(source, count);
+            if (count <= 0 && (source is OrderedEnumerable<TSource> || source is OrderedPartition<TSource>))
+                return source;
+            return OrderedPartition<TSource>.Slice(source, count, int.MaxValue) ?? SkipIterator(source, count);
         }
 
         private static IEnumerable<TSource> SkipIterator<TSource>(IEnumerable<TSource> source, int count)
@@ -958,6 +964,13 @@ namespace System.Linq
             {
                 count = collection.Count;
                 return true;
+            }
+            if (source is OrderedPartition<TSource> partition)
+            {
+                count = partition.GetCount(onlyIfCheap: true);
+                if (count >= 0) return true;
+                count = 0;
+                return false;
             }
             if (source is OrderedEnumerable<TSource> ordered)
             {

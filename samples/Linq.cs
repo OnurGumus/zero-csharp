@@ -185,6 +185,32 @@ public static class Program
         ShowLog("Any");
         Show("Take of an OrderBy", s_people.OrderBy(p => p.Name).Take(2));
         Show("Skip of an OrderBy", s_people.OrderBy(p => p.Name).Skip(4));
+
+        var part = s_people.OrderBy(p => p.City).ThenByDescending(p => p.Age).Skip(1).Take(4);
+        Show("ordered slice", part);
+        Show("ordered slice again", part.Skip(1).Take(2));
+        Show("ordered slice range", part.Take(1..3));
+        Show("ordered slice element", part.ElementAt(2));
+        Show("ordered slice past end", part.ElementAtOrDefault(4));
+        Show("ordered slice overflow", part.Skip(int.MaxValue).Take(int.MaxValue).Count());
+        Show("ordered slice count", sorted.Skip(1).Take(2).Count());
+        Show("ordered contains", sorted.Contains(s_people[1]));
+        Show("ordered missing", sorted.Contains(s_people[5]));
+        Show("key log length after count and contains", s_log.Length);
+        s_log.Clear();
+
+        // A full sort would make many more comparisons on these 256 keys.
+        int comparisons = 0;
+        var byValue = Enumerable.Range(0, 256).OrderBy(x => x, Comparer<int>.Create((x, y) =>
+        {
+            comparisons++;
+            return x.CompareTo(y);
+        }));
+        Show("middle", byValue.ElementAt(127));
+        Show("selected without sorting all", comparisons < 1024);
+        comparisons = 0;
+        Show("middle slice", byValue.Skip(125).Take(5));
+        Show("slice without sorting all", comparisons < 1024);
     }
 
     static void Elements()

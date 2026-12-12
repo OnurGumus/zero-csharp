@@ -153,6 +153,12 @@ public static class Program
         Try("its First", () => Numbers(3).OrderBy(x => x, s_failing).First());
         Try("its Any", () => Numbers(3).OrderBy(x => x, s_failing).Any());
         Try("its Last", () => Numbers(3).OrderBy(x => x, s_failing).Last());
+        Try("its ElementAt", () => Numbers(3).OrderBy(x => x, s_failing).ElementAt(1));
+        Try("its Take", () => Numbers(3).OrderBy(x => x, s_failing).Take(2).ToList());
+        Try("its Skip", () => Numbers(3).OrderBy(x => x, s_failing).Skip(1).ToArray());
+        Try("its Skip and Take", () => Numbers(3).OrderBy(x => x, s_failing).Skip(1).Take(1).ToArray());
+        Try("its Contains", () => Numbers(3).OrderBy(x => x, s_failing).Contains(2));
+        Try("its Contains with comparer", () => Numbers(3).OrderBy(x => x, s_failing).Contains(2, null));
         Try("a ThenBy whose comparer throws, read", () => Numbers(3).OrderBy(x => 0).ThenBy(x => x, s_failing).ToList());
         Try("its First with a test", () => Numbers(3).OrderBy(x => 0).ThenBy(x => x, s_failing).First(x => x > 0));
         Try("an OrderBy whose key selector throws, read", () => Numbers(3).OrderBy<int, int>(x => throw new FormatException("no key")).ToList());
