@@ -19,9 +19,8 @@ on:
   # Every pull request starts it, as master requires its last job (all
   # tests); one that changes only what no job reads skips the rest (see
   # changes).
-  # Master's ruleset also wants a pull request up to date with master before
-  # it merges, so this has passed on master's latest commit. (No merge queue:
-  # GitHub has them only for repositories an organization owns.)
+  # PRs can merge without updating their base. Test the combined tree on
+  # every master run, even when the PR only needed one target.
   pull_request:
   workflow_dispatch:
 
@@ -31,45 +30,63 @@ permissions:
   actions: read # scripts/sizes.sh reads master's sizes-c64/-r4 artifacts
   pull-requests: read # and the size-ok label
 
-# A newer push to a pull request cancels the run for the older one; runs on
-# master and on tags always finish.
+# A newer push to a pull request cancels the run for the older one; let an
+# active master run finish even when a newer push replaces a pending run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Whether the tests have anything to look at: on a pull request that changes
-  # only the docs site, Markdown, the SDK's packaging and its tests (of sdk/,
-  # the build uses ZeroCSharp.Bitcode and ZeroCSharp.LibraryImport), or the
-  # SDK's and docs' workflows, they don't, and the jobs below skip (bflat and
-  # dotnet, which everything else waits for). On master, always.
+  # Linux runs the shared checks for all code changes. Limit other jobs
+  # only when every code path belongs to a known target.
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      code: ${{ steps.files.outputs.code }}
+      targets: ${{ steps.files.outputs.targets }}
       prove: ${{ steps.files.outputs.prove }}
     steps:
       - id: files
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          EXPECTED: ${{ github.event.pull_request.changed_files }}
         run: |
           if [ -z "$PR" ]; then
-              echo "code=true" >> "$GITHUB_OUTPUT"
+              echo 'targets=["all"]' >> "$GITHUB_OUTPUT"
               echo "prove=true" >> "$GITHUB_OUTPUT"
               exit 0
           fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
-              --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+              --jq '.[] | [.filename, .previous_filename] | @json' > files.txt
           python3 - files.txt >> "$GITHUB_OUTPUT" <<'PY'
-          import re, sys
+          import json, os, re, sys
           ignored = [r"docs/.*", r"(.*/)?[^/]*\.md", r"sdk/test/.*",
                      r"sdk/ZeroCSharp\.(Sdk|Templates|SDL3|Stories260K|Bflat)/.*",
                      r"sdk/[^/]*\.sh", r"sdk/version\.props",
                      r"\.github/workflows/sdk[^/]*\.yml", r"\.github/workflows/docs\.yml"]
-          files = open(sys.argv[1]).read().splitlines()
+          # Include both sides of renames. Fall back to all jobs if the
+          # API truncated the list or the file count changed since the event.
+          rows = [json.loads(line) for line in open(sys.argv[1])]
+          files = [path for row in rows for path in row if path]
+          if len(rows) != int(os.environ["EXPECTED"] or 0) or len(rows) >= 3000:
+              files = []
           code = [f for f in files if not any(re.fullmatch(p, f) for p in ignored)]
-          print("code=" + ("true" if code or not files else "false"), flush=True)
+          targets = set()
+          by_dir = {
+              "c64": ["c64"], "efi": ["uefi"], "dos": ["dos"],
+              "wasm": ["wasm"], "riscv": ["riscv"],
+              "arm": ["microcontrollers", "riscv"],  # shared bare-metal code
+              "win": ["windows", "dos"],  # DOS includes win/console-keys.h
+              "mac": ["mac-objects"],  # also builds for iOS
+          }
+          for path in code:
+              directory = path.split("/", 1)[0]
+              targets.update(by_dir.get(directory, ["all"]))
+              if path.startswith("efi/libm/"):
+                  targets.add("c64")
+          if not files or "all" in targets:
+              targets = {"all"}
+          print("targets=" + json.dumps(sorted(targets)))
           # The proofs read zerocore, the specs and the F# core they build,
           # and the root Directory.Build.props both compile with.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
@@ -81,7 +98,7 @@ jobs:
 
   bflat:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.targets != '[]'
     runs-on: ubuntu-22.04
     outputs:
       key: ${{ steps.fork.outputs.key }}
@@ -327,7 +344,8 @@ jobs:
           ./test.sh --android
 
   windows:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'windows')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -469,7 +487,8 @@ jobs:
   # runner. Not under Wine: arm64 Wine in a container on Apple Silicon crashes
   # in its own startup, so this job is the only place they run.
   windows-arm64:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'windows')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -544,7 +563,8 @@ jobs:
         run: scripts/check-allocation-report.sh bin/win-arm64
 
   uefi:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'uefi')
     strategy:
       fail-fast: false
       matrix:
@@ -591,7 +611,8 @@ jobs:
   # macOS runners have no Docker to run bflat in, so bflat compiles the
   # samples to Mach-O object files here, and the macos job links and runs them.
   mac-objects:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'mac-objects')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -650,7 +671,8 @@ jobs:
         run: ./test.sh --ios
 
   wasm:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'wasm')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -720,7 +742,8 @@ jobs:
   # that slips through unseen (most emulators run them anyway). Ubuntu 24.04,
   # for LLVM 18: clang has to read NativeAOT-LLVM's bitcode.
   dos:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'dos')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -769,7 +792,8 @@ jobs:
   # ROMs ./setup.sh --c64 fetches from VICE's source release. VICE has no mode
   # without a window, so it gets a virtual screen (xvfb-run).
   c64:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'c64')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -839,7 +863,7 @@ jobs:
   # lib/'s sockets, against OpenSSL's server. Needs no bflat.
   dotnet:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -872,7 +896,7 @@ jobs:
   # target .NET 10 or 11. Needs no bflat.
   harnesses:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -928,7 +952,8 @@ jobs:
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.
   microcontrollers:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'microcontrollers')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -994,7 +1019,8 @@ jobs:
   # (riscv/qemu.ld.in): the Cortex-M bitcode, compiled and linked with clang
   # and picolibc in the zero-riscv-tools image (docker/riscv.Dockerfile).
   riscv:
-    needs: bflat
+    needs: [changes, bflat]
+    if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'riscv')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
