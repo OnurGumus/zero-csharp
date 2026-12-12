@@ -85,6 +85,11 @@ its Skip: FormatException: the comparer failed
 its Skip and Take: FormatException: the comparer failed
 its Contains: no exception
 its Contains with comparer: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
+3
+ordered tail Last: no exception
+3
+ordered tail LastOrDefault: no exception
+ordered prefix Last: FormatException: unused key
 a ThenBy whose comparer throws, read: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
 its First with a test: InvalidOperationException: Failed to compare two elements in the array. <- FormatException
 an OrderBy whose key selector throws, read: FormatException: no key

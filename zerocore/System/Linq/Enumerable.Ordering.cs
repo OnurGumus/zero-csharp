@@ -247,6 +247,29 @@ namespace System.Linq
             return default;
         }
 
+        internal T TryGetLast(out bool found)
+        {
+            T[] buffer = Enumerable.ToArray(_order.Source);
+            found = _start < Math.Min(_end, buffer.Length);
+            if (!found) return default;
+            if (_end < buffer.Length)
+            {
+                int last = _end - 1;
+                int[] map = _order.GetSorter(null).PartialSort(buffer, last, last);
+                return buffer[map[last]];
+            }
+
+            // The slice includes the overall maximum. As in Last on the
+            // whole order, only evaluate secondary keys when needed.
+            CachingComparer<T> comparer = _order.GetComparer(null);
+            T value = buffer[0];
+            comparer.SetElement(value);
+            for (int i = 1; i < buffer.Length; i++)
+                if (comparer.Compare(buffer[i], false) >= 0)
+                    value = buffer[i];
+            return value;
+        }
+
         public IEnumerator<T> GetEnumerator()
         {
             T[] buffer = Enumerable.ToArray(_order.Source);
@@ -311,6 +334,16 @@ namespace System.Linq
         // For one position this is quickselect: only one side survives.
         internal int[] PartialSort(TElement[] elements, int first, int last)
         {
+            if (last == 0)
+            {
+                // A one-item prefix needs one scan and no full index map.
+                ComputeKeys(elements);
+                int best = 0;
+                for (int i = 1; i < elements.Length; i++)
+                    if (CompareAnyKeys(i, best) < 0)
+                        best = i;
+                return [best];
+            }
             int[] map = ComputeMap(elements);
             Partition(map, 0, map.Length - 1, first, last);
             return map;

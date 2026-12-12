@@ -206,6 +206,9 @@ public static class Program
             comparisons++;
             return x.CompareTo(y);
         }));
+        Show("one item", byValue.Take(1));
+        Show("minimum comparisons", comparisons);
+        comparisons = 0;
         Show("middle", byValue.ElementAt(127));
         Show("selected without sorting all", comparisons < 1024);
         comparisons = 0;

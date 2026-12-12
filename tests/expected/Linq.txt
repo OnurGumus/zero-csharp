@@ -64,6 +64,8 @@ ordered slice count: 2
 ordered contains: True
 ordered missing: False
 key log length after count and contains: 0
+one item: 0
+minimum comparisons: 255
 middle: 127
 selected without sorting all: True
 middle slice: 125 126 127 128 129

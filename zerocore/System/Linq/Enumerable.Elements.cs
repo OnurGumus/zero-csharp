@@ -124,6 +124,8 @@ namespace System.Linq
             if (source == null) throw Error.ArgumentNull("source");
             if (source is OrderedEnumerable<TSource> ordered)
                 return ordered.TryGetLast(out found);
+            if (source is OrderedPartition<TSource> partition)
+                return partition.TryGetLast(out found);
             if (source is IList<TSource> list)
             {
                 int count = list.Count;
