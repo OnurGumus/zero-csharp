@@ -4,9 +4,9 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Words.fs" />
     <Compile Include="App.fs" />
-    <Compile Include="Review.fs" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <CompileBefore Include="../Words.fs" />
+    <CompileAfter Include="Review.fs" Condition="'$(TargetFramework)' == 'net11.0'" />
     <ProjectReference Include="../../Other.fsproj" Condition="'$(TargetFramework)' == 'net11.0'" />
   </ItemGroup>
 </Project>

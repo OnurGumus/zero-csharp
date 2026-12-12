@@ -11,5 +11,6 @@ let nested (items: int[]) = task {
 
 let nestedTask (items: int[]) = async {
     let value = try items[0] with _ -> -1
+    do System.Console.WriteLine(try items[0] with _ -> -1)
     return task { try return value with _ -> return 0 }
 }

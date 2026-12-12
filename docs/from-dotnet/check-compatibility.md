@@ -70,8 +70,9 @@ for example because the SDK was unavailable or you need to choose a framework.
 
 ## What still needs a test
 
-The temporary build uses the evaluated `Compile` items in order, project constants and the
-`ZERO` symbol. It keeps C# imports such as `System.IO` but drops the console template's
+The temporary build uses the evaluated `Compile` items, project constants and the
+`ZERO` symbol. For F# it includes `CompileBefore` and `CompileAfter` files and respects
+`CompileOrder` metadata. It keeps C# imports such as `System.IO` but drops the console template's
 implicit HTTP imports. It uses the Zero SDK's own generators. Custom build steps, files
 added by build targets and third-party generators can change the result of a full build.
 

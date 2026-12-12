@@ -61,14 +61,14 @@ let fsharp defines file source =
         let insideLoop = function
             | SyntaxNode.SynExpr (SynExpr.For _ | SynExpr.ForEach _ | SynExpr.While _) -> true
             | _ -> false
-        // Walk out from the handler. A local function or the expression
-        // bound by an ordinary let runs synchronously, even inside task { }.
+        // Walk out from the handler. Ordinary function bodies, let bindings
+        // and call arguments run synchronously, even inside task { }.
         let rec handledByBuilder = function
             | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
               SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ ->
                 id.idText = "task" || id.idText = "async"
             | SyntaxNode.SynBinding _ :: _
-            | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _
+            | SyntaxNode.SynExpr (SynExpr.App _ | SynExpr.Lambda _ | SynExpr.MatchLambda _
                                  | SynExpr.ComputationExpr _ | SynExpr.YieldOrReturn _) :: _
             | [] -> false
             | _ :: outer -> handledByBuilder outer

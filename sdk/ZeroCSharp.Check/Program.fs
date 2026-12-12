@@ -45,7 +45,7 @@ let evaluate (project: FileInfo) (framework: string) temp =
             dotnet project.DirectoryName [
                 "msbuild"; project.FullName; "-nologo"; "-getResultOutputFile:" + result
                 "-getProperty:TargetFramework,TargetFrameworks,OutputType,DefineConstants,Nullable"
-                "-getItem:Compile,Using,PackageReference,Reference,ProjectReference,FrameworkReference"
+                "-getItem:CompileBefore,Compile,CompileAfter,Using,PackageReference,Reference,ProjectReference,FrameworkReference"
                 if target <> "" then "-p:TargetFramework=" + target
             ]
         if code <> 0 then failwith output
@@ -68,8 +68,21 @@ let evaluate (project: FileInfo) (framework: string) temp =
         else failwith $"Unknown framework {framework}."
     let prop key = field key (root.GetProperty "Properties")
     let items key = root.GetProperty("Items").GetProperty(key: string).EnumerateArray() |> Seq.toList
-    let files = items "Compile" |> List.map (field "FullPath")
-    if files.IsEmpty then failwith "MSBuild found no Compile items."
+    let compile = items "Compile"
+    // Match FSharpSourceCodeCompileOrder without running any project targets.
+    let sources =
+        if project.Extension <> ".fsproj" then compile
+        else
+            let ordered order =
+                compile |> List.filter (fun item ->
+                    String.Equals(field "CompileOrder" item, order, StringComparison.OrdinalIgnoreCase))
+            List.concat [
+                ordered "CompileFirst"; items "CompileBefore"; ordered "CompileBefore"
+                ordered ""
+                ordered "CompileAfter"; items "CompileAfter"; ordered "CompileLast"
+            ]
+    let files = sources |> List.map (field "FullPath")
+    if files.IsEmpty then failwith "MSBuild found no source files."
     let dependencies =
         [ for kind in ["PackageReference"; "ProjectReference"; "Reference"; "FrameworkReference"] do
             for item in items kind do
