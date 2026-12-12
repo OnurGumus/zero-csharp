@@ -22,8 +22,11 @@ public partial struct Arena
         byte* p = AlignUp((byte*)cursor, align);
         nuint start = (nuint)p;
         nuint next = start + size;
-        return Fits((byte*)cursor, p, (byte*)end, size) ==
-            (start >= cursor && next >= start && next <= end);
+        bool fits = Fits((byte*)cursor, p, (byte*)end, size);
+        // Even near the address limit, only the first aligned address can be accepted.
+        if (fits && ((start & (align - 1)) != 0 || start - cursor >= align))
+            return false;
+        return fits == (start >= cursor && next >= start && next <= end);
     }
 
     [Prove, NoAlloc]
