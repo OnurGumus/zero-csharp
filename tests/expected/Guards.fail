@@ -13,6 +13,7 @@ vector-element|Specified argument was out of the range of valid values.
 vector-type|Specified type is not supported
 span-slice|Span: slice out of range
 copy-too-short|ReadOnlySpan: destination too short
+hooks-catch-record|Catch.Run: out of memory tracking cleanup
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 copy-out-root-outside|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
@@ -101,6 +102,7 @@ native-out-of-memory|NativeMemory: out of memory
 native-bad-alignment|NativeMemory: the alignment isn't a power of two
 native-aligned-overflow|NativeMemory: the size overflows
 pages-pointer-after-reset|Arena "frame":|Arena.GuardPages: memory was used after Arena.Reset freed it
+pages-exception-after-reset|Arena "errors":|Arena.GuardPages: memory was used after Arena.Reset freed it
 pages-object-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
 pages-field-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
 pages-span-after-scope|Arena "spans":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it

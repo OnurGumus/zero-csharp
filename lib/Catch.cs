@@ -83,6 +83,14 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
+#if ZERO_TEST_HOOKS
+public static class CatchTestHooks
+{
+    // Guards can exhaust cleanup records without exhausting the process.
+    public static bool FailRecordAllocation;
+}
+#endif
+
 /// <summary>The callback of <see cref="Catch.Run{TState}(ref TState, CatchAction{TState})"/>.</summary>
 public delegate void CatchAction<TState>(ref TState state) where TState : allows ref struct;
 
@@ -703,9 +711,11 @@ public static class Catch
             CatchFrame* frame = Listing(CatchFrames.Innermost);
             if (frame == null)
                 return default;
+            // The resource is already open. Throwing here would skip its
+            // cleanup just as surely as returning an empty ticket.
             OpenHandle* handle = Rent();
             if (handle == null)
-                return default; // out of memory: this one goes unlisted
+                Environment.FailFast("Catch.Run: out of memory tracking cleanup");
             s_handlesAfter = &HandlesAfter;
             handle->Close = close;
             handle->Wake = wake;
@@ -894,6 +904,10 @@ public static class Catch
     {
         unsafe
         {
+#if ZERO_TEST_HOOKS
+            if (CatchTestHooks.FailRecordAllocation)
+                return null;
+#endif
             // SAFETY: the spare list owns these records until removed.
             Lock();
             OpenHandle* handle = s_spare;

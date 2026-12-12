@@ -322,7 +322,9 @@ for _ in 1 .. 3 do
 
 An arena created inside the callback and not destroyed is lost, and so is `NativeMemory` not freed:
 create and free those around `Catch.Run` too. The exception is an object like any other: made while
-objects went to an arena, it lives as long as that arena's memory, so look at it before the `Reset`.
+objects went to an arena, it lives as long as that arena's memory. Read it before resetting the
+arena. To keep it longer, open `AllocateObjectsHere()` on a longer-lived arena and call
+`source.CopyOut(error)` before `source.Reset()`. Use the returned copy from then on.
 
 ## A loop that keeps failing
 
@@ -472,7 +474,8 @@ of the program."), not the arena's name, and a loop that keeps running out leave
 
 Some memory is still needed to carry on, and running out of it ends the program even inside
 `Catch.Run`: a fiber's stack (`Fiber.Spawn`), a thread's own records, a static constructor's objects,
-and `lock`'s table of locked objects.
+the table of locked objects and the records `Catch.Run` needs to clean up files, sockets, object
+scopes and `Arena.CopyOut`. If a cleanup record can't be allocated, the program stops immediately.
 
 When the heap itself is full, rather than an arena's budget, a caught `OutOfMemoryException` gets you a
 message, not memory back: what `new` made outside arenas is never freed. On Linux and macOS that hardly

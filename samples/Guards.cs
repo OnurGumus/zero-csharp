@@ -128,6 +128,7 @@ public static class Program
                   native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two
                   native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
                   pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
+                  pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
                   pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
                   pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
                   pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
@@ -179,6 +180,9 @@ public static class Program
             case "vector-type": VectorType(Opaque(1)); break;
             case "span-slice": SpanSlice(Opaque(2)); break;
             case "copy-too-short": CopyTooShort(Opaque(2)); break;
+#if ZERO_TEST_HOOKS
+            case "hooks-catch-record": CatchRecord(); break;
+#endif
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
             case "buffer-full": BufferFull(); break;
@@ -315,6 +319,7 @@ public static class Program
             case "native-bad-alignment": NativeBadAlignment(); break;
             case "native-aligned-overflow": NativeAlignedOverflow(); break;
             case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
+            case "pages-exception-after-reset": PagesExceptionAfterReset(); break;
             case "pages-object-after-scope": PagesObjectAfterScope(); break;
             case "pages-field-after-scope": PagesFieldAfterScope(); break;
             case "pages-span-after-scope": PagesSpanAfterScope(); break;
@@ -556,6 +561,21 @@ public static class Program
         list.Add(1);
         list.Get(1);
     }
+
+#if ZERO_TEST_HOOKS
+    // A scope opened under Catch.Run needs a cleanup record even if the
+    // arena itself has plenty of room. A catchable failure would return.
+    static void CatchRecord()
+    {
+        Arena arena = Arena.Create();
+        Catch.Run(ref arena, static (ref Arena a) =>
+        {
+            CatchTestHooks.FailRecordAllocation = true;
+            unsafe { using var scope = a.AllocateObjectsHere(); }
+        });
+        unsafe { arena.Destroy(); } // SAFETY: nothing escaped the scope.
+    }
+#endif
 
     static void OutOfMemory()
     {
@@ -1319,6 +1339,22 @@ public static class Program
     {
         public string Name;
         public int Score;
+    }
+
+    static void PagesExceptionAfterReset()
+    {
+        Arena.GuardPages = true;
+        Arena frame = Arena.Create(4096, "errors");
+        Exception error = Catch.Run(ref frame, static (ref Arena a) =>
+        {
+            unsafe
+            {
+                using var scope = a.AllocateObjectsHere();
+                throw new Exception("expired");
+            }
+        });
+        unsafe { frame.Reset(); }
+        Console.WriteLine(error.Message); // the exception lived in frame
     }
 
     static void PagesObjectAfterScope()
