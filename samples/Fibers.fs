@@ -95,18 +95,27 @@ Fiber.Run()
 check "pipe stream" (copy.Length = 100L)
 
 // docs:sleep
-// Sleeping fibers wake in the order of their deadlines, whatever the order
-// they were spawned in.
+// Each deadline starts at Sleep. The last fiber records when all
+// three sleeps have been scheduled, including any pauses between them.
 let woke = ref ([]: int list)
 for ms in [ 30; 10; 20 ] do
     Fiber.Spawn(ms, fun ms ->
         Fiber.Sleep(int64 ms)
         woke.Value <- ms :: woke.Value) |> ignore
+let registered = ref 0L
+Fiber.Spawn((), fun () -> registered.Value <- Clock.Monotonic) |> ignore
 let start = Clock.Monotonic
 Fiber.Run()
 let took = (Clock.Monotonic - start) / 1_000_000L
 // docs:end
-check "sleep order" (List.rev woke.Value = [ 10; 20; 30 ] && took >= 30L)
+let window = registered.Value - start
+let ordered =
+    match List.rev woke.Value with
+    | [ 10; 20; 30 ] -> true
+    | [ 10; 30; 20 ] -> window >= 10_000_000L
+    | [ 30; 10; 20 ] -> window >= 20_000_000L
+    | _ -> false
+check "sleep order" (ordered && window >= 0L && took >= 30L)
 
 // docs:timer
 // Fires every 20 ms, on a fiber of its own, until its handler stops it.
