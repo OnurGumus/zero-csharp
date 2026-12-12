@@ -105,13 +105,10 @@ public struct ArenaList<T> where T : unmanaged
         {
             // SAFETY: _header points at a live header (the arena hasn't been reset;
             // Arena.Reset() is unsafe and its caller promises that).
-            if (!PrepareAppend(1, out int next))
+            if (!ListStorage.HasRoom(_header->Count, _header->Capacity, 1) && !Grow(1))
                 added = false;
             else
-            {
-                _header->Data[_header->Count] = item;
-                _header->Count = next;
-            }
+                _header->Data[_header->Count++] = item;
         }
         if (mine)
             Unclaim();
@@ -135,12 +132,12 @@ public struct ArenaList<T> where T : unmanaged
             // SAFETY: a live header, as in Add. If items is this list's own
             // AsSpan, growing leaves the old buffer allocated, so it stays readable.
             int count = _header->Count;
-            if (!PrepareAppend(items.Length, out int next))
+            if (!ListStorage.HasRoom(count, _header->Capacity, items.Length) && !Grow(items.Length))
                 added = false;
             else
             {
                 items.CopyTo(new Span<T>(_header->Data + count, items.Length));
-                _header->Count = next;
+                _header->Count = count + items.Length;
             }
         }
         if (mine)
@@ -289,8 +286,8 @@ public struct ArenaList<T> where T : unmanaged
         unsafe
         {
             // SAFETY: both are live headers; copy has capacity for at least count items.
-            ListStorage.Copy(new ReadOnlySpan<T>(_header->Data, _header->Capacity),
-                new Span<T>(copy._header->Data, copy._header->Capacity), count);
+            ListStorage.Copy(new ReadOnlySpan<T>(_header->Data, count),
+                new Span<T>(copy._header->Data, copy._header->Capacity));
             copy._header->Count = count;
         }
         return copy;
@@ -315,21 +312,12 @@ public struct ArenaList<T> where T : unmanaged
         }
     }
 
-    unsafe bool PrepareAppend(int length, out int next)
-    {
-        unsafe
-        {
-            int capacity = _header->Capacity;
-            int target = ListStorage.AppendCapacity(_header->Count, capacity, length, out next);
-            return target == capacity || (target >= 0 && Grow(target));
-        }
-    }
-
-    unsafe bool Grow(int newCapacity)
+    unsafe bool Grow(int length)
     {
         unsafe
         {
             int oldCapacity = _header->Capacity;
+            int newCapacity = ListStorage.GrowthCapacity(_header->Count, oldCapacity, length);
             if (!Arena.TryArrayBytes(newCapacity, (uint)sizeof(T), out nuint newBytes))
                 return false;
             Arena arena = _header->Arena;
@@ -346,8 +334,8 @@ public struct ArenaList<T> where T : unmanaged
             if (newData == null)
                 return false;
 
-            ListStorage.Copy(new ReadOnlySpan<T>(oldData, oldCapacity),
-                new Span<T>(newData, newCapacity), _header->Count);
+            ListStorage.Copy(new ReadOnlySpan<T>(oldData, _header->Count),
+                new Span<T>(newData, newCapacity));
 
             _header->Data = newData;
             _header->Capacity = newCapacity;

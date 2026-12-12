@@ -3,27 +3,26 @@ using System;
 // Shared by ArenaList<T> and scripts/prove/specs/List.cs.
 internal static class ListStorage
 {
-    // The caller supplies a live list and a nonnegative item count. Return
-    // the current capacity if there is room, or -1 if Count cannot represent
-    // the result. Only commit next after growth and the write succeed.
-    internal static int AppendCapacity(int count, int capacity, int length, out int next)
+    // A live list has 0 <= count <= capacity. Check free slots without
+    // adding length to count until the sum is known to fit.
+    internal static bool HasRoom(int count, int capacity, int length)
+        => length <= capacity - count;
+
+    // Called only when the current buffer is too small. On count overflow
+    // return -1, which Arena.TryArrayBytes rejects before any allocation.
+    internal static int GrowthCapacity(int count, int capacity, int length)
     {
         if (length > int.MaxValue - count)
-        {
-            next = count;
             return -1;
-        }
-        next = count + length;
-        if (next <= capacity)
-            return capacity;
-
+        int next = count + length;
         int doubled = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
         return next > doubled ? next : doubled;
     }
 
     internal static bool InRange(int index, int count) => (uint)index < (uint)count;
 
-    internal static void Copy<T>(ReadOnlySpan<T> source, Span<T> destination, int count)
+    // The source spans only the live items, excluding spare capacity.
+    internal static void Copy<T>(ReadOnlySpan<T> source, Span<T> destination)
         where T : unmanaged
-        => source.Slice(0, count).CopyTo(destination);
+        => source.CopyTo(destination);
 }

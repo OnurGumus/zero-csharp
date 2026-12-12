@@ -211,6 +211,10 @@ public static class Program
         Arena capped = Arena.Create(64, maxCapacity: 64);
         var full = ArenaList<int>.Create(capped, 4);
         usedBeforeGrowth = capped.Used;
+        if (!full.Add(1) || !full.AddRange(stackalloc int[] { 2, 3, 4 }) ||
+            full.Count != 4 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
+            Environment.FailFast("ArenaList allocated while filling its existing buffer");
+        full.Clear();
         bool added = full.AddRange(stackalloc int[20]);
         if (!full.IsCreated || added || full.Count != 0 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
             Environment.FailFast("ArenaList changed after failed growth");
