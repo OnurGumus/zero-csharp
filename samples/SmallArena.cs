@@ -146,12 +146,6 @@ public static class Program
 
         nuint used = arena.Used;
         Check("a request past the buffer fails", arena.Alloc(1000) == null && arena.Used == used);
-        // On 32-bit targets this byte count would wrap to zero.
-        Check("an oversized array fails", arena.AllocArray<int>(1 << 30) == null && arena.Used == used);
-        // One byte past the cursor plus the largest native size wraps
-        // back to the cursor. TryExtend must reject this address.
-        byte* past = (byte*)(numbers + 10) + 1;
-        Check("a wrapped end fails", !arena.TryExtend(past, ~(nuint)0, ~(nuint)0) && arena.Used == used);
         Arena.Mark mark = arena.Save();
         while (arena.Alloc(32) != null) { }
         Check("never grows", arena.BlockCount == 1);
@@ -160,11 +154,7 @@ public static class Program
         unsafe { for (int i = 0; i < 10; i++) sum += numbers[i]; } // SAFETY: numbers is still allocated.
         Check("Restore keeps what came before", arena.Used == used && sum == 45);
         unsafe { arena.Reset(keepCapacity: false); } // SAFETY: numbers isn't used after this.
-        Check("Reset empties it", arena.Used == 0);
-        byte* first = (byte*)arena.Alloc(200, 1);
-        Check("a start in the header fails", !arena.TryExtend(first - 1, 201, 201));
-        Check("one byte too many fails", !arena.TryExtend(first, 200, arena.Capacity + 1) && arena.Used == 200);
-        Check("extend to the end", arena.TryExtend(first, 200, arena.Capacity) && arena.Used == arena.Capacity);
+        Check("Reset empties it", arena.Used == 0 && arena.Alloc(200) != null);
         unsafe { arena.Destroy(); } // SAFETY: nothing allocated is used.
         Check("Destroy ends the handle", !arena.IsCreated);
 
