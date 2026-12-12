@@ -111,6 +111,7 @@ public class ZeroFSharpNative : Task
     // [ExtendedLayout] (ZERO022) the compiler of the target doesn't know: "bflat" (ILC of .NET 10: none) or "bitcode" (NativeAOT-LLVM:
     // CStruct, not CUnion).
     public string LayoutCheck { get; set; }
+    public bool CheckMosImports { get; set; }
 
     private byte[] _pe;
     private int _strings, _blobs, _stringIndex, _guidIndex, _blobIndex, _sections, _sectionCount;
@@ -209,6 +210,11 @@ public class ZeroFSharpNative : Task
         }
         _pe = File.ReadAllBytes(Assembly);
         int cli = ReadHeaders();
+        if (CheckMosImports)
+        {
+            CheckNativeIntegers();
+            return !Log.HasLoggedErrors;
+        }
         if (CheckStatics)
         {
             Clean = true;
@@ -1877,6 +1883,39 @@ public class ZeroFSharpNative : Task
         if (tag == 0) return Str(Cell(TypeDef, row, 2)) + "." + Str(Cell(TypeDef, row, 1));
         if (tag == 1) return Str(Cell(TypeRef, row, 2)) + "." + Str(Cell(TypeRef, row, 1));
         return "?";
+    }
+
+    // NativeAOT-LLVM lowers native int to wasm32 i32. Once that happens
+    // the 6502 backend cannot tell a pointer from a genuine 32-bit integer.
+    private void CheckNativeIntegers()
+    {
+        for (int row = 1; row <= _rows[ImplMap]; row++)
+        {
+            int forwarded = Cell(ImplMap, row, 1);
+            if (MemberForwarded[forwarded % 2] != MethodDef) continue;
+            int method = forwarded >> 1;
+            int p = SignatureStart(method);
+            if ((_pe[p++] & 0x10) != 0) CompressedInt(ref p); // generic arity
+            int count = CompressedInt(ref p);
+            for (int i = 0; i <= count; i++)
+            {
+                while (_pe[p] == 0x1F || _pe[p] == 0x20) // custom modifiers
+                {
+                    p++;
+                    CompressedInt(ref p);
+                }
+                // Only by value. A pointer or byref is itself passed as ptr.
+                if (_pe[p] == 0x18 || _pe[p] == 0x19) // ELEMENT_TYPE_I, ELEMENT_TYPE_U
+                {
+                    string slot = i == 0 ? "return type" : "parameter " + i;
+                    Log.LogError(null, "ZERO032", null, Assembly, 0, 0, 0, 0,
+                        "The " + slot + " of [DllImport] " + MethodName(method)
+                        + " is " + (_pe[p] == 0x18 ? "IntPtr" : "UIntPtr")
+                        + ". C64 and X16 pass it as a 32-bit integer. Use a typed pointer (e.g. byte*) for a C pointer or int/uint for a 32-bit integer.");
+                }
+                SkipType(ref p);
+            }
+        }
     }
 
     // Moves p past a type in a signature (II.23.2.12).
