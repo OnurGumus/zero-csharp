@@ -384,6 +384,9 @@ public static class Program
         return weak;
     }
 
+    // Compile the loops at their final tier before measuring allocations.
+    // Switching tiers inside a check can charge JIT work to the test.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     static void CheckHandles()
     {
         WeakReference name = FailedName();
@@ -427,16 +430,15 @@ public static class Program
 
         Arena bounded = Arena.Create(1024, maxCapacity: 1024);
         var map = RefDict<int, string>.Create(bounded, 4);
-        if (!map.Set(1, "item") || !map.Remove(1))
-            Environment.FailFast("map warm-up failed");
-        using (bounded.AssertNoGrowth())
+        // Warm up the same updates, including releasing and reusing a handle.
+        for (int round = 0; round < 2; round++)
         {
+            using var check = round == 0 ? default : bounded.AssertNoGrowth();
             for (int i = 0; i < 1000; i++)
             {
-                map.Set(1, "item");
-                map.Set(1, null);
-                map.Set(1, "updated");
-                map.Remove(1);
+                if (!map.Set(1, "item") || !map.Set(1, null)
+                    || !map.Set(1, "updated") || !map.Remove(1))
+                    Environment.FailFast("map update failed");
             }
         }
         unsafe { bounded.Destroy(); }
