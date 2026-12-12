@@ -55,8 +55,14 @@ static class Program
         cache.Set("live", 2);
         Check(cache.Count == 1, "expiration scan");
 
-        using var small = new MemoryCache(new MemoryCacheOptions { SizeLimit = 2 });
         var unit = new MemoryCacheEntryOptions().SetSize(1);
+        using var large = new MemoryCache(new MemoryCacheOptions { SizeLimit = long.MaxValue });
+        large.Set("base", 1, new MemoryCacheEntryOptions().SetSize(long.MaxValue - 1));
+        large.Set("last", 2, unit);
+        large.Set("overflow", 3, unit);
+        Check(large.Get<int>("last") == 2 && large.Get("overflow") == null, "cache size overflow");
+
+        using var small = new MemoryCache(new MemoryCacheOptions { SizeLimit = 2 });
         small.Set("first", "a", unit);
         small.Set("second", "b", unit);
         small.Set("third", "c", unit);

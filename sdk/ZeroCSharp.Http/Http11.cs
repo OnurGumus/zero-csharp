@@ -213,8 +213,8 @@ internal sealed class ResponseReader(Stream stream, int limit)
             int c = _line[i++];
             int digit = c >= '0' && c <= '9' ? c - '0'
                 : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : throw Invalid();
-            if (n > (remaining - digit) / 16 || digit > remaining) throw TooLarge();
-            n = n * 16 + digit;
+            n = ChunkSize.AppendChunkDigit(n, digit, remaining);
+            if (n < 0) throw TooLarge();
         }
         if (i == 0) throw Invalid();
         return n;

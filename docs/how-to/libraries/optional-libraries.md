@@ -22,6 +22,9 @@ On .NET, use the platform's compression and HTTP types and reference
 `Microsoft.Extensions.Caching.Memory` for the cache. The zero packages cover
 the operations below. The APIs specific to zero mode include `HttpClient.TrySend`.
 
+The repository [proves the size checks](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+used for ZIP writes, cache entries and HTTP chunks with DotNetProve.
+
 ## Compression and ZIP files
 
 The types live in `System.IO.Compression`. For a single stream, wrap a writable

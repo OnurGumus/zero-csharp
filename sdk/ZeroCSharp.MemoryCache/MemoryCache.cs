@@ -182,10 +182,10 @@ public sealed class MemoryCache : IMemoryCache
         Scan(now.UtcTicks);
         Delete(key);
         if (item.Expired(now.UtcTicks)) return;
-        if (_limit.HasValue && item.Size > _limit.Value - _size)
+        if (_limit.HasValue && !CacheCapacity.FitsCacheLimit(_size, item.Size, _limit.Value))
         {
             Scan(now.UtcTicks, true);
-            if (item.Size > _limit.Value - _size) return;
+            if (!CacheCapacity.FitsCacheLimit(_size, item.Size, _limit.Value)) return;
         }
         item.Order = ++_order;
         _items[key] = item;

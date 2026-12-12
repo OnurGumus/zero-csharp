@@ -62,6 +62,8 @@ static class Program
         Reply(listener, "GET /truncated", "200 OK\r\nContent-Length: 8\r\n\r\ntoo");
         Reply(listener, "GET /conflict", "200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
         Reply(listener, "GET /chunk", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n@\r\n123456789\r\n0\r\n\r\n");
+        Reply(listener, "GET /overflow", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100000000\r\n\r\n");
+        Reply(listener, "GET /exact", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\nA\r\n0123456789\r\n0\r\n\r\n");
         Reply(listener, "GET /large", "200 OK\r\nContent-Length: 10000\r\n\r\n");
     }
 #endif
@@ -96,7 +98,10 @@ static class Program
         Check(Catch.Run(() => client.GetAsync(url + "/truncated").Wait()) is HttpRequestException, "truncated");
         Check(Catch.Run(() => client.GetAsync(url + "/conflict").Wait()) is HttpRequestException, "framing");
         Check(Catch.Run(() => client.GetAsync(url + "/chunk").Wait()) is HttpRequestException, "chunk");
+        client.MaxResponseContentBufferSize = int.MaxValue;
+        Check(Catch.Run(() => client.GetAsync(url + "/overflow").Wait()) is HttpRequestException, "chunk overflow");
         client.MaxResponseContentBufferSize = 10;
+        Check(await client.GetStringAsync(url + "/exact") == "0123456789", "chunk at limit");
         Check(Catch.Run(() => client.GetAsync(url + "/large").Wait()) is HttpRequestException, "limit");
         Check(Catch.Run(() => client.Get(url + "/\r\nInjected: 1")) is ArgumentException, "request injection");
         Check(Catch.Run(() => client.DefaultRequestHeaders.Add("Bad", "x\r\ny")) is FormatException, "header injection");
