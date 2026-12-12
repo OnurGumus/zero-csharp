@@ -166,13 +166,27 @@ namespace System
         T IList<T>.this[int index]
         {
             get => Items[index];
-            set => Items[index] = value;
+            set
+            {
+                // Through IList<object> the caller can supply a non-string to
+                // a string[]. Keep the store check even for sealed T.
+                if (VariantReferenceElements)
+                    Unsafe.As<object[]>(this)[index] = value;
+                else
+                    Items[index] = value;
+            }
         }
 
         T IReadOnlyList<T>.this[int index] => Items[index];
 
+        private static unsafe bool VariantReferenceElements
+            => Runtime.InterfaceDispatch.VariantDispatch && !Internal.Runtime.MethodTable.Of<T>()->IsValueType;
+
         int IList<T>.IndexOf(T item)
         {
+            // Check a wider argument before passing it to a typed comparer.
+            if (VariantReferenceElements)
+                return IndexOfItem(item);
             T[] items = Items;
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = 0; i < items.Length; i++)

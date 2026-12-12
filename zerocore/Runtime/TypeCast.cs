@@ -163,9 +163,21 @@ namespace System.Runtime
         private static bool IsReference(MethodTable* type)
             => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
 
+        // Contravariance can lead back to the same conversion, e.g. when
+        // C implements I<I<C>> and I<object>. Reject only that search path.
+        private struct Conversion
+        {
+            internal MethodTable* From;
+            internal MethodTable* To;
+            internal Conversion* Previous;
+        }
+
         // Dispatch through an implicit variant conversion, e.g. a List<string>
         // seen as IEnumerable<object>. Only reference arguments can vary.
-        internal static bool VariantMatch(MethodTable* from, MethodTable* to)
+        internal static bool DispatchMatch(MethodTable* receiver, MethodTable* from, MethodTable* to)
+            => VariantMatch(from, to, null, receiver->IsParameterized && receiver->ElementTypeKind == SzArrayKind);
+
+        private static bool VariantMatch(MethodTable* from, MethodTable* to, Conversion* path, bool vector = false)
         {
             if (!from->HasGenericVariance || !from->IsGeneric || !to->IsGeneric)
                 return false;
@@ -182,26 +194,30 @@ namespace System.Runtime
                 MethodTable* b = to->GenericArgument(arity, i);
                 if (a == b)
                     continue;
-                // Invariant parameters include the array-only flag on IList<T>.
-                if (variance[i] == 1 && ReferenceConversion(a, b))
+                // Only a vector receiver varies through IList<T> or ICollection<T>.
+                if ((variance[i] == 1 || (vector && IsArrayOnlyVariant(definition))) && ReferenceConversion(a, b, path))
                     continue;
-                if (variance[i] == 2 && ReferenceConversion(b, a))
+                if (variance[i] == 2 && ReferenceConversion(b, a, path))
                     continue;
                 return false;
             }
             return true;
         }
 
-        private static bool ReferenceConversion(MethodTable* from, MethodTable* to)
+        private static bool ReferenceConversion(MethodTable* from, MethodTable* to, Conversion* path)
         {
             if (!IsReference(from) || !IsReference(to))
                 return false;
+            for (Conversion* step = path; step != null; step = step->Previous)
+                if (step->From == from && step->To == to)
+                    return false;
+            Conversion current = new Conversion { From = from, To = to, Previous = path };
             if (to->IsParameterized)
-                return SameArrayShape(from, to) && ReferenceConversion(from->ElementType, to->ElementType);
+                return SameArrayShape(from, to) && ReferenceConversion(from->ElementType, to->ElementType, &current);
             if (!to->IsInterface)
             {
                 // A delegate can itself be a variant type argument.
-                if (to->HasGenericVariance && VariantMatch(from, to))
+                if (to->HasGenericVariance && VariantMatch(from, to, &current))
                     return true;
                 return from->IsInterface ? to->BaseType == null : IsDerivedFrom(from, to);
             }
@@ -213,11 +229,11 @@ namespace System.Runtime
             // reference supertype of their element. Ordinary lists cannot.
             if (from->IsParameterized && from->ElementTypeKind == SzArrayKind
                 && to->IsGeneric && IsArrayOnlyVariant(to->GenericDefinition))
-                return ReferenceConversion(from->ElementType, to->FirstGenericArgument);
-            if (VariantMatch(from, to))
+                return ReferenceConversion(from->ElementType, to->FirstGenericArgument, &current);
+            if (VariantMatch(from, to, &current))
                 return true;
             for (int i = 0; i < from->NumInterfaces; i++)
-                if (VariantMatch(from->InterfaceMap[i], to))
+                if (VariantMatch(from->InterfaceMap[i], to, &current))
                     return true;
             return false;
         }

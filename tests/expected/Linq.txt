@@ -19,6 +19,10 @@ Index through IReadOnlyList<object>: y
 Array of variant interfaces: 2
 Variant delegate argument: result
 Array as list argument: 1
+Read through IList<object>: a
+Write through IList<object>: b
+Search for unrelated object: -1
+Recursive conversion: first
 Both variance directions: value
 Exact before variant: exact
 Cast<object> of a List<string>: 2

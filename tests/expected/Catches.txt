@@ -39,6 +39,7 @@ ok   Comparer<object> on two objects without IComparable throws ArgumentExceptio
 ok   an eight-item ValueTuple whose Rest isn't a tuple throws ArgumentException
 ok   and so does comparing a tuple with something else
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   an int stored through IList<object> into a string[] throws ArrayTypeMismatchException
 ok   and so does an object[] stored in a string[][] seen as object[][]
 ok   a Span<object> over a string[] throws ArrayTypeMismatchException
 ok   and so does one over part of it

@@ -31,6 +31,14 @@ sealed class Person
     public override string ToString() => Name;
 }
 
+interface ISink<in T> { string Accept(T value); }
+
+sealed class Recursive : ISink<ISink<Recursive>>, ISink<object>
+{
+    public string Accept(ISink<Recursive> value) => "first";
+    public string Accept(object value) => "fallback";
+}
+
 interface IMap<in T, out TResult>
 {
     TResult Map(T value);
@@ -155,8 +163,14 @@ public static class Program
         Show("Array of variant interfaces", arrays.First().Length);
         IEnumerable<Func<object>> functions = new List<Func<string>> { () => "result" };
         Show("Variant delegate argument", functions.First()());
-        IReadOnlyList<IList<object>> lists = new List<string[]> { new string[3] };
+        IReadOnlyList<IList<object>> lists = new List<string[]> { new string[] { "a" } };
         Show("Array as list argument", lists.Count);
+        Show("Read through IList<object>", lists[0][0]);
+        lists[0][0] = "b";
+        Show("Write through IList<object>", lists[0][0]);
+        Show("Search for unrelated object", lists[0].IndexOf(new object()));
+        IEnumerable<ISink<Recursive>> sinks = new List<Recursive> { new Recursive() };
+        Show("Recursive conversion", sinks.First().Accept(new Recursive()));
         Show("Both variance directions", Map(new TextMap()));
         Show("Exact before variant", Map(new Both()));
         Show("Cast<object> of a List<string>", names.Cast<object>().Count());

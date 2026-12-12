@@ -142,9 +142,9 @@ namespace System.Runtime
         // The smallest machines can omit the generic argument walk entirely.
         [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.VariantDispatch")]
 #if MOS6502
-        private static bool VariantDispatch => false;
+        internal static bool VariantDispatch => false;
 #else
-        private static bool VariantDispatch => true;
+        internal static bool VariantDispatch => true;
 #endif
 
         // Looks for the method in the object's type, then its base types: first
@@ -170,7 +170,7 @@ namespace System.Runtime
                             continue;
                         MethodTable* candidate = type->InterfaceMap[entry->InterfaceIndex];
                         if (VariantDispatch && pass >= 2
-                            ? !TypeCast.VariantMatch(candidate, interfaceType)
+                            ? !TypeCast.DispatchMatch(objectType, candidate, interfaceType)
                             : candidate != interfaceType)
                             continue;
 
