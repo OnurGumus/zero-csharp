@@ -146,7 +146,8 @@ types. Runtime casts and type tests that need generic variance can still stop th
 
 On the Commodore 64, Commander X16 and Arduino Uno R4 this extra lookup is off by default
 to save space. Set `<ZeroVariantDispatch>true</ZeroVariantDispatch>` in the SDK project
-to include it, or use the exact interface type.
+to include it, or use the exact interface type. On other native targets, set
+`<ZeroVariantDispatch>false</ZeroVariantDispatch>` to omit it when all calls use exact types.
 
 <!-- sample: samples/Casts.cs interface-checks -->
 ```csharp
