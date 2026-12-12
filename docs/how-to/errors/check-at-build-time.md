@@ -105,9 +105,9 @@ counts as the function it's written in. In F#, a module's `let mutable` and a ty
 [Caches filled on first use](../memory/run-dotnet-code-in-an-arena.html#caches-filled-on-first-use) explains the
 memory side.
 
-ZERO025 is also an error code, for something unrelated: a `ZeroNativeSource` whose `Feature`
-names no feature switch (see [Write C and assembly](../libraries/write-c-and-assembly.html)). The
-two share the code by mistake; one of them will get its own.
+In SDK 0.22.0 the error for a `ZeroNativeSource` whose `Feature` names no feature switch
+also used ZERO025. That error now has its own code, ZERO029. See
+[Write C and assembly](../libraries/write-c-and-assembly.html).
 
 ## Code that runs in an interrupt or a signal (ZERO027)
 

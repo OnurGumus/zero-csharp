@@ -809,11 +809,23 @@ test_native_source() {
         echo "     (no clang: the host's C and assembly not built)"
     else
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
-        # A Feature no [FeatureSwitchDefinition] names (ZERO025), twice: a
+        local fsdir fsexe
+        fsdir=$(fixture fsnativefeature)
+        fsexe=$(exe "$fsdir/bin/Release/$TFM/fsnativefeature")
+        if ! run_in "$fsdir" fs-inline build -c Release -p:NativeAnswer=true -p:InlineSwitch=true || ! grep -q "warning ZERO031: .*Fixture.Answer" "$LOG"; then
+            fail "$name" "no warning for an inlineable F# switch"; return
+        fi
+        if ! run_in "$fsdir" fs-native build -c Release -p:NativeAnswer=true || grep -q ZERO031 "$LOG" || [ "$("$fsexe")" != "answer: 90" ]; then
+            fail "$name" "F# did not select the C routine cleanly"; return
+        fi
+        if ! run_in "$fsdir" fs-fallback build -c Release || [ "$("$fsexe")" != "answer: 42" ]; then
+            fail "$name" "F# did not select the fallback"; return
+        fi
+        # A Feature no [FeatureSwitchDefinition] names (ZERO029), twice: a
         # failed build is no up-to-date one.
         for attempt in 1 2; do
             if run_in "$dir" nativesource-mismatch-host build -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host build with a misspelled feature worked"; return; fi
-            if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO025 for the host build"; return; fi
+            if ! grep -q "ZERO029: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO029 for the host build"; return; fi
         done
         # A program that doesn't call the source: no error, the link leaves it out.
         if ! run_in "$dir" nativesource-nocall build -p:EveryTarget=true -p:NoCall=true; then fail "$name" "the host build that doesn't call the source failed"; return; fi
@@ -890,7 +902,7 @@ test_native_source() {
     fi
     # After the header and .incbin checks, which a build here would weaken.
     if run_in "$dir" nativesource-mismatch-r4 build -p:ZeroTarget=r4 -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the r4 build with a misspelled feature worked"; return; fi
-    if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO025 for r4"; return; fi
+    if ! grep -q "ZERO029: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO029 for r4"; return; fi
     if ! run_in "$dir" nativesource-nocall-r4 build -p:ZeroTarget=r4 -p:NoCall=true; then fail "$name" "the r4 build that doesn't call the source failed"; return; fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
@@ -902,7 +914,7 @@ test_native_source() {
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
         if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
-        if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO025 for $target"; return; fi
+        if ! grep -q "ZERO029: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO029 for $target"; return; fi
     done
     # Only the file the assembly .includes changes: the C64 program is built again.
     echo 'ANSWER = 91' > "$dir/answer.inc"
@@ -1265,6 +1277,17 @@ test_bad_target() {
     local name="bad target" dir
     can_build "$name" || return
     dir=$(fixture native badtarget)
+    if run_in "$dir" bad-rid build -r linux-x64; then fail "$name" "accepted -r"; return; fi
+    if ! grep -q 'ZERO030: .*ZeroTarget' "$LOG"; then fail "$name" "no guidance for -r"; return; fi
+    if ! run_in "$dir" rid-dotnet msbuild -t:ZeroCheckRuntimeIdentifier -p:RuntimeIdentifier=linux-x64 -p:ZeroTargets=dotnet; then
+        fail "$name" "rejected a RID for .NET alone"; return
+    fi
+    if run_in "$dir" rid-mixed msbuild -t:ZeroCheckRuntimeIdentifier -p:RuntimeIdentifier=linux-x64 "-p:ZeroTargets=linux-x64%3Bdotnet" || ! grep -q ZERO030 "$LOG"; then
+        fail "$name" "missing ZERO030 for mixed targets"; return
+    fi
+    if ! run_in "$dir" uefi-define msbuild -p:ZeroTarget=uefi-arm64 -getProperty:DefineConstants || ! grep -qw UEFI "$LOG"; then
+        fail "$name" "UEFI missing from the first compile"; return
+    fi
     if run_in "$dir" badtarget build -p:ZeroTarget=mac-arm64; then fail "$name" "the build succeeded"; return; fi
     if ! grep -q 'linux-x64, linux-arm64, win-x64' "$LOG"; then fail "$name" "the error doesn't list the targets"; return; fi
     pass "$name"
@@ -2490,6 +2513,10 @@ test_target_from_directory_targets() {
     program=$dir/bin/Debug/$TFM/$target/dirtargets
     if [ "$target" = win-x64 ]; then is_pe "$program.exe"; else is_elf "$program" x86-64; fi \
         || { fail "$name" "no $target program in $target/"; return; }
+    sed -i.bak "s|<ZeroTarget>$target</ZeroTarget>|<ZeroTarget>uefi-x64</ZeroTarget>|" "$dir/Directory.Build.targets"
+    if ! run_in "$dir" dirtargets-uefi msbuild -getProperty:DefineConstants || ! grep -qw UEFI "$LOG"; then
+        fail "$name" "UEFI missing when Directory.Build.targets selects uefi-x64"; return
+    fi
     pass "$name"
 }
 

@@ -680,6 +680,26 @@ checked with HtmlTypeProvider, whose provided types built and ran on macOS and L
 own tests don't build a type provider yet, so another provider may find something it needs that
 zero mode lacks.
 
+## Call a native source
+
+When a [C or assembly file](../libraries/write-c-and-assembly.html) has
+`Feature="Fixture.Answer"`, guard the import with a property of the same switch name.
+
+<!-- sample: sdk/test/fixtures/fsnativefeature/Program.fs switch -->
+```fsharp
+open System.Diagnostics.CodeAnalysis
+
+type Native =
+    [<FeatureSwitchDefinition("Fixture.Answer")>]
+    static member HasAnswer
+        with [<NoCompilerInlining>] get () = false
+```
+
+In `if Native.HasAnswer then answer() else 42`, the F# compiler can otherwise replace
+the whole expression with `42` before the native compiler turns the switch on. ZERO031
+warns when an enabled F# switch getter can be inlined. Put the attribute on `get`.
+This leaves the native compiler free to drop the import on targets without the file.
+
 ## Build a native library
 
 An F# library with `<NativeLib>Shared</NativeLib>` builds a native library, as a C# one does

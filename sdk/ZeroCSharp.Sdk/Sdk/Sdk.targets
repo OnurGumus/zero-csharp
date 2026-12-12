@@ -337,6 +337,7 @@
        default build's goes in the output folder itself. Here, after the project
        and Directory.Build.targets, a ZeroTarget other than the host's is chosen. -->
   <PropertyGroup>
+    <DefineConstants Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(DefineConstants);UEFI</DefineConstants>
     <ZeroTargetFolder Condition="'$(ZeroTargetChosen)' == 'true' or '$(ZeroTarget)' != '$(ZeroHostRid)'">$(ZeroTarget)/</ZeroTargetFolder>
     <!-- The targets bflat doesn't compile for: it makes IL, NativeAOT-LLVM
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
@@ -601,7 +602,7 @@
   </Target>
 
   <!--
-    ZERO025: a source's Feature that no [FeatureSwitchDefinition] in the
+    ZERO029: a source's Feature that no [FeatureSwitchDefinition] in the
     program, its libraries or the SDK's names. The switch would turn nothing on: ILC
     leaves the call out, the linker the source's routines, and the program
     runs the C# beside the call without a word (a typo, a rename, a
@@ -617,19 +618,24 @@
     <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile)" Condition="'@(_ZeroNativeFeature)' != ''">
       <Output TaskParameter="Lines" PropertyName="_ZeroFeatureSwitchNames" />
     </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile).inline" Condition="'@(_ZeroNativeFeature)' != ''">
+      <Output TaskParameter="Lines" PropertyName="_ZeroInlineSwitches" />
+    </ReadLinesFromFile>
     <!-- Each name of each source's Feature, split and trimmed as for ILC
          (_ZeroNativeFeature). -->
     <ItemGroup>
       <_ZeroNativeFeatureUse Remove="@(_ZeroNativeFeatureUse)" />
       <_ZeroNativeFeatureUse Include="%(_ZeroNativeSourceHere.Feature)" Source="%(_ZeroNativeSourceHere.Identity)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" />
     </ItemGroup>
-    <Error Code="ZERO025" Condition="'@(_ZeroNativeFeatureUse)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
+    <Error Code="ZERO029" Condition="'@(_ZeroNativeFeatureUse)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
            Text="'%(_ZeroNativeFeatureUse.Identity)' (Feature of the ZeroNativeSource '%(_ZeroNativeFeatureUse.Source)') isn't the name of a [FeatureSwitchDefinition] in the program, its libraries or the SDK's: nothing would call the source, and the C# beside the call would run instead." />
+    <Warning Code="ZERO031" Condition="'@(_ZeroNativeFeatureUse)' != '' and $([System.String]::Copy(';$(_ZeroInlineSwitches);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
+             Text="F# can inline the getter for '%(_ZeroNativeFeatureUse.Identity)' before the native compiler enables it, leaving the fallback in the program. Put [&lt;NoCompilerInlining&gt;] on the getter." />
   </Target>
 
   <Target Name="_ZeroNativeFeatureSwitches" Condition="'$(ZeroBuildsNative)' == 'true' and '@(_ZeroNativeFeature)' != ''"
           DependsOnTargets="ZeroNativeSources;ZeroNativeCommand;_ZeroNativeFeatureSwitchesFile"
-          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroFrameworkPath)" Outputs="$(_ZeroFeatureSwitchesFile)">
+          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroFrameworkPath)" Outputs="$(_ZeroFeatureSwitchesFile);$(_ZeroFeatureSwitchesFile).inline">
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_ZeroFeatureSwitchesFile)'))" />
     <Exec StandardErrorImportance="high"
           Command="$(_ZeroBitcode) feature-switches &quot;$(_ZeroFeatureSwitchesFile)&quot; @(IntermediateAssembly->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') @(_ZeroFrameworkPath->'&quot;%(Identity)&quot;', ' ')" />
@@ -640,7 +646,7 @@
       <_ZeroFeatureSwitchesFile>$(IntermediateOutputPath)$(ZeroTarget)/feature-switches</_ZeroFeatureSwitchesFile>
     </PropertyGroup>
     <ItemGroup>
-      <FileWrites Include="$(_ZeroFeatureSwitchesFile)" />
+      <FileWrites Include="$(_ZeroFeatureSwitchesFile);$(_ZeroFeatureSwitchesFile).inline" />
     </ItemGroup>
   </Target>
 
@@ -955,6 +961,15 @@
     <ZeroFSharpNative Assembly="%(_ZeroTableReference.Identity)" ModuleTablesOnly="true"
                       ComptimeMap="$(ZeroComptimeMap)" ComptimeElf="$(_ZeroTableElf)" ComptimeLogFile="$(_ZeroTableLog)"
                       Condition="'@(_ZeroTableReference)' != ''" />
+  </Target>
+
+  <Target Name="ZeroCheckRuntimeIdentifier" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(RuntimeIdentifier)' != ''">
+    <!-- An outer build can dispatch only .NET frameworks. _ZeroDotnet
+         is set by their inner builds, so check the framework list here. -->
+    <Error Code="ZERO030"
+           Condition="'$(_ZeroOuterBuild)' != 'true' or $([System.Text.RegularExpressions.Regex]::IsMatch('$(TargetFrameworks)', '(?i)(^|;)\s*$(ZeroFramework)\s*(;|$)'))"
+           Text="Zero mode cannot select a target with -r or RuntimeIdentifier ('$(RuntimeIdentifier)'). Use ZeroTarget instead, for example dotnet build -p:ZeroTarget=linux-x64." />
   </Target>
 
   <!-- The framework is the SDK's: a TargetFramework set in the project would

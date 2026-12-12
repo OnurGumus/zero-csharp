@@ -86,10 +86,14 @@ target stops the build (`ZERO021`). Without `ZeroTarget`, a file is for every ta
 Several files can turn on the same switch, one per processor.
 
 A `Feature` must be the name of a `[FeatureSwitchDefinition]` in the program, the libraries it uses
-or the SDK's own (`Zero.DebugChecks`), or the build stops (`ZERO025`); a switch named only in an
+or the SDK's own (`Zero.DebugChecks`), or the build stops (`ZERO029`); a switch named only in an
 `ILLink.Substitutions.xml` doesn't count. With a typo in either name, the switch would turn nothing on: the
 call and the routine would be left out, and the program would run the C# without a word. A routine
 the program never calls is no error: the link leaves it out, as it does any unused code.
+
+In F#, put `[<NoCompilerInlining>]` on the switch getter. Otherwise the F# compiler can
+replace the call with the fallback before the native compiler sees the switch (warning ZERO031).
+See [Write F#](../fsharp/write-fsharp.html#call-a-native-source).
 
 `#include` and `.include` find files next to the source, by relative paths anywhere in the project, and
 in the folders of `ZeroNativeIncludePath` (separated by semicolons). Every file a source included when
@@ -169,7 +173,7 @@ which a clang has for the system it runs on: build that for the machine you're o
 ## Watch out for
 
 - **The switch's name must match.** A `Feature` that no `[FeatureSwitchDefinition]` declares stops
-  the build (`ZERO025`); a switch that is true without the file fails the link with the missing name.
+  the build (`ZERO029`); a switch that is true without the file fails the link with the missing name.
 - **The C# is the reference.** Every target without a file runs it, so it has to stay correct; a test
   that runs on both kinds of target compares them.
 - **A file is compiled for each target in its `ZeroTarget`.** One file for the C64 and the X16 must
