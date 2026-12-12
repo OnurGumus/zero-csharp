@@ -685,6 +685,7 @@ zero mode lacks.
 When a [C or assembly file](../libraries/write-c-and-assembly.html) has
 `Feature="Fixture.Answer"`, guard the import with a property of the same switch name.
 
+<!-- sample: sdk/test/fixtures/fsnativefeature/Program.fs switch -->
 ```fsharp
 open System.Diagnostics.CodeAnalysis
 

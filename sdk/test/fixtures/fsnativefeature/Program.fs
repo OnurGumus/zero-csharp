@@ -1,15 +1,22 @@
 module Program
 
-open System.Diagnostics.CodeAnalysis
 open System.Runtime.InteropServices
+
+#if INLINE_SWITCH
+open System.Diagnostics.CodeAnalysis
 
 type Native =
     [<FeatureSwitchDefinition("Fixture.Answer")>]
-#if INLINE_SWITCH
     static member HasAnswer = false
 #else
+// docs:switch
+open System.Diagnostics.CodeAnalysis
+
+type Native =
+    [<FeatureSwitchDefinition("Fixture.Answer")>]
     static member HasAnswer
         with [<NoCompilerInlining>] get () = false
+// docs:end
 #endif
 
 [<DllImport("libc", EntryPoint = "zn_answer")>]
