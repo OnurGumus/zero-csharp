@@ -61,16 +61,23 @@ let fsharp defines file source =
         let insideLoop = function
             | SyntaxNode.SynExpr (SynExpr.For _ | SynExpr.ForEach _ | SynExpr.While _) -> true
             | _ -> false
-        let inBuilder = function
-            | SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id; argExpr = SynExpr.ComputationExpr _)) ->
+        // Walk out from the handler. A local function or the expression
+        // bound by an ordinary let runs synchronously, even inside task { }.
+        let rec handledByBuilder = function
+            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
+              SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ ->
                 id.idText = "task" || id.idText = "async"
-            | _ -> false
+            | SyntaxNode.SynBinding _ :: _
+            | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _
+                                 | SynExpr.ComputationExpr _ | SynExpr.YieldOrReturn _) :: _
+            | [] -> false
+            | _ :: outer -> handledByBuilder outer
         match node with
         | SyntaxNode.SynExpr expr ->
             match expr with
-            | SynExpr.TryWith _ when not (List.exists inBuilder path) ->
+            | SynExpr.TryWith _ when not (handledByBuilder path) ->
                 add expr.Range Exceptions "Synchronous try/with is skipped. Use Result or Catch.Run."
-            | SynExpr.TryFinally _ when not (List.exists inBuilder path) ->
+            | SynExpr.TryFinally _ when not (handledByBuilder path) ->
                 add expr.Range Exceptions "A raise skips synchronous finally. Keep cleanup outside Catch.Run."
             | SynExpr.DotGet(longDotId = name) | SynExpr.LongIdent(longDotId = name) ->
                 let last = List.last name.LongIdent
