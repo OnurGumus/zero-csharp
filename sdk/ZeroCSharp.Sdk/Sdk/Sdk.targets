@@ -965,7 +965,11 @@
 
   <Target Name="ZeroCheckRuntimeIdentifier" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
           Condition="'$(_ZeroDotnet)' != 'true' and '$(RuntimeIdentifier)' != ''">
-    <Error Code="ZERO030" Text="Zero mode cannot select a target with -r or RuntimeIdentifier ('$(RuntimeIdentifier)'). Use ZeroTarget instead, for example dotnet build -p:ZeroTarget=linux-x64." />
+    <!-- An outer build can dispatch only .NET frameworks. _ZeroDotnet
+         is set by their inner builds, so check the framework list here. -->
+    <Error Code="ZERO030"
+           Condition="'$(_ZeroOuterBuild)' != 'true' or $([System.Text.RegularExpressions.Regex]::IsMatch('$(TargetFrameworks)', '(?i)(^|;)\s*$(ZeroFramework)\s*(;|$)'))"
+           Text="Zero mode cannot select a target with -r or RuntimeIdentifier ('$(RuntimeIdentifier)'). Use ZeroTarget instead, for example dotnet build -p:ZeroTarget=linux-x64." />
   </Target>
 
   <!-- The framework is the SDK's: a TargetFramework set in the project would

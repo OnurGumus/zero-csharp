@@ -1279,6 +1279,12 @@ test_bad_target() {
     dir=$(fixture native badtarget)
     if run_in "$dir" bad-rid build -r linux-x64; then fail "$name" "accepted -r"; return; fi
     if ! grep -q 'ZERO030: .*ZeroTarget' "$LOG"; then fail "$name" "no guidance for -r"; return; fi
+    if ! run_in "$dir" rid-dotnet msbuild -t:ZeroCheckRuntimeIdentifier -p:RuntimeIdentifier=linux-x64 -p:ZeroTargets=dotnet; then
+        fail "$name" "rejected a RID for .NET alone"; return
+    fi
+    if run_in "$dir" rid-mixed msbuild -t:ZeroCheckRuntimeIdentifier -p:RuntimeIdentifier=linux-x64 "-p:ZeroTargets=linux-x64%3Bdotnet" || ! grep -q ZERO030 "$LOG"; then
+        fail "$name" "missing ZERO030 for mixed targets"; return
+    fi
     if ! run_in "$dir" uefi-define msbuild -p:ZeroTarget=uefi-arm64 -getProperty:DefineConstants || ! grep -qw UEFI "$LOG"; then
         fail "$name" "UEFI missing from the first compile"; return
     fi
