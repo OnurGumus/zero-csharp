@@ -40,6 +40,16 @@ let e = Catch.Run(fun () -> raise (InvalidOperationException "direct"))
 check (not (isNull e) && e.Message = "direct") "Catch.Run: the exception"
 check (isNull (Catch.Run(fun () -> ()))) "Catch.Run: null when nothing is raised"
 
+// The implicit rethrow in a typed handler must link. Even a matching
+// handler is skipped on the way to Catch.Run in zero mode.
+let typedHandler n =
+    try raise (IOException(string n))
+    with :? IOException -> 0
+
+match Catch.result (fun () -> typedHandler 2) with
+| Error e -> check (e.Message = "2") "typed handler skipped"
+| Ok _ -> check false "typed handler skipped"
+
 let mutable kept: FileStream = null
 let halfway: Result<unit, exn> =
     Catch.result (fun () ->
