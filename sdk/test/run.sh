@@ -1353,8 +1353,9 @@ test_size() {
     local name="size" dir
     can_build "$name" || return
     dir=$(fixture native size)
-    if ! run_in "$dir" size build -v:n -p:ZeroOptimizeFor=Size; then fail "$name" "dotnet build failed"; return; fi
+    if ! run_in "$dir" size build -v:n -p:ZeroOptimizeFor=Size -p:ZeroVariantDispatch=false; then fail "$name" "dotnet build failed"; return; fi
     if ! grep -q 'bflat arguments:.* -Os' "$LOG"; then fail "$name" "bflat wasn't given -Os"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.VariantDispatch=false' "$LOG"; then fail "$name" "bflat did not receive ZeroVariantDispatch=false"; return; fi
     pass "$name"
 }
 

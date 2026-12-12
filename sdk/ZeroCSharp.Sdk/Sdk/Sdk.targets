@@ -367,6 +367,9 @@
     <ZeroLeakReport Condition="'$(ZeroLeakReport)' == ''">false</ZeroLeakReport>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
+    <ZeroVariantDispatch Condition="'$(ZeroVariantDispatch)' == '' and ('$(ZeroTarget)' == 'r4' or '$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')">false</ZeroVariantDispatch>
+    <_ZeroIlcFeatures Condition="'$(ZeroVariantDispatch)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.VariantDispatch=true</_ZeroIlcFeatures>
+    <_ZeroIlcFeatures Condition="'$(ZeroVariantDispatch)' == 'false'">$(_ZeroIlcFeatures) --feature:Zero.VariantDispatch=false</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->
@@ -1451,6 +1454,7 @@
       <_ZeroArg Include="--ldflags -T --ldflags &quot;$(MSBuildThisFileDirectory)no-unwind-tables.ld&quot;" Condition="'$(_ZeroNoUnwindTables)' == 'true'" />
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
+      <_ZeroArg Include="--feature Zero.VariantDispatch=false" Condition="'$(ZeroVariantDispatch)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->

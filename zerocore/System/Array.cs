@@ -166,13 +166,34 @@ namespace System
         T IList<T>.this[int index]
         {
             get => Items[index];
-            set => Items[index] = value;
+            set
+            {
+                // Through IList<object> the caller can supply a non-string to
+                // a string[]. Keep the store check even for sealed T.
+                if (VariantReferenceElements)
+                    Runtime.TypeCast.StoreInterfaceElement(Unsafe.As<object[]>(this), index, value);
+                else
+                    Items[index] = value;
+            }
         }
 
         T IReadOnlyList<T>.this[int index] => Items[index];
 
+        private static unsafe bool VariantReferenceElements
+            => Runtime.InterfaceDispatch.VariantDispatch && !Internal.Runtime.MethodTable.Of<T>()->IsValueType;
+
         int IList<T>.IndexOf(T item)
         {
+            // Reference arrays use object equality even when the caller
+            // searches for an object that cannot be stored in this array.
+            if (VariantReferenceElements)
+            {
+                object[] references = Unsafe.As<object[]>(this);
+                for (int i = 0; i < references.Length; i++)
+                    if (object.Equals(references[i], item))
+                        return i;
+                return -1;
+            }
             T[] items = Items;
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = 0; i < items.Length; i++)
@@ -183,7 +204,7 @@ namespace System
 
         bool ICollection<T>.Contains(T item) => ((IList<T>)this).IndexOf(item) >= 0;
 
-        void ICollection<T>.CopyTo(T[] array, int arrayIndex)
+        unsafe void ICollection<T>.CopyTo(T[] array, int arrayIndex)
         {
             if (array == null)
                 throw new ArgumentNullException("destinationArray");
@@ -191,6 +212,13 @@ namespace System
                 throw new ArgumentOutOfRangeException("destinationIndex", "Non-negative number required.");
             if (array.Length - arrayIndex < Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
+            // The destination may have a different element type through a
+            // widened ICollection<T>. Check each element, including variance.
+            if (VariantReferenceElements && m_pEEType != array.m_pEEType)
+            {
+                Runtime.TypeCast.CopyInterfaceElements(Unsafe.As<object[]>(this), Unsafe.As<object[]>(array), arrayIndex);
+                return;
+            }
             ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(Items), array, arrayIndex);
         }
 

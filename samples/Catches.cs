@@ -348,6 +348,10 @@ public static class Program
         Check(e is ArgumentException, "and so does comparing a tuple with something else");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { IList<object> list = Objects(); list[0] = Opaque(1); });
+        Check(e is ArrayTypeMismatchException, "an int stored through IList<object> into a string[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { ICollection<object> source = new string[1]; source.CopyTo(new Exception[1], 0); });
+        Check(e is ArrayTypeMismatchException, "copying unrelated array types through ICollection<object> rejects even null elements");
         e = Catch.Run(static () => { Rows()[0] = (object[])Boxed(Things); });
         Check(e is ArrayTypeMismatchException, "and so does an object[] stored in a string[][] seen as object[][]");
 
