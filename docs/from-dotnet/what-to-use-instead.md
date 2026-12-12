@@ -57,7 +57,7 @@ compiles.
 | `finally`, `using` | The same, but a `throw` skips them | [Nothing runs on the way back](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back) |
 | An exception for an expected failure | A `Try` method or a union | [Limits](../concepts/limits.html) |
 | `Debug.Assert` | The same | [Limits](../concepts/limits.html) |
-| `Contract.Requires`, `Contract.Ensures` | The same, checked by the prover (`scripts/prove`) | [`Contracts.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/zerocore/System/Contracts.cs) |
+| `Contract.Requires`, `Contract.Ensures` | The same, checked by DotNetProve through [`scripts/prove/check.sh`](../how-to/errors/prove-with-contracts.html#run-it) | [`Contracts.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/zerocore/System/Contracts.cs) |
 
 ## Concurrency
 
