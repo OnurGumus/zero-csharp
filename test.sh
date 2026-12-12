@@ -188,6 +188,7 @@ SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -289,6 +290,7 @@ DOS_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -447,6 +449,7 @@ ARM_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
