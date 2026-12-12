@@ -107,6 +107,12 @@ Usage: Guards <case>, where the case is one of:
   pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
   pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
   pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)
+  pages-underrun             a byte written before a buffer (GuardUnderruns)
+  arena-leak                 an arena left alive at a leak checkpoint
+  heap-allocation            an object allocated inside GuardHeapAllocations
+  format-overflow            a format buffer falling back to the heap
+  arena-growth               an arena growing inside AssertNoGrowth
+  heap-growth                the heap growing inside AssertNoGrowth
   array-too-long             an array longer than Array.MaxLength
   string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength
   wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)

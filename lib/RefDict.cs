@@ -21,14 +21,14 @@ public struct RefDict<TKey, TValue>
 {
     Dict<TKey, nint> _map;
 #if ZERO_DOTNET
-    SpareHandles* _spare; // lib/RefList.cs
+    nint _spare; // lib/RefList.cs
 
     /// <summary>Returns a new map in <paramref name="arena"/>, or a not-created map if it is out of memory.</summary>
     public static RefDict<TKey, TValue> Create(Arena arena, int capacity = 32)
     {
         var map = new RefDict<TKey, TValue> { _map = Dict<TKey, nint>.Create(arena, capacity) };
         if (map._map.IsCreated)
-            unsafe { map._spare = SpareHandles.Create(arena, map._map.SlotCapacity); } // SAFETY: in the map's arena
+            map._spare = SpareHandles.Create(arena, map._map.SlotCapacity);
         return map;
     }
 #else
@@ -44,23 +44,19 @@ public struct RefDict<TKey, TValue>
 
     /// <summary>Inserts or overwrites (null is allowed). Returns false if the map isn't created or the arena is full.</summary>
 #if ZERO_DOTNET
-    // SAFETY (the unsafe blocks below): _spare is null or from SpareHandles.Create in the map's arena.
     public bool Set(TKey key, TValue value)
     {
         if (!_map.IsCreated)
             return false;
-        unsafe
+        if (_map.TryGet(key, out nint old))
+            return _map.Set(key, SpareHandles.Replace(_spare, _map.HomeArena, old, value));
+        nint handle = SpareHandles.Take(_spare, _map.HomeArena, value);
+        if (!_map.Set(key, handle))
         {
-            if (_map.TryGet(key, out nint old))
-                return _map.Set(key, SpareHandles.Replace(_spare, _map.HomeArena, old, value));
-            nint handle = SpareHandles.Take(_spare, _map.HomeArena, value);
-            if (!_map.Set(key, handle))
-            {
-                SpareHandles.Give(_spare, handle);
-                return false;
-            }
-            SpareHandles.Grow(_spare, _map.HomeArena, _map.SlotCapacity);
+            SpareHandles.Give(_spare, handle);
+            return false;
         }
+        SpareHandles.Grow(_spare, _map.SlotCapacity);
         return true;
     }
 #else
@@ -81,7 +77,7 @@ public struct RefDict<TKey, TValue>
     public bool Remove(TKey key)
     {
         if (_map.TryGet(key, out nint old))
-            unsafe { SpareHandles.Give(_spare, old); }
+            SpareHandles.Give(_spare, old);
         return _map.Remove(key);
     }
 #else
@@ -100,7 +96,7 @@ public struct RefDict<TKey, TValue>
         var copy = new RefDict<TKey, TValue> { _map = _map.Clone(target) };
         if (!copy._map.IsCreated)
             return copy;
-        unsafe { copy._spare = SpareHandles.Create(target, copy._map.SlotCapacity); } // SAFETY: in the copy's arena
+        copy._spare = SpareHandles.Create(target, copy._map.SlotCapacity);
         foreach (Dict<TKey, nint>.Pair pair in _map)
             copy._map.Set(pair.Key, target.KeepObject(FromAddress(pair.Value)));
         return copy;

@@ -53,6 +53,19 @@ public static class Program
     static int s_sectionChecks;
     static int s_sectionFailures;
 
+    // Only the main thread allocates here. Leave the scope before creating
+    // each Parallel.For delegate, which the compiler caches in a static.
+    static Arena s_data;
+    static T TestData<T>(Func<T> create)
+    {
+        // SAFETY: all workers join before Main destroys the shared data.
+        unsafe
+        {
+            using var objects = s_data.AllocateObjectsHere();
+            return create();
+        }
+    }
+
     sealed class Reads
     {
         public string Long, Short; // two variables' values, read before
@@ -66,14 +79,18 @@ public static class Program
     // Where there are no threads it's one thread taking turns.
     static bool NoTornValues()
     {
-        var reads = new Reads
+        var reads = TestData(static () =>
         {
-            LongName = "PATH",
-            ShortName = OperatingSystem.IsWindows() ? "SystemRoot" : "HOME",
-            Rounds = Parallel.ProcessorCount > 1 ? 3000 : 20,
-        };
-        reads.Long = Environment.GetEnvironmentVariable(reads.LongName);
-        reads.Short = Environment.GetEnvironmentVariable(reads.ShortName);
+            var reads = new Reads
+            {
+                LongName = "PATH",
+                ShortName = OperatingSystem.IsWindows() ? "SystemRoot" : "HOME",
+                Rounds = Parallel.ProcessorCount > 1 ? 3000 : 20,
+            };
+            reads.Long = Environment.GetEnvironmentVariable(reads.LongName);
+            reads.Short = Environment.GetEnvironmentVariable(reads.ShortName);
+            return reads;
+        });
         Parallel.For(0, 8, reads, static (r, part) =>
         {
             string name = part % 2 == 0 ? r.LongName : r.ShortName;
@@ -169,7 +186,7 @@ public static class Program
             pthread_setspecific(key, (void*)1);
         }
         s_key = key;
-        var use = new KeyUse();
+        var use = TestData(static () => new KeyUse());
         Parallel.For(0, 2000, use, static (u, i) =>
         {
             SlowSquare(i);
@@ -179,6 +196,9 @@ public static class Program
                 if (pthread_getspecific(s_key) == null)
                 {
                     pthread_setspecific(s_key, (void*)1);
+                    // Each short-lived worker also acquires the allocator
+                    // record and printf buffer, both released at thread exit.
+                    using var format = Arena.OpenFormatScope();
                     Interlocked.Increment(ref u.Set);
                 }
             }
@@ -208,12 +228,14 @@ public static class Program
 
     public static int Main()
     {
+        Arena.LeakChecks = true;
+        s_data = Arena.Create(4096, "thread test data", throwOnOutOfMemory: true);
         Check("at least one processor", Parallel.ProcessorCount >= 1);
 
         // docs:parallel-for
         // Each iteration writes its own element, so no two threads touch the
         // same memory. The lambda is static: what it needs comes as state.
-        var squares = new Squares { Results = new long[2000] };
+        var squares = new Squares { Results = TestData(static () => new long[2000]) };
         Parallel.For(0, 2000, squares,
             static (s, i) => s.Results[i] = SlowSquare(i));
         // docs:end
@@ -224,7 +246,7 @@ public static class Program
 
         // docs:interlocked
         // A total that every iteration adds to needs Interlocked.
-        var counter = new Counter { Hits = new int[1] };
+        var counter = new Counter { Hits = TestData(static () => new int[1]) };
         Parallel.For(0, 100000, counter,
             static (c, i) => Interlocked.Increment(ref c.Hits[0]));
         // docs:end
@@ -234,7 +256,7 @@ public static class Program
         Check("an empty range runs nothing", counter.Hits[0] == 100000);
 
         // A prime length leaves a partial chunk at the end on every processor count.
-        var last = new int[1031];
+        var last = TestData(static () => new int[1031]);
         Parallel.For(int.MaxValue - last.Length, int.MaxValue, last, static (hits, i) =>
         {
             int index = i - (int.MaxValue - hits.Length);
@@ -253,8 +275,8 @@ public static class Program
         // processor and give each part an arena of its own. Inside it,
         // AllocateObjectsHere sends that thread's ordinary allocations to the
         // part's arena too: the setting belongs to the thread that makes it.
-        var parts = new Parts { Count = Parallel.ProcessorCount, PerPart = 500 };
-        parts.Sums = new long[parts.Count];
+        var sums = TestData(static () => new long[Parallel.ProcessorCount]);
+        var parts = new Parts { Count = sums.Length, PerPart = 500, Sums = sums };
         Action<Parts, int> sumPart = static (p, part) =>
         {
             Arena arena = Arena.Create(4096);
@@ -292,7 +314,7 @@ public static class Program
         // Each iteration stores its index, works, and finds it unchanged: no
         // other thread writes this thread's copy. A plain static would be
         // overwritten by the other threads now and then.
-        var clobbered = new Clobbered();
+        var clobbered = TestData(static () => new Clobbered());
         Parallel.For(0, 2000, clobbered, static (c, i) =>
         {
             PerThread.Index = i;
@@ -311,7 +333,7 @@ public static class Program
         Check("threads reading variables at once each get their own", NoTornValues());
         Section("[ThreadStatic]");
 
-        var shared = new Shared();
+        var shared = TestData(static () => new Shared());
         // docs:lock-loop
         Parallel.For(0, 20000, shared, static (s, i) =>
         {
@@ -349,7 +371,7 @@ public static class Program
         Check("left", !Monitor.IsEntered(shared.Gate) && !shared.Gate2.IsHeldByCurrentThread);
         // Another thread can't take what this one holds; this one can take
         // it again (Parallel.For's calling thread runs iterations too).
-        var held = new Shared();
+        var held = TestData(static () => new Shared());
         Monitor.Enter(held.Gate);
         held.Gate2.Enter();
         Parallel.For(0, 64, held, static (h, i) =>
@@ -369,6 +391,10 @@ public static class Program
         Check("only the holding thread takes it", held.Count == 0);
         Check("left again", !Monitor.IsEntered(held.Gate) && !held.Gate2.IsHeldByCurrentThread);
         Section("lock");
+
+        // SAFETY: every Parallel.For has returned and no test data is used again.
+        unsafe { s_data.Destroy(); }
+        Arena.AssertNoLeaks();
 
         Console.WriteLine();
         if (s_failures == 0)

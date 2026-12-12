@@ -31,7 +31,9 @@ public static class Program
 
     static void Check(string name, bool ok)
     {
-        Console.WriteLine((ok ? "PASS " : "FAIL ") + name);
+        // Keep the heap free for both fiber stacks, even with stack checks.
+        Console.Write(ok ? "PASS " : "FAIL ");
+        Console.WriteLine(name);
         if (!ok)
             s_failures++;
     }
@@ -44,6 +46,16 @@ public static class Program
         int result = Deep(ref c, level - 1);
         c.After++;
         return result;
+    }
+
+    static void Spawn(Turn state)
+    {
+        Fiber.Spawn(state, static t =>
+            t.Caught = Catch.Run(ref t, static (ref Turn turn) =>
+            {
+                Fiber.Yield();
+                throw turn.Thrown;
+            }), stackSize: Fiber.MinStackSize);
     }
 
     public static int Main()
@@ -88,18 +100,12 @@ public static class Program
         // waited with the other's in between. Everything is made before
         // the spawns: objects made between them would split the little
         // memory a small machine has left for the fibers' stacks.
-        Turn[] turns = [new Turn(), new Turn()];
-        turns[0].Thrown = new InvalidOperationException("one");
-        turns[1].Thrown = new InvalidOperationException("two");
-        for (int i = 0; i < turns.Length; i++)
-            Fiber.Spawn(turns[i], static t =>
-                t.Caught = Catch.Run(ref t, static (ref Turn turn) =>
-                {
-                    Fiber.Yield();
-                    throw turn.Thrown;
-                }), stackSize: Fiber.MinStackSize);
+        var one = new Turn { Thrown = new InvalidOperationException("one") };
+        var two = new Turn { Thrown = new InvalidOperationException("two") };
+        Spawn(one);
+        Spawn(two);
         Fiber.Run();
-        Check("each fiber's own", turns[0].Caught == turns[0].Thrown && turns[1].Caught == turns[1].Thrown);
+        Check("each fiber's own", one.Caught == one.Thrown && two.Caught == two.Thrown);
         return s_failures;
     }
 }

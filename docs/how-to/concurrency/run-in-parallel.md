@@ -53,13 +53,15 @@ threads, the same call runs the loop on one thread and gives the same answers (o
 it isn't there at all). So does UEFI: a program there runs on the one processor the firmware started it on, and
 `Parallel.ProcessorCount` is 1. `samples/Threads.cs` runs every example below.
 
-Give `For` the range, the state the iterations need, and a `static` lambda that takes both:
+Give `For` the range, the state the iterations need, and a `static` lambda that takes both.
+The sample uses `TestData` to allocate shared objects in an arena on the calling thread.
+`Main` destroys the arena after all the loops return.
 
 <!-- sample: samples/Threads.cs parallel-for -->
 ```csharp
 // Each iteration writes its own element, so no two threads touch the
 // same memory. The lambda is static: what it needs comes as state.
-var squares = new Squares { Results = new long[2000] };
+var squares = new Squares { Results = TestData(static () => new long[2000]) };
 Parallel.For(0, 2000, squares,
     static (s, i) => s.Results[i] = SlowSquare(i));
 ```
@@ -79,7 +81,7 @@ above, or go through `Interlocked`:
 <!-- sample: samples/Threads.cs interlocked -->
 ```csharp
 // A total that every iteration adds to needs Interlocked.
-var counter = new Counter { Hits = new int[1] };
+var counter = new Counter { Hits = TestData(static () => new int[1]) };
 Parallel.For(0, 100000, counter,
     static (c, i) => Interlocked.Increment(ref c.Hits[0]));
 ```
@@ -252,8 +254,8 @@ stops a program whose threads change one arena, `List` or `Dict` at the same mom
 // processor and give each part an arena of its own. Inside it,
 // AllocateObjectsHere sends that thread's ordinary allocations to the
 // part's arena too: the setting belongs to the thread that makes it.
-var parts = new Parts { Count = Parallel.ProcessorCount, PerPart = 500 };
-parts.Sums = new long[parts.Count];
+var sums = TestData(static () => new long[Parallel.ProcessorCount]);
+var parts = new Parts { Count = sums.Length, PerPart = 500, Sums = sums };
 Action<Parts, int> sumPart = static (p, part) =>
 {
     Arena arena = Arena.Create(4096);
@@ -298,7 +300,7 @@ public static class PerThread
 // Each iteration stores its index, works, and finds it unchanged: no
 // other thread writes this thread's copy. A plain static would be
 // overwritten by the other threads now and then.
-var clobbered = new Clobbered();
+var clobbered = TestData(static () => new Clobbered());
 Parallel.For(0, 2000, clobbered, static (c, i) =>
 {
     PerThread.Index = i;

@@ -23,14 +23,14 @@ public struct RefList<T> where T : class
 {
     ArenaList<nint> _items;
 #if ZERO_DOTNET
-    SpareHandles* _spare;
+    nint _spare;
 
     /// <summary>Returns a new list in <paramref name="arena"/>, or a not-created list if it is out of memory.</summary>
     public static RefList<T> Create(Arena arena, int initialCapacity = 16)
     {
         var list = new RefList<T> { _items = ArenaList<nint>.Create(arena, initialCapacity) };
         if (list._items.IsCreated)
-            unsafe { list._spare = SpareHandles.Create(arena, list._items.Capacity); } // SAFETY: in the list's arena
+            list._spare = SpareHandles.Create(arena, list._items.Capacity);
         return list;
     }
 #else
@@ -48,21 +48,17 @@ public struct RefList<T> where T : class
 
     /// <summary>Appends an item (null is allowed). Returns false if the list isn't created or the arena is full.</summary>
 #if ZERO_DOTNET
-    // SAFETY (the unsafe blocks below): _spare is null or from SpareHandles.Create in the list's arena.
     public bool Add(T item)
     {
         if (!_items.IsCreated)
             return false;
-        unsafe
+        nint handle = SpareHandles.Take(_spare, _items.HomeArena, item);
+        if (!_items.Add(handle))
         {
-            nint handle = SpareHandles.Take(_spare, _items.HomeArena, item);
-            if (!_items.Add(handle))
-            {
-                SpareHandles.Give(_spare, handle);
-                return false;
-            }
-            SpareHandles.Grow(_spare, _items.HomeArena, _items.Capacity);
+            SpareHandles.Give(_spare, handle);
+            return false;
         }
+        SpareHandles.Grow(_spare, _items.Capacity);
         return true;
     }
 
@@ -75,20 +71,20 @@ public struct RefList<T> where T : class
             _items.Set(index, 0); // as ArenaList.Set: out of range ends the program
             return;
         }
-        unsafe { _items.Set(index, SpareHandles.Replace(_spare, _items.HomeArena, _items.Get(index), value)); }
+        _items.Set(index, SpareHandles.Replace(_spare, _items.HomeArena, _items.Get(index), value));
     }
 
     public bool RemoveAt(int index)
     {
         if ((uint)index < (uint)Count)
-            unsafe { SpareHandles.Give(_spare, _items.Get(index)); }
+            SpareHandles.Give(_spare, _items.Get(index));
         return _items.RemoveAt(index);
     }
 
     public void Clear()
     {
         for (int i = 0; i < Count; i++)
-            unsafe { SpareHandles.Give(_spare, _items.Get(i)); }
+            SpareHandles.Give(_spare, _items.Get(i));
         _items.Clear();
     }
 #else
@@ -156,7 +152,7 @@ public struct RefList<T> where T : class
         var copy = new RefList<T> { _items = _items.Clone(target) };
         if (!copy._items.IsCreated)
             return copy;
-        unsafe { copy._spare = SpareHandles.Create(target, copy._items.Capacity); } // SAFETY: in the copy's arena
+        copy._spare = SpareHandles.Create(target, copy._items.Capacity);
         for (int i = 0; i < copy.Count; i++)
             copy._items.Set(i, target.KeepObject(FromAddress(copy._items.Get(i))));
         return copy;
@@ -205,92 +201,67 @@ public struct RefList<T> where T : class
 }
 
 #if ZERO_DOTNET
-// On .NET, a RefList's or RefDict's GC handles (Arena.KeepObject), and those
-// of its removed items, kept for reuse: in the collection's own arena memory,
-// sized to its capacity, so a removal never allocates and a collection never
-// holds more handles than the most items it has held at once. (Reuse stays
-// inside one collection: a handle taken before an arena mark and reused after
-// it could otherwise be freed by Restore while older memory still uses it.)
-struct SpareHandles
+// One pool per collection, shared by its copies. Its storage, like the
+// handles themselves, must still be available when the arena is full.
+// Keeping the pool through the arena also leaves the list and map unmanaged.
+// Never share spares across collections with different Restore lifetimes.
+sealed class SpareHandles
 {
-    nint* _handles;
-    int _count, _capacity;
+    nint[] _handles;
+    int _count;
 
-    // SAFETY (all members): spare is null or from Create, in the collection's arena.
-    internal static SpareHandles* Create(Arena arena, int capacity)
+    // A failed insertion can return one more handle while all slots
+    // are occupied. Reserve that place too, even if the arena is full.
+    internal static nint Create(Arena arena, int capacity)
+        => arena.KeepObject(new SpareHandles { _handles = new nint[capacity + 1] });
+
+    static SpareHandles Pool(nint spare)
     {
-        SpareHandles* spare = arena.Alloc<SpareHandles>();
-        if (spare == null)
-            return null;
-        unsafe
-        {
-            spare->_handles = arena.AllocArray<nint>(capacity);
-            spare->_capacity = spare->_handles == null ? 0 : capacity;
-        }
-        return spare;
+        // SAFETY: Create kept this pool for the lifetime of the collection.
+        unsafe { return (SpareHandles)GCHandle.FromIntPtr(spare).Target; }
     }
 
-    /// <summary>A handle for value: a spare one if there is one, else a new one from the arena. 0 for null.</summary>
-    internal static nint Take(SpareHandles* spare, Arena arena, object value)
+    internal static nint Take(nint spare, Arena arena, object value)
     {
         if (value is null)
             return 0;
-        unsafe
-        {
-            if (spare != null && spare->_count > 0)
-            {
-                nint handle = spare->_handles[--spare->_count];
-                GCHandle kept = GCHandle.FromIntPtr(handle); // SAFETY: from KeepObject, freed only with the arena
-                kept.Target = value;
-                return handle;
-            }
-        }
-        return arena.KeepObject(value);
+        SpareHandles pool = Pool(spare);
+        if (pool._count == 0)
+            return arena.KeepObject(value);
+        nint handle = pool._handles[--pool._count];
+        return Retarget(handle, value);
     }
 
-    /// <summary>A removed item's handle: lets go of its object and keeps the handle for the next Take.</summary>
-    internal static void Give(SpareHandles* spare, nint handle)
+    static nint Retarget(nint handle, object value)
+    {
+        GCHandle kept;
+        unsafe { kept = GCHandle.FromIntPtr(handle); } // SAFETY: owned by the live collection's arena
+        kept.Target = value;
+        return handle;
+    }
+
+    internal static void Give(nint spare, nint handle)
     {
         if (handle == 0)
             return;
         Arena.LetGo(handle);
-        unsafe
-        {
-            // There's room: the collection's handles and the spare ones are never more than its capacity.
-            if (spare != null && spare->_count < spare->_capacity)
-                spare->_handles[spare->_count++] = handle;
-        }
+        SpareHandles pool = Pool(spare);
+        pool._handles[pool._count++] = handle;
     }
 
-    /// <summary>Points the slot's own handle at value (an overwrite), or gives or takes one.</summary>
-    internal static nint Replace(SpareHandles* spare, Arena arena, nint old, object value)
+    internal static nint Replace(nint spare, Arena arena, nint old, object value)
     {
         if (old != 0 && value is not null)
-        {
-            GCHandle kept;
-            unsafe { kept = GCHandle.FromIntPtr(old); } // SAFETY: from KeepObject, freed only with the arena
-            kept.Target = value;
-            return old;
-        }
+            return Retarget(old, value);
         Give(spare, old);
         return Take(spare, arena, value);
     }
 
-    /// <summary>After the collection grew: room for as many spare handles as its capacity.</summary>
-    internal static void Grow(SpareHandles* spare, Arena arena, int capacity)
+    internal static void Grow(nint spare, int capacity)
     {
-        unsafe
-        {
-            if (spare == null || capacity <= spare->_capacity)
-                return;
-            nint* handles = arena.AllocArray<nint>(capacity);
-            if (handles == null)
-                return;
-            for (int i = 0; i < spare->_count; i++)
-                handles[i] = spare->_handles[i];
-            spare->_handles = handles;
-            spare->_capacity = capacity;
-        }
+        SpareHandles pool = Pool(spare);
+        if (capacity >= pool._handles.Length)
+            Array.Resize(ref pool._handles, capacity + 1);
     }
 }
 #endif
