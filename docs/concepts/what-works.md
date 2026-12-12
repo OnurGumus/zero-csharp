@@ -137,9 +137,16 @@ times a second.
 
 Casts to classes and interfaces work as in .NET, and a failed `(T)x` throws
 `InvalidCastException`, which a [`Catch.Run`](../how-to/errors/recover-from-errors.html) gets back. Arrays are covariant, as in .NET:
-a `string[]` is an `object[]`, and storing into it checks the element type. Generic variance
-(`IEnumerable<string>` as `IEnumerable<object>`) isn't supported: such a cast or call stops the
-program with a message saying so, instead of answering wrongly.
+a `string[]` is an `object[]`, and storing into it checks the element type.
+
+You can pass a `List<string>` to a method taking `IEnumerable<object>` and call `Count()` or
+iterate over it. The runtime looks for an exact implementation first, then checks the
+interface's `out` and `in` parameters. This applies to implicit conversions between reference
+types. Runtime casts and type tests that need generic variance can still stop the program.
+
+On the Commodore 64, Commander X16 and Arduino Uno R4 this extra lookup is off by default
+to save space. Set `<ZeroVariantDispatch>true</ZeroVariantDispatch>` in the SDK project
+to include it, or use the exact interface type.
 
 <!-- sample: samples/Casts.cs interface-checks -->
 ```csharp

@@ -21,7 +21,7 @@ libraries to `lib/`'s.
 | Reflection, `Type.Name`, `Activator` | A `Type` only compares; a class without its own `ToString` prints `object` | Source generators: `JsonSerializer`'s and `XmlSerializer`'s work that way ([Turn objects into JSON and back](../how-to/text/serialize-json.html)) |
 | `Thread`, `Thread.Sleep` | No `Thread` class | [`Parallel.For`](../how-to/concurrency/run-in-parallel.html), `Task.RunOnThread`, and `Fiber.Sleep` or `await Task.Delay` on [fibers](../how-to/concurrency/use-fibers.html) |
 | The thread pool | `Task.Run` starts a fiber on the same thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
-| Generic variance (`IEnumerable<string>` as `IEnumerable<object>`) | The cast or call stops the program with a message saying so; array covariance works ([#528](https://github.com/OnurGumus/zero-csharp/issues/528)) | `list.Cast<object>()`, or the exact type |
+| Generic variance | Implicit interface calls work by default except on C64, Commander X16 and Uno R4. Runtime casts that need variance still stop the program. | [Enable variant dispatch](what-works.html#casts-and-variance), use the exact type or call `list.Cast<object>()` |
 | Boxing a `Nullable<T>` (`object o = (int?)5`) | Stops the program | Keep it unboxed; test `HasValue` |
 | `Random`, `Random.Shared` | `Random` is a struct with .NET's method names; `new Random()` gives the same numbers on every run, and there is no `Shared` | Pass it by `ref`; `Random.FromClock()` for numbers that change ([Use random numbers](../how-to/system/use-random-numbers.html)) |
 | `HttpClient` | Not there | [`SslStream`](../how-to/network/use-https.html) over a `TcpClient` |
@@ -94,7 +94,7 @@ These work as in .NET, with .NET's names and results:
 | Issue | Workaround |
 |---|---|
 | Non-baseline instruction sets (AVX2, FMA, dotprod) report `IsSupported == false` | Build with `ZeroInstructionSet` (`-m x86-64-v3` or `-m dotprod`) |
-| Casts and interface calls that need generic variance stop the program | Not supported |
+| Runtime casts that need generic variance stop the program | Not supported |
 | macOS: Apple Silicon only; Intel Macs can't build programs | Build for `osx-arm64` on any machine |
 | iOS: the simulator only, as console programs (no app bundle, no device) | [Build for Android and the iOS simulator](../how-to/platforms/build-for-android-and-ios.html) |
 | Android: arm64 command-line programs only (no app) | The same page |

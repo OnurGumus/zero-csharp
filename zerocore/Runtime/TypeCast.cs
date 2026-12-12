@@ -161,11 +161,57 @@ namespace System.Runtime
         private static bool IsReference(MethodTable* type)
             => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
 
-        // Generic variance isn't supported: rather than a wrong answer (an
-        // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
-        // program stops, as for a cast to such an interface; but only where
-        // variance could change the answer (an Exception is no
-        // IComparable<string> whatever the variance).
+        // Dispatch through an implicit variant conversion, e.g. a List<string>
+        // seen as IEnumerable<object>. Only reference arguments can vary.
+        internal static bool VariantMatch(MethodTable* from, MethodTable* to)
+        {
+            if (!from->HasGenericVariance || !from->IsGeneric || !to->IsGeneric)
+                return false;
+            MethodTable* definition = to->GenericDefinition;
+            if (from->GenericDefinition != definition)
+                return false;
+            byte* variance = definition->GenericVariance;
+            if (variance == null)
+                return false;
+            uint arity = definition->BaseSize;
+            for (int i = 0; i < arity; i++)
+            {
+                MethodTable* a = from->GenericArgument(arity, i);
+                MethodTable* b = to->GenericArgument(arity, i);
+                if (a == b)
+                    continue;
+                // Invariant parameters include the array-only flag on IList<T>.
+                if (variance[i] == 1 && ReferenceConversion(a, b))
+                    continue;
+                if (variance[i] == 2 && ReferenceConversion(b, a))
+                    continue;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool ReferenceConversion(MethodTable* from, MethodTable* to)
+        {
+            if (!IsReference(from) || !IsReference(to))
+                return false;
+            if (to->IsParameterized)
+                return ArrayFits(from, to);
+            if (!to->IsInterface)
+                return from->IsInterface ? to->BaseType == null : IsDerivedFrom(from, to);
+            if (Implements(from, to))
+                return true;
+            if (!to->HasGenericVariance)
+                return false;
+            if (VariantMatch(from, to))
+                return true;
+            for (int i = 0; i < from->NumInterfaces; i++)
+                if (VariantMatch(from->InterfaceMap[i], to))
+                    return true;
+            return false;
+        }
+
+        // Runtime casts still stop where variance could change the answer.
+        // Implicit interface calls take the separate dispatch path above.
         private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)
         {
             if (Implements(type, target))

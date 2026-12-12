@@ -209,8 +209,8 @@ are what show them:
 - A `catch` block never runs in zero mode, and a `throw` ends the program unless something
   between it and `Main` is a `Catch.Run`.
 - Nothing is freed outside an arena.
-- Generic variance (an `IEnumerable<string>` used as an `IEnumerable<object>`) ends the program
-  with a message.
+- Runtime casts that need generic variance can stop the program. An implicit conversion from
+  `List<string>` to `IEnumerable<object>` works with [variant dispatch](../concepts/what-works.html#casts-and-variance).
 - A `Type` has no name: `typeof` and `GetType()` work for comparing types, not for printing them.
 - In zero mode the fibers of a thread share its `[ThreadStatic]` fields. On .NET each fiber is a
   thread, and with `ZeroDotnetTypes=Net` only `lib/`'s own fields travel between them, not a

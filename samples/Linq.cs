@@ -31,6 +31,22 @@ sealed class Person
     public override string ToString() => Name;
 }
 
+interface IMap<in T, out TResult>
+{
+    TResult Map(T value);
+}
+
+sealed class TextMap : IMap<object, string>
+{
+    public string Map(object value) => value.ToString();
+}
+
+sealed class Both : IMap<object, string>, IMap<string, object>
+{
+    string IMap<object, string>.Map(object value) => "variant";
+    object IMap<string, object>.Map(string value) => "exact";
+}
+
 public static class Program
 {
     static readonly StringBuilder s_log = new StringBuilder();
@@ -130,13 +146,21 @@ public static class Program
         Show("a List<string> is an ICollection<object>", (object)names is ICollection<object>);
         Show("a List<string> is an IList<object>", (object)names is IList<object>);
         Show("a List from an iterator", new List<int>(Numbers(3)).Count);
-        // Zero mode can't call through IEnumerable<object> e = names (#528);
-        // Cast<object>() gives the same sequence without variance.
+        IEnumerable<object> sequence = names;
+        Show("Count through IEnumerable<object>", sequence.Count());
+        Show("Current through IEnumerator<object>", sequence.First());
+        IReadOnlyList<object> list = names;
+        Show("Index through IReadOnlyList<object>", list[1]);
+        Show("Both variance directions", Map(new TextMap()));
+        Show("Exact before variant", Map(new Both()));
         Show("Cast<object> of a List<string>", names.Cast<object>().Count());
         Show("AsEnumerable", numbers.AsEnumerable().Where(x => x < 3));
         Show("Index", "abc".Index());
         Show("Where over an iterator", Numbers(10).Where(x => x % 3 == 0));
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static object Map(IMap<string, object> map) => map.Map("value");
 
     static void Ordering()
     {

@@ -184,6 +184,10 @@ namespace Internal.Runtime
             get => (MethodTable*)ReadOptionalField(GenericDefinitionField + OptionalFieldSize);
         }
 
+        internal MethodTable* GenericArgument(uint arity, int index)
+            => arity == 1 ? FirstGenericArgument
+                : (MethodTable*)ReadOptionalField((byte*)FirstGenericArgument + index * OptionalFieldSize);
+
         // Virtual methods that can't be overridden any further aren't in the
         // vtable; they're in a table of their own, of relative or full pointers
         // like the optional fields.

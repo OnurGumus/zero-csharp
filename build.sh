@@ -1468,11 +1468,17 @@ arm_bitcode_dir() {
     esac
 }
 
-# $1: the processor the bitcode is for, arm (Pico 2, R4) or riscv: a sample's
+# $1: the board or processor (pico2, r4 or riscv): a sample's
 # native routines (samples/native/<Sample>/*-<processor>.*) and the switch
 # that calls them come only with its own; the rest: samples.
 build_arm_bitcode() {
     local processor=$1 name
+    local variant=true
+    if [ "$processor" = pico2 ]; then processor=arm; fi
+    if [ "$processor" = r4 ]; then
+        processor=arm
+        variant=false
+    fi
     shift
     check_bflat
     check_dos_ilc
@@ -1487,7 +1493,7 @@ build_arm_bitcode() {
         echo "[arm]   $name -> bitcode"
         # ARM_DEBUG=1: C# lines and variables for a debugger (DWARF), at the
         # cost of some flash: less is inlined.
-        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name") ${ARM_DEBUG:+-g}
+        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O --feature:Zero.VariantDispatch="$variant" $(native_ilc_flags "$processor" "$name") ${ARM_DEBUG:+-g}
     done
 }
 
@@ -2734,7 +2740,7 @@ case "$TARGET" in
     pico2 | r4)
         check_arm
         build_bitcode_tool
-        run arm-bitcode arm "$@"
+        run arm-bitcode "$TARGET" "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
         exit 0
