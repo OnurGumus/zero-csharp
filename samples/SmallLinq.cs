@@ -21,8 +21,8 @@ public static class Program
     {
         var ordered = Values.OrderBy(x => x >> 4);
         if (Digits(ordered) != 0x362415) return 1;
-        if (Digits(ordered.Skip(2).Take(1)) != 2) return 2;
-        if (Digits(ordered.Skip(1).Take(3)) != 0x624) return 3;
+        if (Digits(ordered.Take(1)) != 3) return 2;
+        if (Digits(ordered.Take(3)) != 0x362) return 3;
         return 0;
     }
 }

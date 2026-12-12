@@ -345,14 +345,23 @@ namespace System.Linq
                 return [best];
             }
             int[] map = ComputeMap(elements);
-            Partition(map, 0, map.Length - 1, first, last);
+            Partition(map, first, last);
             return map;
         }
 
-        private void Partition(int[] map, int left, int right, int first, int last)
+        private void Partition(int[] map, int first, int last)
+            => Partition(map, 0, map.Length - 1, first, last, 2 * (ArraySortHelper.Log2((uint)map.Length) + 1));
+
+        private void Partition(int[] map, int left, int right, int first, int last, int depth)
         {
             while (left < right)
             {
+                // A bad sequence of pivots must not turn a sort quadratic.
+                if (depth-- == 0)
+                {
+                    HeapSort(map, left, right - left + 1);
+                    return;
+                }
                 int i = left, j = right;
                 int pivot = map[left + ((right - left) >> 1)];
                 do
@@ -375,14 +384,44 @@ namespace System.Linq
                     right = j;
                 else if (j - left < right - i)
                 {
-                    Partition(map, left, j, first, last);
+                    Partition(map, left, j, first, last, depth);
                     left = i;
                 }
                 else
                 {
-                    Partition(map, i, right, first, last);
+                    Partition(map, i, right, first, last, depth);
                     right = j;
                 }
+            }
+        }
+
+        // Sift indices directly in the map. Bringing in the generic span
+        // sort as well would overflow the C64's memory on SmallLinq.
+        private void HeapSort(int[] map, int start, int count)
+        {
+            int root = count >> 1;
+            while (count > 1)
+            {
+                int item;
+                if (root > 0)
+                    item = map[start + --root];
+                else
+                {
+                    item = map[start + --count];
+                    map[start + count] = map[start];
+                }
+                int parent = root;
+                while (parent < count >> 1)
+                {
+                    int child = 2 * parent + 1;
+                    if (child + 1 < count && CompareAnyKeys(map[start + child], map[start + child + 1]) < 0)
+                        child++;
+                    if (CompareAnyKeys(item, map[start + child]) >= 0)
+                        break;
+                    map[start + parent] = map[start + child];
+                    parent = child;
+                }
+                map[start + parent] = item;
             }
         }
 
@@ -399,10 +438,10 @@ namespace System.Linq
         void ICallUnderMark.Call(void* state)
 #if MOS6502 || INTERRUPTS
         {
-            // Keep just one sorting algorithm on small targets. Equal keys
+            // Share the partition code on small targets. Equal keys
             // still compare by original index, and full sorts still wrap.
             int[] map = Unsafe.AsRef<int[]>(state);
-            Partition(map, 0, map.Length - 1, 0, map.Length - 1);
+            Partition(map, 0, map.Length - 1);
         }
 #else
             => ArraySortHelper.IntrospectiveSort(new Span<int>(Unsafe.AsRef<int[]>(state)), new ByKeys(this));

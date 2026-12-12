@@ -214,6 +214,16 @@ public static class Program
         comparisons = 0;
         Show("middle slice", byValue.Skip(125).Take(5));
         Show("slice without sorting all", comparisons < 1024);
+
+        // Undo the swaps from repeatedly choosing the smallest remaining
+        // key as the middle pivot. This drives the depth-limited fallback.
+        int[] skewed = Enumerable.Range(0, 256).ToArray();
+        for (int i = skewed.Length - 2; i >= 0; i--)
+        {
+            int mid = (i + skewed.Length - 1) / 2;
+            (skewed[i], skewed[mid]) = (skewed[mid], skewed[i]);
+        }
+        Show("bad pivots", skewed.Order().Skip(32).Take(128).SequenceEqual(Enumerable.Range(32, 128)));
     }
 
     static void Elements()
