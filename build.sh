@@ -90,6 +90,7 @@ SMALL_SAMPLES=(
     SmallNativeSource
     SmallLists
     SmallOrdering
+    SmallLinq
     SmallDicts
     SmallStrDicts
     SmallText
