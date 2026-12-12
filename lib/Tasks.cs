@@ -33,8 +33,8 @@
 //
 // Exceptions: each step of an async method (from its start or an await to
 // its next await or its end) runs as a Catch.Run (lib/Catch.cs). A throw in
-// a step faults the method's task, as in .NET, after Catch.Run has closed
-// what the step opened, rather than ending the program; an
+// a step faults the method's task after closing files and sockets still
+// tracked from this or any earlier step of the same method. An
 // OperationCanceledException cancels it instead. Awaiting the task, Wait()
 // and .Result throw the exception again, so it climbs the awaits until it
 // reaches a Catch.Run (around a Wait() in code that isn't async, or
@@ -198,13 +198,21 @@ namespace System.Threading.Tasks
         // Told when this task completes: WhenAll, WhenAny, OnCompleted.
         Observer? _observers;
 
-        // An async method's task, once the method has waited: its boxed state
-        // machine. Or, with OwnFiberMethodBuilder, once the method has a
-        // fiber: what that fiber waits for before it calls the state machine
-        // again.
-        internal Continuation? Box;
-        internal Task? Pending;
+        // Only one builder drives a task. The dispatcher stores its
+        // Continuation here. A dedicated fiber already has the machine on
+        // its stack and stores the Task it waits for instead. Sharing this
+        // slot leaves room for the handles without growing every Task.
+        internal object? WaitState;
         internal bool HasFiber;
+        internal nint SuspendedHandles;
+
+        // MoveNext may suspend again and refill the slot before it returns.
+        internal nint TakeHandles()
+        {
+            nint saved = SuspendedHandles;
+            SuspendedHandles = 0;
+            return saved;
+        }
 
         // A task that its owner uses again and again (PeriodicTimer's, a
         // channel's), handed out only inside a ValueTask, as .NET's
@@ -1553,7 +1561,7 @@ namespace System.Runtime.CompilerServices
                 _task.Complete();
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1592,7 +1600,7 @@ namespace System.Runtime.CompilerServices
                 _task.TrySetResult(result);
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task<TResult>()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task<TResult>(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1703,7 +1711,7 @@ namespace System.Runtime.CompilerServices
                 _task.Complete();
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1742,7 +1750,7 @@ namespace System.Runtime.CompilerServices
                 _task.TrySetResult(result);
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task<TResult>()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task<TResult>(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1766,6 +1774,15 @@ namespace System.Runtime.CompilerServices
 
     internal static partial class AsyncMethods
     {
+        // Called by an async method builder, never a TaskCompletionSource.
+        internal static void FailStep(Task task, Exception exception)
+        {
+#if ZERO_DOTNET
+            Catch.StepFailed();
+#endif
+            task.Fail(exception);
+        }
+
         sealed class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
@@ -1773,7 +1790,7 @@ namespace System.Runtime.CompilerServices
             // A step on the dispatcher: a throw faults the method's task.
             internal override void Resume()
             {
-                Exception? thrown = Catch.RunStep(ref _stateMachine);
+                Exception? thrown = Catch.RunStep(ref _stateMachine, task.TakeHandles());
                 if (thrown != null)
                     task.Fail(thrown);
             }
@@ -1798,7 +1815,7 @@ namespace System.Runtime.CompilerServices
         internal static void Suspend<TAwaiter, TStateMachine>(Task task, ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
         {
-            Continuation box = task.Box ??= new Box<TStateMachine>(stateMachine, task);
+            var box = (Continuation)(task.WaitState ??= new Box<TStateMachine>(stateMachine, task));
             Task target = Target(ref awaiter);
             if (target == Task.YieldMarker || target.IsCompleted) // IsCompleted: ForceYielding
             {
@@ -1809,6 +1826,9 @@ namespace System.Runtime.CompilerServices
             {
                 target.AddObserver(box);
             }
+            // Detach only once setup has succeeded. A throw from Target
+            // must still close everything on the current step's mark.
+            task.SuspendedHandles = Catch.SuspendHandles();
         }
 
         // Arena.QueuedWork.s_into: what of this thread's queued work lies in
@@ -1955,11 +1975,13 @@ namespace System.Runtime.CompilerServices
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
         {
             Task target = Target(ref awaiter);
-            task.Pending = target.IsCompleted ? Task.YieldMarker : target; // IsCompleted: ForceYielding
-            if (task.HasFiber)
-                return;
-            task.HasFiber = true;
-            Fiber.Spawn(new Resumer<TStateMachine>(stateMachine, task), Resume<TStateMachine>.Body);
+            task.WaitState = target.IsCompleted ? Task.YieldMarker : target; // IsCompleted: ForceYielding
+            if (!task.HasFiber)
+            {
+                task.HasFiber = true;
+                Fiber.Spawn(new Resumer<TStateMachine>(stateMachine, task), Resume<TStateMachine>.Body);
+            }
+            task.SuspendedHandles = Catch.SuspendHandles();
         }
 
         // The task to wait for. An awaiter from this file holds it; any other
@@ -1989,15 +2011,15 @@ namespace System.Runtime.CompilerServices
 
             public void Run()
             {
-                while (task.Pending is Task pending)
+                while (task.WaitState is Task pending)
                 {
-                    task.Pending = null;
+                    task.WaitState = null;
                     if (pending == Task.YieldMarker)
                         Fiber.Yield();
                     else
                         pending.WaitDone(); // GetResult, in MoveNext, says what a cancel or a fault means
                     // A step on the method's own fiber: a throw faults its task.
-                    Exception? thrown = Catch.RunStep(ref _stateMachine);
+                    Exception? thrown = Catch.RunStep(ref _stateMachine, task.TakeHandles());
                     if (thrown != null)
                     {
                         task.Fail(thrown);

@@ -406,6 +406,89 @@ public static class Program
         throw new IOException("with a file open");
     }
 
+    static async Task UsingAcrossYield(Holder holder)
+    {
+        using var file = new FileStream("TASKSX.TMP", FileMode.Create);
+        holder.File = file;
+        await Task.Yield();
+        throw new IOException("after yielding");
+    }
+
+    static async Task OpenAndWait(Holder holder, string path, Task gate)
+    {
+        holder.File = new FileStream(path, FileMode.Create);
+        await gate;
+        await Task.Yield();
+        throw new IOException("after two waits");
+    }
+
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder))]
+    static async Task OpenAndCancel(Holder holder)
+    {
+        holder.File = new FileStream("TASKSX.TMP", FileMode.Create);
+        await Task.Yield();
+        await Task.Yield();
+        throw new OperationCanceledException();
+    }
+
+    static async ValueTask<int> OpenAndRethrow(Holder holder)
+    {
+        await Task.Yield();
+        // A successful nested Run hands this file to the current step.
+        Exception error = Catch.Run(() => holder.File = new FileStream("TASKSX.TMP", FileMode.Create));
+        if (error != null)
+            throw error;
+        await FailLate("nested");
+        return 0;
+    }
+
+    static async Task<FileStream> OpenAndReturn()
+    {
+        var file = new FileStream("TASKSX.TMP", FileMode.Create);
+        await Task.Yield();
+        return file;
+    }
+
+    static async Task HandlesAcrossWaits()
+    {
+        var a = new Holder();
+        var b = new Holder();
+        Exception error = await Catch.RunAsync(() => UsingAcrossYield(a));
+        Check("using across a wait", error is IOException && a.File != null && !a.File.CanWrite);
+
+        var first = new TaskCompletionSource<int>();
+        var second = new TaskCompletionSource<int>();
+        Task one = OpenAndWait(a, "TASKSX.TMP", first.Task);
+        Task two = OpenAndWait(b, "TASKSY.TMP", second.Task);
+        first.SetResult(1);
+        error = await Catch.RunAsync(() => one);
+        Check("only the failed method closes its file", error is IOException && !a.File.CanWrite && b.File.CanWrite);
+        Catch.Keep(b.File);
+        second.SetResult(2);
+        error = await Catch.RunAsync(() => two);
+        Check("Keep while suspended", error is IOException && b.File.CanWrite);
+        b.File.Dispose();
+
+        var gate = new TaskCompletionSource<int>();
+        Task waiting = OpenAndWait(a, "TASKSX.TMP", gate.Task);
+        a.File.Dispose();
+        using (var replacement = new FileStream("TASKSY.TMP", FileMode.Create))
+        {
+            gate.SetResult(3);
+            error = await Catch.RunAsync(() => waiting);
+            Check("close while suspended and reuse the ticket", error is IOException && replacement.CanWrite);
+        }
+
+        error = await Catch.RunAsync(() => OpenAndCancel(a));
+        Check("cancellation on a dedicated fiber", error is OperationCanceledException && !a.File.CanWrite);
+        error = await Catch.RunAsync(async () => await OpenAndRethrow(a));
+        Check("a failing await in a ValueTask", error is IOException && error.Message == "nested" && !a.File.CanWrite);
+        using (FileStream returned = await OpenAndReturn())
+            Check("success leaves the returned file open", returned.CanWrite);
+        File.Delete("TASKSX.TMP");
+        File.Delete("TASKSY.TMP");
+    }
+
     static async void FireAndThrow()
     {
         await Task.Yield();
@@ -1326,6 +1409,8 @@ public static class Program
         error = await Catch.RunAsync(() => OpenAndFail(holder));
         Check("a file opened in the step that threw is closed", error is IOException && holder.File != null && !holder.File.CanWrite);
         File.Delete("TASKSX.TMP");
+
+        await HandlesAcrossWaits();
 
         // An async write that fails (Linux's /dev/full: the disk is full)
         // leaves its stream usable: it can be disposed after the throw.
