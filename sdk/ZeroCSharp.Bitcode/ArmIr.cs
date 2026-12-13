@@ -20,6 +20,8 @@
 //     ZeroAtomicExchange32        a full fence, as in .NET (ldaex/stlex;
 //     ZeroAtomicAdd32             ldrex/strex + dmb). Each returns the old
 //                                 value, as the C# side expects.
+//     ZeroReadBarrier             Volatile.ReadBarrier: fence acquire
+//     ZeroWriteBarrier            Volatile.WriteBarrier: fence release
 //     ZeroMemoryBarrier           Interlocked.MemoryBarrier: fence seq_cst
 //                                 (dmb). What a driver puts between filling
 //                                 a buffer and the Board.Write that starts
@@ -49,7 +51,7 @@ static class ArmIr
         @"^(\s*)(%[A-Za-z0-9_.$]+) = load ptr, ptr @cell\.Zero(RegisterRead|RegisterWrite|VolatileRead|VolatileWrite|AtomicCompareExchange|AtomicExchange|AtomicAdd)(8|16|32), align \d+\s*$",
         RegexOptions.Compiled);
     static readonly Regex Barrier = new(
-        @"^(\s*)(%[A-Za-z0-9_.$]+) = load ptr, ptr @cell\.ZeroMemoryBarrier, align \d+\s*$", RegexOptions.Compiled);
+        @"^(\s*)(%[A-Za-z0-9_.$]+) = load ptr, ptr @cell\.Zero(MemoryBarrier|ReadBarrier|WriteBarrier), align \d+\s*$", RegexOptions.Compiled);
     static readonly Regex Call = new(
         @"^(\s*)(?:(%[A-Za-z0-9_.$]+) = )?(?:tail |notail )?call \w+ (%[A-Za-z0-9_.$]+)\((.*)\)(?: #\d+)?\s*$",
         RegexOptions.Compiled);
@@ -91,10 +93,10 @@ static class ArmIr
                 result.Append($"{m.Groups[1].Value}{m.Groups[2].Value} = add i32 0, 0\n");
                 continue;
             }
-            m = l.Contains("@cell.ZeroMemoryBarrier", StringComparison.Ordinal) ? Barrier.Match(l) : Match.Empty;
+            m = l.Contains("Barrier,", StringComparison.Ordinal) ? Barrier.Match(l) : Match.Empty;
             if (m.Success)
             {
-                cells[m.Groups[2].Value] = ("MemoryBarrier", 0);
+                cells[m.Groups[2].Value] = (m.Groups[3].Value, 0);
                 result.Append($"{m.Groups[1].Value}{m.Groups[2].Value} = inttoptr i32 0 to ptr\n");
                 continue;
             }
@@ -114,11 +116,17 @@ static class ArmIr
                 continue;
             }
             string indent = m.Groups[1].Value, to = m.Groups[2].Value;
-            if (access.Kind == "MemoryBarrier")
+            if (access.Kind is "MemoryBarrier" or "ReadBarrier" or "WriteBarrier")
             {
                 if (m.Groups[4].Value.Trim().Length != 0 || to.Length != 0)
                     throw Fail($"{file}: unexpected call in '{l.Trim()}'");
-                result.Append($"{indent}fence seq_cst\n");
+                string order = access.Kind switch
+                {
+                    "ReadBarrier" => "acquire",
+                    "WriteBarrier" => "release",
+                    _ => "seq_cst",
+                };
+                result.Append($"{indent}fence {order}\n");
                 continue;
             }
             int bits = access.Bits, align = bits / 8;

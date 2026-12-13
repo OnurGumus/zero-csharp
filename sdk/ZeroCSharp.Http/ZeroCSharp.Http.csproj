@@ -1,0 +1,16 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <Version>@ZERO_SDK_VERSION@</Version>
+    <Authors>Zero C# contributors</Authors>
+    <Description>HTTP and HTTPS for zero-mode programs on native systems and WebAssembly pages.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="zero-http.js" Pack="true" PackagePath="web/" />
+    <None Include="ZeroCSharp.Http.targets" Pack="true" PackagePath="buildTransitive/" />
+  </ItemGroup>
+</Project>

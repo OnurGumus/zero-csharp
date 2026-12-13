@@ -12,6 +12,9 @@
     <Compile Include="../../../lib/ArenaBounds.cs" Link="ArenaBounds.cs" />
     <Compile Include="List.cs" />
     <Compile Include="../../../lib/ListStorage.cs" Link="ListStorage.cs" />
+    <Compile Include="OptionalLibraries.cs" />
+    <!-- The same boundary checks the zero03 packages compile, with CONTRACTS_FULL. -->
+    <Compile Include="../../../sdk/ZeroCSharp.*/*.Contracts.cs" />
     <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
   </ItemGroup>
 </Project>
