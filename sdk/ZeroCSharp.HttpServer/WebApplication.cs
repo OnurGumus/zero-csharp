@@ -207,7 +207,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             return failure is SocketError.ConnectionAborted or SocketError.ConnectionReset
                 ? SocketError.Success : failure;
         using var stream = new NetworkStream(peer, true);
-        stream.ReadTimeout = stream.WriteTimeout = _timeout;
+        stream.WriteTimeout = _timeout;
         Handle(stream);
         return SocketError.Success;
     }
@@ -216,7 +216,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     {
         Exception error = Catch.Run(() =>
         {
-            var context = new HttpContext(Http11.ReadRequest(stream, _limit));
+            var context = new HttpContext(Http11.ReadRequest(stream, _limit, _timeout));
             IResult result = Dispatch(context);
             if (result == null) throw new InvalidOperationException("Handler returned no result.");
             Http11.Write(stream, context, result);

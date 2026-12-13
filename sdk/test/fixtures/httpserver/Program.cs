@@ -34,12 +34,20 @@ static class Program
         if (!ok) throw new Exception(what);
     }
 
-    static void Raw(int port, string request, string status)
+    static void Raw(int port, string request, string status, string next = null)
     {
         using var peer = new TcpClient("127.0.0.1", port);
         peer.ReceiveTimeout = 5000;
         using var stream = peer.GetStream();
         stream.Write(Encoding.Latin1.GetBytes(request));
+        if (next != null)
+        {
+            // A second read after 300 ms has at most 200 ms left.
+            // Wait longer than that, but less than a fresh 500 ms.
+            Fiber.Sleep(300);
+            stream.Write(Encoding.ASCII.GetBytes(next));
+            stream.ReadTimeout = 380;
+        }
         if (status != "408") peer.Client.Shutdown(SocketShutdown.Send);
         byte[] bytes = new byte[1024];
         int n = 0;
@@ -123,13 +131,16 @@ static class Program
     {
         using var app = WebApplication.Create();
         app.MaxConcurrentRequests = 1;
-        app.IoTimeoutMilliseconds = 200;
+        app.IoTimeoutMilliseconds = 500;
         app.MapGet("/", () => "ready");
         Task running = app.RunAsync(0);
         await Task.Run(() =>
         {
             Raw(app.Port, "GET / HTTP/1.1\r\nHost: ", "408");
             Raw(app.Port, "POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\na", "408");
+            Raw(app.Port, "GET / HTTP/1.1\r\n", "408", "Host: localhost\r\n");
+            Raw(app.Port, "POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\na", "408", "b");
+            Raw(app.Port, "POST / HTTP/1.0\r\n", "408", "Content-Length: 3\r\n\r\na");
             Raw(app.Port, "GET / HTTP/1.0\r\n\r\n", "200");
         });
         app.Stop();

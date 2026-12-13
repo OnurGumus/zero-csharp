@@ -30,6 +30,17 @@ internal static class RequestLimits
         return AppendDecimal(prefix, c - '0', 65535);
     }
 
+    // Zero means the request deadline has passed. Never pass a zero
+    // timeout to a socket, where it would mean an unbounded wait.
+    [Pure, NoAlloc, NoLock]
+    internal static int RemainingMilliseconds(int timeout, long elapsed)
+    {
+        Contract.Requires(timeout > 0 && elapsed >= 0);
+        Contract.Ensures(Contract.Result<int>() ==
+            (elapsed >= timeout ? 0 : timeout - elapsed));
+        return elapsed >= timeout ? 0 : timeout - (int)elapsed;
+    }
+
     // A read can contain the end of the headers, the body and bytes
     // beyond this request. Only the body belongs in the destination.
     [Pure, NoAlloc, NoLock]

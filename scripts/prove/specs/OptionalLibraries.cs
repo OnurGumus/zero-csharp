@@ -66,6 +66,16 @@ static class OptionalLibraries
     }
 
     [Prove, NoAlloc]
+    static bool RequestDeadlineShrinks(int timeout, long first, long next)
+    {
+        Prove.Assume(timeout > 0 && first >= 0 && next >= first);
+        int before = RequestLimits.RemainingMilliseconds(timeout, first);
+        int after = RequestLimits.RemainingMilliseconds(timeout, next);
+        return after >= 0 && after <= before && before <= timeout &&
+            (after == 0 ? next >= timeout : checked(next + after) == timeout);
+    }
+
+    [Prove, NoAlloc]
     static bool BufferedRequestFits(int used, int start, int length)
     {
         Prove.Assume(start >= 0 && used >= start && length >= 0);

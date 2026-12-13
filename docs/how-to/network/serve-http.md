@@ -110,7 +110,7 @@ Set these properties before starting the listener.
 |---|---|---|
 | `MaxConcurrentRequests` | 4 | Number of workers, from 1 to 64 |
 | `MaxRequestBodySize` | 1 MiB | Maximum buffered body size in bytes, from 0 to 16 MiB |
-| `IoTimeoutMilliseconds` | 15000 | Timeout for each socket operation |
+| `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 
 The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
 with `/`. It closes the connection after one response. Send a `Content-Length`
@@ -120,7 +120,7 @@ The server rejects duplicate headers, `Transfer-Encoding` and
 `Expect`. The request line and up to 100 header fields must fit in 16 KiB.
 An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
-cover decimal length and port bounds and the first body copy.
+cover decimal bounds, the first body copy and the remaining read time.
 
 The package does not include TLS, authentication, middleware, automatic
 model binding or dependency injection.

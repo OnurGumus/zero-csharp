@@ -373,6 +373,7 @@ the runtime guards.
 | `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
 | `RequestLengthFits` | Appending a decimal digit to a request's Content-Length gives the exact value or rejects it above the configured limit. |
 | `HostPortFits` | Each port digit keeps the result in 0–65535 or rejects the input. A non-digit is always rejected. |
+| `RequestDeadlineShrinks` | Later reads have no more time left than earlier ones. Once the timeout elapses the remaining time stays at zero. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
 
 The [HTTP server](../network/serve-http.html) marks its numeric checks

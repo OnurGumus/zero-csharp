@@ -119,11 +119,24 @@ internal static class Http11
         return true;
     }
 
-    static int Read(NetworkStream stream, byte[] buffer, int offset)
+    // Headers and body share one deadline, even across partial reads.
+    readonly struct RequestReader(NetworkStream stream, int timeout)
     {
-        int n = stream.Read(buffer, offset, buffer.Length - offset);
-        if (n == 0) throw new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
-        return n;
+        readonly long _started = Clock.Monotonic;
+
+        int Remaining() => RequestLimits.RemainingMilliseconds(
+            timeout, (Clock.Monotonic - _started) / 1_000_000);
+
+        internal int Read(byte[] buffer, int offset)
+        {
+            int remaining = Remaining();
+            if (remaining == 0) throw new BadRequest(408);
+            stream.ReadTimeout = remaining;
+            int n = stream.Read(buffer, offset, buffer.Length - offset);
+            if (Remaining() == 0) throw new BadRequest(408);
+            if (n == 0) throw new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
+            return n;
+        }
     }
 
     [NoAlloc, NoLock]
@@ -136,15 +149,16 @@ internal static class Http11
         return 0;
     }
 
-    internal static HttpRequest ReadRequest(NetworkStream stream, int limit)
+    internal static HttpRequest ReadRequest(NetworkStream stream, int limit, int timeout)
     {
+        var reader = new RequestReader(stream, timeout);
         byte[] buffer = new byte[MaxHeaders];
         int used = 0, start = 0;
         while (start == 0)
         {
             if (used == buffer.Length) throw new BadRequest(431);
             int previous = used;
-            used += Read(stream, buffer, used);
+            used += reader.Read(buffer, used);
             start = HeaderEnd(buffer, previous, used);
         }
         string[] lines = Encoding.Latin1.GetString(buffer, 0, start - 4).Split("\r\n", 102);
@@ -180,7 +194,7 @@ internal static class Http11
         byte[] bytes = length == 0 ? Array.Empty<byte>() : new byte[length];
         int buffered = RequestLimits.BufferedBody(used, start, length);
         buffer.AsSpan(start, buffered).CopyTo(bytes);
-        while (buffered < length) buffered += Read(stream, bytes, buffered);
+        while (buffered < length) buffered += reader.Read(bytes, buffered);
         request.Bytes = bytes;
         request.Body = new MemoryStream(bytes, false);
         return request;

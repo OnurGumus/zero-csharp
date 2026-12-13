@@ -36,6 +36,7 @@ serves plain HTTP/1.0 and HTTP/1.1 with one request per connection. It
 buffers bodies, requires Content-Length for uploads and rejects duplicate
 headers, transfer encodings and Expect. The request line and up to 100 fields
 must fit in 16 KiB. Defaults are four cooperative workers, a 1 MiB body limit
-and a 15 second timeout per socket operation. Configure `MaxConcurrentRequests`,
+and a 15 second deadline for the whole request (headers and body together).
+Each response write has its own timeout. Configure `MaxConcurrentRequests`,
 `MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS,
 authentication, middleware and browser WebAssembly hosting are unsupported.
