@@ -711,6 +711,18 @@ namespace System.Text.Json
             return new string(chars, 0, count);
         }
 
+        // JsonSerializer reports a conversion error with a path for bad
+        // UTF-8 and unpaired surrogates. Direct GetString keeps its own
+        // InvalidOperationException and the order of its checks.
+        internal readonly bool TryDecodeString(out string text)
+        {
+            ReadOnlySpan<byte> value = ValueSpan;
+            char[] chars = new char[value.Length];
+            bool valid = TryUnescape(value, chars, out int count);
+            text = valid ? new string(chars, 0, count) : null;
+            return valid;
+        }
+
         /// <summary>Copies the string or property name, unescaped, into <paramref name="destination"/>: how many chars.</summary>
         public readonly int CopyString(Span<char> destination)
         {

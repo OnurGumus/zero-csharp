@@ -863,7 +863,7 @@ namespace System.Text.Json.Serialization.Metadata
                         return i;
                 return -1;
             }
-            string name = reader.GetString();
+            string name = ReadPropertyName(ref reader);
             for (int i = 0; i < names.Length; i++)
                 if (names[i] != null && string.Equals(name, names[i], StringComparison.OrdinalIgnoreCase))
                     return i;
@@ -906,10 +906,18 @@ namespace System.Text.Json.Serialization.Metadata
             throw CannotConvert(ref reader, typeName);
         }
 
+        /// <summary>Decodes the current property name or reports a JSON conversion error.</summary>
+        public string ReadPropertyName(ref Utf8JsonReader reader)
+        {
+            if (reader.TokenType == JsonTokenType.PropertyName && reader.TryDecodeString(out string name))
+                return name;
+            throw CannotConvert(ref reader, "System.String");
+        }
+
         public string ReadString(ref Utf8JsonReader reader, string typeName = null)
         {
-            if (reader.TokenType == JsonTokenType.String)
-                return reader.GetString();
+            if (reader.TokenType == JsonTokenType.String && reader.TryDecodeString(out string text))
+                return text;
             if (reader.TokenType == JsonTokenType.Null)
                 return null;
             throw CannotConvert(ref reader, typeName ?? "System.String");
@@ -917,12 +925,9 @@ namespace System.Text.Json.Serialization.Metadata
 
         public char ReadChar(ref Utf8JsonReader reader, string typeName = null)
         {
-            if (reader.TokenType == JsonTokenType.String)
-            {
-                string text = reader.GetString();
-                if (text.Length == 1)
-                    return text[0];
-            }
+            if (reader.TokenType == JsonTokenType.String &&
+                reader.TryDecodeString(out string text) && text.Length == 1)
+                return text[0];
             throw CannotConvert(ref reader, typeName ?? "System.Char");
         }
 
