@@ -143,6 +143,9 @@ public sealed class NpgsqlConnection : DbConnection
             PQclear(extra);
             throw new NotSupportedException("Expected one result.");
         }
+        // A transport failure can also arrive as a fatal PGresult.
+        // Do not return a dead session to the caller as an open one.
+        if (PQstatus(Db) != 0) throw Error();
         broken.Cancel();
         if (status != 1 && status != 2)
         {
@@ -261,6 +264,7 @@ public sealed class NpgsqlDataReader : DbDataReader
 {
     readonly nint _result;
     readonly int _rows;
+    readonly int _affected;
     int _row = -1;
     internal NpgsqlDataReader(nint result)
     {
@@ -268,13 +272,17 @@ public sealed class NpgsqlDataReader : DbDataReader
         FieldCount = PQnfields(result);
         _rows = PQntuples(result);
         string count = Marshal.PtrToStringUTF8(PQcmdTuples(result));
-        RecordsAffected = FieldCount == 0 && count.Length != 0 ? int.Parse(count, CultureInfo.InvariantCulture) : -1;
+        // RETURNING produces columns just like SELECT. Only the command
+        // tag distinguishes returned writes from ordinary result sets.
+        string tag = Marshal.PtrToStringUTF8(PQcmdStatus(result));
+        _affected = count.Length == 0 || tag.StartsWith("SELECT ", StringComparison.Ordinal)
+            ? -1 : int.Parse(count, CultureInfo.InvariantCulture);
     }
 
     public override int FieldCount { get; }
     public override bool HasRows => _rows != 0;
     protected override bool IsNull(int ordinal) => PQgetisnull(_result, _row, ordinal) != 0;
-    public override int RecordsAffected { get; }
+    public override int RecordsAffected => FieldCount == 0 || _row >= _rows || IsClosed ? _affected : -1;
     protected override bool Next() => ++_row < _rows;
     protected override void Release() => PQclear(_result);
     protected override string Name(int ordinal) => Marshal.PtrToStringUTF8(PQfname(_result, ordinal));
@@ -313,6 +321,8 @@ internal static class Native
         nint* values, nint lengths, nint formats, int binary);
     [DllImport(Lib)] internal static unsafe extern int PQsendQueryPrepared(nint db, nint name, int n,
         nint* values, nint lengths, nint formats, int binary);
+    [DllImport(Lib)] internal static safe extern int PQstatus(nint db);
+    [DllImport(Lib)] internal static safe extern nint PQcmdStatus(nint result);
     [DllImport(Lib)] internal static safe extern int PQtransactionStatus(nint db);
     [DllImport(Lib)] internal static safe extern int PQflush(nint db);
     [DllImport(Lib)] internal static safe extern int PQconsumeInput(nint db);

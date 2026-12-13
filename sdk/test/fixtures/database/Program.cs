@@ -126,6 +126,17 @@ static class Program
         }
         Check((long)Scalar(other, count) == 2, "commit visible");
         cmd.Parameters.Clear();
+        cmd.Transaction = null;
+        cmd.CommandText = "UPDATE zero_ado_fixture SET name=name RETURNING id";
+        using (var changes = cmd.ExecuteReader())
+        {
+            Check(changes.RecordsAffected == -1, "pending row count");
+            while (changes.Read()) { }
+            Check(changes.RecordsAffected == 2, "returned writes");
+        }
+        Check(cmd.ExecuteNonQuery() == 2, "non-query with RETURNING");
+        cmd.CommandText = count;
+        Check(cmd.ExecuteNonQuery() == -1, "SELECT is not a write");
         cmd.CommandText = "DELETE FROM zero_ado_fixture";
         using (var tx = db.BeginTransaction())
         {
