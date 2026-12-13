@@ -856,7 +856,9 @@ namespace System.Text.Json.Serialization.Metadata
         /// <summary>Which of <paramref name="names"/> the property name at the reader is: -1 for none.</summary>
         public int Match(ref Utf8JsonReader reader, string[] names)
         {
-            if (!_insensitive)
+            // ValueTextEquals throws for a lone escaped surrogate. Decode
+            // escaped names at the same conversion boundary as values.
+            if (!_insensitive && !reader.ValueIsEscaped)
             {
                 for (int i = 0; i < names.Length; i++)
                     if (names[i] != null && reader.ValueTextEquals(names[i]))
@@ -864,8 +866,9 @@ namespace System.Text.Json.Serialization.Metadata
                 return -1;
             }
             string name = ReadPropertyName(ref reader);
+            var comparison = _insensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             for (int i = 0; i < names.Length; i++)
-                if (names[i] != null && string.Equals(name, names[i], StringComparison.OrdinalIgnoreCase))
+                if (names[i] != null && string.Equals(name, names[i], comparison))
                     return i;
             return -1;
         }

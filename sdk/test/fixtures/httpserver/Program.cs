@@ -85,6 +85,8 @@ static class Program
         const string message = "POST /message HTTP/1.0\r\nContent-Length: ";
         Raw(port, message + "12\r\n\r\n{\"Text\":\"\u00ff\"}", "400");
         Raw(port, message + "15\r\n\r\n{\"Text\":\"fail\"}", "500");
+        Raw(port, message + "15\r\n\r\n{\"Tex\\uD800\":1}", "400");
+        Raw(port, message + "18\r\n\r\n{\"Tex\\u0074\":\"ok\"}", "200");
         Raw(port, "GET /boom HTTP/1.0\r\n\r\n", "500");
         Raw(port, "GET /badheader HTTP/1.0\r\n\r\n", "500");
         Raw(port, "HEAD /meta HTTP/1.0\r\n\r\n", "200");
