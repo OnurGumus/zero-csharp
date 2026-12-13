@@ -1463,6 +1463,12 @@ test_uefi() {
 # build.sh --dos also checks every program for instructions newer than a 386.
 test_dos() {
     tests/dos-clock/run.sh || failures=$((failures + 1))
+    # Only scalar results pass through the x87 rounding helper.
+    local vector='  %v = fadd <2 x float> %x, <float 1.0, float 2.0>'
+    if [ "$(echo "$vector" | awk -f dos/round-float.awk)" != "$vector" ]; then
+        echo "FAIL DOS float rounding changed a vector instruction"
+        failures=$((failures + 1))
+    fi
     ./build.sh --dos > /dev/null
     local emulator cpu=486
     emulator=$(find_dos_emulator)

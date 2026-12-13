@@ -1228,7 +1228,8 @@ build_dos_objects() {
             # per check, so make it an ordinary variable: bitcode -> text ->
             # edit -> object file.
             "$clang" "${DOS_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.bc.ll"
-            sed -E 's/^(@[A-Za-z0-9_.$]+ = external) thread_local /\1 /' "$source.bc.ll" > "$source.ll"
+            sed -E 's/^(@[A-Za-z0-9_.$]+ = external) thread_local /\1 /' "$source.bc.ll" |
+                awk -f dos/round-float.awk > "$source.ll"
             rm "$source.bc.ll"
             # As a word: a string constant's symbol can contain it ("thread-local").
             if grep -qw thread_local "$source.ll"; then
