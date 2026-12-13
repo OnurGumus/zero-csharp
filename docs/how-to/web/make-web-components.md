@@ -35,8 +35,8 @@ then shows the second.
 ## Start a project
 
 A page module is a `ZeroCSharp.Sdk` project with two settings and the page in a `wwwroot` folder
-next to the project. This example builds the C# board. The [counter](#custom-elements-in-c-or-f)
-uses the same settings for F#.
+next to the project. This example builds the C# board. The [F# counter](#custom-elements-in-c-or-f)
+uses the same settings but needs a newer SDK than 0.24.0 to export its callbacks.
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.24.0">
@@ -473,15 +473,17 @@ through a few imports, which `zero-dom.js` supplies. The page uses it as it uses
 <zero-counter start="10"></zero-counter>
 ```
 
-The F# version uses the same HTML and JavaScript. The SDK compiles the F# assembly directly,
-so the page can call functions marked `[<UnmanagedCallersOnly(EntryPoint = "...")>]`.
-To try it with the SDK built from this repository, [run the counter test](#in-this-repository).
+The F# version uses the same HTML and JavaScript. SDK 0.24.0 builds the module but leaves
+out the F# callbacks. [Run the counter test](#in-this-repository) to build with the SDK
+from this repository. It compiles the F# assembly directly, so the page can call functions
+marked `[<UnmanagedCallersOnly(EntryPoint = "...")>]`.
 
-To set up your own F# counter project, put
+For your own F# project, copy `ZeroCounter.fsproj` and `nuget.config` from
+`sdk/test/work/fswasmpage/` after the test runs. The project selects the local SDK version
+and `nuget.config` points to the packages in `sdk/feed/`. Put
 [`samples/ZeroCounter.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/ZeroCounter.fs)
-next to `ZeroCounter.fsproj`. Copy [`web/counter.html`](https://github.com/OnurGumus/zero-csharp/blob/master/web/counter.html)
-into `wwwroot/`. Use the same `PropertyGroup` as [above](#start-a-project) and add the F# file
-to the project.
+next to the project and [`web/counter.html`](https://github.com/OnurGumus/zero-csharp/blob/master/web/counter.html)
+in `wwwroot/`. The project includes the F# file explicitly.
 
 ```xml
 <ItemGroup>
@@ -689,11 +691,12 @@ again, and elements added while the module is busy).
 
 ## What to watch out for
 
-- **The module isn't re-entrant.** It has one shadow stack, so it can't be entered again while it's
-  running. A DOM call the module makes can run page code synchronously: appending one of its own
-  elements calls `connectedCallback`, and `dispatch` runs the page's event listeners. `zero-dom.js`
-  queues such calls and runs them when the module returns, so they happen later than they would in
-  JavaScript. An element removed before its queued connect runs is never connected.
+- **The module isn't re-entrant.** It has one shadow stack. While the module runs,
+  `zero-dom.js` queues custom element lifecycle callbacks and handlers registered with
+  `Dom.Listen`. An element removed before its queued connect runs is never connected.
+  `Dom.Dispatch` runs the page's own event listeners synchronously. By default, `load`
+  returns the raw exports, so if a listener needs to call one, defer the call with
+  `queueMicrotask`. With the optional HTTP imports, the loader queues direct calls too.
 - **Memory is yours to manage.** There is no collector in the page either. State that lives as long
   as the page belongs in tables made once, as in both samples, or in an arena that is reset. A value
   rebuilt on every change can move between two arenas with

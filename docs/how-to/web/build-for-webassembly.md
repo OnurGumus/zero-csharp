@@ -147,7 +147,9 @@ under `wasmtime run --dir=. ...`, and fails with the file not found without it.
   if there were no [`Catch.Run`](../errors/recover-from-errors.html).
 - **Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
   the entry point returns. A callback into a running module would overwrite the caller's frames
-  on the one shadow stack. The page loader queues such calls until the module returns.
+  on the one shadow stack. The page loader queues custom element lifecycle callbacks and
+  handlers registered with `Dom.Listen`. With the default loader, [defer direct calls
+  from event listeners](make-web-components.html#what-to-watch-out-for) yourself.
 - **Network.** Pages can use [HttpClient with Fetch](../libraries/optional-libraries.html#webassembly-pages).
   WASI commands have no Fetch host. Sockets and [starting programs](../system/start-programs.html) are unsupported.
   `build.sh` and `test.sh` list the samples they leave out in `NOT_WASM`.
