@@ -793,11 +793,14 @@ public static class Program
         Arena copySource = Arena.Create();
         Arena copyTarget = Arena.Create();
         Exception caughtError, copiedError;
+        // The compiler caches this delegate. Only the exception and its
+        // message should be allocated in the source arena.
+        Action fail = static () => throw new InvalidOperationException(new string('m', 6));
         Arena.ObjectScope copyScope;
         // SAFETY: what is made in copySource is copied out before any Reset.
         unsafe { copyScope = copySource.AllocateObjectsHere(); }
         using (copyScope)
-            caughtError = Catch.Run(static () => throw new InvalidOperationException(new string('m', 6)));
+            caughtError = Catch.Run(fail);
         string trace = caughtError.StackTrace;
         // SAFETY: the copy lives in copyTarget, which outlives this method's use.
         unsafe { copyScope = copyTarget.AllocateObjectsHere(); }
