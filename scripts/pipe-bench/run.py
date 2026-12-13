@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Measure dedicated producer/consumer threads on zero and .NET 11."""
+"""Measure pipe handoffs, process CPU and throughput on zero and .NET 11."""
 
+import argparse
 from pathlib import Path
+import resource
 import platform
 import shutil
 from statistics import median
@@ -10,17 +12,31 @@ import tempfile
 from xml.sax.saxutils import quoteattr
 
 here = Path(__file__).resolve().parent
-feed = here.parents[1] / "sdk/feed"
-packages = list(feed.glob("ZeroCSharp.Sdk.*.nupkg"))
-if len(packages) != 1:
-    raise SystemExit("Run sdk/pack.sh first to produce one local SDK version.")
-version = packages[0].stem.removeprefix("ZeroCSharp.Sdk.")
+cases = ["handoff", "buffered", "burst", "delayed", "contended"]
 
 
-def run(root, native):
-    name = "zero" if native else "net11"
+def version_in(feed):
+    packages = list(feed.glob("ZeroCSharp.Sdk.*.nupkg"))
+    if len(packages) != 1:
+        raise SystemExit(f"Expected one SDK version in {feed}. Run sdk/pack.sh first.")
+    version = packages[0].stem.removeprefix("ZeroCSharp.Sdk.")
+    if not (feed / f"ZeroCSharp.Pipelines.{version}.nupkg").exists():
+        raise SystemExit(f"Missing Pipelines {version} in {feed}")
+    return version
+
+
+def build(root, name, feed):
+    native = name != "net11"
+    version = version_in(feed)
     project = root / name
     project.mkdir()
+    (project / "NuGet.Config").write_text(f"""<configuration>
+  <packageSources>
+    <clear/>
+    <add key="local" value={quoteattr(str(feed))}/>
+    <add key="nuget" value="https://api.nuget.org/v3/index.json"/>
+  </packageSources>
+</configuration>""")
     shutil.copy(here / "Program.cs", project)
     sdk = f"ZeroCSharp.Sdk/{version}" if native else "Microsoft.NET.Sdk"
     target = "" if native else "<TargetFramework>net11.0</TargetFramework>"
@@ -38,29 +54,49 @@ def run(root, native):
     out = project / "bin/Release"
     command = ([out / "zero03/bench"] if native else
                ["dotnet", out / "net11.0/bench.dll"])
-    rows = subprocess.check_output(command, text=True, timeout=120).splitlines()
-    samples = {}
+    return command
+
+
+def measure(command, case):
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    rows = subprocess.check_output([*command, case], text=True, timeout=120).splitlines()
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if len(rows) != 5:
+        raise RuntimeError(f"Missing measurements for {case}")
+    times = []
     for row in rows:
-        size, count, ticks, frequency = map(int, row.split())
-        samples.setdefault(size, []).append(ticks / frequency / count)
-    if sorted(samples) != [64, 4096] or any(len(s) != 5 for s in samples.values()):
-        raise RuntimeError("Missing measurements")
-    for size, times in samples.items():
-        seconds = median(times)
-        print(f"{name:5} {size:4} B   {seconds * 1e6:7.2f} us/write   "
-              f"{size / seconds / 2**20:7.1f} MiB/s", flush=True)
+        size, count, ticks, frequency, warmup = map(int, row.split())
+        times.append(ticks / frequency / count)
+    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+    return size, median(times), cpu / (count * len(rows) + warmup)
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--baseline-feed", type=Path, help="an older feed with a distinct version")
+parser.add_argument("--rounds", type=int, default=3)
+args = parser.parse_args()
+if args.rounds < 1:
+    parser.error("expected a positive round count")
+feed = here.parents[1] / "sdk/feed"
+feeds = {"zero": feed, "net11": feed}
+if args.baseline_feed:
+    feeds["before"] = args.baseline_feed.resolve()
+    if version_in(feeds["before"]) == version_in(feed):
+        parser.error("use distinct versions to prevent NuGet cache collisions")
+    print(f"Baseline {version_in(feeds['before'])}")
 with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp)
-    (root / "NuGet.Config").write_text(f"""<configuration>
-  <packageSources>
-    <clear/>
-    <add key="local" value={quoteattr(str(feed))}/>
-    <add key="nuget" value="https://api.nuget.org/v3/index.json"/>
-  </packageSources>
-</configuration>""")
     dotnet = subprocess.check_output(["dotnet", "--version"], text=True).strip()
-    print(f"{platform.platform()}, zero {version}, .NET SDK {dotnet}", flush=True)
-    run(root, True)
-    run(root, False)
+    print(f"{platform.platform()}, zero {version_in(feed)}, .NET SDK {dotnet}", flush=True)
+    commands = {name: build(Path(tmp), name, path) for name, path in feeds.items()}
+    print("workload    runtime   us/write   CPU us/write    MiB/s")
+    names = list(commands)
+    for case in cases:
+        samples = {name: [] for name in names}
+        for _ in range(args.rounds):
+            for name in names:
+                samples[name].append(measure(commands[name], case))
+            names = names[1:] + names[:1]
+        for name, results in samples.items():
+            size, elapsed, cpu = map(median, zip(*results))
+            print(f"{case:11} {name:7} {elapsed * 1e6:9.2f} {cpu * 1e6:14.2f} "
+                  f"{size / elapsed / 2**20:8.1f}", flush=True)
