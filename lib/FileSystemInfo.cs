@@ -18,7 +18,7 @@ public abstract class FileSystemInfo
         _original = path;
         _directory = directory;
         FullName = File.CheckPath(path);
-        ReadOnlySpan<char> name = FullName;
+        ReadOnlySpan<char> name = directory ? FullName : path;
         if (directory && Path.IsSeparator(name[^1]) && name.Length > Path.GetPathRoot(name).Length)
             name = name[..^1];
         Name = directory && name.Length == Path.GetPathRoot(name).Length

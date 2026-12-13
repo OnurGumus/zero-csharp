@@ -82,6 +82,28 @@ public static class Program
         return true;
     }
 
+    static bool CopyPermissions()
+    {
+#if ZERO_DOTNET
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            const string file = "dirs.tmp/private", copy = "dirs.tmp/private-copy";
+            File.WriteAllText(file, "private");
+            UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            System.IO.File.SetUnixFileMode(file, mode);
+            File.Copy(file, copy);
+            if (System.IO.File.GetUnixFileMode(copy) != mode) return false;
+            mode |= UnixFileMode.UserExecute;
+            System.IO.File.SetUnixFileMode(file, mode);
+            File.Copy(file, copy, true);
+            if (System.IO.File.GetUnixFileMode(copy) != mode) return false;
+            File.Delete(copy);
+            File.Delete(file);
+        }
+#endif
+        return true;
+    }
+
     public static int Main()
     {
         Directory.Delete("dirs.tmp".AsSpan(), recursive: true); // left by an earlier run
@@ -120,6 +142,8 @@ public static class Program
         Check("link metadata", LinkMetadata());
         Check("directory extension", new DirectoryInfo("folder.ext/").Extension == "");
         Check("trailing dot", new FileInfo("file.").Extension == (OperatingSystem.IsWindows() ? "" : "."));
+        Check("original file name", new FileInfo(".").Name == ".");
+        Check("copy permissions", CopyPermissions());
         Section("Info");
 
         File.WriteAllText("dirs.tmp/snö☃.txt", "x");
@@ -183,6 +207,15 @@ public static class Program
         Is("move with overwrite", File.Move("dirs.tmp/logs/moved.txt".AsSpan(), "dirs.tmp/notes.txt", overwrite: true), FileError.None);
         Check("moved over", Holds("dirs.tmp/notes.txt", "x") && !File.Exists("dirs.tmp/logs/moved.txt"));
         Is("move a directory with File", File.Move("dirs.tmp/logs".AsSpan(), "dirs.tmp/x"), FileError.IsADirectory);
+        Directory.CreateDirectory("dirs.tmp/lower");
+        File.WriteAllText("dirs.tmp/lower/file", "case");
+        File.Move("dirs.tmp/lower/file", "dirs.tmp/lower/FILE");
+        Directory.Move("dirs.tmp/lower", "dirs.tmp/LOWER");
+        // Linux bind mounts can keep the old spelling after a successful
+        // rename. Both operations must succeed and preserve the contents.
+        Check("case-only moves", Holds("dirs.tmp/LOWER/FILE", "case")
+            && Directory.GetFiles("dirs.tmp/LOWER").Length == 1);
+        Directory.Delete("dirs.tmp/LOWER", true);
         Section("Copy and move");
 
         // docs:errors
@@ -254,6 +287,10 @@ public static class Program
         string cwd = Directory.GetCurrentDirectory();
         Check("drive relative", !OperatingSystem.IsWindows() || cwd[1] != ':'
             || Path.GetFullPath(cwd[..2] + "notes.txt") == Path.Join(cwd, "notes.txt"));
+        const string share = @"\\?\UNC\host\share", other = @"\\?\UNC\host\other\a";
+        Check("device root", !OperatingSystem.IsWindows() || Path.GetPathRoot(extended) == @"\\?\C:\");
+        Check("extended share", !OperatingSystem.IsWindows()
+            || (Path.GetPathRoot(share + @"\a") == share && Path.GetRelativePath(share, other) == other));
         Section("Streams and paths");
 
         Is("delete a full directory", Directory.Delete("dirs.tmp/logs".AsSpan()), FileError.NotEmpty);

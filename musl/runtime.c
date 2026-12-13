@@ -11,6 +11,13 @@ int __xstat64(int version, const char *path, void *buffer)
     return stat(path, buffer);
 }
 
+int fstat(int fd, void *buffer);
+int __fxstat64(int version, int fd, void *buffer)
+{
+    (void)version;
+    return fstat(fd, buffer);
+}
+
 int __lxstat64(int version, const char *path, void *buffer)
 {
     (void)version;

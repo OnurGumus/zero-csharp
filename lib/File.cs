@@ -459,8 +459,8 @@ public partial struct File
         {
             // Unix rename permits two names for the same inode, including
             // a case-only rename. Compare the links themselves, unlike Copy.
-            if (!overwrite && (OperatingSystem.IsWindows() || Mos6502.IsProcessor
-                || !FileSystem.SameFile(from, to, follow: false)))
+            if (!overwrite && (OperatingSystem.IsWindows() ? !FileSystem.CaseRename(from, to)
+                : Mos6502.IsProcessor || !FileSystem.SameFile(from, to, follow: false)))
                 return FileError.AlreadyExists;
             if ((existing.Mode & FileSystem.TypeMask) == FileSystem.TypeDirectory)
                 return FileError.IsADirectory;
@@ -482,12 +482,16 @@ public partial struct File
         File source = OpenRead(from, out FileError error);
         if (!source.IsOpen)
             return error;
-        if (overwrite && (from.SequenceEqual(to) || (!Mos6502.IsProcessor && FileSystem.SameFile(from, to, follow: true))))
+        File target;
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsAndroid())
+            target = UnixCopy.OpenTarget(source._stream, to, overwrite, out error);
+        else if (overwrite && (from.SequenceEqual(to) || (!Mos6502.IsProcessor && FileSystem.SameFile(from, to, follow: true))))
         {
-            unsafe { source.Close(); } // SAFETY: local, not used again.
-            return FileError.AlreadyExists;
+            error = FileError.AlreadyExists;
+            target = default;
         }
-        File target = Open(to, 'w', !overwrite, out error);
+        else
+            target = Open(to, 'w', !overwrite, out error);
         if (!target.IsOpen)
         {
             unsafe { source.Close(); } // SAFETY: local, not used again.
@@ -515,6 +519,78 @@ public partial struct File
                 error = FileSystem.LastError();
         }
         return error;
+    }
+
+    static class UnixCopy
+    {
+        [DllImport("libc")] static unsafe extern int fileno(nint stream);
+        [DllImport("libc")] static unsafe extern int __fxstat64(int version, int fd, byte* stat);
+        [DllImport("libc")] static unsafe extern int open64(byte* path, int flags, uint mode);
+        [DllImport("libc")] static unsafe extern nint fdopen(int fd, byte* mode);
+        [DllImport("libc")] static unsafe extern int ftruncate(int fd, long size);
+        [DllImport("libc")] static unsafe extern int fchmod(int fd, uint mode);
+        [DllImport("libc")] static unsafe extern int close(int fd);
+
+        // fopen("w") truncates before we can compare identities and creates
+        // private files with the process's default permissions. Use the opened
+        // source's mode from the start, even when Move falls back to Copy.
+        internal static File OpenTarget(nint source, ReadOnlySpan<char> to, bool overwrite, out FileError error)
+        {
+            Span<byte> name = stackalloc byte[FileSystem.PathRoom(to)];
+            if (FileSystem.ToC(to, name) < 0)
+            {
+                error = FileError.InvalidPath;
+                return default;
+            }
+            bool mac = OperatingSystem.IsMacOS();
+            int flags = 1 | (mac ? 0x1000200 : 0x80040); // O_WRONLY | O_CREAT | O_CLOEXEC
+            if (!overwrite) flags |= mac ? 0x800 : 0x80; // O_EXCL
+            int version = FileSystem.System == SystemKind.LinuxX64 ? 1 : 0;
+            int modeAt = version == 1 ? 24 : 16;
+            unsafe
+            {
+                // SAFETY: both buffers hold any stat layout (FileSystem.Stat).
+                // The names are terminated. Only fdopen takes ownership of fd.
+                byte* src = stackalloc byte[256];
+                byte* dst = stackalloc byte[256];
+                if (__fxstat64(version, fileno(source), src) != 0)
+                {
+                    error = FileSystem.LastError();
+                    return default;
+                }
+                uint permissions = *(uint*)(src + modeAt) & 0x1ff; // rwx for user, group and other
+                int fd;
+                fixed (byte* n = name)
+                    fd = open64(n, flags, permissions);
+                if (fd < 0)
+                {
+                    error = FileSystem.LastError();
+                    return default;
+                }
+                if (__fxstat64(version, fd, dst) != 0)
+                    error = FileSystem.LastError();
+                else if (*(ulong*)src == *(ulong*)dst && *(ulong*)(src + 8) == *(ulong*)(dst + 8))
+                    error = FileError.AlreadyExists;
+                else if ((*(uint*)(dst + modeAt) & FileSystem.TypeMask) == FileSystem.TypeFile
+                    && ((overwrite && ftruncate(fd, 0) != 0) || fchmod(fd, permissions) != 0))
+                    error = FileSystem.LastError();
+                else
+                {
+                    fixed (byte* mode = "w\0"u8)
+                    {
+                        nint stream = fdopen(fd, mode);
+                        if (stream != 0)
+                        {
+                            error = FileError.None;
+                            return new File { _stream = stream, _ticket = Catch.Opened(stream, &CloseHandle) };
+                        }
+                    }
+                    error = FileSystem.LastError();
+                }
+                close(fd);
+                return default;
+            }
+        }
     }
 
     /// <summary>Deletes a file, saying why it couldn't: NotFound, AccessDenied, IsADirectory...</summary>

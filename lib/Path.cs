@@ -534,10 +534,25 @@ public static class Path
             return path.Length >= 3 && IsSeparator(path[2]) ? 3 : 2;
         if (!IsSeparator(path[0]))
             return 0;
-        if (path.Length < 2 || !IsSeparator(path[1]))
+        // Device roots include the separator after the volume. Extended
+        // UNC paths instead include both the server and share in the root.
+        int i = 2;
+        if (path.Length >= 4 && IsSeparator(path[3])
+            && ((IsSeparator(path[1]) && (path[2] == '?' || path[2] == '.'))
+                || (path[1] == '?' && path[2] == '?')))
+        {
+            if (path.Length >= 8 && path.Slice(4, 3).SequenceEqual("UNC".AsSpan()) && IsSeparator(path[7]))
+                i = 8;
+            else
+            {
+                i = 4;
+                while (i < path.Length && !IsSeparator(path[i])) i++;
+                return i > 4 && i < path.Length ? i + 1 : i;
+            }
+        }
+        else if (path.Length < 2 || !IsSeparator(path[1]))
             return 1;
         // \\server\share\: through the share's name.
-        int i = 2;
         for (int names = 0; names < 2 && i < path.Length; names++)
         {
             while (i < path.Length && !IsSeparator(path[i]))

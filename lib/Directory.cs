@@ -234,7 +234,7 @@ public static class Directory
             return error;
         if ((status.Mode & FileSystem.TypeMask) != FileSystem.TypeDirectory)
             return FileError.NotADirectory;
-        if (FileSystem.Stat(to, false, out _) == FileError.None)
+        if (FileSystem.Stat(to, false, out _) == FileError.None && !FileSystem.CaseRename(from, to))
             return FileError.AlreadyExists;
         return File.Rename(from, to, out _);
     }

@@ -382,16 +382,16 @@ typedef struct {
 } FileInformation; // BY_HANDLE_FILE_INFORMATION
 IMPORT int GetFileInformationByHandle(Handle file, FileInformation *info);
 
-int __xstat64(int version, const char *path, unsigned char *out)
+// Open directories as well as files. For rename compare the directory
+// entries themselves, for copy compare the files they point to.
+static int file_identity(const char *path, unsigned char *out, int follow)
 {
-    if (version == 0)
-        return stat_windows(path, out, 1);
-    // FileSystem.Identity needs only the volume and file ID. Open existing
-    // paths for metadata alone, following links and allowing all sharing.
+    u32 flags = 0x02000000; // FILE_FLAG_BACKUP_SEMANTICS
+    if (!follow) flags |= 0x00200000; // FILE_FLAG_OPEN_REPARSE_POINT
     wchar wide[MaxPath];
     if (!widen(path, wide))
         return -1;
-    Handle file = CreateFileW(wide, 0, 7, 0, 3, 0, 0);
+    Handle file = CreateFileW(wide, 0, 7, 0, 3, flags, 0);
     if (file == INVALID_HANDLE_VALUE)
         return set_errno_from_win32();
     FileInformation info;
@@ -404,10 +404,14 @@ int __xstat64(int version, const char *path, unsigned char *out)
     return result;
 }
 
+int __xstat64(int version, const char *path, unsigned char *out)
+{
+    return version == 1 ? file_identity(path, out, 1) : stat_windows(path, out, 1);
+}
+
 int __lxstat64(int version, const char *path, unsigned char *out)
 {
-    (void)version;
-    return stat_windows(path, out, 0);
+    return version == 1 ? file_identity(path, out, 0) : stat_windows(path, out, 0);
 }
 
 // A directory being read: FindFirstFileW's handle, the entry it found first,

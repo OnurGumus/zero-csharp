@@ -18,6 +18,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Mos;
 
 /// <summary>Why a file or directory operation failed, or None.</summary>
 public enum FileError
@@ -353,6 +354,12 @@ static class FileSystem
             status.Mode = target.Mode;
         return error;
     }
+
+    // On case-sensitive volumes both spellings can exist independently.
+    internal static bool CaseRename(ReadOnlySpan<char> from, ReadOnlySpan<char> to)
+        => !Mos6502.IsProcessor
+            && !from.SequenceEqual(to) && from.Equals(to, StringComparison.OrdinalIgnoreCase)
+            && SameFile(from, to, follow: false);
 
     // Two different paths can name the same file. Check before Copy opens
     // its target with "w", which would truncate the source too. Keep this
