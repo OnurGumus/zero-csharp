@@ -65,6 +65,73 @@ What's not yet: `Shuffle`, `Narrow`, `Widen`, the math functions (`Exp`, `Log`, 
 `FusedMultiplyAdd`, the `*Native` and saturating forms, the `IsNaN` family, `IndexOf`, and
 `Vector512<T>`.
 
+## Compute two N-body interactions at a time
+
+Five bodies attract each other in ten distinct pairs. The scalar loop in
+[`samples/NBody.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/NBody.cs)
+takes a square root and divides for each pair. A fixed upper bound of five
+still left ten scalar square roots per step in the macOS arm64 build.
+
+Put two independent interactions in a `Vector128<double>`, called `Pair` in
+the sample. For the first batch, the two lanes of `x` hold the Sun's
+x-coordinate minus Jupiter's and the Sun's minus Saturn's. Do the same
+for `y` and `z`. One vector square root and one vector division now give
+both scale factors.
+
+<!-- sample: samples/NBody.cs scale -->
+```csharp
+// Pair is Vector128<double>. Each lane holds a different interaction.
+static Pair Scale(Pair x, Pair y, Pair z)
+{
+    Pair d2 = x * x + y * y + z * z;
+    return Vector128.Create(Dt) / (d2 * Vector128.Sqrt(d2));
+}
+```
+
+The sample packs positions and velocities once, outside the time loop.
+Each step takes five batches. Number the Sun 0 and the planets 1 through 4
+in order of distance from the Sun.
+
+```text
+              Batch 1   Batch 2   Batch 3   Batch 4   Batch 5
+Low lane        0-1       0-3       1-2       1-3       2-3
+High lane       0-2       0-4       3-4       1-4       2-4
+```
+
+The scalar loop updates each velocity in a particular order. Changing
+that order can change the last bit of a sum. So the sample computes 3-4
+in batch 3 and saves its contribution until after batch 5. On arm64,
+`AdvSimd.Arm64.ZipLow`, `ZipHigh` and `DuplicateSelectedScalarToVector128`
+rearrange the lanes. The same code uses `Vector128` operations on x64.
+
+Choose the loop once before stepping. The scalar version works for any
+body count and runs on targets without hardware vectors.
+
+<!-- sample: samples/NBody.cs dispatch -->
+```csharp
+static void Advance(Body[] bodies, int steps)
+{
+    if (bodies.Length == 5 && Vector128.IsHardwareAccelerated)
+        AdvanceFive(bodies, steps);
+    else
+        AdvanceScalar(bodies, steps);
+}
+```
+
+With no arguments, the sample runs ten steps. On a machine with SIMD it
+checks every position and velocity against the scalar loop bit for bit.
+To compare the two loops on an Apple Silicon Mac, build once and time the
+executables directly.
+
+```bash
+./build.sh --mac NBody
+time bin/mac/NBody 50000000
+time bin/mac/NBody 50000000 scalar
+```
+
+Both runs print the initial energy `-0.169075164` and the final energy
+`-0.169059907`. For Linux use `./build.sh NBody` and `bin/NBody`.
+
 ## Know what `IsSupported` means here
 
 When bflat compiles for a target, it replaces `IsSupported` with `true` or `false` according to the
