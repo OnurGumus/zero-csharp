@@ -174,6 +174,7 @@ SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -284,6 +285,7 @@ DOS_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -446,6 +448,7 @@ ARM_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -510,6 +513,7 @@ R4_SAMPLES=(
     Shapes
     Refs
     Dates
+    DateParsing
     Casing
     CustomFormats
     "${SMALL_SAMPLES[@]}"

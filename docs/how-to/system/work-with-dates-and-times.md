@@ -25,8 +25,8 @@ messages: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Tim
 
 Coming from .NET, two things differ:
 
-- **No `DateTime.Parse` yet.** `Parse`, `TryParse` and `ParseExact` aren't here, on any of the date
-  types. For ISO 8601 text, the JSON reader does it: see [Read a date from text](#read-a-date-from-text).
+- **Parsing covers common formats.** Use [Parse and TryParse](#read-a-date-from-text) for numeric
+  dates, ISO timestamps and durations. `ParseExact` and `TimeOnly.Parse` are unavailable.
 - **No time zone database.** `FindSystemTimeZoneById` knows only UTC and the local zone (see
   [What's different from .NET](#whats-different-from.net)).
 
@@ -156,25 +156,28 @@ to a tick, as in .NET.
 
 ## Read a date from text
 
-`DateTime.Parse` isn't here yet. Text in ISO 8601, the form JSON and most web APIs use
-(`2026-12-01T09:30:00Z`), can go through the JSON reader instead, which reads dates as .NET's does:
+Use `TryParse` for user input. It returns false and sets the result to its default value
+when the input is invalid. Use `Parse` when invalid text should throw.
 
-<!-- sample: samples/Json.cs parse-date -->
+<!-- sample: samples/DateParsing.cs parse-date -->
 ```csharp
-// No DateTime.Parse yet: ISO 8601 text in quotes is a JSON string,
-// and the reader turns that into a DateTime.
-string iso = "2026-12-01T09:30:00Z";
-var quoted = new Utf8JsonReader(
-    Encoding.UTF8.GetBytes("\"" + iso + "\""));
-quoted.Read();
-bool ok = quoted.TryGetDateTime(out DateTime parsed); // 09:30 UTC
+DateOnly day = DateOnly.Parse("2024-02-29");
+DateTimeOffset instant = DateTimeOffset.Parse("2024-02-29T10:45:00+02:00");
+TimeSpan duration = TimeSpan.Parse("1.02:03:04.005");
+bool valid = DateTime.TryParse("2024-02-29T08:45:00Z", out var local);
 ```
 
-`TryGetDateTime` returns false for text that isn't such a date, and `TryGetDateTimeOffset` keeps
-the offset. What forms the reader takes, and what `Kind` each gives, is in
-[Read and write JSON](../text/read-and-write-json.html#dates). Other forms (`12/01/2026`,
-`1 Dec 2026`) need a parser of your own for now: split the text and pass the numbers to
-`new DateTime(year, month, day)`.
+A timestamp without a zone gives a `DateTime` with `Kind` set to `Unspecified`. A trailing
+`Z` or numeric offset converts the instant to local time. Use `DateTimeOffset` to keep the
+supplied offset. Without one, it uses the local offset on that date.
+
+The parsers accept ISO dates, numeric dates in the provider's month/day order and dates
+such as `1 Dec 2026`. Use a four-digit year for interchange. Durations accept days alone,
+`hh:mm` and `[d.]hh:mm:ss[.fffffff]`. These are a subset of .NET's formats. The full range
+of culture-specific patterns and the style flags are unavailable.
+
+For dates inside JSON, [the JSON reader](../text/read-and-write-json.html#dates) applies
+the JSON date rules directly, including preserving UTC for a trailing `Z`.
 
 ## Measure how long something takes
 

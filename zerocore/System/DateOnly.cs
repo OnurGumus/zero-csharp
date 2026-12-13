@@ -2,7 +2,7 @@ namespace System
 {
     // A date with no time of day: the number of days since 0001-01-01, with
     // .NET's members, results and messages. No Calendar overloads.
-    public readonly struct DateOnly : IComparable, IComparable<DateOnly>, IEquatable<DateOnly>, ISpanFormattable, IKeepsNoArgument
+    public readonly partial struct DateOnly : IComparable, IComparable<DateOnly>, IEquatable<DateOnly>, ISpanFormattable, IKeepsNoArgument
     {
         private const int MaxDayNumber = DateTime.DaysTo10000 - 1;
 
