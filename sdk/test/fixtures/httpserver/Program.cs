@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -39,6 +40,10 @@ static class Program
         using var peer = new TcpClient("127.0.0.1", port);
         peer.ReceiveTimeout = 5000;
         using var stream = peer.GetStream();
+        // These one-shot checks deliberately read the response through EOF.
+        int line = request.IndexOf("\r\n", StringComparison.Ordinal);
+        if (line >= 0 && request.Substring(0, line).EndsWith("HTTP/1.1", StringComparison.Ordinal))
+            request = request.Substring(0, line) + "\r\nConnection: close" + request.Substring(line);
         stream.Write(Encoding.Latin1.GetBytes(request));
         if (next != null)
         {
@@ -147,6 +152,186 @@ static class Program
         await running;
     }
 
+    static async Task Streaming()
+    {
+        using var app = WebApplication.Create();
+        app.IoTimeoutMilliseconds = 500;
+        // docs:stream
+        app.StreamRequestBodies = true;
+        app.MapPost("/copy", async ctx =>
+        {
+            var input = ctx.Request.BodyReader;
+            var output = ctx.Response.BodyWriter;
+            ctx.Response.ContentType = "application/octet-stream";
+            while (true)
+            {
+                var read = await input.ReadAsync();
+                foreach (var memory in read.Buffer) output.Write(memory.Span);
+                input.AdvanceTo(read.Buffer.End);
+                if (read.IsCompleted) break;
+                await output.FlushAsync();
+            }
+            return Results.Ok();
+        });
+        // docs:end
+        app.MapPost("/text", ctx => Results.Text(ctx.Request.ReadAsString()));
+        app.MapGet("/late", async ctx =>
+        {
+            await ctx.Response.BodyWriter.WriteAsync("one"u8.ToArray());
+            return Results.Text(Fail());
+        });
+        app.MapGet("/finish", ctx =>
+        {
+            ctx.Response.StatusCode = 201;
+            Arena temporary = Arena.Create();
+            unsafe
+            {
+                // SAFETY: the response owns the writer and its buffers.
+                using (temporary.OpenObjectScope())
+                    ctx.Response.BodyWriter.Write("finished"u8);
+                temporary.Destroy();
+            }
+            return Results.Ok();
+        });
+        Task running = app.RunAsync(0);
+        await Task.Run(() =>
+        {
+            const string head = "POST /copy HTTP/1.0\r\nContent-Length: 3\r\n\r\n";
+            Raw(app.Port, head + "abcde", "200");
+            Raw(app.Port, head, "400");
+            Raw(app.Port, head, "408");
+            Raw(app.Port, "POST /text HTTP/1.0\r\nContent-Length: 3\r\n\r\nabcde", "200");
+            // A response must reach the peer before the upload has finished.
+            using var peer = new TcpClient("127.0.0.1", app.Port);
+            peer.ReceiveTimeout = 2000;
+            using var stream = peer.GetStream();
+            stream.Write(Encoding.ASCII.GetBytes(head + "a"));
+            var bytes = new byte[512];
+            int used = 0;
+            while (used < bytes.Length)
+            {
+                int n = stream.Read(bytes, used, bytes.Length - used);
+                if (n == 0) break;
+                used += n;
+                if (Encoding.ASCII.GetString(bytes, 0, used).EndsWith("\r\n\r\na", StringComparison.Ordinal)) break;
+            }
+            Check(Encoding.ASCII.GetString(bytes, 0, used).EndsWith("\r\n\r\na", StringComparison.Ordinal), "early flush");
+            stream.Write("bc"u8);
+            stream.ReadExactly(bytes, 0, 2);
+            Check(bytes[0] == 'b' && bytes[1] == 'c' && stream.ReadByte() == -1, "stream tail");
+        });
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        string url = "http://127.0.0.1:" + app.Port;
+        string large = new string('x', 65537);
+        var echo = await client.PostAsync(url + "/copy", new StringContent(large));
+        Check(echo.Content.ReadAsString() == large, "multiple pipe segments");
+        Check(await client.GetStringAsync(url + "/late") == "one", "no second response");
+        var finish = await client.GetAsync(url + "/finish");
+        Check((int)finish.StatusCode == 201 && finish.Content.ReadAsString() == "finished", "automatic flush");
+        app.Stop();
+        await running;
+    }
+
+    static void Expect(NetworkStream stream, string expected)
+    {
+        byte[] bytes = new byte[expected.Length];
+        stream.ReadExactly(bytes, 0, bytes.Length);
+        string actual = Encoding.ASCII.GetString(bytes);
+        Check(actual == expected, "expected " + expected + " got " + actual);
+    }
+
+    static async Task KeepAlive(bool streaming)
+    {
+        using var app = WebApplication.Create();
+        app.MaxConcurrentRequests = 1;
+        app.StreamRequestBodies = streaming;
+        app.IoTimeoutMilliseconds = 1000;
+        app.MapGet("/", () => "ok");
+        app.MapPost("/echo", ctx => Results.Text(ctx.Request.ReadAsString()));
+        app.MapPost("/ignore", ctx => Results.Ok());
+        app.MapGet("/parts", async ctx =>
+        {
+            await ctx.Response.BodyWriter.WriteAsync("0123456789"u8.ToArray());
+            ctx.Response.BodyWriter.Write("z"u8);
+            return Results.Ok();
+        });
+        app.Map("HEAD", "/", _ => Results.Text("ok"));
+        Task running = app.RunAsync(0);
+        const string get = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+        const string close = "GET / HTTP/1.1\r\nHost: a\r\nConnection: foo, ClOsE\r\n\r\n";
+        const string header = "HTTP/1.1 200 OK\r\nConnection: ";
+        const string type = "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ";
+        const string alive = header + "keep-alive";
+        const string ok = alive + type + "2\r\n\r\nok";
+        const string last = header + "close" + type + "2\r\n\r\nok";
+        await Task.Run(() =>
+        {
+            using (var peer = new TcpClient("127.0.0.1", app.Port))
+            {
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                // Two independent turns, then requests pipelined with a body.
+                s.Write(Encoding.ASCII.GetBytes(get));
+                Expect(s, ok);
+                s.Write(Encoding.ASCII.GetBytes("POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc" +
+                    "HEAD / HTTP/1.1\r\nHost: a\r\n\r\nGET /parts HTTP/1.1\r\nHost: a\r\n\r\n" + get));
+                Expect(s, alive + type + "3\r\n\r\nabc" + alive + type + "2\r\n\r\n");
+                Expect(s, alive + "\r\nTransfer-Encoding: chunked\r\n\r\na\r\n0123456789\r\n1\r\nz\r\n0\r\n\r\n" + ok);
+                // Split the delimiter across 4 KiB blocks, then grow the
+                // connection's buffer inside a different request scope.
+                const string start = "GET / HTTP/1.1\r\nHost: a\r\nX: ";
+                foreach (int end in new[] { 4097, 4098, 4099, 16384 })
+                {
+                    s.Write(Encoding.ASCII.GetBytes(start + new string('a', end - start.Length - 4) + "\r\n\r\n"));
+                    Expect(s, ok);
+                }
+                for (int i = 0; i < 64; i++)
+                {
+                    s.Write(Encoding.ASCII.GetBytes(get + get));
+                    Expect(s, ok + ok);
+                }
+                s.Write(Encoding.ASCII.GetBytes(close + get));
+                Expect(s, last);
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "close wins");
+            }
+            if (streaming)
+            {
+                using var peer = new TcpClient("127.0.0.1", app.Port);
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                s.Write(Encoding.ASCII.GetBytes("POST /ignore HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc" + get));
+                Expect(s, header + "close\r\nContent-Length: 0\r\n\r\n");
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "unread body closes");
+            }
+            using (var peer = new TcpClient("127.0.0.1", app.Port))
+            {
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                s.Write(Encoding.ASCII.GetBytes(get + "GET / HTTP/1.1\r\n\r\n" + get));
+                Expect(s, ok + "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "parse error closes");
+            }
+            using (var peer = new TcpClient("127.0.0.1", app.Port))
+            {
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                s.Write(Encoding.ASCII.GetBytes(get));
+                Expect(s, ok);
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "idle close without 408");
+            }
+            using (var peer = new TcpClient("127.0.0.1", app.Port))
+            {
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                s.Write(Encoding.ASCII.GetBytes(get));
+                Expect(s, ok);
+                app.Stop();
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "stop wakes idle connection");
+            }
+        });
+        await running;
+    }
+
     static async Task Main(string[] args)
     {
         // docs:server
@@ -230,6 +415,9 @@ static class Program
         await running;
         TemporaryConfiguration();
         await Timeouts();
+        await Streaming();
+        await KeepAlive(false);
+        await KeepAlive(true);
         Console.WriteLine("C# server passed");
     }
 

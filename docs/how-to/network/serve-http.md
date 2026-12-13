@@ -91,6 +91,66 @@ Invalid JSON gets 400. To return other data, use `Results.Text` or
 `Results.Bytes`. For a response without a body use `Results.NoContent()`
 or `Results.StatusCode(code)`.
 
+## Stream an upload and response
+
+To start processing an upload before it has all arrived, enable
+`StreamRequestBodies` before starting the server. It applies to every route.
+The server checks the headers and declared length before dispatch. A short
+upload or timeout can now surface while the handler is reading. Finish
+reading before committing changes that depend on the complete upload.
+
+The server package brings in `ZeroCSharp.Pipelines`. Import `System.Buffers`
+for the writer's `Write` extension. This route sends each block back as
+it arrives.
+
+<!-- sample: sdk/test/fixtures/httpserver/Program.cs stream -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.StreamRequestBodies = true;
+app.MapPost("/copy", async ctx =>
+{
+    var input = ctx.Request.BodyReader;
+    var output = ctx.Response.BodyWriter;
+    ctx.Response.ContentType = "application/octet-stream";
+    while (true)
+    {
+        var read = await input.ReadAsync();
+        foreach (var memory in read.Buffer) output.Write(memory.Span);
+        input.AdvanceTo(read.Buffer.End);
+        if (read.IsCompleted) break;
+        await output.FlushAsync();
+    }
+    return Results.Ok();
+});
+```
+
+`AdvanceTo` lets the reader reuse the storage. Discard the previous buffer
+and its slices at that point. Use one way to read a streaming request.
+`BodyReader` and `Body` share a cursor. The string and JSON helpers buffer
+the entire body on demand.
+
+Set response headers, `StatusCode` and `ContentType` before the first
+nonempty flush. The server sends pending bytes when the handler returns.
+Once `HasStarted` is true, the returned result cannot replace the response.
+A streamed response on a persistent connection uses chunked encoding.
+The server sends the final zero chunk only after the handler succeeds.
+A later error closes the connection. On a nonpersistent connection the
+end of the stream marks the end of the body.
+
+## Reuse a connection
+
+HTTP/1.1 keeps the connection open by default. Send `Connection: close`
+to finish after a response. HTTP/1.0 always closes. Read each response
+using its `Content-Length` or chunk framing before reading the next one.
+
+A single `PipeReader` retains bytes across requests, even when a read
+contains the end of an upload and the beginning of the next request.
+The server processes pipelined requests in order. If a streaming handler
+leaves upload bytes on the connection, the server closes it after replying.
+
+An idle connection occupies one worker. The deadline for the next request
+starts when the previous response finishes. An idle timeout between
+requests closes the socket silently. `Stop()` wakes idle keep-alive workers.
+
 ## Control lifetime and resource use
 
 `RunAsync(0)` binds an available port before returning. Read `app.Port`,
@@ -108,19 +168,20 @@ Set these properties before starting the listener.
 
 | Property | Default | Meaning |
 |---|---|---|
+| `StreamRequestBodies` | false | Dispatch after headers and read the body on demand |
 | `MaxConcurrentRequests` | 4 | Number of workers, from 1 to 64 |
-| `MaxRequestBodySize` | 1 MiB | Maximum buffered body size in bytes, from 0 to 16 MiB |
+| `MaxRequestBodySize` | 1 MiB | Maximum declared body size in bytes, from 0 to 16 MiB |
 | `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 
 The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
-with `/`. It closes the connection after one response. Send a `Content-Length`
+with `/`. Send a `Content-Length`
 for uploads. HTTP/1.1 requires a single `Host` field with an ASCII name or
 bracketed IPv6 address and an optional decimal port from 0 to 65535.
 The server rejects duplicate headers, `Transfer-Encoding` and
 `Expect`. The request line and up to 100 header fields must fit in 16 KiB.
 An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
-cover decimal bounds, the first body copy and the remaining read time.
+cover decimal bounds, body boundaries, chunk sizes and remaining read time.
 
 The package does not include TLS, authentication, middleware, automatic
 model binding or dependency injection.

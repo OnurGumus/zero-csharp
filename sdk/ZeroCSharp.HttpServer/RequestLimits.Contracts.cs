@@ -52,4 +52,14 @@ internal static class RequestLimits
         Contract.Ensures(Contract.Result<int>() == used - start || Contract.Result<int>() == length);
         return used - start < length ? used - start : length;
     }
+
+    // Emit one hex digit from the low end of a response chunk length.
+    [Pure, NoAlloc, NoLock]
+    internal static int ChunkDigit(int size)
+    {
+        Contract.Requires(size >= 0);
+        Contract.Ensures((uint)Contract.Result<int>() < 16);
+        Contract.Ensures((long)(size >> 4) * 16 + Contract.Result<int>() == size);
+        return size & 15;
+    }
 }
