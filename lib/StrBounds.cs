@@ -8,6 +8,7 @@ internal static class StrBounds
     // As for arena strings, leave space for a UTF-16 terminator and the
     // object header on every target. Reject an oversized request before
     // allocating even the builder header.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int InitialCapacity(int requested)
         => requested > MaxLength ? -1 : requested < 16 ? 16 : requested;
 
@@ -19,6 +20,7 @@ internal static class StrBounds
         => extra <= capacity - length;
 
     // Append falls back to the exact length when doubling would be too large.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int AppendCapacity(int length, int capacity, int extra)
     {
         if (extra > MaxLength - length)
