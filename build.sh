@@ -118,6 +118,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallBarriers
     SmallLayouts
     SmallUnaligned
     SmallTypeShapes

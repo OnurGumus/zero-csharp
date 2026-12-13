@@ -544,7 +544,37 @@ namespace System.Threading
     // (Hardware registers are Board.Read and Write: volatile, unordered.)
     public static unsafe class Volatile
     {
+        // Native compilers that recognize the intrinsics can emit lighter
+        // barriers. A full fence is a safe fallback on other native builds.
+        /// <summary>Keep later reads and writes after preceding reads.</summary>
+#if !WASM
+        [Intrinsic]
+#endif
+        public static void ReadBarrier()
+        {
 #if INTERRUPTS
+            ZeroReadBarrier();
+#elif !WASM
+            Interlocked.MemoryBarrier();
+#endif
+        }
+
+        /// <summary>Keep earlier reads and writes before subsequent writes.</summary>
+#if !WASM
+        [Intrinsic]
+#endif
+        public static void WriteBarrier()
+        {
+#if INTERRUPTS
+            ZeroWriteBarrier();
+#elif !WASM
+            Interlocked.MemoryBarrier();
+#endif
+        }
+
+#if INTERRUPTS
+        [DllImport("*"), SuppressGCTransition] private static extern void ZeroReadBarrier();
+        [DllImport("*"), SuppressGCTransition] private static extern void ZeroWriteBarrier();
         [DllImport("*"), SuppressGCTransition] private static extern ulong ZeroVolatileRead64(void* location);
         [DllImport("*"), SuppressGCTransition] private static extern void ZeroVolatileWrite64(void* location, ulong value);
         [DllImport("*"), SuppressGCTransition] private static extern uint ZeroVolatileRead8(void* location);

@@ -179,8 +179,10 @@ void ZeroVolatileWrite8(void *location, uint32_t value) { __atomic_store_n((vola
 void ZeroVolatileWrite16(void *location, uint32_t value) { __atomic_store_n((volatile uint16_t *)location, (uint16_t)value, __ATOMIC_RELEASE); }
 void ZeroVolatileWrite32(void *location, uint32_t value) { __atomic_store_n((volatile uint32_t *)location, value, __ATOMIC_RELEASE); }
 
-// Interlocked.MemoryBarrier: a full barrier (arm-ir puts a fence in place of
-// the call).
+// Volatile and Interlocked barriers. arm-ir replaces these with LLVM
+// fences on Cortex-M. RISC-V calls them directly.
+void ZeroReadBarrier(void) { __atomic_thread_fence(__ATOMIC_ACQUIRE); }
+void ZeroWriteBarrier(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }
 void ZeroMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 // 64 bits: neither processor has a 64-bit atomic load, store or exclusive
