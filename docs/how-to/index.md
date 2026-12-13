@@ -93,6 +93,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 - [Use the network](network/use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber or an async method per connection.
+- [SQLite and PostgreSQL](libraries/databases.html) with parameters and transactions.
 - [Compression, caching and HTTP](libraries/optional-libraries.html) with optional NuGet packages.
 - [Serve an HTTP API](network/serve-http.html) with a native C# or F# application.
 - [Connect with TLS (HTTPS)](network/use-https.html): `SslStream` over a connection, as in .NET: a TLS 1.3
