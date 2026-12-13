@@ -16,6 +16,8 @@
     <Compile Include="../../../lib/ArenaBounds.cs" Link="ArenaBounds.cs" />
     <Compile Include="List.cs" />
     <Compile Include="../../../lib/ListStorage.cs" Link="ListStorage.cs" />
+    <Compile Include="Paths.cs" />
+    <Compile Include="../../../lib/PathBounds.cs" Link="PathBounds.cs" />
     <Compile Include="StrBuilder.cs" />
     <Compile Include="../../../lib/StrBounds.cs" Link="StrBounds.cs" />
     <Compile Include="Dict.cs" />

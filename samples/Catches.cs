@@ -826,7 +826,7 @@ public static class Program
         File plain = default;
         e = Catch.Run(() =>
         {
-            plain = File.Create("catches.txt");
+            plain = File.Create("catches.txt".AsSpan());
             plain.Write("abc");
             throw new IOException("with a File open");
         });
@@ -838,7 +838,7 @@ public static class Program
         // Kept, it stays open, and closing it is the program's again.
         e = Catch.Run(() =>
         {
-            plain = File.OpenAppend("catches.txt");
+            plain = File.OpenAppend("catches.txt".AsSpan());
             Catch.Keep(plain);
             throw new IOException("with a kept File open");
         });
@@ -858,14 +858,14 @@ public static class Program
             for (int round = 0; round < rounds; round++)
             {
                 for (int i = 0; i < shared.Length; i++)
-                    shared[i] = File.OpenRead(Path);
+                    shared[i] = File.OpenRead(Path.AsSpan());
                 Parallel.For(0, shared.Length, shared, static (files, i) =>
                 {
                     unsafe { files[i].Close(); } // SAFETY: each thread closes its own, once
                 });
             }
             for (int i = 0; i < shared.Length; i++)
-                shared[i] = File.OpenRead(Path);
+                shared[i] = File.OpenRead(Path.AsSpan());
             Parallel.For(0, shared.Length / 2, shared, static (files, i) =>
             {
                 unsafe { files[2 * i].Close(); } // SAFETY: as above

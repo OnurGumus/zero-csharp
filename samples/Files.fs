@@ -39,7 +39,7 @@ check "ReadAllText" (File.ReadAllText(Name) = "naïve café\nsnow ☃ and a clef
 // A file is a handle to close: [<Safety>] says why nothing uses it after.
 [<Safety "file isn't used after Close">]
 let writeDigits () =
-    let file = File.Create(Name)
+    let file = File.Create(Name.AsSpan())
     if file.IsOpen then
         file.Write("0123456789") |> ignore
         file.Write(ReadOnlySpan<byte>("abcdef"B)) |> ignore
@@ -50,7 +50,7 @@ let writeDigits () =
 
 [<Safety "input isn't used after Close">]
 let readInChunks () =
-    let input = File.OpenRead(Name)
+    let input = File.OpenRead(Name.AsSpan())
     let chunk: byte[] = Array.zeroCreate 6
     let mutable count = input.Read(Span<byte>(chunk))
     while count > 0 do
@@ -63,13 +63,11 @@ readInChunks ()
 // docs:end
 
 // docs:create
-// Create makes the directories on the way too; one that's already there is
-// fine. Failures come back as a FileError.
-let created = Directory.Create("dirs.tmp/logs/2026")
-if created <> FileError.None then
-    printfn "couldn't create it: %d" (int created)
+// Missing parent directories are created too.
+let logs = Directory.CreateDirectory("dirs.tmp/logs/2026")
 // docs:end
 
+check "create" (logs.Exists && logs.Name = "2026")
 File.WriteAllText("dirs.tmp/notes.txt", "notes\n")
 File.WriteAllText("dirs.tmp/snö☃.txt", "snow\n")
 
@@ -83,21 +81,19 @@ check "not found" (not missing.IsOpen && error = FileError.NotFound)
 
 // docs:copy-move
 // Copy and Move refuse to replace a file unless told to overwrite.
-let copied = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
-let again = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
-// again is FileError.AlreadyExists
-File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt") |> ignore
+File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
+File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt")
 // docs:end
-check "copy" (copied = FileError.None && again = FileError.AlreadyExists)
+check "copy" (File.ReadAllText("dirs.tmp/logs/moved.txt") = "notes\n")
 
 // docs:info
-// GetInfo: a file's length, whether it's a directory, and when it was last
-// written (milliseconds since 1970, as Clock.UnixMilliseconds).
-let mutable info = FileInfo()
-File.GetInfo("dirs.tmp/notes.txt", &info) |> ignore
-let age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds
+let info = FileInfo("dirs.tmp/notes.txt")
+let bytes = info.Length
+let written = info.LastWriteTimeUtc
 // docs:end
-check "info" (info.Length = 6L && not info.IsDirectory && age >= 0L && age < 600_000L)
+let age = Clock.UnixMilliseconds - DateTimeOffset(written).ToUnixTimeMilliseconds()
+check "info" (bytes = 6L && info.Exists && age >= 0L && age < 600_000L)
+check "listing" (Directory.GetFiles("dirs.tmp").Length = 2)
 
 // docs:enumerate
 // Enumerate lists a directory for a for loop: each entry's name (a span,
@@ -114,19 +110,19 @@ check "enumerate" (files = 2 && folders = 1 && sawSnow)
 
 // docs:delete
 // Delete with recursive = true deletes everything inside first.
-let deleted = Directory.Delete("dirs.tmp", recursive = true)
+Directory.Delete("dirs.tmp", recursive = true)
 // docs:end
-check "deleted" (deleted = FileError.None && not (Directory.Exists "dirs.tmp"))
+check "deleted" (not (Directory.Exists "dirs.tmp"))
 
 // docs:parts
-// The parts of a path are slices of it: nothing is allocated.
+// A string path gives string results.
 let parts (path: string) =
-    let name = Path.GetFileName(path)                    // today.txt
-    let stem = Path.GetFileNameWithoutExtension(path)    // today
-    let extension = Path.GetExtension(path)              // .txt
-    let folder = Path.GetDirectoryName(path)             // logs/2026
-    name.SequenceEqual("today.txt") && stem.SequenceEqual("today")
-    && extension.SequenceEqual(".txt") && folder.SequenceEqual("logs/2026")
+    let name: string = Path.GetFileName(path)
+    let stem = Path.GetFileNameWithoutExtension(path)
+    let extension = Path.GetExtension(path)
+    let folder = Path.GetDirectoryName(path)
+    name = "today.txt" && stem = "today"
+    && extension = ".txt" && folder = Path.Combine("logs", "2026")
 // docs:end
 check "parts" (parts "logs/2026/today.txt")
 

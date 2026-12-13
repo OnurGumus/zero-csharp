@@ -1,4 +1,4 @@
-PASS Parts (21 checks)
-PASS Combine (12 checks)
+PASS Parts (24 checks)
+PASS Combine (17 checks)
 PASS Normalize (10 checks)
 PASS Separators

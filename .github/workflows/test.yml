@@ -72,7 +72,7 @@ jobs:
           print("code=" + ("true" if code or not files else "false"), flush=True)
           # Include the arithmetic helpers and their callers.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
-                    r"lib/NoAlloc\.cs",
+                    r"lib/NoAlloc\.cs", r"lib/Path(Bounds)?\.cs",
                     r"lib/List(Storage)?\.cs", r"lib/Str(Bounds|Builder)?\.cs",
                     r"lib/(Dict(Storage)?|StrDict)\.cs",
                     r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",

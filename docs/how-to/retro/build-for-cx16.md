@@ -133,7 +133,7 @@ The `Try` forms return false when they can't. `WriteAllText`, `AppendAllText`, `
   through twice. A file opened for writing, or for appending, can only go on from where it is.
   `File.OpenAppend` adds to a file (it reads the folder's listing to find the end); `File.Create` replaces one. A `FileStream` opened to read and write moves
   anywhere at no cost (below).
-- **Limits:** four files open at once. `File.Delete` says false for a file that isn't there.
+- **Limits:** four files open at once. `File.Delete(path.AsSpan())` returns false for a file that isn't there.
 
 ### The other file APIs
 
@@ -142,9 +142,9 @@ The rest of `File`, `Directory`, `Path` and `FileStream` work as on the other sy
 that calls them doesn't build.
 
 ```csharp no-sample
-File.GetInfo("a.txt", out FileInfo info);  // length, date, folder or not
-File.Move("a.txt", "levels/a.txt", overwrite: true);
-Directory.Create("levels/deep");
+File.GetInfo("a.txt", out FileStatus info);  // length, date, folder or not
+File.Move("a.txt".AsSpan(), "levels/a.txt", overwrite: true);
+Directory.CreateDirectory("levels/deep".AsSpan());
 foreach (DirectoryEntry entry in Directory.Enumerate("levels")) { }
 using var save = new FileStream("save.bin", FileMode.OpenOrCreate,
     FileAccess.ReadWrite, FileShare.None, 64);
@@ -195,7 +195,7 @@ Disk.Command("md:levels");  // make a folder; "cd:..", "rd:levels", "r:new=old"
 Without a card image the emulator serves a folder of the computer as the disk (`-fsroot`, which `run.sh` points
 at `bin/cx16/`). That is more forgiving than the SD card's own DOS, and different with folders: a listing of a
 named folder shows the root, so `Directory.Enumerate` and `Disk` can't list one there, and
-`Directory.Delete(path, recursive: true)` fails with `NotFound`. It also takes no folder in
+`Directory.Delete(path.AsSpan(), recursive: true)` fails with `NotFound`. It also takes no folder in
 CBM DOS's `folder/:name` form: the library sends plain paths, and so should `Disk.Command`
 (`"s:folder/name"`), or a file of the same name in the root is removed, which is a file on your computer. `X16_SDCARD=sdcard.img.zip ./run.sh --cx16 Name` runs a program with a copy of a card
 image instead (the emulator's release has an empty one), and where there is one, `./test.sh --cx16` runs the

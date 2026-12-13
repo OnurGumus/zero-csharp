@@ -1,15 +1,16 @@
 // Directories: make, delete, move and list them, and the current directory.
 //
-//   FileError error = Directory.Create("logs/2026/11");   // and its parents
+//   DirectoryInfo logs = Directory.CreateDirectory("logs/2026/11");   // and its parents
 //   foreach (DirectoryEntry entry in Directory.Enumerate("logs"))
 //       Out.Line(entry.Name, entry.IsDirectory ? "/" : "");
 //   Directory.Delete("logs", recursive: true);
 //
 // Linux, macOS, Windows, WebAssembly and the Commander X16 (see
-// lib/FileSystem.cs). Failures come back as a FileError rather than ending the
-// program.
+// lib/FileSystem.cs). The span overloads return FileError.
 
+#nullable enable annotations
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 /// <summary>Functions on directories, and the program's current directory.</summary>
@@ -23,18 +24,153 @@ public static class Directory
         => FileSystem.Stat(path, true, out FileSystem.Status status) == FileError.None
             && (status.Mode & FileSystem.TypeMask) == FileSystem.TypeDirectory;
 
+    /// <summary>Creates the directory and its missing parents, returning the directory.</summary>
+    public static DirectoryInfo CreateDirectory(string path)
+    {
+        var directory = new DirectoryInfo(path);
+        Make(directory.FullName);
+        return directory;
+    }
+
+    internal static void Make(string full)
+    {
+        FileError error = CreateDirectory(full.AsSpan());
+        if (error != FileError.None)
+            throw File.Failure(full, error, true);
+    }
+
+    /// <summary>Deletes an empty directory.</summary>
+    public static void Delete(string path) => Delete(path, false);
+
+    /// <summary>Deletes a directory and, if requested, its contents.</summary>
+    public static void Delete(string path, bool recursive)
+    {
+        string full = File.CheckPath(path);
+        FileError error = Delete(full.AsSpan(), recursive);
+        if (error != FileError.None)
+            throw File.Failure(full, error, true);
+    }
+
+    /// <summary>Renames a directory without replacing an existing destination.</summary>
+    public static void Move(string sourceDirName, string destDirName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(sourceDirName);
+        ArgumentException.ThrowIfNullOrEmpty(destDirName);
+        string from = File.CheckPath(sourceDirName);
+        string to = File.CheckPath(destDirName);
+        FileError error = Move(from.AsSpan(), to);
+        if (error != FileError.None)
+            throw File.Failure(Exists(from) ? to : from, error, true);
+    }
+
+    /// <summary>Changes the program's current directory.</summary>
+    public static void SetCurrentDirectory(string path)
+    {
+        string full = File.CheckPath(path);
+        FileError error = SetCurrentDirectory(full.AsSpan());
+        if (error != FileError.None)
+            throw File.Failure(full, error, true);
+    }
+
+    /// <summary>Paths of the files in this directory.</summary>
+    public static string[] GetFiles(string path) => Collect(EnumerateFiles(path));
+
+    /// <summary>Paths of the subdirectories in this directory.</summary>
+    public static string[] GetDirectories(string path) => Collect(EnumerateDirectories(path));
+
+    static string[] Collect(IEnumerable<string> paths)
+    {
+        var results = new List<string>();
+        foreach (string path in paths)
+            results.Add(path);
+        return results.ToArray();
+    }
+
+    /// <summary>Enumerates file paths, preserving the directory prefix supplied by the caller.</summary>
+    public static IEnumerable<string> EnumerateFiles(string path) => Paths(path, false);
+
+    /// <summary>Enumerates subdirectory paths with the caller's directory prefix.</summary>
+    public static IEnumerable<string> EnumerateDirectories(string path) => Paths(path, true);
+
+    static IEnumerable<string> Paths(string path, bool directories)
+    {
+        // Validate now, even if the caller never starts the enumeration.
+        string full = File.CheckPath(path);
+        FileError error = FileSystem.Stat(full, true, out FileSystem.Status status);
+        if (error != FileError.None || (status.Mode & FileSystem.TypeMask) != FileSystem.TypeDirectory)
+            throw File.Failure(full, error == FileError.None ? FileError.NotADirectory : error, true);
+        return ReadPaths(full, path, directories);
+    }
+
+    static IEnumerable<string> ReadPaths(string full, string prefix, bool directories)
+    {
+        using var reader = new Reader(full);
+        while (reader.Next(full, prefix, directories) is string path)
+            yield return path;
+    }
+
+    // Only keep the native directory across yields. The ref struct and its
+    // borrowed name stay inside Next. Catch closes it if a throw skips Dispose.
+    readonly struct Reader : IDisposable
+    {
+        readonly nint _state;
+        readonly Catch.Ticket _ticket;
+
+        internal Reader(string full)
+        {
+            DirectoryEntries entries = Enumerate(full);
+            if (entries.Error != FileError.None)
+                throw File.Failure(full, entries.Error, true);
+            unsafe
+            {
+                // SAFETY: ownership passes to this reader until Dispose or a throw.
+                _state = (nint)entries.State;
+                _ticket = Catch.Opened(_state, &Close);
+            }
+        }
+
+        internal string? Next(string full, string prefix, bool directories)
+        {
+            if (Catch.ClosedByThrow(_ticket))
+                return null;
+            DirectoryEntries entries = default;
+            unsafe { entries.State = (byte*)_state; } // SAFETY: the reader owns this live state.
+            while (entries.MoveNext())
+            {
+                DirectoryEntry entry = entries.Current;
+                bool directory = entry.IsSymbolicLink ? Exists(Path.Join(full, entry.Name)) : entry.IsDirectory;
+                if (directory == directories)
+                    return Path.Join(prefix, entry.Name);
+            }
+            if (entries.Error != FileError.None)
+                throw File.Failure(full, entries.Error, true);
+            return null;
+        }
+
+        public void Dispose()
+        {
+            if (Catch.Closing(_ticket))
+                Close(_state);
+        }
+
+        static void Close(nint state)
+        {
+            unsafe { FreeState((byte*)state); } // SAFETY: only the owner of the ticket closes it.
+        }
+    }
+
     /// <summary>
     /// Creates the directory, and any directories on the way to it that don't
     /// exist yet. A directory that's already there is fine (None); a file with
     /// the name is AlreadyExists, and a file on the way is NotADirectory.
     /// </summary>
-    public static FileError Create(ReadOnlySpan<char> path)
+    public static FileError CreateDirectory(ReadOnlySpan<char> path)
     {
         Span<byte> name = stackalloc byte[FileSystem.PathRoom(path)];
         int length = FileSystem.ToC(path, name);
         if (length < 0)
             return FileError.InvalidPath;
-        int root = FileSystem.Utf8Length(Path.GetRoot(path));
+        int root = FileSystem.Utf8Length(Path.GetPathRoot(path));
         // Each name in turn, cut off with a '\0' after it.
         for (int i = root; i <= length; i++)
         {
@@ -64,6 +200,10 @@ public static class Directory
         int length = FileSystem.ToC(path, name);
         if (length < 0)
             return FileError.InvalidPath;
+        // Trim before lstat so a trailing separator cannot make it follow a link.
+        int root = FileSystem.Utf8Length(Path.GetPathRoot(path));
+        while (length > root && IsSeparator(name[length - 1]))
+            name[--length] = 0;
         FileError error = StatC(name, false, out FileSystem.Status status);
         if (error != FileError.None)
             return error;
@@ -72,8 +212,6 @@ public static class Directory
             return RemoveLink(name);
         if (type != FileSystem.TypeDirectory)
             return FileError.NotADirectory;
-        while (length > 1 && IsSeparator(name[length - 1]))
-            name[--length] = 0; // "a/" is "a", for the names added below
         return recursive ? DeleteTree(name, length) : RemoveDirectory(name);
     }
 

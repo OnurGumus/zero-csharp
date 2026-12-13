@@ -165,8 +165,8 @@ let serveGuarded (client: TcpClient) =
 
 When a throw skips the code that would release a resource, `Catch.Run` handles the following cases.
 
-- **Files and sockets are closed.** A `FileStream`, a `File` handle (from `File.OpenRead`,
-  `File.Create` and the like) or a `Socket` opened inside the callback and still open is closed, at
+- **Files and sockets are closed.** A `FileStream`, a `File` handle (from the span overloads of
+  `File.OpenRead` and `File.Create`) or a `Socket` opened inside the callback and still open is closed, at
   the system's level: the file or the socket, not the object, whose `Dispose` never runs. The
   object, if something still has it, finds itself closed at its next use, and so does every copy of
   a `File` handle. What a `FileStream` still held in its buffer (up to 4096 bytes by default) is

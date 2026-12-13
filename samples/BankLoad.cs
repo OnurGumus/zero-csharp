@@ -31,7 +31,7 @@ public static class Program
 
     static bool Make(string path, int length)
     {
-        File file = File.Create(path);
+        File file = File.Create(path.AsSpan());
         if (!file.IsOpen)
             return false;
         Span<byte> chunk = stackalloc byte[100];
@@ -87,7 +87,7 @@ public static class Program
         Check("a file that ends where a bank does", Banks.Load(3 * Banks.BankSize - 300, Small) == 300);
         Check("its bytes", Holds(3 * Banks.BankSize - 300, 300));
 
-        File open = File.OpenRead(Small);
+        File open = File.OpenRead(Small.AsSpan());
         Span<byte> one = stackalloc byte[1];
         open.Read(one);
         Check("with a file open", Banks.Load(0, Large) == 20000 && Holds(0, 20000));
@@ -101,8 +101,8 @@ public static class Program
         Check("and it still loads", Banks.Load(0, Small) == 300);
         Check("the RAM bank is as before", CX16.Peek(0) == bank);
 
-        File.Delete(Small);
-        File.Delete(Large);
+        File.Delete(Small.AsSpan());
+        File.Delete(Large.AsSpan());
         if (s_failures == 0)
             Out.Line("All " + s_checks.ToString() + " checks passed.");
         else

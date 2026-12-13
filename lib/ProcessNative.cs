@@ -809,7 +809,7 @@ static class ProcessNative
 
     static bool IsFile(string path, bool executable)
     {
-        if (File.GetInfo(path, out FileInfo info) != FileError.None || info.IsDirectory)
+        if (File.GetInfo(path, out FileStatus info) != FileError.None || info.IsDirectory)
             return false;
         if (!executable)
             return true;

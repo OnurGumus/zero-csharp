@@ -6,6 +6,7 @@
 // Build: ./build.sh Directories
 
 using System;
+using System.IO;
 
 namespace DirectoriesSample;
 
@@ -33,6 +34,10 @@ public static class Program
         }
     }
 
+    // WASI cannot jump back from a throw. It still runs all the FileError cases.
+    static bool Throws<T>(Action operation) where T : Exception
+        => OperatingSystem.IsWasi() || Catch.Run(operation) is T;
+
     static void Is(string name, FileError actual, FileError expected)
     {
         Check(name, actual == expected);
@@ -51,38 +56,37 @@ public static class Program
 
     public static int Main()
     {
-        Directory.Delete("dirs.tmp", recursive: true); // left by an earlier run
+        Directory.Delete("dirs.tmp".AsSpan(), recursive: true); // left by an earlier run
 
         // docs:create
-        // Create makes the directories on the way too; one that's already
-        // there is fine. Failures come back as a FileError.
-        FileError error = Directory.Create("dirs.tmp/logs/2026");
-        if (error != FileError.None)
-            Out.Line($"couldn't create it: {(int)error}");
+        // Missing parent directories are created too.
+        DirectoryInfo logs = Directory.CreateDirectory("dirs.tmp/logs/2026");
         // docs:end
-        Is("create", error, FileError.None);
+        Check("create", logs.Exists && logs.Name == "2026" && logs.Parent.Name == "logs"
+            && logs.FullName == Path.GetFullPath("dirs.tmp/logs/2026"));
         Check("each exists", Directory.Exists("dirs.tmp") && Directory.Exists("dirs.tmp/logs")
             && Directory.Exists("dirs.tmp/logs/2026"));
-        Is("create again", Directory.Create("dirs.tmp/logs/2026/"), FileError.None);
+        Is("create again", Directory.CreateDirectory("dirs.tmp/logs/2026/".AsSpan()), FileError.None);
         File.WriteAllText("dirs.tmp/notes.txt", "hello");
-        Is("a file has the name", Directory.Create("dirs.tmp/notes.txt"), FileError.AlreadyExists);
-        Is("a file on the way", Directory.Create("dirs.tmp/notes.txt/x"), FileError.NotADirectory);
+        Is("a file has the name", Directory.CreateDirectory("dirs.tmp/notes.txt".AsSpan()), FileError.AlreadyExists);
+        Is("a file on the way", Directory.CreateDirectory("dirs.tmp/notes.txt/x".AsSpan()), FileError.NotADirectory);
         Check("File.Exists: no for a directory", !File.Exists("dirs.tmp/logs"));
         Check("File.Exists: yes for a file", File.Exists("dirs.tmp/notes.txt"));
         Check("Directory.Exists: no for a file", !Directory.Exists("dirs.tmp/notes.txt"));
         Check("Directory.Exists: no for nothing", !Directory.Exists("dirs.tmp/none"));
-        Is("an empty path", Directory.Create(""), FileError.InvalidPath);
+        Is("an empty path", Directory.CreateDirectory("".AsSpan()), FileError.InvalidPath);
         Section("Create");
 
         // docs:info
-        // GetInfo: a file's length, whether it's a directory, and when it was
-        // last written (milliseconds since 1970, as Clock.UnixMilliseconds).
-        File.GetInfo("dirs.tmp/notes.txt", out FileInfo info);
-        long age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds;
+        var info = new FileInfo("dirs.tmp/notes.txt");
+        long bytes = info.Length;
+        DateTime written = info.LastWriteTimeUtc;
         // docs:end
-        Check("length", info.Length == 5 && !info.IsDirectory);
+        Check("length", bytes == 5 && info.Exists && info.Name == "notes.txt" && info.Extension == ".txt"
+            && info.DirectoryName == Path.GetFullPath("dirs.tmp") && info.Directory.Exists);
+        long age = Clock.UnixMilliseconds - new DateTimeOffset(written).ToUnixTimeMilliseconds();
         Check("written just now", age > -86_400_000 && age < 86_400_000);
-        Is("a directory", File.GetInfo("dirs.tmp/logs", out FileInfo folder), FileError.None);
+        Is("a directory", File.GetInfo("dirs.tmp/logs", out FileStatus folder), FileError.None);
         Check("is a directory", folder.IsDirectory);
         Is("missing", File.GetInfo("dirs.tmp/none", out _), FileError.NotFound);
         Section("Info");
@@ -116,31 +120,43 @@ public static class Program
         Is("a file isn't a directory", Directory.Enumerate("dirs.tmp/notes.txt").Error, FileError.NotADirectory);
         DirectoryEntries unread = Directory.Enumerate("dirs.tmp");
         unread.Dispose(); // not enumerated: Dispose closes it
+        string[] names = Directory.GetFiles("dirs.tmp");
+        Check("file paths", names.Length == 2 && names[0] != names[1]
+            && (names[0] == Path.Join("dirs.tmp", "notes.txt") || names[1] == Path.Join("dirs.tmp", "notes.txt"))
+            && (names[0] == Path.Join("dirs.tmp", "snö☃.txt") || names[1] == Path.Join("dirs.tmp", "snö☃.txt")));
+        int found = 0;
+        foreach (string sub in Directory.EnumerateDirectories("dirs.tmp"))
+            if (sub == Path.Combine("dirs.tmp", "logs")) found++;
+        Check("directory paths", found == 1 && Directory.GetDirectories("dirs.tmp").Length == 1);
+        var listing = Directory.EnumerateFiles("dirs.tmp");
+        foreach (string item in listing) break;
+        found = 0;
+        foreach (string item in listing) found++;
+        Check("repeat listing", found == 2);
         Section("Enumerate");
 
         // docs:copy-move
         // Copy and Move refuse to replace a file unless told to overwrite.
-        error = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
-        FileError again = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
-        // again is FileError.AlreadyExists
+        File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
         File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt");
         // docs:end
-        Is("copy", error, FileError.None);
+        Check("copy", Holds("dirs.tmp/notes.txt", "hello"));
+        FileError again = File.Copy("dirs.tmp/notes.txt".AsSpan(), "dirs.tmp/logs/moved.txt");
         Is("copy onto a file", again, FileError.AlreadyExists);
         Check("moved", !File.Exists("dirs.tmp/copy.txt") && Holds("dirs.tmp/logs/moved.txt", "hello"));
-        Is("copy with overwrite", File.Copy("dirs.tmp/snö☃.txt", "dirs.tmp/logs/moved.txt", overwrite: true), FileError.None);
+        Is("copy with overwrite", File.Copy("dirs.tmp/snö☃.txt".AsSpan(), "dirs.tmp/logs/moved.txt", overwrite: true), FileError.None);
         Check("overwritten", Holds("dirs.tmp/logs/moved.txt", "x"));
-        Is("copy nothing", File.Copy("dirs.tmp/none", "dirs.tmp/x"), FileError.NotFound);
-        Is("copy a directory", File.Copy("dirs.tmp/logs", "dirs.tmp/x"), FileError.IsADirectory);
-        Is("move onto a file", File.Move("dirs.tmp/notes.txt", "dirs.tmp/logs/moved.txt"), FileError.AlreadyExists);
-        Is("move with overwrite", File.Move("dirs.tmp/logs/moved.txt", "dirs.tmp/notes.txt", overwrite: true), FileError.None);
+        Is("copy nothing", File.Copy("dirs.tmp/none".AsSpan(), "dirs.tmp/x"), FileError.NotFound);
+        Is("copy a directory", File.Copy("dirs.tmp/logs".AsSpan(), "dirs.tmp/x"), FileError.IsADirectory);
+        Is("move onto a file", File.Move("dirs.tmp/notes.txt".AsSpan(), "dirs.tmp/logs/moved.txt"), FileError.AlreadyExists);
+        Is("move with overwrite", File.Move("dirs.tmp/logs/moved.txt".AsSpan(), "dirs.tmp/notes.txt", overwrite: true), FileError.None);
         Check("moved over", Holds("dirs.tmp/notes.txt", "x") && !File.Exists("dirs.tmp/logs/moved.txt"));
-        Is("move a directory with File", File.Move("dirs.tmp/logs", "dirs.tmp/x"), FileError.IsADirectory);
+        Is("move a directory with File", File.Move("dirs.tmp/logs".AsSpan(), "dirs.tmp/x"), FileError.IsADirectory);
         Section("Copy and move");
 
         // docs:errors
         // OpenRead, Create and OpenAppend can say why they failed.
-        File file = File.OpenRead("dirs.tmp/none", out error);
+        File file = File.OpenRead("dirs.tmp/none", out FileError error);
         // file.IsOpen is false, and error is FileError.NotFound
         // docs:end
         Check("not open", !file.IsOpen);
@@ -155,31 +171,70 @@ public static class Program
         Is("remove a directory", File.Remove("dirs.tmp/logs"), FileError.IsADirectory);
         Is("remove nothing", File.Remove("dirs.tmp/none"), FileError.NotFound);
         Is("remove", File.Remove("dirs.tmp/new.txt"), FileError.None);
+        Check("missing stream", Throws<FileNotFoundException>(() => File.OpenRead("dirs.tmp/none")));
+        Check("missing length", Throws<FileNotFoundException>(() => { _ = new FileInfo("dirs.tmp/none").Length; }));
+        Check("missing listing", Throws<DirectoryNotFoundException>(() => Directory.EnumerateFiles("dirs.tmp/none")));
+        Check("missing directory", Throws<DirectoryNotFoundException>(() => Directory.Delete("dirs.tmp/none")));
+        Check("full directory", Throws<IOException>(() => Directory.Delete("dirs.tmp")));
+        Check("directory as file", Throws<UnauthorizedAccessException>(() => File.Delete("dirs.tmp/logs")));
+        Check("missing source", Throws<FileNotFoundException>(() => File.Move("dirs.tmp/none", "dirs.tmp/x")));
+        Check("missing target parent", Throws<DirectoryNotFoundException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/none/x")));
+        Check("copy onto self", Throws<IOException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/./notes.txt", true)) && Holds("dirs.tmp/notes.txt", "x"));
+        Check("missing cwd", Throws<DirectoryNotFoundException>(() => Directory.SetCurrentDirectory("dirs.tmp/none")));
+        Check("invalid path", Throws<ArgumentException>(() => File.Delete("")));
+        Check("null path", Throws<ArgumentNullException>(() => Directory.CreateDirectory(null)));
+        File.Delete("dirs.tmp/none");
+        info.Refresh();
+        Check("refresh", info.Length == 1);
         Section("Errors");
 
-        Is("delete a full directory", Directory.Delete("dirs.tmp/logs"), FileError.NotEmpty);
-        Is("delete a file", Directory.Delete("dirs.tmp/notes.txt"), FileError.NotADirectory);
-        Is("move a directory", Directory.Move("dirs.tmp/logs", "dirs.tmp/old"), FileError.None);
+        using (FileStream stream = File.Create("dirs.tmp/test"))
+        {
+            Check("read/write", stream.CanRead && stream.CanWrite);
+            stream.WriteByte(42);
+        }
+        using (FileStream stream = File.OpenAppend("dirs.tmp/test"))
+        {
+            Check("append", !stream.CanRead && stream.Position == 1);
+            stream.WriteByte(43);
+        }
+        using (FileStream stream = File.OpenRead("dirs.tmp/test"))
+            Check("read", !stream.CanWrite && stream.ReadByte() == 42 && stream.ReadByte() == 43);
+        File.Delete("dirs.tmp/test");
+        File.Delete("dirs.tmp/test");
+        string temp = Path.GetTempPath();
+        Check("temp directory", temp.Length > 0 && Path.IsSeparator(temp[^1]));
+        Check("same path", Path.GetRelativePath("a", "a/") == ".");
+        Check("sibling path", Path.GetRelativePath("a/b", "a/bb") == Path.Join("..", "bb"));
+        Check("trailing separator", Path.GetRelativePath("a/.", "a/b/../c/") == "c" + Path.Separator.ToString()
+            && Path.GetRelativePath("a/b", "a/") == "..");
+        Section("Streams and paths");
+
+        Is("delete a full directory", Directory.Delete("dirs.tmp/logs".AsSpan()), FileError.NotEmpty);
+        Is("delete a file", Directory.Delete("dirs.tmp/notes.txt".AsSpan()), FileError.NotADirectory);
+        Directory.Move("dirs.tmp/logs", "dirs.tmp/old");
+        Check("move a directory", Directory.Exists("dirs.tmp/old"));
         Check("moved directory", Directory.Exists("dirs.tmp/old/2026") && !Directory.Exists("dirs.tmp/logs"));
-        Is("move onto a directory", Directory.Move("dirs.tmp/old", "dirs.tmp/old/2026"), FileError.AlreadyExists);
-        Is("delete an empty one", Directory.Delete("dirs.tmp/old/2026"), FileError.None);
+        Is("move onto a directory", Directory.Move("dirs.tmp/old".AsSpan(), "dirs.tmp/old/2026"), FileError.AlreadyExists);
+        Is("delete an empty one", Directory.Delete("dirs.tmp/old/2026".AsSpan()), FileError.None);
 
         string start = Directory.GetCurrentDirectory();
-        Check("current directory is rooted", start.Length > 0 && Path.IsRooted(start));
-        Is("change directory", Directory.SetCurrentDirectory("dirs.tmp"), FileError.None);
+        Check("current directory is rooted", start.Length > 0 && Path.IsPathRooted(start));
+        Directory.SetCurrentDirectory("dirs.tmp");
+        Check("change directory", start != Directory.GetCurrentDirectory());
         Check("in dirs.tmp", File.Exists("notes.txt")
-            && Path.GetFileName(Directory.GetCurrentDirectory()).SequenceEqual("dirs.tmp".AsSpan()));
+            && Path.GetFileName(Directory.GetCurrentDirectory()) == "dirs.tmp");
         Check("full path", Path.GetFullPath("old/../notes.txt") == Path.Combine(Directory.GetCurrentDirectory(), "notes.txt"));
-        Is("change back", Directory.SetCurrentDirectory(start), FileError.None);
-        Is("change to nothing", Directory.SetCurrentDirectory("dirs.tmp/none"), FileError.NotFound);
+        Is("change back", Directory.SetCurrentDirectory(start.AsSpan()), FileError.None);
+        Is("change to nothing", Directory.SetCurrentDirectory("dirs.tmp/none".AsSpan()), FileError.NotFound);
 
         // docs:delete
         // Delete with recursive: true deletes everything inside first.
-        error = Directory.Delete("dirs.tmp", recursive: true);
+        Directory.Delete("dirs.tmp", recursive: true);
         // docs:end
-        Is("delete it all", error, FileError.None);
+        Check("delete it all", !Directory.Exists(logs.FullName));
         Check("gone", !Directory.Exists("dirs.tmp"));
-        Is("delete nothing", Directory.Delete("dirs.tmp"), FileError.NotFound);
+        Is("delete nothing", Directory.Delete("dirs.tmp".AsSpan()), FileError.NotFound);
         Section("Delete");
 
         return s_failures;

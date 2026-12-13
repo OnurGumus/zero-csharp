@@ -55,8 +55,8 @@ public static class Program
 
     public static int Main()
     {
-        File.Delete(Short);
-        File.Delete(LongName);
+        File.Delete(Short.AsSpan());
+        File.Delete(LongName.AsSpan());
         Disk.Command("rd:list.dir");
 
         Check("a name with a comma", !File.TryWriteAllText(Long, "x"));
@@ -82,7 +82,7 @@ public static class Program
         Check("all of it was read", Disk.IsComplete);
 
         // The loop may use files: the folder was read before it.
-        File input = File.OpenRead(Short);
+        File input = File.OpenRead(Short.AsSpan());
         byte[] store = new byte[8];
         Span<byte> two = new Span<byte>(store, 0, 2);
         bool open = input.IsOpen && input.Read(two) == 2;
@@ -112,7 +112,7 @@ public static class Program
                 string name = Is(length, Short) ? Short : Is(length, LongName) ? LongName : "list2.tmp";
                 if (File.Exists(name))
                     seen++;
-                if (name != Short && name != LongName && File.Delete(name))
+                if (name != Short && name != LongName && File.Delete(name.AsSpan()))
                     deleted++;
             }
         }
@@ -121,10 +121,10 @@ public static class Program
         Check("no such device", !Disk.OpenDirectory("#11:") && Disk.Command("#11:i") == -1);
         Check("and the card still works", File.Exists(Short) && Found("", Short, 5, false) == 1);
 
-        Check("remove the files", File.Delete(Short) && File.Delete(LongName));
+        Check("remove the files", File.Delete(Short.AsSpan()) && File.Delete(LongName.AsSpan()));
         Check("remove the folder", Disk.Command("rd:list.dir") < 2);
         Check("gone", Found("", Short, -1, false) == 0 && Found("", LongName, -1, false) == 0 && Found("", "list.dir", -1, true) == 0);
-        Check("deleting what isn't there", !File.Delete(Short));
+        Check("deleting what isn't there", !File.Delete(Short.AsSpan()));
 
         if (s_failures == 0)
             Out.Line("All " + s_checks.ToString() + " checks passed.");

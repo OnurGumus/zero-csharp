@@ -1,6 +1,6 @@
-// Paths: the parts of a path, joining paths, and tidying one up. All of it
-// works on the text alone, on every system, without touching the disk (except
-// GetFullPath, which asks for the current directory).
+// Paths: the parts of a path, joining paths, and tidying one up. GetFullPath
+// and GetRelativePath can ask for the current directory, and GetTempPath
+// reads the environment. The other operations work on text alone.
 //
 //   Path.GetFileName("logs/today.txt")          "today.txt"
 //   Path.GetExtension("logs/today.txt")         ".txt"
@@ -9,11 +9,10 @@
 //   Path.Normalize("logs/./old/../today.txt")   "logs/today.txt"
 //
 // '/' separates names everywhere; on Windows, DOS and UEFI so does '\', which
-// is also what Combine and Normalize write there. The functions that pick out
-// a part of a path return a slice of it and allocate nothing; the ones that
-// make a new path return a string, and have a Try form that writes into a
-// span instead.
+// is also what Combine and Normalize write there. Pass a span to pick out
+// parts without allocating, or a string for string results.
 
+#nullable enable annotations
 using System;
 using System.Runtime.InteropServices;
 
@@ -32,17 +31,67 @@ public static class Path
     /// <summary>Whether <paramref name="c"/> separates names: '/', and on Windows, DOS and UEFI also '\'.</summary>
     public static bool IsSeparator(char c) => c == '/' || (c == '\\' && FileSystem.Backslashes);
 
+    /// <summary>Whether the path has a root.</summary>
+    public static bool IsPathRooted(string? path) => IsPathRooted(path.AsSpan());
+
+    /// <summary>The root, or null for a null or empty path.</summary>
+    public static string? GetPathRoot(string? path)
+        => IsEmpty(path) ? null : Separators(GetPathRoot(path.AsSpan()));
+
+    /// <summary>The last name in the path, or null for a null path.</summary>
+    public static string? GetFileName(string? path)
+        => path == null ? null : new string(GetFileName(path.AsSpan()));
+
+    /// <summary>The last name without its extension.</summary>
+    public static string? GetFileNameWithoutExtension(string? path)
+        => path == null ? null : new string(GetFileNameWithoutExtension(path.AsSpan()));
+
+    /// <summary>The extension including the dot, or an empty string if there is none.</summary>
+    public static string? GetExtension(string? path)
+        => path == null ? null : new string(GetExtension(path.AsSpan()));
+
+    /// <summary>Whether the last name has an extension.</summary>
+    public static bool HasExtension(string? path) => HasExtension(path.AsSpan());
+
+    /// <summary>The directory part, or null for a root, null or empty path.</summary>
+    public static string? GetDirectoryName(string? path)
+        => IsEmpty(path) || path.Length == RootLength(path) ? null : Separators(GetDirectoryName(path.AsSpan()));
+
+    static bool IsEmpty(string path)
+        => string.IsNullOrEmpty(path) || (FileSystem.Backslashes && string.IsNullOrWhiteSpace(path));
+
+    // String results normalize separators without resolving "." or "..".
+    static string Separators(ReadOnlySpan<char> path)
+    {
+        int length = 0;
+        for (int i = 0; i < path.Length; i++)
+            if (!SkipSeparator(path, i))
+                length++;
+        string result = string.Allocate(length);
+        Span<char> chars;
+        unsafe { chars = MemoryMarshal.CreateSpan(ref result.FirstChar, length); } // SAFETY: the new string has exactly length chars.
+        int at = 0;
+        for (int i = 0; i < path.Length; i++)
+            if (!SkipSeparator(path, i))
+                chars[at++] = IsSeparator(path[i]) ? Separator : path[i];
+        return result;
+    }
+
+    static bool SkipSeparator(ReadOnlySpan<char> path, int i)
+        => i > 0 && IsSeparator(path[i]) && IsSeparator(path[i - 1])
+            && !(i == 1 && FileSystem.Backslashes);
+
     /// <summary>
     /// Whether the path starts from a root rather than the current directory:
     /// "/x", and on Windows, DOS and UEFI also "\x", "C:x", "C:\x" and "\\server\share".
     /// </summary>
-    public static bool IsRooted(ReadOnlySpan<char> path) => RootLength(path) > 0;
+    public static bool IsPathRooted(ReadOnlySpan<char> path) => RootLength(path) > 0;
 
     /// <summary>
-    /// The root the path starts with ("/", "C:\", "\\server\share\"), or an
+    /// The root the path starts with ("/", "C:\", "\\server\share"), or an
     /// empty span for a relative path.
     /// </summary>
-    public static ReadOnlySpan<char> GetRoot(ReadOnlySpan<char> path) => path.Slice(0, RootLength(path));
+    public static ReadOnlySpan<char> GetPathRoot(ReadOnlySpan<char> path) => path.Slice(0, RootLength(path));
 
     /// <summary>The last name in the path: "c.txt" in "a/b/c.txt". Empty if the path ends with a separator.</summary>
     public static ReadOnlySpan<char> GetFileName(ReadOnlySpan<char> path)
@@ -97,6 +146,66 @@ public static class Path
         return path.Slice(0, i);
     }
 
+    /// <summary>Combines paths, starting over at a rooted second path.</summary>
+    public static string Combine(string path1, string path2)
+    {
+        ArgumentNullException.ThrowIfNull(path1);
+        ArgumentNullException.ThrowIfNull(path2);
+        return Combine(path1.AsSpan(), path2.AsSpan());
+    }
+
+    /// <summary>Combines three paths.</summary>
+    public static string Combine(string path1, string path2, string path3)
+    {
+        ArgumentNullException.ThrowIfNull(path1);
+        ArgumentNullException.ThrowIfNull(path2);
+        ArgumentNullException.ThrowIfNull(path3);
+        return Combine(path1.AsSpan(), path2.AsSpan(), path3.AsSpan());
+    }
+
+    /// <summary>Joins paths without discarding an earlier path when a later one is rooted.</summary>
+    public static string Join(string? path1, string? path2) => Join(path1.AsSpan(), path2.AsSpan());
+
+    /// <summary>Joins three paths, ignoring empty parts.</summary>
+    public static string Join(string? path1, string? path2, string? path3)
+        => Join(path1.AsSpan(), path2.AsSpan(), path3.AsSpan());
+
+    /// <summary>Joins two paths, inserting a separator only if neither supplies one.</summary>
+    public static string Join(ReadOnlySpan<char> path1, ReadOnlySpan<char> path2)
+        => Join(path1, path2, default);
+
+    /// <summary>Joins three paths, ignoring empty parts.</summary>
+    public static string Join(ReadOnlySpan<char> path1, ReadOnlySpan<char> path2, ReadOnlySpan<char> path3)
+    {
+        int pair = JoinedLength(path1.Length, path2.Length, Between(path1, path2));
+        int length = JoinedLength(pair, path3.Length, Between(path2.IsEmpty ? path1 : path2, path3));
+        string result = string.Allocate(length);
+        Span<char> chars;
+        unsafe { chars = MemoryMarshal.CreateSpan(ref result.FirstChar, length); } // SAFETY: length includes each separator written below.
+        int at = 0;
+        Append(chars, ref at, path1);
+        Append(chars, ref at, path2);
+        Append(chars, ref at, path3);
+        return result;
+    }
+
+    static int JoinedLength(int left, int right, bool separator)
+    {
+        int length = PathBounds.JoinedLength(left, right, separator);
+        return length < 0 ? throw new OutOfMemoryException() : length;
+    }
+
+    static bool Between(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+        => !left.IsEmpty && !right.IsEmpty && !IsSeparator(left[^1]) && !IsSeparator(right[0]);
+
+    static void Append(Span<char> chars, ref int at, ReadOnlySpan<char> part)
+    {
+        if (Between(chars[..at], part))
+            chars[at++] = Separator;
+        part.CopyTo(chars[at..]);
+        at += part.Length;
+    }
+
     /// <summary>
     /// <paramref name="second"/> after <paramref name="first"/>, with a
     /// separator between them if <paramref name="first"/> doesn't end with one.
@@ -137,7 +246,7 @@ public static class Path
         int length = CombinedLength(first, second);
         if (length > destination.Length)
             return false;
-        if (second.IsEmpty || IsRooted(second))
+        if (second.IsEmpty || IsPathRooted(second))
         {
             (second.IsEmpty ? first : second).CopyTo(destination);
         }
@@ -149,13 +258,17 @@ public static class Path
         {
             first.CopyTo(destination);
             int at = first.Length;
-            if (NeedsSeparator(first))
+            if (!IsSeparator(first[^1]))
                 destination[at++] = Separator;
             second.CopyTo(destination.Slice(at));
         }
         written = length;
         return true;
     }
+
+    /// <summary>Replaces the extension. Null removes it, an empty string leaves a final dot.</summary>
+    public static string? ChangeExtension(string? path, string? extension)
+        => string.IsNullOrEmpty(path) ? path : ChangeExtension(path.AsSpan(), extension == "" ? "." : extension);
 
     /// <summary>
     /// The path with its extension replaced: ChangeExtension("a/b.txt", ".md")
@@ -241,7 +354,7 @@ public static class Path
                 if (root > 0)
                     continue; // above the root is the root
             }
-            if (at > start)
+            if (at > start || (at == start && start > 2 && destination[start - 1] != separator))
                 destination[at++] = separator;
             name.CopyTo(destination.Slice(at));
             at += name.Length;
@@ -252,17 +365,101 @@ public static class Path
         return true;
     }
 
-    /// <summary>
-    /// The path made absolute: combined with the current directory unless it's
-    /// rooted, then normalized. Linux, macOS, Windows, WebAssembly and the
-    /// Commander X16; on Windows a path rooted only by its drive ("C:x") or a '\' ("\x") is
-    /// normalized as it is.
-    /// </summary>
+    /// <summary>The path made absolute and normalized against the current directory.</summary>
+    public static string GetFullPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (path.AsSpan().IndexOf('\0') >= 0)
+            throw new ArgumentException("Null character in path.", nameof(path));
+        return GetFullPath(path.AsSpan());
+    }
+
+    /// <summary>The path made absolute, preserving a trailing separator.</summary>
     public static string GetFullPath(ReadOnlySpan<char> path)
     {
-        if (IsRooted(path))
-            return Normalize(path);
-        return Normalize(Combine(Directory.GetCurrentDirectory(), path));
+        int root = RootLength(path);
+        string full;
+        if (root == 0)
+            full = Normalize(Combine(Directory.GetCurrentDirectory(), path));
+        else if (FileSystem.System == SystemKind.Windows && root == 1)
+            full = Normalize(Join(GetPathRoot(Directory.GetCurrentDirectory()), path));
+        else if (FileSystem.System == SystemKind.Windows && root == 2 && path[1] == ':')
+        {
+            string current = Directory.GetCurrentDirectory();
+            string drive = new string(path[..2]);
+            full = Normalize(Combine(current.StartsWith(drive, StringComparison.OrdinalIgnoreCase)
+                ? current : drive + "\\", path[2..]));
+        }
+        else
+            full = Normalize(path);
+        return !path.IsEmpty && IsSeparator(path[^1]) && !IsSeparator(full[^1])
+            ? full + Separator.ToString() : full;
+    }
+
+    /// <summary>The temporary directory, with a trailing separator.</summary>
+    public static string GetTempPath()
+    {
+        string temp;
+        if (FileSystem.Backslashes)
+        {
+            temp = Environment.GetEnvironmentVariable("TMP");
+            if (string.IsNullOrEmpty(temp)) temp = Environment.GetEnvironmentVariable("TEMP");
+            if (string.IsNullOrEmpty(temp)) temp = Environment.GetEnvironmentVariable("USERPROFILE");
+            if (string.IsNullOrEmpty(temp)) temp = Environment.GetEnvironmentVariable("SystemRoot");
+            if (string.IsNullOrEmpty(temp)) return ".\\";
+            temp = GetFullPath(temp);
+        }
+        else
+        {
+            temp = Environment.GetEnvironmentVariable("TMPDIR");
+            if (string.IsNullOrEmpty(temp)) return "/tmp/";
+        }
+        return IsSeparator(temp[^1]) ? temp : temp + Separator.ToString();
+    }
+
+    /// <summary>How to reach path from the directory relativeTo, or the full path on another drive.</summary>
+    public static string GetRelativePath(string relativeTo, string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(relativeTo);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        string from = GetFullPath(relativeTo);
+        string to = GetFullPath(path);
+        StringComparison comparison = FileSystem.Backslashes || FileSystem.System == SystemKind.MacOS
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        int root = RootLength(from);
+        if (!string.Equals(GetPathRoot(from), GetPathRoot(to), comparison))
+            return to;
+        int start = root;
+        if (start < from.Length && IsSeparator(from[start])) start++;
+        int dest = root;
+        if (dest < to.Length && IsSeparator(to[dest])) dest++;
+        while (start < from.Length && dest < to.Length)
+        {
+            int a = EndOfName(from, start), b = EndOfName(to, dest);
+            if (!from.AsSpan(start, a - start).Equals(to.AsSpan(dest, b - dest), comparison))
+                break;
+            start = a + 1;
+            dest = b + 1;
+        }
+        if (start >= from.Length)
+            return dest >= to.Length ? "." : to.Substring(dest);
+        var result = new System.Text.StringBuilder();
+        while (start < from.Length)
+        {
+            if (result.Length != 0) result.Append(Separator);
+            result.Append("..");
+            start = EndOfName(from, start) + 1;
+        }
+        if (dest < to.Length)
+            result.Append(Separator).Append(to.AsSpan(dest));
+        return result.ToString();
+    }
+
+    static int EndOfName(string path, int index)
+    {
+        while (index < path.Length && !IsSeparator(path[index]))
+            index++;
+        return index;
     }
 
     // ---- helpers --------------------------------------------------------------
@@ -271,23 +468,13 @@ public static class Path
     {
         if (second.IsEmpty)
             return first.Length;
-        if (first.IsEmpty || IsRooted(second))
+        if (first.IsEmpty || IsPathRooted(second))
             return second.Length;
-        return first.Length + (NeedsSeparator(first) ? 1 : 0) + second.Length;
-    }
-
-    // Whether a separator goes between first and what follows: not after one,
-    // and not after a drive ("C:" + "x" is "C:x", on that drive's current directory).
-    static bool NeedsSeparator(ReadOnlySpan<char> first)
-    {
-        char last = first[first.Length - 1];
-        if (IsSeparator(last))
-            return false;
-        return !(last == ':' && FileSystem.Backslashes && first.Length == 2);
+        return JoinedLength(first.Length, second.Length, !IsSeparator(first[^1]));
     }
 
     // How many chars at the start of the path make its root: "/" on Unix;
-    // "C:", "C:\", "\" or "\\server\share\" on Windows, DOS and UEFI.
+    // "C:", "C:\", "\" or "\\server\share" on Windows, DOS and UEFI.
     static int RootLength(ReadOnlySpan<char> path)
     {
         if (path.IsEmpty)
@@ -300,13 +487,13 @@ public static class Path
             return 0;
         if (path.Length < 2 || !IsSeparator(path[1]))
             return 1;
-        // \\server\share\: through the separator after the share's name.
+        // \\server\share\: through the share's name.
         int i = 2;
         for (int names = 0; names < 2 && i < path.Length; names++)
         {
             while (i < path.Length && !IsSeparator(path[i]))
                 i++;
-            if (i < path.Length)
+            if (names == 0 && i < path.Length)
                 i++;
         }
         return i;
