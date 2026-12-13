@@ -827,7 +827,11 @@ sample_sources() {
         echo samples/SmallExceptionTrace.cs
         return
     fi
-    echo "samples/$1.cs"
+    if needs_layouts "samples/$1.cs"; then
+        cat "bin/gen/layouts/$1/sources.txt"
+    else
+        echo "samples/$1.cs"
+    fi
     # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
     if needs_generators "samples/$1.cs"; then
         echo "bin/gen/$1.g.cs"
@@ -974,6 +978,29 @@ preinit_log() {
     done
 }
 
+# As in the SDK, only explain an actual ILC layout failure. A declaration
+# used exclusively on .NET must not stop a native build.
+report_layouts() {
+    local list="bin/gen/layouts/$1/unsupported.txt"
+    if [ -s "$list" ] && grep -q ThrowTypeLoadException "$2"; then
+        # NativeAOT-LLVM already supports CStruct (kind 0).
+        awk -v compiler="$3" 'compiler != "bitcode" || $1 != 0 { sub(/^[^ ]+ /, ""); print }' "$list" >&2
+    fi
+}
+
+compile_sample() {
+    local name=$1 dir="bin/gen/layouts/$1"
+    shift
+    if [ ! -s "$dir/unsupported.txt" ]; then
+        "$BFLAT_DIR/bflat" build "$@"
+    elif "$BFLAT_DIR/bflat" build "$@" 2>&1 | tee "$dir/bflat.log"; then
+        return 0
+    else
+        report_layouts "$name" "$dir/bflat.log" bflat
+        return 1
+    fi
+}
+
 build_native() {
     local name
     check_bflat
@@ -984,12 +1011,12 @@ build_native() {
         echo "[bflat] $name -> bin/$name"
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
-            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
-            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name"
         fi
@@ -1030,6 +1057,7 @@ compile_bitcode() {
             --codegenopt:Target=wasm32-unknown-wasip2 --codegenopt:LlvmExceptionHandlingModel=emulated \
             --directpinvoke:libc --directpinvoke:libm.so.6 "$@" -o:"$obj/$name.bc" > "$obj/ilc.log" 2>&1; then
         cat "$obj/ilc.log" >&2
+        report_layouts "$name" "$obj/ilc.log" bitcode
         exit 1
     fi
 }
@@ -1170,7 +1198,36 @@ needs_generators() {
     grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
 }
 
+needs_layouts() {
+    grep -Eq 'ExtendedLayout|SizeOf|OffsetOf' "$1"
+}
+
+# Run before entering the build container, as for the source generators.
+generate_layouts() {
+    local name dir built= flag last=
+    for name in "$@"; do
+        if [ ! -f "samples/$name.cs" ] || ! needs_layouts "samples/$name.cs"; then continue; fi
+        if [ -z "$built" ]; then
+            dotnet build sdk/ZeroCSharp.Layouts -c Release -o bin/tools/zero-layouts -v q -nologo
+            built=1
+        fi
+        dir=bin/gen/layouts/$name
+        mkdir -p "$dir"
+        {
+            echo "samples/$name.cs"
+            for flag in "${CSHARP_FLAGS[@]}"; do
+                if [ "$last" = -d ]; then echo "-d $flag"; fi
+                last=$flag
+            done
+            find zerocore -name '*.cs' | sed 's/^/-s /'
+            printf -- '-s %s\n' lib/*.cs
+        } > "$dir/inputs.txt"
+        dotnet bin/tools/zero-layouts/zero-layouts.dll "$dir" "$dir/inputs.txt" || exit 1
+    done
+}
+
 generate_sources() {
+    generate_layouts "$@"
     local wanted=() name
     for name in "$@"; do
         if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
@@ -1740,7 +1797,7 @@ build_win() {
         # /stack: the main thread's 8 MB, as on Linux and macOS and as lib/'s
         # worker threads have (lib/Threads.cs NativeThread), not 1 MB.
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
+        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
             --ldflags "/entry:zero_start /stack:8388608 /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
@@ -1763,7 +1820,7 @@ build_mac_objects() {
     for name in "$@"; do
         echo "[bflat] $name -> $MAC_OBJ/$name.o"
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os macos --arch arm64 -c \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") -o "$MAC_OBJ/$name.o"
     done
@@ -1860,7 +1917,7 @@ build_android() {
         # 16 KB pages: Android 15 and later run on phones with them, and
         # Google Play asks for it; a 4 KB-page phone loads these too.
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os linux --arch arm64 --libc bionic \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") "${strip[@]}" \
             --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" $(link_map "bin/android/$name") -o "bin/android/$name"
@@ -2001,7 +2058,7 @@ build_uefi() {
     for name in "$@"; do
         echo "[bflat] $name -> bin/uefi/$name.efi"
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
+        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" --feature Zero.Platform.Windows=false $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
@@ -2201,7 +2258,7 @@ build_cuda_link() {
     for name in "$@"; do
         echo "[bflat] $name -> bin/cuda/$name (experimental: untested on an NVIDIA GPU)"
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
             --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl $(link_map "bin/cuda/$name") -o "bin/cuda/$name"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then trim_elf "bin/cuda/$name"; fi
@@ -2588,6 +2645,9 @@ case "$TARGET" in
         dotnet publish sdk/ZeroCSharp.FSharpShapes -c Release -o "$PAYLOAD_DIR/tools/zero-fsshapes" -v q -nologo
         rm -f "$PAYLOAD_DIR/tools/zero-fsshapes/"*.pdb
         # The [LibraryImport] generator, which the C# compiler loads.
+        echo "[dotnet] sdk/ZeroCSharp.Layouts -> $PAYLOAD_DIR/tools/zero-layouts"
+        dotnet publish sdk/ZeroCSharp.Layouts -c Release -o "$PAYLOAD_DIR/tools/zero-layouts" -v q -nologo
+        rm -f "$PAYLOAD_DIR/tools/zero-layouts/"*.pdb
         echo "[dotnet] sdk/ZeroCSharp.LibraryImport -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.LibraryImport -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         # The [JsonSerializable] generator, for lib/'s JsonSerializer.
