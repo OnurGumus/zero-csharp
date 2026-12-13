@@ -220,12 +220,15 @@ public static class Program
             "a semaphore slot comes back once after failure or success");
         slots.Dispose();
 
+        if (Catch.TryDefer(static () => { }, out var outside) || outside.Cancel())
+            throw new Exception("registration outside a recovery scope");
         int order = 0;
         var original = new IOException("original");
         Catch.Deferred expired = default;
         Exception error = Catch.Run(() =>
         {
-            expired = Catch.Defer(() => order = order * 10 + 1);
+            if (!Catch.TryDefer(() => order = order * 10 + 1, out expired))
+                throw new Exception("missing recovery scope");
             Catch.Defer(() =>
             {
                 order = order * 10 + 2;
