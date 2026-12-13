@@ -355,8 +355,8 @@ let useExpensive () =
 ```
 
 As in .NET, it's safe to read from several threads (`Parallel.For`): the first runs the expression,
-and the others wait for its value. Reading a lazy value from inside its own expression ends the
-program, where .NET would throw. C# programs have the same `Lazy<T>`.
+and the others wait for its value. Reading a lazy value from inside its own expression throws
+`InvalidOperationException`. If the expression throws, later reads rethrow the same exception. C# programs have the same `Lazy<T>`.
 
 ## Count money with decimal
 

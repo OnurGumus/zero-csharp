@@ -7,14 +7,10 @@
 // wait for it, spinning on threads and yielding on fibers. Reading Value
 // from inside its own factory throws InvalidOperationException, as .NET does.
 //
-// The factory delegate is dropped once the value exists, so whatever it
-// captured can be freed.
-//
-// A factory that throws inside a Catch.Run (lib/Catch.cs) leaves the Lazy as
-// it was before: the next read of Value runs the factory again. (.NET keeps
-// the exception and throws it again on every read; here that exception may
-// be in an arena that is freed meanwhile.)
+// The factory runs in the Lazy's home allocator. Its result or exception
+// must outlive a temporary object scope around the first read.
 
+using System.Collections.Generic;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -27,21 +23,24 @@ namespace System
         void RunFactory();
     }
 
-    public unsafe class Lazy<T> : ILazyFactory
+    public unsafe class Lazy<T> : ILazyFactory, IHasCollectionHome
     {
         private Func<T> _factory;
         private T _value;
-        private int _state;   // NotCreated, Creating or Created
+        private Exception _error;
+        private CollectionHome _home;
+        private int _state;
         private nint _creator; // the fiber's wait slot, or a tagged thread id
         private nint _creatorThread;
 
-        private const int NotCreated = 0, Creating = 1, Created = 2;
+        private const int NotCreated = 0, Creating = 1, Created = 2, Faulted = 3;
 
         public Lazy(Func<T> valueFactory)
         {
             if (valueFactory == null)
                 throw new ArgumentNullException("valueFactory");
             _factory = valueFactory;
+            _home = CollectionHome.Here();
         }
 
         /// <summary>A Lazy whose value already exists.</summary>
@@ -50,6 +49,8 @@ namespace System
             _value = value;
             _state = Created;
         }
+
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
         public bool IsValueCreated => Volatile.Read(ref _state) == Created;
 
@@ -68,6 +69,10 @@ namespace System
                 {
                     Volatile.Write(ref _creator, me);
                     Volatile.Write(ref _creatorThread, thread);
+                    // A throw jumps past finally. Restore the caller's allocator
+                    // explicitly after RunInner, before publishing either outcome.
+                    CollectionHome.Scope scope = _home.Enter();
+                    Exception thrown = null;
                     // Null in a program that hasn't called Catch.Run: a throw
                     // ends it then, and there's nothing to put back.
                     if (CatchFrames.s_throw == null)
@@ -84,20 +89,22 @@ namespace System
                         mark.Handles = null;
                         mark.Inner = true;
                         CatchFrames.RunInner(&mark, &LazyThread.RunFactory, Unsafe.AsPointer(ref self));
-                        Exception thrown = mark.Exception;
-                        if (thrown != null)
-                        {
-                            Volatile.Write(ref _creator, 0);
-                            Volatile.Write(ref _creatorThread, 0);
-                            Volatile.Write(ref _state, NotCreated);
-                            throw thrown;
-                        }
+                        thrown = mark.Exception;
+                    }
+                    scope.Dispose();
+                    _factory = null;
+                    if (thrown != null)
+                    {
+                        _error = thrown;
+                        Volatile.Write(ref _state, Faulted);
+                        throw thrown;
                     }
                     T value = _value;
-                    _factory = null;
                     Volatile.Write(ref _state, Created);
                     return value;
                 }
+                if (state == Faulted)
+                    throw _error;
                 if (state == Created)
                     return _value;
                 // An interrupt may take a ready value or run an unclaimed
