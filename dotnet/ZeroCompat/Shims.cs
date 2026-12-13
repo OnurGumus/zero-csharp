@@ -233,6 +233,7 @@ namespace System.Runtime
         public Exception Exception;
         public unsafe void* Handles;
         public bool Inner;
+        public bool AsyncStep;      // MoveNext reports failures through its builder
         public unsafe void* Locks;   // never filled here: a throw unwinds through lock's finally
         public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
     }
@@ -255,6 +256,7 @@ namespace System.Runtime
             {
                 // SAFETY: frame is in the caller's stack frame, as zerocore's Run needs.
                 frame->Exception = null;
+                frame->AsyncStep = false;
                 delegate*<int> claimCount = s_claimCount;
                 frame->Claims = claimCount != null ? claimCount() : 0;
                 frame->Outer = t_innermost;

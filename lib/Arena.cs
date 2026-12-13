@@ -169,9 +169,9 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field or zerocore thread culture points into what they free, and
-    ///   that no async work made in it is still queued: an async method
-    ///   waiting to resume, a Task.Delay still pending.
+    ///   first check for references into the memory they free from static
+    ///   fields, the thread's culture and unfinished async work. This includes
+    ///   queued continuations, observers waiting on tasks and pending delays.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
     ///   arena, ArenaList or Dict used by two threads at once stops the
     ///   program: allocating, adding, setting, removing or clearing while
@@ -1168,6 +1168,10 @@ public partial struct Arena
         {
             // SAFETY: ObjectAllocator only stores the pointers; AllocateObject
             // is given this arena's live state, which the caller keeps alive.
+#if !ZERO_DOTNET
+            if (_state->Poison && _state->BeforeFree == null)
+                Interlocked.Increment(ref PendingObservers.CheckedArenas);
+#endif
             _state->BeforeFree = &CheckObjectsBeforeFree;
             scope.Record = ScopeRecords.Take(frames);
             scope.Generation = scope.Record->Generation;
@@ -1573,7 +1577,7 @@ public partial struct Arena
 
     // Set by lib/Tasks.cs the first time it queues work, so programs without
     // async code don't link the check: what of this thread's queued async
-    // work (a resumed or yielded async method, a pending Task.Delay) lies in
+    // work (a continuation, a task observer or a pending Task.Delay) lies in
     // [start, end), or null. In a class of its own: a static of Arena is laid
     // out in every program that uses Arena, and on the C64 statics sit in
     // front of the heap (SmallScratch has almost none to spare, #216). Where
@@ -1581,16 +1585,157 @@ public partial struct Arena
     internal static class QueuedWork
     {
         internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+#if !ZERO_DOTNET
+        internal static delegate*<byte*, byte*, string> s_observers;
+#endif
         internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
         internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
+
+#if !ZERO_DOTNET
+    // Before an await can join the ready queue it may spend a long time
+    // on another task's observer list. Keep just the addresses on this
+    // thread, as tasks are thread-bound. No fields on tasks or observers.
+    // On .NET these objects are on the GC heap and can move.
+    internal static class PendingObservers
+    {
+        // Open addressing, at most half full. Completing WhenAll in input
+        // order mustn't walk all the other observers for each removal.
+        struct Table
+        {
+            internal nuint* Slots; // 0 is empty
+            internal nuint Capacity;
+            internal nuint Count;
+
+            // Fibonacci hashing, as in ArenaCopy. Adjacent objects have
+            // several low bits in common.
+            readonly nuint Home(nuint address)
+                => (nuint)(((ulong)address >> 2) * 0x9E3779B97F4A7C15UL >> 32) & (Capacity - 1);
+
+            internal readonly nuint Find(nuint address)
+            {
+                unsafe
+                {
+                    // SAFETY: power-of-two capacity with at least one empty slot.
+                    nuint i = Home(address);
+                    while (Slots[i] != 0 && Slots[i] != address)
+                        i = (i + 1) & (Capacity - 1);
+                    return i;
+                }
+            }
+
+            internal void Grow()
+            {
+                unsafe
+                {
+                    // SAFETY: only this thread uses either table.
+                    Table old = this;
+                    Capacity = old.Capacity == 0 ? 8u : old.Capacity * 2;
+                    if (Capacity == 0 || Capacity > MaxSize / (nuint)sizeof(nuint))
+                        Environment.FailFast(OutOfSpace);
+                    Slots = (nuint*)calloc(Capacity, (nuint)sizeof(nuint));
+                    if (Slots == null)
+                        Environment.FailFast(OutOfSpace);
+                    for (nuint i = 0; i < old.Capacity; i++)
+                    {
+                        nuint address = old.Slots[i];
+                        if (address != 0)
+                            Slots[Find(address)] = address;
+                    }
+                    free(old.Slots);
+                }
+            }
+
+            internal void Remove(nuint address)
+            {
+                unsafe
+                {
+                    // SAFETY: Find and the mask keep indices within Slots.
+                    nuint hole = Find(address);
+                    if (Slots[hole] == 0)
+                        return; // registered before checks started
+                    if (--Count == 0)
+                    {
+                        free(Slots);
+                        this = default;
+                        return;
+                    }
+                    // Move only entries whose probe passed through the hole.
+                    // Distances wrap at the end of the table.
+                    nuint mask = Capacity - 1;
+                    for (nuint i = (hole + 1) & mask; Slots[i] != 0; i = (i + 1) & mask)
+                    {
+                        nuint home = Home(Slots[i]);
+                        if (((hole - home) & mask) < ((i - home) & mask))
+                        {
+                            Slots[hole] = Slots[i];
+                            hole = i;
+                        }
+                    }
+                    Slots[hole] = 0;
+                }
+            }
+        }
+
+        const string OutOfSpace = "Arena.DebugChecks: out of memory tracking task observers";
+
+        // From the arena's first object scope through Destroy. A method
+        // may suspend again outside the scope, or after DebugChecks was
+        // turned off for subsequently created arenas.
+        internal static int CheckedArenas;
+        [ThreadStatic] static Table t_pending;
+
+        internal static void Add(object observer)
+        {
+            if (Volatile.Read(ref CheckedArenas) == 0)
+                return;
+            unsafe
+            {
+                // SAFETY: compare addresses only. Each observer can be
+                // linked to just one task at a time through Observer.Next.
+                ref Table table = ref t_pending;
+                if (table.Count == table.Capacity / 2)
+                    table.Grow();
+                nuint address = Unsafe.As<object, nuint>(ref observer);
+                table.Slots[table.Find(address)] = address;
+                table.Count++;
+                QueuedWork.s_observers = &WaitingInto;
+            }
+        }
+
+        internal static void Remove(object observer)
+        {
+            // The last checked arena may have gone since registration.
+            if (QueuedWork.s_observers == null || t_pending.Count == 0)
+                return;
+            unsafe
+            {
+                // SAFETY: remove by address before the callback can reuse it.
+                t_pending.Remove(Unsafe.As<object, nuint>(ref observer));
+            }
+        }
+
+        static string WaitingInto(byte* start, byte* end)
+        {
+            unsafe
+            {
+                // SAFETY: no callbacks or table changes during this scan.
+                Table table = t_pending;
+                for (nuint i = 0; i < table.Capacity; i++)
+                    if (table.Slots[i] >= (nuint)start && table.Slots[i] < (nuint)end)
+                        return "a task observer";
+            }
+            return null;
+        }
+    }
+#endif
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
     // objects here. With debug checks on: stops it if a static field,
-    // current culture, or this thread's unfinished async work (an async
-    // method, Task.Delay, Task.RunOnThread call or async file operation)
+    // current culture, or this thread's unfinished async work (a continuation,
+    // task observer, Task.Delay, Task.RunOnThread call or async file operation)
     // points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
@@ -1607,6 +1752,10 @@ public partial struct Arena
             }
             if (!state->Poison)
                 return;
+#if !ZERO_DOTNET
+            if (destroying)
+                Interlocked.Decrement(ref PendingObservers.CheckedArenas);
+#endif
             // SAFETY: Restore has checked that the mark's block is in the
             // chain and its pointer inside it.
             Block* block = mark != null ? (Block*)mark->Block : state->First;
@@ -1628,6 +1777,10 @@ public partial struct Arena
                 string work = null;
                 if (start < end && QueuedWork.s_into != null)
                     work = QueuedWork.s_into(start, end);
+#if !ZERO_DOTNET
+                if (work == null && start < end && QueuedWork.s_observers != null)
+                    work = QueuedWork.s_observers(start, end);
+#endif
                 if (work == null && start < end && QueuedWork.s_threadCalls != null)
                     work = QueuedWork.s_threadCalls(start, end);
                 if (work == null && start < end && QueuedWork.s_fileJobs != null)

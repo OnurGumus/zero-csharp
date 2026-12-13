@@ -530,6 +530,24 @@ public static class Program
             Check($"a throw after connecting by name leaves the socket open ({error?.Message})",
                 error is IOException && dual.Connected);
         }
+        // Closing the middle record and keeping the newest must leave
+        // the oldest tracked, even while the method has no stack frame.
+        Socket[] sockets = new Socket[3];
+        var pause = new TaskCompletionSource<int>();
+        Task<Exception> failing = Catch.RunAsync(async () =>
+        {
+            for (int i = 0; i < sockets.Length; i++)
+                sockets[i] = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            await pause.Task;
+            throw new IOException("after a wait");
+        });
+        sockets[1].Dispose();
+        Catch.Keep(sockets[2]);
+        pause.SetResult(0);
+        Check("a throw after a wait closes only the remaining socket",
+            await failing is IOException && sockets[0].Handle == -1
+            && sockets[1].Handle == -1 && sockets[2].Handle != -1);
+        sockets[2].Dispose();
         v4.Stop();
         listener.Stop();
         Section("Closed and failed, async");

@@ -130,7 +130,7 @@ ok   a file a callback returns stays open
 ok   Copy reports a missing source
 ok   Copy copies
 ok   scratch memory from the calls jumped out of is freed
-ok   Arena.CopyOut of a caught exception keeps its stack trace
+ok   Arena.CopyOut keeps an exception's message and stack trace after Reset
 ok   a CopyOut that runs out of memory under Catch.Run is reported, every time
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated

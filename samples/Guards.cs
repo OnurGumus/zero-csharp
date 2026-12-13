@@ -129,6 +129,7 @@ public static class Program
                   native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two
                   native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
                   pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
+                  pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
                   pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
                   pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
                   pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
@@ -180,6 +181,9 @@ public static class Program
             case "vector-type": VectorType(Opaque(1)); break;
             case "span-slice": SpanSlice(Opaque(2)); break;
             case "copy-too-short": CopyTooShort(Opaque(2)); break;
+#if ZERO_TEST_HOOKS
+            case "hooks-catch-record": CatchRecord(); break;
+#endif
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
             case "buffer-full": BufferFull(); break;
@@ -232,9 +236,15 @@ public static class Program
                 static x => x, static y => y, static (x, y) => x + y).Sum(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
-            // A chunk per processor (at least 2048 items each), at most 4: the
-            // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
-            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsQuery().AsParallel().Where(static x => x > 0).Min(); break;
+            case "parallel-min-of-none":
+                // Multiple workers need 2048 items per chunk. On one core
+                // a single rejected item takes the same path and saves
+                // nearly 8 KB of the Uno R4's 32 KB of RAM.
+                int workers = Math.Min(Environment.ProcessorCount, 4);
+                int length = workers == 1 ? 1 : 2048 * workers;
+                new int[Opaque(length)].AsQuery().AsParallel()
+                    .Where(static x => x > 0).Min();
+                break;
             case "list-changed":
                 List<int> items = new() { 1, Opaque(2), 3 };
                 foreach (int item in items.AsQuery().Where(static x => x > 1))
@@ -315,17 +325,6 @@ public static class Program
             case "native-out-of-memory": NativeOutOfMemory(); break;
             case "native-bad-alignment": NativeBadAlignment(); break;
             case "native-aligned-overflow": NativeAlignedOverflow(); break;
-            case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
-            case "pages-object-after-scope": PagesObjectAfterScope(); break;
-            case "pages-field-after-scope": PagesFieldAfterScope(); break;
-            case "pages-span-after-scope": PagesSpanAfterScope(); break;
-            case "pages-scratch-pointer": PagesScratchPointer(); break;
-            case "pages-after-destroy": PagesAfterDestroy(); break;
-            case "pages-arena-after-destroy": PagesArenaAfterDestroy(); break;
-            case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
-            case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
-            case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
-            case "pages-underrun": PagesUnderrun(); break;
             case "arena-leak": ArenaLeak(); break;
             case "heap-allocation": HeapAllocation(); break;
             case "format-overflow": FormatOverflow(); break;
@@ -340,6 +339,10 @@ public static class Program
             case "big-date-too-long": DateTooLong(Opaque(1 << 19)); break;
             case "byte-count-too-large": ByteCountTooLarge(Opaque(0x40000000)); break;
             default:
+                // Guard pages need a 64-bit address space. Smaller targets
+                // such as the Uno R4 can leave all these cases out of flash.
+                if (IntPtr.Size == 8 && RunGuardPageCase(args[0]))
+                    break;
                 Console.WriteLine("Unknown case");
                 return 0;
         }
@@ -557,6 +560,21 @@ public static class Program
         list.Add(1);
         list.Get(1);
     }
+
+#if ZERO_TEST_HOOKS
+    // A scope opened under Catch.Run needs a cleanup record even if the
+    // arena itself has plenty of room. A catchable failure would return.
+    static void CatchRecord()
+    {
+        Arena arena = Arena.Create();
+        Catch.Run(ref arena, static (ref Arena a) =>
+        {
+            CatchTestHooks.FailRecordAllocation = true;
+            unsafe { using var scope = a.AllocateObjectsHere(); }
+        });
+        unsafe { arena.Destroy(); } // SAFETY: nothing escaped the scope.
+    }
+#endif
 
     static void OutOfMemory()
     {
@@ -1301,6 +1319,27 @@ public static class Program
     // The GuardPages cases use freed memory in ways nothing else notices:
     // without guard pages each of them reads its old data and carries on.
 
+    static bool RunGuardPageCase(string name)
+    {
+        switch (name)
+        {
+            case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
+            case "pages-exception-after-reset": PagesExceptionAfterReset(); break;
+            case "pages-object-after-scope": PagesObjectAfterScope(); break;
+            case "pages-field-after-scope": PagesFieldAfterScope(); break;
+            case "pages-span-after-scope": PagesSpanAfterScope(); break;
+            case "pages-scratch-pointer": PagesScratchPointer(); break;
+            case "pages-after-destroy": PagesAfterDestroy(); break;
+            case "pages-arena-after-destroy": PagesArenaAfterDestroy(); break;
+            case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
+            case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
+            case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "pages-underrun": PagesUnderrun(); break;
+            default: return false;
+        }
+        return true;
+    }
+
     static void PagesPointerAfterReset()
     {
         // docs:pages-pointer-after-reset
@@ -1320,6 +1359,22 @@ public static class Program
     {
         public string Name;
         public int Score;
+    }
+
+    static void PagesExceptionAfterReset()
+    {
+        Arena.GuardPages = true;
+        Arena frame = Arena.Create(4096, "errors");
+        Exception error = Catch.Run(ref frame, static (ref Arena a) =>
+        {
+            unsafe
+            {
+                using var scope = a.AllocateObjectsHere();
+                throw new Exception("expired");
+            }
+        });
+        unsafe { frame.Reset(); }
+        Console.WriteLine(error.Message); // the exception lived in frame
     }
 
     static void PagesObjectAfterScope()

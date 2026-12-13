@@ -322,7 +322,9 @@ for _ in 1 .. 3 do
 
 An arena created inside the callback and not destroyed is lost, and so is `NativeMemory` not freed:
 create and free those around `Catch.Run` too. The exception is an object like any other: made while
-objects went to an arena, it lives as long as that arena's memory, so look at it before the `Reset`.
+objects went to an arena, it lives as long as that arena's memory. Read it before resetting the
+arena. To keep it longer, open `AllocateObjectsHere()` on a longer-lived arena and call
+`source.CopyOut(error)` before `source.Reset()`. Use the returned copy from then on.
 
 ## A loop that keeps failing
 
@@ -472,7 +474,8 @@ of the program."), not the arena's name, and a loop that keeps running out leave
 
 Some memory is still needed to carry on, and running out of it ends the program even inside
 `Catch.Run`: a fiber's stack (`Fiber.Spawn`), a thread's own records, a static constructor's objects,
-and `lock`'s table of locked objects.
+the table of locked objects and the records `Catch.Run` needs to clean up files, sockets, object
+scopes and `Arena.CopyOut`. If a cleanup record can't be allocated, the program stops immediately.
 
 When the heap itself is full, rather than an arena's budget, a caught `OutOfMemoryException` gets you a
 message, not memory back: what `new` made outside arenas is never freed. On Linux and macOS that hardly
@@ -538,8 +541,8 @@ first (`Catch.Keep`), or open it on the thread that uses it.
 ## Async code
 
 Each step of an async method, from its start or an `await` to its next `await` or its end, runs
-as a `Catch.Run` of its own. A throw in a step faults the method's task, as in .NET, after closing
-what the step opened. Awaiting the task, `Wait()` or `.Result` throws the exception again, so it
+as a `Catch.Run` of its own. A throw in a step faults the method's task after closing the files
+and sockets the method still owns. Awaiting the task, `Wait()` or `.Result` throws the exception again, so it
 climbs the awaits until it reaches a `Catch.Run` or ends the program from an async `Main`. Inside an
 async method, where an `await` can't sit in a `Catch.Run` callback, use `Catch.RunAsync`:
 
@@ -574,9 +577,15 @@ which says you chose to ignore the fault:
 Unobserved task exception: a task faulted and nothing awaited it: Connection refused
 ```
 
-A step closes what it opened itself. A file opened before an `await` and still open when a later
-step throws isn't closed by that throw, since the step that opened it had already returned. Open
-such a file around the method, in its caller, and close it there.
+In a C# async method, a file or socket opened before an `await` stays on that method's
+cleanup list while it waits. If a later step throws or is canceled by an exception, the
+method closes the handles still on its list. This also works when the exception comes
+from the awaited task. A successful return leaves the handles open for the caller.
+
+Disposing a handle or calling `Catch.Keep` removes it from the list, even during the wait.
+A handle opened by the caller stays the caller's responsibility. In zero mode the jump
+still skips `finally` and `using` cleanup. Closing the underlying handle doesn't flush a
+stream's buffer or dispose arbitrary objects.
 
 ## In F#
 

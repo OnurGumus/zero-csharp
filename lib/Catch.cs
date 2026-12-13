@@ -83,6 +83,14 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
+#if ZERO_TEST_HOOKS
+public static class CatchTestHooks
+{
+    // Guards can exhaust cleanup records without exhausting the process.
+    public static bool FailRecordAllocation;
+}
+#endif
+
 /// <summary>The callback of <see cref="Catch.Run{TState}(ref TState, CatchAction{TState})"/>.</summary>
 public delegate void CatchAction<TState>(ref TState state) where TState : allows ref struct;
 
@@ -191,7 +199,8 @@ public static class Catch
     /// and gives back what it threw, before or after any await, or null. A
     /// canceled one gives back its OperationCanceledException. Each step of
     /// an async method runs as a Catch.Run of its own (lib/Tasks.cs), so
-    /// what a step opened is closed when it throws.
+    /// handles opened by that method follow it across awaits until closed,
+    /// kept or handed back on success. A throw closes the remaining ones.
     /// </summary>
     public static async System.Threading.Tasks.Task<Exception> RunAsync(Func<System.Threading.Tasks.Task> body)
     {
@@ -205,21 +214,27 @@ public static class Catch
         return task.Failure;
     }
 
-    // For lib/Tasks.cs: one step of an async method (its state machine's
-    // MoveNext) as a Catch.Run. Returns what the step threw, or null.
-    internal static Exception RunStep<TStateMachine>(ref TStateMachine stateMachine)
+    // For lib/Tasks.cs: the stack mark lasts one MoveNext. Only the list
+    // of handles follows the method across an incomplete await.
+    internal static Exception RunStep<TStateMachine>(ref TStateMachine stateMachine, nint suspended = 0)
         where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
     {
         unsafe
         {
             // SAFETY: the state machine is the caller's (on its stack, or in
             // a box it holds), which outlives the call.
+            StepFrame step;
+            step.Suspended = suspended;
 #if ZERO_DOTNET
             // Real .NET: the box is an object the GC could move during the step.
             fixed (byte* pinned = &Unsafe.As<TStateMachine, byte>(ref stateMachine))
-                return Invoke(StepInvoker<TStateMachine>.Instance, pinned);
+            {
+                step.Machine = pinned;
+                return Invoke(StepInvoker<TStateMachine>.Instance, &step);
+            }
 #else
-            return Invoke(StepInvoker<TStateMachine>.Instance, Unsafe.AsPointer(ref stateMachine));
+            step.Machine = Unsafe.AsPointer(ref stateMachine);
+            return Invoke(StepInvoker<TStateMachine>.Instance, &step);
 #endif
         }
     }
@@ -283,15 +298,46 @@ public static class Catch
         }
     }
 
+    struct StepFrame
+    {
+        public unsafe void* Machine;
+        public nint Suspended;
+    }
+
     sealed class StepInvoker<TStateMachine> : Invoker where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
     {
         public static readonly StepInvoker<TStateMachine> Instance = new StepInvoker<TStateMachine>();
 
         public override unsafe void Invoke(void* frame)
         {
-            unsafe { Unsafe.AsRef<TStateMachine>(frame).MoveNext(); } // SAFETY: RunStep passes its state machine's address.
+            unsafe
+            {
+                // SAFETY: RunStep owns this frame and keeps the machine in place.
+                StepFrame* step = (StepFrame*)frame;
+#if ZERO_DOTNET
+                CatchFrames.Innermost->AsyncStep = true;
+#endif
+                if (step->Suspended != 0)
+                    ResumeHandles((OpenHandle*)step->Suspended);
+                Unsafe.AsRef<TStateMachine>(step->Machine).MoveNext();
+            }
         }
     }
+
+#if ZERO_DOTNET
+    // The compiler's catch in MoveNext handles the throw on .NET. Close
+    // the handles left after its finally blocks before publishing the fault.
+    internal static void StepFailed()
+    {
+        unsafe
+        {
+            // SAFETY: only the active MoveNext owns this step's list.
+            CatchFrame* mark = CatchFrames.Innermost;
+            if (mark != null && mark->AsyncStep)
+                CloseAll(mark);
+        }
+    }
+#endif
 
     // A pointer rather than a ref field, which can't refer to a ref struct.
     struct StateFrame<TState> where TState : allows ref struct
@@ -360,7 +406,8 @@ public static class Catch
                 s_locksAfter(&locks, error != null);
             if (error == null)
             {
-                HandOver(&mark);
+                if (mark.Handles != null)
+                    s_handlesAfter(&mark, false);
                 return null;
             }
             ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocateNow, out void* contextNow);
@@ -370,7 +417,8 @@ public static class Catch
             if (ObjectAllocator.s_checkHeap != null)
                 ObjectAllocator.HeapGuardActive = guardHeap;
 #endif
-            CloseAll(&mark);
+            if (mark.Handles != null)
+                s_handlesAfter(&mark, true);
             // Again: the callback may have been the first to call Scratch
             // (or ScratchOnStack, or Scratch with a buffer).
             scratchRules = ScratchForCatch.s_instance;
@@ -532,8 +580,9 @@ public static class Catch
     internal struct OpenHandle
     {
         public unsafe OpenHandle* Next;             // in the list, newest first (or the next spare one)
-        public unsafe OpenHandle* Previous;
-        public unsafe CatchFrame* Frame;            // the Catch.Run whose list it's in; null: none
+        // The pointer that names this record: the preceding Next or the
+        // list head. Only the first link changes when a method suspends.
+        public unsafe OpenHandle** Link;           // null when unlisted
         public unsafe delegate*<nint, void> Close;  // closes Value
         public unsafe delegate*<nint, void> Wake;   // null, or wakes what waits on Value when a Catch.Run takes it while Busy (called under the lock)
         public nint Value;                   // the FILE*, or the socket's number
@@ -548,6 +597,22 @@ public static class Catch
     {
         internal unsafe OpenHandle* Handle;  // null: opened outside any Catch.Run
         internal uint Uses;
+    }
+
+    // As with locks, a program that catches but never tracks a handle
+    // can leave the list operations out entirely.
+    static unsafe delegate*<CatchFrame*, bool, void> s_handlesAfter;
+
+    static unsafe void HandlesAfter(CatchFrame* mark, bool failed)
+    {
+        unsafe
+        {
+            // SAFETY: Invoke owns this mark until the list is empty.
+            if (failed)
+                CloseAll(mark);
+            else
+                HandOver(mark);
+        }
     }
 
     static unsafe OpenHandle* s_spare;
@@ -646,26 +711,22 @@ public static class Catch
             CatchFrame* frame = Listing(CatchFrames.Innermost);
             if (frame == null)
                 return default;
-            Lock();
-            OpenHandle* handle = s_spare;
-            if (handle != null)
-                s_spare = handle->Next;
-            Unlock();
+            // The resource is already open. Throwing here would skip its
+            // cleanup just as surely as returning an empty ticket.
+            OpenHandle* handle = Rent();
             if (handle == null)
-                handle = (OpenHandle*)calloc(1, (nuint)sizeof(OpenHandle));
-            if (handle == null)
-                return default; // out of memory: this one goes unlisted
+                Environment.FailFast("Catch.Run: out of memory tracking cleanup");
+            s_handlesAfter = &HandlesAfter;
             handle->Close = close;
             handle->Wake = wake;
             handle->Taken = false;
             handle->CloseLater = false;
             handle->Value = value;
             Lock();
-            handle->Frame = frame;
-            handle->Previous = null;
+            handle->Link = (OpenHandle**)&frame->Handles;
             handle->Next = (OpenHandle*)frame->Handles;
             if (handle->Next != null)
-                handle->Next->Previous = handle;
+                handle->Next->Link = &handle->Next;
             frame->Handles = handle;
             Ticket ticket = new Ticket { Handle = handle, Uses = handle->Uses };
             Unlock();
@@ -718,7 +779,7 @@ public static class Catch
         unsafe
         {
             // SAFETY: under the lock, a record with this ticket's Uses is
-            // this owner's, in the list its Frame says or in none.
+            // this owner's, whether it is still listed or kept.
             OpenHandle* handle = ticket.Handle;
             Lock();
             bool mine = handle->Uses == ticket.Uses;
@@ -827,19 +888,75 @@ public static class Catch
     {
         unsafe
         {
-            // SAFETY: the caller holds the lock; a Frame that isn't null is a
-            // running Catch.Run's mark.
-            if (handle->Frame != null)
+            // SAFETY: under the lock, Link always names a live list slot.
+            if (handle->Link != null)
             {
-                if (handle->Previous != null)
-                    handle->Previous->Next = handle->Next;
-                else
-                    handle->Frame->Handles = handle->Next;
+                *handle->Link = handle->Next;
                 if (handle->Next != null)
-                    handle->Next->Previous = handle->Previous;
+                    handle->Next->Link = handle->Link;
+                handle->Link = null;
             }
-            handle->Frame = null;
-            handle->Previous = handle->Next = null;
+            handle->Next = null;
+        }
+    }
+
+    static unsafe OpenHandle* Rent()
+    {
+        unsafe
+        {
+#if ZERO_TEST_HOOKS
+            if (CatchTestHooks.FailRecordAllocation)
+                return null;
+#endif
+            // SAFETY: the spare list owns these records until removed.
+            Lock();
+            OpenHandle* handle = s_spare;
+            if (handle != null)
+                s_spare = handle->Next;
+            Unlock();
+            return handle != null ? handle : (OpenHandle*)calloc(1, (nuint)sizeof(OpenHandle));
+        }
+    }
+
+    // A suspended state machine may move on .NET, and its previous stack
+    // frame is gone. Use one spare record as a stable list head so Dispose
+    // and Keep can still unlink even the first handle from another thread.
+    // No record for an await with nothing open.
+    internal static nint SuspendHandles()
+    {
+        unsafe
+        {
+            // SAFETY: called at the end of the step, with its mark current.
+            CatchFrame* mark = CatchFrames.Innermost;
+            if (mark == null || mark->Handles == null)
+                return 0;
+            OpenHandle* head = Rent();
+            if (head == null)
+                Environment.FailFast("Catch.Run: out of memory saving handles across await");
+            Lock();
+            head->Next = (OpenHandle*)mark->Handles;
+            mark->Handles = null;
+            if (head->Next != null)
+                head->Next->Link = &head->Next;
+            Unlock();
+            return (nint)head;
+        }
+    }
+
+    static unsafe void ResumeHandles(OpenHandle* head)
+    {
+        unsafe
+        {
+            // SAFETY: this step consumes its predecessor's head exactly once.
+            // No user code has run on the new mark yet.
+            CatchFrame* mark = CatchFrames.Innermost;
+            Lock();
+            mark->Handles = head->Next;
+            if (head->Next != null)
+                head->Next->Link = (OpenHandle**)&mark->Handles;
+            head->Next = s_spare;
+            s_spare = head;
+            Unlock();
         }
     }
 
@@ -870,27 +987,25 @@ public static class Catch
             Lock();
             OpenHandle* opened = (OpenHandle*)mark->Handles;
             mark->Handles = null;
-            OpenHandle* last = null;
-            for (OpenHandle* handle = opened; handle != null; handle = handle->Next)
-            {
-                handle->Frame = outer;
-                last = handle;
-            }
             if (outer == null)
             {
                 while (opened != null)
                 {
                     OpenHandle* next = opened->Next;
-                    opened->Previous = opened->Next = null;
+                    opened->Link = null;
+                    opened->Next = null;
                     opened = next;
                 }
             }
-            else if (last != null)
+            else if (opened != null)
             {
-                OpenHandle* outerFirst = (OpenHandle*)outer->Handles;
-                last->Next = outerFirst;
-                if (outerFirst != null)
-                    outerFirst->Previous = last;
+                OpenHandle* last = opened;
+                while (last->Next != null)
+                    last = last->Next;
+                last->Next = (OpenHandle*)outer->Handles;
+                if (last->Next != null)
+                    last->Next->Link = &last->Next;
+                opened->Link = (OpenHandle**)&outer->Handles;
                 outer->Handles = opened;
             }
             Unlock();
@@ -915,8 +1030,7 @@ public static class Catch
             mark->Handles = null;
             for (OpenHandle* handle = taken; handle != null; handle = handle->Next)
             {
-                handle->Frame = null;
-                handle->Previous = null;
+                handle->Link = null;
                 handle->Uses++;
                 handle->Taken = true;
             }

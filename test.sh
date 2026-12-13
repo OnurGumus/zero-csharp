@@ -47,8 +47,8 @@ set -euo pipefail
 # the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
 # The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
 # take it, as they don't take SortingRoot's switch.
-# ZERO_TEST_HOOKS=1 (build.sh) builds lib/ with the test hooks NetworkRaces
-# needs; without it that sample only says so, and just its exit code is checked.
+# ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and
+# the races in NetworkRaces. Without it only NetworkRaces' exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -720,6 +720,9 @@ run_all() {
         [ -n "$line" ] || continue
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
+        if [[ "$name" == hooks-* && -z "${ZERO_TEST_HOOKS:-}" ]]; then
+            continue
+        fi
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && { [ "$name" = list-after-reset ] || [ "$name" = order-after-reset ] || [ "$name" = top-after-reset ]; } && continue
@@ -1172,6 +1175,11 @@ run_all() {
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
+        cases+=("await-in-scope|Arena.Restore: a task observer hasn't finished"
+                "all-in-scope|Arena.Reset: a task observer hasn't finished"
+                "any-in-scope|Arena.Destroy: a task observer hasn't finished"
+                "wait-in-scope|Arena.Reset: a task observer hasn't finished"
+                "again-in-scope|Arena.Reset: a task observer hasn't finished")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call hasn't finished" "thread-target-in-scope|a Task.RunOnThread call hasn't finished" "file-in-scope|an async file operation hasn't finished") ;; esac
         for case in "${cases[@]}"; do

@@ -286,7 +286,7 @@ namespace System.Runtime.CompilerServices
 
         public void SetResult() => _task?.Complete();
 
-        public void SetException(Exception exception) => (_task ??= new Task()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -327,7 +327,7 @@ namespace System.Runtime.CompilerServices
                 _task.TrySetResult(result);
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task<TResult>()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task<TResult>(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
