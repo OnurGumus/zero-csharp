@@ -194,4 +194,36 @@ static class OptionalLibraries
         return !RequestLimits.CanReuse(persistent, stopped, next == ChunkSize.Done) &&
             RequestLimits.CanReuse(persistent, stopped, true) == (persistent && !stopped);
     }
+
+    // A later observation cannot revive an expired connection. Near
+    // long.MaxValue no start + duration calculation is needed.
+    [Prove, NoAlloc]
+    static bool PoolExpiration(long created, long first, long second, long timeout)
+    {
+        Prove.Assume(created >= 0 && created <= first && first <= second);
+        bool before = PoolBounds.Expired(created, first, timeout);
+        bool after = PoolBounds.Expired(created, second, timeout);
+        return (!before || after) && (timeout >= 0 || !after) &&
+            (timeout != 0 || before) && (!after || checked(second - created) >= timeout);
+    }
+
+    [Prove, NoAlloc]
+    static bool PoolEligibility(bool keep, bool noBody, bool length, bool chunks, bool clean)
+    {
+        bool reuse = PoolBounds.Reusable(keep, noBody, length, chunks, clean);
+        if (!keep || !clean || (length && chunks)) return !reuse;
+        return reuse == (noBody || length != chunks);
+    }
+
+    // Returning a reusable connection to a full pool evicts exactly one
+    // entry. A rejected connection cannot displace an existing one.
+    [Prove, NoAlloc]
+    static bool PoolAccounting(int idle, int capacity, bool drop)
+    {
+        Prove.Assume(capacity > 0 && idle >= 0 && idle <= capacity);
+        int after = PoolBounds.AfterReturn(idle, capacity, drop);
+        if (drop) return after == idle;
+        int slot = idle == capacity ? checked(idle - 1) : idle;
+        return slot >= 0 && slot < capacity && after == checked(slot + 1) && after <= capacity;
+    }
 }

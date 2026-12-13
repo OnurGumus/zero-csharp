@@ -346,6 +346,8 @@ namespace System.Net.Security
 
         /// <summary>True if no part of a handshake message is waiting (required where keys change).</summary>
         internal bool HandshakeBufferEmpty => _handshakeLength == 0;
+        // A socket readiness check cannot see plaintext left in a TLS record.
+        internal bool HasPendingData => _pendingStart != _pendingEnd;
 
         // ---- Stream ----
 

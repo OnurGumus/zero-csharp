@@ -1,0 +1,135 @@
+using System.Threading;
+
+namespace System.Net.Http;
+
+/// <summary>Owns idle native HTTP/1.1 connections. Configure before the first send.</summary>
+public sealed class SocketsHttpHandler : IDisposable
+{
+    // Keep a bounded, most-recently-used list across origins. Busy sockets
+    // belong to their exchange and are never visible to another caller.
+    readonly HttpConnection[] _idle = new HttpConnection[4];
+    readonly Lock _gate = new();
+    int _count;
+    bool _started, _disposed;
+    TimeSpan _idleTimeout = TimeSpan.FromMinutes(1);
+    TimeSpan _lifetime = Timeout.InfiniteTimeSpan;
+
+    public TimeSpan PooledConnectionIdleTimeout
+    {
+        get => _idleTimeout;
+        set { Configure(value); _idleTimeout = value; }
+    }
+
+    public TimeSpan PooledConnectionLifetime
+    {
+        get => _lifetime;
+        set { Configure(value); _lifetime = value; }
+    }
+
+    void Configure(TimeSpan value)
+    {
+        if (value < TimeSpan.Zero && value != Timeout.InfiniteTimeSpan)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        if (_disposed) throw new ObjectDisposedException(nameof(SocketsHttpHandler));
+        if (_started) throw new InvalidOperationException("The handler has already been used.");
+    }
+
+    static long Now => Clock.Monotonic / 100;
+
+    bool Expired(HttpConnection connection, long now) =>
+        PoolBounds.Expired(connection.Created, now, _lifetime.Ticks) ||
+        PoolBounds.Expired(connection.Returned, now, _idleTimeout.Ticks);
+
+    HttpConnection Remove(int index)
+    {
+        var connection = _idle[index];
+        for (int i = index; i < _count - 1; i++) _idle[i] = _idle[i + 1];
+        _idle[--_count] = null;
+        return connection;
+    }
+
+    HttpConnection Rent(Endpoint endpoint)
+    {
+        while (true)
+        {
+            HttpConnection candidate = null;
+            bool expired = false, closed;
+            lock (_gate)
+            {
+                closed = _disposed;
+                _started = true;
+                long now = Now;
+                int index = -1;
+                for (int i = _count - 1; !closed && i >= 0; i--)
+                {
+                    if (Expired(_idle[i], now))
+                    {
+                        index = i;
+                        expired = true;
+                        break;
+                    }
+                    if (index < 0 && _idle[i].Matches(endpoint)) index = i;
+                }
+                if (index >= 0) candidate = Remove(index);
+            }
+            if (closed) throw new ObjectDisposedException(nameof(SocketsHttpHandler));
+            if (candidate == null) return null;
+            if (!expired && candidate.Quiet()) return candidate;
+            candidate.Close();
+        }
+    }
+
+    void Return(HttpConnection connection)
+    {
+        connection.Returned = Now;
+        HttpConnection discard = null;
+        lock (_gate)
+        {
+            bool drop = _disposed || Expired(connection, connection.Returned);
+            int next = PoolBounds.AfterReturn(_count, _idle.Length, drop);
+            if (drop) discard = connection;
+            else
+            {
+                if (_count == _idle.Length) discard = Remove(0);
+                _idle[_count] = connection;
+                _count = next;
+            }
+        }
+        discard?.Close();
+    }
+
+    internal HttpResponseMessage Send(Endpoint endpoint, string method, string headers,
+        byte[] body, int limit, int timeout)
+    {
+        var connection = Rent(endpoint) ?? HttpConnection.Open(endpoint, timeout);
+        // zero mode skips finally on a throw. An exchange never gives a
+        // partially written or partially parsed connection back to the pool.
+        Exception error = Catch.Run(() => connection.Exchange(endpoint, method, headers, body, limit, timeout),
+            out HttpResponseMessage response);
+        if (error != null)
+        {
+            // A TLS error may have been allocated in the connection arena.
+            var failure = new HttpRequestException(new string(error.Message.AsSpan()));
+            connection.Close();
+            throw failure;
+        }
+        if (connection.Reusable && connection.Quiet()) Return(connection);
+        else connection.Close();
+        return response;
+    }
+
+    public void Dispose()
+    {
+        while (true)
+        {
+            HttpConnection connection;
+            lock (_gate)
+            {
+                _disposed = true;
+                if (_count == 0) return;
+                connection = Remove(_count - 1);
+            }
+            connection.Close();
+        }
+    }
+}

@@ -11,7 +11,22 @@ namespace System.Net.Http;
 
 public sealed class HttpClient : IDisposable
 {
+    readonly SocketsHttpHandler _handler;
+    readonly bool _disposeHandler;
     bool _disposed;
+
+    public HttpClient()
+    {
+        if (!OperatingSystem.IsWasi()) _handler = new SocketsHttpHandler();
+        _disposeHandler = true;
+    }
+
+    public HttpClient(SocketsHttpHandler handler, bool disposeHandler = true)
+    {
+        _handler = handler ?? throw new ArgumentNullException(nameof(handler));
+        _disposeHandler = disposeHandler;
+    }
+
     long _limit = 16 * 1024 * 1024;
     TimeSpan _timeout = TimeSpan.FromSeconds(100);
 
@@ -76,7 +91,7 @@ public sealed class HttpClient : IDisposable
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ||
             OperatingSystem.IsWindows() || OperatingSystem.IsAndroid())
         {
-            Exception failure = Catch.Run(() => Http11.Send(endpoint, method, headers, body, limit, timeout),
+            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout),
                 out HttpResponseMessage response);
             if (failure == null) return response;
             if (failure is Sockets.SocketException or IOException)
@@ -119,7 +134,12 @@ public sealed class HttpClient : IDisposable
     public Task<byte[]> GetByteArrayAsync(string requestUri) =>
         OperatingSystem.IsWasi() ? Task.FromResult(GetByteArray(requestUri)) : Task.Run(() => GetByteArray(requestUri));
 
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (!OperatingSystem.IsWasi() && _disposeHandler) _handler.Dispose();
+    }
 }
 
 // JS Promise Integration suspends the calling WASM stack during Fetch.

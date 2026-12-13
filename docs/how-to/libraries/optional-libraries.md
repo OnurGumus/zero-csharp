@@ -145,10 +145,10 @@ match client.TrySend(request) with
 | false, _, error -> Console.WriteLine(error)
 ```
 
-On Linux, macOS, Windows and Android the client opens a TCP connection per
-request, using [TLS 1.3](../network/use-https.html) for HTTPS. The timeout
-applies to socket reads and writes. There is no native redirect handling,
-cookie jar, connection pooling or automatic decompression. The client
+On Linux, macOS, Windows and Android the client uses TCP with
+[TLS 1.3](../network/use-https.html) for HTTPS. The timeout applies to
+socket reads and writes. There is no native redirect handling, cookie
+jar or automatic decompression. The client
 accepts HTTP/1.1 responses framed by length, chunks or connection close.
 The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
 share a chunk decoder that counts the total payload against the body limit
@@ -158,6 +158,30 @@ Both transports buffer the response, including `ReadAsStream`. Use
 `MaxResponseContentBufferSize` to change the default body limit of 16 MiB.
 Text is read as UTF-8. In a long-running program, scope each request's
 allocations to the lifetime of its data.
+
+### Reuse native connections
+
+Keep a client alive across requests to avoid repeating TCP and TLS
+handshakes. Each idle connection owns its pipe buffers and TLS state in
+a separate arena. The response belongs to the caller's scope. Dispose
+the client before releasing the scope that owns it.
+
+The pool matches the scheme, host and port. It keeps up to four idle
+connections across all origins, evicting the least recently used one.
+Concurrent requests use separate connections. The client discards a
+connection on a framing error, a close directive, an unexpected byte or a
+failed exchange. It does not automatically replay requests.
+
+To share a pool, construct clients with the same `SocketsHttpHandler` and
+`disposeHandler: false`. Keep the handler alive until all clients have
+finished. Disposing the handler closes idle connections. Active requests
+can finish and then close their connections.
+
+Set `PooledConnectionIdleTimeout` and `PooledConnectionLifetime` on the
+handler before the first send. The defaults are one minute idle and an
+infinite lifetime. Zero for either setting disables reuse. The handler
+checks expiry when taking and returning connections. Without further
+requests, idle sockets can stay open until disposal.
 
 ## WebAssembly pages
 

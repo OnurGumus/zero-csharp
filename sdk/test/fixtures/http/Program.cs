@@ -91,10 +91,9 @@ static class Program
         // docs:end
     }
 
-    static void Reply(TcpListener listener, string request, string response, string content = "")
+    static string ReadHead(NetworkStream stream, string request)
     {
-        using var client = listener.AcceptTcpClient();
-        using var stream = client.GetStream();
+        stream.ReadTimeout = 3000;
         string head = "";
         while (!head.EndsWith("\r\n\r\n", StringComparison.Ordinal))
         {
@@ -103,6 +102,15 @@ static class Program
             head += (char)c;
         }
         Check(head.StartsWith(request + " HTTP/1.1\r\n", StringComparison.Ordinal), "request target");
+        Check(!head.Contains("Connection: close\r\n"), "client allows reuse");
+        return head;
+    }
+
+    static void Reply(TcpListener listener, string request, string response, string content = "")
+    {
+        using var client = listener.AcceptTcpClient();
+        using var stream = client.GetStream();
+        string head = ReadHead(stream, request);
         Check(head.Contains("X-Test: yes\r\n"), "request headers");
         if (content.Length > 0)
         {
@@ -113,6 +121,166 @@ static class Program
             Check(bytes.AsSpan().SequenceEqual(received), "post content");
         }
         stream.Write(Encoding.ASCII.GetBytes("HTTP/1.1 " + response));
+    }
+
+    const string Ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+
+    static void Respond(NetworkStream stream, string request, string response)
+    {
+        ReadHead(stream, request);
+        stream.Write(Encoding.ASCII.GetBytes(response));
+    }
+
+    static void Closed(NetworkStream stream)
+    {
+        Check(stream.ReadByte() == -1 && stream.Error == SocketError.Success, "expected client close");
+    }
+
+    static void ServePool(TcpListener first, TcpListener second)
+    {
+        // A single accept must carry all four requests, even with another
+        // origin and a disposed client sharing the handler between them.
+        using (var a = first.AcceptTcpClient())
+        {
+            var stream = a.GetStream();
+            Respond(stream, "GET /first", Ok);
+            using var b = second.AcceptTcpClient();
+            Respond(b.GetStream(), "GET /other", Ok);
+            Respond(stream, "GET /chunks", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+                "2\r\nok\r\n0\r\nX-Trailer: yes\r\n\r\n");
+            Respond(stream, "HEAD /head", "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n");
+            Respond(stream, "GET /last", "HTTP/1.1 200 OK\r\nConnection: foo, ClOsE\r\nContent-Length: 2\r\n\r\nok");
+            Closed(stream);
+        }
+        using (var peer = first.AcceptTcpClient())
+        {
+            Respond(peer.GetStream(), "GET /old", "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            Closed(peer.GetStream());
+        }
+        using (var peer = first.AcceptTcpClient())
+            Respond(peer.GetStream(), "GET /gone", Ok);
+        using (var peer = first.AcceptTcpClient())
+        {
+            Respond(peer.GetStream(), "GET /broken", "HTTP/1.1 200 OK\r\nContent-Length: bad\r\n\r\n");
+            Closed(peer.GetStream());
+        }
+        using (var peer = first.AcceptTcpClient())
+        {
+            Respond(peer.GetStream(), "GET /extra", Ok + "unexpected");
+            Closed(peer.GetStream());
+        }
+        using (var peer = first.AcceptTcpClient())
+        {
+            Respond(peer.GetStream(), "GET /dispose", Ok);
+            Closed(peer.GetStream());
+        }
+    }
+
+    static void ScopedRequest(HttpClient client, string url)
+    {
+        var scratch = Arena.Create();
+        unsafe
+        {
+            // SAFETY: the response and the thrown exception stay in this
+            // scope. Only the connection survives in its own arena.
+            using (scratch.OpenObjectScope())
+            {
+                var error = Catch.Run(() =>
+                {
+                    Check(client.GetString(url + "/first") == "ok", "scoped request");
+                    throw new InvalidOperationException("after send");
+                });
+                Check(error is InvalidOperationException, "outer catch");
+            }
+            scratch.Destroy();
+        }
+    }
+
+    static async Task Pool(TcpListener listener, string url)
+    {
+        var other = new TcpListener(IPAddress.Loopback, 0);
+        other.Start();
+        string second = "http://127.0.0.1:" + ((IPEndPoint)other.LocalEndpoint).Port;
+        var server = Task.Run(() => ServePool(listener, other));
+        using var handler = new SocketsHttpHandler();
+        Check(handler.PooledConnectionIdleTimeout == TimeSpan.FromMinutes(1) &&
+            handler.PooledConnectionLifetime == System.Threading.Timeout.InfiniteTimeSpan, "pool defaults");
+        Check(Catch.Run(() => handler.PooledConnectionLifetime = TimeSpan.FromTicks(-1))
+            is ArgumentOutOfRangeException, "negative lifetime");
+        using (var first = new HttpClient(handler, disposeHandler: false))
+            await Task.Run(() => ScopedRequest(first, url));
+        Check(Catch.Run(() => handler.PooledConnectionIdleTimeout = TimeSpan.Zero)
+            is InvalidOperationException, "pool already active");
+        using (var client = new HttpClient(handler))
+        {
+            Check(await client.GetStringAsync(second + "/other") == "ok", "origin");
+            Check(await client.GetStringAsync(url + "/chunks") == "ok", "chunk reuse");
+            using var head = new HttpRequestMessage(HttpMethod.Head, url + "/head");
+            Check((await client.SendAsync(head)).Content.ReadAsByteArray().Length == 0, "head reuse");
+            Check(await client.GetStringAsync(url + "/last") == "ok", "close list");
+            Check(await client.GetStringAsync(url + "/old") == "ok", "http 1.0 close");
+            Check(await client.GetStringAsync(url + "/gone") == "ok", "silent close");
+            await Task.Delay(20);
+            Check(Catch.Run(() => client.GetAsync(url + "/broken").Wait()) is HttpRequestException,
+                "malformed response");
+            Check(await client.GetStringAsync(url + "/extra") == "ok", "unread bytes");
+            Check(await client.GetStringAsync(url + "/dispose") == "ok", "last idle");
+        }
+        await server;
+        other.Stop();
+    }
+
+    static async Task Expiry(TcpListener listener, string url)
+    {
+        var server = Task.Run(() =>
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                using var peer = listener.AcceptTcpClient();
+                Respond(peer.GetStream(), "GET /expiry", Ok);
+                Closed(peer.GetStream());
+            }
+        });
+        foreach (bool idle in new[] { true, false })
+        {
+            var handler = new SocketsHttpHandler();
+            if (idle) handler.PooledConnectionIdleTimeout = TimeSpan.FromMilliseconds(10);
+            else handler.PooledConnectionLifetime = TimeSpan.Zero;
+            using var client = new HttpClient(handler);
+            await client.GetAsync(url + "/expiry");
+            await Task.Delay(30);
+            await client.GetAsync(url + "/expiry");
+        }
+        await server;
+    }
+
+    static async Task Concurrent(TcpListener listener, string url)
+    {
+        using var client = new HttpClient();
+        var peers = new TcpClient[5];
+        var requests = new Task<HttpResponseMessage>[5];
+        // All five sends must acquire separate connections while their
+        // responses are outstanding. Return them in a known order.
+        for (int i = 0; i < peers.Length; i++)
+        {
+            requests[i] = client.GetAsync(url + "/busy");
+            peers[i] = await listener.AcceptTcpClientAsync();
+            ReadHead(peers[i].GetStream(), "GET /busy");
+        }
+        for (int i = 0; i < peers.Length; i++)
+        {
+            peers[i].GetStream().Write(Encoding.ASCII.GetBytes(Ok));
+            Check((await requests[i]).IsSuccessStatusCode, "parallel response");
+        }
+        Closed(peers[0].GetStream());
+        var pending = client.GetAsync(url + "/busy");
+        var last = peers[4].GetStream();
+        ReadHead(last, "GET /busy");
+        client.Dispose();
+        last.Write(Encoding.ASCII.GetBytes(Ok));
+        Check((await pending).IsSuccessStatusCode, "active lease during dispose");
+        for (int i = 1; i < peers.Length; i++) Closed(peers[i].GetStream());
+        foreach (var peer in peers) peer.Dispose();
     }
 
     static void Serve(TcpListener listener)
@@ -196,6 +364,9 @@ static class Program
         Check(Catch.Run(() => client.GetAsync(secure).Wait()) is HttpRequestException, "TLS failure");
         Check(await client.GetStringAsync(url + "/after") == "ok", "after TLS failure");
         server.Wait();
+        await Pool(listener, url);
+        await Expiry(listener, url);
+        await Concurrent(listener, url);
         listener.Stop();
         using var offline = new HttpRequestMessage(HttpMethod.Get, url);
         Check(!client.TrySend(offline, out var failed, out string error) &&
