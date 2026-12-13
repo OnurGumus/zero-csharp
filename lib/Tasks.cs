@@ -1389,9 +1389,14 @@ namespace System.Threading.Tasks
                 return;
             TTask[]? watched = _watched;
             _watched = null;
+            // Complete already detached one observer from the winner.
+            // Repeated inputs each registered a separate Forward.
+            bool skippedWinner = false;
             if (watched != null)
                 foreach (TTask t in watched)
-                    if (t != task)
+                    if (t == task && !skippedWinner)
+                        skippedWinner = true;
+                    else
                         t.RemoveObserver(this);
             unsafe { TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)); } // SAFETY: only tasks of this type are given this observer
         }

@@ -639,7 +639,8 @@ public static class Program
     }
 
     // A WhenAny made in an arena, whose own completion callback empties the
-    // arena: WhenAny must be done with its memory before telling anyone.
+    // arena: WhenAny must have detached every observer before telling
+    // anyone, even when the winning task appears twice.
     static bool WhenAnyCallbackEndsItsScope()
     {
         var pending = new TaskCompletionSource();
@@ -648,7 +649,8 @@ public static class Program
         Arena.ObjectScope objects;
         unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
         using (objects)
-            Task.WhenAny(pending.Task, gate.Task).GetAwaiter().OnCompleted(s_emptyTheArena);
+            Task.WhenAny(gate.Task, pending.Task, gate.Task)
+                .GetAwaiter().OnCompleted(s_emptyTheArena);
         gate.SetResult();
         pending.SetResult(); // must find no observer of the freed WhenAny
         return ReusedArenaUntouched();
