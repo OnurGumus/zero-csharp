@@ -278,8 +278,10 @@ Check("Parse", double.Parse("1.234,5", NumberStyles.Number, turkish) == 1234.5);
 
 A culture you make with `new CultureInfo("")` or `Clone()` has writable formats of its own (a
 `DateTimeFormatInfo` for dates too), and once it is `CurrentCulture`, `ToString()` and `Parse`
-without a provider follow it. As in .NET, `CurrentCulture` belongs to each thread; fibers on one
-thread share it.
+without a provider follow it. `CurrentCulture` and `CurrentUICulture` follow the
+[async operation](../concurrency/use-async-and-await.html#keep-a-value-across-awaits).
+A child inherits both. Changing either setting in the child leaves the caller's
+setting alone, even if they resume on the same fiber.
 
 <!-- sample: samples/CustomFormats.cs culture -->
 ```csharp

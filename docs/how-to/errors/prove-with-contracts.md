@@ -371,6 +371,9 @@ the runtime guards.
 | `ZipPositionFits` | An accepted write ends at a position representable in ZIP32, below the reserved marker. |
 | `CacheAdditionFits` | Admitting a nonnegative entry size cannot overflow the total or exceed the configured limit. |
 | `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
+| `DatabaseTerminatorFits` | A UTF-8 buffer has room for the final zero byte or its size is rejected. |
+| `DatabaseColumnFits` | Every accepted ordinal fits the row and advancing it cannot overflow. |
+| `DatabaseIsolation` | Every integer isolation value maps to the promised level or a rejection in each provider. |
 | `RequestLengthFits` | Appending a decimal digit to a request's Content-Length gives the exact value or rejects it above the configured limit. |
 | `HostPortFits` | Each port digit keeps the result in 0–65535 or rejects the input. A non-digit is always rejected. |
 | `RequestDeadlineShrinks` | Later reads have no more time left than earlier ones. Once the timeout elapses the remaining time stays at zero. |
@@ -392,8 +395,9 @@ along with the contracts. The SDK [checks for allocations and waits](check-at-bu
 when packing the library. `RequestLengthUnchecked` requires a counterexample
 to the version that multiplies first and checks the result afterwards.
 
-These proofs cover the arithmetic in each check. The SDK tests exercise the
-surrounding streams, cache operations and network requests.
+The database specs cover the managed checks. The SDK tests exercise
+[transactions](../libraries/databases.html) on separate connections to
+verify the behavior of the native engines.
 
 ## Run it
 
@@ -405,12 +409,14 @@ PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 PROVE_VARIANTS=host scripts/prove/check.sh PipeRetainedBytes
 ```
 
-It needs Git, the .NET 10 SDK or newer and `z3` on `PATH`, or its path in `Z3`.
-CI uses `pip install z3-solver==5.5.0.0`. The script builds the exact DotNetProve commit
-pinned in `scripts/prove/check.sh` in a temporary directory. It reads the commit from a
-sibling `../DotNetProve` clone if available, otherwise it fetches it from GitHub. Local
-edits in the sibling checkout do not change the proof. To test a different build or run
-offline, set `DOTNET_PROVE_DLL` to the path of a built `DotNetProve.dll`.
+Use the .NET 11 SDK. The script restores [DotNetProve 0.1.0](https://www.nuget.org/packages/DotNetProve/0.1.0)
+from NuGet using `scripts/prove/.config/dotnet-tools.json`. Local runs and CI use the
+same version. The Windows, macOS and Linux packages for x64 and Arm64 include Z3.
+You can run the checks without a global tool installation or a DotNetProve checkout.
+
+To try a local build, set `DOTNET_PROVE_DLL` to the path of its `DotNetProve.dll`.
+This skips the tool restore. For a build without a bundled solver, put `z3` on
+`PATH` or set `Z3` to its path. `Z3` also overrides the bundled solver.
 
 zerocore is built once per way
 `build.sh` builds it, because the fallbacks live under `#if WASM`, `C64` and the rest: `host` (with
@@ -421,8 +427,9 @@ out of time counts as a failure). An unexpected failure or skip exits with code 
 
 CI runs the same script for each variant. Add your own specs to `scripts/prove/specs/` (C#)
 or `scripts/prove/specs-fs/` (F#). The script builds them against zerocore with
-`CONTRACTS_FULL` defined and calls DotNetProve with `--raw`. This supplies the exact
-zerocore assemblies for that target and puts the specs assembly last.
+`CONTRACTS_FULL` defined. It selects the target's zerocore with `--corelib`, supplies
+the F# dependencies with `--ref` and uses `--no-neighbours` to keep unrelated assemblies
+out of the proof.
 
 For the checks that run in every build, without Z3, see
 [Let the build check your code](check-at-build-time.html).
