@@ -14,3 +14,9 @@ let nestedTask (items: int[]) = async {
     do System.Console.WriteLine(try items[0] with _ -> -1)
     return task { try return value with _ -> return 0 }
 }
+
+let conditional (items: int[]) = task {
+    if (try items[0] > 0 with _ -> false) then
+        try return items[0] with _ -> return -1
+    else return 0
+}

@@ -4687,6 +4687,9 @@ test_port_check() {
     code=0; run_in "$dir" port-unknown zero check cs/App.csproj --framework net8.0 || code=$?
     if [ "$code" != 2 ] || ! grep -q "Unknown framework" "$LOG"; then fail "$name" "accepted a nonexistent target"; return; fi
     mv "$dir/cs/Program.cs" "$dir/cs/Original.txt"
+    sed 's/>Exe</>library</' "$dir/cs/App.csproj" > "$dir/cs/Library.csproj"
+    echo 'public class Library { }' > "$dir/cs/Program.cs"
+    if ! run_in "$dir" port-library zero check cs/Library.csproj; then fail "$name" "lowercase library failed"; return; fi
     mv "$dir/cs/Review.txt" "$dir/cs/Program.cs"
     code=0; run_in "$dir" port-cs-review zero check cs/App.csproj || code=$?
     if [ "$code" != 1 ]; then fail "$name" "C# findings exited with $code"; return; fi
@@ -4699,7 +4702,7 @@ test_port_check() {
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (5)" "Review.fs(7," "Review.fs(8," "Review.fs(13," "Review.fs(14," \
+        "Exception handling differences (6)" "Review.fs(7," "Review.fs(8," "Review.fs(13," "Review.fs(14," "Review.fs(19," \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done

@@ -92,7 +92,7 @@ let evaluate (project: FileInfo) (framework: string) temp =
                    && not (name = "FSharp.Core" && field "DefiningProjectName" item = "Microsoft.FSharp.NetSdk") then
                     yield $"{kind} {name}" ]
     { Framework = prop "TargetFramework"
-      OutputType = if prop "OutputType" = "Library" then "Library" else "Exe"
+      OutputType = if String.Equals(prop "OutputType", "Library", StringComparison.OrdinalIgnoreCase) then "Library" else "Exe"
       Defines = (prop "DefineConstants").Split([|';'; ','; ' '|], StringSplitOptions.RemoveEmptyEntries) |> Array.toList
       Nullable = prop "Nullable"
       Files = files
