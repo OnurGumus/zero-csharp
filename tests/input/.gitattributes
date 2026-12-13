@@ -1,0 +1,2 @@
+# WordCount includes line endings in the character count on every host.
+WordCount.txt text eol=lf
