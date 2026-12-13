@@ -33,17 +33,13 @@ using System.Runtime.InteropServices;
 
 public struct StrDict<TValue>
 {
-    const int MinCapacity = 8;
-
     struct Entry
     {
         public string Key; // the map's own copy
         public TValue Value;
         public uint Hash;
-        public int Next; // as in Dict: the chain's next entry or -1; free: FreeStart - the next free one
+        public int Next; // as in Dict: the chain's next entry or -1; free: -3 minus the next free one
     }
-
-    const int FreeStart = -3;
 
     struct Header
     {
@@ -61,12 +57,13 @@ public struct StrDict<TValue>
 
     Header* _header;
 
-    /// <summary>Returns a new map in <paramref name="arena"/>, or a not-created map if it is out of memory.</summary>
+    /// <summary>Creates a map in <paramref name="arena"/>. Returns a default map if the arena
+    /// is out of memory or <paramref name="capacity"/> exceeds the largest power of two that fits in an int.</summary>
     public static StrDict<TValue> Create(Arena arena, int capacity = 32)
     {
-        int rounded = MinCapacity;
-        while (rounded < capacity && rounded <= int.MaxValue / 2)
-            rounded *= 2;
+        int rounded = DictStorage.InitialCapacity(capacity);
+        if (rounded == 0)
+            return default;
 
         Header* header = arena.Alloc<Header>();
         byte* entries = AllocEntries(arena, rounded);
@@ -166,23 +163,21 @@ public struct StrDict<TValue>
         {
             // SAFETY: a live header; a bucket's index is masked into
             // [0, Capacity), and the chains hold entries below Used.
-            int* bucket = &_header->Buckets[(int)hash & (_header->Capacity - 1)];
+            int* bucket = &_header->Buckets[DictStorage.Bucket(hash, _header->Capacity)];
             int last = -1;
-            int i = *bucket - 1;
+            int i = DictStorage.Head(*bucket);
             while (i >= 0)
             {
                 ref Entry entry = ref At(_header, i);
                 if (entry.Hash == hash && entry.Key.AsSpan().SequenceEqual(key))
                 {
                     // Out of its chain, and first in the free list, as in Dict.
-                    if (last < 0)
-                        *bucket = entry.Next + 1;
-                    else
-                        At(_header, last).Next = entry.Next;
+                    ref int link = ref (last < 0 ? ref *bucket : ref At(_header, last).Next);
+                    DictStorage.Unlink(ref link, last < 0, entry.Next);
                     entry.Key = null;
                     entry.Value = default;
                     ClearValue(_header, i);
-                    entry.Next = FreeStart - _header->FreeList;
+                    entry.Next = DictStorage.FreeLink(_header->FreeList);
                     _header->FreeList = i;
                     _header->FreeCount++;
                     return true;
@@ -362,7 +357,7 @@ public struct StrDict<TValue>
         {
             // SAFETY: callers checked _header != null; the chains hold
             // entries below Used.
-            int i = _header->Buckets[(int)hash & (_header->Capacity - 1)] - 1;
+            int i = DictStorage.Head(_header->Buckets[DictStorage.Bucket(hash, _header->Capacity)]);
             while (i >= 0)
             {
                 ref Entry entry = ref At(_header, i);
@@ -384,7 +379,7 @@ public struct StrDict<TValue>
             if (header->FreeCount > 0)
             {
                 index = header->FreeList;
-                header->FreeList = FreeStart - At(header, index).Next;
+                header->FreeList = DictStorage.FreeLink(At(header, index).Next);
                 header->FreeCount--;
             }
             else
@@ -393,12 +388,11 @@ public struct StrDict<TValue>
             }
 
             ref Entry entry = ref At(header, index);
-            int* bucket = &header->Buckets[(int)hash & (header->Capacity - 1)];
+            int* bucket = &header->Buckets[DictStorage.Bucket(hash, header->Capacity)];
             entry.Key = key;
             SetValue(header, index, value);
             entry.Hash = hash;
-            entry.Next = *bucket - 1;
-            *bucket = index + 1;
+            entry.Next = DictStorage.Prepend(ref *bucket, index);
         }
     }
 
@@ -409,10 +403,10 @@ public struct StrDict<TValue>
         unsafe
         {
             int oldCapacity = header->Capacity;
-            if (oldCapacity > int.MaxValue / 2)
+            int newCapacity = DictStorage.Grow(oldCapacity);
+            if (newCapacity == 0)
                 return false;
 
-            int newCapacity = oldCapacity * 2;
             byte* entries = AllocEntries(header->Arena, newCapacity);
             int* buckets = header->Arena.AllocArray<int>(newCapacity);
             if (entries == null || buckets == null)
@@ -437,14 +431,12 @@ public struct StrDict<TValue>
             header->Entries = entries;
             header->Buckets = buckets;
             header->Capacity = newCapacity;
-            int mask = newCapacity - 1;
             for (int i = 0; i < oldCapacity; i++)
             {
                 ref Entry entry = ref At(header, i);
                 entry = At(&old, i);
-                int* bucket = &buckets[(int)entry.Hash & mask];
-                entry.Next = *bucket - 1;
-                *bucket = i + 1;
+                int* bucket = &buckets[DictStorage.Bucket(entry.Hash, newCapacity)];
+                entry.Next = DictStorage.Prepend(ref *bucket, i);
             }
         }
         return true;

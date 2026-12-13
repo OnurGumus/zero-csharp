@@ -90,7 +90,7 @@ public static partial class Fiber
     /// Debugging aid, 0 (off) by default: a fiber that runs longer than this
     /// many milliseconds without yielding stops the program, saying which
     /// fiber and for how long. Fibers take turns on one thread, so a fiber
-    /// that doesn't yield (a blocking call such as Thread.Sleep or a read
+    /// that doesn't yield (a blocking C function, a read
     /// that isn't async, or a long computation) makes every other fiber,
     /// timer and socket on its thread wait. An async method counts from one
     /// await to the next. It catches a turn that ends: a fiber that never
@@ -158,7 +158,7 @@ public static partial class Fiber
         Out.Write(" ms without yielding (Fiber.WatchdogMilliseconds is ");
         Out.Write(Watchdog.s_nanos / 1_000_000);
         Out.Line(")");
-        Environment.FailFast("Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.");
+        Environment.FailFast("Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking C call, a synchronous read or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.");
     }
 
     /// <summary>

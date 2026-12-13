@@ -180,7 +180,7 @@ public class IPAddress
         return true;
     }
 
-    /// <summary>Parses an address; text that isn't one ends the program (use TryParse for input).</summary>
+    /// <summary>Parses an address. Invalid text throws FormatException. Use TryParse for input.</summary>
     public static IPAddress Parse(string ipString)
     {
         if (ipString == null)
@@ -188,7 +188,7 @@ public class IPAddress
         return Parse(ipString.AsSpan());
     }
 
-    /// <summary>Parses an address; text that isn't one ends the program (use TryParse for input).</summary>
+    /// <summary>Parses an address. Invalid text throws FormatException. Use TryParse for input.</summary>
     public static IPAddress Parse(ReadOnlySpan<char> ipSpan)
     {
         if (!TryParse(ipSpan, out IPAddress address))

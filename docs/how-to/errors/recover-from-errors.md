@@ -723,8 +723,8 @@ parameter as .NET's do, in the message and in `ParamName`.
   `Arena.GuardPages` on, with a message saying which arena). So does running out of stack. An
   endless loop never comes back to `Catch.Run` at all.
 - **A throw out of a static constructor** ends the program even inside `Catch.Run`: jumping out
-  would leave the type half made. (A `Lazy<T>` whose factory throws is left as it was, and its next
-  read runs the factory again.)
+  would leave the type half made. A `Lazy<T>` caches a factory exception and throws it again
+  on every read.
 - **A throw in a `Parallel.For` iteration** ends the program, whichever thread it runs on and
   also when the loop is inside `Catch.Run`: the loop's other threads would be left working for a
   loop that is gone. A `Catch.Run` inside the iteration catches as usual.

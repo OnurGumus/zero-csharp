@@ -135,6 +135,7 @@ SAMPLES=(
     Pipe
     WordCount
     Env
+    GenericStatics
     Simd
     Kernels
     Strings
@@ -173,6 +174,7 @@ SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -250,6 +252,7 @@ DOS_SAMPLES=(
     RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     StringFuzz
     QuizStep1
@@ -282,6 +285,7 @@ DOS_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -412,6 +416,7 @@ ARM_SAMPLES=(
     RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     QuizStep1
     QuizStep2
@@ -443,6 +448,7 @@ ARM_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -497,6 +503,7 @@ R4_SAMPLES=(
     RandomApi
     Pipe
     Env
+    GenericStatics
     QuizStep1
     QuizStep2
     QuizStep3
@@ -506,6 +513,7 @@ R4_SAMPLES=(
     Shapes
     Refs
     Dates
+    DateParsing
     Casing
     CustomFormats
     "${SMALL_SAMPLES[@]}"

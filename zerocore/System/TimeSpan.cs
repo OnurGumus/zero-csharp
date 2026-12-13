@@ -6,7 +6,7 @@ namespace System
     // The From* methods taking a double truncate to a tick, as .NET's do;
     // past the range they throw OverflowException. Those taking integers are
     // exact, and throw ArgumentOutOfRangeException past the range.
-    public readonly struct TimeSpan : IEquatable<TimeSpan>, IComparable<TimeSpan>, IComparable, ISpanFormattable, IKeepsNoArgument
+    public readonly partial struct TimeSpan : IEquatable<TimeSpan>, IComparable<TimeSpan>, IComparable, ISpanFormattable, IKeepsNoArgument
     {
         public const long NanosecondsPerTick = 100;
         public const long TicksPerMicrosecond = 10;
