@@ -1,7 +1,7 @@
 // Thoth.Json in zero mode (fsharp/thoth): decoders, encoders, codecs and
 // their error messages, against .NET's output with the Thoth.Json.Core and
-// Thoth.Json.System.Text.Json packages. Only what zero mode has: no Guid,
-// Uri, bigint, dates or enums.
+// Thoth.Json.System.Text.Json packages. Only what zero mode has: no Uri,
+// bigint or enums.
 // docs:types
 open Thoth.Json.Core
 open Thoth.Json.System.Text.Json
@@ -67,6 +67,18 @@ let showShape s = match s with Circle r -> "circle " + string r | Rect(w, h) -> 
 
 [<EntryPoint>]
 let main _ =
+    let idText = "58bd4436-7583-40e2-bd3c-aa3c5d0b4286"
+    let encoded = Encode.toString 0 (Codec.encoder Codec.guid (System.Guid.Parse idText))
+    show "guid" (Decode.fromString (Codec.decoder Codec.guid) encoded)
+        (fun (g: System.Guid) -> g.ToString())
+    show "utc" (Decode.fromString Decode.datetimeUtc "\"2024-03-01T01:30:00+02:00\"")
+        (fun (d: System.DateTime) -> d.ToString("O"))
+    show "local" (Decode.fromString Decode.datetimeLocal "\"2024-02-29T10:45:00\"")
+        (fun (d: System.DateTime) -> d.ToString("O"))
+    show "offset" (Decode.fromString (Codec.decoder Codec.datetimeOffset) "\"2024-02-29T10:45:00-03:30\"")
+        (fun (d: System.DateTimeOffset) -> d.ToString("O"))
+    show "duration" (Decode.fromString (Codec.decoder Codec.timespan) "\"1.02:03:04.005\"")
+        (fun (t: System.TimeSpan) -> t.ToString())
     let ada =
         { Id = 1; Name = "Ada"; Email = Some "ada@example.org"; Tags = [ "math"; "poetry" ]
           Scores = Map.ofList [ "chess", 3; "go", 5 ]; Origin = { X = 1; Y = -2 } }

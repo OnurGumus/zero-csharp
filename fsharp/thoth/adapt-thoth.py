@@ -14,8 +14,8 @@
 #   Json union for encoding (which Encode.fs in this folder's backend writes).
 #   Every 'JsonValue becomes that type, and the decoders' object expressions
 #   compile as they are.
-# - Decoders, encoders and codecs of types zerocore doesn't have (Guid, Uri,
-#   bigint) or can't parse (DateTime, DateTimeOffset, TimeSpan), and the Enum
+# - Decoders, encoders and codecs of types zerocore doesn't have (Uri,
+#   bigint), and the Enum
 #   module (Enum.IsDefined is reflection), are left out in zero mode:
 #   #if !ZERO || ZERO_DOTNET (the SDK defines ZERO on .NET too, where they work).
 # - Three speed fixes (speed_fixes below), with the same results and errors:
@@ -31,9 +31,9 @@ from pathlib import Path
 ELEMENT = "System.Text.Json.JsonElement"
 FILES = ["Types.fs", "Decode.fs", "Encode.fs", "DecoderCE.fs", "Codec.fs", "Object.fs", "Variant.fs"]
 LEFT_OUT = {
-    "Decode.fs": ["guid", "uri", "bigint", "datetimeUtc", "datetimeLocal", "datetimeOffset", "timespan"],
-    "Encode.fs": ["guid", "uri", "bigint"],
-    "Codec.fs": ["guid", "uri", "bigint", "datetimeUtc", "datetimeLocal", "datetimeOffset", "timespan"],
+    "Decode.fs": ["uri", "bigint"],
+    "Encode.fs": ["uri", "bigint"],
+    "Codec.fs": ["uri", "bigint"],
 }
 
 
