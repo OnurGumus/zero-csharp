@@ -267,6 +267,18 @@ public sealed class Cases
         Parallel.For(0, 100, 0, (_, i) => list.Add(i));
     }
 
+    public static void ForCapturesList()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, i => list.Add(i));
+    }
+
+    public static void ForEachCapturesList()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.ForEach(new[] { 1, 2 }, i => list.Add(i));
+    }
+
     public static void ForAddsToTupleItem()
     {
         ArenaList<int> list = ArenaList<int>.Create(s_arena);

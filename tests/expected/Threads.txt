@@ -1,4 +1,5 @@
 PASS Parallel.For (6 checks)
+PASS Parallel overloads (3 checks)
 PASS an arena per part (2 checks)
 PASS [ThreadStatic] (7 checks)
 PASS lock (8 checks)

@@ -6,7 +6,7 @@
 //
 // `Tasks canceled` awaits a canceled task plainly, `Tasks throw` calls
 // ThrowIfCancellationRequested on a canceled token, `Tasks closed` awaits
-// ReceiveAsync on a closed channel, and `Tasks twice` awaits a timer's
+// Reader.ReadAsync on a closed channel, and `Tasks twice` awaits a timer's
 // ValueTask after the timer has reused it, `Tasks void-throw` throws in an
 // async void method and `Tasks main-throw` in async Main after an await:
 // each must end the program with a message. `Tasks unobserved` leaves one
@@ -35,6 +35,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 
 namespace TasksSample;
 
@@ -149,7 +150,7 @@ public static class Program
     {
         await Task.Yield();
         int total = 0;
-        while (channel.Receive(out int value))
+        while (channel.Reader.Read(out int value))
             total += value;
         return total;
     }
@@ -189,7 +190,7 @@ public static class Program
     static async Task<int> TakeAfter(Channel<int> channel)
     {
         await Task.Delay(30);
-        channel.Receive(out int value);
+        channel.Reader.Read(out int value);
         return value;
     }
 
@@ -345,14 +346,14 @@ public static class Program
     static async Task Produce(Channel<int> channel)
     {
         for (int i = 1; i <= 10; i++)
-            await channel.SendAsync(i);
-        channel.Close();
+            await channel.Writer.WriteAsync(i);
+        channel.Writer.Complete();
     }
 
     static async Task<int> Consume(Channel<int> channel)
     {
         int sum = 0;
-        await foreach (int value in channel.ReceiveAllAsync())
+        await foreach (int value in channel.Reader.ReadAllAsync())
             sum += value;
         return sum;
     }
@@ -967,6 +968,105 @@ public static class Program
         unsafe { frame.Reset(); } // SAFETY: the check under test stops it
     }
 
+    static async Task ChannelChecks()
+    {
+        var bounded = Channel.CreateBounded<int>(2);
+        ChannelWriter<int> writer = bounded;
+        ChannelReader<int> reader = bounded;
+        Task completion = reader.Completion;
+        Check("bounded writes", writer.TryWrite(1) && writer.TryWrite(2) && !writer.TryWrite(3));
+        Check("peek keeps the head", reader.CanCount && reader.CanPeek && reader.Count == 2
+            && reader.TryPeek(out int head) && head == 1 && reader.Count == 2);
+        ValueTask<bool> room = writer.WaitToWriteAsync();
+        ValueTask third = writer.WriteAsync(3);
+        Check("full waits", !room.IsCompleted && !third.IsCompleted);
+        Check("oldest first", await reader.ReadAsync() == 1);
+        await third;
+        Check("refilled from writer", reader.Count == 2 && await reader.ReadAsync() == 2 && await room);
+        Check("complete once", writer.TryComplete() && !writer.TryComplete() && !writer.TryWrite(4));
+        Check("drain", !completion.IsCompleted && !await writer.WaitToWriteAsync()
+            && await reader.WaitToReadAsync() && await reader.ReadAsync() == 3);
+        await completion;
+        Check("drained", !await reader.WaitToReadAsync() && !reader.TryRead(out _));
+        Check("late read", await Catch.RunAsync(async () => { await reader.ReadAsync(); }) is ChannelClosedException);
+        Check("late write", await Catch.RunAsync(async () => await writer.WriteAsync(0)) is ChannelClosedException);
+        Check("repeat complete", Catch.Run(() => writer.Complete()) is ChannelClosedException);
+
+        var handoff = Channel.CreateBounded<int>(0);
+        Check("no receiver", !handoff.Writer.TryWrite(1));
+        ValueTask<bool> ready = handoff.Writer.WaitToWriteAsync();
+        ValueTask<int> read = handoff.Reader.ReadAsync();
+        Check("direct handoff", await ready && handoff.Writer.TryWrite(7) && await read == 7);
+        ValueTask offered = handoff.Writer.WriteAsync(8);
+        Check("peek at pending writer", handoff.Reader.Count == 0 && handoff.Reader.TryPeek(out int peek)
+            && peek == 8 && !offered.IsCompleted && await handoff.Reader.ReadAsync() == 8);
+        await offered;
+        ValueTask<int> blocked = handoff.Reader.ReadAsync();
+        ValueTask<bool> waiting = handoff.Reader.WaitToReadAsync();
+        handoff.Writer.Complete();
+        Check("wake empty", !await waiting && await Catch.RunAsync(async () => { await blocked; }) is ChannelClosedException);
+
+        var full = Channel.CreateBounded<int>(1);
+        full.Writer.TryWrite(42);
+        ValueTask write = full.Writer.WriteAsync(43);
+        var cancel = new CancellationTokenSource();
+        ValueTask<bool> canceled = full.Writer.WaitToWriteAsync(cancel.Token);
+        ValueTask<bool> pending = full.Writer.WaitToWriteAsync();
+        cancel.Cancel();
+        Check("cancel just one", canceled.IsCanceled && !pending.IsCompleted);
+        await Catch.RunAsync(async () => { await canceled; });
+        full.Writer.Complete();
+        Check("wake full", !await pending && await Catch.RunAsync(async () => await write) is ChannelClosedException);
+        Check("keep accepted items only", await full.Reader.ReadAsync() == 42 && !full.Reader.TryRead(out _));
+
+        var growing = Channel.CreateUnbounded<int>();
+        bool fifo = true;
+        for (int i = 0; i < 300; i++)
+            fifo &= growing.Writer.TryWrite(i);
+        growing.Writer.Complete();
+        Check("unbounded buffer", growing.Reader.Count == 300 && growing.Reader.TryPeek(out int first) && first == 0);
+        int n = 0;
+        await foreach (int i in growing.Reader.ReadAllAsync())
+            fifo &= i == n++;
+        Check("unbounded FIFO", fifo && n == 300 && growing.Reader.Completion.IsCompletedSuccessfully);
+
+        var faults = Channel.CreateUnbounded<int>();
+        var failure = new Exception("producer failed");
+        var stream = faults.Reader.ReadAllAsync().GetAsyncEnumerator();
+        ValueTask<bool> next = stream.MoveNextAsync();
+        faults.Writer.Complete(failure);
+        Check("stream forwards failure", await Catch.RunAsync(async () => { await next; }) == failure);
+        await stream.DisposeAsync();
+        Check("completion forwards failure", await Catch.RunAsync(async () => await faults.Reader.Completion) == failure);
+        Exception closed = await Catch.RunAsync(async () => { await faults.Reader.ReadAsync(); });
+        Check("read wraps failure", closed is ChannelClosedException && closed.InnerException == failure);
+    }
+
+    // Make the first waiter, registration and completion task inside a
+    // shorter scope, then reuse them after the arena has gone away.
+    static void ChannelScope()
+    {
+        var channel = Channel.CreateBounded<int>(1);
+        var cancel = new CancellationTokenSource();
+        Arena frame = Arena.Create(4096);
+        unsafe
+        {
+            // SAFETY: only integer values cross the scope.
+            using (frame.AllocateObjectsHere())
+            {
+                _ = channel.Reader.Completion;
+                var first = channel.Reader.ReadAsync(cancel.Token);
+                channel.Writer.TryWrite(10);
+                Check("first read in a scope", first.Result == 10);
+            }
+            frame.Destroy();
+        }
+        var second = channel.Reader.ReadAsync(cancel.Token);
+        channel.Writer.TryWrite(11);
+        channel.Writer.Complete();
+        Check("reuse outside the scope", second.Result == 11 && channel.Reader.Completion.IsCompletedSuccessfully);
+    }
+
     static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "hog")
@@ -988,9 +1088,9 @@ public static class Program
         }
         if (args.Length > 0 && args[0] == "closed")
         {
-            var closed = new Channel<int>();
-            closed.Close();
-            await closed.ReceiveAsync();
+            var closed = Channel.CreateBounded<int>(0);
+            closed.Writer.Complete();
+            await closed.Reader.ReadAsync();
             return 0;
         }
         if (args.Length > 0 && args[0] == "twice")
@@ -1242,13 +1342,13 @@ public static class Program
         End("Wait");
 
         // Async code and channels mix: an async method on its fiber receives.
-        var channel = new Channel<int>();
+        var channel = Channel.CreateBounded<int>(0);
         Task<int> received = Receiver(channel);
         Fiber.Spawn(channel, static ch =>
         {
             for (int i = 1; i <= 10; i++)
-                ch.Send(i);
-            ch.Close();
+                ch.Writer.Write(i);
+            ch.Writer.Complete();
         });
         Check("channel total", await received == 55);
         Task<int> sleeper = Sleeper(3);
@@ -1361,10 +1461,29 @@ public static class Program
         // CancelAfter's callbacks run on a fiber of their own: one that
         // blocks (until TakeAfter, which waits on a delay first, receives)
         // doesn't hold up the other delays.
-        var handOff = new Channel<int>();
+        var handOff = Channel.CreateBounded<int>(0);
         var timeout = new CancellationTokenSource(10);
-        timeout.Token.Register(() => handOff.Send(1));
+        timeout.Token.Register(() => handOff.Writer.Write(1));
         Check("a cancel callback that blocks", await TakeAfter(handOff) == 1);
+        var options = new ParallelOptions();
+        bool ranLoop = false;
+        Check("invalid degree", Catch.Run(() => { options.MaxDegreeOfParallelism = 0; }) is ArgumentOutOfRangeException);
+        options.CancellationToken = new CancellationToken(true);
+        Check("canceled before start", Catch.Run(() => { Parallel.For(0, 10, options, i => ranLoop = true); })
+            is OperationCanceledException && !ranLoop);
+        var stopLoop = new CancellationTokenSource();
+        options.MaxDegreeOfParallelism = 1;
+        options.CancellationToken = stopLoop.Token;
+        int loopCalls = 0;
+        Exception stopped = Catch.Run(() =>
+        {
+            Parallel.For(0, 1000, options, i =>
+            {
+                if (++loopCalls == 2)
+                    stopLoop.Cancel();
+            });
+        });
+        Check("cancel a running loop", stopped is OperationCanceledException && loopCalls == 2);
         End("Cancellation");
 
         // Fibers' own waits take a token too.
@@ -1373,12 +1492,12 @@ public static class Program
         start = Clock.Monotonic;
         Check("Sleep canceled", !await slept && Milliseconds(start) < 1000);
         Check("Sleep not canceled", await Task.Run(() => Fiber.Sleep(1, new CancellationTokenSource().Token)));
-        var ints = new Channel<int>();
+        var ints = Channel.CreateBounded<int>(0);
         tokens = new CancellationTokenSource(10);
-        Task<bool> gotOne = Task.Run(() => ints.Receive(out _, tokens.Token));
+        Task<bool> gotOne = Task.Run(() => ints.Reader.Read(out _, tokens.Token));
         Check("Receive canceled", !await gotOne);
-        Task<int> receiver = Task.Run(() => ints.Receive(out int v, new CancellationTokenSource().Token) ? v : -1);
-        Fiber.Spawn(ints, static ch => ch.Send(7));
+        Task<int> receiver = Task.Run(() => ints.Reader.Read(out int v, new CancellationTokenSource().Token) ? v : -1);
+        Fiber.Spawn(ints, static ch => ch.Writer.Write(7));
         Check("the channel still works", await receiver == 7);
         End("Fibers and tokens");
 
@@ -1449,60 +1568,72 @@ public static class Program
         End("PeriodicTimer");
 
         // Channels, async on both sides, and mixed with fibers.
-        var numbers = new Channel<int>(2);
+        var numbers = Channel.CreateBounded<int>(2);
         Task<int> consumed = Consume(numbers);
         await Produce(numbers);
-        Check("SendAsync and await foreach", await consumed == 55);
-        var rendezvous = new Channel<int>();
-        Task<int> pendingReceive = rendezvous.ReceiveAsync().AsTask();
-        Check("ReceiveAsync waits", !pendingReceive.IsCompleted);
-        await rendezvous.SendAsync(7);
-        Check("ReceiveAsync gets it", await pendingReceive == 7);
-        ValueTask sending = rendezvous.SendAsync(8);
-        Check("SendAsync waits for a receiver", !sending.IsCompleted);
-        Check("a fiber's Receive takes it", rendezvous.TryReceive(out int eight) && eight == 8);
+        Check("Writer.WriteAsync and await foreach", await consumed == 55);
+        var rendezvous = Channel.CreateBounded<int>(0);
+        Task<int> pendingReceive = rendezvous.Reader.ReadAsync().AsTask();
+        Check("Reader.ReadAsync waits", !pendingReceive.IsCompleted);
+        await rendezvous.Writer.WriteAsync(7);
+        Check("Reader.ReadAsync gets it", await pendingReceive == 7);
+        ValueTask sending = rendezvous.Writer.WriteAsync(8);
+        Check("Writer.WriteAsync waits for a receiver", !sending.IsCompleted);
+        Check("a fiber's Receive takes it", rendezvous.Reader.TryRead(out int eight) && eight == 8);
         await sending;
-        var fromFiber = new Channel<int>();
+        var fromFiber = Channel.CreateBounded<int>(0);
         Fiber.Spawn(fromFiber, static ch =>
         {
             for (int i = 1; i <= 5; i++)
-                ch.Send(i);
-            ch.Close();
+                ch.Writer.Write(i);
+            ch.Writer.Complete();
         });
         int total2 = 0;
-        while (await fromFiber.WaitToReceiveAsync())
-            while (fromFiber.TryReceive(out int value))
+        while (await fromFiber.Reader.WaitToReadAsync())
+            while (fromFiber.Reader.TryRead(out int value))
                 total2 += value;
-        Check("a fiber sends, WaitToReceiveAsync reads", total2 == 15);
-        var quiet = new Channel<int>();
-        Task<int> gaveUp2 = quiet.ReceiveAsync(new CancellationTokenSource(10).Token).AsTask();
+        Check("a fiber sends, Reader.WaitToReadAsync reads", total2 == 15);
+        var quiet = Channel.CreateBounded<int>(0);
+        Task<int> gaveUp2 = quiet.Reader.ReadAsync(new CancellationTokenSource(10).Token).AsTask();
         await ((Task)gaveUp2).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        Check("ReceiveAsync canceled", gaveUp2.IsCanceled);
-        Fiber.Spawn(quiet, static ch => ch.Send(9));
-        Check("the channel still works", await quiet.ReceiveAsync() == 9);
+        Check("Reader.ReadAsync canceled", gaveUp2.IsCanceled);
+        Fiber.Spawn(quiet, static ch => ch.Writer.Write(9));
+        Check("the channel still works", await quiet.Reader.ReadAsync() == 9);
 
         // A canceled wait that throws when read frees its reused task: the
         // next wait gets it (so the old ValueTask sees it running again),
         // rather than a new one each time.
         var cancelReceive = new CancellationTokenSource();
-        ValueTask<int> canceledReceive = quiet.ReceiveAsync(cancelReceive.Token);
+        ValueTask<int> canceledReceive = quiet.Reader.ReadAsync(cancelReceive.Token);
         cancelReceive.Cancel();
         Exception readCanceled = Catch.Run(() => canceledReceive.Result, out int _);
-        ValueTask<int> nextReceive = quiet.ReceiveAsync();
+        ValueTask<int> nextReceive = quiet.Reader.ReadAsync();
         Check("a canceled receive's task is reused", readCanceled is TaskCanceledException && !canceledReceive.IsCompleted);
-        Fiber.Spawn(quiet, static ch => ch.Send(10));
+        Fiber.Spawn(quiet, static ch => ch.Writer.Write(10));
         Check("and the next receive works", await nextReceive == 10);
-        var fullChannel = new Channel<int>(1);
-        fullChannel.Send(1);
+        var fullChannel = Channel.CreateBounded<int>(1);
+        fullChannel.Writer.Write(1);
         var cancelSend = new CancellationTokenSource();
-        ValueTask canceledSend = fullChannel.SendAsync(2, cancelSend.Token);
+        ValueTask canceledSend = fullChannel.Writer.WriteAsync(2, cancelSend.Token);
         cancelSend.Cancel();
         Exception sendCanceled = await Catch.RunAsync(async () => await canceledSend);
-        ValueTask nextSend = fullChannel.SendAsync(3);
+        ValueTask nextSend = fullChannel.Writer.WriteAsync(3);
         Check("a canceled send's task is reused", sendCanceled is TaskCanceledException && !canceledSend.IsCompleted);
-        Check("and the next send works", fullChannel.Receive(out int sent1) && sent1 == 1);
+        Check("and the next send works", fullChannel.Reader.Read(out int sent1) && sent1 == 1);
         await nextSend;
-        Check("in order", fullChannel.Receive(out int sent3) && sent3 == 3);
+        Check("in order", fullChannel.Reader.Read(out int sent3) && sent3 == 3);
+        // Manual continuations run inline. The accepted item must be in
+        // the ring before the writer can observe success.
+        var reentrant = Channel.CreateBounded<int>(1);
+        reentrant.Writer.TryWrite(1);
+        ValueTask queued = reentrant.Writer.WriteAsync(2);
+        int seenInCallback = 0;
+        queued.GetAwaiter().OnCompleted(() => reentrant.Reader.TryRead(out seenInCallback));
+        Check("publish before waking writer", reentrant.Reader.TryRead(out int previous)
+            && previous == 1 && seenInCallback == 2 && reentrant.Reader.Count == 0);
+        await queued;
+        await ChannelChecks();
+        ChannelScope();
         End("Channels, async");
 
         // Waits that loop forever allocate nothing per round: the timer and
@@ -1518,23 +1649,23 @@ public static class Program
             long timerBytes = GC.GetTotalAllocatedBytes() - allocated;
             Check($"timer loop: {timerBytes} bytes", timerBytes == 0);
         }
-        var pipe = new Channel<int>();
+        var pipe = Channel.CreateBounded<int>(0);
         Fiber.Spawn((pipe, rounds2 + 1), static s =>
         {
             for (int i = 0; i <= s.Item2; i++)
             {
                 Fiber.Yield();
-                s.pipe.Send(i);
+                s.pipe.Writer.Write(i);
             }
-            s.pipe.Close();
+            s.pipe.Writer.Complete();
         });
-        await pipe.ReceiveAsync(cancel.Token);
+        await pipe.Reader.ReadAsync(cancel.Token);
         allocated = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < rounds2 / 2; i++)
-            await pipe.ReceiveAsync(cancel.Token);
+            await pipe.Reader.ReadAsync(cancel.Token);
         long receiveBytes = GC.GetTotalAllocatedBytes() - allocated;
-        Check($"ReceiveAsync loop: {receiveBytes} bytes", receiveBytes == 0);
-        IAsyncEnumerator<int> each = pipe.ReceiveAllAsync(cancel.Token).GetAsyncEnumerator();
+        Check($"Reader.ReadAsync loop: {receiveBytes} bytes", receiveBytes == 0);
+        IAsyncEnumerator<int> each = pipe.Reader.ReadAllAsync(cancel.Token).GetAsyncEnumerator();
         await each.MoveNextAsync();
         allocated = GC.GetTotalAllocatedBytes();
         int left = 0;
@@ -1542,21 +1673,21 @@ public static class Program
             left++;
         long eachBytes = GC.GetTotalAllocatedBytes() - allocated;
         Check($"await foreach loop: {eachBytes} bytes, {left} values", eachBytes == 0 && left == rounds2 / 2);
-        var sink = new Channel<int>();
+        var sink = Channel.CreateBounded<int>(0);
         Fiber.Spawn((sink, rounds2), static s =>
         {
             for (int i = 0; i < s.Item2; i++)
             {
                 Fiber.Yield();
-                s.sink.Receive(out _);
+                s.sink.Reader.Read(out _);
             }
         });
-        await sink.SendAsync(0, cancel.Token);
+        await sink.Writer.WriteAsync(0, cancel.Token);
         allocated = GC.GetTotalAllocatedBytes();
         for (int i = 1; i < rounds2; i++)
-            await sink.SendAsync(i, cancel.Token);
+            await sink.Writer.WriteAsync(i, cancel.Token);
         long sendBytes = GC.GetTotalAllocatedBytes() - allocated;
-        Check($"SendAsync loop: {sendBytes} bytes", sendBytes == 0);
+        Check($"Writer.WriteAsync loop: {sendBytes} bytes", sendBytes == 0);
 
         // A reused task's ValueTask is awaited once; AsTask and Preserve keep it.
         using (var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1)))

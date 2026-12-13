@@ -35,12 +35,13 @@ start from what the code does.
 |---|---|
 | `Task.Run(work)` | Runs `work` on a new **fiber**, on the same thread. For another thread, `Task.RunOnThread(work)`. |
 | `new Thread(...)`, `ThreadPool.QueueUserWorkItem` | Not there. `Task.RunOnThread` for a call, `Parallel.For` for a loop. |
-| `Parallel.For(0, n, i => results[i] = F(i))` | `Parallel.For(0, n, state, static (s, i) => s.Results[i] = F(i))`: the one overload, with the state passed in, not captured. |
-| `Parallel.ForEach`, `Parallel.Invoke`, `ParallelOptions`, `AsParallel` over `IEnumerable` | Not there. `Parallel.For` over indexes; [`AsParallel()`](../memory/query-data.html) over a span. |
+| `Parallel.For(0, n, i => results[i] = F(i))` | The same. The explicit-state overload also accepts a static lambda. |
+| `Parallel.ForEach`, `Parallel.Invoke`, `ParallelOptions` | Supported for simple actions, with cancellation and a limit on the number of workers. |
+| `AsParallel` over `IEnumerable` | Use [`AsParallel()`](../memory/query-data.html) over a span. |
 | `Interlocked`, `Volatile` | The same. The full .NET 11 `Interlocked` (`And`, `Or`, `Read`, generic and reference `Exchange` and `CompareExchange`, every primitive type) comes with SDK 0.22.0; 0.21.0 has `Add`, `Increment`, `Decrement`, `Exchange` and `CompareExchange` on `int`, `long` and `nint`. |
 | `lock`, `Monitor.Enter`/`TryEnter`, `System.Threading.Lock` | The same, between threads and between fibers. No `Monitor.Wait` or `Pulse`. |
 | `SemaphoreSlim` | The same API, but for fibers and `async` methods on one thread: threads can't share one. |
-| `System.Threading.Channels` | lib's `Channel<T>`, for fibers and `async` on one thread, with other names (see [Await a channel](use-async-and-await.html#await-a-channel)). |
+| `System.Threading.Channels` | [Bounded and unbounded channels](use-async-and-await.html#await-a-channel) on one thread. |
 | `[ThreadStatic]` | The same ([below](#give-each-thread-its-own-variable)). |
 | An exception in an iteration becomes an `AggregateException` | It ends the program, whichever thread it's on. A `Catch.Run` inside the iteration catches as usual. |
 
@@ -53,7 +54,29 @@ threads, the same call runs the loop on one thread and gives the same answers (o
 it isn't there at all). So does UEFI: a program there runs on the one processor the firmware started it on, and
 `Parallel.ProcessorCount` is 1. `samples/Threads.cs` runs every example below.
 
-Give `For` the range, the state the iterations need, and a `static` lambda that takes both.
+Import `System.Threading.Tasks`. Use `For` for an index range, `ForEach` for a
+sequence and `Invoke` for independent actions. Set `MaxDegreeOfParallelism` to
+cap the number of workers, including the calling thread. A limit of one lets
+the two actions below update the same variable safely.
+
+<!-- sample: samples/Threads.cs parallel -->
+```csharp
+int[] values = new int[100];
+ParallelLoopResult loop = Parallel.For(0, values.Length, i => values[i] = i);
+int total = 0;
+Parallel.ForEach(values, n => Interlocked.Add(ref total, n));
+var options = new ParallelOptions { MaxDegreeOfParallelism = 1 };
+Parallel.Invoke(options, () => total++, () => total += 2);
+```
+
+`ForEach` indexes lists directly. For other sequences the caller fills a
+reusable batch of up to 256 items and waits for those iterations to finish
+before reading more. Pass a `ParallelOptions` with a `CancellationToken` to
+request cancellation. The loop joins its workers before reporting cancellation.
+There are no loop-state overloads, custom task schedulers or aggregate exceptions.
+
+To avoid capturing a variable, give `For` the range, the state the iterations
+need, and a `static` lambda that takes both.
 The sample uses `TestData` to allocate shared objects in an arena on the calling thread.
 `Main` destroys the arena after all the loops return.
 

@@ -170,7 +170,7 @@ sealed class Capture
         run.Go();
     }
 
-    static bool IsHandOff(string name) => name is "Task::RunOnThread" or "Parallel::For"
+    static bool IsHandOff(string name) => name is "Task::RunOnThread" or "Parallel::For" or "Parallel::ForEach"
         or "ParallelQuery`4::Where" or "ParallelQuery`4::Select";
 
     // ---- the changes ----
@@ -676,7 +676,12 @@ sealed class Capture
             // Parallel.For(from, to, state, body); Where/Select(body) or
             // (state, body), or a struct with an Invoke.
             V last = args[^1];
-            bool withState = callee.Name == "Parallel::For" || callee.ParameterCount == 2;
+            bool withState = callee.Name switch
+            {
+                "Parallel::For" => callee.ParameterCount == 4,
+                "Parallel::ForEach" => false,
+                _ => callee.ParameterCount == 2
+            };
             if (last.Kind == VKind.Delegate)
             {
                 if (_m.ResolveCallee(last.Token).Targets is not [var body])

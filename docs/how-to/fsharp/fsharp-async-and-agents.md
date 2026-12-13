@@ -15,7 +15,7 @@ same results; what differs is listed [below](#what-differs-from.net).
 ## Write a task
 
 A `task` starts at once and gives a `Task`; `let!` and `do!` wait for a `Task`, a `Task<'T>`, an
-`Async`, a `ValueTask` (a channel's `SendAsync`), `Task.Yield()` or what `ConfigureAwait` returns.
+`Async`, a `ValueTask` (a channel's `Writer.WriteAsync`), `Task.Yield()` or what `ConfigureAwait` returns.
 `let mutable` values work across a wait, as in .NET: the compiler keeps a value that a later step
 uses in a ref cell. .NET events work too: `timer.Elapsed.Add(fun _ -> ...)` subscribes, as in .NET.
 

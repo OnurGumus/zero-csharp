@@ -9,6 +9,7 @@ open System
 open System.IO
 open System.Threading
 open System.Threading.Tasks
+open System.Threading.Channels
 
 let mutable failures = 0
 let check (name: string) ok =
@@ -33,8 +34,8 @@ check "turns" (List.rev log.Value = [ 1; 2; 3; 1; 2; 3; 1; 2; 3 ])
 // A pipeline: one fiber produces numbers, one squares them, and one adds
 // them up. Receive returns false once its channel is closed and drained,
 // which ends each loop.
-let numbers = Channel<int>()
-let squares = Channel<int>()
+let numbers = FiberChannel<int>()
+let squares = FiberChannel<int>()
 let total = ref 0
 Fiber.Spawn((), fun () ->
     for i in 1 .. 100 do
@@ -192,8 +193,8 @@ let completeElsewhere (source: ThreadCompletionSource<int>) =
 let produce (channel: Channel<int>) =
     task {
         for i in 1 .. 10 do
-            do! channel.SendAsync(i)
-        channel.Close()
+            do! channel.Writer.WriteAsync(i)
+        channel.Writer.Complete()
     }
 
 let consume (channel: Channel<int>) =
@@ -201,9 +202,9 @@ let consume (channel: Channel<int>) =
         let mutable sum = 0
         let mutable more = true
         while more do
-            let! waiting = channel.WaitToReceiveAsync()
+            let! waiting = channel.Reader.WaitToReadAsync()
             let mutable value = 0
-            if waiting && channel.TryReceive(&value) then sum <- sum + value
+            if waiting && channel.Reader.TryRead(&value) then sum <- sum + value
             else more <- waiting
         return sum
     }
@@ -289,7 +290,7 @@ let main =
         // docs:end
         printfn "from another thread: %d" answer
 
-        let channel = Channel<int>()
+        let channel = Channel.CreateBounded<int>(0)
         let sent = produce channel
         let! sum = consume channel
         do! sent

@@ -51,7 +51,9 @@ namespace System.Threading
     /// <summary>Cancels the tokens it hands out: Cancel, or CancelAfter a delay.</summary>
     public class CancellationTokenSource : IDisposable
     {
-        bool _canceled;
+        // Parallel workers may poll this flag. Callback registration and
+        // cancellation still belong to the source's own thread.
+        volatile bool _canceled;
         // Callbacks, the latest first.
         internal Registration? _callbacks;
         // CancelAfter's timer, on Task.Delay's list; or, for a source made

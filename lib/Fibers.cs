@@ -1094,7 +1094,7 @@ public static partial class Fiber
         ReleaseInterrupts(mask);
     }
 
-    // Blocks the current fiber until Wake. Called by Channel with the fiber
+    // Blocks the current fiber until Wake. Called by FiberChannel with the fiber
     // already on its list of waiters. Returns what Wake was told.
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static bool Park(string operation)
@@ -1262,7 +1262,7 @@ public static partial class Fiber
 /// A queue that fibers pass values through: Send waits while it's full,
 /// Receive while it's empty. Capacity 0 makes every Send wait for a Receive.
 /// </summary>
-public sealed partial class Channel<T>
+public sealed class FiberChannel<T>
 {
     readonly T[] _items;
     int _head, _count;
@@ -1272,24 +1272,63 @@ public sealed partial class Channel<T>
     // A value moves straight into or out of a slot, so a woken fiber finds its
     // work done and nothing can take its place in the meantime.
     unsafe Fiber.Record* _senders, _receivers;
-    // Async methods waiting (lib/ChannelAsync.cs), once ReceiveAsync,
-    // SendAsync or WaitToReceiveAsync has had to wait. Fibers waiting go
-    // first. Behind an abstract class, so a program that never uses them
-    // links none of their code (on a C64, every KB counts).
-    AsyncWaiters? _async;
+    // Only System.Threading.Channels installs these hooks. A fiber-only
+    // program (in particular SmallChannels on the C64) links no task code.
+    readonly AsyncWaiters? _async;
 
     internal abstract class AsyncWaiters
     {
         internal abstract bool HasSender { get; }
         internal abstract bool HasReceiver { get; }
-        internal abstract bool Give(T value);       // to a waiting ReceiveAsync: true if one took it
-        internal abstract bool Take(out T value);   // from a waiting SendAsync: true if there was one
-        internal abstract void Available();        // a value is ready: WaitToReceiveAsync's wake
+        internal abstract bool Give(T value);
+        internal abstract bool Take(out T value);
+        internal abstract void Readable();
+        internal abstract void Writable();
+        internal abstract void Refill();
         internal abstract void Closed();
     }
 
+    internal FiberChannel(int capacity, AsyncWaiters waiters) : this(capacity) => _async = waiters;
+
+    internal bool CanSend
+    {
+        get
+        {
+            unsafe
+            {
+                return !_closed && (_count < Capacity || _receivers != null
+                    || (_async != null && _async.HasReceiver));
+            }
+        }
+    }
+
+    internal bool CanReceive
+    {
+        get { unsafe { return _count > 0 || _senders != null || (_async != null && _async.HasSender); } }
+    }
+
+    internal bool TryPeek(out T value)
+    {
+        if (_count != 0)
+        {
+            value = _items[_head];
+            return true;
+        }
+        unsafe
+        {
+            // SAFETY: the sender's slot stays on its stack while parked.
+            if (_senders != null)
+            {
+                value = *(T*)_senders->Slot;
+                return true;
+            }
+        }
+        value = default!;
+        return false;
+    }
+
     /// <summary>A channel that holds up to <paramref name="capacity"/> values before Send waits.</summary>
-    public Channel(int capacity = 0)
+    public FiberChannel(int capacity = 0)
     {
         Capacity = capacity < 0 ? 0 : capacity;
         _items = new T[Capacity < 1 ? 1 : Capacity];
@@ -1312,7 +1351,7 @@ public sealed partial class Channel<T>
     public void Send(T value)
     {
         if (_closed)
-            Environment.FailFast("Channel.Send: the channel is closed");
+            Environment.FailFast("FiberChannel.Send: the channel is closed");
         unsafe
         {
             // SAFETY: the waiter lists hold parked fibers' records, alive
@@ -1329,16 +1368,16 @@ public sealed partial class Channel<T>
             if (_count < Capacity)
             {
                 Push(value);
-                _async?.Available();
+                _async?.Readable();
                 return;
             }
             Fiber.Record* current = Fiber.CurrentRecord;
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
             Append(ref _senders, current);
-            _async?.Available(); // capacity 0: a value waits to be taken
-            if (!Fiber.Park("Channel.Send: the channel is full, and only a fiber can wait"))
-                Environment.FailFast("Channel.Send: the channel was closed while sending");
+            _async?.Readable(); // capacity 0: a value waits to be taken
+            if (!Fiber.Park("FiberChannel.Send: the channel is full, and only a fiber can wait"))
+                Environment.FailFast("FiberChannel.Send: the channel was closed while sending");
         }
     }
 
@@ -1361,10 +1400,8 @@ public sealed partial class Channel<T>
                     Push(*(T*)sender->Slot);
                     Fiber.Wake(sender, true);
                 }
-                else if (_async != null && _async.Take(out T next))
-                {
-                    Push(next);
-                }
+                else
+                    _async?.Refill();
                 return true;
             }
             if (_senders != null)
@@ -1389,14 +1426,16 @@ public sealed partial class Channel<T>
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref slot);
             Append(ref _receivers, current);
-            bool got = Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
+            _async?.Writable();
+            bool got = Fiber.Park("FiberChannel.Receive: the channel is empty, and only a fiber can wait");
             value = slot;
             return got;
 #else
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
             Append(ref _receivers, current);
-            return Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
+            _async?.Writable();
+            return Fiber.Park("FiberChannel.Receive: the channel is empty, and only a fiber can wait");
 #endif
         }
     }
@@ -1427,7 +1466,7 @@ public sealed partial class Channel<T>
                 return Receive(out value);
             Fiber.Record* current = Fiber.CurrentRecord;
             if (current == null)
-                Environment.FailFast("Channel.Receive: the channel is empty, and only a fiber can wait");
+                Environment.FailFast("FiberChannel.Receive: the channel is empty, and only a fiber can wait");
             value = default!;
 #if ZERO_DOTNET
             T slot = default!; // as in Receive(out T)
@@ -1436,10 +1475,11 @@ public sealed partial class Channel<T>
             current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
 #endif
             Append(ref _receivers, current);
+            _async?.Writable();
             var waiter = new CanceledReceiver(this, current);
             bool received;
             using (cancellationToken.Register(s_cancelReceive, waiter))
-                received = Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
+                received = Fiber.Park("FiberChannel.Receive: the channel is empty, and only a fiber can wait");
 #if ZERO_DOTNET
             value = slot;
 #endif
@@ -1449,7 +1489,7 @@ public sealed partial class Channel<T>
 
     // A fiber waiting in Receive(out, token): canceling takes it off the
     // waiters and wakes it with false, unless a sender got to it first.
-    sealed class CanceledReceiver(Channel<T> channel, Fiber.Record* fiber)
+    sealed class CanceledReceiver(FiberChannel<T> channel, Fiber.Record* fiber)
     {
         public void Cancel()
         {
@@ -1477,11 +1517,8 @@ public sealed partial class Channel<T>
     /// <summary>Takes a value if one is ready, without waiting. False when there's none.</summary>
     public bool TryReceive(out T value)
     {
-        unsafe
-        {
-            if (_count > 0 || _senders != null || (_async != null && _async.HasSender))
-                return Receive(out value);
-        }
+        if (CanReceive)
+            return Receive(out value);
         value = default!;
         return false;
     }
@@ -1506,9 +1543,10 @@ public sealed partial class Channel<T>
         _async?.Closed();
     }
 
-    void Push(T value)
+    // Also called by the async waiter list after a buffered read frees a slot.
+    internal void Push(T value)
     {
-        _items[(_head + _count) % _items.Length] = value;
+        _items[WorkBounds.Slot(_head, _count, _items.Length)] = value;
         _count++;
     }
 
@@ -1516,7 +1554,7 @@ public sealed partial class Channel<T>
     {
         T value = _items[_head];
         _items[_head] = default!;
-        _head = (_head + 1) % _items.Length;
+        _head = WorkBounds.Next(_head, _items.Length);
         _count--;
         return value;
     }
@@ -1557,7 +1595,7 @@ public sealed partial class Channel<T>
 // One ring of bytes, allocated once, so a pipe never holds more than its
 // capacity however fast one side runs ahead: the writer waits for the reader.
 // Waiters are woken together and check again, rather than being handed
-// their bytes as Channel's are: a write can be bigger than the ring, so it
+// their bytes as FiberChannel's are: a write can be bigger than the ring, so it
 // goes in as room appears, and a woken fiber that finds the room taken by
 // another simply waits again. Writes from several fibers can interleave
 // where one waits partway through.

@@ -1176,7 +1176,7 @@ run_all() {
     fi
 
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a
-    # canceled token, ReceiveAsync on a closed channel, a timer's reused
+    # canceled token, ReadAsync on a closed channel, a timer's reused
     # ValueTask a second time, a throw in an async void method, and one in
     # async Main after an await, releasing a full semaphore, and an async
     # method busy past Fiber.WatchdogMilliseconds must end the program with a

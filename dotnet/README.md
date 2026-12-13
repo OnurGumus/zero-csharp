@@ -51,7 +51,9 @@ re-declares a .NET type (`NetTypes.props` lists them), so `Task`, `Stream` and `
 - `Task.Run` runs on the thread pool, in parallel with the program, and so do the callbacks of
   .NET's timers.
 - An `await`'s continuation comes back to the program's own thread, but not onto a fiber: a call
-  that waits as a fiber does (`Channel.Receive`) stops the program there. Do it from a fiber.
+  that waits as a fiber does (`FiberChannel.Receive`) stops the program there. Do it from a fiber.
+- `System.Threading.Channels` uses .NET's implementation. `FiberChannel<T>` remains available
+  for blocking handoffs between fibers.
 - `lib/`'s members that .NET's sockets lack (`NetworkStream.Error`, `TryConnect`) aren't there.
 
 ## How lib/ runs on .NET

@@ -52,6 +52,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 /// <summary>
 /// One step of a <see cref="ParallelQuery{TIn, TItems, T, TStage}"/>: builds a query

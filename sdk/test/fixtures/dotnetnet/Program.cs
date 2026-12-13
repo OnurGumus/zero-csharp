@@ -31,7 +31,7 @@ static class Program
         // lib/'s own: fibers and a channel, and an arena. With .NET's tasks,
         // the code after an await isn't on a fiber, so what waits on a
         // channel is one: two fibers here, and Fiber.Run runs them.
-        var channel = new Channel<int>(2);
+        var channel = new FiberChannel<int>(2);
         var total = new int[1];
         Fiber.Spawn(channel, static ch =>
         {

@@ -34,7 +34,8 @@ PAGES = [
     ('RefDict.cs', ['RefDict'], 'refdict', 'Hash map with unmanaged keys and reference values.'),
     ('Regex.cs', ['Regex', 'RegexMatch', 'RegexGroups', 'RegexGroup', 'RegexMatches', 'RegexSplit', 'RegexOptions'], 'regex', 'Regular expressions compiled into an arena, matched in linear time.'),
     ('Seq.cs', ['Seq', 'Query'], 'seq', 'Allocation-free query operators over spans: Where, Select, Sum, ...'),
-    ('Threads.cs', ['Parallel'], 'parallel', 'Loops whose iterations run on every processor.'),
+    ('ChannelAsync.cs', ['Channel', 'ChannelReader', 'ChannelWriter', 'ChannelClosedException'], 'channels', 'Bounded and unbounded channels for one fiber scheduler.'),
+    ('Threads.cs', ['Parallel', 'ParallelOptions', 'ParallelLoopResult'], 'parallel', 'Loops whose iterations run on every processor.'),
     ('Str.cs', ['Str', 'MemoryExtensions'], 'str', 'Parsing, comparing and arena strings; span and string operations.'),
     ('StrBuilder.cs', ['StrBuilder'], 'strbuilder', 'Growable string buffer in an arena.'),
     ('Out.cs', ['Out'], 'out', 'Buffered, UTF-8 standard output with $"..." formatting.'),
@@ -282,7 +283,8 @@ def collect(path, wanted):
             public[indent] = documented
             for deeper in [k for k in owners if k > indent]:
                 del owners[deeper], public[deeper]
-            if documented:
+            if documented and key not in found:
+                # A factory and its generic type share a page and a name.
                 found[key] = (decl[3] or '').strip() + decl[4], doc_markdown(comment, f'{path.name}:{index + 1}'), []
             comment = []
             continue

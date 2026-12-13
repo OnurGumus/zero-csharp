@@ -66,9 +66,9 @@ compiles.
 | `Task`, `async`/`await`, `Task.Run`, `Task.Delay` | The same, on fibers in one thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
 | `new Thread(...)` | No `Thread`; `Task.RunOnThread` | [Another thread](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) |
 | `Thread.Sleep` | `Fiber.Sleep`, or `await Task.Delay` | [Sleep](../how-to/concurrency/use-fibers.html#sleep) |
-| `Parallel.For` | `Parallel.For(from, to, state, body)` | [Run in parallel](../how-to/concurrency/run-in-parallel.html) |
+| `Parallel.For`, `ForEach`, `Invoke` | The same, plus `Parallel.For(from, to, state, body)` | [Run in parallel](../how-to/concurrency/run-in-parallel.html) |
 | `lock`, `Interlocked`, `Monitor`, `SemaphoreSlim` | The same | [Lock shared data](../how-to/concurrency/run-in-parallel.html#lock-shared-data) |
-| `System.Threading.Channels` | `lib/`'s `Channel<T>`, its own API | [Channels](../how-to/concurrency/use-fibers.html#pass-values-through-channels) |
+| `System.Threading.Channels` | Bounded and unbounded channels on one thread | [Channels](../how-to/concurrency/use-async-and-await.html#await-a-channel) |
 | `CancellationToken`, `TimeProvider` | The same | [Cancel](../how-to/concurrency/use-async-and-await.html#cancel) |
 | `System.Threading.Timer`, `PeriodicTimer` | The same | [Fire on a timer](../how-to/concurrency/use-async-and-await.html#fire-on-a-timer) |
 

@@ -11,8 +11,8 @@ namespace SmallChannelsSample;
 
 public sealed class Pipe
 {
-    public Channel<int> Numbers = new Channel<int>(2);
-    public Channel<int> Squares = new Channel<int>();
+    public FiberChannel<int> Numbers = new FiberChannel<int>(2);
+    public FiberChannel<int> Squares = new FiberChannel<int>();
     public int Total;
 }
 
@@ -75,7 +75,7 @@ public static class Program
         End("Channels");
 
         // Outside a fiber, TryReceive takes what's there without waiting.
-        var buffer = new Channel<int>(3);
+        var buffer = new FiberChannel<int>(3);
         Fiber.Spawn(buffer, static b =>
         {
             b.Send(7);

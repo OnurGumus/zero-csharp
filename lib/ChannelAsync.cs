@@ -1,129 +1,201 @@
-// Channel<T>'s async side, after .NET's ChannelReader/ChannelWriter:
-//
-//   await foreach (int value in channel.ReceiveAllAsync())   // until closed
-//       ...
-//   while (await channel.WaitToReceiveAsync())               // the same, by hand
-//       while (channel.TryReceive(out int value))
-//           ...
-//   int one = await channel.ReceiveAsync();                  // ends the program if closed
-//   await channel.SendAsync(42);                             // waits while full
-//
-// An async method waiting on a channel costs no fiber: it's a task in the
-// channel's lists, completed by the Send or Receive that serves it. Those
-// tasks are reused (one per waiter at a time, freed once its result is
-// read), so a loop that awaits a channel allocates nothing: as in .NET, the
-// ValueTask can be awaited once (AsTask() gives a Task to keep). Fibers
-// and async methods can share a channel; when both wait, the fibers are
-// served first. Waits take a CancellationToken; a canceled one leaves the
-// lists, and awaiting it ends the program as .NET's OperationCanceledException
-// would (see lib/Cancellation.cs).
-//
-// Not on WebAssembly, which has no fibers.
-
-using System;
+// Channels belong to one fiber scheduler. FiberChannel owns the bounded
+// ring and parked fibers. Async operations wait as reusable tasks instead.
+// A zero-capacity channel pairs readers and writers directly, as in .NET 11.
 using System.Collections.Generic;
-using System.Threading;
 using System.Threading.Tasks;
 
-public sealed partial class Channel<T>
-{
-    /// <summary>
-    /// Receives the next value, waiting (without a fiber) while the channel is
-    /// empty. Awaiting it ends the program if the channel is closed and empty
-    /// (as .NET's ReadAsync throws): ReceiveAllAsync and WaitToReceiveAsync
-    /// stop at the end instead.
-    /// </summary>
-    public ValueTask<T> ReceiveAsync(CancellationToken cancellationToken = default)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return ValueTask.FromCanceled<T>(cancellationToken);
-        if (TryReceive(out T value))
-            return new ValueTask<T>(value);
-        if (_closed)
-            throw new InvalidOperationException("The channel has been closed.");
-        return new ValueTask<T>(Waiters().AddReceiver(cancellationToken));
+namespace System.Threading.Channels;
 
+/// <summary>Creates channels for fibers and async methods on one thread.</summary>
+public static class Channel
+{
+    /// <summary>Writers wait when full. With zero slots each write waits for a reader.</summary>
+    public static Channel<T> CreateBounded<T>(int capacity)
+    {
+        if (capacity < 0)
+            throw new ArgumentOutOfRangeException(nameof(capacity));
+        return new Channel<T>(capacity, false);
     }
 
-    /// <summary>
-    /// Sends <paramref name="value"/>, waiting (without a fiber) while the
-    /// channel is full. Sending on a closed channel, or closing it while a
-    /// send waits, ends the program, as Send does.
-    /// </summary>
-    public ValueTask SendAsync(T value, CancellationToken cancellationToken = default)
+    /// <summary>Buffers as many items as writers supply.</summary>
+    public static Channel<T> CreateUnbounded<T>() => new Channel<T>(0, true);
+}
+
+/// <summary>A FIFO with separate reading and writing ends.</summary>
+public sealed class Channel<T>
+{
+    internal Channel(int capacity, bool unbounded)
     {
-        if (_closed)
-            Environment.FailFast("Channel.SendAsync: the channel is closed");
+        var state = new ChannelWaiters<T>(capacity, unbounded);
+        Reader = new ChannelReader<T>(state);
+        Writer = new ChannelWriter<T>(state);
+    }
+
+    /// <summary>The end that receives items.</summary>
+    public ChannelReader<T> Reader { get; }
+    /// <summary>The end that produces items.</summary>
+    public ChannelWriter<T> Writer { get; }
+    /// <summary>Pass a channel to a consumer that takes only its reader.</summary>
+    public static implicit operator ChannelReader<T>(Channel<T> channel) => channel.Reader;
+    /// <summary>Pass a channel to a producer that takes only its writer.</summary>
+    public static implicit operator ChannelWriter<T>(Channel<T> channel) => channel.Writer;
+}
+
+/// <summary>A write after completion or a read after the last item.</summary>
+public class ChannelClosedException : InvalidOperationException
+{
+    const string Closed = "The channel has been closed.";
+    /// <summary>Uses the default channel-closed message.</summary>
+    public ChannelClosedException() : base(Closed) { }
+    /// <summary>Uses the supplied message.</summary>
+    public ChannelClosedException(string? message) : base(message) { }
+    /// <summary>Keeps the producer failure as the inner exception.</summary>
+    public ChannelClosedException(Exception? innerException) : base(Closed, innerException) { }
+    /// <summary>Keeps both the message and the producer failure.</summary>
+    public ChannelClosedException(string? message, Exception? innerException) : base(message, innerException) { }
+}
+
+/// <summary>The writing end of a channel.</summary>
+public sealed class ChannelWriter<T>
+{
+    readonly ChannelWaiters<T> _state;
+    internal ChannelWriter(ChannelWaiters<T> state) => _state = state;
+
+    /// <summary>Writes without waiting. False when full or completed.</summary>
+    public bool TryWrite(T item)
+    {
+        if (!_state.Queue.CanSend)
+            return false;
+        _state.Queue.Send(item);
+        return true;
+    }
+
+    /// <summary>Writes from a fiber, parking it until there is room.</summary>
+    public void Write(T item) => _state.Queue.Send(item);
+
+    /// <summary>Waits for room and writes one item. Completion rejects a pending write.</summary>
+    public ValueTask WriteAsync(T item, CancellationToken cancellationToken = default)
+    {
         if (cancellationToken.IsCancellationRequested)
             return ValueTask.FromCanceled(cancellationToken);
-        bool receiverWaits;
-        unsafe { receiverWaits = _receivers != null; } // SAFETY: a plain read
-        if (receiverWaits || (_async != null && _async.HasReceiver) || _count < Capacity)
-        {
-            Send(value); // doesn't wait
+        if (TryWrite(item))
             return default;
-        }
-        ChannelWaiters<T> waiters = Waiters();
-        Task sent = waiters.AddSender(value, cancellationToken);
-        var result = new ValueTask(sent);
-        waiters.Available(); // capacity 0: a value waits to be taken
+        if (_state.Queue.IsClosed)
+            return new ValueTask(FaultedTask.Of<VoidResult>(_state.ClosedError()));
+        var result = new ValueTask(_state.AddSender(item, cancellationToken));
+        _state.Readable(); // a rendezvous writer is itself a source of data
         return result;
     }
 
-    /// <summary>
-    /// Waits (without a fiber) until a value can be received: true then, false
-    /// once the channel is closed and empty. TryReceive takes the value.
-    /// </summary>
-    public ValueTask<bool> WaitToReceiveAsync(CancellationToken cancellationToken = default)
+    /// <summary>Waits for a chance to write. Returns false after normal completion.</summary>
+    public ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
             return ValueTask.FromCanceled<bool>(cancellationToken);
-        bool senderWaits;
-        unsafe { senderWaits = _senders != null; } // SAFETY: a plain read
-        if (_count > 0 || senderWaits || (_async != null && _async.HasSender))
+        if (_state.Queue.CanSend)
             return new ValueTask<bool>(true);
-        if (_closed)
-            return new ValueTask<bool>(false);
-        return new ValueTask<bool>(Waiters().AddWaiter(cancellationToken));
+        return _state.Wait(true, cancellationToken);
     }
 
-    /// <summary>Every value, for `await foreach`, until the channel is closed and empty.</summary>
-    public IAsyncEnumerable<T> ReceiveAllAsync(CancellationToken cancellationToken = default) => new ReceiveAll(this, cancellationToken);
-
-    ChannelWaiters<T> Waiters()
+    /// <summary>Stops writes. Readers can still drain the buffer.</summary>
+    public bool TryComplete(Exception? error = null)
     {
-        if (_async is ChannelWaiters<T> waiters)
-            return waiters;
-        waiters = new ChannelWaiters<T>();
-        _async = waiters;
-        return waiters;
+        if (_state.Queue.IsClosed)
+            return false;
+        _state.Error = error;
+        _state.Queue.Close();
+        return true;
     }
 
-    // await foreach's enumerator, by hand rather than an async method, so a
-    // loop allocates nothing: the task it hands out is reused for every
-    // step, and it waits on WaitToReceiveAsync's as a continuation itself.
-    // A continuation, not a plain observer: it runs from the dispatcher's
-    // queue, never inside the Send that woke it (which hasn't parked yet).
-    sealed class ReceiveAll(Channel<T> channel, CancellationToken token) : System.Runtime.CompilerServices.Continuation, IAsyncEnumerable<T>, IAsyncEnumerator<T>
+    /// <summary>Stops writes. Throws ChannelClosedException if already completed.</summary>
+    public void Complete(Exception? error = null)
     {
-        [ScopeSafe("the enumerator's own reusable task, made by the `await foreach` that owns the enumerator ReceiveAllAsync just made", nameof(MoveNextAsync))]
+        if (!TryComplete(error))
+            throw new ChannelClosedException();
+    }
+}
+
+/// <summary>The reading end of a channel.</summary>
+public sealed class ChannelReader<T>
+{
+    readonly ChannelWaiters<T> _state;
+    internal ChannelReader(ChannelWaiters<T> state) => _state = state;
+
+    /// <summary>True. This reader reports its buffered item count.</summary>
+    public bool CanCount => true;
+    /// <summary>The number of buffered items, excluding pending writes.</summary>
+    public int Count => _state.Count;
+    /// <summary>True. This reader supports looking at the next item.</summary>
+    public bool CanPeek => true;
+    /// <summary>Looks at the next available item without removing it or waking its writer.</summary>
+    public bool TryPeek(out T item) => _state.TryPeek(out item);
+    /// <summary>Finishes after completion and the last read. Carries any producer error.</summary>
+    public Task Completion => _state.Completion;
+    /// <summary>Takes an available item without waiting.</summary>
+    public bool TryRead(out T item) => _state.Queue.TryReceive(out item);
+
+    /// <summary>Reads from a fiber, parking it until there is data or the channel ends.</summary>
+    public bool Read(out T item, CancellationToken cancellationToken = default) =>
+        _state.Queue.Receive(out item, cancellationToken);
+
+    /// <summary>Waits for one item. Fails with ChannelClosedException after the last.</summary>
+    public ValueTask<T> ReadAsync(CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled<T>(cancellationToken);
+        if (TryRead(out T item))
+            return new ValueTask<T>(item);
+        if (_state.Queue.IsClosed)
+            return new ValueTask<T>(FaultedTask.Of<T>(_state.ClosedError()));
+        var result = new ValueTask<T>(_state.AddReceiver(cancellationToken));
+        _state.Writable();
+        return result;
+    }
+
+    /// <summary>Waits for a chance to read. Returns false after a clean end.</summary>
+    public ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled<bool>(cancellationToken);
+        if (_state.Queue.CanReceive)
+            return new ValueTask<bool>(true);
+        return _state.Wait(false, cancellationToken);
+    }
+
+    /// <summary>Yields items until the writer completes and the buffer is empty.</summary>
+    public IAsyncEnumerable<T> ReadAllAsync(CancellationToken cancellationToken = default) =>
+        new ReadAll(this, cancellationToken);
+
+    sealed class ReadAll(ChannelReader<T> reader, CancellationToken token) : IAsyncEnumerable<T>
+    {
+        public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            if (!token.CanBeCanceled)
+                return new Enumerator(reader, cancellationToken, null);
+            if (!cancellationToken.CanBeCanceled || token == cancellationToken)
+                return new Enumerator(reader, token, null);
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellationToken);
+            return new Enumerator(reader, linked.Token, linked);
+        }
+    }
+
+    // Resume through the dispatcher, never inside the writer that woke us.
+    sealed class Enumerator(ChannelReader<T> channel, CancellationToken token,
+        CancellationTokenSource? linked) : System.Runtime.CompilerServices.Continuation, IAsyncEnumerator<T>
+    {
+        [ScopeSafe("the enumerator's own reusable task, made by the await foreach that owns it", nameof(MoveNextAsync))]
         Task<bool>? _next;
         ValueTask<bool> _waiting;
 
         public T Current { get; private set; } = default!;
 
-        public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
-        {
-            if (cancellationToken.CanBeCanceled)
-                token = cancellationToken;
-            return this;
-        }
-
         public ValueTask<bool> MoveNextAsync()
         {
-            if (channel.TryReceive(out T value))
+            if (token.IsCancellationRequested)
+                return ValueTask.FromCanceled<bool>(token);
+            if (channel.TryRead(out T item))
             {
-                Current = value;
+                Current = item;
                 return new ValueTask<bool>(true);
             }
             if (_next == null)
@@ -135,64 +207,118 @@ public sealed partial class Channel<T>
             return next;
         }
 
-        // Takes a value, or waits until there may be one.
         void Step()
         {
             while (true)
             {
-                if (channel.TryReceive(out T value))
+                _waiting = channel.WaitToReadAsync(token);
+                if (!_waiting.IsCompleted)
                 {
-                    Current = value;
-                    _next!.TrySetResult(true);
+                    _waiting._task!.AddObserver(this);
                     return;
                 }
-                ValueTask<bool> wait = channel.WaitToReceiveAsync(token);
-                if (!wait.IsCompleted)
-                {
-                    _waiting = wait;
-                    wait._task!.AddObserver(this);
+                if (Advance())
                     return;
-                }
-                if (!Ended(wait))
-                    continue;
-                return;
             }
         }
 
-        // WaitToReceiveAsync's task completed (and the dispatcher got to us).
         internal override void Resume()
         {
-            if (!Ended(_waiting))
+            if (!Advance())
                 Step();
         }
 
-        // Reads a finished WaitToReceiveAsync: true if that ends the step
-        // (closed, or canceled), having completed _next.
-        bool Ended(ValueTask<bool> wait)
+        // Another reader may have won between notification and dispatch.
+        bool Advance()
         {
-            if (wait.IsCanceled)
+            if (_waiting.IsCanceled || _waiting.IsFaulted)
             {
-                wait.AsTask(); // frees it
-                _next!.Complete(true);
-                return true;
+                Task task = _waiting._task!;
+                Exception error = task.Failure!;
+                task.Release();
+                _next!.Fail(error);
             }
-            if (wait.Result)
+            else if (!_waiting.Result)
+                _next!.TrySetResult(false);
+            else if (channel.TryRead(out T item))
+            {
+                Current = item;
+                _next!.TrySetResult(true);
+            }
+            else
                 return false;
-            _next!.TrySetResult(false);
             return true;
         }
 
-        public ValueTask DisposeAsync() => default;
+        public ValueTask DisposeAsync()
+        {
+            linked?.Dispose();
+            return default;
+        }
     }
 }
 
-// The async methods waiting on one channel, each a task in a list, in order.
-// Every node made is kept (Spare) and reused once its result has been read.
-sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
+// Each waiter is reusable once its ValueTask has been consumed. Keep the
+// nodes and cancellation callbacks in the channel's allocator, even if the
+// first operation of a kind happens inside a shorter-lived object scope.
+sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
+#if !ZERO_DOTNET
+    , IHasCollectionHome
+#endif
 {
+#if !ZERO_DOTNET
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+#endif
+    internal readonly FiberChannel<T> Queue;
+    readonly Queue<T>? _unbounded;
+    internal Exception? Error;
+    Task? _completion;
+
+    internal ChannelWaiters(int capacity, bool unbounded)
+    {
+        Queue = new FiberChannel<T>(capacity, this);
+        if (unbounded)
+            _unbounded = new Queue<T>();
+    }
+
+    internal int Count => _unbounded?.Count ?? Queue.Count;
+    internal bool TryPeek(out T item)
+    {
+        if (_unbounded != null)
+            return _unbounded.TryPeek(out item);
+        // A rendezvous has Count == 0 even when a pending writer can be read.
+        if (Queue.TryPeek(out item))
+            return true;
+        if (_senders == null)
+            return false;
+        item = _senders.Value;
+        return true;
+    }
+
+    internal Exception ClosedError() =>
+        Error is OperationCanceledException ? Error : new ChannelClosedException(Error);
+
+    internal Task Completion
+    {
+        get
+        {
+            if (_completion == null)
+            {
+#if !ZERO_DOTNET
+                using var home = _home.Enter();
+#endif
+                _completion = new Task();
+                if (Queue.IsClosed && Count == 0)
+                    Drained();
+            }
+            return _completion;
+        }
+    }
+
     Receiver? _receivers, _receiversTail, _spareReceivers;
     Sender? _senders, _sendersTail, _spareSenders;
-    Waiter? _waiters, _spareWaiters;
+    Waiter? _readable, _writable, _spareWaiters;
 
     sealed class Receiver : Task<T>
     {
@@ -213,20 +339,24 @@ sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
 
     sealed class Waiter : Task<bool>
     {
+        internal bool Writing;
         internal Waiter? Next, Spare;
         internal CancellationTokenRegistration Registration;
         internal Registration? OnCancel;
         internal ChannelWaiters<T>? Owner;
     }
 
-    internal override bool HasSender => _senders != null;
-    internal override bool HasReceiver => _receivers != null;
+    internal override bool HasSender => _senders != null || _unbounded?.Count > 0;
+    internal override bool HasReceiver => _receivers != null || _unbounded != null;
 
     // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
     static readonly Action<object?> s_cancelReceiver = static o => { var r = (Receiver)o!; r.Owner!.Cancel(r); };
 
     internal Task<T> AddReceiver(CancellationToken token)
     {
+#if !ZERO_DOTNET
+        using var home = _home.Enter();
+#endif
         Receiver? r = _spareReceivers;
         while (r != null && !(r.IsCompleted && !r.Owned))
             r = r.Spare;
@@ -259,6 +389,9 @@ sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
 
     internal Task AddSender(T value, CancellationToken token)
     {
+#if !ZERO_DOTNET
+        using var home = _home.Enter();
+#endif
         Sender? s = _spareSenders;
         while (s != null && !(s.IsCompleted && !s.Owned))
             s = s.Spare;
@@ -290,8 +423,14 @@ sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
     // As above: made by the static constructor (scripts/static-stores).
     static readonly Action<object?> s_cancelWaiter = static o => { var w = (Waiter)o!; w.Owner!.Cancel(w); };
 
-    internal Task<bool> AddWaiter(CancellationToken token)
+    internal ValueTask<bool> Wait(bool writing, CancellationToken token)
     {
+        if (Queue.IsClosed)
+            return Error == null ? new ValueTask<bool>(false) : new ValueTask<bool>(FaultedTask.Of<bool>(Error));
+        ref Waiter? list = ref (writing ? ref _writable : ref _readable);
+#if !ZERO_DOTNET
+        using var home = _home.Enter();
+#endif
         Waiter? w = _spareWaiters;
         while (w != null && !(w.IsCompleted && !w.Owned))
             w = w.Spare;
@@ -304,22 +443,29 @@ sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
         {
             w.Reset();
         }
-        w.Next = _waiters;
-        _waiters = w;
+        w.Writing = writing;
+        w.Next = list;
+        list = w;
         if (token.CanBeCanceled)
         {
             w.OnCancel ??= new Registration(null, null, s_cancelWaiter, w);
             w.Owner = this;
             w.Registration = token.Attach(w.OnCancel);
         }
-        return w;
+        return new ValueTask<bool>(w);
     }
 
     internal override bool Give(T value)
     {
         Receiver? r = _receivers;
         if (r == null)
-            return false;
+        {
+            if (_unbounded == null)
+                return false;
+            _unbounded.Enqueue(value);
+            Readable();
+            return true;
+        }
         _receivers = r.Next;
         if (_receivers == null)
             _receiversTail = null;
@@ -331,53 +477,112 @@ sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
 
     internal override bool Take(out T value)
     {
-        Sender? s = _senders;
-        if (s == null)
+        if (_unbounded != null)
+        {
+            bool read = _unbounded.TryDequeue(out value);
+            if (read && Queue.IsClosed && _unbounded.Count == 0)
+                Drained();
+            return read;
+        }
+        if (_senders == null)
         {
             value = default!;
             return false;
         }
-        _senders = s.Next;
-        if (_senders == null)
-            _sendersTail = null;
-        s.Next = null;
+        Sender s = RemoveSender();
         value = s.Value;
         s.Value = default!;
-        Unregister(ref s.Registration);
         s.Complete();
         return true;
     }
 
-    internal override void Available()
+    internal override void Refill()
     {
-        Waiter? w = _waiters;
-        _waiters = null;
+        if (Queue.IsClosed)
+        {
+            if (Queue.Count == 0)
+                Drained();
+        }
+        else if (_senders == null)
+            Writable();
+        else
+        {
+            // A manual OnCompleted callback runs inline and can read or
+            // complete this channel. Publish the item before calling it.
+            Sender s = RemoveSender();
+            Queue.Push(s.Value);
+            s.Value = default!;
+            s.Complete();
+        }
+    }
+
+    Sender RemoveSender()
+    {
+        Sender s = _senders!;
+        _senders = s.Next;
+        if (_senders == null)
+            _sendersTail = null;
+        s.Next = null;
+        Unregister(ref s.Registration);
+        return s;
+    }
+
+    internal override void Readable() => Signal(ref _readable, true);
+    internal override void Writable() => Signal(ref _writable, true);
+
+    void Signal(ref Waiter? list, bool ready)
+    {
+        Waiter? w = list;
+        list = null;
         while (w != null)
         {
             Waiter? next = w.Next;
             w.Next = null;
             Unregister(ref w.Registration);
-            w.TrySetResult(true);
+            if (!ready && Error != null)
+                w.Fail(Error);
+            else
+                w.TrySetResult(ready);
             w = next;
         }
     }
 
     internal override void Closed()
     {
-        if (_receivers != null)
-            Environment.FailFast("Channel.ReceiveAsync: the channel was closed while receiving (ReceiveAllAsync and WaitToReceiveAsync stop at the end instead)");
-        if (_senders != null)
-            Environment.FailFast("Channel.SendAsync: the channel was closed while sending");
-        Waiter? w = _waiters;
-        _waiters = null;
-        while (w != null)
+        // Detach the writes before publishing any failures. An inline
+        // callback must not find another rejected write via TryRead.
+        Sender? senders = _senders;
+        _senders = _sendersTail = null;
+        while (_receivers != null)
         {
-            Waiter? next = w.Next;
-            w.Next = null;
-            Unregister(ref w.Registration);
-            w.TrySetResult(false);
-            w = next;
+            Receiver r = _receivers;
+            _receivers = r.Next;
+            r.Next = null;
+            Unregister(ref r.Registration);
+            r.Fail(ClosedError());
         }
+        _receiversTail = null;
+        while (senders != null)
+        {
+            Sender s = senders;
+            senders = s.Next;
+            s.Next = null;
+            s.Value = default!;
+            Unregister(ref s.Registration);
+            s.Fail(ClosedError());
+        }
+        Signal(ref _writable, false);
+        if (Count == 0)
+            Drained();
+    }
+
+    void Drained()
+    {
+        Signal(ref _readable, false);
+        if (Error != null)
+            _completion?.Fail(Error);
+        else
+            _completion?.Complete();
     }
 
     static void Unregister(ref CancellationTokenRegistration registration)
@@ -427,12 +632,13 @@ sealed class ChannelWaiters<T> : Channel<T>.AsyncWaiters
 
     void Cancel(Waiter w)
     {
+        ref Waiter? list = ref (w.Writing ? ref _writable : ref _readable);
         Waiter? previous = null;
-        for (Waiter? at = _waiters; at != null; previous = at, at = at.Next)
+        for (Waiter? at = list; at != null; previous = at, at = at.Next)
             if (at == w)
             {
                 if (previous == null)
-                    _waiters = w.Next;
+                    list = w.Next;
                 else
                     previous.Next = w.Next;
                 w.Next = null;
