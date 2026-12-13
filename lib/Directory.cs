@@ -10,6 +10,7 @@
 
 #nullable enable annotations
 using System;
+using System.Diagnostics.Contracts;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -34,6 +35,7 @@ public static class Directory
 
     internal static void Make(string full)
     {
+        Contract.Requires(!string.IsNullOrEmpty(full));
         ReadOnlySpan<char> path = full;
         if (Path.IsSeparator(path[^1]) && path.Length > Path.GetPathRoot(path).Length)
             path = path[..^1];
@@ -57,6 +59,8 @@ public static class Directory
     /// <summary>Renames a directory without replacing an existing destination.</summary>
     public static void Move(string sourceDirName, string destDirName)
     {
+        Contract.Requires(!string.IsNullOrEmpty(sourceDirName));
+        Contract.Requires(!string.IsNullOrEmpty(destDirName));
         ArgumentException.ThrowIfNullOrEmpty(sourceDirName);
         ArgumentException.ThrowIfNullOrEmpty(destDirName);
         string from = File.CheckPath(sourceDirName);

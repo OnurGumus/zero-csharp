@@ -357,9 +357,11 @@ taken as not null, since F# can't make them null (but with `Unchecked.defaultof`
 
 `Path.Join` allocates one string for up to three parts. The length calculation
 must include the separators it inserts and reject lengths that would overflow.
-`PathJoinFits` checks the same calculation used by `Path.Join` against a
-64-bit sum for every nonnegative combination of three `int` lengths and both
-separator decisions. It also verifies that the calculation allocates nothing.
+`PathBounds.JoinedLength` requires nonnegative lengths and promises the exact
+length or `-1` if the string would be too long. `PathJoinFits` checks two
+successive calls against a 64-bit sum for every nonnegative combination of
+three `int` lengths and both separator decisions. It also verifies that the
+calculation allocates nothing.
 
 ```bash
 scripts/prove/check.sh PathJoinFits

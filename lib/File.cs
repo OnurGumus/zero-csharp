@@ -31,6 +31,7 @@
 
 #nullable enable annotations
 using System;
+using System.Diagnostics.Contracts;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -350,15 +351,16 @@ public partial struct File
     // ---- whole files ----------------------------------------------------------
 
     /// <summary>
-    /// Whether a file exists at the path: not a directory (following symbolic
-    /// links). On DOS, UEFI and microcontrollers, whether it can be opened for
+    /// Whether the path names a file or dangling link. A link to a directory
+    /// counts as a directory. On DOS, UEFI and microcontrollers, whether it can be opened for
     /// reading.
     /// </summary>
     public static bool Exists(ReadOnlySpan<char> path)
     {
         if (FileSystem.HasCalls)
-            return FileSystem.Stat(path, true, out FileSystem.Status status) == FileError.None
-                && (status.Mode & FileSystem.TypeMask) != FileSystem.TypeDirectory;
+            return !path.IsEmpty && !Path.IsSeparator(path[^1])
+                && FileSystem.EntryStatus(path, out FileSystem.Status status) == FileError.None
+                && !status.IsDirectory;
         File file = OpenRead(path);
         if (!file.IsOpen)
             return false;
@@ -396,7 +398,7 @@ public partial struct File
         {
             Length = status.Size,
             IsDirectory = (status.Mode & FileSystem.TypeMask) == FileSystem.TypeDirectory,
-            LastWriteUnixMilliseconds = status.UnixMilliseconds,
+            LastWriteUnixMilliseconds = Clock.FloorDivide(status.UnixTicks, TimeSpan.TicksPerMillisecond),
         };
         return error;
     }
@@ -419,6 +421,8 @@ public partial struct File
 
     static void Transfer(string sourceFileName, string destFileName, bool overwrite, bool move)
     {
+        Contract.Requires(!string.IsNullOrEmpty(sourceFileName));
+        Contract.Requires(!string.IsNullOrEmpty(destFileName));
         ArgumentException.ThrowIfNullOrEmpty(sourceFileName);
         ArgumentException.ThrowIfNullOrEmpty(destFileName);
         string from = CheckPath(sourceFileName);
@@ -453,7 +457,10 @@ public partial struct File
             return FileError.IsADirectory;
         if (FileSystem.Stat(to, false, out FileSystem.Status existing) == FileError.None)
         {
-            if (!overwrite)
+            // Unix rename permits two names for the same inode, including
+            // a case-only rename. Compare the links themselves, unlike Copy.
+            if (!overwrite && (OperatingSystem.IsWindows() || Mos6502.IsProcessor
+                || !FileSystem.SameFile(from, to, follow: false)))
                 return FileError.AlreadyExists;
             if ((existing.Mode & FileSystem.TypeMask) == FileSystem.TypeDirectory)
                 return FileError.IsADirectory;
@@ -475,7 +482,7 @@ public partial struct File
         File source = OpenRead(from, out FileError error);
         if (!source.IsOpen)
             return error;
-        if (overwrite && (from.SequenceEqual(to) || (!Mos6502.IsProcessor && FileSystem.SameFile(from, to))))
+        if (overwrite && (from.SequenceEqual(to) || (!Mos6502.IsProcessor && FileSystem.SameFile(from, to, follow: true))))
         {
             unsafe { source.Close(); } // SAFETY: local, not used again.
             return FileError.AlreadyExists;
@@ -805,6 +812,8 @@ public partial struct File
     /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
     public static void WriteAllBytes(string path, byte[] bytes)
     {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(bytes != null);
         CheckPath(path); // as .NET: the path's checks come first
         if (bytes == null)
             throw new ArgumentNullException(nameof(bytes));
@@ -865,6 +874,8 @@ public partial struct File
     // path as it is.
     internal static string CheckPath(string path)
     {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));

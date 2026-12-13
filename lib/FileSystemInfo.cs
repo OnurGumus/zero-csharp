@@ -1,5 +1,6 @@
 #nullable enable annotations
 using System;
+using System.Diagnostics.Contracts;
 using System.IO;
 
 /// <summary>A path with cached information about a file or directory. Refresh reads it again.</summary>
@@ -8,11 +9,12 @@ public abstract class FileSystemInfo
     readonly string _original;
     readonly bool _directory;
     FileError _error;
-    FileStatus _status;
+    FileSystem.Status _status;
     bool _loaded;
 
     internal FileSystemInfo(string path, bool directory)
     {
+        Contract.Requires(!string.IsNullOrEmpty(path));
         _original = path;
         _directory = directory;
         FullName = File.CheckPath(path);
@@ -30,7 +32,15 @@ public abstract class FileSystemInfo
     public string Name { get; }
 
     /// <summary>The extension, including its dot.</summary>
-    public string Extension => Path.GetExtension(Name);
+    public string Extension
+    {
+        get
+        {
+            for (int i = FullName.Length - 1; i >= 0 && !Path.IsSeparator(FullName[i]); i--)
+                if (FullName[i] == '.') return FullName.Substring(i);
+            return string.Empty;
+        }
+    }
 
     /// <summary>Whether the path exists and is of the requested kind.</summary>
     public bool Exists
@@ -45,11 +55,14 @@ public abstract class FileSystemInfo
     /// <summary>Updates the cached information, including whether the path exists.</summary>
     public void Refresh()
     {
-        _error = File.GetInfo(FullName, out _status);
+        ReadOnlySpan<char> path = FullName;
+        if (Path.IsSeparator(path[^1]) && path.Length > Path.GetPathRoot(path).Length)
+            path = path[..^1];
+        _error = FileSystem.EntryStatus(path, out _status);
         _loaded = true;
     }
 
-    internal FileStatus Status
+    internal FileSystem.Status Status
     {
         get
         {
@@ -65,9 +78,9 @@ public abstract class FileSystemInfo
     {
         get
         {
-            FileStatus status = Status;
+            FileSystem.Status status = Status;
             return _error == FileError.None
-                ? DateTimeOffset.FromUnixTimeMilliseconds(status.LastWriteUnixMilliseconds).UtcDateTime
+                ? DateTime.UnixEpoch.AddTicks(status.UnixTicks)
                 : DateTime.FromFileTimeUtc(0);
         }
     }
@@ -86,15 +99,22 @@ public abstract class FileSystemInfo
 public sealed class FileInfo : FileSystemInfo
 {
     /// <summary>Describes the given file.</summary>
-    public FileInfo(string fileName) : base(fileName ?? throw new ArgumentNullException(nameof(fileName)), false) { }
+    public FileInfo(string fileName) : base(CheckFileName(fileName), false) { }
+
+    static string CheckFileName(string fileName)
+    {
+        Contract.Requires(fileName != null);
+        ArgumentNullException.ThrowIfNull(fileName);
+        return fileName;
+    }
 
     /// <summary>The number of bytes in the file.</summary>
     public long Length
     {
         get
         {
-            FileStatus status = Status;
-            return Exists ? status.Length : throw File.Missing(FullName);
+            FileSystem.Status status = Status;
+            return Exists ? status.Size : throw File.Missing(FullName);
         }
     }
 

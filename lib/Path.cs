@@ -14,6 +14,7 @@
 
 #nullable enable annotations
 using System;
+using System.Diagnostics.Contracts;
 using System.Runtime.InteropServices;
 
 /// <summary>Functions on paths, as text: their parts, joining them, and tidying them up.</summary>
@@ -58,7 +59,14 @@ public static class Path
         => IsEmpty(path) || path.Length == RootLength(path) ? null : Separators(GetDirectoryName(path.AsSpan()));
 
     static bool IsEmpty(string path)
-        => string.IsNullOrEmpty(path) || (FileSystem.Backslashes && string.IsNullOrWhiteSpace(path));
+        => string.IsNullOrEmpty(path) || (FileSystem.Backslashes && OnlySpaces(path));
+
+    static bool OnlySpaces(ReadOnlySpan<char> path)
+    {
+        foreach (char c in path)
+            if (c != ' ') return false;
+        return true;
+    }
 
     // String results normalize separators without resolving "." or "..".
     static string Separators(ReadOnlySpan<char> path)
@@ -149,6 +157,8 @@ public static class Path
     /// <summary>Combines paths, starting over at a rooted second path.</summary>
     public static string Combine(string path1, string path2)
     {
+        Contract.Requires(path1 != null);
+        Contract.Requires(path2 != null);
         ArgumentNullException.ThrowIfNull(path1);
         ArgumentNullException.ThrowIfNull(path2);
         return Combine(path1.AsSpan(), path2.AsSpan());
@@ -157,6 +167,9 @@ public static class Path
     /// <summary>Combines three paths.</summary>
     public static string Combine(string path1, string path2, string path3)
     {
+        Contract.Requires(path1 != null);
+        Contract.Requires(path2 != null);
+        Contract.Requires(path3 != null);
         ArgumentNullException.ThrowIfNull(path1);
         ArgumentNullException.ThrowIfNull(path2);
         ArgumentNullException.ThrowIfNull(path3);
@@ -368,6 +381,8 @@ public static class Path
     /// <summary>The path made absolute and normalized against the current directory.</summary>
     public static string GetFullPath(string path)
     {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));
@@ -377,23 +392,55 @@ public static class Path
     /// <summary>The path made absolute, preserving a trailing separator.</summary>
     public static string GetFullPath(ReadOnlySpan<char> path)
     {
-        int root = RootLength(path);
-        string full;
-        if (root == 0)
-            full = Normalize(Combine(Directory.GetCurrentDirectory(), path));
-        else if (FileSystem.System == SystemKind.Windows && root == 1)
-            full = Normalize(Join(GetPathRoot(Directory.GetCurrentDirectory()), path));
-        else if (FileSystem.System == SystemKind.Windows && root == 2 && path[1] == ':')
-        {
-            string current = Directory.GetCurrentDirectory();
-            string drive = new string(path[..2]);
-            full = Normalize(Combine(current.StartsWith(drive, StringComparison.OrdinalIgnoreCase)
-                ? current : drive + "\\", path[2..]));
-        }
-        else
-            full = Normalize(path);
+        if (OperatingSystem.IsWindows())
+            return WindowsFullPath(path);
+        string full = RootLength(path) == 0
+            ? Normalize(Combine(Directory.GetCurrentDirectory(), path)) : Normalize(path);
         return !path.IsEmpty && IsSeparator(path[^1]) && !IsSeparator(full[^1])
             ? full + Separator.ToString() : full;
+    }
+
+#if ZERO_DOTNET
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+#else
+    [DllImport("*")]
+#endif
+    static unsafe extern uint GetFullPathNameW(char* path, uint size, char* buffer, nint filePart);
+
+    // Windows keeps a separate current directory for each drive. Let the
+    // system resolve drive-relative names and normalize ordinary paths.
+    static string WindowsFullPath(ReadOnlySpan<char> path)
+    {
+        Contract.Requires(!OnlySpaces(path));
+        if (OnlySpaces(path))
+            throw new ArgumentException("The path is empty.", nameof(path));
+        if (path.StartsWith(@"\\?\".AsSpan()) || path.StartsWith(@"\??\".AsSpan()))
+            return new string(path);
+        if (path.Length >= 32767)
+            throw new System.IO.PathTooLongException("The path is too long.");
+        Span<char> name = path.Length < 260 ? stackalloc char[260] : new char[path.Length + 1];
+        path.CopyTo(name);
+        name[path.Length] = '\0';
+        Span<char> buffer = stackalloc char[260];
+        while (true)
+        {
+            uint length;
+            unsafe
+            {
+                // SAFETY: name is terminated, and size counts UTF-16 units
+                // in the pinned output buffer, including its terminator.
+                fixed (char* n = name)
+                fixed (char* b = buffer)
+                    length = GetFullPathNameW(n, (uint)buffer.Length, b, 0);
+            }
+            if (length == 0)
+                throw new System.IO.IOException("Could not resolve the full path.");
+            if (length < buffer.Length)
+                return new string(buffer[..(int)length]);
+            if (length > 32767)
+                throw new System.IO.PathTooLongException("The path is too long.");
+            buffer = new char[(int)length];
+        }
     }
 
     /// <summary>The temporary directory, with a trailing separator.</summary>
@@ -420,6 +467,8 @@ public static class Path
     /// <summary>How to reach path from the directory relativeTo, or the full path on another drive.</summary>
     public static string GetRelativePath(string relativeTo, string path)
     {
+        Contract.Requires(!string.IsNullOrEmpty(relativeTo));
+        Contract.Requires(!string.IsNullOrEmpty(path));
         ArgumentException.ThrowIfNullOrEmpty(relativeTo);
         ArgumentException.ThrowIfNullOrEmpty(path);
         string from = GetFullPath(relativeTo);

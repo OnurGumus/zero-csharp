@@ -368,7 +368,7 @@ static int stat_windows(const char *path, unsigned char *out, int follow)
     *(i64 *)(out + 48) = (i64)(((u64)data.size_high << 32) | data.size_low);
     // 100-nanosecond intervals since 1601 to seconds and nanoseconds since 1970.
     u64 ticks = ((u64)data.written.high << 32) | data.written.low;
-    u64 since1970 = ticks - 116444736000000000ull;
+    i64 since1970 = (i64)ticks - 116444736000000000ll;
     *(i64 *)(out + 88) = (i64)(since1970 / 10000000);
     *(i64 *)(out + 96) = (i64)(since1970 % 10000000 * 100);
     return 0;

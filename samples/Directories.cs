@@ -54,6 +54,34 @@ public static class Program
         return same;
     }
 
+    // Use the BCL to create the links and to read the timestamp at the
+    // precision supported by the underlying file system.
+    static bool LinkMetadata()
+    {
+#if ZERO_DOTNET
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            const string file = "dirs.tmp/notes.txt", link = "dirs.tmp/link";
+            const string hard = "dirs.tmp/hard", moved = "dirs.tmp/moved";
+            System.IO.File.SetLastWriteTimeUtc(file, DateTime.UnixEpoch.AddTicks(123456789));
+            if (new FileInfo(file).LastWriteTimeUtc != System.IO.File.GetLastWriteTimeUtc(file))
+                return false;
+            System.IO.File.CreateHardLink(hard, file);
+            File.Move(file, hard);
+            System.IO.File.CreateSymbolicLink(link, "hard");
+            if (new FileInfo(link).Length != 4 || File.GetInfo(link, out FileStatus target) != FileError.None
+                || target.Length != 5) return false;
+            File.Delete(hard);
+            if (!new FileInfo(link).Exists || !File.Exists(link)) return false;
+            File.Move(link, moved);
+            bool ok = !File.Exists(link) && new FileInfo(moved).Length == 4;
+            File.Delete(moved);
+            return ok;
+        }
+#endif
+        return true;
+    }
+
     public static int Main()
     {
         Directory.Delete("dirs.tmp".AsSpan(), recursive: true); // left by an earlier run
@@ -89,6 +117,9 @@ public static class Program
         Is("a directory", File.GetInfo("dirs.tmp/logs", out FileStatus folder), FileError.None);
         Check("is a directory", folder.IsDirectory);
         Is("missing", File.GetInfo("dirs.tmp/none", out _), FileError.NotFound);
+        Check("link metadata", LinkMetadata());
+        Check("directory extension", new DirectoryInfo("folder.ext/").Extension == "");
+        Check("trailing dot", new FileInfo("file.").Extension == (OperatingSystem.IsWindows() ? "" : "."));
         Section("Info");
 
         File.WriteAllText("dirs.tmp/snö☃.txt", "x");
@@ -187,6 +218,11 @@ public static class Program
         Check("missing cwd", Throws<DirectoryNotFoundException>(() => Directory.SetCurrentDirectory("dirs.tmp/none")));
         Check("invalid path", Throws<ArgumentException>(() => File.Delete("")));
         Check("null path", Throws<ArgumentNullException>(() => Directory.CreateDirectory(null)));
+        Check("null file name", Throws<ArgumentNullException>(() => new FileInfo(null)));
+        Check("null path part", Throws<ArgumentNullException>(() => Path.Combine("a", null)));
+        Check("empty source", Throws<ArgumentException>(() => File.Move("", "target")));
+        Check("empty destination", Throws<ArgumentException>(() => Directory.Move("source", "")));
+        Check("embedded null", Throws<ArgumentException>(() => Path.GetFullPath("a\0b")));
         File.Delete("dirs.tmp/none");
         info.Refresh();
         Check("refresh", info.Length == 1);
@@ -212,6 +248,12 @@ public static class Program
         Check("sibling path", Path.GetRelativePath("a/b", "a/bb") == Path.Join("..", "bb"));
         Check("trailing separator", Path.GetRelativePath("a/.", "a/b/../c/") == "c" + Path.Separator.ToString()
             && Path.GetRelativePath("a/b", "a/") == "..");
+        const string extended = @"\\?\C:\a\..\b";
+        Check("extended path", !OperatingSystem.IsWindows() || Path.GetFullPath(extended) == extended);
+        Check("spaces", !OperatingSystem.IsWindows() || Throws<ArgumentException>(() => Path.GetFullPath("   ")));
+        string cwd = Directory.GetCurrentDirectory();
+        Check("drive relative", !OperatingSystem.IsWindows() || cwd[1] != ':'
+            || Path.GetFullPath(cwd[..2] + "notes.txt") == Path.Join(cwd, "notes.txt"));
         Section("Streams and paths");
 
         Is("delete a full directory", Directory.Delete("dirs.tmp/logs".AsSpan()), FileError.NotEmpty);
