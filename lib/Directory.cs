@@ -34,7 +34,10 @@ public static class Directory
 
     internal static void Make(string full)
     {
-        FileError error = CreateDirectory(full.AsSpan());
+        ReadOnlySpan<char> path = full;
+        if (Path.IsSeparator(path[^1]) && path.Length > Path.GetPathRoot(path).Length)
+            path = path[..^1];
+        FileError error = CreateDirectory(path);
         if (error != FileError.None)
             throw File.Failure(full, error, true);
     }

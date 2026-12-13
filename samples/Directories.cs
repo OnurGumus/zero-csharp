@@ -179,7 +179,11 @@ public static class Program
         Check("directory as file", Throws<UnauthorizedAccessException>(() => File.Delete("dirs.tmp/logs")));
         Check("missing source", Throws<FileNotFoundException>(() => File.Move("dirs.tmp/none", "dirs.tmp/x")));
         Check("missing target parent", Throws<DirectoryNotFoundException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/none/x")));
-        Check("copy onto self", Throws<IOException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/./notes.txt", true)) && Holds("dirs.tmp/notes.txt", "x"));
+        // The span overload passes the two spellings straight to the system.
+        // Check the file identity even on WASI, where we cannot catch a throw.
+        Check("copy onto self", File.Copy("dirs.tmp/notes.txt".AsSpan(), "dirs.tmp/./notes.txt", true) == FileError.AlreadyExists
+            && Throws<IOException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/./notes.txt", true))
+            && Holds("dirs.tmp/notes.txt", "x"));
         Check("missing cwd", Throws<DirectoryNotFoundException>(() => Directory.SetCurrentDirectory("dirs.tmp/none")));
         Check("invalid path", Throws<ArgumentException>(() => File.Delete("")));
         Check("null path", Throws<ArgumentNullException>(() => Directory.CreateDirectory(null)));

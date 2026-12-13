@@ -50,6 +50,8 @@ static int to_glibc_stat(int result, const unsigned char *mac, unsigned char *ou
         return result;
     unsigned mode = *(const unsigned short *)(mac + 4);
     memset(out, 0, 128);
+    memcpy(out, mac, 4);             // st_dev, zero-extended
+    memcpy(out + 8, mac + 8, 8);     // st_ino
     memcpy(out + 16, &mode, 4);
     memcpy(out + 48, mac + 96, 8);
     memcpy(out + 88, mac + 48, 16);

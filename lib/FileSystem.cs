@@ -342,6 +342,39 @@ static class FileSystem
         }
     }
 
+    // Two different paths can name the same file. Check before Copy opens
+    // its target with "w", which would truncate the source too. Keep this
+    // separate from Status so ordinary stat calls never need a Windows handle.
+    internal static bool SameFile(ReadOnlySpan<char> from, ReadOnlySpan<char> to)
+        => Identity(to, out ulong device, out ulong number)
+            && Identity(from, out ulong otherDevice, out ulong otherNumber)
+            && device == otherDevice && number == otherNumber;
+
+    static bool Identity(ReadOnlySpan<char> path, out ulong device, out ulong number)
+    {
+        device = number = 0;
+        Span<byte> name = stackalloc byte[PathRoom(path)];
+        if (ToC(path, name) < 0)
+            return false;
+        Span<byte> buffer = stackalloc byte[256];
+        // glibc x64 uses version 1. On Windows 1 requests the file ID.
+        int version = System == SystemKind.LinuxX64 || System == SystemKind.Windows ? 1 : 0;
+        unsafe
+        {
+            // SAFETY: name is terminated. Both glibc layouts put st_dev
+            // and st_ino in the first 16 bytes of their stat buffer.
+            fixed (byte* n = name)
+            fixed (byte* b = buffer)
+            {
+                if (__xstat64(version, n, b) != 0)
+                    return false;
+                device = *(ulong*)b;
+                number = *(ulong*)(b + 8);
+            }
+        }
+        return true;
+    }
+
     // ---- directory entries ----------------------------------------------------
 
     // readdir64's struct dirent64: d_type at 18, d_name from 19.

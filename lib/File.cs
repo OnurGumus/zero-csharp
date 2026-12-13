@@ -425,15 +425,15 @@ public partial struct File
         string to = CheckPath(destFileName);
         if (move && !Exists(from))
             throw Missing(from);
-        if (string.Equals(from, to, FileSystem.Backslashes ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-            && Exists(from))
-        {
-            if (move) return;
-            throw Failure(to, FileError.AlreadyExists, true);
-        }
+        if (move && from == to)
+            return;
         FileError error = move ? Move(from.AsSpan(), to, overwrite) : Copy(from.AsSpan(), to, overwrite);
         if (error != FileError.None)
         {
+            if (!move && error == FileError.AlreadyExists && overwrite)
+                throw new IOException(string.Concat("The process cannot access the file '", to, "' because it is being used by another process."));
+            if (!move && Directory.Exists(to) && Exists(from))
+                throw new IOException(string.Concat("The target file '", to, "' is a directory, not a file."));
             bool destination = error == FileError.AlreadyExists || Exists(from);
             throw Failure(destination ? to : from, error, destination);
         }
@@ -475,6 +475,11 @@ public partial struct File
         File source = OpenRead(from, out FileError error);
         if (!source.IsOpen)
             return error;
+        if (overwrite && (from.SequenceEqual(to) || (!Mos6502.IsProcessor && FileSystem.SameFile(from, to))))
+        {
+            unsafe { source.Close(); } // SAFETY: local, not used again.
+            return FileError.AlreadyExists;
+        }
         File target = Open(to, 'w', !overwrite, out error);
         if (!target.IsOpen)
         {
