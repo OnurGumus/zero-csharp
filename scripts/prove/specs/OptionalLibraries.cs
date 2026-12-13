@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
 using System.Net.Http;
@@ -41,5 +42,42 @@ static class OptionalLibraries
         int length = high < 0 ? -1 : ChunkSize.AppendChunkDigit(high, next & 15, remaining);
         long expected = (long)prefix * 256 + next;
         return expected > remaining ? length == -1 : length == expected;
+    }
+}
+
+static class DatabaseSpecs
+{
+    [Prove]
+    static bool DatabaseTerminatorFits(int bytes)
+    {
+        Prove.Assume(bytes >= 0);
+        int size = System.Data.DatabaseBounds.BufferSize(bytes);
+        if (size < 0) return bytes == int.MaxValue;
+        return checked(bytes + 1) == size && bytes < size;
+    }
+
+    [Prove]
+    static bool DatabaseColumnFits(int ordinal, int count)
+    {
+        Prove.Assume(count >= 0);
+        if (!System.Data.DatabaseBounds.ValidColumn(ordinal, count))
+            return ordinal < 0 || ordinal >= count;
+        return checked(ordinal + 1) <= count && ordinal >= 0;
+    }
+
+    [Prove]
+    static bool DatabaseIsolation(int raw)
+    {
+        var level = (IsolationLevel)raw;
+        bool standard = level == IsolationLevel.ReadUncommitted ||
+            level == IsolationLevel.ReadCommitted || level == IsolationLevel.RepeatableRead ||
+            level == IsolationLevel.Serializable;
+        var sqlite = Microsoft.Data.Sqlite.SqliteIsolation.Effective(level);
+        var pg = Npgsql.PgIsolation.Effective(level);
+        if (level == IsolationLevel.Unspecified)
+            return sqlite == IsolationLevel.Serializable && pg == IsolationLevel.ReadCommitted;
+        if (standard) return sqlite == IsolationLevel.Serializable && pg == level;
+        return sqlite == IsolationLevel.Chaos &&
+            pg == (level == IsolationLevel.Snapshot ? level : IsolationLevel.Chaos);
     }
 }

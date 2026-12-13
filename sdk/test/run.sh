@@ -10,6 +10,7 @@
 #         ZERO_HOSTS                      the host packages to expect (default: all,
 #                                         "linux-x64 linux-arm64 win-x64"); also passed to pack.sh
 #
+#         ZERO_TEST_POSTGRES               optional disposable database connection string
 # Exit code: the number of failed tests.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -555,6 +556,45 @@ test_optional_libraries() {
         if ! grep -q 'passed' "$LOG"; then fail "$name" "$app did not finish"; return; fi
     done
     pass "$name"
+}
+
+# The database packages link against the host's sqlite3 and libpq.
+test_database() {
+    local name="SQLite" dir app
+    case "$HOST_OS" in
+        Darwin) local ZeroLibraryPath=${ZeroLibraryPath:-"/opt/homebrew/opt/sqlite/lib;/opt/homebrew/opt/libpq/lib"}
+                export ZeroLibraryPath
+                if [ ! -f /opt/homebrew/opt/sqlite/lib/libsqlite3.dylib ] && [ -z "${ZERO_TEST_POSTGRES:-}" ]; then
+                    skip "$name" "install sqlite with Homebrew"; return
+                fi ;;
+        Linux)  if ! compgen -G '/usr/lib/*/libsqlite3.so' >/dev/null && [ ! -e /usr/lib64/libsqlite3.so ] &&
+                    [ -z "${ZeroLibraryPath:-}" ] && [ -z "${ZERO_TEST_POSTGRES:-}" ]; then
+                    skip "$name" "install libsqlite3-dev"; return
+                fi ;;
+        *) skip "$name" "needs Linux or macOS"; return ;;
+    esac
+    local provider config
+    for provider in sqlite postgres; do
+        config=false
+        if [ "$provider" = postgres ]; then
+            name="PostgreSQL"
+            if [ -z "${ZERO_TEST_POSTGRES:-}" ]; then
+                skip "$name" "set ZERO_TEST_POSTGRES to a disposable database"; return
+            fi
+            config=true
+        fi
+        for app in database databasefs; do
+            dir=$(fixture "$app" "$provider-$app")
+            if ! run_in "$dir" "$provider-$app-build" build -p:TestPostgres="$config"; then
+                fail "$name" "$app failed to build"; return
+            fi
+            LOG=$WORK/$provider-$app-run.log
+            if ! (cd "$dir" && run_limited 90 "$LOG" "bin/Debug/$TFM/$app") || ! grep -q 'database passed' "$LOG"; then
+                fail "$name" "$app failed"; return
+            fi
+        done
+        pass "$name"
+    done
 }
 
 test_optional_wasm() {
@@ -4150,7 +4190,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    optional_libraries optional_wasm
+    optional_libraries optional_wasm database
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
