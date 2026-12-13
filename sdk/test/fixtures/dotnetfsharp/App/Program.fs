@@ -10,6 +10,18 @@ printfn "on .NET"
 printfn "on zero"
 #endif
 
+#if ZERO_DOTNET_BCL
+// A zero F# executable opts into the context when it loads ZeroLib.Net.
+Fiber.Spawn(0, fun _ -> Fiber.Yield()) |> ignore
+Fiber.Run()
+let own = System.Environment.CurrentManagedThreadId
+let resumed = task {
+    do! Task.Yield()
+    return System.Environment.CurrentManagedThreadId
+}
+if resumed.Result <> own then failwith "the continuation left the main thread"
+#endif
+
 // The library's task, awaited here: one Task type for both.
 let total: Task<int> = totalArea [ Circle 1; Square 2; Circle 3 ]
 printfn "total %d" total.Result

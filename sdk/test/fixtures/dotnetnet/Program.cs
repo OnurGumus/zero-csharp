@@ -45,6 +45,9 @@ static class Program
                 s.total[0] += square;
         });
         Fiber.Run();
+        await Task.Yield();
+        if (Environment.CurrentManagedThreadId != own)
+            return 1;
         Console.WriteLine($"sum of squares {total[0]}");
 
         Arena arena = Arena.Create(4096, "test");

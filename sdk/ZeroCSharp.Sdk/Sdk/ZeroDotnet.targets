@@ -198,6 +198,11 @@
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('OSX')) and !Exists('$(ZeroDotnetDir)native/osx/libzerocompat.dylib')"
            Text="This build of ZeroCSharp.Sdk has no libzerocompat.dylib (payload/dotnet/native/osx), which ZeroTarget=dotnet needs on macOS: it was packed on a machine that couldn't build it." />
   </Target>
+  <!-- Only a zero executable opts into running continuations on its own
+       thread. An ordinary .NET program may load ZeroLib.Net mid-await. -->
+  <ItemGroup Condition="'$(ZeroDotnetTypes)' == 'Net' and '$(OutputType)' != 'Library'">
+    <RuntimeHostConfigurationOption Include="Zero.UseThisThreadForContinuations" Value="true" />
+  </ItemGroup>
   <!-- ZeroDebugChecks (Sdk.targets) on .NET: no ILC replaces the switch, so
        lib/ reads it from the runtimeconfig.json (AppContext), C# programs
        that compile lib/ as source and F# programs with the prebuilt one

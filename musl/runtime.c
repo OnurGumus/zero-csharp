@@ -1,0 +1,23 @@
+// FileSystem.cs uses glibc's names. On Linux x64 and arm64 musl's stat
+// and dirent already have the 64-bit layouts it reads on each architecture.
+// As in android/runtime.c, no target headers are needed to build this object.
+int stat(const char *path, void *buffer);
+int lstat(const char *path, void *buffer);
+void *readdir(void *dir);
+
+int __xstat64(int version, const char *path, void *buffer)
+{
+    (void)version;
+    return stat(path, buffer);
+}
+
+int __lxstat64(int version, const char *path, void *buffer)
+{
+    (void)version;
+    return lstat(path, buffer);
+}
+
+void *readdir64(void *dir)
+{
+    return readdir(dir);
+}

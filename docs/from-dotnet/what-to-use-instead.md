@@ -98,6 +98,7 @@ compiles.
 | In .NET | Here | More |
 |---|---|---|
 | `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same, on fibers | [Use the network](../how-to/network/use-the-network.html) |
+| ASP.NET Core Minimal APIs | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html) | Native HTTP listener with explicit routes and JSON metadata |
 | `HttpClient` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) | HTTP/1.1 over sockets or Fetch on a web page |
 | `System.IO.Compression` | [ZeroCSharp.Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) | DEFLATE, gzip, zlib and classic ZIP |
 | `Microsoft.Extensions.Caching.Memory` | [ZeroCSharp.MemoryCache](../how-to/libraries/optional-libraries.html#cache-values) | Expiration, size limits and eviction |

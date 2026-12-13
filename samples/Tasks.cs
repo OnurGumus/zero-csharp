@@ -693,6 +693,58 @@ public static class Program
         return ok;
     }
 
+    static nint AllocatorContext()
+    {
+        unsafe
+        {
+            // SAFETY: compare only, without dereferencing the context.
+            System.Runtime.ObjectAllocator.Get(out _, out void* context);
+            return (nint)context;
+        }
+    }
+
+    static async Task<bool> ResumeIn(nint expected, bool fail = false)
+    {
+        await Task.Yield();
+        if (fail) throw new InvalidOperationException("scoped failure");
+        if (AllocatorContext() != expected) return false;
+        await Task.Delay(1);
+        return AllocatorContext() == expected;
+    }
+
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder<>))]
+    static async Task<bool> OwnResumeIn(nint expected)
+    {
+        await Task.Yield();
+        return AllocatorContext() == expected;
+    }
+
+    static bool ScopedSteps()
+    {
+        Arena frame = Arena.Create(4096);
+        nint previous = AllocatorContext();
+        bool ok;
+        unsafe
+        {
+            // SAFETY: every continuation finishes before the arena is freed.
+            using (frame.OpenObjectScope())
+            {
+                nint context = AllocatorContext();
+                Task<bool> first = ResumeIn(context);
+                Task<bool> second = OwnResumeIn(context);
+                Task<bool> fault = ResumeIn(context, fail: true);
+                // The next step on the dispatcher after the fault must
+                // see its original allocator even before the scope closes.
+                Task<bool> next;
+                using (System.Runtime.ObjectAllocator.Lasting())
+                    next = ResumeIn(0);
+                ok = first.Result & second.Result & next.Result & fault.IsFaulted;
+            }
+            frame.Destroy();
+        }
+        return ok && AllocatorContext() == previous && ResumeIn(previous).Result;
+    }
+
     // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
     // it that complete only after the scope has ended: those tasks must not
     // keep the observers the scope made, which it frees. The memory is
@@ -1093,8 +1145,30 @@ public static class Program
         Check("reuse outside the scope", second.Result == 11 && channel.Reader.Completion.IsCompletedSuccessfully);
     }
 
+    // The task and its state machine live outside the arena. Only the
+    // suspended flow still points inside it when the parent resets it.
+    static void LocalInScope()
+    {
+        Arena.DebugChecks = true;
+        var local = new AsyncLocal<object>();
+        var source = new TaskCompletionSource<string>();
+        Arena frame = Arena.Create(1024, "suspended local");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            local.Value = new object();
+        _ = Echo(source);
+        local.Value = null;
+        unsafe { frame.Reset(); } // SAFETY: the guard under test stops it
+    }
+
     static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "local-in-scope")
+        {
+            LocalInScope();
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "hog")
         {
             // Busy for 200 ms between two awaits: the dispatcher's watchdog
@@ -1475,6 +1549,7 @@ public static class Program
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
         bool checks = Arena.DebugChecks;
         Arena.DebugChecks = true;
+        Check("object allocator follows a suspended method", ScopedSteps());
         Check("an outer await survives an inner WhenAll scope", NestedObserverScopes());
         Check("WhenAll completes in registration order", CompleteInOrder(small ? 64 : 2000));
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());

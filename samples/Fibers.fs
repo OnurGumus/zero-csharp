@@ -17,6 +17,25 @@ let check (name: string) ok =
         failures <- failures + 1
         printfn "  failed: %s" name
 
+let local = AsyncLocal<int>()
+let child id =
+    task {
+        let inherited = local.Value
+        local.Value <- id
+        do! Task.Yield()
+        return inherited * 10 + local.Value
+    }
+local.Value <- 1
+let firstChild, secondChild = child 2, child 3
+local.Value <- 4
+check "task locals" (firstChild.Result = 12 && secondChild.Result = 13 && local.Value = 4)
+let asyncChild = async {
+    local.Value <- 5
+    do! Async.Sleep 1
+    return local.Value
+}
+check "async locals" (Async.RunSynchronously asyncChild = 5 && local.Value = 4)
+
 // docs:yield
 // Three fibers take turns: each logs its number and yields, so the log
 // interleaves them, in the order they were spawned.

@@ -52,7 +52,8 @@
 // Tasks are objects like any other: from the fiber's ObjectAllocator,
 // calloc by default (never freed), or an arena's while one is set. A task
 // must outlive whoever awaits it, so don't let an arena that made a task
-// end before the task's awaiters have finished with it.
+// end before the task's awaiters have finished with it. The allocator
+// that makes a suspended method's box also serves its later steps.
 //
 // On WebAssembly only completed tasks work. A host import can suspend
 // the WASM stack and return a completed task without a fiber scheduler.
@@ -1098,7 +1099,7 @@ namespace System.Threading.Tasks
                 if (!t_fiber)
                 {
                     t_fiber = true;
-                    Fiber.Spawn(0, Lambdas.Run, Fiber.MinStackSize);
+                    Fiber.SpawnDetached(0, Lambdas.Run, Fiber.MinStackSize);
                 }
                 else
                 {
@@ -1272,9 +1273,35 @@ namespace System.Threading.Tasks
         void Completed(Task task);
     }
 
-    sealed class ActionObserver(Action action) : Observer
+    // Explicit awaiter.OnCompleted captures at registration. The compiler
+    // uses Suspend instead, which keeps the flow on its reusable box.
+    sealed class ActionObserver(Action action, bool capture) : Observer
     {
-        internal override void Completed(Task task) => action();
+#if ZERO_DOTNET
+        readonly ExecutionContext? _flow = capture ? ExecutionContext.Capture() : null;
+#else
+        readonly nint _flow = capture ? AsyncFlow.Capture() : 0;
+#endif
+        internal override void Completed(Task task)
+        {
+#if ZERO_DOTNET
+            if (_flow != null)
+                ExecutionContext.Run(_flow, static callback => ((Action)callback!)(), action);
+            else
+                action();
+#else
+            if (!capture)
+            {
+                action();
+                return;
+            }
+            nint previous = AsyncFlow.Swap(_flow);
+            Exception? error = Catch.Run(action);
+            AsyncFlow.Restore(previous);
+            if (error != null)
+                throw error;
+#endif
+        }
     }
 
     // WhenAll, once all its tasks have completed: faulted with the first
@@ -1480,7 +1507,7 @@ namespace System.Runtime.CompilerServices
         public bool IsCompleted => m_task.IsCompleted;
         public void GetResult() => m_task.Wait();
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
-        public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
+        public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation, false);
     }
 
     public readonly struct TaskAwaiter<TResult> : ICriticalNotifyCompletion, IFiberAwaiter
@@ -1492,7 +1519,7 @@ namespace System.Runtime.CompilerServices
         public bool IsCompleted => m_task.IsCompleted;
         public TResult GetResult() => m_task.Result;
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
-        public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
+        public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation, false);
     }
 
     public readonly struct ConfiguredTaskAwaitable
@@ -1531,7 +1558,7 @@ namespace System.Runtime.CompilerServices
             }
 
             public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
-            public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
+            public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation, false);
         }
     }
 
@@ -1562,7 +1589,7 @@ namespace System.Runtime.CompilerServices
             public bool IsCompleted => m_task.IsCompleted && (_options & ConfigureAwaitOptions.ForceYielding) == 0;
             public TResult GetResult() => m_task.Result;
             public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
-            public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation);
+            public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task, continuation, false);
         }
     }
 
@@ -1577,7 +1604,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }
@@ -1617,7 +1644,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }
@@ -1656,7 +1683,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }
@@ -1695,8 +1722,17 @@ namespace System.Runtime.CompilerServices
             // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
             static readonly Action<Action> s_yieldThenRun = static c => { Fiber.Yield(); c(); };
 
-            public void OnCompleted(Action continuation) => Fiber.Spawn(continuation, s_yieldThenRun);
-            public void UnsafeOnCompleted(Action continuation) => OnCompleted(continuation);
+            public void OnCompleted(Action continuation)
+            {
+                ArgumentNullException.ThrowIfNull(continuation);
+                Fiber.Spawn(continuation, s_yieldThenRun);
+            }
+
+            public void UnsafeOnCompleted(Action continuation)
+            {
+                ArgumentNullException.ThrowIfNull(continuation);
+                Fiber.SpawnDetached(continuation, s_yieldThenRun);
+            }
         }
     }
 
@@ -1728,7 +1764,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }
@@ -1767,7 +1803,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }
@@ -1803,11 +1839,49 @@ namespace System.Runtime.CompilerServices
 
         internal abstract void Resume();
 
+        // Capture again at every wait. Consume the saved share before
+        // Resume, which may immediately suspend using this same box.
+#if ZERO_DOTNET
+        System.Threading.ExecutionContext? _flow;
+        internal void CaptureFlow() => _flow = System.Threading.ExecutionContext.Capture();
+        internal void Run()
+        {
+            // SpawnDetached starts the dispatcher with no inherited values.
+            // Even when flow was suppressed, Run must restore that clean
+            // context so a write cannot escape into the next continuation.
+            var flow = _flow ?? System.Threading.ExecutionContext.Capture()!;
+            _flow = null;
+            System.Threading.ExecutionContext.Run(flow, static box => ((Continuation)box!).Resume(), this);
+        }
+#else
+        nint _flow;
+        internal void CaptureFlow() => _flow = AsyncFlow.Capture();
+        internal void Run()
+        {
+            nint previous = AsyncFlow.Swap(_flow);
+            _flow = 0;
+            Resume();
+            AsyncFlow.Restore(previous);
+        }
+#endif
+
         internal override void Completed(Task task) => AsyncMethods.Ready(this);
     }
 
     internal static partial class AsyncMethods
     {
+        // F# starts its runners directly, without a C# method builder.
+        internal static void StartRunner<T>(T runner, Action<T> start)
+        {
+#if ZERO_DOTNET
+            StepContext.Run(state => start((T)state!), runner);
+#else
+            nint caller = AsyncFlow.Capture();
+            start(runner);
+            AsyncFlow.Restore(caller);
+#endif
+        }
+
         // Called by an async method builder, never a TaskCompletionSource.
         internal static void FailStep(Task task, Exception exception)
         {
@@ -1817,16 +1891,45 @@ namespace System.Runtime.CompilerServices
             task.Fail(exception);
         }
 
-        sealed class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
+        class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
+
+            internal static Box<TStateMachine> Create(TStateMachine machine, Task owner)
+            {
+                Arena.AllocatorSetting allocator = Arena.CurrentAllocator();
+                // SAFETY: only testing whether a custom allocator is active.
+                unsafe
+                {
+                    return allocator.Allocate == null ? new Box<TStateMachine>(machine, owner)
+                        : new ScopedBox<TStateMachine>(machine, owner, allocator);
+                }
+            }
+
+            protected virtual Exception? Step() => Catch.RunStep(ref _stateMachine, task.TakeHandles());
 
             // A step on the dispatcher: a throw faults the method's task.
             internal override void Resume()
             {
-                Exception? thrown = Catch.RunStep(ref _stateMachine, task.TakeHandles());
+                Exception? thrown = Step();
                 if (thrown != null)
                     task.Fail(thrown);
+            }
+        }
+
+        // Only a box made under a custom allocator pays for the setting.
+        // Its storage must already outlive every step. RunStep catches a
+        // throw, so we restore the dispatcher even when the task faults.
+        sealed class ScopedBox<TStateMachine>(TStateMachine machine, Task owner, Arena.AllocatorSetting allocator)
+            : Box<TStateMachine>(machine, owner) where TStateMachine : IAsyncStateMachine
+        {
+            protected override Exception? Step()
+            {
+                Arena.AllocatorSetting previous = Arena.CurrentAllocator();
+                Arena.SetAllocator(allocator);
+                Exception? thrown = base.Step();
+                Arena.SetAllocator(previous);
+                return thrown;
             }
         }
 
@@ -1851,7 +1954,7 @@ namespace System.Runtime.CompilerServices
         {
             if (OperatingSystem.IsWasi())
                 throw new PlatformNotSupportedException("WebAssembly cannot suspend an async method.");
-            var box = (Continuation)(task.WaitState ??= new Box<TStateMachine>(stateMachine, task));
+            var box = (Continuation)(task.WaitState ??= Box<TStateMachine>.Create(stateMachine, task));
             Task target = Target(ref awaiter);
             if (target == Task.YieldMarker || target.IsCompleted) // IsCompleted: ForceYielding
             {
@@ -1862,6 +1965,7 @@ namespace System.Runtime.CompilerServices
             {
                 target.AddObserver(box);
             }
+            box.CaptureFlow();
             // Detach only once setup has succeeded. A throw from Target
             // must still close everything on the current step's mark.
             task.SuspendedHandles = Catch.SuspendHandles();
@@ -1931,7 +2035,7 @@ namespace System.Runtime.CompilerServices
             if (running || t_starting)
                 return;
             t_starting = true;
-            Fiber.Spawn(0, Lambdas.Dispatch, DispatcherStackSize);
+            Fiber.SpawnDetached(0, Lambdas.Dispatch, DispatcherStackSize);
         }
 
         // The dispatcher gave its role up to wait in a blocking call: the
@@ -1989,7 +2093,7 @@ namespace System.Runtime.CompilerServices
                         t_readyTail = null;
                     box.NextReady = null;
                     long stepStart = Fiber.Watching ? Clock.Monotonic : 0;
-                    box.Resume();
+                    box.Run();
                     if (stepStart != 0)
                         Fiber.CheckTurn(stepStart, -1);
                 }
@@ -2028,25 +2132,48 @@ namespace System.Runtime.CompilerServices
                 unsafe { return Unsafe.As<TAwaiter, TaskAwaiter>(ref awaiter).m_task; } // SAFETY: an IFiberAwaiter is a struct whose one field is its task
             if (awaiter is IWaitTarget target) // boxes: ValueTask<T>'s awaiters, which hold a result too
                 return target.WaitTarget;
+            return Register(awaiter);
+        }
+
+        // A custom awaiter can change an async local in OnCompleted. Keep
+        // those writes inside registration so both kinds of builder capture
+        // the context at the await. Built-in awaiters need no callback.
+        static Task Register<TAwaiter>(TAwaiter awaiter) where TAwaiter : INotifyCompletion
+        {
             Task signal = new Task();
-            awaiter.OnCompleted(() => signal.Complete());
+            Action register = () => awaiter.OnCompleted(() => signal.Complete());
+#if ZERO_DOTNET
+            StepContext.Run(static a => ((Action)a!)(), register);
+#else
+            nint caller = AsyncFlow.Capture();
+            Exception? error = Catch.Run(register);
+            AsyncFlow.Restore(caller);
+            if (error != null)
+                throw error;
+#endif
             return signal;
         }
 
-        internal static void OnCompleted(Task task, Action continuation)
+        internal static void OnCompleted(Task task, Action continuation, bool capture = true)
         {
+            // Reject before the observer acquires a share of the current map.
+            ArgumentNullException.ThrowIfNull(continuation);
+            var observer = new ActionObserver(continuation, capture);
             if (task.IsCompleted)
-                continuation();
+                observer.Completed(task);
             else
-                task.AddObserver(new ActionObserver(continuation));
+                task.AddObserver(observer);
         }
 
         struct Resumer<TStateMachine>(TStateMachine stateMachine, Task task) where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
+            readonly Arena.AllocatorSetting _allocator = Arena.CurrentAllocator();
 
             public void Run()
             {
+                // This fiber belongs to this one method until it exits.
+                Arena.SetAllocator(_allocator);
                 while (task.WaitState is Task pending)
                 {
                     task.WaitState = null;

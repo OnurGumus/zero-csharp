@@ -543,9 +543,18 @@ test_c64_target() {
 
 # Restore actual packages so missing build assets and references fail here.
 test_optional_libraries() {
-    local name="compression, cache and HTTP packages" dir app
+    test_package_apps "compression, cache and HTTP packages" optional http optionalfs
+}
+
+test_http_server() {
+    test_package_apps "HTTP server packages" httpserver httpserverfs
+}
+
+test_package_apps() {
+    local name="$1" dir app
+    shift
     can_build "$name" || return
-    for app in optional http optionalfs; do
+    for app in "$@"; do
         dir=$(fixture "$app")
         if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
         LOG=$WORK/$app-run.log
@@ -1195,6 +1204,26 @@ test_dotnet_fsharp() {
 EOF2
     cat > "$dir/PlainCs/Program.cs" <<'EOF2'
 using Microsoft.FSharp.Collections;
+using System.Threading;
+using System.Threading.Tasks;
+
+// The fiber's awaits use its context. The plain .NET caller's await
+// must not post back to the stopped scheduler (#444).
+static async Task CheckFiber()
+{
+    var context = SynchronizationContext.Current;
+    await Task.Yield();
+    if (context == null || SynchronizationContext.Current != context)
+        throw new System.Exception("Lost the fiber context");
+}
+
+Task work = null;
+Fiber.Spawn(0, _ => { work = CheckFiber(); Fiber.Yield(); });
+Fiber.Run();
+if (SynchronizationContext.Current != null)
+    throw new System.Exception("Fiber.Run left a context on the caller");
+await Task.Yield();
+await work;
 
 var shapes = ListModule.OfArray(new[] { Shapes.Shape.NewCircle(1), Shapes.Shape.NewSquare(2), Shapes.Shape.NewCircle(3) });
 System.Console.WriteLine($"total {Shapes.totalArea(shapes).Result}");
@@ -1807,6 +1836,9 @@ test_project_reference() {
     can_build "$name" || return
     dir=$(app_with_lib projref)
     if ! run_in "$dir/App" projref build; then fail "$name" "dotnet build failed"; return; fi
+    if grep -q 'FSharp.Core' "$dir/App/obj/Debug/$TFM/zero-native.args"; then
+        fail "$name" "a C# library brought in FSharp.Core"; return
+    fi
     out=$("$(exe "$dir/App/bin/Debug/$TFM/App")"); if [ "$out" != "Floor area: 37.00" ]; then fail "$name" "printed '$out'"; return; fi
     pass "$name"
 }
@@ -3912,6 +3944,48 @@ test_fsharp_libraries() {
     pass "$name"
 }
 
+# The C# compiler needs the library's option type. Both native compilers
+# need FSharp.Core, and the linked library's table must be checked too.
+test_csharp_fsharp_library() {
+    local name="C# with an F# library" dir out
+    can_build "$name" || return
+    dir=$(fixture cs-with-fs)
+    if ! run_in "$dir/App" cs-with-fs build -c Release; then fail "$name" "build failed"; return; fi
+    if ! grep -q 'Lookup.fs(3,.*warning ZERO024: Lookup.table.*64 elements' "$LOG"; then
+        fail "$name" "no ZERO024 for the library's table"; return
+    fi
+    out=$("$(exe "$dir/App/bin/Release/$TFM/App")" | tr -d '\r\n')
+    if [ "$out" != "lookup: 42" ]; then fail "$name" "printed: $out"; return; fi
+    if run_in "$dir/App" cs-with-fs-again build -c Release -p:WarningsAsErrors=ZERO024; then
+        fail "$name" "incremental build ignored WarningsAsErrors"; return
+    fi
+    if ! grep -q 'error ZERO024: Lookup.table' "$LOG"; then fail "$name" "no incremental ZERO024 error"; return; fi
+    if ! run_in "$dir/App" cs-with-fs-nowarn build -c Release -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
+    if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
+    pass "$name"
+}
+
+test_csharp_fsharp_library_bitcode() {
+    local name="C# with an F# library on bitcode targets" dir target file targets=r4
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the C64 and the microcontrollers need Docker, which isn't running"; return
+    fi
+    c64_usable && targets="c64 r4"
+    dir=$(fixture cs-with-fs cs-with-fs-bitcode)
+    for target in $targets; do
+        if ! run_in "$dir/App" "cs-with-fs-$target" build -c Release -p:ZeroTarget="$target"; then
+            fail "$name" "$target build failed"; return
+        fi
+        case "$target" in c64) file=App.prg ;; r4) file=App.elf ;; esac
+        if [ ! -s "$dir/App/bin/Release/$TFM/$target/$file" ]; then fail "$name" "no $target/$file"; return; fi
+        if ! grep -q 'warning ZERO024: Lookup.table.*64 elements' "$LOG"; then
+            fail "$name" "no ZERO024 for the library on $target"; return
+        fi
+    done
+    pass "$name ($targets)"
+}
+
 # The other targets: bflat writes the program under another name (it names
 # the C# entry program's assembly after it), the build copies it.
 test_fsharp_cross_targets() {
@@ -4151,6 +4225,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm
+    http_server
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
@@ -4173,6 +4248,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
     fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    csharp_fsharp_library csharp_fsharp_library_bitcode
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

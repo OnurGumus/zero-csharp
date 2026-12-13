@@ -145,7 +145,7 @@ This one is C# only: `[AsyncMethodBuilder]` chooses how a C# `async` method runs
   iterators (`yield return` in an async method).
 - A throw in an async method faults its task, and awaiting it, `Wait()` or `.Result` throws the
   exception again, as in .NET; see [Recover from errors](../errors/recover-from-errors.html#async-code).
-  A faulted task that nothing awaited is reported on stderr when `Main` returns or `Environment.Exit` is called. There's no `ContinueWith` or `SynchronizationContext`. `ConfigureAwait(bool)` changes nothing, since there's no context to
+  A faulted task that nothing awaited is reported on stderr when `Main` returns or `Environment.Exit` is called. There's no `ContinueWith` or `SynchronizationContext`. `ConfigureAwait(bool)` changes nothing, since there's no synchronization context to
   return to.
 - Tasks are ordinary objects, and zero mode never frees them. An async method's box is made once
   and reused for every await in it, and timers and channels reuse their tasks. But `Task.Delay`
@@ -162,10 +162,36 @@ This one is C# only: `[AsyncMethodBuilder]` chooses how a C# `async` method runs
 
   That's fine for a program that does its work and ends. A loop that never ends, on a
   microcontroller above all, should wait on a timer or a channel, or with the fibers' own calls,
-  rather than `Task.Delay`. An arena doesn't help: after its first wait an async method runs on
-  the dispatcher, under its allocator.
-- If an arena makes a task, the arena must stay alive until whoever awaits the task has finished
-  with it.
+  rather than `Task.Delay`.
+- An async method keeps the allocator that made its box at the first incomplete await.
+  Later steps allocate in the same arena, even on the dispatcher. The caller must keep the
+  arena and its scope alive until the task and its awaiters have finished. A new fiber
+  started with `Task.Run` has its own allocator.
+
+## Keep a value across awaits
+
+Two requests can take turns on the same thread and even the same dispatcher fiber.
+A thread-static request ID set by one request would then appear in the other's log.
+Use a single `System.Threading.AsyncLocal<int>` for the ID and read its `Value`
+where you log. An unset value is `default(T)`.
+
+An async method inherits the caller's values. Assignments in the method stay with
+it across waits, including `ConfigureAwait(false)`. Even an assignment before the
+first wait leaves the caller's value alone. For example, if the caller sets the ID
+to 1 and starts two methods that set it to 2 and 3, each sees its own ID after
+`await Task.Yield()`. The caller still sees 1.
+
+This works for C# tasks and value tasks, F# `task` and `async`, and the current
+cultures. `Task.Run` and `Fiber.Spawn` inherit the values at submission.
+Work sent to another native thread with `Task.RunOnThread` needs explicit arguments.
+Zero mode supports the parameterless constructor and `Value`. It has no value-change
+callbacks or public `ExecutionContext` API.
+
+The values share storage until a write needs a private copy. Objects stay shared,
+so mutating a list is visible to everyone holding it. Keep both keys and values
+alive until every operation that inherited them finishes. Clearing the caller's
+value leaves a waiting child's copy intact. Arena allocators, scratch space and
+heap guards keep their own lifetimes.
 
 ## Await a channel
 
