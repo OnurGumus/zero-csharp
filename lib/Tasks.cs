@@ -389,6 +389,18 @@ namespace System.Threading.Tasks
             _observers = observer;
         }
 
+        // WhenAny registers all inputs in one pass without yielding. If
+        // this input occurred earlier, our Forward is still at the head.
+        // Register only once so completing the winner never needs to
+        // remove a second observer from its own traversal.
+        internal bool WatchOnce(IObserved target)
+        {
+            if (_observers is Forward head && head.Target == target)
+                return false;
+            AddObserver(new Forward(target));
+            return true;
+        }
+
         // Takes target's Forward off the observers, once target has stopped
         // waiting for this task (WhenAny won by another, WaitAsync canceled):
         // target and its Forward may be in an object scope that ends before
@@ -1386,8 +1398,9 @@ namespace System.Threading.Tasks
                     TrySetResult(t);
                     return;
                 }
-            foreach (TTask t in watched)
-                t.AddObserver(new Forward(this));
+            for (int i = 0; i < watched.Length; i++)
+                if (!watched[i].WatchOnce(this))
+                    watched[i] = null!; // duplicate, nothing to detach
         }
 
         // The first to complete wins, and the others stop telling this task
@@ -1401,14 +1414,9 @@ namespace System.Threading.Tasks
                 return;
             TTask[]? watched = _watched;
             _watched = null;
-            // Complete already detached one observer from the winner.
-            // Repeated inputs each registered a separate Forward.
-            bool skippedWinner = false;
             if (watched != null)
                 foreach (TTask t in watched)
-                    if (t == task && !skippedWinner)
-                        skippedWinner = true;
-                    else
+                    if (t != null && t != task)
                         t.RemoveObserver(this);
             unsafe { TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)); } // SAFETY: only tasks of this type are given this observer
         }
