@@ -231,10 +231,11 @@ let completeElsewhere (source: ThreadCompletionSource<int>) =
     source.SetResult(42)
 ```
 
-The result travels back through a pipe that `Fiber.Run` polls, so the task completes, and whatever
-awaits it runs, on the thread that made the source. Until then the task isn't completed, even seen
-from the thread that set it. `SetResult`, `SetCanceled` and their `Try` forms can be called from
-any thread, and only the first call wins.
+The result goes into the inbox of the thread that made the source. During a burst of completions,
+`Fiber.Run` briefly checks that inbox before blocking. Otherwise the first result in a batch wakes
+the thread through a pipe. The task completes and its continuations run on the original thread.
+Even the sender sees the task as incomplete until then. Any thread can call `SetResult`,
+`SetCanceled` or their `Try` forms. Only the first call wins.
 
 A source that hasn't been completed keeps its thread's `Fiber.Run` waiting: that is what lets it
 wait for the other thread. So complete or cancel every source you make, or the program won't end.
