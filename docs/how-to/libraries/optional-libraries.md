@@ -107,6 +107,8 @@ still owns its storage.
 
 ## HTTP and HTTPS
 
+For incoming requests, see [Serve an HTTP API](../network/serve-http.html).
+
 Import `System.Net.Http`. Supply an escaped absolute HTTP or HTTPS URL in
 `url`. `GetAsync`, `PostAsync`, `PutAsync`, `DeleteAsync` and `SendAsync`
 return a response even for a 404. `GetStringAsync` and `GetByteArrayAsync`

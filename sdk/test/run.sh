@@ -543,9 +543,18 @@ test_c64_target() {
 
 # Restore actual packages so missing build assets and references fail here.
 test_optional_libraries() {
-    local name="compression, cache and HTTP packages" dir app
+    test_package_apps "compression, cache and HTTP packages" optional http optionalfs
+}
+
+test_http_server() {
+    test_package_apps "HTTP server packages" httpserver httpserverfs
+}
+
+test_package_apps() {
+    local name="$1" dir app
+    shift
     can_build "$name" || return
-    for app in optional http optionalfs; do
+    for app in "$@"; do
         dir=$(fixture "$app")
         if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
         LOG=$WORK/$app-run.log
@@ -4151,6 +4160,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm
+    http_server
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates

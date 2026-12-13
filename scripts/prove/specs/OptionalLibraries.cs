@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
 using System.Net.Http;
@@ -41,5 +42,33 @@ static class OptionalLibraries
         int length = high < 0 ? -1 : ChunkSize.AppendChunkDigit(high, next & 15, remaining);
         long expected = (long)prefix * 256 + next;
         return expected > remaining ? length == -1 : length == expected;
+    }
+
+    [Prove, NoAlloc]
+    static bool RequestLengthFits(int prefix, int digit, int limit)
+    {
+        Prove.Assume(prefix >= 0 && (uint)digit < 10 && limit >= 0);
+        int length = RequestLimits.AppendLength(prefix, digit, limit);
+        long expected = (long)prefix * 10 + digit;
+        return expected > limit ? length == -1 : length == expected;
+    }
+
+    [Prove, NoAlloc]
+    static bool BufferedRequestFits(int used, int start, int length)
+    {
+        Prove.Assume(start >= 0 && used >= start && length >= 0);
+        int count = RequestLimits.BufferedBody(used, start, length);
+        int end = checked(start + count);
+        return count >= 0 && end <= used && count <= length &&
+            (end == used || count == length);
+    }
+
+    // Demonstrate why comparing after an unchecked multiply is too late.
+    [ProveFails("returns false")]
+    static bool RequestLengthUnchecked(int prefix, int digit, int limit)
+    {
+        Prove.Assume(prefix >= 0 && (uint)digit < 10 && limit >= 0);
+        int length = unchecked(prefix * 10 + digit);
+        return length < 0 || length > limit || (long)prefix * 10 + digit <= limit;
     }
 }
