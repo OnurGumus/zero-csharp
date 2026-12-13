@@ -46,7 +46,7 @@ public static int Main(string[] args)
 From SDK 0.22.0 on, a project builds it for WebAssembly with `ZeroTarget=wasm`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -104,15 +104,16 @@ under `wasmtime run --dir=. ...`, and fails with the file not found without it.
   WASI 0.2 only reports success or failure, and the samples report failed checks in their exit code.
 - **Stacks.** The link sets a 1 MB stack, and `wasm/runtime.c` reserves a 1 MB shadow stack, where
   managed code keeps the locals WebAssembly's own stack can't address.
-- **No fibers.** A WebAssembly program has no way to switch stacks, so [fibers](../concurrency/use-fibers.html),
-  and the timers, tasks and channels built on them, don't run.
+- **No fibers.** An async method can await completed tasks. Waiting on an incomplete task,
+  running a fiber, and using the timers and channels that depend on fibers are unsupported.
 - **`Catch.Run` can't catch.** Nothing can jump back up the stack, so a `throw` ends the program as
   if there were no [`Catch.Run`](../errors/recover-from-errors.html).
 - **Calls from C into C#.** The host can call a module's `[UnmanagedCallersOnly]` exports once
   `Main` has returned, which is how a page module works. A C function the program calls can't call
   back into C# while the program runs: the module has one shadow stack, and the callback would
   overwrite its caller's frames.
-- **Not supported:** sockets and the network, and [starting programs](../system/start-programs.html).
+- **Network.** Pages can use [HttpClient with Fetch](../libraries/optional-libraries.html#webassembly-pages).
+  WASI commands have no Fetch host. Sockets and [starting programs](../system/start-programs.html) are unsupported.
   `build.sh` and `test.sh` list the samples they leave out in `NOT_WASM`.
 
 ## Watch out for

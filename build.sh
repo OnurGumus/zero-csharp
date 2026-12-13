@@ -118,6 +118,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallBarriers
     SmallLayouts
     SmallUnaligned
     SmallTypeShapes
@@ -1023,7 +1024,7 @@ build_wasm() {
     # WASM_SIMD: only this build has wasm/simd.c linked in, so only here does
     # zerocore's PackedSimd.IsSupported say true (DOS, C64 and ARM build
     # zerocore with -d WASM too).
-    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$WASM_CORE" -d WASM -d WASI -d WASM_SIMD
     build_lib
     # simd128 is in every WebAssembly engine since 2021 (Chrome 91, Firefox 89,
     # Safari 16.4, wasmtime, Node 16.4).
@@ -2018,7 +2019,7 @@ build_sdk_payload() {
     # the WASI SDK, and, for page modules, web/'s reactor start and
     # zero-dom.js, the page's half, which the build copies next to a module.
     mkdir -p "$dir/native/wasm"
-    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASM_SIMD
+    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASI -d WASM_SIMD
     cp wasm/runtime.c wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
@@ -2189,7 +2190,7 @@ build_cuda_link() {
 # scripts/static-stores and scripts/dead-catches read.
 #   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Android
 #   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
-#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
+#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASI -d WASM_SIMD)
 #   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
 #   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64 -d MOS6502)
 #   bin/arm/System.Private.CoreLib.dll   the microcontrollers as --pico2/--r4 build them
@@ -2199,7 +2200,7 @@ build_il() {
     check_bflat
     build_core "$CORE"
     build_core "$LLP64_CORE" -d LLP64
-    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$WASM_CORE" -d WASM -d WASI -d WASM_SIMD
     build_core "$DOS_CORE" -d WASM
     build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
     build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS

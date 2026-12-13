@@ -98,7 +98,9 @@ compiles.
 | In .NET | Here | More |
 |---|---|---|
 | `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same, on fibers | [Use the network](../how-to/network/use-the-network.html) |
-| `HttpClient` | None; `SslStream` over a `TcpClient` | [Use HTTPS](../how-to/network/use-https.html) |
+| `HttpClient` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) | HTTP/1.1 over sockets or Fetch on a web page |
+| `System.IO.Compression` | [ZeroCSharp.Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) | DEFLATE, gzip, zlib and classic ZIP |
+| `Microsoft.Extensions.Caching.Memory` | [ZeroCSharp.MemoryCache](../how-to/libraries/optional-libraries.html#cache-values) | Expiration, size limits and eviction |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../how-to/network/use-cryptography.html) |
 | Blazor WebAssembly | A module the page calls, tens of KB | [Make web components](../how-to/web/make-web-components.html) |
 | WinForms, WPF, MAUI | None; SDL 3 for a window | [Make a game window](../how-to/platforms/make-a-game-window.html) |

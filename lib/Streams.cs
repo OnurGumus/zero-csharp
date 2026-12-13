@@ -30,6 +30,7 @@
 // - FileStream.SetLength isn't there yet.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -456,7 +457,15 @@ public abstract class Stream : IDisposable, IAsyncDisposable
 /// give it, which it never grows past.
 /// </summary>
 public class MemoryStream : Stream
+#if !ZERO_DOTNET
+    , IHasCollectionHome
+#endif
 {
+#if !ZERO_DOTNET
+    // A stream can grow while a caller is using a shorter-lived arena.
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+#endif
     byte[] _buffer;
     readonly int _origin;  // where the stream starts in _buffer
     int _position;         // in _buffer
@@ -531,6 +540,9 @@ public class MemoryStream : Stream
                 return;
             if (!_expandable)
                 throw new NotSupportedException("MemoryStream: this stream's buffer can't grow");
+#if !ZERO_DOTNET
+            using var home = _home.Enter();
+#endif
             byte[] bigger = value == 0 ? [] : new byte[value];
             new ReadOnlySpan<byte>(_buffer, 0, _length).CopyTo(bigger);
             _buffer = bigger;

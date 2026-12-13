@@ -390,7 +390,8 @@ The C library's socket functions are called with Linux's numbers and struct layo
 
 ## What isn't here
 
-- **HTTP:** `HttpClient` and a server. For TLS over a `NetworkStream`, see [Use HTTPS](use-https.html).
+- **An HTTP server.** For a client, see [ZeroCSharp.Http](../libraries/optional-libraries.html#http-and-https).
+  For TLS over a `NetworkStream`, see [Use HTTPS](use-https.html).
 - **`Select` and `SocketAsyncEventArgs`:** fibers and the async methods take their place.
 - **Other systems:** WebAssembly (WASI preview 1 can't open sockets), DOS, UEFI and microcontrollers have
   no sockets. A program that uses them there fails to link.

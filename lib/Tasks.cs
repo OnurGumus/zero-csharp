@@ -54,7 +54,8 @@
 // must outlive whoever awaits it, so don't let an arena that made a task
 // end before the task's awaiters have finished with it.
 //
-// Not on WebAssembly, which has no fibers.
+// On WebAssembly only completed tasks work. A host import can suspend
+// the WASM stack and return a completed task without a fiber scheduler.
 
 using System;
 using System.Runtime;
@@ -428,6 +429,8 @@ namespace System.Threading.Tasks
         {
             if (_completed)
                 return;
+            if (OperatingSystem.IsWasi())
+                throw new PlatformNotSupportedException("WebAssembly cannot wait for an incomplete task.");
             unsafe
             {
                 // SAFETY: the current fiber's record, which stays alive while
@@ -1798,6 +1801,8 @@ namespace System.Runtime.CompilerServices
         internal static void Suspend<TAwaiter, TStateMachine>(Task task, ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
         {
+            if (OperatingSystem.IsWasi())
+                throw new PlatformNotSupportedException("WebAssembly cannot suspend an async method.");
             Continuation box = task.Box ??= new Box<TStateMachine>(stateMachine, task);
             Task target = Target(ref awaiter);
             if (target == Task.YieldMarker || target.IsCompleted) // IsCompleted: ForceYielding

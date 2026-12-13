@@ -353,11 +353,34 @@ taken as not null, since F# can't make them null (but with `Unchecked.defaultof`
 - **The rest of the program.** Only what a spec or a contract reaches is proved, and only against
   what it says. A contract that says too little proves too little.
 
+## Prove the optional libraries' size checks
+
+A ZIP writer can start at a position supplied by a stream. Adding the next
+write's byte count to a position near `long.MaxValue` can wrap to a negative
+number and pass a naive upper-bound check. `ZipUncheckedEnd` keeps that
+mistake as a counterexample. The writer now compares the position with the
+space left before the ZIP64 marker.
+
+The [optional packages](../libraries/optional-libraries.html) keep their size
+checks in `*.Contracts.cs`. The proof project compiles those same files with
+`CONTRACTS_FULL`. A normal package build drops the contract calls and keeps
+the runtime guards.
+
+| Spec | What follows from the contract |
+|---|---|
+| `ZipPositionFits` | An accepted write ends at a position representable in ZIP32, below the reserved marker. |
+| `CacheAdditionFits` | Admitting a nonnegative entry size cannot overflow the total or exceed the configured limit. |
+| `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
+
+These proofs cover the arithmetic in each check. The SDK tests exercise the
+surrounding streams, cache operations and network requests.
+
 ## Run it
 
 ```bash
 scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
+PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 ```
 
 It needs Git, the .NET 10 SDK or newer and `z3` on `PATH`, or its path in `Z3`.

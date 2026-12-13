@@ -86,7 +86,7 @@ public static class Program
             return Stall(tcp, tls);
 
         // docs:https-request
-        // No HttpClient: write the HTTP/1.1 request yourself, then read
+        // Write the HTTP/1.1 request directly to the TLS stream, then read
         // the response until the server closes the connection.
         string request = $"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
             + "User-Agent: zero-csharp\r\nConnection: close\r\n\r\n";

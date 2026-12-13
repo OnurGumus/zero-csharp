@@ -89,7 +89,7 @@ from `Model.fs`. Adjust both names to the files you moved and remove their old `
 entries from the application.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -101,7 +101,7 @@ entries from the application.
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -160,7 +160,7 @@ component with the same inputs as your application tests. Print the result and m
 program exit with a nonzero code when a check fails. Use the following project file.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -175,7 +175,7 @@ program exit with a nonzero code when a check fails. Use the following project f
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -211,7 +211,7 @@ the application to the zero SDK. Remove `PublishAot` and the old `TargetFramewor
 List the native targets you want and keep `dotnet` for debugging and profiling.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
@@ -226,7 +226,7 @@ List the native targets you want and keep `dotnet` for debugging and profiling.
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.23.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
