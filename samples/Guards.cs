@@ -235,9 +235,15 @@ public static class Program
                 static x => x, static y => y, static (x, y) => x + y).Sum(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
-            // A chunk per processor (at least 2048 items each), at most 4: the
-            // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
-            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsQuery().AsParallel().Where(static x => x > 0).Min(); break;
+            case "parallel-min-of-none":
+                // Multiple workers need 2048 items per chunk. On one core
+                // a single rejected item takes the same path and saves
+                // nearly 8 KB of the Uno R4's 32 KB of RAM.
+                int workers = Math.Min(Environment.ProcessorCount, 4);
+                int length = workers == 1 ? 1 : 2048 * workers;
+                new int[Opaque(length)].AsQuery().AsParallel()
+                    .Where(static x => x > 0).Min();
+                break;
             case "list-changed":
                 List<int> items = new() { 1, Opaque(2), 3 };
                 foreach (int item in items.AsQuery().Where(static x => x > 1))
