@@ -205,6 +205,16 @@ namespace System.Runtime
             Environment.FailFast(message == null ? "Unhandled exception" : "Unhandled exception: " + message);
         }
 
+#if !WASM
+        // NativeAOT-LLVM uses an exception flag instead. Even an unused
+        // export changes the bitcode layout and can grow a C64 program.
+        // A typed F# try/with emits rethrow for the unmatched case. The
+        // native linker needs this symbol even though zero mode never enters
+        // a catch handler (RhpThrowEx jumps to Catch.Run or stops).
+        [RuntimeExport("RhpRethrow")]
+        internal static void RhpRethrow() => RhpFallbackFailFast();
+#endif
+
         // Where compiled code ends up when it would throw and has nowhere to go.
         [RuntimeExport("RhpFallbackFailFast")]
         internal static void RhpFallbackFailFast() => Environment.FailFast("Unhandled exception");
