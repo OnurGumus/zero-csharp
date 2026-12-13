@@ -5,13 +5,14 @@
 // A throw inside Catch.Run jumps straight back to it: no catch or finally
 // block on the way runs. Run then closes the files and sockets opened inside
 // and left open, frees the Arena.Scratch memory of the calls jumped out of,
-// and puts the object allocator back.
+// runs registered cleanup and puts the object allocator back.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -198,6 +199,131 @@ public static class Program
     }
     // docs:end
 
+    // docs:defer
+    static Exception WithSlot(SemaphoreSlim slots, Action work) =>
+        Catch.Run(() =>
+        {
+            slots.Wait();
+            var release = Catch.Defer(() => slots.Release());
+            work();
+            slots.Release();
+            release.Cancel(); // a later throw must not release it again
+        });
+    // docs:end
+
+    static void DeferredCleanup()
+    {
+        var slots = new SemaphoreSlim(1, 1);
+        Exception failure = WithSlot(slots, static () => throw new IOException("send"));
+        Check(failure is IOException && slots.CurrentCount == 1
+            && WithSlot(slots, static () => { }) == null && slots.CurrentCount == 1,
+            "a semaphore slot comes back once after failure or success");
+        slots.Dispose();
+
+        int order = 0;
+        var original = new IOException("original");
+        Catch.Deferred expired = default;
+        Exception error = Catch.Run(() =>
+        {
+            expired = Catch.Defer(() => order = order * 10 + 1);
+            Catch.Defer(() =>
+            {
+                order = order * 10 + 2;
+                throw new FormatException("cleanup");
+            });
+            Catch.Defer(() => order = order * 10 + 3);
+            throw original;
+        });
+        Check(error == original && order == 321 && !expired.Cancel(),
+            "deferred cleanup runs newest first and preserves the original throw");
+
+        order = 0;
+        bool canceled = false;
+        error = Catch.Run(() =>
+        {
+            Catch.Deferred ticket = Catch.Defer(() => order += 10);
+            Catch.Deferred copy = ticket;
+            canceled = ticket.Cancel();
+            Catch.Defer(() => order++);
+            canceled &= !copy.Cancel() && !expired.Cancel();
+            throw original;
+        });
+        Check(error == original && canceled && order == 1 && !default(Catch.Deferred).Cancel(),
+            "cancellation is once only even after record reuse");
+
+        order = 0;
+        error = Catch.Run(() =>
+        {
+            Catch.Defer(() => order++);
+            Catch.Run(() => expired = Catch.Defer(() => order += 10));
+            Catch.Run(() =>
+            {
+                Catch.Defer(() => order += 100);
+                throw original;
+            });
+            throw original;
+        });
+        Check(error == original && order == 101 && !expired.Cancel(),
+            "nested calls forget successful registrations and unwind only their own");
+        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException,
+            "Defer rejects a null callback");
+
+        // A checked arena may be reset as soon as the last registration
+        // using it expires, even while the surrounding Run is still active.
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Arena callbacks = Arena.Create(4096);
+        Arena.DebugChecks = checks;
+        order = 0;
+        error = Catch.Run(() =>
+        {
+            Catch.Deferred ticket;
+            unsafe
+            {
+                // SAFETY: each callback expires before its arena is reset.
+                using (callbacks.AllocateObjectsHere())
+                    ticket = Catch.Defer(() => order += 100);
+                ticket.Cancel();
+                callbacks.Reset();
+                using (callbacks.AllocateObjectsHere())
+                    Catch.Run(() => Catch.Defer(() => order += 10));
+                callbacks.Reset();
+                using (callbacks.AllocateObjectsHere())
+                    Catch.Defer(() => order++);
+            }
+            throw original;
+        });
+        unsafe { callbacks.Destroy(); } // SAFETY: the last callback ran.
+        Check(error == original && order == 1,
+            "cancellation, success and failure let a callback's arena go");
+
+        order = 0;
+        error = Catch.RunAsync(async () =>
+        {
+            Catch.Defer(() => order = order * 10 + 1);
+            await Task.Yield();
+            Catch.Run(() => Catch.Defer(() => order += 100));
+            var registration = Catch.Defer(() => order += 200);
+            await Task.Yield();
+            registration.Cancel();
+            Catch.Defer(() => order = order * 10 + 2);
+            throw original;
+        }).Result;
+        Check(error == original && order == 21,
+            "RunAsync keeps registrations across waits and nested calls");
+
+        order = 0;
+        var source = new TaskCompletionSource<int>();
+        Task<Exception> pending = Catch.RunAsync(() =>
+        {
+            Catch.Defer(() => order++);
+            return source.Task;
+        });
+        source.SetException(original);
+        Check(pending.Result == original && order == 1,
+            "a task factory keeps its cleanup until the returned task finishes");
+    }
+
     public static int Main()
     {
         // The first scratch allocation must release its arena if the
@@ -217,6 +343,7 @@ public static class Program
         // Nothing thrown: null.
         int ran = 0;
         Check(Catch.Run(() => ran++) == null && ran == 1, "a callback that returns gives null");
+        DeferredCleanup();
 
         // A throw deep down comes back here, and nothing in between runs.
         s_after = 0;

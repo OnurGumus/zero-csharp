@@ -34,6 +34,22 @@ match copy "no-such-file" "copy.tmp" with
 // docs:end
 check "copy failed, and went on" (failedCopies = 1)
 
+// docs:defer
+let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
+    Catch.result (fun () ->
+        slots.Wait()
+        let release = Catch.Defer(fun () -> slots.Release() |> ignore)
+        work ()
+        slots.Release() |> ignore
+        release.Cancel() |> ignore)
+// docs:end
+
+let slots = new System.Threading.SemaphoreSlim(1, 1)
+let slotFailure = withSlot slots (fun () -> raise (IOException("send")))
+check "slot returned after failure" (Result.isError slotFailure && slots.CurrentCount = 1)
+check "slot returned after success" (Result.isOk (withSlot slots (fun () -> ())) && slots.CurrentCount = 1)
+slots.Dispose()
+
 // docs:serve-catch
 // Every fiber that should survive a throw needs a Catch of its own: a throw
 // while serving (here, for a message that starts with '!') ends this

@@ -40,6 +40,8 @@
 //   or a pooled connection: it closes both. Open what should outlive a
 //   failure outside any Catch.Run, or take it off the list with Catch.Keep.
 // - Arena.Scratch calls jumped out of free their memory.
+// - Catch.Defer callbacks run newest first. They belong to the callback
+//   or async method that registered them, and expire on success.
 // - Objects go where they went when Run was called (AllocateObjectsHere
 //   scopes opened inside are over).
 // - Under Arena.DebugChecks, the arenas and collections the operations
@@ -82,6 +84,7 @@ using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 #if ZERO_TEST_HOOKS
 public static class CatchTestHooks
@@ -95,7 +98,7 @@ public static class CatchTestHooks
 public delegate void CatchAction<TState>(ref TState state) where TState : allows ref struct;
 
 /// <summary>Runs code and returns what it throws, rather than letting the program end.</summary>
-public static class Catch
+public static partial class Catch
 {
     /// <summary>
     /// Runs <paramref name="body"/>. Returns null if it returns, or the
@@ -200,19 +203,49 @@ public static class Catch
     /// canceled one gives back its OperationCanceledException. Each step of
     /// an async method runs as a Catch.Run of its own (lib/Tasks.cs), so
     /// handles opened by that method follow it across awaits until closed,
-    /// kept or handed back on success. A throw closes the remaining ones.
+    /// kept or handed back on success. A throw closes the remaining ones
+    /// and runs the method's <see cref="Defer"/> callbacks.
     /// </summary>
-    public static async System.Threading.Tasks.Task<Exception> RunAsync(Func<System.Threading.Tasks.Task> body)
+    public static async Task<Exception> RunAsync(Func<Task> body)
     {
         if (body == null)
             throw new ArgumentNullException(nameof(body));
+#if ZERO_DOTNET_BCL
+        return await BclScope.RunAsync(body).ConfigureAwait(false);
+#else
         // A lambda that isn't async can throw before it has a task.
-        Exception thrown = Run(body, out System.Threading.Tasks.Task task);
+        var start = new TaskStart { Body = body };
+        Exception thrown = Run(ref start, TaskStart.Invoke);
         if (thrown != null)
             return thrown;
-        await task.ConfigureAwait(System.Threading.Tasks.ConfigureAwaitOptions.SuppressThrowing);
-        return task.Failure;
+        await start.Result.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Exception error = start.Result.Failure;
+        if (error != null)
+            StepFailed();
+        return error;
+#endif
     }
+
+#if !ZERO_DOTNET_BCL
+    // A non-async factory can register cleanup and then return somebody
+    // else's task. The factory's records belong to that wait. An async
+    // method has already saved its own list in its builder.
+    struct TaskStart
+    {
+        public Func<Task> Body;
+        public Task Result;
+        public static readonly CatchAction<TaskStart> Invoke = static (ref TaskStart start) =>
+        {
+            start.Result = start.Body() ?? throw new InvalidOperationException("Catch.RunAsync needs a task.");
+            unsafe
+            {
+                // SAFETY: this Run is inside RunAsync's first MoveNext.
+                // Move its records to that step before Run can discard them.
+                HandOver(CatchFrames.Innermost, startingTask: true);
+            }
+        };
+    }
+#endif
 
     // For lib/Tasks.cs: the stack mark lasts one MoveNext. Only the list
     // of handles follows the method across an incomplete await.
@@ -324,20 +357,21 @@ public static class Catch
         }
     }
 
-#if ZERO_DOTNET
-    // The compiler's catch in MoveNext handles the throw on .NET. Close
-    // the handles left after its finally blocks before publishing the fault.
+    // RunAsync observed a failed task, or .NET's compiler-generated catch
+    // in MoveNext handled the throw before the step's mark saw it.
     internal static void StepFailed()
     {
         unsafe
         {
             // SAFETY: only the active MoveNext owns this step's list.
             CatchFrame* mark = CatchFrames.Innermost;
-            if (mark != null && mark->AsyncStep)
-                CloseAll(mark);
+#if ZERO_DOTNET
+            if (mark == null || !mark->AsyncStep)
+                return;
+#endif
+            CloseAll(mark);
         }
     }
-#endif
 
     // A pointer rather than a ref field, which can't refer to a ref struct.
     struct StateFrame<TState> where TState : allows ref struct
@@ -590,6 +624,7 @@ public static class Catch
         public int Busy;                     // operations on another thread using Value (FileAsync.cs)
         public bool CloseLater;              // a Catch.Run took it while Busy: the last of them closes it
         public bool Taken;                   // a Catch.Run took it (CloseAll), as opposed to its owner closing it (Claim)
+        public bool Deferred;                // a callback owned by this invocation only
     }
 
     /// <summary>What a File or Socket keeps of its record, from Opened.</summary>
@@ -701,7 +736,7 @@ public static class Catch
         }
     }
 
-    static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake)
+    static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake, bool deferred = false)
     {
         unsafe
         {
@@ -720,6 +755,7 @@ public static class Catch
             handle->Close = close;
             handle->Wake = wake;
             handle->Taken = false;
+            handle->Deferred = deferred;
             handle->CloseLater = false;
             handle->Value = value;
             Lock();
@@ -774,7 +810,9 @@ public static class Catch
         }
     }
 
-    static bool Claim(Ticket ticket)
+    static bool Claim(Ticket ticket) => Claim(ticket, out _);
+
+    static bool Claim(Ticket ticket, out nint value)
     {
         unsafe
         {
@@ -783,6 +821,7 @@ public static class Catch
             OpenHandle* handle = ticket.Handle;
             Lock();
             bool mine = handle->Uses == ticket.Uses;
+            value = mine ? handle->Value : 0;
             if (mine)
             {
                 Unlink(handle);
@@ -973,7 +1012,7 @@ public static class Catch
     // The callback returned: what it opened and left open is the Catch.Run
     // around's to close now, if there is one. With none, the records stay
     // out of any list until their owners close.
-    static unsafe void HandOver(CatchFrame* mark)
+    static unsafe void HandOver(CatchFrame* mark, bool startingTask = false)
     {
         unsafe
         {
@@ -983,8 +1022,10 @@ public static class Catch
             // empty: no need for the lock to see that.)
             if (mark->Handles == null)
                 return;
-            CatchFrame* outer = Listing(CatchFrames.Innermost);
+            CatchFrame* outer = Listing(mark->Outer);
             Lock();
+            if (!startingTask && s_discard != null)
+                s_discard(mark);
             OpenHandle* opened = (OpenHandle*)mark->Handles;
             mark->Handles = null;
             if (outer == null)

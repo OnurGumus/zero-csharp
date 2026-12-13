@@ -490,6 +490,53 @@ public static class Program
         File.Delete("TASKSY.TMP");
     }
 
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder))]
+    static async Task DeferredOnFiber(Action release)
+    {
+        Catch.Defer(release);
+        await Task.Yield();
+        await Task.Yield();
+        throw new OperationCanceledException();
+    }
+
+    static async ValueTask<int> DeferredValue(Action release)
+    {
+        Catch.Defer(release);
+        await Task.Yield();
+        throw new IOException("deferred value");
+    }
+
+    static async Task DeferredAcrossWaits()
+    {
+        int order = 0;
+        var gate = new TaskCompletionSource<int>();
+        Catch.Deferred pending = default;
+        Task<Exception> failed = Catch.RunAsync(async () =>
+        {
+            Catch.Defer(() => order = order * 10 + 1);
+            pending = Catch.Defer(() => order += 100);
+            await gate.Task;
+            Catch.Defer(() => order = order * 10 + 2);
+            await Task.Yield();
+            throw new IOException("deferred");
+        });
+        Check("cancel a registration while suspended", pending.Cancel() && order == 0);
+        gate.SetResult(1);
+        Check("one cleanup list across two waits", await failed is IOException && order == 21);
+
+        order = 0;
+        Exception error = await Catch.RunAsync(async () =>
+        {
+            pending = Catch.Defer(() => order++);
+            await Task.Yield();
+        });
+        Check("async success forgets callbacks", error == null && order == 0 && !pending.Cancel());
+        error = await Catch.RunAsync(() => DeferredOnFiber(() => order++));
+        Check("cancellation unwinds on a dedicated fiber", error is OperationCanceledException && order == 1);
+        error = await Catch.RunAsync(async () => await DeferredValue(() => order++));
+        Check("a ValueTask unwinds once", error is IOException && order == 2);
+    }
+
     static async void FireAndThrow()
     {
         await Task.Yield();
@@ -1531,6 +1578,7 @@ public static class Program
         File.Delete("TASKSX.TMP");
 
         await HandlesAcrossWaits();
+        await DeferredAcrossWaits();
 
         // An async write that fails (Linux's /dev/full: the disk is full)
         // leaves its stream usable: it can be disposed after the throw.

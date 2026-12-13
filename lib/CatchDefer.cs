@@ -1,0 +1,208 @@
+using System;
+using System.Runtime;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+public static partial class Catch
+{
+    /// <summary>A failure callback registered by <see cref="Defer"/>.</summary>
+    public readonly struct Deferred
+    {
+        readonly Ticket _ticket;
+        internal Deferred(Ticket ticket) => _ticket = ticket;
+#if ZERO_DOTNET_BCL
+        readonly BclScope.Entry _entry;
+        internal Deferred(BclScope.Entry entry) => _entry = entry;
+#endif
+
+        /// <summary>
+        /// Removes the callback without running it. True only once, before
+        /// the owner has returned or taken its callbacks for cleanup.
+        /// Copies of this value cancel the same registration.
+        /// </summary>
+        public bool Cancel()
+        {
+            unsafe
+            {
+                // SAFETY: Claim checks the generation under the list lock.
+#if ZERO_DOTNET_BCL
+                if (_ticket.Handle == null)
+                    return _entry.Cancel();
+#endif
+                if (_ticket.Handle == null || !Claim(_ticket, out nint value))
+                    return false;
+                ReleaseAction(value);
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="cleanup"/> if the current Catch.Run or async
+    /// method fails or is canceled. Normal return forgets it. Callbacks run
+    /// synchronously, newest first. A callback that throws leaves the
+    /// original exception in place and the other callbacks still run.
+    /// </summary>
+    /// <remarks>
+    /// Keep the delegate and what it uses alive until the operation ends
+    /// or the registration is canceled. Do not pass an async lambda.
+    /// Throws InvalidOperationException outside a recovery scope.
+    /// </remarks>
+    public static Deferred Defer(Action cleanup)
+    {
+        if (cleanup == null)
+            throw new ArgumentNullException(nameof(cleanup));
+        unsafe
+        {
+            // SAFETY: Track links into the current mark. Its record follows
+            // the method across awaits just as a file's record does.
+            CatchFrame* frame = Listing(CatchFrames.Innermost);
+#if ZERO_DOTNET_BCL
+            // A nested synchronous Run still owns its own registrations.
+            if ((frame == null || frame->AsyncStep) && BclScope.Current.Value is BclScope scope)
+                return scope.Add(cleanup);
+#endif
+            if (frame == null)
+                throw new InvalidOperationException("Catch.Defer needs a Catch.Run or an async method.");
+#if ZERO_DOTNET
+            nint value = GCHandle.ToIntPtr(GCHandle.Alloc(cleanup));
+#else
+            nint value = Unsafe.As<Action, nint>(ref cleanup);
+            if (System.Threading.Volatile.Read(ref Arena.PendingObservers.CheckedArenas) != 0)
+                value = Watch(value, cleanup.Target);
+#endif
+            s_discard = &DiscardCallbacks;
+            return new Deferred(Track(value, &RunDeferred, null, deferred: true));
+        }
+    }
+
+    // Only Defer installs this. Programs using just files and sockets can
+    // leave the callback machinery out of the binary.
+    static unsafe delegate*<CatchFrame*, void> s_discard;
+
+    static void RunDeferred(nint value)
+    {
+        // User code runs outside the lock, with its own recovery point.
+        // Its failure must not interrupt cleanup or replace the first one.
+        Run(ReleaseAction(value));
+    }
+
+    static Action ReleaseAction(nint value, bool locked = false)
+    {
+#if ZERO_DOTNET
+        unsafe
+        {
+            // SAFETY: only the winner of cancellation, failure and success
+            // gets here. Root the delegate before releasing its GC handle.
+            GCHandle kept = GCHandle.FromIntPtr(value);
+            Action action = (Action)kept.Target;
+            kept.Free();
+            return action;
+        }
+#else
+        if ((value & 1) != 0)
+            value = Unwatch(value, locked);
+        return Unsafe.As<nint, Action>(ref value);
+#endif
+    }
+
+#if !ZERO_DOTNET
+    // The same low bit as Monitor uses: object references are aligned.
+    // A tagged value points to a debug record instead of the delegate.
+    // All threads share the list because a worker can cancel a registration.
+    struct Pending
+    {
+        internal unsafe Pending* Previous;
+        internal unsafe Pending* Next;
+        internal nint Action;
+        internal nint Target;
+    }
+
+    static unsafe Pending* s_pending;
+
+    static nint Watch(nint action, object target)
+    {
+        unsafe
+        {
+            // SAFETY: this registration owns the node until Unwatch.
+            Pending* item = (Pending*)calloc(1, (nuint)sizeof(Pending));
+            if (item == null)
+                Environment.FailFast("Catch.Defer: out of memory tracking a callback");
+            item->Action = action;
+            item->Target = Unsafe.As<object, nint>(ref target);
+            Lock();
+            Arena.QueuedWork.s_deferred = &References;
+            item->Next = s_pending;
+            if (s_pending != null)
+                s_pending->Previous = item;
+            s_pending = item;
+            Unlock();
+            return (nint)item | 1;
+        }
+    }
+
+    static nint Unwatch(nint value, bool locked)
+    {
+        unsafe
+        {
+            // SAFETY: tagged once by Watch and unlinked under the list lock.
+            Pending* item = (Pending*)(value & ~(nint)1);
+            if (!locked)
+                Lock();
+            if (item->Previous == null)
+                s_pending = item->Next;
+            else
+                item->Previous->Next = item->Next;
+            if (item->Next != null)
+                item->Next->Previous = item->Previous;
+            if (!locked)
+                Unlock();
+            nint action = item->Action;
+            free(item);
+            return action;
+        }
+    }
+
+    static unsafe string References(byte* start, byte* end)
+    {
+        unsafe
+        {
+            // SAFETY: compare addresses only. Never call user code here.
+            Lock();
+            Pending* item = s_pending;
+            while (item != null)
+            {
+                if (((byte*)item->Action >= start && (byte*)item->Action < end)
+                    || ((byte*)item->Target >= start && (byte*)item->Target < end))
+                    break;
+                item = item->Next;
+            }
+            Unlock();
+            return item == null ? null : ": a Catch.Defer callback still uses this memory. Cancel it or finish the operation first.";
+        }
+    }
+#endif
+
+    static unsafe void DiscardCallbacks(CatchFrame* mark)
+    {
+        unsafe
+        {
+            // SAFETY: HandOver holds the lock. Forget only this invocation's
+            // callbacks. Files and sockets still pass to the enclosing Run.
+            OpenHandle* item = (OpenHandle*)mark->Handles;
+            while (item != null)
+            {
+                OpenHandle* next = item->Next;
+                if (item->Deferred)
+                {
+                    Unlink(item);
+                    item->Uses++;
+                    ReleaseAction(item->Value, locked: true);
+                    item->Next = s_spare;
+                    s_spare = item;
+                }
+                item = next;
+            }
+        }
+    }
+}

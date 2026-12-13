@@ -79,6 +79,76 @@ namespace System.Security.Cryptography
 
 
 #if ZERO_DOTNET_BCL
+// The BCL's task builder never calls Catch.RunStep. ExecutionContext
+// carries a RunAsync's cleanup across awaits and thread switches instead.
+public static partial class Catch
+{
+    internal sealed class BclScope
+    {
+        internal static readonly System.Threading.AsyncLocal<BclScope> Current = new();
+        readonly System.Collections.Generic.LinkedList<Action> _actions = new();
+        bool _finished;
+
+        internal readonly struct Entry(BclScope owner, System.Collections.Generic.LinkedListNode<Action> node)
+        {
+            internal bool Cancel()
+            {
+                if (owner == null)
+                    return false;
+                lock (owner)
+                {
+                    if (owner._finished || node.List == null)
+                        return false;
+                    owner._actions.Remove(node);
+                    node.Value = null;
+                    return true;
+                }
+            }
+        }
+
+        internal Deferred Add(Action action)
+        {
+            lock (this)
+            {
+                if (_finished)
+                    throw new InvalidOperationException("The Catch.RunAsync callback has already finished.");
+                return new Deferred(new Entry(this, _actions.AddFirst(action)));
+            }
+        }
+
+        internal static async System.Threading.Tasks.Task<Exception> RunAsync(Func<System.Threading.Tasks.Task> body)
+        {
+            var scope = new BclScope();
+            Exception error = Run(() =>
+            {
+                // SAFETY: only the factory invocation owns this mark.
+                unsafe { System.Runtime.CatchFrames.Innermost->AsyncStep = true; }
+                BclScope previous = Current.Value;
+                Current.Value = scope;
+                try { return body() ?? throw new InvalidOperationException("Catch.RunAsync needs a task."); }
+                finally { Current.Value = previous; }
+            }, out System.Threading.Tasks.Task task);
+            if (error == null)
+            {
+                await task.ConfigureAwait(System.Threading.Tasks.ConfigureAwaitOptions.SuppressThrowing);
+                error = task.Failure;
+            }
+            lock (scope)
+                scope._finished = true;
+            // After that point neither Add nor Cancel can mutate the list.
+            while (scope._actions.First is { } item)
+            {
+                scope._actions.RemoveFirst();
+                Action action = item.Value;
+                item.Value = null;
+                if (error != null)
+                    Run(action);
+            }
+            return error;
+        }
+    }
+}
+
 // lib/Catch.cs calls these on lib/'s own FileStream, Socket and Task.
 static class ZeroCatchExtensions
 {
