@@ -8,12 +8,15 @@ module Rates
 open System
 open ContractHelpers
 
+/// <summary>Checks a specification for every allowed input. A Boolean result must be true.</summary>
 [<AttributeUsage(AttributeTargets.Method)>]
 type ProveAttribute() = inherit Attribute()
 
+/// <summary>Expects a counterexample, or a specific skip when the reason starts with <c>skipped:</c>.</summary>
 [<AttributeUsage(AttributeTargets.Method)>]
 type ProveFailsAttribute(reason: string) =
     inherit Attribute()
+    /// <summary>Text the expected diagnostic must contain, or null to accept any counterexample.</summary>
     member _.Reason = reason
 
 // Levels 3, 4 and 5 have a rate.

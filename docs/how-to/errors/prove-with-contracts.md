@@ -394,7 +394,7 @@ PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 ```
 
-Use the .NET 11 SDK. The script restores [DotNetProve 0.1.0](https://www.nuget.org/packages/DotNetProve/0.1.0)
+Use the .NET 11 SDK. The script restores [DotNetProve 0.1.1](https://www.nuget.org/packages/DotNetProve/0.1.1)
 from NuGet using `scripts/prove/.config/dotnet-tools.json`. Local runs and CI use the
 same version. The Windows, macOS and Linux packages for x64 and Arm64 include Z3.
 You can run the checks without a global tool installation or a DotNetProve checkout.

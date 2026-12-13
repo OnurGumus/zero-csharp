@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "dotnetprove": {
-      "version": "0.1.0",
+      "version": "0.1.1",
       "commands": ["dotnet-prove"],
       "rollForward": false
     }
