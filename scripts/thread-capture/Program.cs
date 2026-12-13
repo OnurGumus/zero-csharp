@@ -16,8 +16,8 @@
 //                           for the first (Wait, Result, await), not
 //                           under a lock when the lambda takes one too
 //                           (taken to be the same one)
-//   Parallel.For, a         the body adds to, grows, removes from, or
-//   parallel query's        allocates in one it reaches from its closure or
+//   Parallel.For, ForEach,  the body adds to, grows, removes from, or
+//   Invoke, or a query's    allocates in one it reaches from its closure or
 //   Where or Select         its state, there or in what it calls, or from
 //                           a static field of its own assembly in the body
 //                           itself ([ThreadStatic] ones aren't shared),

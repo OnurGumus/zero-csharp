@@ -109,7 +109,8 @@ Give each thread its own arena and list instead (a `Parallel.For` iteration can 
 which is per thread), and gather the results after the loop.
 
 The build sees most of these before the program runs. Warning ZERO028 reports, in C# and F#, an
-arena, `ArenaList` or `Dict` that a `Parallel.For` or parallel query (`Where`, `Select`) body adds
+arena, `ArenaList` or `Dict` that a `Parallel.For`, `ForEach`, `Invoke` or parallel query
+(`Where`, `Select`) body adds
 to, grows, removes from or allocates in, when every thread reaches the same one (through the state,
 a captured variable or a static field), outside a `lock`; and one that a lambda given to `Task.RunOnThread`
 captures, which the method uses again before it waits for that thread:

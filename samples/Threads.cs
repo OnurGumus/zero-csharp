@@ -298,6 +298,12 @@ public static class Program
             queue.Enqueue(i);
         var each = Parallel.ForEach(queue, options, n => count += n);
         Check("non-indexed sequence", each.IsCompleted && count == 512 * 513 / 2);
+        int[] visits = new int[queue.Count];
+        Parallel.ForEach(queue, n => Interlocked.Increment(ref visits[n]));
+        bool once = true;
+        foreach (int visit in visits)
+            once &= visit == 1;
+        Check("each stream element visited once", once);
         Check("empty range", Parallel.For(7, -2, options, i => count = 0).IsCompleted && count != 0);
         Section("Parallel overloads");
 

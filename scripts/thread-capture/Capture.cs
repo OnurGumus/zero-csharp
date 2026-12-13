@@ -4,7 +4,7 @@
 // Two kinds of run:
 //
 //   hand-offs  over every method: finds the delegates given to another
-//              thread (Task.RunOnThread, Parallel.For, a parallel query's
+//              thread (Task.RunOnThread, Parallel.For/ForEach/Invoke, a query's
 //              Where or Select), and after a RunOnThread, the captured
 //              arenas and collections the method still uses before it
 //              waits for that thread
@@ -76,11 +76,18 @@ sealed class FlowState : IFlowState<FlowState>
     public int Held;               // locks held (Monitor, Lock, SpinLock)
     public HashSet<Hand> Handed;   // given to a thread, not waited for
 
-    public FlowState Copy() => new() { Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held, Handed = new HashSet<Hand>(Handed) };
+    // Delegates stored in a params array that Parallel.Invoke may receive.
+    public HashSet<(string Array, int Token)> Actions;
+
+    public FlowState Copy() => new()
+    {
+        Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held,
+        Handed = new HashSet<Hand>(Handed), Actions = Actions is null ? null : new(Actions)
+    };
 
     public FlowState EmptyStack(bool withException)
     {
-        var s = new FlowState { Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed };
+        var s = new FlowState { Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed, Actions = Actions };
         if (withException)
             s.Stack.Add(V.Plain);
         return s;
@@ -115,6 +122,9 @@ sealed class FlowState : IFlowState<FlowState>
         }
         foreach (Hand h in other.Handed)
             changed |= Handed.Add(h);
+        if (other.Actions is not null)
+            foreach (var action in other.Actions)
+                changed |= (Actions ??= new()).Add(action);
         return changed;
     }
 }
@@ -170,7 +180,7 @@ sealed class Capture
         run.Go();
     }
 
-    static bool IsHandOff(string name) => name is "Task::RunOnThread" or "Parallel::For" or "Parallel::ForEach"
+    static bool IsHandOff(string name) => name is "Task::RunOnThread" or "Parallel::For" or "Parallel::ForEach" or "Parallel::Invoke"
         or "ParallelQuery`4::Where" or "ParallelQuery`4::Select";
 
     // ---- the changes ----
@@ -480,11 +490,17 @@ sealed class Capture
                         Lose(s, v);
                     return true;
                 }
+                case 0x8D when HandOffRun: // newarr
+                    Pop(s);
+                    s.Stack.Add(new V(VKind.Obj, Key: "array@" + i.Offset));
+                    return true;
                 case 0xA2 or 0xA4 or (>= 0x9B and <= 0xA1):                                                            // stelem
                 {
                     V v = Pop(s);
                     Pop(s);
-                    Pop(s);
+                    V array = Pop(s);
+                    if (HandOffRun && array.Kind == VKind.Obj && v.Kind == VKind.Delegate)
+                        (s.Actions ??= new()).Add((array.Key, v.Token));
                     // Task.WaitAll(a, b) and WhenAll get their tasks in an array.
                     Lose(s, v);
                     return true;
@@ -676,6 +692,14 @@ sealed class Capture
             // Parallel.For(from, to, state, body); Where/Select(body) or
             // (state, body), or a struct with an Invoke.
             V last = args[^1];
+            if (callee.Name == "Parallel::Invoke")
+            {
+                if (last.Kind == VKind.Obj && s.Actions is not null)
+                    foreach (var action in s.Actions)
+                        if (action.Array == last.Key)
+                            ReportDelegate(api, action.Token, withState: false);
+                return;
+            }
             bool withState = callee.Name switch
             {
                 "Parallel::For" => callee.ParameterCount == 4,
@@ -683,18 +707,7 @@ sealed class Capture
                 _ => callee.ParameterCount == 2
             };
             if (last.Kind == VKind.Delegate)
-            {
-                if (_m.ResolveCallee(last.Token).Targets is not [var body])
-                    return;
-                MethodDefinition def = body.Module.Reader.GetMethodDefinition(body.Handle);
-                bool instance = !def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static);
-                var roots = new Dictionary<int, string>();
-                if (instance)
-                    roots[0] = "";
-                if (withState)
-                    roots[instance ? 1 : 0] = "state";
-                ReportChanges(api, body, roots);
-            }
+                ReportDelegate(api, last.Token, withState);
             else if (!withState && GenericArgument(_il[n].Token) is var (tm, th))
             {
                 // A struct predicate or selector: its fields are what each thread shares.
@@ -702,6 +715,20 @@ sealed class Capture
                     if (tm.Reader.GetString(tm.Reader.GetMethodDefinition(mh).Name).EndsWith("Invoke", StringComparison.Ordinal))
                         ReportChanges(api, new MethodRef(tm, mh), new Dictionary<int, string> { [0] = "" });
             }
+        }
+
+        void ReportDelegate(string api, int token, bool withState)
+        {
+            if (_m.ResolveCallee(token).Targets is not [var body])
+                return;
+            MethodDefinition def = body.Module.Reader.GetMethodDefinition(body.Handle);
+            bool instance = !def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static);
+            var roots = new Dictionary<int, string>();
+            if (instance)
+                roots[0] = "";
+            if (withState)
+                roots[instance ? 1 : 0] = "state";
+            ReportChanges(api, body, roots);
         }
 
         void ReportChanges(string api, MethodRef body, Dictionary<int, string> roots)

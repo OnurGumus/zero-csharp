@@ -69,9 +69,11 @@ var options = new ParallelOptions { MaxDegreeOfParallelism = 1 };
 Parallel.Invoke(options, () => total++, () => total += 2);
 ```
 
-`ForEach` indexes lists directly. For other sequences the caller fills a
-reusable batch of up to 256 items and waits for those iterations to finish
-before reading more. Pass a `ParallelOptions` with a `CancellationToken` to
+`ForEach` indexes lists directly. For other sequences the same workers
+process the whole stream. One worker at a time advances the enumerator,
+taking up to 16 items before releasing it and running the body. The thread
+that advances the enumerator can change between batches.
+Pass a `ParallelOptions` with a `CancellationToken` to
 request cancellation. The loop joins its workers before reporting cancellation.
 There are no loop-state overloads, custom task schedulers or aggregate exceptions.
 

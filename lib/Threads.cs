@@ -125,22 +125,52 @@ public static partial class Parallel
         if (source is IList<T> list)
             return Run(0, list.Count, (list, body), Each<T>.Run, options);
 
-        // Only the caller advances a non-indexable source. A single batch
-        // bounds memory even for streams with no known length.
         CancellationToken token = options?.CancellationToken ?? default;
         token.ThrowIfCancellationRequested();
-        T[] batch = new T[256];
-        int count = 0;
-        foreach (T item in source)
+        using IEnumerator<T> items = source.GetEnumerator();
+        var job = new StreamJob<T>(items, body, token);
+        return Run(0, ProcessorCount, job, StreamJob<T>.Pull, options);
+    }
+
+    // One set of workers for the whole sequence. As in SeqParallel, only
+    // advancing the enumerator is serialized. A worker that couldn't start
+    // has no share reserved for it: the remaining workers drain the stream.
+    sealed class StreamJob<T>(IEnumerator<T> items, Action<T> body, CancellationToken token)
+    {
+        [System.Runtime.CompilerServices.InlineArray(16)]
+        struct Buffer
         {
-            batch[count++] = item;
-            if (count == batch.Length)
+            T _first;
+        }
+
+        int _busy;
+        bool _ended;
+        internal static readonly Action<StreamJob<T>, int> Pull = static (job, _) => job.Drain();
+
+        void Drain()
+        {
+            Buffer buffer = default;
+            Span<T> batch = buffer;
+            while (!token.IsCancellationRequested)
             {
-                Run(0, count, ((IList<T>)batch, body), Each<T>.Run, options);
-                count = 0;
+                int count = 0;
+                while (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+                {
+                }
+                while (!_ended && count < batch.Length && !token.IsCancellationRequested)
+                {
+                    if (items.MoveNext())
+                        batch[count++] = items.Current;
+                    else
+                        _ended = true;
+                }
+                Volatile.Write(ref _busy, 0);
+                if (count == 0)
+                    return;
+                for (int i = 0; i < count && !token.IsCancellationRequested; i++)
+                    body(batch[i]);
             }
         }
-        return Run(0, count, ((IList<T>)batch, body), Each<T>.Run, options);
     }
 
     /// <summary>Runs the actions in any order and waits for all of them.</summary>
