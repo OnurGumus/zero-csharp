@@ -13,6 +13,17 @@ public class Item
     public int Count { get; set; }
 }
 
+public class Message
+{
+    string _text;
+    public string Text
+    {
+        get => _text;
+        set => _text = value == "fail" ? throw new InvalidOperationException("private setter") : value;
+    }
+}
+
+[JsonSerializable(typeof(Message))]
 [JsonSerializable(typeof(Item))]
 partial class AppJson : JsonSerializerContext { }
 
@@ -28,8 +39,8 @@ static class Program
         using var peer = new TcpClient("127.0.0.1", port);
         peer.ReceiveTimeout = 5000;
         using var stream = peer.GetStream();
-        stream.Write(Encoding.ASCII.GetBytes(request));
-        peer.Client.Shutdown(SocketShutdown.Send);
+        stream.Write(Encoding.Latin1.GetBytes(request));
+        if (status != "408") peer.Client.Shutdown(SocketShutdown.Send);
         byte[] bytes = new byte[1024];
         int n = 0;
         while (n < bytes.Length)
@@ -71,9 +82,29 @@ static class Program
         Raw(port, "POST /hello/me HTTP/1.0\r\n\r\n", "405");
         Raw(port, post + "Content-Length: 3\r\n\r\nabcde", "200");
         Raw(port, "POST / HTTP/1.1\r\nHost: localhost\r\n\r\n", "405");
+        const string message = "POST /message HTTP/1.0\r\nContent-Length: ";
+        Raw(port, message + "12\r\n\r\n{\"Text\":\"\u00ff\"}", "400");
+        Raw(port, message + "15\r\n\r\n{\"Text\":\"fail\"}", "500");
         Raw(port, "GET /boom HTTP/1.0\r\n\r\n", "500");
         Raw(port, "GET /badheader HTTP/1.0\r\n\r\n", "500");
         Raw(port, "HEAD /meta HTTP/1.0\r\n\r\n", "200");
+    }
+
+    static async Task Timeouts()
+    {
+        using var app = WebApplication.Create();
+        app.MaxConcurrentRequests = 1;
+        app.IoTimeoutMilliseconds = 200;
+        app.MapGet("/", () => "ready");
+        Task running = app.RunAsync(0);
+        await Task.Run(() =>
+        {
+            Raw(app.Port, "GET / HTTP/1.1\r\nHost: ", "408");
+            Raw(app.Port, "POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\na", "408");
+            Raw(app.Port, "GET / HTTP/1.0\r\n\r\n", "200");
+        });
+        app.Stop();
+        await running;
     }
 
     static async Task Main(string[] args)
@@ -107,10 +138,15 @@ static class Program
             ctx.Response.Headers["X-Result"] = "yes";
             return ctx.Request.Query["q"] + ctx.Request.Headers["X-Client"];
         });
+        app.MapPost("/message", ctx =>
+            Results.Text(ctx.Request.ReadFromJson(AppJson.Default.Message).Text));
         app.MapGet("/slow", async ctx =>
         {
             await Task.Delay(2);
-            return Results.Text("async");
+            long before = GC.GetTotalAllocatedBytes();
+            IResult result = Results.Text("async");
+            Check(GC.GetTotalAllocatedBytes() == before, "reply escaped the request scope");
+            return result;
         });
         app.MapGet("/boom", () => Results.Text(Fail()));
         app.MapGet("/badheader", ctx =>
@@ -152,6 +188,7 @@ static class Program
         Check(await client.GetStringAsync(url + "/slow") == "async", "recovery");
         app.Stop();
         await running;
+        await Timeouts();
         Console.WriteLine("C# server passed");
     }
 
