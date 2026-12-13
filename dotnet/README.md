@@ -54,6 +54,11 @@ re-declares a .NET type (`NetTypes.props` lists them), so `Task`, `Stream` and `
   that waits as a fiber does (`Channel.Receive`) stops the program there. Do it from a fiber.
 - `lib/`'s members that .NET's sockets lack (`NetworkStream.Error`, `TryConnect`) aren't there.
 
+A plain .NET application that references `ZeroCSharp.Dotnet.Net` keeps its own
+synchronization context across `Fiber.Spawn` and `Fiber.Run`. An `await` after
+`Fiber.Run` resumes as it would elsewhere in that application. Zero SDK executables
+opt into running continuations on their own thread at startup.
+
 ## How lib/ runs on .NET
 
 `lib/`'s code is the same as in zero mode. A few things under it are replaced:

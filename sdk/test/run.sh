@@ -1195,6 +1195,26 @@ test_dotnet_fsharp() {
 EOF2
     cat > "$dir/PlainCs/Program.cs" <<'EOF2'
 using Microsoft.FSharp.Collections;
+using System.Threading;
+using System.Threading.Tasks;
+
+// The fiber's awaits use its context. The plain .NET caller's await
+// must not post back to the stopped scheduler (#444).
+static async Task CheckFiber()
+{
+    var context = SynchronizationContext.Current;
+    await Task.Yield();
+    if (context == null || SynchronizationContext.Current != context)
+        throw new System.Exception("Lost the fiber context");
+}
+
+Task work = null;
+Fiber.Spawn(0, _ => { work = CheckFiber(); Fiber.Yield(); });
+Fiber.Run();
+if (SynchronizationContext.Current != null)
+    throw new System.Exception("Fiber.Run left a context on the caller");
+await Task.Yield();
+await work;
 
 var shapes = ListModule.OfArray(new[] { Shapes.Shape.NewCircle(1), Shapes.Shape.NewSquare(2), Shapes.Shape.NewCircle(3) });
 System.Console.WriteLine($"total {Shapes.totalArea(shapes).Result}");
