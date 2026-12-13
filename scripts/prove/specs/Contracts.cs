@@ -136,6 +136,15 @@ static class Table
     [ProveFails("makes an array of negative length")]
     static bool NegativeLength(int n)
     {
+        Prove.Assume(n < 0);
+        var a = new byte[n];
+        return a.Length == n;
+    }
+
+    [ProveFails("makes an array longer than Array.MaxLength")]
+    static bool OversizedArray(int n)
+    {
+        Prove.Assume(n >= 0);
         var a = new byte[n];
         return a.Length == n;
     }

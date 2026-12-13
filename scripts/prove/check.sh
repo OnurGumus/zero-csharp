@@ -56,7 +56,7 @@ fi
 # checkout. Build outside this repo to avoid its zero-mode Directory.Build.props.
 prover=${DOTNET_PROVE_DLL:-}
 if [ -z "$prover" ]; then
-    revision=b0fa08e34f99487738b37243398c3711515bc271
+    revision=f8c51b83841ee0be31587a353a30e5c75a7f664c
     source_repo=https://github.com/OnurGumus/DotNetProve.git
     if git -C "$repo/../DotNetProve" cat-file -e "$revision^{commit}" 2>/dev/null; then
         source_repo="$repo/../DotNetProve"

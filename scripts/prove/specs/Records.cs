@@ -32,11 +32,16 @@ sealed record Wrap(Clicker X);
 // A record named like its operator: `!=` is still not `==`.
 sealed record op_EqualityRecord(int X);
 
-// A record with a static constructor, which runs before its == and may
-// throw: not taken as a null test.
+// The prover can evaluate the object initializer. Reading the system
+// clock during static initialization still prevents a simple null test.
 sealed record Counted(int X)
 {
     public static readonly object Gate = new object();
+}
+
+sealed record Clocked(int X)
+{
+    public static readonly long Start = Environment.TickCount64;
 }
 
 sealed record Odd(int X)
@@ -274,8 +279,11 @@ static class NullChecks
         return l.Value == v;
     }
 
-    [ProveFails("skipped: the static constructor of Counted")]
+    [Prove]
     static bool CountedNullTest(Counted c) => (c == null) == (c is null);
+
+    [ProveFails("skipped: the static constructor of Clocked")]
+    static bool ClockedNullTest(Clocked c) => (c == null) == (c is null);
 }
 
 // A contract block runs before the body and again after it, and each part
