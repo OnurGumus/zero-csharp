@@ -49,4 +49,32 @@ internal static class PipeBounds
             (!tail || (owners & Writer) == 0) && take >= end - start));
         return (owners & Reader) == 0 && (!tail || (owners & Writer) == 0) && take >= end - start;
     }
+
+    internal const int Idle = 0, Waiting = 1, Ready = 2, Canceled = 3;
+
+    // A claim reserves delivery until the owner's inbox runs. Only the
+    // owner can release the slot for the next operation.
+    [Pure, NoAlloc, NoLock]
+    internal static int Claim(int state, bool cancel)
+    {
+        Contract.Requires((uint)state <= Canceled);
+        Contract.Ensures(Contract.Result<int>() ==
+            (state == Waiting ? (cancel ? Canceled : Ready) : state));
+        return state == Waiting ? (cancel ? Canceled : Ready) : state;
+    }
+
+    [Pure, NoAlloc, NoLock]
+    internal static bool Pause(long left, long threshold, bool canceled, bool readerDone)
+    {
+        Contract.Ensures(Contract.Result<bool>() ==
+            (!canceled && !readerDone && threshold > 0 && left >= threshold));
+        return !canceled && !readerDone && threshold > 0 && left >= threshold;
+    }
+
+    [Pure, NoAlloc, NoLock]
+    internal static bool Resume(long left, long threshold)
+    {
+        Contract.Ensures(Contract.Result<bool>() == (left == 0 || left < threshold));
+        return left == 0 || left < threshold;
+    }
 }

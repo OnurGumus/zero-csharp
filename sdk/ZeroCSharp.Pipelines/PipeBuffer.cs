@@ -3,23 +3,26 @@ using System.Collections.Generic;
 
 namespace System.IO.Pipelines;
 
-// Only the writer changes the tail. The published and borrowed sequences
-// each have their own end, even when the writer appends to the same block.
+// Readers traverse the borrowed sequence without the gate. The writer
+// can append to its last block, but must leave that segment's Memory
+// unchanged until AdvanceTo. Written tracks the actual end under the gate.
 internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasCollectionHome
 {
     sealed class Segment : ReadOnlySequenceSegment<byte>
     {
         internal Memory<byte> Bytes;
+        internal int Written;
         internal IMemoryOwner<byte> Owner;
         internal Segment Following => (Segment)Next;
         internal void Link(Segment next) => Next = next;
         internal void Start(long index)
         {
             RunningIndex = index;
+            Written = 0;
             Next = null;
             Memory = default;
         }
-        internal void SetLength(int end) => Memory = Bytes.Slice(0, end);
+        internal void SyncLength() => Memory = Bytes.Slice(0, Written);
     }
 
     CollectionHome _home = CollectionHome.Here();
@@ -27,13 +30,14 @@ internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasColle
     Segment _head, _tail, _free;
     int _start;
     int _owners;
-    ReadOnlySequence<byte> _published, _borrowed;
+    SequencePosition _publishedEnd;
+    ReadOnlySequence<byte> _borrowed;
     long _examined;
 
     internal bool Reading => (_owners & PipeBounds.Reader) != 0;
     internal long Unflushed { get; private set; }
-    internal long Unexamined => _published.Length - _examined;
-    internal long Length => _published.Length;
+    internal long Unexamined => Length - _examined;
+    internal long Length { get; private set; }
 
     Segment Rent(int size)
     {
@@ -87,8 +91,9 @@ internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasColle
     internal void Clear()
     {
         _owners = 0;
-        _published = _borrowed = default;
-        _examined = Unflushed = 0;
+        _publishedEnd = default;
+        _borrowed = default;
+        Length = _examined = Unflushed = 0;
         while (_head != null) Recycle();
         _tail = null;
     }
@@ -97,25 +102,26 @@ internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasColle
     {
         if (hint < 0) throw new ArgumentOutOfRangeException(nameof(hint));
         int size = Math.Max(1, hint);
-        if (_tail == null || _tail.Bytes.Length - _tail.Memory.Length < size)
+        if (_tail == null || _tail.Bytes.Length - _tail.Written < size)
         {
             var block = Rent(size);
-            block.Start(_tail == null ? 0 : checked(_tail.RunningIndex + _tail.Memory.Length));
+            block.Start(_tail == null ? 0 : checked(_tail.RunningIndex + _tail.Written));
             if (_tail == null) _head = block;
             else _tail.Link(block);
             _tail = block;
         }
         _owners = PipeBounds.Lease(_owners, PipeBounds.Writer, true);
-        return _tail.Bytes.Slice(_tail.Memory.Length);
+        return _tail.Bytes.Slice(_tail.Written);
     }
 
     internal void Advance(int count)
     {
         if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
         if ((_owners & PipeBounds.Writer) == 0) throw new InvalidOperationException("No write buffer.");
-        int end = PipeBounds.WrittenEnd(_tail.Memory.Length, count, _tail.Bytes.Length);
+        int end = PipeBounds.WrittenEnd(_tail.Written, count, _tail.Bytes.Length);
         if (end < 0) throw new InvalidOperationException("Write past the buffer.");
-        _tail.SetLength(end);
+        _tail.Written = end;
+        if (_tail != _borrowed.End.GetObject()) _tail.SyncLength();
         Unflushed += count;
         _owners = PipeBounds.Lease(_owners, PipeBounds.Writer, false);
     }
@@ -123,7 +129,8 @@ internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasColle
     internal void Publish()
     {
         if (Unflushed == 0) return;
-        _published = new ReadOnlySequence<byte>(_head, _start, _tail, _tail.Memory.Length);
+        Length = checked(Length + Unflushed);
+        _publishedEnd = new SequencePosition(_tail, _tail.Written);
         Unflushed = 0;
     }
 
@@ -131,7 +138,8 @@ internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasColle
     {
         if (Reading) throw new InvalidOperationException("Call AdvanceTo before reading again.");
         _owners = PipeBounds.Lease(_owners, PipeBounds.Reader, true);
-        _borrowed = _published;
+        _borrowed = Length == 0 ? default : new ReadOnlySequence<byte>(_head, _start,
+            (Segment)_publishedEnd.GetObject(), _publishedEnd.GetInteger());
         return new ReadResult(_borrowed, canceled, completed);
     }
 
@@ -155,13 +163,16 @@ internal sealed class PipeBuffer(int minimum, MemoryPool<byte> pool) : IHasColle
             throw new InvalidOperationException("Invalid consumed or examined position.");
         _examined = seen - take;
         _owners = PipeBounds.Lease(_owners, PipeBounds.Reader, false);
+        if (_borrowed.End.GetObject() is Segment last && last.Written != last.Memory.Length)
+            last.SyncLength();
         _borrowed = default;
-        _published = take == _published.Length ? default : _published.Slice(take);
+        Length -= take;
+        if (Length == 0) _publishedEnd = default;
         // A reservation stays valid while the other end advances.
         while (_head != null && PipeBounds.CanRecycle(_owners, _head == _tail,
-            _start, _head.Memory.Length, take))
+            _start, _head.Written, take))
         {
-            take -= _head.Memory.Length - _start;
+            take -= _head.Written - _start;
             Recycle();
         }
         if (_head == null) _tail = null;

@@ -194,7 +194,9 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
         nint _source; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
         public System.Threading.Tasks.ThreadCompletion Source { get => (System.Threading.Tasks.ThreadCompletion)Fiber.Held(_source); set => Fiber.Hold(ref _source, value); }
 #else
-        public System.Threading.Tasks.ThreadCompletion Source;
+        // A one-shot ThreadCompletion owns a calloc'd node. A reusable
+        // Signal embeds its node in the (non-moving) signal itself.
+        public object Source;
 #endif
     }
 
@@ -236,14 +238,71 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
             Node* node = (Node*)calloc(1, (nuint)sizeof(Node));
             if (node == null)
                 Environment.FailFast("ThreadCompletionSource: out of memory");
-            node->Inbox = inbox._shared;
             node->Source = source;
-            inbox._expected++;
-            if (!inbox._waiting)
-                inbox.Wait();
+            inbox.Arm(node);
             return node;
         }
     }
+
+    void Arm(Node* node)
+    {
+        unsafe { node->Inbox = _shared; } // SAFETY: the inbox lives for the thread's lifetime.
+        _expected++;
+        if (!_waiting) Wait();
+    }
+
+#if !ZERO_DOTNET
+    // For a single outstanding operation at a time. The caller provides
+    // mutual exclusion and must call Send exactly once after each Listen.
+    // Finish on the listening thread even when the other end is a worker.
+    internal abstract class Signal
+    {
+        Node _node;
+        nint _thread;
+
+        internal void Listen()
+        {
+            _thread = System.Threading.Tasks.OwnThread.Current;
+            ThreadInbox? inbox = t_inbox ?? Start();
+            _node.Source = this;
+            unsafe
+            {
+                // SAFETY: zero objects never move. The operation keeps
+                // this signal alive until its delivery.
+                if (inbox == null) _node.Inbox = null;
+                else inbox.Arm((Node*)Unsafe.AsPointer(ref _node));
+            }
+        }
+
+        internal void Send()
+        {
+            unsafe
+            {
+                // SAFETY: only the winner of the operation may post. It
+                // stops accessing the node as soon as it is on the list.
+                if (_thread != System.Threading.Tasks.OwnThread.Current)
+                {
+                    if (_node.Inbox == null)
+                        Environment.FailFast("Thread inbox unavailable for cross-thread completion");
+                    Push((Node*)Unsafe.AsPointer(ref _node));
+                    return;
+                }
+                // Local delivery needs neither a byte nor a poll. A Ready
+                // already dequeued by PollIO must still drain its byte.
+                if (_node.Inbox != null)
+                {
+                    ThreadInbox inbox = t_inbox!;
+                    if (--inbox._expected == 0 && inbox._waiting &&
+                        Fiber.StopWaitingForIO((Fiber.Record*)Unsafe.AsPointer(ref inbox._record)))
+                        inbox._waiting = false;
+                }
+            }
+            Deliver();
+        }
+
+        internal abstract void Deliver();
+    }
+#endif
 
     static ThreadInbox? Start()
     {
@@ -334,10 +393,17 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
             {
                 Node* node = list;
                 list = node->Next;
-                System.Threading.Tasks.ThreadCompletion source = node->Source;
+                _expected--;
+#if !ZERO_DOTNET
+                if (node->Source is Signal signal)
+                {
+                    signal.Deliver();
+                    continue;
+                }
+#endif
+                var source = (System.Threading.Tasks.ThreadCompletion)node->Source;
                 node->Source = null!;
                 free(node);
-                _expected--;
                 source.Deliver(source.Canceled);
             }
         }

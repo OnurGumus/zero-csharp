@@ -34,15 +34,18 @@ public sealed class PipeOptions
     }
 }
 
-/// <summary>One reader and one writer, on the same cooperative scheduler.</summary>
+/// <summary>One reader and one writer. Each can run on its own thread.</summary>
 public sealed class Pipe
 {
+    // The gate protects framing, the two wait slots and the buffer lists.
+    // Claim each wakeup under the gate, then deliver it outside. A scheduler
+    // or an inline continuation can immediately call back into either end.
+    readonly Lock _gate = new();
     readonly PipeBuffer _buffer;
     readonly PipeOptions _options;
     readonly Wait<ReadResult> _read;
     readonly Wait<FlushResult> _flush;
-    readonly List<Notification> _onReader = new();
-    readonly List<Notification> _onWriter = new();
+    List<Notification> _onReader, _onWriter;
     bool _readerDone, _writerDone, _cancelRead, _cancelFlush;
     Exception _readError, _writeError;
 
@@ -51,48 +54,54 @@ public sealed class Pipe
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _buffer = new PipeBuffer(options.MinimumSegmentSize, options.Pool);
-        _read = new Wait<ReadResult>(options.ReaderScheduler);
-        _flush = new Wait<FlushResult>(options.WriterScheduler);
+        _read = new Wait<ReadResult>(_gate, options.ReaderScheduler);
+        _flush = new Wait<FlushResult>(_gate, options.WriterScheduler);
         Reader = new Input(this);
         Writer = new Output(this);
     }
 
     public void Reset()
     {
-        if (!_readerDone || !_writerDone) throw new InvalidOperationException("Complete both ends before Reset.");
-        _buffer.Clear();
-        Reader.ResetStream();
-        Writer.ResetStream();
-        _readerDone = _writerDone = _cancelRead = _cancelFlush = false;
-        _readError = _writeError = null;
+        lock (_gate)
+        {
+            if (!_readerDone || !_writerDone || _read.Busy || _flush.Busy)
+                throw new InvalidOperationException("Finish both ends before Reset.");
+            _buffer.Clear();
+            Reader.ResetStream();
+            Writer.ResetStream();
+            _readerDone = _writerDone = _cancelRead = _cancelFlush = false;
+            _readError = _writeError = null;
+        }
     }
 
     public PipeReader Reader { get; }
     public PipeWriter Writer { get; }
 
-    sealed class Notification(Action<Exception, object> callback, object state)
+    sealed class Notification(PipeScheduler scheduler, Action<Exception, object> callback, object state)
+        : ThreadInbox.Signal
     {
         static readonly Action<object> s_run = static o => ((Notification)o).Run();
         Exception _error;
 
-        internal void Post(PipeScheduler scheduler, Exception error)
+        internal void Post(Exception error)
         {
             _error = error;
-            scheduler.Schedule(s_run, this);
+            Send();
         }
 
+        internal override void Deliver() => scheduler.Schedule(s_run, this);
         void Run() => callback(_error, state);
     }
 
-    static void Notify(List<Notification> callbacks, PipeScheduler scheduler, Exception error)
+    static void Notify(List<Notification> callbacks, Exception error)
     {
-        foreach (var callback in callbacks) callback.Post(scheduler, error);
-        callbacks.Clear();
+        if (callbacks != null)
+            foreach (var callback in callbacks) callback.Post(error);
     }
 
-    // As with Channel, an outstanding ValueTask owns its task until GetResult.
-    // Reuse it on the next wait, including after cancellation.
-    sealed class Wait<T>(PipeScheduler scheduler) : IHasCollectionHome
+    // A wait's task, token registration and continuations belong to the
+    // thread that started it. The other thread can only claim and post.
+    sealed class Wait<T>(Lock gate, PipeScheduler scheduler) : ThreadInbox.Signal, IHasCollectionHome
     {
         CollectionHome _home = CollectionHome.Here();
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
@@ -100,86 +109,92 @@ public sealed class Pipe
         Registration _callback;
         CancellationTokenRegistration _registration;
         static readonly Action<object> s_cancel = static state => ((Wait<T>)state).Cancel();
-        internal bool Pending => _task != null && !_task.IsCompleted;
+        static readonly Action<object> s_send = static state => ((Wait<T>)state).Send();
+        int _state;
+        T _value;
+        Exception _error;
+        internal bool Pending => _state == PipeBounds.Waiting;
+        internal bool Busy => _state != PipeBounds.Idle;
 
         internal ValueTask<T> Start(CancellationToken token)
         {
-            if (Pending) throw new InvalidOperationException("An operation is pending.");
+            if (Busy) throw new InvalidOperationException("An operation is pending.");
+            using var scope = _home.Enter();
             if (_task == null || _task.Owned)
-            {
-                using var scope = _home.Enter();
                 _task = new Task<T> { Reusable = true, Owned = true };
-            }
             else _task.Reset();
+            Listen();
+            _state = PipeBounds.Waiting;
             if (token.CanBeCanceled)
             {
-                using var scope = _home.Enter();
                 _callback ??= new Registration(null, null, s_cancel, this);
                 _registration = token.Attach(_callback);
             }
             return new ValueTask<T>(_task);
         }
 
-        void Detach()
+        internal bool Claim(T value, Exception error = null, bool cancel = false)
         {
-            _registration.Dispose();
-            _registration = default;
-            if (_callback != null) _callback.Source = null;
+            int next = PipeBounds.Claim(_state, cancel);
+            if (next == _state) return false;
+            _state = next;
+            _value = value;
+            _error = error;
+            return true;
         }
 
-        internal void Cancel()
+        void Cancel()
         {
-            Detach();
-            _task.Complete(true);
+            lock (gate)
+                if (!Claim(default, cancel: true)) return;
+            Send();
         }
 
-        // The built-in task dispatcher already queues continuations on
-        // this thread. A custom scheduler may hold a completion for later.
-        sealed class Delivery(Task<T> task, T value, Exception error)
+        internal void Post()
         {
-            internal static readonly Action<object> Send = static o => ((Delivery)o).Run();
-            void Run() => Deliver(task, value, error);
-        }
-
-        static void Deliver(Task<T> task, T value, Exception error)
-        {
-            if (error != null) task.Fail(error);
-            else task.TrySetResult(value);
-        }
-
-        internal void Finish(T value, Exception error = null)
-        {
-            Detach();
             if (scheduler == PipeScheduler.ThreadPool || scheduler == PipeScheduler.Inline)
-                Deliver(_task, value, error);
-            else
+                Send();
+            else scheduler.Schedule(s_send, this);
+        }
+
+        internal override void Deliver()
+        {
+            Task<T> task;
+            T value;
+            Exception error;
+            bool canceled;
+            lock (gate)
             {
-                Delivery delivery;
-                using (_home.Enter()) delivery = new Delivery(_task, value, error);
-                _task = null;
-                scheduler.Schedule(Delivery.Send, delivery);
+                _registration.Dispose();
+                _registration = default;
+                if (_callback != null) _callback.Source = null;
+                task = _task;
+                value = _value;
+                error = _error;
+                canceled = _state == PipeBounds.Canceled;
+                _state = PipeBounds.Idle;
+                _value = default;
+                _error = null;
             }
+            if (canceled) task.Complete(true);
+            else if (error != null) task.Fail(error);
+            else task.TrySetResult(value);
         }
     }
 
-    void WakeReader()
+    bool WakeReader()
     {
-        if (!_read.Pending || (!_writerDone && _buffer.Unexamined == 0)) return;
-        if (_writeError != null) _read.Finish(default, _writeError);
-        else _read.Finish(_buffer.Borrow(false, _writerDone));
+        if (!_read.Pending || (!_writerDone && _buffer.Unexamined == 0)) return false;
+        return _writeError != null ? _read.Claim(default, _writeError)
+            : _read.Claim(_buffer.Borrow(false, _writerDone));
     }
 
     sealed class Input(Pipe pipe) : PipeReader
     {
-        void Check()
+        bool TryReadLocked(out ReadResult result)
         {
-            if (pipe._readerDone || pipe._buffer.Reading || pipe._read.Pending)
+            if (pipe._readerDone || pipe._buffer.Reading || pipe._read.Busy)
                 throw new InvalidOperationException("Reader completed or read already active.");
-        }
-
-        public override bool TryRead(out ReadResult result)
-        {
-            Check();
             if (pipe._writeError != null) throw pipe._writeError;
             if (!pipe._writerDone && !pipe._cancelRead && pipe._buffer.Unexamined == 0)
             {
@@ -191,45 +206,81 @@ public sealed class Pipe
             return true;
         }
 
+        public override bool TryRead(out ReadResult result)
+        {
+            lock (pipe._gate) return TryReadLocked(out result);
+        }
+
         public override ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default)
         {
-            if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<ReadResult>(cancellationToken);
-            if (TryRead(out var result)) return new ValueTask<ReadResult>(result);
-            return pipe._read.Start(cancellationToken);
+            lock (pipe._gate)
+            {
+                if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<ReadResult>(cancellationToken);
+                if (TryReadLocked(out var result)) return new ValueTask<ReadResult>(result);
+                return pipe._read.Start(cancellationToken);
+            }
         }
 
         public override void AdvanceTo(SequencePosition consumed, SequencePosition examined)
         {
-            pipe._buffer.Consume(consumed, examined);
-            long left = pipe._buffer.Unexamined;
-            if (pipe._flush.Pending && (left == 0 || left < pipe._options.ResumeWriterThreshold))
-                pipe._flush.Finish(new FlushResult(false, false));
+            bool wake;
+            lock (pipe._gate)
+            {
+                pipe._buffer.Consume(consumed, examined);
+                wake = PipeBounds.Resume(pipe._buffer.Unexamined, pipe._options.ResumeWriterThreshold)
+                    && pipe._flush.Claim(new FlushResult(false, false));
+            }
+            if (wake) pipe._flush.Post();
         }
 
         public override void OnWriterCompleted(Action<Exception, object> callback, object state)
         {
             ArgumentNullException.ThrowIfNull(callback);
-            using var scope = _home.Enter();
-            var notification = new Notification(callback, state);
-            if (pipe._writerDone) notification.Post(pipe._options.ReaderScheduler, pipe._writeError);
-            else pipe._onWriter.Add(notification);
+            Notification notification;
+            Exception error;
+            lock (pipe._gate)
+            {
+                using var scope = _home.Enter();
+                notification = new Notification(pipe._options.ReaderScheduler, callback, state);
+                notification.Listen();
+                if (!pipe._writerDone)
+                {
+                    (pipe._onWriter ??= new List<Notification>()).Add(notification);
+                    return;
+                }
+                error = pipe._writeError;
+            }
+            notification.Post(error);
         }
 
         public override void CancelPendingRead()
         {
-            if (pipe._read.Pending) pipe._read.Finish(pipe._buffer.Borrow(true, pipe._writerDone));
-            else pipe._cancelRead = true;
+            lock (pipe._gate)
+            {
+                if (!pipe._read.Pending) { pipe._cancelRead = true; return; }
+                pipe._read.Claim(pipe._buffer.Borrow(true, pipe._writerDone));
+            }
+            pipe._read.Post();
         }
 
         public override void Complete(Exception exception = null)
         {
-            if (pipe._readerDone) return;
-            pipe._readerDone = true;
-            pipe._readError = exception;
-            if (pipe._writerDone) pipe._buffer.Clear();
-            if (pipe._read.Pending) pipe._read.Cancel();
-            if (pipe._flush.Pending) pipe._flush.Finish(new FlushResult(false, true), exception);
-            Notify(pipe._onReader, pipe._options.WriterScheduler, exception);
+            bool cancel, wake;
+            List<Notification> callbacks;
+            lock (pipe._gate)
+            {
+                if (pipe._readerDone) return;
+                pipe._readerDone = true;
+                pipe._readError = exception;
+                if (pipe._writerDone) pipe._buffer.Clear();
+                cancel = pipe._read.Claim(default, cancel: true);
+                wake = pipe._flush.Claim(new FlushResult(false, true), exception);
+                callbacks = pipe._onReader;
+                pipe._onReader = null;
+            }
+            if (cancel) pipe._read.Send();
+            if (wake) pipe._flush.Post();
+            Notify(callbacks, exception);
         }
     }
 
@@ -237,56 +288,95 @@ public sealed class Pipe
     {
         void Check()
         {
-            if (pipe._writerDone || pipe._flush.Pending)
+            if (pipe._writerDone || pipe._flush.Busy)
                 throw new InvalidOperationException("Writer completed or flush already active.");
         }
 
         public override bool CanGetUnflushedBytes => true;
-        public override long UnflushedBytes => pipe._buffer.Unflushed;
-        public override Memory<byte> GetMemory(int sizeHint = 0) { Check(); return pipe._buffer.Reserve(sizeHint); }
-        public override void Advance(int bytes) { Check(); pipe._buffer.Advance(bytes); }
+        public override long UnflushedBytes { get { lock (pipe._gate) return pipe._buffer.Unflushed; } }
+        public override Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            lock (pipe._gate) { Check(); return pipe._buffer.Reserve(sizeHint); }
+        }
+        public override void Advance(int bytes)
+        {
+            lock (pipe._gate) { Check(); pipe._buffer.Advance(bytes); }
+        }
 
         public override ValueTask<FlushResult> FlushAsync(CancellationToken cancellationToken = default)
         {
-            Check();
-            if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<FlushResult>(cancellationToken);
-            if (pipe._readError != null) throw pipe._readError;
-            pipe._buffer.Publish();
-            bool canceled = pipe._cancelFlush;
-            pipe._cancelFlush = false;
-            long pause = pipe._options.PauseWriterThreshold;
-            var result = !canceled && !pipe._readerDone && pause > 0 && pipe._buffer.Unexamined >= pause
-                ? pipe._flush.Start(cancellationToken)
-                : new ValueTask<FlushResult>(new FlushResult(canceled, pipe._readerDone));
-            pipe.WakeReader();
+            bool wake;
+            ValueTask<FlushResult> result;
+            lock (pipe._gate)
+            {
+                Check();
+                if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<FlushResult>(cancellationToken);
+                if (pipe._readError != null) throw pipe._readError;
+                pipe._buffer.Publish();
+                bool canceled = pipe._cancelFlush;
+                pipe._cancelFlush = false;
+                result = PipeBounds.Pause(pipe._buffer.Unexamined, pipe._options.PauseWriterThreshold,
+                    canceled, pipe._readerDone)
+                    ? pipe._flush.Start(cancellationToken)
+                    : new ValueTask<FlushResult>(new FlushResult(canceled, pipe._readerDone));
+                wake = pipe.WakeReader();
+            }
+            if (wake) pipe._read.Post();
             return result;
         }
 
         public override void OnReaderCompleted(Action<Exception, object> callback, object state)
         {
             ArgumentNullException.ThrowIfNull(callback);
-            using var scope = _home.Enter();
-            var notification = new Notification(callback, state);
-            if (pipe._readerDone) notification.Post(pipe._options.WriterScheduler, pipe._readError);
-            else pipe._onReader.Add(notification);
+            Notification notification;
+            Exception error;
+            lock (pipe._gate)
+            {
+                using var scope = _home.Enter();
+                notification = new Notification(pipe._options.WriterScheduler, callback, state);
+                notification.Listen();
+                if (!pipe._readerDone)
+                {
+                    (pipe._onReader ??= new List<Notification>()).Add(notification);
+                    return;
+                }
+                error = pipe._readError;
+            }
+            notification.Post(error);
         }
 
         public override void CancelPendingFlush()
         {
-            if (pipe._flush.Pending) pipe._flush.Finish(new FlushResult(true, pipe._readerDone));
-            else pipe._cancelFlush = true;
+            lock (pipe._gate)
+            {
+                if (!pipe._flush.Claim(new FlushResult(true, pipe._readerDone)))
+                {
+                    pipe._cancelFlush = true;
+                    return;
+                }
+            }
+            pipe._flush.Post();
         }
 
         public override void Complete(Exception exception = null)
         {
-            if (pipe._writerDone) return;
-            pipe._writerDone = true;
-            pipe._writeError = exception;
-            if (pipe._readerDone) pipe._buffer.Clear();
-            else pipe._buffer.Publish();
-            if (pipe._flush.Pending) pipe._flush.Finish(new FlushResult(false, pipe._readerDone));
-            pipe.WakeReader();
-            Notify(pipe._onWriter, pipe._options.ReaderScheduler, exception);
+            bool flush, wake;
+            List<Notification> callbacks;
+            lock (pipe._gate)
+            {
+                if (pipe._writerDone) return;
+                pipe._writerDone = true;
+                pipe._writeError = exception;
+                if (pipe._readerDone) pipe._buffer.Clear();
+                else pipe._buffer.Publish();
+                flush = pipe._flush.Claim(new FlushResult(false, pipe._readerDone));
+                wake = pipe.WakeReader();
+                callbacks = pipe._onWriter;
+                pipe._onWriter = null;
+            }
+            if (flush) pipe._flush.Post();
+            if (wake) pipe._read.Post();
+            Notify(callbacks, exception);
         }
     }
 }
