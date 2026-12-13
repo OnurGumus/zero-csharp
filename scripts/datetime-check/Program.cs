@@ -300,8 +300,17 @@ static class Program
 
     static void Parsing()
     {
+        var z = new Z.DateTimeFormatInfo { ShortDatePattern = "yy/MM/dd" };
+        var n = new S.Globalization.DateTimeFormatInfo { ShortDatePattern = "yy/MM/dd" };
+        foreach (string text in new[] { "01/02/03", "01/02/2003", "49/01/02", "50/01/02" })
+            Same("year-first date", text, () => Z.DateOnly.Parse(text, z).ToString("O"),
+                () => S.DateOnly.Parse(text, n).ToString("O"));
+        foreach (string text in new[] { "01:00+14:00", "01:00-14:00" })
+            Same("time in offset", text, () => Z.DateTimeOffset.Parse(text).ToString("O"),
+                () => S.DateTimeOffset.Parse(text).ToString("O"));
         foreach (string text in new[] {
             null, "", "bad", "2024-02-29", " 2024-02-29 ", "2023-02-29",
+            "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59Z", "9999-12-31T23:59:59-01:00",
             "0001-01-01", "9999-12-31", "0000-01-01", "2024-13-01", "2024-01-32",
             "2/29/2024", "12/1/26", "1 Dec 2026", "February 29, 2024",
             "2024-02-29 1:02:03 PM", "2024-02-29T01:02", "2024-03-01T00:00:00Z",
@@ -322,6 +331,7 @@ static class Program
         }
         foreach (string text in new[] { null, "", "bad", "0", "-1", "12:34", "24:00", "24:00:00",
             "1:2:3:4", "1.02:03:04.5", "-00:00:00.0000001", "00:00:00.12345678",
+            "00:00:00.00000015", "00:00:00.012345678", "00:00:00.00000005", "00:00:00.12345670",
             "01:60:00", "01:02:60", "10675199.02:48:05.4775807", "10675199.02:48:05.4775808",
             "-10675199.02:48:05.4775808", "-10675199.02:48:05.4775809", "999999999999999999" })
         {

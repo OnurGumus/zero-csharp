@@ -96,21 +96,31 @@ namespace System
                     if (!Take(sep)) return false;
                     int start = _at;
                     third = ReadNumber(4);
+                    int lastWidth = _at - start;
                     if (width == 4)
                     {
                         year = first;
                         month = second;
                         day = third;
-                        if (_at - start > 2) return false;
+                        if (lastWidth > 2) return false;
                     }
                     else
                     {
                         string pattern = DateTimeFormatInfo.GetInstance(provider).ShortDatePattern;
-                        bool dayFirst = pattern.IndexOf('d') < pattern.IndexOf('M');
-                        year = third;
-                        width = _at - start;
-                        month = dayFirst ? second : first;
-                        day = dayFirst ? first : second;
+                        int y = pattern.IndexOf('y'), m = pattern.IndexOf('M'), d = pattern.IndexOf('d');
+                        if (lastWidth <= 2 && y < m && y < d)
+                        {
+                            year = first;
+                            month = m < d ? second : third;
+                            day = m < d ? third : second;
+                        }
+                        else
+                        {
+                            year = third;
+                            width = lastWidth;
+                            month = d < m ? second : first;
+                            day = d < m ? first : second;
+                        }
                     }
                 }
                 else
@@ -164,21 +174,19 @@ namespace System
             return true;
         }
 
-        internal bool ReadDate(IFormatProvider provider, bool dateOnly, out DateTime date, out TimeSpan offset, out bool zone)
+        internal enum Target { Date, Timestamp, Offset }
+
+        internal bool ReadDate(IFormatProvider provider, Target target, out DateTime date, out TimeSpan offset, out bool zone)
         {
             date = default;
             offset = default;
             zone = false;
             bool timeOnly = Digit(Peek) && ((_at + 1 < _text.Length && _text[_at + 1] == ':')
                 || (_at + 2 < _text.Length && Digit(_text[_at + 1]) && _text[_at + 2] == ':'));
-            DateTime day;
-            if (timeOnly)
-            {
-                if (dateOnly) return false;
-                day = DateTime.Today;
-            }
-            else if (!Calendar(provider, out day)) return false;
-
+            bool dateOnly = target == Target.Date;
+            if (timeOnly && dateOnly) return false;
+            DateTime day = default;
+            if (!timeOnly && !Calendar(provider, out day)) return false;
             long ticks = day.Ticks;
             // DateOnly accepts an ISO time introduced by T, but no zone.
             bool isoTime = Take('T') || Take('t');
@@ -207,6 +215,12 @@ namespace System
                 zone = true;
             }
             if (!End()) return false;
+            // For a time without a date, DateTimeOffset uses today's date
+            // in the supplied offset. DateTime uses the host's date.
+            if (timeOnly)
+                ticks += target == Target.Offset && zone
+                    ? DateTime.UtcNow.AddTicks(offset.Ticks).Date.Ticks
+                    : DateTime.Today.Ticks;
             date = new DateTime(ticks);
             return true;
         }
@@ -246,9 +260,16 @@ namespace System
                         int start = _at;
                         fraction = ReadNumber(int.MaxValue);
                         int digits = _at - start;
-                        if (fraction > 9999999) { overflow = true; return false; }
+                        // .NET allows extra digits when the fraction has
+                        // leading zeroes. Round once, at the eighth digit.
+                        if (fraction > 999999999 || (digits > 7 && _text[start] != '0'))
+                        {
+                            overflow = true;
+                            return false;
+                        }
                         while (digits < 7) { fraction *= 10; digits++; }
-                        while (digits > 7 && fraction != 0) { fraction /= 10; digits--; }
+                        while (digits > 8 && fraction != 0) { fraction /= 10; digits--; }
+                        if (digits == 8) fraction = (fraction + 5) / 10;
                     }
                 }
                 if (!End() || hours < 0 || minutes < 0 || seconds < 0) return false;
@@ -298,7 +319,7 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out DateOnly result)
         {
             result = default;
-            if (!new DateReader(s).ReadDate(provider, true, out DateTime date, out _, out _)) return false;
+            if (!new DateReader(s).ReadDate(provider, DateReader.Target.Date, out DateTime date, out _, out _)) return false;
             result = FromDateTime(date);
             return true;
         }
@@ -332,7 +353,7 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out DateTime result)
         {
             result = default;
-            if (!new DateReader(s).ReadDate(provider, false, out DateTime date, out TimeSpan offset, out bool zone))
+            if (!new DateReader(s).ReadDate(provider, DateReader.Target.Timestamp, out DateTime date, out TimeSpan offset, out bool zone))
                 return false;
             if (!zone)
             {
@@ -340,8 +361,12 @@ namespace System
                 return true;
             }
             long utc = date.Ticks - offset.Ticks;
-            if ((ulong)utc > (ulong)MaxValue.Ticks) return false;
-            result = new DateTime(utc, DateTimeKind.Utc).ToLocalTime();
+            // Parsing checks the local result instead of clamping it as
+            // ToLocalTime does. A first-day underflow wraps within day one.
+            long local = utc + TimeZoneInfo.LocalOffsetFromUtc(utc, out bool ambiguous);
+            if (date.Ticks < TicksPerDay && local < 0) local += TicksPerDay;
+            if ((ulong)local > (ulong)MaxValue.Ticks) return false;
+            result = new DateTime(local, DateTimeKind.Local, ambiguous);
             return true;
         }
     }
@@ -374,7 +399,7 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out DateTimeOffset result)
         {
             result = default;
-            if (!new DateReader(s).ReadDate(provider, false, out DateTime date, out TimeSpan offset, out bool zone))
+            if (!new DateReader(s).ReadDate(provider, DateReader.Target.Offset, out DateTime date, out TimeSpan offset, out bool zone))
                 return false;
             if (!zone) offset = TimeZoneInfo.Local.GetUtcOffset(date);
             if ((ulong)(date.Ticks - offset.Ticks) > (ulong)DateTime.MaxValue.Ticks) return false;
