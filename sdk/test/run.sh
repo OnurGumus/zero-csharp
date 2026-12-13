@@ -4664,22 +4664,24 @@ test_invalid_il_fails_the_build() {
     pass "$name"
 }
 
-# [ExtendedLayout] (ZERO022): bflat's ILC lays out no kind, so a host build of
-# a program that uses one stops, naming the type, not with ILC's message about
-# ThrowTypeLoadException; a program that declares them but doesn't use them
-# builds, as ILC lays out only what the program uses.
+# The SDK lowers C# field declarations to layouts both compilers know.
+# An unsupported layout can still be declared if it is never reached.
 test_extended_layout() {
     local name="extended layout" dir
     can_build "$name" || return
     dir=$(fixture extended-layout)
-    if run_in "$dir" extended-layout build; then fail "$name" "the host build succeeded"; return; fi
-    if ! grep -q 'ZERO022.*Point has \[ExtendedLayout(ExtendedLayoutKind.CStruct)\]' "$LOG"; then fail "$name" "no ZERO022 for Point: $(grep -m1 'error' "$LOG")"; return; fi
+    if ! run_in "$dir" extended-layout build -p:Union=true; then fail "$name" "host build failed"; return; fi
+    if [ "$(cd "$dir" && "$(exe "bin/Debug/$TFM/extended-layout")" | tr -d '\r')" != "$(printf '16 8\n4\n0\n8')" ]; then fail "$name" "wrong layout"; return; fi
+    if run_in "$dir" extended-layout-split build -p:Case=UNSUPPORTED || ! grep -q 'ZERO022.*Split' "$LOG"; then fail "$name" "expected ZERO022 for Split"; return; fi
+    if run_in "$dir" extended-layout-bool build -p:Case=NONBLITTABLE || ! grep -q 'ZERO033.*WithBool' "$LOG"; then fail "$name" "expected ZERO033 for WithBool"; return; fi
+    if run_in "$dir" extended-layout-missing build -p:Case=MISSING || ! grep -q 'ZERO033.*Missing' "$LOG"; then fail "$name" "expected ZERO033 for Missing"; return; fi
+    if run_in "$dir" extended-layout-dynamic build -p:Case=DYNAMIC || ! grep -q 'ZERO033.*constant field' "$LOG"; then fail "$name" "expected ZERO033 for dynamic field name"; return; fi
     if ! run_in "$dir" extended-layout-unused build -p:Unused=true; then fail "$name" "the build of unused types failed: $(grep -m1 'error' "$LOG")"; return; fi
     if [ "$(cd "$dir" && "$(exe "bin/Debug/$TFM/extended-layout")" | tr -d '\r')" != "no layouts" ]; then fail "$name" "the program of unused types didn't run"; return; fi
     pass "$name"
 }
 
-# The C64's NativeAOT-LLVM ILC lays out CStruct, but not CUnion (ZERO022).
+# NativeAOT-LLVM also receives a lowered union.
 test_extended_layout_c64() {
     local name="extended layout on the c64" dir
     can_build "$name" || return
@@ -4690,9 +4692,8 @@ test_extended_layout_c64() {
     esac
     dir=$(fixture extended-layout extended-layout-c64)
     if ! run_in "$dir" extended-layout-c64 build -p:ZeroTarget=c64; then fail "$name" "the build of a CStruct failed: $(grep -m1 'error' "$LOG")"; return; fi
-    if run_in "$dir" extended-layout-c64-union build -p:ZeroTarget=c64 -p:Union=true; then fail "$name" "the build of a CUnion succeeded"; return; fi
-    if ! grep -q 'ZERO022.*Either has \[ExtendedLayout(ExtendedLayoutKind.CUnion)\]' "$LOG"; then fail "$name" "no ZERO022 for Either: $(grep -m1 'error' "$LOG")"; return; fi
-    if grep -q 'ZERO022.*Point' "$LOG"; then fail "$name" "ZERO022 for Point, which the C64 lays out"; return; fi
+    if ! run_in "$dir" extended-layout-c64-union build -p:ZeroTarget=c64 -p:Union=true; then fail "$name" "the build of a CUnion failed"; return; fi
+    if run_in "$dir" extended-layout-c64-split build -p:ZeroTarget=c64 -p:Case=UNSUPPORTED || ! grep -q 'ZERO022.*Split' "$LOG"; then fail "$name" "expected ZERO022 for Split"; return; fi
     pass "$name"
 }
 
@@ -4709,7 +4710,7 @@ test_extended_layout_dotnet() {
     if ! run_in "$dir" extended-layout-dotnet build -p:ZeroTarget=dotnet -p:Union=true; then fail "$name" "the build failed: $(grep -m1 'error' "$LOG")"; return; fi
     LOG=$WORK/extended-layout-dotnet.txt
     if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/extended-layout.dll); then fail "$name" "the program failed"; return; fi
-    if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
+    if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4\n0\n8')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
     pass "$name"
 }
 

@@ -239,13 +239,26 @@ can't be mixed up with another kind of handle. A C union like `SDL_Event` is a s
 `[StructLayout(LayoutKind.Explicit, Size = ...)]` and its fields at their offsets, each marked
 `safe`.
 
-.NET 11's `[ExtendedLayout(ExtendedLayoutKind.CStruct)]` and `CUnion` say "lay this out as C
-would" without the offsets, but the native compilers don't know them yet: Linux, Windows,
-macOS and the other bflat targets lay out neither, and the C64, X16, Pico 2 and Uno R4 lay out
-`CStruct` only. A program that uses such a type there doesn't build: ZeroCSharp.Sdk stops with
-`ZERO022`, naming it. Declaring one is fine, so code can use it on `ZeroTarget=dotnet` only,
-which lays out both. For code that builds everywhere, use `LayoutKind.Sequential` (C's order and alignment
-for fields of primitive types) and `LayoutKind.Explicit`.
+For a C struct or union you can also use .NET 11's
+`[ExtendedLayout(ExtendedLayoutKind.CStruct)]` or `CUnion`. Put the fields in
+one non-generic, unmanaged C# struct declaration. The SDK and `build.sh` give the
+native compiler a sequential struct or an explicit struct with every field at
+offset zero. `ZeroTarget=dotnet` uses .NET's own layout. If a type outside this
+subset reaches a compiler that cannot lay it out, the build reports `ZERO022`
+with the type name. An unused declaration can stay in shared source.
+
+To check a binding, use `Marshal.SizeOf<T>()` and
+`Marshal.OffsetOf<T>(nameof(T.Field))` with a concrete type, as in
+[`SmallLayouts`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/SmallLayouts.cs).
+Zero mode resolves direct C# calls at build time. Use a constant field name
+and a non-generic struct declared in the project with blittable fields such
+as integers, floating-point numbers or pointers. Packing, explicit offsets
+and nested structs count. A pointer takes the target's width.
+
+`Marshal.SizeOf<bool>()` is 4 and `Marshal.SizeOf<char>()` is 1. These are
+native sizes. For the bytes stored in the program use `Unsafe.SizeOf<T>()`.
+Ordinary structs with `bool` or `char` fields need marshalling, as do fields
+with `[MarshalAs]`. Zero mode reports `ZERO033` for unsupported queries.
 
 ### Linking: ZeroLinkLibrary
 

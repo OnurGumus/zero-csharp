@@ -1198,6 +1198,34 @@
     </Copy>
   </Target>
 
+  <!-- Give csc and bflat the same input, including when compiling a zero
+       library. Never change the .NET build or files in the source tree. -->
+  <Target Name="ZeroLayouts" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
+          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_ZeroLayoutUse Include="@(Compile)" Condition="Exists('%(Compile.FullPath)') and $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(Compile.FullPath)')), 'ExtendedLayout|(SizeOf|OffsetOf)\s*&lt;'))" />
+    </ItemGroup>
+    <PropertyGroup Condition="'@(_ZeroLayoutUse)' != ''">
+      <_ZeroLayoutsDir>$(IntermediateOutputPath)zero-layouts/</_ZeroLayoutsDir>
+      <_ZeroLayoutDotnet>$(DOTNET_HOST_PATH)</_ZeroLayoutDotnet>
+      <_ZeroLayoutDotnet Condition="'$(_ZeroLayoutDotnet)' == ''">dotnet</_ZeroLayoutDotnet>
+    </PropertyGroup>
+    <ItemGroup Condition="'@(_ZeroLayoutUse)' != ''">
+      <_ZeroLayoutInput Include="@(Compile->'%(FullPath)');@(ReferencePath->'-r %(FullPath)')" />
+      <_ZeroLayoutDefine Include="$(DefineConstants)" />
+    </ItemGroup>
+    <WriteLinesToFile Condition="'@(_ZeroLayoutUse)' != ''" File="$(_ZeroLayoutsDir)inputs.txt"
+                      Lines="@(_ZeroLayoutInput);@(_ZeroLayoutDefine->'-d %(Identity)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Condition="'@(_ZeroLayoutUse)' != ''" StandardErrorImportance="high"
+          Command="&quot;$(_ZeroLayoutDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-layouts/zero-layouts.dll&quot; &quot;$(_ZeroLayoutsDir).&quot; &quot;$(_ZeroLayoutsDir)inputs.txt&quot;" />
+    <ItemGroup Condition="'@(_ZeroLayoutUse)' != ''">
+      <Compile Remove="@(Compile)" />
+    </ItemGroup>
+    <ReadLinesFromFile Condition="'@(_ZeroLayoutUse)' != ''" File="$(_ZeroLayoutsDir)sources.txt">
+      <Output TaskParameter="Lines" ItemName="Compile" />
+    </ReadLinesFromFile>
+  </Target>
+
   <!--
     Source generators. The C# compiler runs them and bflat doesn't, so bflat
     compiles the files the compiler saved (Sdk.props turns

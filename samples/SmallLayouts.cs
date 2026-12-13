@@ -82,6 +82,26 @@ struct PackedExplicit
     [FieldOffset(1)] public safe int B;
 }
 
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+struct CPoint
+{
+    public safe byte Tag;
+    public safe int Value;
+}
+
+[ExtendedLayout(ExtendedLayoutKind.CUnion)]
+struct Number
+{
+    public safe int Bits;
+    public safe float Single;
+}
+
+struct PointerPair
+{
+    public byte Tag;
+    public nint Address;
+}
+
 public static class Program
 {
     static int s_checks, s_failures;
@@ -114,6 +134,22 @@ public static class Program
         {
             // SAFETY: every pointer points into a local struct or a pinned
             // array of them, at an offset inside it.
+            // These constants should fold on even the smallest target.
+            Check("Marshal", Marshal.SizeOf<bool>() == 4 && Marshal.SizeOf<char>() == 1
+                && Marshal.SizeOf<Packed>() == 9 && Marshal.SizeOf<Sized>() == 16
+                && Marshal.OffsetOf<Packed>(nameof(Packed.C)) == 5
+                && Marshal.OffsetOf<Pack2>("B") == 2 && Marshal.OffsetOf<Gaps>("B") == 8
+                && Marshal.OffsetOf<Union>("High") == 2
+                && Marshal.OffsetOf<PointerPair>("Address") == sizeof(nint) ? 1 : 0, 1);
+
+            CPoint point = default;
+            Number number = default;
+            number.Single = s_one;
+            Check("C layout", Marshal.SizeOf<CPoint>() == 8
+                && Marshal.OffsetOf<CPoint>("Value") == (byte*)&point.Value - (byte*)&point
+                && sizeof(Number) == 4 && Marshal.OffsetOf<Number>("Single") == 0
+                ? number.Bits : 0, 0x3F800000);
+
             Check("sizeof Natural", sizeof(Natural), 8);
             Natural natural = default;
             Check("Natural.B offset", (int)((byte*)&natural.B - (byte*)&natural), 4);

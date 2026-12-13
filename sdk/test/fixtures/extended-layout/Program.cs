@@ -1,9 +1,8 @@
-// Types with [ExtendedLayout]: a CStruct, and with -p:Union=true a CUnion
-// too. When the target's native compiler can't lay out one the program uses,
-// the SDK names it (ZERO022). With -p:Unused=true the program uses neither,
-// as code that uses them only on ZeroTarget=dotnet, and builds everywhere.
+// Zero compilers accept both C layouts after lowering. Keep a split union
+// to exercise the fallback diagnostic only when ILC reaches that type.
 using System;
 using System.Runtime.InteropServices;
+using Native = System.Runtime.InteropServices.Marshal;
 
 [ExtendedLayout(ExtendedLayoutKind.CStruct)]
 struct Point
@@ -19,20 +18,47 @@ struct Either
     public safe float Real;
 }
 
+[ExtendedLayout(ExtendedLayoutKind.CUnion)]
+partial struct Split { public safe int Number; }
+partial struct Split { public safe float Real; }
+
+#if NONBLITTABLE
+struct WithBool { public bool Flag; public int Value; }
+#endif
+
+[StructLayout(LayoutKind.Sequential, Pack = 2)]
+struct Header { public byte Tag; public int Id; }
+struct Record { public byte Flag; public Header H; public nint Next; }
+
 static class Program
 {
     static void Main()
     {
-#if UNUSED
+#if UNSUPPORTED
+        unsafe { Console.WriteLine(sizeof(Split)); }
+#elif NONBLITTABLE
+        Console.WriteLine(Marshal.SizeOf<WithBool>());
+#elif MISSING
+        Console.WriteLine((int)Marshal.OffsetOf<Point>("Missing"));
+#elif DYNAMIC
+        string name = "Value";
+        Console.WriteLine((int)Marshal.OffsetOf<Point>(name));
+#elif UNUSED
         Console.WriteLine("no layouts");
 #else
+        if (Native.OffsetOf<Record>(nameof(Record.H)) != 2 ||
+            Native.OffsetOf<Record>("Next") != 8 ||
+            Native.SizeOf<Header>() != 6)
+            throw new Exception("nested packed layout");
         unsafe
         {
             // SAFETY: both pointers are into the local p.
             Point p = default;
             Console.WriteLine(sizeof(Point) + " " + (int)((byte*)&p.Value - (byte*)&p));
 #if UNION
-            Console.WriteLine(sizeof(Either));
+            Console.WriteLine(Marshal.SizeOf<Either>());
+            Console.WriteLine((int)Marshal.OffsetOf<Either>(nameof(Either.Real)));
+            Console.WriteLine((int)Marshal.OffsetOf<Point>("Value"));
 #endif
         }
 #endif
