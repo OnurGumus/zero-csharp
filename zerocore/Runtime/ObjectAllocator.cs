@@ -80,24 +80,27 @@ namespace System.Runtime
 #else
             // A [ThreadStatic] would itself allocate on first access. Avoid
             // a static constructor too: running one can set up fiber state.
-            private static int s_state;
+            // ILC can drop a switch that nobody writes. Passing it by
+            // reference to Interlocked would keep it in every program.
+            private static volatile bool s_enabled;
+            private static int s_initializerClaimed;
             private static nuint s_guardKey;
 
             internal static bool Enabled
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => Volatile.Read(ref s_state) == Ready;
+                get => s_enabled;
             }
 
             private static void Initialize()
             {
-                if (Interlocked.CompareExchange(ref s_state, Creating, NoKey) == NoKey)
+                if (Interlocked.CompareExchange(ref s_initializerClaimed, 1, 0) == 0)
                 {
                     nuint key = 0;
                     if (Platform.pthread_key_create(&key, (delegate* unmanaged<void*, void>)&Discard) != 0)
                         Environment.FailFast("Arena.GuardHeapAllocations: no thread-local key");
                     s_guardKey = key;
-                    Volatile.Write(ref s_state, Ready);
+                    s_enabled = true;
                 }
                 while (!Enabled) { }
             }
