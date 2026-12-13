@@ -166,13 +166,28 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Install what bflat and the build need
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils musl-tools
       - name: Test
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_PREINIT_LOG: bin/preinit.log
         run: ./test.sh
+      # Directories calls all three file shims. Startup also calls
+      # ZeroBacktrace on x64, where musl has no backtrace.
+      - name: Link and run Directories with static musl
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+        run: |
+          "$BFLAT_DIR/bflat" build samples/Directories.cs -c -o bin/Directories-musl.o \
+            -r bin/BflatLib.dll -r bin/System.Private.CoreLib.dll --stdlib:none \
+            --langversion preview --compiler-feature updated-memory-safety-rules \
+            --no-reflection -i libc -i libm.so.6
+          musl-gcc -static -O2 -Wl,--gc-sections,-z,nostart-stop-gc,--defsym=main=__managed__Main \
+            bin/Directories-musl.o bin/zerocore-${{ matrix.arch }}.o musl/runtime.c -o bin/Directories-musl
+          bin/Directories-musl > bin/Directories-musl.out
+          diff -u tests/expected/Directories.txt bin/Directories-musl.out
       - name: Trace filter streaming and maps
         working-directory: zero-csharp
         run: python3 tests/name-trace.py
@@ -246,7 +261,7 @@ jobs:
         run: scripts/svd2cs/check.sh
       # Every C function zerocore and lib/ call, against what each target's
       # runtime files and C library have, with argument sizes for the ones
-      # the runtime files define (scripts/shim-coverage). Linux, macOS,
+      # the runtime files define (scripts/shim-coverage). Linux (glibc and musl), macOS,
       # Windows (the layout has its import libraries), Android, DOS, UEFI and
       # the C64; WebAssembly and the microcontrollers need toolchains only
       # their jobs download: run it locally after ./setup.sh --wasm / --arm.

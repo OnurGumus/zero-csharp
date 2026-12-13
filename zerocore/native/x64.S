@@ -264,20 +264,26 @@ ZeroSystem:
 // also walks the methods that keep no frame pointer). ZeroImageStart and
 // ZeroImageEnd bound this program (or library), so the trace prints offsets
 // into it and leaves out the C library's frames.
+//
+// ZeroFrameWalk (for the leak report) needs the same walk, as many x64
+// methods keep no frame pointer. With musl there is no backtrace. Return
+// zero frames in that case. Keep the weak import out of programs that
+// use neither walk.
+    .section .text.ZeroBacktrace, "ax", @progbits
+    .weak backtrace
     .global ZeroBacktrace
     .type ZeroBacktrace, @function
-ZeroBacktrace:
-    jmp     backtrace@PLT
-
-// ZeroFrameWalk, for the leak report (see arm64.S): glibc's backtrace here
-// too. C# code on x64 keeps no frame pointer in many methods (those that
-// make no frame, and rbp is a register like the others), so only .eh_frame
-// says where the callers are. The report asks for only the frames it needs.
     .global ZeroFrameWalk
     .type ZeroFrameWalk, @function
+ZeroBacktrace:
 ZeroFrameWalk:
-    jmp     backtrace@PLT
+    mov     rax, qword ptr [rip + backtrace@GOTPCREL]
+    test    rax, rax
+    jz      1f
+    jmp     rax
+1:  ret
 
+    .text
     .hidden __ehdr_start
     .global ZeroImageStart
     .type ZeroImageStart, @function
