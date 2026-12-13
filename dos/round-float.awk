@@ -7,7 +7,12 @@
 # leaves LLVM's numbering intact. The inlined helper puts the stack slot
 # in the function entry block, even for arithmetic inside a loop.
 $2 == "=" && $1 ~ /^%/ {
-    if (($3 ~ /^(fadd|fsub|fmul|fdiv|frem)$/ && / float /) ||
+    # Skip fast-math flags and inspect the result type. A vector operand
+    # can contain "float" too, as in <float 1.0, float 2.0>.
+    field = 4
+    while ($field ~ /^(fast|nnan|ninf|nsz|arcp|contract|afn|reassoc)$/)
+        field++
+    if (($3 ~ /^(fadd|fsub|fmul|fdiv|frem)$/ && $field == "float") ||
         ($3 ~ /^(sitofp|uitofp|fptrunc)$/ && / to float(,|$)/)) {
         result = $1
         tmp = "%zero.raw." ++count
