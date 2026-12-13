@@ -430,7 +430,7 @@ Fiber.Run();
 
 ```text
 Fiber 1 ran for 200 ms without yielding (Fiber.WatchdogMilliseconds is 50)
-Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.
+Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking C call, a synchronous read or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.
 ```
 
 An async method is checked from one `await` to the next (the message then says "An async method").
