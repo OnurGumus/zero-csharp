@@ -24,16 +24,20 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        string[] command = Environment.GetCommandLineArgs();
         Check("process width", Environment.Is64BitProcess == (IntPtr.Size == 8));
-        if (command.Length > 0)
+        // Hosts supply argv[0]. Bare boards can have no command line at all.
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows())
         {
+            string[] command = Environment.GetCommandLineArgs();
             Check("program name and arguments", command.Length == args.Length + 1);
-            for (int i = 0; i < args.Length; i++)
-                Check("argument", command[i + 1] == args[i]);
-            string program = command[0];
-            command[0] = "changed";
-            Check("fresh arguments", Environment.GetCommandLineArgs()[0] == program);
+            if (command.Length == args.Length + 1)
+            {
+                for (int i = 0; i < args.Length; i++)
+                    Check("argument", command[i + 1] == args[i]);
+                string program = command[0];
+                command[0] = "changed";
+                Check("fresh arguments", Environment.GetCommandLineArgs()[0] == program);
+            }
         }
         // docs:args
         // "Env --exit 7": ends with that code, after a line with no newline.
@@ -70,7 +74,7 @@ public static class Program
             string directory = Environment.CurrentDirectory;
             Environment.CurrentDirectory = directory;
             Check("current directory", directory.Length > 0 && Environment.CurrentDirectory == directory);
-            const string key = "ZERO_CSHARP_ENV_522";
+            string key = "ZERO_CSHARP_ENV_" + new string('x', 256);
             string previous = Environment.GetEnvironmentVariable(key);
             Environment.SetEnvironmentVariable(key, "zéro");
             Check("set variable", Environment.GetEnvironmentVariable(key) == "zéro");

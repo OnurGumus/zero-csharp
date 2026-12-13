@@ -272,8 +272,23 @@ namespace System
                     c = 0x10000 + ((c - 0xD800) << 10) + (variable[++i] - 0xDC00);
                 else if (c >= 0xD800 && c <= 0xDFFF)
                     c = 0xFFFD;
-                if (c == 0 || length + 4 >= MaxName)
-                    return null; // no variable has a NUL in its name, or one this long
+                if (c == 0)
+                    return null;
+                if (length + 4 >= MaxName)
+                {
+#if WASM
+                    return null;
+#else
+                    // Host names may exceed the small stack buffer, especially
+                    // after conversion to UTF-8. Keep the common path allocation-free.
+                    if (variable.IndexOf('\0') >= 0) return null;
+                    fixed (byte* fullName = Text.Encoding.UTF8.GetBytes(variable + "\0"))
+                    {
+                        byte* found = Platform.getenv(fullName);
+                        return found == null ? null : FromCString(found);
+                    }
+#endif
+                }
                 if (c < 0x80)
                 {
                     name[length++] = (byte)c;
