@@ -34,8 +34,11 @@ namespace System
 
         bool End()
         {
+            int start = _at;
             Spaces();
-            return _at == _text.Length;
+            if (_at == _text.Length) return true;
+            _at = start;
+            return false;
         }
 
         // Saturate instead of wrapping an oversized component.
@@ -159,7 +162,13 @@ namespace System
                     for (int i = 0; i < 7; i++)
                         ticks = ticks * 10 + (Digit(Peek) ? _text[_at++] - '0' : 0);
                     if (Digit(Peek) && Peek >= '5') ticks++;
-                    while (Digit(Peek)) _at++;
+                    while (Digit(Peek))
+                    {
+                        // Midnight at the end of a day requires an exactly
+                        // zero fraction, even beyond the precision of a tick.
+                        if (h == 24 && Peek != '0') return false;
+                        _at++;
+                    }
                 }
             }
             Spaces();
@@ -262,7 +271,8 @@ namespace System
                         int digits = _at - start;
                         // .NET allows extra digits when the fraction has
                         // leading zeroes. Round once, at the eighth digit.
-                        if (fraction > 999999999 || (digits > 7 && _text[start] != '0'))
+                        // The TimeSpan tokenizer limits each component to 28 bits.
+                        if (fraction > 0x0FFFFFFF || (digits > 7 && _text[start] != '0'))
                         {
                             overflow = true;
                             return false;
