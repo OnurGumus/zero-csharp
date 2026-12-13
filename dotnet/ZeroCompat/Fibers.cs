@@ -77,10 +77,6 @@ public static partial class Fiber
                 t_turn = turn;
 #if ZERO_DOTNET_BCL
                 turn.Carried.Context = new ZeroContext(turn.Carried);
-                if (SynchronizationContext.Current == null)
-        #if ZERO_DOTNET_BCL
-            SynchronizationContext.SetSynchronizationContext(turn.Carried.Context);
-#endif
 #endif
             }
             return turn;

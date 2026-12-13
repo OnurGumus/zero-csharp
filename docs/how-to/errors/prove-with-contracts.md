@@ -374,6 +374,16 @@ the runtime guards.
 | `DatabaseTerminatorFits` | A UTF-8 buffer has room for the final zero byte or its size is rejected. |
 | `DatabaseColumnFits` | Every accepted ordinal fits the row and advancing it cannot overflow. |
 | `DatabaseIsolation` | Every integer isolation value maps to the promised level or a rejection in each provider. |
+| `RequestLengthFits` | Appending a decimal digit to a request's Content-Length gives the exact value or rejects it above the configured limit. |
+| `HostPortFits` | Each port digit keeps the result in 0–65535 or rejects the input. A non-digit is always rejected. |
+| `RequestDeadlineShrinks` | Later reads have no more time left than earlier ones. Once the timeout elapses the remaining time stays at zero. |
+| `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
+
+The [HTTP server](../network/serve-http.html) marks its numeric checks
+`[Pure, NoAlloc, NoLock]`. DotNetProve verifies purity and allocation freedom
+along with the contracts. The SDK [checks for allocations and waits](check-at-build-time.html)
+when packing the library. `RequestLengthUnchecked` requires a counterexample
+to the version that multiplies first and checks the result afterwards.
 
 The database specs cover the managed checks. The SDK tests exercise
 [transactions](../libraries/databases.html) on separate connections to
@@ -385,6 +395,7 @@ verify the behavior of the native engines.
 scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
 PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
+PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 ```
 
 It needs Git, the .NET 10 SDK or newer and `z3` on `PATH`, or its path in `Z3`.

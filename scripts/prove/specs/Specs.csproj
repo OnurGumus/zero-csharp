@@ -2,9 +2,13 @@
   <!-- The properties check.sh proves, compiled against zerocore (see Directory.Build.props). -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
+    <!-- Loop invariants require a direct loop test. Debug IL can store
+         the test in a temporary, which looks like a write to the prover. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Specs.cs" />
+    <Compile Include="../../../lib/NoAlloc.cs" Link="NoAlloc.cs" />
     <Compile Include="Contracts.cs" />
     <Compile Include="Records.cs" />
     <Compile Include="Heap.cs" />
@@ -14,6 +18,8 @@
     <Compile Include="../../../lib/ListStorage.cs" Link="ListStorage.cs" />
     <Compile Include="StrBuilder.cs" />
     <Compile Include="../../../lib/StrBounds.cs" Link="StrBounds.cs" />
+    <Compile Include="Dict.cs" />
+    <Compile Include="../../../lib/DictStorage.cs" Link="DictStorage.cs" />
     <Compile Include="OptionalLibraries.cs" />
     <!-- The same boundary checks the zero03 packages compile, with CONTRACTS_FULL. -->
     <Compile Include="../../../sdk/ZeroCSharp.*/*.Contracts.cs" />

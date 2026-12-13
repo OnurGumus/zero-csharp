@@ -73,14 +73,20 @@ namespace System.Runtime
             public int FrameCount;
             public int KeyFrames; // the frames that say where it was made
             public fixed long Frames[Depth];
+        }
+
+        // Stored after the arena's State when reporting is enabled. Only the
+        // arena's owner updates it, even when another thread grows the table.
+        internal struct Growth
+        {
             // The growth watch (arenas): this round's Restores and lowest
             // level, the last round's lowest, the rounds in a row whose lowest
             // rose and the level before the first of them, and the count of
             // such rounds that warns next (0: Rising).
             public int Restores;
+            public int RisingRounds;
             public nuint Low;
             public nuint LastLow;
-            public int RisingRounds;
             public nuint RiseStart;
             public int NextWarning;
         }
@@ -116,11 +122,11 @@ namespace System.Runtime
         // from several places is one place. (A loop the compiler unrolled
         // in that frame, calling the library itself, is several.)
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void Add(void* key, int kind, nuint size, string name, int libraryFrames)
+        internal static bool Add(void* key, int kind, nuint size, string name, int libraryFrames)
         {
 #if !WASM
             if (key == null)
-                return;
+                return false;
             if (s_installed == 0 && Interlocked.CompareExchange(ref s_installed, 1, 0) == 0)
                 s_nextAtMainReturn = Environment.AddAtMainReturn(&AtMainReturn);
             void** frames = stackalloc void*[Depth];
@@ -128,13 +134,13 @@ namespace System.Runtime
             // No stack walk (UEFI's finds none; glibc's when its unwinder
             // won't load): no place to tell entries apart by, so none listed.
             if (count <= 0)
-                return;
+                return false;
             if (count > Depth)
                 count = Depth;
             // Add's own frame first: unoptimized (-O0), the walk's import
             // stub is a frame of its own before it. Add's is the one a few
             // bytes past Add's start.
-            nint start = (nint)(delegate*<void*, int, nuint, string, int, void>)&Add;
+            nint start = (nint)(delegate*<void*, int, nuint, string, int, bool>)&Add;
             int skip = 0;
             for (int i = 0; i < count && i < 3; i++)
                 if ((nuint)((nint)frames[i] - start) < 0x1000)
@@ -148,7 +154,6 @@ namespace System.Runtime
             entry.Key = (nint)key;
             entry.Size = size;
             entry.NameLength = -1;
-            entry.LastLow = unchecked((nuint)(-1)); // the first round doesn't rise
             if (name != null)
             {
                 int length = name.Length < NameCapacity ? name.Length : NameCapacity;
@@ -167,8 +172,11 @@ namespace System.Runtime
             for (int i = 0; i < entry.FrameCount; i++)
                 entry.Frames[i] = (long)frames[i];
             Enter();
-            Insert(&entry);
+            bool listed = Insert(&entry);
             Leave();
+            return listed;
+#else
+            return false;
 #endif
         }
 
@@ -200,40 +208,38 @@ namespace System.Runtime
         // Reset. Only listed arenas: Arena keeps the call out of the others'
         // Restores. Out of line, for the frames of the warning's trace.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void Restored(void* key, nuint level)
+        internal static void Restored(void* key, Growth* watch, nuint level)
         {
 #if !WASM
+            if (watch->Restores == 0 || level < watch->Low)
+                watch->Low = level;
+            if (++watch->Restores != Round)
+                return;
+
+            watch->Restores = 0;
+            // The first round sets the baseline, even when it starts above zero.
+            if (watch->NextWarning == 0)
+                watch->NextWarning = Rising;
+            else if (watch->Low > watch->LastLow)
+            {
+                if (watch->RisingRounds == 0)
+                    watch->RiseStart = watch->LastLow;
+                if (watch->RisingRounds < int.MaxValue)
+                    watch->RisingRounds++;
+            }
+            else
+                watch->RisingRounds = 0;
+            watch->LastLow = watch->Low;
+            if (watch->RisingRounds < watch->NextWarning)
+                return;
+
+            // Only a warning needs the shared name and serialized output.
             Enter();
             Entry* entry = Find((nint)key);
             if (entry != null && entry->Kind == Arena)
-            {
-                if (entry->Restores == 0 || level < entry->Low)
-                    entry->Low = level;
-                if (++entry->Restores == Round)
-                {
-                    entry->Restores = 0;
-                    if (entry->Low > entry->LastLow)
-                    {
-                        if (entry->RisingRounds == 0)
-                            entry->RiseStart = entry->LastLow;
-                        if (entry->RisingRounds < int.MaxValue)
-                            entry->RisingRounds++;
-                    }
-                    else
-                        entry->RisingRounds = 0;
-                    entry->LastLow = entry->Low;
-                    if (entry->NextWarning == 0)
-                        entry->NextWarning = Rising;
-                    if (entry->RisingRounds >= entry->NextWarning)
-                    {
-                        // Written under the lock, as the exit report is, so
-                        // two threads' warnings don't mix their lines.
-                        WriteGrowth(entry, entry->RisingRounds, entry->RiseStart, entry->Low);
-                        entry->NextWarning = entry->NextWarning > int.MaxValue / 2 ? int.MaxValue : entry->NextWarning * 2;
-                    }
-                }
-            }
+                WriteGrowth(entry, watch->RisingRounds, watch->RiseStart, watch->Low);
             Leave();
+            watch->NextWarning = watch->NextWarning > int.MaxValue / 2 ? int.MaxValue : watch->NextWarning * 2;
 #endif
         }
 
@@ -251,14 +257,14 @@ namespace System.Runtime
             return s_entries + i;
         }
 
-        private static void Insert(Entry* entry)
+        private static bool Insert(Entry* entry)
         {
             if (s_incomplete)
-                return;
+                return false;
             if ((s_count + 1) * 2 > s_capacity && !Grow())
             {
                 s_incomplete = true;
-                return;
+                return false;
             }
             int i = Slot(entry->Key, s_capacity);
             while (s_entries[i].Key != 0 && s_entries[i].Key != entry->Key)
@@ -266,6 +272,7 @@ namespace System.Runtime
             if (s_entries[i].Key == 0)
                 s_count++;
             s_entries[i] = *entry;
+            return true;
         }
 
         private static bool Grow()

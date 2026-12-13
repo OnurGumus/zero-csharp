@@ -1,4 +1,4 @@
-// Dict<TKey, TValue>: open-addressing hash map backed by an Arena.
+// Dict<TKey, TValue>: chained hash map backed by an Arena.
 //
 // Like ArenaList<T>, Dict is a handle to an arena header, so copies share contents,
 // and default(Dict) is "not created" (lookups miss, Set fails).
@@ -27,8 +27,6 @@ public struct Dict<TKey, TValue, TComparer>
     where TValue : unmanaged
     where TComparer : unmanaged, IEqualityComparer<TKey>
 {
-    const int MinCapacity = 8;
-
     // As .NET's Dictionary: the entries in the order they were added, each
     // bucket the start of a chain of entries (through Next), and the entries
     // Remove freed in a list the next adds take from, the last freed first.
@@ -39,11 +37,9 @@ public struct Dict<TKey, TValue, TComparer>
         public TValue Value;
         public uint Hash;
         // The next entry in the bucket's chain, or -1. A free entry's is
-        // FreeStart - the next free entry (so -2 or less).
+        // -3 minus the next free entry (so -2 or less).
         public int Next;
     }
-
-    const int FreeStart = -3;
 
     struct Header
     {
@@ -84,12 +80,13 @@ public struct Dict<TKey, TValue, TComparer>
     internal int SlotCapacity { get { unsafe { return _header == null ? 0 : _header->Capacity; } } } // SAFETY: as above
 #endif
 
-    /// <summary>Returns a new map in <paramref name="arena"/>, or a not-created map if it is out of memory.</summary>
+    /// <summary>Creates a map in <paramref name="arena"/>. Returns a default map if the arena
+    /// is out of memory or <paramref name="capacity"/> exceeds the largest power of two that fits in an int.</summary>
     public static Dict<TKey, TValue, TComparer> Create(Arena arena, int capacity = 32, TComparer comparer = default)
     {
-        int rounded = MinCapacity;
-        while (rounded < capacity && rounded <= int.MaxValue / 2)
-            rounded *= 2;
+        int rounded = DictStorage.InitialCapacity(capacity);
+        if (rounded == 0)
+            return default;
 
         Header* header = arena.Alloc<Header>();
         Entry* entries = arena.AllocArray<Entry>(rounded);
@@ -201,22 +198,20 @@ public struct Dict<TKey, TValue, TComparer>
             // [0, Capacity), and the chains hold entries below Used.
             uint hash = Hash(ref _header->Comparer, key);
             Entry* entries = _header->Entries;
-            int* bucket = &_header->Buckets[(int)hash & (_header->Capacity - 1)];
+            int* bucket = &_header->Buckets[DictStorage.Bucket(hash, _header->Capacity)];
             int last = -1;
-            int i = *bucket - 1;
+            int i = DictStorage.Head(*bucket);
             while (i >= 0)
             {
                 Entry* entry = &entries[i];
                 if (entry->Hash == hash && _header->Comparer.Equals(entry->Key, key))
                 {
                     // Out of its chain, and first in the free list.
-                    if (last < 0)
-                        *bucket = entry->Next + 1;
-                    else
-                        entries[last].Next = entry->Next;
+                    ref int link = ref (last < 0 ? ref *bucket : ref entries[last].Next);
+                    DictStorage.Unlink(ref link, last < 0, entry->Next);
                     entry->Key = default;
                     entry->Value = default;
-                    entry->Next = FreeStart - _header->FreeList;
+                    entry->Next = DictStorage.FreeLink(_header->FreeList);
                     _header->FreeList = i;
                     _header->FreeCount++;
                     removed = true;
@@ -448,7 +443,7 @@ public struct Dict<TKey, TValue, TComparer>
     {
         unsafe
         {
-            int i = header->Buckets[(int)hash & (header->Capacity - 1)] - 1;
+            int i = DictStorage.Head(header->Buckets[DictStorage.Bucket(hash, header->Capacity)]);
             while (i >= 0)
             {
                 Entry* entry = &header->Entries[i];
@@ -482,7 +477,7 @@ public struct Dict<TKey, TValue, TComparer>
             if (header->FreeCount > 0)
             {
                 index = header->FreeList;
-                header->FreeList = FreeStart - header->Entries[index].Next;
+                header->FreeList = DictStorage.FreeLink(header->Entries[index].Next);
                 header->FreeCount--;
             }
             else
@@ -493,12 +488,11 @@ public struct Dict<TKey, TValue, TComparer>
             }
 
             Entry* entry = &header->Entries[index];
-            int* bucket = &header->Buckets[(int)hash & (header->Capacity - 1)];
+            int* bucket = &header->Buckets[DictStorage.Bucket(hash, header->Capacity)];
             entry->Key = key;
             entry->Value = value;
             entry->Hash = hash;
-            entry->Next = *bucket - 1;
-            *bucket = index + 1;
+            entry->Next = DictStorage.Prepend(ref *bucket, index);
             return true;
         }
     }
@@ -509,23 +503,21 @@ public struct Dict<TKey, TValue, TComparer>
         unsafe
         {
             int oldCapacity = header->Capacity;
-            if (oldCapacity > int.MaxValue / 2)
+            int newCapacity = DictStorage.Grow(oldCapacity);
+            if (newCapacity == 0)
                 return false;
 
-            int newCapacity = oldCapacity * 2;
             Entry* entries = header->Arena.AllocArray<Entry>(newCapacity);
             int* buckets = header->Arena.AllocArray<int>(newCapacity);
             if (entries == null || buckets == null)
                 return false;
 
             // The entries keep their places; only the chains change.
-            int mask = newCapacity - 1;
             for (int i = 0; i < oldCapacity; i++)
             {
                 entries[i] = header->Entries[i];
-                int* bucket = &buckets[(int)entries[i].Hash & mask];
-                entries[i].Next = *bucket - 1;
-                *bucket = i + 1;
+                int* bucket = &buckets[DictStorage.Bucket(entries[i].Hash, newCapacity)];
+                entries[i].Next = DictStorage.Prepend(ref *bucket, i);
             }
             header->Entries = entries;
             header->Buckets = buckets;
@@ -556,7 +548,8 @@ public struct Dict<TKey, TValue>
 {
     Dict<TKey, TValue, DefaultEqualityComparer<TKey>> _map;
 
-    /// <summary>Returns a new map in <paramref name="arena"/>, or a not-created map if it is out of memory.</summary>
+    /// <summary>Creates a map in <paramref name="arena"/>. Returns a default map if the arena
+    /// is out of memory or <paramref name="capacity"/> exceeds the largest power of two that fits in an int.</summary>
     public static Dict<TKey, TValue> Create(Arena arena, int capacity = 32)
         => new Dict<TKey, TValue> { _map = Dict<TKey, TValue, DefaultEqualityComparer<TKey>>.Create(arena, capacity) };
 

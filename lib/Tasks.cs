@@ -52,7 +52,8 @@
 // Tasks are objects like any other: from the fiber's ObjectAllocator,
 // calloc by default (never freed), or an arena's while one is set. A task
 // must outlive whoever awaits it, so don't let an arena that made a task
-// end before the task's awaiters have finished with it.
+// end before the task's awaiters have finished with it. The allocator
+// that makes a suspended method's box also serves its later steps.
 //
 // On WebAssembly only completed tasks work. A host import can suspend
 // the WASM stack and return a completed task without a fiber scheduler.
@@ -1817,16 +1818,45 @@ namespace System.Runtime.CompilerServices
             task.Fail(exception);
         }
 
-        sealed class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
+        class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
+
+            internal static Box<TStateMachine> Create(TStateMachine machine, Task owner)
+            {
+                Arena.AllocatorSetting allocator = Arena.CurrentAllocator();
+                // SAFETY: only testing whether a custom allocator is active.
+                unsafe
+                {
+                    return allocator.Allocate == null ? new Box<TStateMachine>(machine, owner)
+                        : new ScopedBox<TStateMachine>(machine, owner, allocator);
+                }
+            }
+
+            protected virtual Exception? Step() => Catch.RunStep(ref _stateMachine, task.TakeHandles());
 
             // A step on the dispatcher: a throw faults the method's task.
             internal override void Resume()
             {
-                Exception? thrown = Catch.RunStep(ref _stateMachine, task.TakeHandles());
+                Exception? thrown = Step();
                 if (thrown != null)
                     task.Fail(thrown);
+            }
+        }
+
+        // Only a box made under a custom allocator pays for the setting.
+        // Its storage must already outlive every step. RunStep catches a
+        // throw, so we restore the dispatcher even when the task faults.
+        sealed class ScopedBox<TStateMachine>(TStateMachine machine, Task owner, Arena.AllocatorSetting allocator)
+            : Box<TStateMachine>(machine, owner) where TStateMachine : IAsyncStateMachine
+        {
+            protected override Exception? Step()
+            {
+                Arena.AllocatorSetting previous = Arena.CurrentAllocator();
+                Arena.SetAllocator(allocator);
+                Exception? thrown = base.Step();
+                Arena.SetAllocator(previous);
+                return thrown;
             }
         }
 
@@ -1851,7 +1881,7 @@ namespace System.Runtime.CompilerServices
         {
             if (OperatingSystem.IsWasi())
                 throw new PlatformNotSupportedException("WebAssembly cannot suspend an async method.");
-            var box = (Continuation)(task.WaitState ??= new Box<TStateMachine>(stateMachine, task));
+            var box = (Continuation)(task.WaitState ??= Box<TStateMachine>.Create(stateMachine, task));
             Task target = Target(ref awaiter);
             if (target == Task.YieldMarker || target.IsCompleted) // IsCompleted: ForceYielding
             {
@@ -2044,9 +2074,12 @@ namespace System.Runtime.CompilerServices
         struct Resumer<TStateMachine>(TStateMachine stateMachine, Task task) where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
+            readonly Arena.AllocatorSetting _allocator = Arena.CurrentAllocator();
 
             public void Run()
             {
+                // This fiber belongs to this one method until it exits.
+                Arena.SetAllocator(_allocator);
                 while (task.WaitState is Task pending)
                 {
                     task.WaitState = null;

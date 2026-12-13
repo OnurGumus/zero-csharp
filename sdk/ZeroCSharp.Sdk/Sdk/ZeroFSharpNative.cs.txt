@@ -105,6 +105,9 @@ public class ZeroFSharpNative : Task
     // Bitcode targets: NativeAOT-LLVM's output with --verbose (zero-bitcode's
     // ilc.log), instead of ComptimeLog.
     public string ComptimeLogFile { get; set; }
+    // Return the library when its IL needs the zero F# framework.
+    public bool FindFSharpReference { get; set; }
+    [Output] public string FSharpReference { get; set; }
     // Replay table warnings after an incremental native build as well.
     public bool ModuleTablesOnly { get; set; }
     // After ILC failed on a type it can't lay out: name the types with an
@@ -210,6 +213,16 @@ public class ZeroFSharpNative : Task
         }
         _pe = File.ReadAllBytes(Assembly);
         int cli = ReadHeaders();
+        if (FindFSharpReference)
+        {
+            for (int row = 1; row <= _rows[AssemblyRef]; row++)
+                if (Str(Cell(AssemblyRef, row, 6)) == "FSharp.Core")
+                {
+                    FSharpReference = Assembly;
+                    break;
+                }
+            return true;
+        }
         if (CheckMosImports)
         {
             CheckNativeIntegers();

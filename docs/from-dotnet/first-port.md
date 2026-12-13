@@ -32,7 +32,7 @@ dotnet new zero -lang F# -o Words
 ```
 
 Run `dotnet run` in the new directory. The original typed F# handler in the full sample
-needs the SDK built from this checkout. In SDK 0.22.0 and 0.23.0 the linker can report
+needs SDK 0.24.0 or later. In SDK 0.22.0 and 0.23.0 the linker can report
 a missing `RhpRethrow` symbol for that handler.
 
 ## Step 1: build the .NET code

@@ -4,10 +4,11 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("BflatLib")]
-// Retained ZIP entries, header lists and command parameters use CollectionHome, including
-// the allocator change that Arena.CopyOut reports to IHasCollectionHome.
+// Retained ZIP entries, headers, HTTP routes and command parameters use
+// CollectionHome, including allocator changes reported by Arena.CopyOut.
 [assembly: InternalsVisibleTo("ZeroCSharp.Compression")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Http")]
+[assembly: InternalsVisibleTo("ZeroCSharp.HttpServer")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Data")]
 
 namespace System

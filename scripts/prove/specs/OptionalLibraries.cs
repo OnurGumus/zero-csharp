@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
@@ -42,6 +43,56 @@ static class OptionalLibraries
         int length = high < 0 ? -1 : ChunkSize.AppendChunkDigit(high, next & 15, remaining);
         long expected = (long)prefix * 256 + next;
         return expected > remaining ? length == -1 : length == expected;
+    }
+
+    [Prove, NoAlloc]
+    static bool RequestLengthFits(int prefix, int digit, int limit)
+    {
+        Prove.Assume(prefix >= 0 && (uint)digit < 10 && limit >= 0);
+        int length = RequestLimits.AppendDecimal(prefix, digit, limit);
+        long expected = (long)prefix * 10 + digit;
+        return expected > limit ? length == -1 : length == expected;
+    }
+
+    // Each accepted step fits the TCP port field and is valid input
+    // for the next step. Non-decimal characters must be rejected.
+    [Prove, NoAlloc]
+    static bool HostPortFits(ushort prefix, char c)
+    {
+        int port = RequestLimits.AppendPortDigit(prefix, c);
+        int digit = c - '0';
+        int expected = prefix * 10 + digit;
+        if ((uint)digit >= 10 || expected > 65535) return port == -1;
+        return checked((ushort)port) == expected;
+    }
+
+    [Prove, NoAlloc]
+    static bool RequestDeadlineShrinks(int timeout, long first, long next)
+    {
+        Prove.Assume(timeout > 0 && first >= 0 && next >= first);
+        int before = RequestLimits.RemainingMilliseconds(timeout, first);
+        int after = RequestLimits.RemainingMilliseconds(timeout, next);
+        return after >= 0 && after <= before && before <= timeout &&
+            (after == 0 ? next >= timeout : checked(next + after) == timeout);
+    }
+
+    [Prove, NoAlloc]
+    static bool BufferedRequestFits(int used, int start, int length)
+    {
+        Prove.Assume(start >= 0 && used >= start && length >= 0);
+        int count = RequestLimits.BufferedBody(used, start, length);
+        int end = checked(start + count);
+        return count >= 0 && end <= used && count <= length &&
+            (end == used || count == length);
+    }
+
+    // Demonstrate why comparing after an unchecked multiply is too late.
+    [ProveFails("returns false")]
+    static bool RequestLengthUnchecked(int prefix, int digit, int limit)
+    {
+        Prove.Assume(prefix >= 0 && (uint)digit < 10 && limit >= 0);
+        int length = unchecked(prefix * 10 + digit);
+        return length < 0 || length > limit || (long)prefix * 10 + digit <= limit;
     }
 }
 

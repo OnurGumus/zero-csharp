@@ -4,7 +4,7 @@
 // would run it on whichever thread-pool thread completed the awaited task,
 // alongside the rest of the program, which was written with no locks.
 //
-// So the main thread (and any thread that runs fibers) has a
+// So the zero program's main thread and the fibers' own threads have a
 // SynchronizationContext, which is where `await` sends continuations. They
 // queue up here and run on a thread of the group that holds the turn:
 // - between fibers, in Fiber.Run (BeforeRound);
@@ -110,7 +110,20 @@ public static partial class Fiber
     static void Drain(Carried group)
     {
         while (group.Posted.TryDequeue(out var work))
-            work.Item1(work.Item2);
+        {
+            // A plain .NET caller of Run has its own context (often null).
+            // A fiber's continuation must still post its next await here.
+            var previous = SynchronizationContext.Current;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(group.Context);
+                work.Item1(work.Item2);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+        }
     }
 
     static void WaitPosted(Carried group, int milliseconds)
@@ -209,10 +222,15 @@ public static partial class Fiber
 
     /// <summary>
     /// Gives the calling thread zero mode's rule for async methods: their
-    /// continuations run on it, one at a time. Called for the main thread
-    /// before Main (dotnet/Sample/ZeroStartup.cs).
+    /// continuations run on it, one at a time. Call before starting the
+    /// async method, on the thread that will wait for it. Zero programs
+    /// do this at startup. An existing context takes precedence.
     /// </summary>
-    public static void UseThisThreadForContinuations() => _ = Mine;
+    public static void UseThisThreadForContinuations()
+    {
+        if (SynchronizationContext.Current == null)
+            SynchronizationContext.SetSynchronizationContext(Mine.Carried.Context);
+    }
 }
 
 // ---- what lib/ adds to .NET's tasks and timers --------------------------------

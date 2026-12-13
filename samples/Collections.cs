@@ -51,6 +51,70 @@ public struct SquareWork
 
 public static class Program
 {
+    struct Collisions : IEqualityComparer<int>
+    {
+        public bool Equals(int x, int y) => x == y;
+        public int GetHashCode(int key) => -1;
+    }
+
+    static long AllocatedBytes()
+    {
+#if ZERO_DOTNET
+        return GC.GetAllocatedBytesForCurrentThread();
+#else
+        return GC.GetTotalAllocatedBytes();
+#endif
+    }
+
+    static void CheckChains()
+    {
+        Arena arena = Arena.Create(4096);
+        if (!arena.IsCreated || Dict<int, int>.Create(arena, int.MaxValue).IsCreated ||
+            StrDict<int>.Create(arena, int.MaxValue).IsCreated || arena.Used != 0)
+            Environment.FailFast("Oversized dictionary consumed arena space");
+
+        // Every key goes into one chain, even through two resizes.
+        var map = Dict<int, int, Collisions>.Create(arena, 8);
+        for (int i = 0; i < 32; i++)
+            if (!map.TryAdd(i, i + 1))
+                Environment.FailFast("Failed to insert colliding keys");
+        for (int i = 0; i < 32; i++)
+            if (!map.TryGet(i, out int value) || value != i + 1)
+                Environment.FailFast("Rehash lost a colliding key");
+
+        nuint used = arena.Used;
+        long allocated = AllocatedBytes();
+        if (!map.Set(0, 100) || map.TryAdd(0, -1) || !map.TryGet(0, out int updated) ||
+            updated != 100 || map.ContainsKey(-1) || map.Count != 32)
+            Environment.FailFast("Updating a full chain changed its keys");
+
+        // Remove the head, an interior entry and the tail. Reusing the
+        // tail slot first puts a low index in front of higher ones.
+        if (!map.Remove(31) || !map.Remove(15) || !map.Remove(0) || map.Remove(15) ||
+            !map.TryAdd(32, 33) || !map.TryAdd(33, 34) || !map.TryAdd(34, 35) || map.Count != 32)
+            Environment.FailFast("Dictionary failed to reuse freed entries");
+        for (int i = 0; i < 35; i++)
+        {
+            bool expected = i != 31 && i != 15 && i != 0;
+            if (map.TryGet(i, out int value) != expected || (expected && value != i + 1))
+                Environment.FailFast("Removal changed another key");
+        }
+        if (arena.Used != used || AllocatedBytes() != allocated)
+            Environment.FailFast("Dictionary allocated during lookup, update or slot reuse");
+
+        // These keys share their low three bits under the string hash.
+        var text = StrDict<int>.Create(arena, 8);
+        if (!text.Set("a", 1) || !text.Set("i", 2) || !text.Set("q", 3) ||
+            !text.Remove("i") || !text.Set("y", 4))
+            Environment.FailFast("String dictionary failed to reuse a slot");
+        used = arena.Used;
+        if (!text.Set("q", 5) || text.ContainsKey("i") || text.Count != 3 ||
+            !text.TryGet("a", out int a) || a != 1 || !text.TryGet("q", out int q) || q != 5 ||
+            !text.TryGet("y", out int y) || y != 4 || arena.Used != used)
+            Environment.FailFast("String dictionary lost a key or copied an existing key");
+        unsafe { arena.Destroy(); } // SAFETY: neither map is used again.
+    }
+
     // The order foreach gives after adds and removes: .NET's Dictionary and
     // HashSet give these same lines (an add after a Remove takes its place).
     static void PrintOrder()
@@ -340,6 +404,7 @@ public static class Program
                 odd++;
         }
         Console.WriteLine($"After removing the 500 even keys: Count {squares.Count}, odd keys intact: {odd}");
+        CheckChains();
         PrintOrder();
         Console.WriteLine();
 
