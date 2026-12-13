@@ -90,7 +90,7 @@ compiles.
 | `Environment.GetEnvironmentVariable`, `Exit` | The same | [The environment](../how-to/system/use-the-environment.html) |
 | `DateTime`, `DateTimeOffset`, `TimeZoneInfo` | The same; no time zone database | [Dates and times](../how-to/system/work-with-dates-and-times.html) |
 | `Stopwatch` | The same | [Measure time](../how-to/system/work-with-dates-and-times.html#measure-how-long-something-takes) |
-| `new Random()`, `Random.Shared` | `Random.FromClock()`; `Random` is a struct, pass it by `ref` | [Roll dice](../how-to/system/use-random-numbers.html#roll-dice) |
+| `new Random()`, `Random.Shared` | The same | [Roll dice](../how-to/system/use-random-numbers.html#roll-dice) |
 | `Guid.NewGuid` | The same, where there is a random source | [Unique identifiers](../how-to/network/use-cryptography.html#unique-identifiers) |
 
 ## Network and the web
@@ -124,9 +124,6 @@ compiles.
   Only an object scope frees them ([Your first port](first-port.html#step-2-free-each-round)).
 - **A Debug build may print `leak:` and `growth:` lines** on standard error, for arenas and scopes
   lost again and again ([Find leaks](../how-to/memory/catch-arena-mistakes.html#find-leaks)).
-- **`new Random()` gives the same numbers on every run**: it is seeded with 0. Use
-  `Random.FromClock()`. `Random` is a struct, so a copy repeats the original's numbers
-  ([Pass a Random by ref](../how-to/system/use-random-numbers.html#pass-a-random-by-ref)).
 - **`Directory.Create`, `Delete` and `Move` return a `FileError`** instead of throwing
   ([Paths and directories](../how-to/system/work-with-paths-and-directories.html)).
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as

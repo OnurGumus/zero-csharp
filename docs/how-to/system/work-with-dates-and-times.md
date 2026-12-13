@@ -23,14 +23,12 @@ messages: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Tim
   TimeSpan  1.02:03:04.5          a length of time          (ticks of 100 ns)
 ```
 
-Coming from .NET, three things differ:
+Coming from .NET, two things differ:
 
 - **No `DateTime.Parse` yet.** `Parse`, `TryParse` and `ParseExact` aren't here, on any of the date
   types. For ISO 8601 text, the JSON reader does it: see [Read a date from text](#read-a-date-from-text).
 - **No time zone database.** `FindSystemTimeZoneById` knows only UTC and the local zone (see
   [What's different from .NET](#whats-different-from.net)).
-- **`Random` is a struct**, and `new Random()` gives the same numbers every run: see
-  [Use random numbers](use-random-numbers.html).
 
 `samples/Dates.cs` runs most examples on this page, `samples/Dice.cs` the ones with `Clock`.
 

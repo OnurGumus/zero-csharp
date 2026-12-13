@@ -1,159 +1,196 @@
-// Random numbers: xoshiro256** (Blackman and Vigna), seeded through SplitMix64.
-//
-//   var random = new Random(42);           // the same numbers on every target
-//   int die = random.Next(1, 7);           // 1 to 6
-//   double x = random.NextDouble();        // 0 <= x < 1
-//   random.Shuffle(cards);
-//
-//   var varied = Random.FromClock();       // different numbers each run
-//
-// The members have .NET's names, but the generator is a struct holding its
-// state: a copy goes on from the same point and repeats the original's numbers.
-// Pass one by ref. default(Random) is new Random(0). The numbers are fast and
-// statistically good, but predictable: not for keys, tokens or passwords.
-
-using System;
+// System.Random for zero mode. An int seed selects the subtractive sequence
+// used by .NET for compatibility. The original xoshiro stream lives in
+// SeededRandom.
+#nullable enable
 using System.Numerics;
+using System.Threading;
 
-/// <summary>A random number generator (xoshiro256**). A struct: pass it by ref.</summary>
-public struct Random
+namespace System;
+
+/// <summary>A generator of pseudorandom numbers. Use Shared when several threads draw from one generator.</summary>
+public sealed class Random
 {
-    ulong _s0, _s1, _s2, _s3;
+    SeededRandom _stream;
+    readonly int[]? _table;
+    int _left, _right;
+    readonly bool _shared;
+    int _gate;
 
-    /// <summary>A generator whose numbers are fixed by <paramref name="seed"/>, on every target.</summary>
-    public Random(ulong seed)
+    // Read the clocks once. A counter keeps consecutive constructions apart
+    // even when the clock has coarse resolution or doesn't advance at all.
+    static class Seeds
     {
-        // SplitMix64 spreads the seed over the 256 bits of state; it never makes
-        // all four words zero, which xoshiro can't start from.
-        _s0 = SplitMix64(ref seed);
-        _s1 = SplitMix64(ref seed);
-        _s2 = SplitMix64(ref seed);
-        _s3 = SplitMix64(ref seed);
+        internal static readonly ulong Start = (ulong)Clock.UnixMilliseconds * 0x9E3779B97F4A7C15UL ^ (ulong)Clock.Monotonic;
+        internal static int Count;
     }
 
-    /// <summary>A generator seeded from the clocks, so each run gets different numbers.</summary>
-    public static Random FromClock()
-        => new Random((ulong)Clock.UnixMilliseconds * 0x9E3779B97F4A7C15UL ^ (ulong)Clock.Monotonic);
+    static ulong NewSeed() => Seeds.Start + (uint)Interlocked.Increment(ref Seeds.Count) * 0x9E3779B97F4A7C15UL;
 
-    static ulong SplitMix64(ref ulong state)
+    /// <summary>Creates a generator with a fresh seed.</summary>
+    public Random() => _stream = new SeededRandom(NewSeed());
+
+    /// <summary>Uses the same signed-seed sequence as .NET.</summary>
+    public Random(int seed)
     {
-        ulong z = state += 0x9E3779B97F4A7C15UL;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-        return z ^ (z >> 31);
+        // The subtractive generator uses 55 slots, with taps 21 apart.
+        // Work modulo int.MaxValue. MinValue maps to MaxValue before Abs.
+        int previous = 161803398 - (seed == int.MinValue ? int.MaxValue : Math.Abs(seed));
+        int current = 1;
+        _table = new int[55];
+        _table[54] = previous;
+        for (int i = 1; i < 55; i++)
+        {
+            int slot = i * 21 % 55 - 1;
+            _table[slot] = current;
+            int difference = Subtract(previous, current);
+            previous = current;
+            current = difference;
+        }
+        for (int pass = 0; pass < 4; pass++)
+            for (int i = 0; i < 55; i++)
+                _table[i] = Subtract(_table[i], _table[(i + 31) % 55]);
+        _right = 21;
+    }
+
+    static int Subtract(int a, int b)
+    {
+        int value = unchecked(a - b);
+        return value < 0 ? value + int.MaxValue : value;
+    }
+
+    // Only Shared needs synchronization. Its constructor runs once outside
+    // callers' arenas. The critical section has no allocation or callbacks.
+    Random(bool shared) : this((int)NewSeed()) => _shared = shared;
+
+    static class Holder
+    {
+        internal static readonly Random Instance = new Random(shared: true);
+    }
+
+    /// <summary>One thread-safe generator shared by the program.</summary>
+    public static Random Shared => Holder.Instance;
+
+    /// <summary>A nonnegative number below int.MaxValue.</summary>
+    public int Next()
+    {
+        if (_table == null)
+            return _stream.Next();
+        if (_shared)
+            while (Interlocked.CompareExchange(ref _gate, 1, 0) != 0) { }
+        int value = Subtract(_table[_left], _table[_right]);
+        if (value == int.MaxValue)
+            value--;
+        _table[_left] = value;
+        if (++_left == 55) _left = 0;
+        if (++_right == 55) _right = 0;
+        if (_shared)
+            Volatile.Write(ref _gate, 0);
+        return value;
+    }
+
+    /// <summary>A number from zero up to (but excluding) maxValue.</summary>
+    public int Next(int maxValue)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxValue);
+        return Next(0, maxValue);
+    }
+
+    /// <summary>A number in [minValue, maxValue), or minValue for an empty range.</summary>
+    public int Next(int minValue, int maxValue)
+    {
+        if (minValue > maxValue)
+            throw new ArgumentOutOfRangeException(nameof(minValue));
+        if (_table == null)
+            return _stream.Next(minValue, maxValue);
+        long range = (long)maxValue - minValue;
+        if (range <= int.MaxValue)
+            return minValue + (int)(NextDouble() * range);
+        // .NET uses a second draw for the sign when the range needs 32 bits.
+        int sample = Next();
+        if ((Next() & 1) == 0)
+            sample = -sample;
+        double fraction = ((double)sample + (int.MaxValue - 1)) / (2.0 * int.MaxValue - 1);
+        return (int)((long)(fraction * range) + minValue);
+    }
+
+    /// <summary>A number between zero (inclusive) and one (exclusive).</summary>
+    public double NextDouble() => _table == null ? _stream.NextDouble() : Next() * (1.0 / int.MaxValue);
+
+    /// <summary>A number between zero (inclusive) and one (exclusive).</summary>
+    public float NextSingle()
+    {
+        if (_table == null)
+            return _stream.NextSingle();
+        float value;
+        do value = (float)NextDouble(); while (value == 1);
+        return value;
     }
 
     /// <summary>64 random bits.</summary>
-    public ulong NextUInt64()
+    ulong NextUInt64() => (uint)Next(1 << 22) | ((ulong)Next(1 << 22) << 22) | ((ulong)Next(1 << 20) << 44);
+
+    /// <summary>A nonnegative number below long.MaxValue.</summary>
+    public long NextInt64() => NextInt64(0, long.MaxValue);
+
+    /// <summary>A number from zero up to (but excluding) maxValue.</summary>
+    public long NextInt64(long maxValue)
     {
-        if ((_s0 | _s1 | _s2 | _s3) == 0)
-            this = new Random(0);
-        ulong result = BitOperations.RotateLeft(_s1 * 5, 7) * 9;
-        ulong t = _s1 << 17;
-        _s2 ^= _s0;
-        _s3 ^= _s1;
-        _s1 ^= _s2;
-        _s0 ^= _s3;
-        _s2 ^= t;
-        _s3 = BitOperations.RotateLeft(_s3, 45);
-        return result;
+        ArgumentOutOfRangeException.ThrowIfNegative(maxValue);
+        return NextInt64(0, maxValue);
     }
 
-    /// <summary>A number from 0 up to but not including int.MaxValue.</summary>
-    public int Next()
-    {
-        while (true)
-        {
-            int value = (int)(NextUInt64() >> 33);
-            if (value != int.MaxValue)
-                return value;
-        }
-    }
-
-    /// <summary>A number from 0 up to but not including <paramref name="maxValue"/>; 0 if it is 0.</summary>
-    public int Next(int maxValue) => Next(0, maxValue);
-
-    /// <summary>
-    /// A number from <paramref name="minValue"/> up to but not including
-    /// <paramref name="maxValue"/>; minValue if they are equal. Every number in the range
-    /// is equally likely. Ends the program if maxValue is less than minValue.
-    /// </summary>
-    public int Next(int minValue, int maxValue)
-    {
-        if (maxValue < minValue)
-            Environment.FailFast("Random.Next: maxValue is less than minValue");
-        return (int)((uint)minValue + Below((uint)(maxValue - minValue)));
-    }
-
-    /// <summary>
-    /// A number from <paramref name="minValue"/> up to but not including
-    /// <paramref name="maxValue"/>; minValue if they are equal. Ends the program if
-    /// maxValue is less than minValue.
-    /// </summary>
+    /// <summary>A number in [minValue, maxValue), or minValue for an empty range.</summary>
     public long NextInt64(long minValue, long maxValue)
     {
-        if (maxValue < minValue)
-            Environment.FailFast("Random.NextInt64: maxValue is less than minValue");
+        if (minValue > maxValue)
+            throw new ArgumentOutOfRangeException(nameof(minValue));
+        if (_table == null)
+            return _stream.NextInt64(minValue, maxValue);
         ulong range = (ulong)(maxValue - minValue);
         if (range <= 1)
             return minValue;
-        // Keep only as many bits as the range needs, and draw again when the
-        // number is past its end: at most half the draws are thrown away.
-        ulong mask = ulong.MaxValue >> BitOperations.LeadingZeroCount(range - 1);
-        while (true)
-        {
-            ulong value = NextUInt64() & mask;
-            if (value < range)
-                return (long)((ulong)minValue + value);
-        }
+        int shift = BitOperations.LeadingZeroCount(range - 1);
+        ulong value;
+        do value = NextUInt64() >> shift; while (value >= range);
+        return (long)value + minValue;
     }
 
-    /// <summary>A number from 0 up to but not including 1, in steps of 2^-53.</summary>
-    public double NextDouble() => (long)(NextUInt64() >> 11) * (1.0 / (1L << 53));
+    /// <summary>Fills the array with random bytes.</summary>
+    public void NextBytes(byte[] buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        NextBytes(buffer.AsSpan());
+    }
 
-    /// <summary>A number from 0 up to but not including 1, in steps of 2^-24.</summary>
-    public float NextSingle() => (int)(NextUInt64() >> 40) * (1.0f / (1 << 24));
-
-    /// <summary>Fills <paramref name="buffer"/> with random bytes.</summary>
+    /// <summary>Fills the span with random bytes.</summary>
     public void NextBytes(Span<byte> buffer)
     {
-        int i = 0;
-        while (i < buffer.Length)
-        {
-            ulong bits = NextUInt64();
-            for (int b = 0; b < 8 && i < buffer.Length; b++, bits >>= 8)
-                buffer[i++] = (byte)bits;
-        }
+        if (_table == null)
+            _stream.NextBytes(buffer);
+        else
+            for (int i = 0; i < buffer.Length; i++)
+                buffer[i] = (byte)Next();
     }
 
-    /// <summary>Puts <paramref name="values"/> in a random order, each order equally likely.</summary>
+    /// <summary>Shuffles the array in place.</summary>
+    public void Shuffle<T>(T[] values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        Shuffle(values.AsSpan());
+    }
+
+    /// <summary>Shuffles the span in place.</summary>
     public void Shuffle<T>(Span<T> values)
     {
-        // Fisher-Yates: swap each place, from the back, with a random one at or before it.
-        for (int i = values.Length - 1; i > 0; i--)
+        if (_table == null)
         {
-            int j = (int)Below((uint)i + 1);
-            T swap = values[i];
-            values[i] = values[j];
-            values[j] = swap;
+            _stream.Shuffle(values);
+            return;
         }
-    }
-
-    // A number from 0 up to but not including range (0 if range is 0), every
-    // one equally likely: Lemire's multiply-and-reject method.
-    uint Below(uint range)
-    {
-        ulong product = (ulong)(uint)(NextUInt64() >> 32) * range;
-        uint low = (uint)product;
-        if (low < range)
+        for (int i = 0; i < values.Length - 1; i++)
         {
-            uint threshold = (0u - range) % range;
-            while (low < threshold)
-            {
-                product = (ulong)(uint)(NextUInt64() >> 32) * range;
-                low = (uint)product;
-            }
+            int j = Next(i, values.Length);
+            (values[i], values[j]) = (values[j], values[i]);
         }
-        return (uint)(product >> 32);
     }
 }

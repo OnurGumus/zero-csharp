@@ -268,6 +268,18 @@ public static class Program
         foreach (int hit in last)
             lastOnce &= hit == 1;
         Check("every index near int.MaxValue runs exactly once", lastOnce);
+        // Let the workers race the first access to the shared generator.
+        var generators = TestData(static () => new Random[2000]);
+        Parallel.For(0, generators.Length, generators, static (results, i) =>
+        {
+            Random shared = Random.Shared;
+            if (shared.Next(1, 7) is >= 1 and <= 6)
+                results[i] = shared;
+        });
+        bool valid = true;
+        foreach (Random generator in generators)
+            valid &= ReferenceEquals(generator, Random.Shared);
+        Check("Random.Shared across workers", valid);
         Section("Parallel.For");
 
         // docs:arena-per-part

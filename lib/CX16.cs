@@ -409,7 +409,7 @@ public static partial class CX16
         cx16_set_date_time(year, month, day, hour, minute, second);
     }
 
-    /// <summary>24 random bits from the hardware (the KERNAL's entropy source): different every time, and fine as a seed. For many random numbers, give one to a Random: new Random((ulong)CX16.Entropy).</summary>
+    /// <summary>24 random bits from the hardware (the KERNAL's entropy source): different every time, and fine as a seed. For many random numbers, use new SeededRandom((ulong)CX16.Entropy).</summary>
     public static int Entropy => cx16_entropy();
 
     // ---- keyboard and joysticks -------------------------------------------------------

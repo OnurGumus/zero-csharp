@@ -25,3 +25,7 @@ System.Number+CultureNumbers # the cultures' pattern strings, string[] tables
 
 # Code ILC can't follow.
 System.Security.Cryptography.Curve+Curves # P-256 and P-384: Montgomery setup clears spans with memset, a native call, and Curve objects hold references
+
+# Seeds must vary between executions of the same binary.
+System.Random+Seeds # Start reads the clocks on first use
+System.Random+Holder # Shared needs a runtime seed and a permanently allocated state table
