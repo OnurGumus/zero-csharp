@@ -20,8 +20,6 @@ using System.Runtime.CompilerServices;
 
 public struct StrBuilder
 {
-    const int MinCapacity = 16;
-
     struct Header
     {
         public Arena Arena;    // where the builder lives and grows
@@ -32,11 +30,13 @@ public struct StrBuilder
 
     Header* _header;
 
-    /// <summary>Returns a new builder in <paramref name="arena"/>, or a not-created one if it is out of memory.</summary>
+    /// <summary>Creates a builder in <paramref name="arena"/>. Returns a default builder if the arena
+    /// is out of memory or <paramref name="initialCapacity"/> exceeds <c>int.MaxValue / 2</c> characters.</summary>
     public static StrBuilder Create(Arena arena, int initialCapacity = 64)
     {
-        if (initialCapacity < MinCapacity)
-            initialCapacity = MinCapacity;
+        initialCapacity = StrBounds.InitialCapacity(initialCapacity);
+        if (initialCapacity < 0)
+            return default;
 
         Header* header = arena.Alloc<Header>();
         byte* obj = Str.AllocStringObject(arena, initialCapacity);
@@ -85,7 +85,7 @@ public struct StrBuilder
         {
             // SAFETY: a live header; after Grow there is room for text at Chars() + Length.
             int length = _header->Length;
-            if (text.Length > _header->Capacity - length && !Grow(text.Length))
+            if (!StrBounds.HasRoom(length, _header->Capacity, text.Length) && !Grow(text.Length))
                 return false;
             text.CopyTo(new Span<char>(Chars() + length, text.Length));
             _header->Length = length + text.Length;
@@ -240,10 +240,9 @@ public struct StrBuilder
         if (matches == 0)
             return true;
 
-        long resultLength = length + (long)matches * (newValue.Length - oldValue.Length);
-        if (resultLength > int.MaxValue / 2)
+        int newLength = StrBounds.EditLength(length, matches, oldValue.Length, newValue.Length);
+        if (newLength < 0)
             return false;
-        int newLength = (int)resultLength;
 
         char* source;
         char* target;
@@ -269,7 +268,7 @@ public struct StrBuilder
             // A new buffer: the arguments point into this builder's text, or
             // there's no room where it is. The old one stays allocated until the
             // arena is reset, as when Append grows.
-            int newCapacity = newLength > capacity ? Math.Max(newLength, (int)Math.Min((long)capacity * 2, int.MaxValue / 2)) : capacity;
+            int newCapacity = StrBounds.EditCapacity(capacity, newLength);
             byte* obj;
             unsafe { obj = Str.AllocStringObject(_header->Arena, newCapacity); } // SAFETY: a live header.
             if (obj == null)
@@ -332,7 +331,7 @@ public struct StrBuilder
     void DebugCheck()
     {
         if (Arena.DebugChecks)
-            unsafe { Arena.CheckLive(_header->Arena, _header->Object, Str.StringObjectSize(_header->Capacity)); } // SAFETY: callers checked _header != null.
+            unsafe { Arena.CheckLive(_header->Arena, _header->Object, StrBounds.ObjectSize(_header->Capacity)); } // SAFETY: callers checked _header != null.
     }
 
     // Replaces removeCount chars at index with text. Like Replace, it works in
@@ -355,10 +354,9 @@ public struct StrBuilder
             capacity = _header->Capacity;
             chars = Chars();
         }
-        long resultLength = (long)length - removeCount + text.Length;
-        if (resultLength > int.MaxValue / 2)
+        int newLength = StrBounds.EditLength(length, 1, removeCount, text.Length);
+        if (newLength < 0)
             return false;
-        int newLength = (int)resultLength;
         int tail = length - index - removeCount;
 
         if (!Overlaps(text) && (newLength <= length || EnsureCapacityInPlace(newLength)))
@@ -374,7 +372,7 @@ public struct StrBuilder
             return true;
         }
 
-        int newCapacity = newLength > capacity ? Math.Max(newLength, (int)Math.Min((long)capacity * 2, int.MaxValue / 2)) : capacity;
+        int newCapacity = StrBounds.EditCapacity(capacity, newLength);
         byte* obj;
         unsafe { obj = Str.AllocStringObject(_header->Arena, newCapacity); } // SAFETY: a live header.
         if (obj == null)
@@ -403,10 +401,10 @@ public struct StrBuilder
             int capacity = _header->Capacity;
             if (needed <= capacity)
                 return true;
-            long grown = Math.Max((long)needed, Math.Min((long)capacity * 2, int.MaxValue / 2));
-            if (_header->Arena.TryExtend(_header->Object, Str.StringObjectSize(capacity), Str.StringObjectSize((int)grown)))
+            int grown = StrBounds.EditCapacity(capacity, needed);
+            if (_header->Arena.TryExtend(_header->Object, StrBounds.ObjectSize(capacity), StrBounds.ObjectSize(grown)))
             {
-                _header->Capacity = (int)grown;
+                _header->Capacity = grown;
                 return true;
             }
             return false;
@@ -439,7 +437,7 @@ public struct StrBuilder
 
     void CheckRange(int startIndex, int count)
     {
-        if (startIndex < 0 || count < 0 || startIndex > Length - count)
+        if (!StrBounds.ValidRange(Length, startIndex, count))
             Environment.FailFast("StrBuilder: index out of range");
     }
 
@@ -462,23 +460,18 @@ public struct StrBuilder
             oldObj = _header->Object;
         }
 
-        long needed = (long)length + extra;
-        long newCapacity = (long)capacity * 2;
-        if (newCapacity < needed)
-            newCapacity = needed;
-        if (newCapacity > int.MaxValue / 2)
-            newCapacity = needed;
-        if (newCapacity > int.MaxValue / 2)
+        int newCapacity = StrBounds.AppendCapacity(length, capacity, extra);
+        if (newCapacity < 0)
             return false;
 
         // Nothing was allocated after the buffer: just make it longer.
-        if (arena.TryExtend(oldObj, Str.StringObjectSize(capacity), Str.StringObjectSize((int)newCapacity)))
+        if (arena.TryExtend(oldObj, StrBounds.ObjectSize(capacity), StrBounds.ObjectSize(newCapacity)))
         {
-            unsafe { _header->Capacity = (int)newCapacity; } // SAFETY: a live header.
+            unsafe { _header->Capacity = newCapacity; } // SAFETY: a live header.
             return true;
         }
 
-        byte* obj = Str.AllocStringObject(arena, (int)newCapacity);
+        byte* obj = Str.AllocStringObject(arena, newCapacity);
         if (obj == null)
             return false;
 
@@ -487,7 +480,7 @@ public struct StrBuilder
             // SAFETY: both buffers hold at least length chars.
             AsSpan().CopyTo(new Span<char>(obj + RuntimeHelpers.OffsetToStringData, length));
             _header->Object = obj;
-            _header->Capacity = (int)newCapacity;
+            _header->Capacity = newCapacity;
         }
         return true;
     }
