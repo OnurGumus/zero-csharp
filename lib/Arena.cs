@@ -120,6 +120,20 @@ public partial struct Arena
         public delegate*<State*, Mark*, bool, void> BeforeFree;
     }
 
+    // Only Create can list an arena. Keep the counters out of FromBuffer
+    // and out of every allocation when the feature switch is off.
+    static nuint CreatedStateSize
+    {
+        get
+        {
+#if !ZERO_DOTNET
+            if (System.Runtime.LeakReport.Enabled)
+                return (nuint)(sizeof(State) + sizeof(System.Runtime.LeakReport.Growth));
+#endif
+            return (nuint)sizeof(State);
+        }
+    }
+
     /// <summary>A point in an arena's history, from Save(). Restore() frees everything allocated after it.</summary>
     public struct Mark
     {
@@ -402,7 +416,7 @@ public partial struct Arena
             // SAFETY: s_guardMap is ArenaGuard.cs's MapPages once
             // GuardSetUp.s_new is set.
             guard = sizeof(nuint) == 8 && Volatile.Read(ref GuardSetUp.s_new) != 0;
-            state = guard ? (State*)s_guardMap(GuardPageUp((nuint)sizeof(State))) : (State*)malloc((nuint)sizeof(State));
+            state = guard ? (State*)s_guardMap(GuardPageUp(CreatedStateSize)) : (State*)malloc(CreatedStateSize);
         }
         if (state == null)
         {
@@ -416,8 +430,8 @@ public partial struct Arena
 
         unsafe
         {
-            // SAFETY: state holds sizeof(State) bytes.
-            memset(state, 0, (nuint)sizeof(State));
+            // SAFETY: Create allocated the state and any growth counters together.
+            memset(state, 0, CreatedStateSize);
             state->Guard = guard;
             // Only where it can be true: on the C64 even storing false (which
             // memset left) costs 40 bytes, a null check and the store.
@@ -451,8 +465,8 @@ public partial struct Arena
         // Listed until Destroy, for the report of what Main left behind.
         if (System.Runtime.LeakReport.Enabled)
         {
-            unsafe { System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); } // SAFETY: only keeps the address
-            unsafe { state->Watched = true; } // SAFETY: Create's own state, live
+            // SAFETY: Create owns the state. The report keeps only its address.
+            unsafe { state->Watched = System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); }
         }
 #endif
         if (s_track != null)
@@ -1073,7 +1087,7 @@ public partial struct Arena
 #if !ZERO_DOTNET
             // Tells the growth watch the level this arena went back to.
             if (System.Runtime.LeakReport.Enabled && state->Watched)
-                System.Runtime.LeakReport.Restored(state, state->Used);
+                System.Runtime.LeakReport.Restored(state, (System.Runtime.LeakReport.Growth*)(state + 1), state->Used);
 #endif
         }
     }
@@ -1898,7 +1912,7 @@ public partial struct Arena
             state->Generation++;
 #if !ZERO_DOTNET
             if (System.Runtime.LeakReport.Enabled && state->Watched)
-                System.Runtime.LeakReport.Restored(state, 0);
+                System.Runtime.LeakReport.Restored(state, (System.Runtime.LeakReport.Growth*)(state + 1), 0);
 #endif
 
             // With guard pages the block is never used again: the arena gets
@@ -2113,7 +2127,7 @@ public partial struct Arena
             // SAFETY: the state came from s_guardMap or malloc in Create, and
             // is freed once.
             if (Guarded(state))
-                s_guardRetire(state, (byte*)state, (byte*)state + GuardPageUp((nuint)sizeof(State)), DestroyedArena);
+                s_guardRetire(state, (byte*)state, (byte*)state + GuardPageUp(CreatedStateSize), DestroyedArena);
             else
                 free(state);
         }
