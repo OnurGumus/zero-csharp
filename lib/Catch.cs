@@ -810,9 +810,7 @@ public static partial class Catch
         }
     }
 
-    static bool Claim(Ticket ticket) => Claim(ticket, out _);
-
-    static bool Claim(Ticket ticket, out nint value)
+    static bool Claim(Ticket ticket)
     {
         unsafe
         {
@@ -821,7 +819,6 @@ public static partial class Catch
             OpenHandle* handle = ticket.Handle;
             Lock();
             bool mine = handle->Uses == ticket.Uses;
-            value = mine ? handle->Value : 0;
             if (mine)
             {
                 Unlink(handle);

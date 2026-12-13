@@ -24,15 +24,22 @@ public static partial class Catch
         {
             unsafe
             {
-                // SAFETY: Claim checks the generation under the list lock.
+                // SAFETY: records are never freed. Check the generation
+                // and remove both the registration and its watch together.
+                OpenHandle* item = _ticket.Handle;
 #if ZERO_DOTNET_BCL
-                if (_ticket.Handle == null)
+                if (item == null)
                     return _entry.Cancel();
-#endif
-                if (_ticket.Handle == null || !Claim(_ticket, out nint value))
+#else
+                if (item == null)
                     return false;
-                ReleaseAction(value);
-                return true;
+#endif
+                Lock();
+                bool mine = item->Uses == _ticket.Uses;
+                if (mine)
+                    DiscardCallback(item);
+                Unlock();
+                return mine;
             }
         }
     }
@@ -205,6 +212,21 @@ public static partial class Catch
         }
     }
 
+    // Cancellation and success use the same critical section. Once the
+    // registration is gone an observer can reset its arena immediately.
+    static unsafe void DiscardCallback(OpenHandle* item)
+    {
+        unsafe
+        {
+            // SAFETY: the caller holds the list lock and owns this record.
+            Unlink(item);
+            item->Uses++;
+            ReleaseAction(item->Value, locked: true);
+            item->Next = s_spare;
+            s_spare = item;
+        }
+    }
+
     static unsafe void DiscardCallbacks(CatchFrame* mark)
     {
         unsafe
@@ -216,13 +238,7 @@ public static partial class Catch
             {
                 OpenHandle* next = item->Next;
                 if (item->Deferred)
-                {
-                    Unlink(item);
-                    item->Uses++;
-                    ReleaseAction(item->Value, locked: true);
-                    item->Next = s_spare;
-                    s_spare = item;
-                }
+                    DiscardCallback(item);
                 item = next;
             }
         }

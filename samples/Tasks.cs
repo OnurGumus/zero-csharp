@@ -548,6 +548,37 @@ public static class Program
         Check("cleanup expires before success is published",
             await factory == null && expired && order == 0);
 
+        // A worker canceling at the same time must not leave an arena
+        // watch visible after the method has forgotten its callbacks.
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Arena callbacks = Arena.Create(4096);
+        Arena.DebugChecks = checks;
+        finish = new TaskCompletionSource();
+        factory = Catch.RunAsync(() =>
+        {
+            unsafe
+            {
+                // SAFETY: the delegate expires before the observer runs.
+                using (callbacks.AllocateObjectsHere())
+                    pending = Catch.Defer(() => order++);
+            }
+            return finish.Task;
+        });
+        bool reset = false;
+        factory.GetAwaiter().OnCompleted(() =>
+        {
+            unsafe { callbacks.Reset(); } // SAFETY: the task has succeeded.
+            reset = true;
+        });
+        Task<bool> worker = Task.RunOnThread(() => pending.Cancel());
+        finish.SetResult();
+        error = await factory;
+        await worker;
+        unsafe { callbacks.Destroy(); } // SAFETY: both operations finished.
+        Check("an observer can reset the callback's arena during cancellation",
+            error == null && reset && order == 0 && !pending.Cancel());
+
         error = await Catch.RunAsync(() => DeferredOnFiber(() => order++));
         Check("cancellation unwinds on a dedicated fiber", error is OperationCanceledException && order == 1);
         error = await Catch.RunAsync(async () => await DeferredValue(() => order++));
