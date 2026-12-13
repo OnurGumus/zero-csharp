@@ -11,6 +11,14 @@ int __xstat64(int version, const char *path, void *buffer)
     return stat(path, buffer);
 }
 
+// Some musl releases provide open64 only as a header alias. Both
+// supported Linux targets already use 64-bit file offsets with open.
+int open(const char *path, int flags, ...);
+int open64(const char *path, int flags, unsigned mode)
+{
+    return open(path, flags, mode);
+}
+
 int fstat(int fd, void *buffer);
 int __fxstat64(int version, int fd, void *buffer)
 {
