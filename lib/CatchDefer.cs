@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.Contracts;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -57,6 +58,7 @@ public static partial class Catch
     /// </remarks>
     public static Deferred Defer(Action cleanup)
     {
+        Contract.Requires(cleanup != null);
         if (!TryDefer(cleanup, out Deferred ticket))
             throw new InvalidOperationException("Catch.Defer needs a Catch.Run or an async method.");
         return ticket;
@@ -66,7 +68,7 @@ public static partial class Catch
     /// Returns false and a default ticket outside such a scope.</summary>
     public static bool TryDefer(Action cleanup, out Deferred ticket)
     {
-        ticket = default;
+        Contract.Requires(cleanup != null);
         if (cleanup == null)
             throw new ArgumentNullException(nameof(cleanup));
         unsafe
@@ -87,7 +89,10 @@ public static partial class Catch
             }
 #endif
             if (frame == null)
+            {
+                ticket = default;
                 return false;
+            }
 #if ZERO_DOTNET
             nint value = GCHandle.ToIntPtr(GCHandle.Alloc(cleanup));
 #else

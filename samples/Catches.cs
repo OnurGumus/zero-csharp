@@ -268,7 +268,9 @@ public static class Program
         });
         Check(error == original && order == 101 && !expired.Cancel(),
             "nested calls forget successful registrations and unwind only their own");
-        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException,
+        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException
+            && Catch.Run(() => Catch.TryDefer(null, out _))
+                is ArgumentNullException { ParamName: "cleanup" },
             "Defer rejects a null callback");
 
         // A checked arena may be reset as soon as the last registration
