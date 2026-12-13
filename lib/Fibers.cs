@@ -1283,7 +1283,7 @@ public sealed class FiberChannel<T>
         internal abstract bool Give(T value);
         internal abstract bool Take(out T value);
         internal abstract void Readable();
-        internal abstract void Writable();
+        internal abstract void Parking();
         internal abstract void Refill();
         internal abstract void Closed();
     }
@@ -1375,7 +1375,7 @@ public sealed class FiberChannel<T>
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
             Append(ref _senders, current);
-            _async?.Readable(); // capacity 0: a value waits to be taken
+            _async?.Parking();
             if (!Fiber.Park("FiberChannel.Send: the channel is full, and only a fiber can wait"))
                 Environment.FailFast("FiberChannel.Send: the channel was closed while sending");
         }
@@ -1426,7 +1426,7 @@ public sealed class FiberChannel<T>
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref slot);
             Append(ref _receivers, current);
-            _async?.Writable();
+            _async?.Parking();
             bool got = Fiber.Park("FiberChannel.Receive: the channel is empty, and only a fiber can wait");
             value = slot;
             return got;
@@ -1434,7 +1434,7 @@ public sealed class FiberChannel<T>
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
             Append(ref _receivers, current);
-            _async?.Writable();
+            _async?.Parking();
             return Fiber.Park("FiberChannel.Receive: the channel is empty, and only a fiber can wait");
 #endif
         }
@@ -1475,7 +1475,7 @@ public sealed class FiberChannel<T>
             current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
 #endif
             Append(ref _receivers, current);
-            _async?.Writable();
+            _async?.Parking();
             var waiter = new CanceledReceiver(this, current);
             bool received;
             using (cancellationToken.Register(s_cancelReceive, waiter))

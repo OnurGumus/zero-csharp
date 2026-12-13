@@ -2,6 +2,7 @@
 // ring and parked fibers. Async operations wait as reusable tasks instead.
 // A zero-capacity channel pairs readers and writers directly, as in .NET 11.
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 namespace System.Threading.Channels;
@@ -181,10 +182,10 @@ public sealed class ChannelReader<T>
 
     // Resume through the dispatcher, never inside the writer that woke us.
     sealed class Enumerator(ChannelReader<T> channel, CancellationToken token,
-        CancellationTokenSource? linked) : System.Runtime.CompilerServices.Continuation, IAsyncEnumerator<T>
+        CancellationTokenSource? linked) : Continuation, IAsyncEnumerator<T>
     {
-        [ScopeSafe("the enumerator's own reusable task, made by the await foreach that owns it", nameof(MoveNextAsync))]
-        Task<bool>? _next;
+        // A manually driven enumerator may outlive the scope of its first wait.
+        readonly Task<bool> _next = new Task<bool> { Reusable = true };
         ValueTask<bool> _waiting;
 
         public T Current { get; private set; } = default!;
@@ -198,10 +199,7 @@ public sealed class ChannelReader<T>
                 Current = item;
                 return new ValueTask<bool>(true);
             }
-            if (_next == null)
-                _next = new Task<bool> { Reusable = true, Owned = true };
-            else
-                _next.Reset();
+            _next.Reset();
             var next = new ValueTask<bool>(_next);
             Step();
             return next;
@@ -236,14 +234,14 @@ public sealed class ChannelReader<T>
                 Task task = _waiting._task!;
                 Exception error = task.Failure!;
                 task.Release();
-                _next!.Fail(error);
+                _next.Fail(error);
             }
             else if (!_waiting.Result)
-                _next!.TrySetResult(false);
+                _next.TrySetResult(false);
             else if (channel.TryRead(out T item))
             {
                 Current = item;
-                _next!.TrySetResult(true);
+                _next.TrySetResult(true);
             }
             else
                 return false;
@@ -528,7 +526,44 @@ sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
     }
 
     internal override void Readable() => Signal(ref _readable, true);
-    internal override void Writable() => Signal(ref _writable, true);
+    internal void Writable() => Signal(ref _writable, true);
+
+    // A readiness observer registered with OnCompleted runs inline. If it
+    // takes a rendezvous offer before Park, Wake would enqueue the running
+    // fiber and Park would overwrite its result. Notify from the dispatcher
+    // after the switch instead, checking that the offer is still available.
+    sealed class Notification(ChannelWaiters<T> owner) : Continuation
+    {
+        internal bool Queued;
+        internal override void Resume()
+        {
+            Queued = false;
+            if (owner.Queue.CanReceive)
+                owner.Readable();
+            if (owner.Queue.CanSend)
+                owner.Writable();
+        }
+    }
+
+    Notification? _notification;
+
+    internal override void Parking()
+    {
+        if (Queue.Capacity != 0 || (_readable == null && _writable == null))
+            return;
+        if (_notification == null)
+        {
+#if !ZERO_DOTNET
+            using var home = _home.Enter();
+#endif
+            _notification = new Notification(this);
+        }
+        if (!_notification.Queued)
+        {
+            _notification.Queued = true;
+            AsyncMethods.Ready(_notification);
+        }
+    }
 
     void Signal(ref Waiter? list, bool ready)
     {

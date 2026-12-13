@@ -968,6 +968,21 @@ public static class Program
         unsafe { frame.Reset(); } // SAFETY: the check under test stops it
     }
 
+    static async Task RendezvousCallbacks()
+    {
+        var queue = Channel.CreateBounded<int>(0);
+        var writable = queue.Writer.WaitToWriteAsync();
+        writable.GetAwaiter().OnCompleted(() => queue.Writer.TryWrite(31));
+        int result = await Task.Run(() => queue.Reader.Read(out int n) ? n : -1);
+        Check("inline writer wakes parked reader", await writable && result == 31);
+
+        int received = 0;
+        var readable = queue.Reader.WaitToReadAsync();
+        readable.GetAwaiter().OnCompleted(() => queue.Reader.TryRead(out received));
+        await Task.Run(() => queue.Writer.Write(32));
+        Check("inline reader wakes parked writer", await readable && received == 32);
+    }
+
     static async Task ChannelChecks()
     {
         var bounded = Channel.CreateBounded<int>(2);
@@ -1632,6 +1647,7 @@ public static class Program
         Check("publish before waking writer", reentrant.Reader.TryRead(out int previous)
             && previous == 1 && seenInCallback == 2 && reentrant.Reader.Count == 0);
         await queued;
+        await RendezvousCallbacks();
         await ChannelChecks();
         ChannelScope();
         End("Channels, async");
