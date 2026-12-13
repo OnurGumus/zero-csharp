@@ -187,7 +187,7 @@ public static class Program
         }
         s_key = key;
         var use = TestData(static () => new KeyUse());
-        Parallel.For(0, 2000, use, static (u, i) =>
+        Action<KeyUse, int> run = static (u, i) =>
         {
             SlowSquare(i);
             unsafe
@@ -196,13 +196,18 @@ public static class Program
                 if (pthread_getspecific(s_key) == null)
                 {
                     pthread_setspecific(s_key, (void*)1);
+                    // First access allocates this worker's thread-static
+                    // storage. The main thread's guard must let it through.
+                    PerThread.Index = i;
                     // Each short-lived worker also acquires the allocator
                     // record and printf buffer, both released at thread exit.
                     using var format = Arena.OpenFormatScope();
                     Interlocked.Increment(ref u.Set);
                 }
             }
-        });
+        };
+        using (Arena.GuardHeapAllocations())
+            Parallel.For(0, 2000, use, run);
         return Volatile.Read(ref s_keyDestroyed) == use.Set;
     }
 #else

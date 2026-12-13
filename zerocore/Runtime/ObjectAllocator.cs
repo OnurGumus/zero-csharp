@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Threading;
+
 namespace System.Runtime
 {
     // Where objects come from. By default every object (new, boxing, closures,
@@ -25,7 +28,6 @@ namespace System.Runtime
             public void* Context;
             public nint WaitingFor;
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
-            public bool GuardHeap;
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
@@ -59,48 +61,84 @@ namespace System.Runtime
         /// </summary>
         public static void* AllocateFromHeap(nuint size)
         {
-            if (s_checkHeap != null)
-                s_checkHeap();
+            HeapGuard.Check();
             System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
             if (AllocationReport.Enabled)
                 return AllocationReport.Allocate(size);
             return Platform.calloc(1, size);
         }
 
-        // Only a program that enables the guard links its failure path.
-        // Never keep guard state in the allocator context: object scopes
-        // and static constructors temporarily replace that context.
-        // Test the pointer at each heap entry point. The bitcode compiler
-        // can drop that test in programs that never install the guard.
-        internal static delegate*<void> s_checkHeap;
-
-        internal static bool BeginHeapGuard()
+        // ILC lays out a type's statics together. Keep even the switch off
+        // ObjectAllocator so programs that never begin a guard can drop it.
+        internal static class HeapGuard
         {
-            s_checkHeap = &CheckHeap;
-            bool previous = HeapGuardActive;
-            HeapGuardActive = true;
-            return previous;
-        }
+#if WASM
+            // Only one allocating thread. Keep the same property signatures
+            // as the desktop core library that lib/ is compiled against.
+            internal static bool Enabled { get; private set; }
+            internal static bool Active { get; set; }
+#else
+            // A [ThreadStatic] would itself allocate on first access. Avoid
+            // a static constructor too: running one can set up fiber state.
+            private static int s_state;
+            private static nuint s_guardKey;
 
-        // Saved and restored around a fiber switch and a Catch.Run jump.
-        internal static bool HeapGuardActive
-        {
-            get
+            internal static bool Enabled
             {
-                Setting* setting = s_checkHeap == null ? null : (Setting*)CurrentSetting();
-                return setting != null && setting->GuardHeap;
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => Volatile.Read(ref s_state) == Ready;
             }
-            set
-            {
-                if (s_checkHeap != null && value != HeapGuardActive)
-                    ((Setting*)CurrentThreadRecord())->GuardHeap = value;
-            }
-        }
 
-        private static void CheckHeap()
-        {
-            if (HeapGuardActive)
-                Environment.FailFast("Arena.GuardHeapAllocations: an object would be allocated on the heap");
+            private static void Initialize()
+            {
+                if (Interlocked.CompareExchange(ref s_state, Creating, NoKey) == NoKey)
+                {
+                    nuint key = 0;
+                    if (Platform.pthread_key_create(&key, (delegate* unmanaged<void*, void>)&Discard) != 0)
+                        Environment.FailFast("Arena.GuardHeapAllocations: no thread-local key");
+                    s_guardKey = key;
+                    Volatile.Write(ref s_state, Ready);
+                }
+                while (!Enabled) { }
+            }
+
+            // ThreadKeys.Delete frees values without a destructor. This
+            // key holds only a marker, with no memory to release.
+            [System.Runtime.InteropServices.UnmanagedCallersOnly]
+            private static void Discard(void* marker) { }
+
+            internal static bool Active
+            {
+                get => Platform.pthread_getspecific(s_guardKey) != null;
+                set
+                {
+                    if (Platform.pthread_setspecific(s_guardKey, value ? (void*)1 : null) != 0)
+                        Environment.FailFast("Arena.GuardHeapAllocations: cannot set the thread-local guard");
+                }
+            }
+#endif
+
+            internal static bool Begin()
+            {
+#if WASM
+                Enabled = true;
+#else
+                if (!Enabled)
+                    Initialize();
+#endif
+                bool previous = Active;
+                Active = true;
+                return previous;
+            }
+
+            // Inline at each heap entry point so a program that never
+            // enables the guard links neither the test nor its message.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static void Check()
+            {
+                if (Enabled && Active)
+                    Environment.FailFast("Arena.GuardHeapAllocations: an object would be allocated on the heap");
+            }
         }
 
         // Gives back an object that came from calloc (made with no allocator

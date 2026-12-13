@@ -119,6 +119,7 @@ arena-leak|Arena "forgotten" created in ArenaLeak:|used 4 of|Arena.LeakChecks: a
 heap-allocation|Arena.GuardHeapAllocations: an object would be allocated on the heap
 format-overflow|Arena.GuardHeapAllocations: an object would be allocated on the heap
 arena-growth|Arena.AssertNoGrowth: more arena bytes in use
+capacity-growth|Arena.AssertNoGrowth: arena capacity grew
 heap-growth|Arena.AssertNoGrowth: the object heap received allocations
 array-too-long|Out of memory
 string-builder-too-long|Out of memory
