@@ -38,6 +38,9 @@ namespace System.Runtime
 
         private struct Map
         {
+            // Many siblings may finish in the same order they started.
+            // Unlink in constant time even when the oldest finishes first.
+            internal Map* Previous;
             internal Map* Next;
             internal Slot* Head;
             internal int Owners;
@@ -149,13 +152,12 @@ namespace System.Runtime
             if (map == null || --map->Owners != 0)
                 return;
             Lock();
-            fixed (Map** head = &s_maps)
-            {
-                Map** link = head;
-                while (*link != map)
-                    link = &(*link)->Next;
-                *link = map->Next;
-            }
+            if (map->Previous == null)
+                s_maps = map->Next;
+            else
+                map->Previous->Next = map->Next;
+            if (map->Next != null)
+                map->Next->Previous = map->Previous;
             Unlock();
             while (map->Head != null)
             {
@@ -198,6 +200,8 @@ namespace System.Runtime
                 old->Owners--;
             }
             Lock();
+            if (s_maps != null)
+                s_maps->Previous = map;
             map->Next = s_maps;
             s_maps = map;
             Unlock();

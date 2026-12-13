@@ -2096,8 +2096,28 @@ namespace System.Runtime.CompilerServices
                 unsafe { return Unsafe.As<TAwaiter, TaskAwaiter>(ref awaiter).m_task; } // SAFETY: an IFiberAwaiter is a struct whose one field is its task
             if (awaiter is IWaitTarget target) // boxes: ValueTask<T>'s awaiters, which hold a result too
                 return target.WaitTarget;
+            return Register(awaiter);
+        }
+
+        // A custom awaiter can change an async local in OnCompleted. Keep
+        // those writes inside registration so both kinds of builder capture
+        // the context at the await. Built-in awaiters need no callback.
+        static Task Register<TAwaiter>(TAwaiter awaiter) where TAwaiter : INotifyCompletion
+        {
             Task signal = new Task();
-            awaiter.OnCompleted(() => signal.Complete());
+            Action register = () => awaiter.OnCompleted(() => signal.Complete());
+#if ZERO_DOTNET
+            if (System.Threading.ExecutionContext.Capture() is { } caller)
+                System.Threading.ExecutionContext.Run(caller, static a => ((Action)a!)(), register);
+            else
+                register();
+#else
+            nint caller = AsyncFlow.Capture();
+            Exception? error = Catch.Run(register);
+            AsyncFlow.Restore(caller);
+            if (error != null)
+                throw error;
+#endif
             return signal;
         }
 

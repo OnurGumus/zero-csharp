@@ -45,6 +45,27 @@ public static class Program
         return inherited && isolated && s_other.Value == 42 ? s_id.Value : -1;
     }
 
+    // OnCompleted is arbitrary user code. The async method should resume
+    // with the values it had before registration, even on a dedicated fiber.
+    readonly struct ChangesDuringRegistration : INotifyCompletion
+    {
+        public ChangesDuringRegistration GetAwaiter() => this;
+        public bool IsCompleted => false;
+        public void OnCompleted(Action resume)
+        {
+            s_id.Value = 55;
+            resume();
+        }
+        public void GetResult() { }
+    }
+
+    static async Task<int> Custom()
+    {
+        s_id.Value = 6;
+        await new ChangesDuringRegistration();
+        return s_id.Value;
+    }
+
     static async Task Change(bool fail)
     {
         s_id.Value = 99;
@@ -63,7 +84,7 @@ public static class Program
         s_id.Value = 5;
         await Task.Yield();
         s_id.Value++;
-        await Task.Yield();
+        await new ChangesDuringRegistration();
         return s_id.Value;
     }
 #endif
@@ -110,6 +131,7 @@ public static class Program
             return before * 10 + s_id.Value;
         });
         s_id.Value = 8;
+        Check(await Custom() == 6 && s_id.Value == 8, "custom awaiter");
         Check(await work == 47 && s_id.Value == 8, "Task.Run captures at submission");
 #if !ZERO_DOTNET_BCL
         Check(await Dedicated() == 6 && s_id.Value == 8, "dedicated fiber");
