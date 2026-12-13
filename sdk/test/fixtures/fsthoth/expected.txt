@@ -1,3 +1,8 @@
+guid: Ok 58bd4436-7583-40e2-bd3c-aa3c5d0b4286
+utc: Ok 2024-02-29T23:30:00.0000000Z
+local: Ok 2024-02-29T10:45:00.0000000
+offset: Ok 2024-02-29T10:45:00.0000000-03:30
+duration: Ok 1.02:03:04.0050000
 {"id":1,"name":"Ada","email":"ada@example.org","tags":["math","poetry"],"scores":{"chess":3,"go":5},"origin":{"x":1,"y":-2}}
 {
   "id": 1,

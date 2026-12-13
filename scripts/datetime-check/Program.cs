@@ -298,10 +298,55 @@ static class Program
         }
     }
 
+    static void Parsing()
+    {
+        var z = new Z.DateTimeFormatInfo { ShortDatePattern = "yy/MM/dd" };
+        var n = new S.Globalization.DateTimeFormatInfo { ShortDatePattern = "yy/MM/dd" };
+        foreach (string text in new[] { "01/02/03", "01/02/2003", "49/01/02", "50/01/02" })
+            Same("year-first date", text, () => Z.DateOnly.Parse(text, z).ToString("O"),
+                () => S.DateOnly.Parse(text, n).ToString("O"));
+        foreach (string text in new[] { "01:00+14:00", "01:00-14:00" })
+            Same("time in offset", text, () => Z.DateTimeOffset.Parse(text).ToString("O"),
+                () => S.DateTimeOffset.Parse(text).ToString("O"));
+        foreach (string text in new[] {
+            null, "", "bad", "2024-02-29", " 2024-02-29 ", "2023-02-29",
+            "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59Z", "9999-12-31T23:59:59-01:00",
+            "0001-01-01", "9999-12-31", "0000-01-01", "2024-13-01", "2024-01-32",
+            "2/29/2024", "12/1/26", "1 Dec 2026", "February 29, 2024",
+            "2024-02-29 1:02:03 PM", "2024-02-29T01:02", "2024-03-01T00:00:00Z",
+            "2024-02-29T23:59:59.99999999Z", "2024-02-29T12:34:56.1234567+05:45",
+            "2024-03-01T00:30:00-03:30",
+#if NET11_0_OR_GREATER
+            "2024-01-01T24:00:00Z",
+#endif
+            "2024-01-01T24:00:00.00000001Z", "2024-01-01T24:00:01Z", "2024-01-01T12:00:00+14:01",
+            "2024-01-01T12:00:00+02:60", "2024-01-01T12:00:00Zjunk" })
+        {
+            Same("DateTime.TryParse", text, () => Z.DateTime.TryParse(text, out var d) + d.ToString("O"),
+                () => S.DateTime.TryParse(text, out var d) + d.ToString("O"));
+            Same("DateTimeOffset.TryParse", text, () => Z.DateTimeOffset.TryParse(text, out var d) + d.ToString("O"),
+                () => S.DateTimeOffset.TryParse(text, out var d) + d.ToString("O"));
+            Same("DateOnly.TryParse", text, () => Z.DateOnly.TryParse(text, out var d) + d.ToString("O"),
+                () => S.DateOnly.TryParse(text, out var d) + d.ToString("O"));
+        }
+        foreach (string text in new[] { null, "", "bad", "0", "-1", "12:34", "24:00", "24:00:00",
+            "1:2:3:4", "1.02:03:04.5", "-00:00:00.0000001", "00:00:00.12345678",
+            "1 :02", "00:00:00.0268435455", "00:00:00.0268435456", "00:00:00.0500000000",
+            "00:00:00.00000015", "00:00:00.012345678", "00:00:00.00000005", "00:00:00.12345670",
+            "01:60:00", "01:02:60", "10675199.02:48:05.4775807", "10675199.02:48:05.4775808",
+            "-10675199.02:48:05.4775808", "-10675199.02:48:05.4775809", "999999999999999999" })
+        {
+            Same("TimeSpan.TryParse", text, () => Z.TimeSpan.TryParse(text, out var t) + t.ToString(),
+                () => S.TimeSpan.TryParse(text, out var t) + t.ToString());
+        }
+    }
+
     public static int Main(string[] args)
     {
         int iterations = args.Length > 0 ? int.Parse(args[0]) : 100_000;
         R = new Random(args.Length > 1 ? int.Parse(args[1]) : 12345);
+
+        Parsing();
 
         // ---- the local zone ----
         var zl = Z.TimeZoneInfo.Local;

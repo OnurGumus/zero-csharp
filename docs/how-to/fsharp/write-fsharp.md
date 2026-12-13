@@ -290,9 +290,11 @@ Expecting an object with a field named `y` but instead got:
 `Encode.toString 0 (encodePoint p)` writes `{"x":1,"y":2}`; `Encode.toString 2` indents. Decoding
 runs on lib's `JsonDocument`, and encoding writes with its `Utf8JsonWriter`.
 
-What differs from the packages: there are no decoders or encoders for `Guid`, `Uri`, `bigint` or
-enums, and no decoders for `DateTime`, `DateTimeOffset` or `TimeSpan` (their encoders are there).
-zerocore has no `Uri` or `bigint` and can't parse dates and times yet, and enums need reflection. And `Decoder<'T>` is an interface over lib's `JsonElement` alone,
+Use `Codec.guid`, `Codec.datetimeOffset` and `Codec.timespan` to read and write those values.
+`Decode.datetimeUtc` converts a timestamp to UTC. `Decode.datetimeLocal` follows
+[`DateTime.TryParse`](../system/work-with-dates-and-times.html#read-a-date-from-text).
+
+Zero mode leaves out `Uri`, `bigint` and enum codecs. `Decoder<'T>` is an interface over lib's `JsonElement` alone,
 where Thoth's is generic over each backend's JSON type: a call to a generic method through an
 interface needs run-time support zero mode doesn't have. A program that only uses Thoth's functions
 doesn't notice.
@@ -355,8 +357,8 @@ let useExpensive () =
 ```
 
 As in .NET, it's safe to read from several threads (`Parallel.For`): the first runs the expression,
-and the others wait for its value. Reading a lazy value from inside its own expression ends the
-program, where .NET would throw. C# programs have the same `Lazy<T>`.
+and the others wait for its value. Reading a lazy value from inside its own expression throws
+`InvalidOperationException`. If the expression throws, later reads rethrow the same exception. C# programs have the same `Lazy<T>`.
 
 ## Count money with decimal
 

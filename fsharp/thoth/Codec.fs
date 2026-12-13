@@ -27,10 +27,8 @@ module Codec =
     /// <summary>A codec for char, using the same representation as <c>Encode.char</c> and <c>Decode.char</c>.</summary>
     let char: Codec<char> = create Encode.char Decode.char
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: guid
     /// <summary>A codec for Guid, using the same representation as <c>Encode.guid</c> and <c>Decode.guid</c>.</summary>
     let guid: Codec<Guid> = create Encode.guid Decode.guid
-#endif
 
 #if !ZERO || ZERO_DOTNET // zerocore can't: uri
     /// <summary>A codec for Uri, using the same representation as <c>Encode.uri</c> and <c>Decode.uri</c>.</summary>
@@ -81,16 +79,12 @@ module Codec =
     /// <summary>A codec for decimal, using the same representation as <c>Encode.decimal</c> and <c>Decode.decimal</c>.</summary>
     let decimal: Codec<decimal> = create Encode.decimal Decode.decimal
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeOffset
     /// <summary>A codec for DateTimeOffset, using the same representation as <c>Encode.datetimeOffset</c> and <c>Decode.datetimeOffset</c>.</summary>
     let datetimeOffset: Codec<DateTimeOffset> =
         create Encode.datetimeOffset Decode.datetimeOffset
-#endif
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: timespan
     /// <summary>A codec for TimeSpan, using the same representation as <c>Encode.timespan</c> and <c>Decode.timespan</c>.</summary>
     let timespan: Codec<TimeSpan> = create Encode.timespan Decode.timespan
-#endif
 
     /// <summary>
     /// A codec for the JSON tree itself, passing values through untouched.

@@ -675,14 +675,21 @@ public static class Program
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'inArray')",
             "and a null array");
 
-        // A Lazy whose factory throws is as it was: the next read tries again.
+        // The first read's scope can end before the next read.
         int tries = 0;
         var lazy = new Lazy<int>(() => ++tries == 1 ? throw new IOException("not yet") : 42);
-        e = Catch.Run(() => lazy.Value, out int early);
+        Arena reader = Arena.Create();
+        unsafe
+        {
+            // SAFETY: the factory makes its exception in the Lazy's own storage.
+            using (reader.AllocateObjectsHere())
+                e = Catch.Run(() => lazy.Value, out int early);
+            reader.Destroy();
+        }
         Check(e is IOException && !lazy.IsValueCreated, "a Lazy whose factory threw has no value");
-        // (Read inside a Catch.Run: .NET's Lazy keeps the exception and throws it again.)
-        e = Catch.Run(() => lazy.Value, out int again);
-        Check(e == null && again == 42 && tries == 2, "and its next read runs the factory again");
+        Exception again = Catch.Run(() => lazy.Value, out int ignored);
+        Check(ReferenceEquals(e, again) && again.Message == "not yet" && tries == 1,
+            "and its next read rethrows the same exception");
 
         // State by ref, without a closure; what changed before the throw stays.
         // docs:state

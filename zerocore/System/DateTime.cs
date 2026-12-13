@@ -14,7 +14,7 @@ namespace System
     //
     // No Calendar overloads (the calendar is always the Gregorian one) and no
     // IConvertible or ISerializable.
-    public readonly unsafe struct DateTime : IComparable, IComparable<DateTime>, IEquatable<DateTime>, ISpanFormattable, IKeepsNoArgument
+    public readonly unsafe partial struct DateTime : IComparable, IComparable<DateTime>, IEquatable<DateTime>, ISpanFormattable, IKeepsNoArgument
     {
         private const long TicksPerMillisecond = TimeSpan.TicksPerMillisecond;
         private const long TicksPerSecond = TimeSpan.TicksPerSecond;

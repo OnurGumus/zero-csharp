@@ -20,10 +20,8 @@ module Encode =
             member _.Encode(helpers) = helpers.encodeChar value
         }
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: guid
     /// <summary>Encode a Guid as a string.</summary>
     let inline guid value = value.ToString() |> string
-#endif
 
 #if !ZERO || ZERO_DOTNET // zerocore can't: uri
     /// <summary>Encode a Uri as a string, keeping the original form.</summary>

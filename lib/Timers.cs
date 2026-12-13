@@ -37,7 +37,7 @@
 //   tick. Elapsed is a list of handlers kept by the timer (delegates here
 //   can't be combined); -= removes the same delegate object that += added.
 //   No SynchronizingObject, Site or BeginInit/EndInit.
-// - System.Threading.Timer: no Dispose(WaitHandle), DisposeAsync or
+// - System.Threading.Timer: no Dispose(WaitHandle) or
 //   ActiveCount.
 // - PeriodicTimer: WaitForNextTick, which blocks, besides .NET's
 //   WaitForNextTickAsync(token), which waits on Task.Delay's timer fiber

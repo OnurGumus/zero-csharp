@@ -567,11 +567,15 @@ static char *env_buffer(u64 size)
     return buffer ? buffer->text : 0;
 }
 
-char *__wrap_getenv(const char *name)
+int ZeroSetEnvironment(const wchar *name, const wchar *value)
 {
-    wchar wide_name[256];
-    if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, wide_name, 256))
+    if (SetEnvironmentVariableW(name, value))
         return 0;
+    return !value && GetLastError() == 203 ? 0 : -1; // ERROR_ENVVAR_NOT_FOUND
+}
+
+static char *read_environment(const wchar *wide_name)
+{
     for (;;) {
         u32 needed = GetEnvironmentVariableW(wide_name, 0, 0); // in UTF-16 units, with the NUL
         if (needed == 0)
@@ -581,14 +585,33 @@ char *__wrap_getenv(const char *name)
         if (!text)
             return 0;
         wchar *wide = (wchar *)text;
+        SetLastError(0);
         u32 length = GetEnvironmentVariableW(wide_name, wide, needed);
         if (length == 0)
-            return 0; // removed meanwhile, or empty
+            return GetLastError() ? 0 : ""; // removed meanwhile, or empty
         if (length >= needed)
             continue; // longer meanwhile: size it again
         char *value = text + (u64)needed * 2;
         return WideCharToMultiByte(CP_UTF8, 0, wide, -1, value, (int)needed * 3, 0, 0) ? value : 0;
     }
+}
+
+char *__wrap_getenv(const char *name)
+{
+    wchar small[256];
+    if (MultiByteToWideChar(CP_UTF8, 0, name, -1, small, 256))
+        return read_environment(small);
+
+    int count = MultiByteToWideChar(CP_UTF8, 0, name, -1, 0, 0);
+    if (count <= 0)
+        return 0;
+    wchar *wide = HeapAlloc(GetProcessHeap(), 0, (u64)count * sizeof(wchar));
+    if (!wide)
+        return 0;
+    char *value = MultiByteToWideChar(CP_UTF8, 0, name, -1, wide, count)
+        ? read_environment(wide) : 0;
+    HeapFree(GetProcessHeap(), 0, wide);
+    return value;
 }
 
 // Linux's clock numbers, as lib/Clock.cs passes them: 0 is the wall clock

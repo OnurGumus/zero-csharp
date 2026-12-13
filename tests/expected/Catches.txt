@@ -105,7 +105,7 @@ ok   Convert.ToHexString past the end names offset, as .NET does
 ok   and a negative length
 ok   and a null array
 ok   a Lazy whose factory threw has no value
-ok   and its next read runs the factory again
+ok   and its next read rethrows the same exception
 ok   changes to a ref state before the throw stay
 ok   10000 throws in a row, each caught
 ok   opening a missing file throws an IOException

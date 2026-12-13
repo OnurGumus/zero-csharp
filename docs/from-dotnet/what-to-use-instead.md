@@ -46,7 +46,7 @@ compiles.
 | `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
 | A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
-| `Lazy<T>` | The same | [Behaves differently](#things-that-compile-but-behave-differently) |
+| `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
 | A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Interrupt handlers](../how-to/platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts) |
 
 ## Errors
@@ -129,8 +129,6 @@ compiles.
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as
   .NET with `InvariantGlobalization` ([Cultures](../concepts/strings.html#cultures)).
 - **`HashCode` is the same on every run**: zero mode has nothing random at startup to seed it.
-- **A `Lazy<T>` whose factory threw runs it again** on the next read, inside a `Catch.Run`; .NET
-  keeps the exception and throws it every time.
 - **A struct that overrides only `Equals(object)` allocates on every comparison.** Implement
   `IEquatable<T>` ([Limits](../concepts/limits.html)).
 - **A `Type` has no name.** `typeof` and `GetType()` compare types; a class without its own

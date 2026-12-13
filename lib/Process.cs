@@ -620,11 +620,16 @@ public class Process : IDisposable
         foreach (string argument in arguments)
         {
             line.Append(' ');
+#if ZERO_DOTNET
             AppendQuoted(line, argument);
+#else
+            Environment.AppendQuoted(line, argument);
+#endif
         }
         return line.ToString();
     }
 
+#if ZERO_DOTNET
     static void AppendQuoted(Text.StringBuilder line, string argument)
     {
         bool plain = argument.Length > 0;
@@ -663,6 +668,8 @@ public class Process : IDisposable
         }
         line.Append('"');
     }
+
+#endif
 
     // ---- one call: Run, RunAndCaptureText ------------------------------------
 

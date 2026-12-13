@@ -152,7 +152,6 @@ module Decode =
                     ("", BadPrimitive("a char", value)) |> Error
         }
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: guid
     /// <summary>
     /// Decode a JSON string into an F# Guid.
     /// </summary>
@@ -173,7 +172,6 @@ module Decode =
                 else
                     ("", BadPrimitive("a guid", value)) |> Error
         }
-#endif
 
 #if !ZERO || ZERO_DOTNET // zerocore can't: uri
     /// <summary>
@@ -482,7 +480,6 @@ module Decode =
                     ("", BadPrimitive("a decimal", value)) |> Error
         }
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeUtc
     /// Decode a System.DateTime value using Sytem.DateTime.TryParse, then convert it to UTC.
     let datetimeUtc: Decoder<System.DateTime> =
         { new Decoder<System.DateTime> with
@@ -494,9 +491,7 @@ module Decode =
                 else
                     ("", BadPrimitive("a datetime", value)) |> Error
         }
-#endif
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeLocal
     /// Decode a System.DateTime with DateTime.TryParse; uses default System.DateTimeStyles.
     let datetimeLocal: Decoder<System.DateTime> =
         { new Decoder<System.DateTime> with
@@ -508,9 +503,7 @@ module Decode =
                 else
                     ("", BadPrimitive("a datetime", value)) |> Error
         }
-#endif
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeOffset
     /// <summary>Decode a JSON string into a DateTimeOffset.</summary>
     let datetimeOffset: Decoder<System.DateTimeOffset> =
         { new Decoder<System.DateTimeOffset> with
@@ -525,9 +518,7 @@ module Decode =
                 else
                     ("", BadPrimitive("a datetime", value)) |> Error
         }
-#endif
 
-#if !ZERO || ZERO_DOTNET // zerocore can't: timespan
     /// <summary>Decode a JSON string into a TimeSpan.</summary>
     let timespan: Decoder<System.TimeSpan> =
         { new Decoder<System.TimeSpan> with
@@ -539,7 +530,6 @@ module Decode =
                 else
                     ("", BadPrimitive("a timespan", value)) |> Error
         }
-#endif
 
     /////////////////////////
     // Object primitives ///
