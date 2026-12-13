@@ -132,6 +132,25 @@ static class Program
             is NotSupportedException, "second statement");
 #endif
 #endif
+        cmd.CommandText = "SELECT 42 AS \"Id\", 1 AS \"id\", '123' AS \"Amount\", CAST(NULL AS integer)";
+        using (var types = cmd.ExecuteReader())
+        {
+            Check(types.Read() && types.GetOrdinal("id") == 1, "exact match first");
+            Check(types.GetOrdinal("amount") == 2, "case insensitive fallback");
+            Check(types.GetFieldValue<int>(0) == 42 && types.GetDouble(0) == 42, "typed numeric");
+#if POSTGRES
+            Check(types.GetOrdinal("ID") == 0, "first folded match");
+#if !REFERENCE
+            Check(Catch.Run(() => { types.GetBoolean(0); }) is InvalidCastException, "integer as bool");
+#endif
+#else
+            Check(types.GetInt32(2) == 123 && types.GetString(0) == "42", "SQLite conversion");
+#if !REFERENCE
+            Check(Catch.Run(() => { types.GetOrdinal("ID"); }) is InvalidOperationException, "ambiguous");
+            Check(Catch.Run(() => { types.GetInt64(3); }) is InvalidOperationException, "null integer");
+#endif
+#endif
+        }
         cmd.CommandText = "CREATE TABLE zero_ado_fixture (id integer primary key, name text, data bytea, note text)";
         cmd.ExecuteNonQuery();
         const string count = "SELECT count(*) FROM zero_ado_fixture";

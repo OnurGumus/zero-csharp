@@ -214,10 +214,22 @@ public abstract class DbDataReader : IDisposable
 
     public int GetOrdinal(string name)
     {
+        ArgumentNullException.ThrowIfNull(name);
+        int match = -1;
+        bool ambiguous = false;
         for (int i = 0; i < FieldCount; i++)
-            if (GetName(i) == name) return i;
-        throw new IndexOutOfRangeException();
+        {
+            string column = GetName(i);
+            if (column == name) return i;
+            if (!column.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match < 0) match = i;
+            else ambiguous = true;
+        }
+        return ResolveOrdinal(match, ambiguous);
     }
+
+    protected virtual int ResolveOrdinal(int match, bool ambiguous) =>
+        match >= 0 ? match : throw new IndexOutOfRangeException();
 
     public object GetValue(int ordinal)
     {
@@ -235,22 +247,36 @@ public abstract class DbDataReader : IDisposable
         if (!_row) throw new InvalidOperationException("No current row.");
         return IsNull(ordinal);
     }
-    public T GetFieldValue<T>(int ordinal) => (T)GetValue(ordinal);
-    public string GetString(int ordinal) => (string)GetValue(ordinal);
-    public long GetInt64(int ordinal)
+    public T GetFieldValue<T>(int ordinal)
     {
-        object value = GetValue(ordinal);
-        if (value is int i) return i;
-        if (value is short s) return s;
-        return (long)value;
+        if (typeof(T) == typeof(int)) return (T)(object)GetInt32(ordinal);
+        if (typeof(T) == typeof(long)) return (T)(object)GetInt64(ordinal);
+        if (typeof(T) == typeof(bool)) return (T)(object)GetBoolean(ordinal);
+        if (typeof(T) == typeof(double)) return (T)(object)GetDouble(ordinal);
+        if (typeof(T) == typeof(string)) return (T)(object)GetString(ordinal);
+        if (GetValue(ordinal) is T value) return value;
+        throw new InvalidCastException();
     }
+
+    public virtual string GetString(int ordinal) =>
+        GetValue(ordinal) is string text ? text : throw new InvalidCastException();
+
+    public virtual long GetInt64(int ordinal) => GetValue(ordinal) switch
+    {
+        short s => s, int i => i, long l => l,
+        _ => throw new InvalidCastException()
+    };
+
     public int GetInt32(int ordinal) => checked((int)GetInt64(ordinal));
-    public double GetDouble(int ordinal) => (double)GetValue(ordinal);
-    public bool GetBoolean(int ordinal)
+
+    public virtual double GetDouble(int ordinal) => GetValue(ordinal) switch
     {
-        object value = GetValue(ordinal);
-        return value is bool b ? b : (long)value != 0;
-    }
+        short s => s, int i => i, long l => l, float f => f, double d => d,
+        _ => throw new InvalidCastException()
+    };
+
+    public virtual bool GetBoolean(int ordinal) =>
+        GetValue(ordinal) is bool b ? b : throw new InvalidCastException();
 
     public void Close() => Dispose();
     public void Dispose()

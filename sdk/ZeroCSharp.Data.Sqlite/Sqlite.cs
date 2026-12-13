@@ -283,6 +283,33 @@ public sealed class SqliteDataReader : DbDataReader
     protected override string Name(int ordinal) =>
         Marshal.PtrToStringUTF8(sqlite3_column_name(_db.Statement, ordinal));
 
+    protected override int ResolveOrdinal(int match, bool ambiguous)
+    {
+        if (match < 0) throw new ArgumentOutOfRangeException("name");
+        if (ambiguous) throw new InvalidOperationException("Ambiguous column name.");
+        return match;
+    }
+
+    // SQLite performs its own conversions, including text to numbers.
+    // IsDBNull also validates the current row and column before native access.
+    nint NonNullStatement(int ordinal)
+    {
+        if (IsDBNull(ordinal)) throw new InvalidOperationException("Column is NULL.");
+        return _db.Statement;
+    }
+
+    public override long GetInt64(int ordinal) =>
+        sqlite3_column_int64(NonNullStatement(ordinal), ordinal);
+    public override double GetDouble(int ordinal) =>
+        sqlite3_column_double(NonNullStatement(ordinal), ordinal);
+    public override bool GetBoolean(int ordinal) => GetInt64(ordinal) != 0;
+    public override string GetString(int ordinal)
+    {
+        nint stmt = NonNullStatement(ordinal);
+        nint text = sqlite3_column_text(stmt, ordinal);
+        return Marshal.PtrToStringUTF8(text, sqlite3_column_bytes(stmt, ordinal));
+    }
+
     protected override object Value(int ordinal)
     {
         nint stmt = _db.Statement;
@@ -290,9 +317,7 @@ public sealed class SqliteDataReader : DbDataReader
         {
             case 1: return sqlite3_column_int64(stmt, ordinal);
             case 2: return sqlite3_column_double(stmt, ordinal);
-            case 3:
-                nint text = sqlite3_column_text(stmt, ordinal);
-                return Marshal.PtrToStringUTF8(text, sqlite3_column_bytes(stmt, ordinal));
+            case 3: return GetString(ordinal);
             case 4:
                 nint blob = sqlite3_column_blob(stmt, ordinal);
                 unsafe
