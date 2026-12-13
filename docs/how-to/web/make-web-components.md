@@ -13,7 +13,7 @@ attribute or a DOM event means going through its interop layer.
 
 A zero-mode module is small enough to skip all that: tens of kilobytes, started in a few
 milliseconds, and the page talks to it as to any other JavaScript module. That leaves two ways to
-split the work between the page and C#:
+split the work between the page and the module.
 
 ```text
 Lit for the view, C# for the state               web/Kanban, about 63 KB
@@ -21,7 +21,7 @@ Lit for the view, C# for the state               web/Kanban, about 63 KB
   <kanban-board> (Lit) ── kanban_move(id, column, position) ──▶ KanbanBoard
   draws what it gets   ◀── the whole board, as JSON ─────────── cards, rules
 
-Custom elements in C#                     samples/ZeroCounter.cs, about 33 KB
+Custom elements in C# or F#             samples/ZeroCounter.cs or .fs
 
   <zero-counter>       ── zero_connected, zero_event ─────────▶ Main and
   (zero-dom.js)        ◀── create, setText, listen, dispatch ── handlers
@@ -34,8 +34,9 @@ then shows the second.
 
 ## Start a project
 
-A page module is a `ZeroCSharp.Sdk` project with two settings, and the page in a `wwwroot` folder
-next to the C#:
+A page module is a `ZeroCSharp.Sdk` project with two settings and the page in a `wwwroot` folder
+next to the project. This example builds the C# board. The [counter](#custom-elements-in-c-or-f)
+uses the same settings for F#.
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.24.0">
@@ -458,7 +459,7 @@ together. In return the board is C# all the way down: the same `KanbanBoard` wri
 in the browser and runs in `KanbanRules`. What's typed or clicked in the moment before the module
 takes over is lost.
 
-## Custom elements in C#
+## Custom elements in C# or F#
 
 `<zero-counter>` needs no framework: the module implements the element itself and changes its DOM
 through a few imports, which `zero-dom.js` supplies. The page uses it as it uses any HTML element:
@@ -472,9 +473,28 @@ through a few imports, which `zero-dom.js` supplies. The page uses it as it uses
 <zero-counter start="10"></zero-counter>
 ```
 
-The imports are in `lib/Dom.cs` (`using Web;`): define, create, setText, setAttribute, getAttribute,
-listen and dispatch ([reference](../../reference/dom.html)). Each takes the strings as UTF-16 straight
-out of the module's memory, which `zero-dom.js` reads with one `TextDecoder` call, never JSON. DOM
+The F# version uses the same HTML and JavaScript. The SDK compiles the F# assembly directly,
+so the page can call functions marked `[<UnmanagedCallersOnly(EntryPoint = "...")>]`.
+To try it with the SDK built from this repository, [run the counter test](#in-this-repository).
+
+To set up your own F# counter project, put
+[`samples/ZeroCounter.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/ZeroCounter.fs)
+next to `ZeroCounter.fsproj`. Copy [`web/counter.html`](https://github.com/OnurGumus/zero-csharp/blob/master/web/counter.html)
+into `wwwroot/`. Use the same `PropertyGroup` as [above](#start-a-project) and add the F# file
+to the project.
+
+```xml
+<ItemGroup>
+  <Compile Include="ZeroCounter.fs" />
+</ItemGroup>
+```
+
+Run `dotnet build`, serve `bin/Debug/zero03/wasm/` and open `/counter.html`. The project name
+matters here because the page loads `ZeroCounter.wasm`.
+
+Use `open Web` in F# or `using Web;` in C# to call the [DOM methods](../../reference/dom.html)
+in `lib/Dom.cs`. They pass UTF-16 strings directly from the module's memory.
+`zero-dom.js` reads each string with one `TextDecoder` call. DOM
 nodes cross as small integers, handles into a table in `zero-dom.js`. `[WasmImportLinkage]` makes a
 `DllImport` an import of the module, with the library name as the module and `EntryPoint` as the
 name; without it, a `DllImport` is a C function linked in at build time:
@@ -514,6 +534,17 @@ public static void Main()
 }
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: samples/ZeroCounter.fs main -->
+```fsharp no-check reason="the SDK tests build the F# module and run it with zero-dom.js"
+[<EntryPoint>]
+let main _ =
+    Dom.Define("zero-counter", 1)
+    Console.WriteLine("zero-counter defined")
+    0
+```
+
 When an element is put in the page, `zero_connected` gets the element and its shadow root, and builds
 the contents. The counters live in a table of structs made once, so a click allocates nothing:
 
@@ -551,6 +582,27 @@ static int Connected(int kind, int host, int root)
 }
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: samples/ZeroCounter.fs connected -->
+```fsharp no-check reason="the SDK tests build the F# module and run it with zero-dom.js"
+[<UnmanagedCallersOnly(EntryPoint = "zero_connected")>]
+let connected (_kind: int) (host: int) (root: int) =
+    let mutable slot = 0
+    while slot < counters.Length && counters[slot].Live do
+        slot <- slot + 1
+    if slot = counters.Length then -1
+    else
+        Dom.SetText(Dom.Create(root, "style"), style.AsSpan())
+        button root "−" "decrement" (slot * 2)
+        let label = Dom.Create(root, "span")
+        button root "+" "increment" (slot * 2 + 1)
+        counters[slot] <-
+            { Host = host; Label = label; Value = start host; Live = true }
+        show counters[slot]
+        slot
+```
+
 A click calls `zero_event` with the number given to `listen`. The handler updates the label and sends
 a real DOM event from the element, which the page can listen to as it does for any element:
 
@@ -565,6 +617,21 @@ static void Event(int callback)
     // A real DOM event the page can listen to, like any element's.
     Dom.Dispatch(c.Host, "change", c.Value);
 }
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/ZeroCounter.fs event -->
+```fsharp no-check reason="the SDK tests build the F# module and run it with zero-dom.js"
+[<UnmanagedCallersOnly(EntryPoint = "zero_event")>]
+let onClick (callback: int) =
+    let slot = callback >>> 1
+    let delta = if callback &&& 1 = 0 then -1 else 1
+    let counter = counters[slot]
+    let next = { counter with Value = counter.Value + delta }
+    counters[slot] <- next
+    show next
+    Dom.Dispatch(next.Host, "change", next.Value)
 ```
 
 ```js
@@ -594,7 +661,15 @@ Startup and `Console` still use a little of WASI. `zero-dom.js` supplies that mu
 
 ## In this repository
 
-The repository builds both samples with `./build.sh` and the
+To build and test the F# counter with the SDK in this checkout, run the following commands
+and open `http://localhost:8000/counter.html`. The test also runs the F# WASI examples with wasmtime.
+
+```bash
+sdk/test/run.sh fsharp_wasm
+python3 -m http.server -d sdk/test/work/fswasmpage/bin/Debug/zero03/wasm
+```
+
+The repository builds the C# samples with `./build.sh` and the
 [WebAssembly toolchain](build-for-webassembly.html), without the SDK:
 
 ```bash
@@ -628,8 +703,3 @@ again, and elements added while the module is busy).
 - **No fibers, timers or tasks.** WebAssembly doesn't run fibers ([what's
   different](build-for-webassembly.html#whats-different)), so a handler runs to the end and returns.
 - **No C of the project's own yet.** A page module can't have `ZeroNativeSource` items.
-- **F# through a C# file.** The exports and imports are C#. An F# program can keep its logic in F#:
-  compile it into `bin/web/<Name>/` (with the FSharp.Core it was built against), and put the C#
-  that exports it in `web/<Name>/`. `build.sh` builds such a folder as a page module with
-  `--wasm`, and natively too, to test the same code with guard pages first. An F# project hasn't been
-  tried with `ZeroTarget=wasm` yet, and there's no F# sample of this in the repository.

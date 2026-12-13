@@ -43,6 +43,12 @@ program or library for .NET's own runtime ([Build for .NET](../platforms/build-f
 one in your .NET SDK; the project compiles against the package's own small FSharp.Core, not the
 NuGet one.
 
+For [WebAssembly](../web/build-for-webassembly.html), run either of the programs below
+with `dotnet run -p:ZeroTarget=wasm`. Wasmtime runs the module and passes on the program's
+exit code. For a [web component](../web/make-web-components.html#custom-elements-in-c-or-f),
+also set `ZeroWasmModule` to `page` and use `dotnet build`. The page can then call your F#
+functions after `main` returns.
+
 ## Write the program
 
 Top-level code is the program, as in a script:
