@@ -72,8 +72,16 @@ public static class Program
             Check("command line", Environment.CommandLine.Length > 0);
             Check("machine name", Environment.MachineName.Length != 0);
             string directory = Environment.CurrentDirectory;
-            Environment.CurrentDirectory = directory;
+            Environment.CurrentDirectory = ".";
             Check("current directory", directory.Length > 0 && Environment.CurrentDirectory == directory);
+#if !ZERO_DOTNET
+            Check("missing directory", Catch.Run(static () =>
+                Environment.CurrentDirectory = "ZERO_CSHARP_MISSING_DIRECTORY")
+                is System.IO.DirectoryNotFoundException);
+            Check("path too long", Catch.Run(static () =>
+                Environment.CurrentDirectory = new string('x', 5000))
+                is System.IO.PathTooLongException);
+#endif
             string key = "ZERO_CSHARP_ENV_" + new string('x', 256);
             string previous = Environment.GetEnvironmentVariable(key);
             Environment.SetEnvironmentVariable(key, "zéro");

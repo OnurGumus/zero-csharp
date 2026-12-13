@@ -128,6 +128,7 @@ public class DirectoryNotFoundException : IOException
 }
 #endif
 
+#if ZERO_DOTNET
 /// <summary>A path, or a name in it, longer than the system takes.</summary>
 public class PathTooLongException : IOException
 {
@@ -136,6 +137,7 @@ public class PathTooLongException : IOException
     /// <summary>A PathTooLongException with this message.</summary>
     public PathTooLongException(string message) : base(message) { }
 }
+#endif
 
 /// <summary>Reading past the end of a stream that had to have more.</summary>
 public class EndOfStreamException : IOException

@@ -43,6 +43,8 @@ namespace System.Runtime
 
 #if !WASM
         [DllImport("*"), SuppressGCTransition]
+        internal static extern int* __errno_location();
+        [DllImport("*"), SuppressGCTransition]
         internal static extern byte* getcwd(byte* buffer, nuint size);
         [DllImport("*"), SuppressGCTransition]
         internal static extern int chdir(byte* path);

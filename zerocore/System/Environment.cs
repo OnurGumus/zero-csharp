@@ -98,13 +98,28 @@ namespace System
                 if (Platform.ZeroSystem() != OperatingSystem.Uefi)
                 {
                     // A fiber stack can be smaller than a complete path.
-                    const int room = 4096;
-                    byte* path = (byte*)Platform.calloc(room, 1);
-                    if (path == null)
-                        throw new OutOfMemoryException();
-                    string directory = Platform.getcwd(path, room) == null ? null : FromCString(path);
-                    Platform.free(path);
-                    return directory ?? throw new IO.IOException("Could not read the current directory.");
+                    // A Unix path reached by relative steps can exceed PATH_MAX.
+                    for (int room = 512; ; room *= 2)
+                    {
+                        void* block = Platform.calloc((nuint)(sizeof(nint) + room), 1);
+                        if (block == null)
+                            throw new OutOfMemoryException();
+                        byte* path = (byte*)block + sizeof(nint);
+                        if (Platform.getcwd(path, (nuint)room) != null)
+                        {
+                            // A throw during decoding skips finally blocks. The
+                            // catch frame owns the allocation until the string exists.
+                            CatchFrame* owner = CatchFrames.Own(block);
+                            string directory = FromCString(path);
+                            CatchFrames.Disown(owner, block);
+                            Platform.free(block);
+                            return directory;
+                        }
+                        int error = *Platform.__errno_location();
+                        Platform.free(block);
+                        if (error != 34 || room > int.MaxValue / 2) // ERANGE
+                            throw DirectoryError(error);
+                    }
                 }
 #endif
                 throw new PlatformNotSupportedException();
@@ -119,13 +134,24 @@ namespace System
                 {
                     fixed (byte* path = Text.Encoding.UTF8.GetBytes(value + "\0"))
                         if (Platform.chdir(path) != 0)
-                            throw new IO.DirectoryNotFoundException();
+                            throw DirectoryError(*Platform.__errno_location());
                     return;
                 }
 #endif
                 throw new PlatformNotSupportedException();
             }
         }
+
+#if !WASM
+        private static Exception DirectoryError(int error)
+        {
+            if (error == 2 || error == 20) return new IO.DirectoryNotFoundException();
+            if (error == 1 || error == 13) return new UnauthorizedAccessException();
+            int tooLong = OperatingSystem.IsWindows() ? 38 : OperatingSystem.IsMacOS() ? 63 : 36;
+            if (error == tooLong) return new IO.PathTooLongException();
+            return new IO.IOException("Cannot access the current directory.");
+        }
+#endif
 
         public static void SetEnvironmentVariable(string variable, string value)
         {

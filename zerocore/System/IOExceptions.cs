@@ -18,3 +18,12 @@ public class DirectoryNotFoundException : IOException
     /// <summary>A DirectoryNotFoundException with this message.</summary>
     public DirectoryNotFoundException(string message) : base(message) { }
 }
+
+/// <summary>A path, or a name in it, longer than the system takes.</summary>
+public class PathTooLongException : IOException
+{
+    /// <summary>A PathTooLongException with the default message.</summary>
+    public PathTooLongException() : base("The specified file name or path is too long, or a component of the specified path is too long.") { }
+    /// <summary>A PathTooLongException with this message.</summary>
+    public PathTooLongException(string message) : base(message) { }
+}
