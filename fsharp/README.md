@@ -32,6 +32,11 @@ Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/
 2. The SDK reads the entry point from the IL (an `[<EntryPoint>]` function, or the `main@` fsc makes for top-level code) and writes a C# `Main` that calls it through `[UnsafeAccessor]`. For a native library it writes a C# export for each `[<UnmanagedCallersOnly(EntryPoint = ...)>]` F# function instead.
 3. bflat compiles that C# with the F# IL, FSharp.Core and the libraries as references, into one native program, as for C#.
 
+A C# zero project can reference an F# zero library through a project or a NuGet
+package. When a resolved library references FSharp.Core, the SDK supplies zero's
+F# assemblies to the C# compiler, bflat and NativeAOT-LLVM. This also lets C#
+call functions that return F# types such as `option<int>`.
+
 ## Module tables and build-time initialization
 
 F# module arrays do **not** universally run at startup. In an optimized
@@ -68,7 +73,7 @@ element stores, not arbitrary initializer code. It runs with the native
 build's ZERO017 check, not on .NET or unoptimized native builds.
 `WarningsAsErrors=ZERO024` makes it an error; `NoWarn=ZERO024` suppresses it.
 It is checked again on incremental builds, without recompiling the program.
-The linked program's F# zero-library references are checked too.
+The check includes linked F# zero libraries, even when the program is written in C#.
 
 The simplest fix is to move the table to a file of its own that holds only
 constant numeric arrays: that file's startup constructor then folds, whatever
