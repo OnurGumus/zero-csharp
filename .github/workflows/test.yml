@@ -70,10 +70,10 @@ jobs:
           files = open(sys.argv[1]).read().splitlines()
           code = [f for f in files if not any(re.fullmatch(p, f) for p in ignored)]
           print("code=" + ("true" if code or not files else "false"), flush=True)
-          # The proofs read zerocore, the specs, optional package contracts,
-          # the F# core and the root Directory.Build.props.
-          proved = [r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",
-                    r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
+          # Include both the allocation arithmetic and its callers in Arena.
+          proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
+                    r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",
+                    r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
                     r"\.github/workflows/test\.yml"]
           prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
           print("prove=" + ("true" if prove or not files else "false"), flush=True)
@@ -893,11 +893,9 @@ jobs:
           dotnet build BflatTest.slnx -v q
           dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
 
-  # The Z3 proofs of zerocore's integer, span and contract code
-  # (scripts/prove/check.sh), one zerocore build each, as check.sh's variants
-  # are: the fallbacks differ per target. Run when a proof input changes
-  # and on master. A proof that fails, is skipped or runs out
-  # of time fails the job. Needs no bflat.
+  # Z3 checks zerocore, arena allocation arithmetic, optional libraries and F# contracts.
+  # Run scripts/prove/check.sh for each variant because the fallbacks
+  # differ per target. Unexpected failures, skips and timeouts fail the job.
   prove:
     needs: changes
     if: needs.changes.outputs.prove == 'true'

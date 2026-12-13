@@ -711,6 +711,23 @@ public static class Program
         unsafe { p->X = 3; } // SAFETY: p points at a Point in the buffer.
         Console.WriteLine($"FromBuffer 1024: capacity {local.Capacity}, 2000 bytes {(local.Alloc(2000) != null ? "allocated" : "refused")}");
         local.Dump();
+
+        // A fixed buffer must reject overflow without consuming space.
+        nuint used = local.Used;
+        if (local.AllocArray<int>(1 << 30) != null || local.Used != used)
+            Environment.FailFast("Arena accepted an oversized array");
+        // One byte past the cursor plus the largest native size wraps back
+        // to the cursor. Nothing is dereferenced through this address.
+        byte* past = (byte*)(p + 1) + 1;
+        if (local.TryExtend(past, ~(nuint)0, ~(nuint)0) || local.Used != used)
+            Environment.FailFast("Arena accepted a wrapped end");
+
+        unsafe { local.Reset(); } // SAFETY: p is no longer used.
+        byte* first = (byte*)local.Alloc(200, 1);
+        if (first == null || local.TryExtend(first - 1, 201, 201) ||
+            local.TryExtend(first, 200, local.Capacity + 1) || local.Used != 200 ||
+            !local.TryExtend(first, 200, local.Capacity) || local.Used != local.Capacity)
+            Environment.FailFast("Arena extended past a block boundary or rejected an exact fit");
         unsafe { local.Destroy(); } // Release the name handle on .NET.
     }
 
