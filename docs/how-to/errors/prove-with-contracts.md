@@ -394,12 +394,14 @@ PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 ```
 
-It needs Git, the .NET 10 SDK or newer and `z3` on `PATH`, or its path in `Z3`.
-CI uses `pip install z3-solver==5.5.0.0`. The script builds the exact DotNetProve commit
-pinned in `scripts/prove/check.sh` in a temporary directory. It reads the commit from a
-sibling `../DotNetProve` clone if available, otherwise it fetches it from GitHub. Local
-edits in the sibling checkout do not change the proof. To test a different build or run
-offline, set `DOTNET_PROVE_DLL` to the path of a built `DotNetProve.dll`.
+Use the .NET 11 SDK. The script restores [DotNetProve 0.1.0](https://www.nuget.org/packages/DotNetProve/0.1.0)
+from NuGet using `scripts/prove/.config/dotnet-tools.json`. Local runs and CI use the
+same version. The Windows, macOS and Linux packages for x64 and Arm64 include Z3.
+You can run the checks without a global tool installation or a DotNetProve checkout.
+
+To try a local build, set `DOTNET_PROVE_DLL` to the path of its `DotNetProve.dll`.
+This skips the tool restore. For a build without a bundled solver, put `z3` on
+`PATH` or set `Z3` to its path. `Z3` also overrides the bundled solver.
 
 zerocore is built once per way
 `build.sh` builds it, because the fallbacks live under `#if WASM`, `C64` and the rest: `host` (with
@@ -410,8 +412,9 @@ out of time counts as a failure). An unexpected failure or skip exits with code 
 
 CI runs the same script for each variant. Add your own specs to `scripts/prove/specs/` (C#)
 or `scripts/prove/specs-fs/` (F#). The script builds them against zerocore with
-`CONTRACTS_FULL` defined and calls DotNetProve with `--raw`. This supplies the exact
-zerocore assemblies for that target and puts the specs assembly last.
+`CONTRACTS_FULL` defined. It selects the target's zerocore with `--corelib`, supplies
+the F# dependencies with `--ref` and uses `--no-neighbours` to keep unrelated assemblies
+out of the proof.
 
 For the checks that run in every build, without Z3, see
 [Let the build check your code](check-at-build-time.html).
