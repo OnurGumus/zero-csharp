@@ -12,7 +12,7 @@ You can host it on Linux, macOS and Windows. A browser WebAssembly program
 can [send requests](../libraries/optional-libraries.html#http-and-https)
 but cannot listen for TCP connections.
 
-Use the SDK and server package from the same build. For a checkout, run
+Use matching SDK and server versions starting with 0.24.0. For a checkout, run
 `sdk/pack.sh` and use `sdk/feed/` as the package source. In a zero03 project,
 add the following reference.
 
@@ -112,11 +112,13 @@ Set these properties before starting the listener.
 
 The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
 with `/`. It closes the connection after one response. Send a `Content-Length`
-for uploads. The server rejects duplicate headers, `Transfer-Encoding` and
+for uploads. HTTP/1.1 requires a single `Host` field with an ASCII name or
+bracketed IPv6 address and an optional decimal port from 0 to 65535.
+The server rejects duplicate headers, `Transfer-Encoding` and
 `Expect`. The request line and up to 100 header fields must fit in 16 KiB.
 An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
-cover length parsing and the first body copy.
+cover decimal length and port bounds and the first body copy.
 
 The package does not include TLS, authentication, middleware, automatic
 model binding or dependency injection.

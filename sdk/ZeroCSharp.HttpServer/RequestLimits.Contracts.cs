@@ -5,9 +5,9 @@ namespace Microsoft.AspNetCore.Http;
 internal static class RequestLimits
 {
     // A negative result means the next decimal digit would exceed the
-    // configured body limit. Never multiply the prefix until it fits.
+    // configured limit. Never multiply the prefix until it fits.
     [Pure, NoAlloc, NoLock]
-    internal static int AppendLength(int prefix, int digit, int limit)
+    internal static int AppendDecimal(int prefix, int digit, int limit)
     {
         Contract.Requires(prefix >= 0 && limit >= 0);
         Contract.Requires((uint)digit < 10);
@@ -16,6 +16,18 @@ internal static class RequestLimits
 
         if (digit > limit || prefix > (limit - digit) / 10) return -1;
         return prefix * 10 + digit;
+    }
+
+    [Pure, NoAlloc, NoLock]
+    internal static int AppendPortDigit(int prefix, char c)
+    {
+        Contract.Requires(prefix >= 0 && prefix <= 65535);
+        Contract.Ensures(Contract.Result<int>() ==
+            (c >= '0' && c <= '9' && prefix * 10 + (c - '0') <= 65535
+                ? prefix * 10 + (c - '0') : -1));
+
+        if (c < '0' || c > '9') return -1;
+        return AppendDecimal(prefix, c - '0', 65535);
     }
 
     // A read can contain the end of the headers, the body and bytes

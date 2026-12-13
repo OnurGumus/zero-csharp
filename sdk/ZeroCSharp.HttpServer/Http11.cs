@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
@@ -85,6 +86,39 @@ internal static class Http11
         return request;
     }
 
+    // Accept an ASCII host name or a bracketed IPv6 address, optionally
+    // followed by a decimal port. Never resolve a name while parsing it.
+    static bool ValidHost(string host)
+    {
+        if (host.Length == 0) return false;
+        int end = 0;
+        if (host[0] == '[')
+        {
+            int close = host.IndexOf(']');
+            if (close <= 1 || !IPAddress.TryParse(host.Substring(1, close - 1), out var address)
+                || address.AddressFamily != AddressFamily.InterNetworkV6) return false;
+            end = close + 1;
+        }
+        else
+        {
+            while (end < host.Length && host[end] != ':')
+            {
+                char c = host[end++];
+                if (!char.IsAsciiLetterOrDigit(c) && c != '-' && c != '.' && c != '_') return false;
+            }
+            if (end == 0) return false;
+        }
+        if (end == host.Length) return true;
+        if (host[end] != ':' || end + 1 == host.Length) return false;
+        int port = 0;
+        for (int i = end + 1; i < host.Length; i++)
+        {
+            port = RequestLimits.AppendPortDigit(port, host[i]);
+            if (port < 0) return false;
+        }
+        return true;
+    }
+
     static int Read(NetworkStream stream, byte[] buffer, int offset)
     {
         int n = stream.Read(buffer, offset, buffer.Length - offset);
@@ -126,7 +160,7 @@ internal static class Http11
             if (!Token(name) || !FieldValue(value) || !fields.TryAdd(name, value))
                 throw new BadRequest(400);
         }
-        if (fields.TryGetValue("Host", out string host) ? host.Length == 0 : requireHost)
+        if (fields.TryGetValue("Host", out string host) ? !ValidHost(host) : requireHost)
             throw new BadRequest(400);
         if (fields.ContainsKey("Transfer-Encoding")) throw new BadRequest(400);
         if (fields.ContainsKey("Expect")) throw new BadRequest(417);
@@ -138,7 +172,7 @@ internal static class Http11
             foreach (char c in size)
             {
                 if (!char.IsAsciiDigit(c)) throw new BadRequest(400);
-                length = RequestLimits.AppendLength(length, c - '0', limit);
+                length = RequestLimits.AppendDecimal(length, c - '0', limit);
                 if (length < 0) throw new BadRequest(413);
             }
         }

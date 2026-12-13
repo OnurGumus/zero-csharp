@@ -53,6 +53,12 @@ static class Program
     {
         const string post = "POST /echo HTTP/1.1\r\nHost: localhost\r\n";
         Raw(port, "GET / HTTP/1.1\r\n\r\n", "400");
+        const string get = "GET / HTTP/1.1\r\nHost: ";
+        foreach (string bad in new[] { "a b", "a,b", ":80", "host:", "host:65a", "host:65536",
+            "host:4294967296", "[::1", "[::1]x", "[127.0.0.1]", "host\r\nHost: host" })
+            Raw(port, get + bad + "\r\n\r\n", "400");
+        Raw(port, get + "[::1]:65535\r\n\r\n", "200");
+        Raw(port, get + "example.org:80\r\n\r\n", "200");
         Raw(port, "GET /hello/%XY HTTP/1.1\r\nHost: localhost\r\n\r\n", "400");
         Raw(port, post + "Content-Length: -1\r\n\r\n", "400");
         Raw(port, post + "Content-Length: 2\r\ncontent-length: 0\r\n\r\n", "400");

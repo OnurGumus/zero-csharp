@@ -48,9 +48,21 @@ static class OptionalLibraries
     static bool RequestLengthFits(int prefix, int digit, int limit)
     {
         Prove.Assume(prefix >= 0 && (uint)digit < 10 && limit >= 0);
-        int length = RequestLimits.AppendLength(prefix, digit, limit);
+        int length = RequestLimits.AppendDecimal(prefix, digit, limit);
         long expected = (long)prefix * 10 + digit;
         return expected > limit ? length == -1 : length == expected;
+    }
+
+    // Each accepted step fits the TCP port field and is valid input
+    // for the next step. Non-decimal characters must be rejected.
+    [Prove, NoAlloc]
+    static bool HostPortFits(ushort prefix, char c)
+    {
+        int port = RequestLimits.AppendPortDigit(prefix, c);
+        int digit = c - '0';
+        int expected = prefix * 10 + digit;
+        if ((uint)digit >= 10 || expected > 65535) return port == -1;
+        return checked((ushort)port) == expected;
     }
 
     [Prove, NoAlloc]

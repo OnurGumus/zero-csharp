@@ -372,9 +372,10 @@ the runtime guards.
 | `CacheAdditionFits` | Admitting a nonnegative entry size cannot overflow the total or exceed the configured limit. |
 | `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
 | `RequestLengthFits` | Appending a decimal digit to a request's Content-Length gives the exact value or rejects it above the configured limit. |
+| `HostPortFits` | Each port digit keeps the result in 0–65535 or rejects the input. A non-digit is always rejected. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
 
-The [HTTP server](../network/serve-http.html) marks its two size checks
+The [HTTP server](../network/serve-http.html) marks its numeric checks
 `[Pure, NoAlloc, NoLock]`. DotNetProve verifies purity and allocation freedom
 along with the contracts. The SDK [checks for allocations and waits](check-at-build-time.html)
 when packing the library. `RequestLengthUnchecked` requires a counterexample
