@@ -214,11 +214,20 @@ public static class Program
         if (!full.Add(1) || !full.AddRange(stackalloc int[] { 2, 3, 4 }) ||
             full.Count != 4 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
             Environment.FailFast("ArenaList allocated while filling its existing buffer");
+        Span<int> tooMany = stackalloc int[20];
+        first = full.GetPtr(0);
+        if (full.AddRange(tooMany) || full.Count != 4 || full.Capacity != 4 ||
+            full.GetPtr(0) != first || capped.Used != usedBeforeGrowth)
+            Environment.FailFast("ArenaList changed its buffer after failed growth");
+        for (int i = 0; i < full.Count; i++)
+            if (full.Get(i) != i + 1)
+                Environment.FailFast("ArenaList lost an item after failed growth");
         full.Clear();
-        bool added = full.AddRange(stackalloc int[20]);
+        bool added = full.AddRange(tooMany);
         if (!full.IsCreated || added || full.Count != 0 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
             Environment.FailFast("ArenaList changed after failed growth");
         Console.WriteLine($"AddRange past a full arena: {added}, Count {full.Count}");
+        unsafe { capped.Destroy(); } // SAFETY: full is no longer used.
         Console.WriteLine();
 
         Console.WriteLine("--- ArenaList<Point> ---");
