@@ -183,6 +183,15 @@ public static class Program
         Steady(steady, 600);
         unsafe { frame.Destroy(); steady.Destroy(); } // SAFETY: nothing points into them
 
+        // Start above zero. The first round is the baseline, so 16 rounds
+        // have only 15 rises. Reset breaks the streak before it can warn.
+        Arena reused = Arena.Create(name: "reused");
+        reused.Alloc(16);
+        Grow(reused, 512);
+        unsafe { reused.Reset(); } // SAFETY: Grow keeps no references
+        Grow(reused, 512);
+        unsafe { reused.Destroy(); } // SAFETY: nothing points into it
+
         // A scope disposed, then four left open: two from one place
         // (OpenAndForget), reported, and one each from OpenHere and
         // OpenThere, not reported.
