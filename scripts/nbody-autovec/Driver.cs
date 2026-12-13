@@ -12,6 +12,15 @@ public static partial class Program
     [DllImport("libc", EntryPoint = "no_vec")]
     static extern unsafe int Unrolled(Body* p, int n, int size, int steps);
 
+    static void Reference(Body[] bodies, int steps)
+    {
+#if FSHARP
+        Kernel.advance(bodies, steps);
+#else
+        AdvanceScalar(bodies, steps);
+#endif
+    }
+
     // Report which path ran so an accidental fallback can't pass as SIMD.
     static bool AdvanceCompiled(Body[] bodies, int steps, bool vectorize)
     {
@@ -26,7 +35,7 @@ public static partial class Program
                     return true;
             }
         }
-        AdvanceScalar(bodies, steps);
+        Reference(bodies, steps);
         return false;
     }
 
@@ -49,8 +58,10 @@ public static partial class Program
         PrintEnergy(Energy(bodies));
         switch (args[1])
         {
-            case "scalar": AdvanceScalar(bodies, steps); break;
+            case "scalar": Reference(bodies, steps); break;
+#if !FSHARP
             case "manual": Advance(bodies, steps); break;
+#endif
             case "auto":
             case "unroll":
                 bool vectorize = args[1] == "auto";

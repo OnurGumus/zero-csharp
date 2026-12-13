@@ -10,7 +10,12 @@ BENCH = Path("bin/nbody-autovec/bench")
 
 
 def run(mode, steps, rust):
-    command = [rust, "fixed"] if mode == "rust" else [BENCH, mode]
+    if mode == "rust":
+        command = [rust, "fixed"]
+    elif mode.startswith("fs-"):
+        command = [BENCH.parent / "fs" / "bench", mode[3:]]
+    else:
+        command = [BENCH, mode]
     start = time.perf_counter()
     output = subprocess.check_output([*command, str(steps)], text=True).split()
     elapsed = time.perf_counter() - start
@@ -44,11 +49,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=50_000_000)
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--fsharp", action="store_true", help="Include F# scalar and LLVM builds")
     parser.add_argument("--rust", type=Path, help="Optional NBodyLab Rust executable")
     args = parser.parse_args()
     if args.rounds < 1 or not 1 <= args.steps <= 2_147_483_647:
         parser.error("Use positive rounds and a positive Int32 step count")
     modes = ["scalar", "unroll", "auto", "manual"]
+    if args.fsharp:
+        modes.extend(["fs-scalar", "fs-unroll", "fs-auto"])
     if args.rust:
         args.rust = args.rust.resolve(strict=True)
         modes.append("rust")
@@ -56,15 +64,15 @@ def main():
     for steps in (0, 1, 10, 10_000, 1_000_000):
         compare(steps, modes, args.rust)
     print("State matched through warmup. Comparing every timed run.", flush=True)
-    print(f"{args.steps:,} steps  " + "  ".join(f"{m:>7}" for m in modes), flush=True)
+    print(f"{args.steps:,} steps  " + "  ".join(f"{m:>9}" for m in modes), flush=True)
     samples = []
     for rep in range(args.rounds):
         pivot = rep % len(modes)
         row, energy = compare(args.steps, modes[pivot:] + modes[:pivot], args.rust)
         samples.append(row)
-        print(f"{rep + 1:>16}  " + "  ".join(f"{row[m]:7.4f}" for m in modes), flush=True)
+        print(f"{rep + 1:>16}  " + "  ".join(f"{row[m]:9.4f}" for m in modes), flush=True)
     medians = [statistics.median(row[m] for row in samples) for m in modes]
-    print("   median wall s  " + "  ".join(f"{t:7.4f}" for t in medians))
+    print("   median wall s  " + "  ".join(f"{t:9.4f}" for t in medians))
     print(f"All states matched. Final energy {energy}")
 
 
