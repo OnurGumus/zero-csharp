@@ -69,6 +69,10 @@ namespace System.Collections.Generic
                 _restore = true;
             }
 
+            // When the caller uses a different allocator, copy any
+            // strings the owner will retain into its own storage.
+            internal bool Changed => _restore;
+
             // Puts back the allocator that was in effect.
             public void Dispose()
             {

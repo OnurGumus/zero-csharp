@@ -8,6 +8,9 @@
     <Compile Include="Contracts.cs" />
     <Compile Include="Records.cs" />
     <Compile Include="Heap.cs" />
+    <Compile Include="OptionalLibraries.cs" />
+    <!-- The same boundary checks the zero03 packages compile, with CONTRACTS_FULL. -->
+    <Compile Include="../../../sdk/ZeroCSharp.*/*.Contracts.cs" />
     <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
   </ItemGroup>
 </Project>

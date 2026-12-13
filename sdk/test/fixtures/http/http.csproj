@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroWasmModule Condition="'$(ZeroTarget)' == 'wasm'">page</ZeroWasmModule>
+    <DefineConstants Condition="'$(ZeroTarget)' == 'wasm'">$(DefineConstants);PAGE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Http" Version="@ZERO_SDK_VERSION@" />
+  </ItemGroup>
+</Project>
