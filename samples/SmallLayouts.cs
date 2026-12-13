@@ -96,6 +96,14 @@ struct Number
     public safe float Single;
 }
 
+struct NativeLongs
+{
+    public nint Address;
+    public CLong Signed;
+    public CULong Unsigned;
+    public byte Tag;
+}
+
 struct PointerPair
 {
     public byte Tag;
@@ -140,6 +148,7 @@ public static class Program
                 && Marshal.OffsetOf<Packed>(nameof(Packed.C)) == 5
                 && Marshal.OffsetOf<Pack2>("B") == 2 && Marshal.OffsetOf<Gaps>("B") == 8
                 && Marshal.OffsetOf<Union>("High") == 2
+                && Marshal.OffsetOf<NativeLongs>("Tag") == sizeof(nint) + sizeof(CLong) + sizeof(CULong)
                 && Marshal.OffsetOf<PointerPair>("Address") == sizeof(nint) ? 1 : 0, 1);
 
             CPoint point = default;

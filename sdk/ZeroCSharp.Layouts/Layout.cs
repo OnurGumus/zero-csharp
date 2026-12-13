@@ -1,11 +1,11 @@
 // The native representation of the subset that needs no marshaller. Compute
-// it for both pointer widths: even a zero library built on a 64-bit host can
+// it for ILP32, LP64 and LLP64: even a zero library built on a 64-bit host can
 // end up in a 32-bit program. No host Marshal or runtime metadata involved.
 using Microsoft.CodeAnalysis;
 
 namespace ZeroCSharp.Layouts;
 
-internal sealed class Layout(int pointerSize)
+internal sealed class Layout(int pointerSize, int longSize)
 {
     const string Interop = "System.Runtime.InteropServices.";
     public static AttributeData? Attribute(ISymbol symbol, string name)
@@ -56,7 +56,7 @@ internal sealed class Layout(int pointerSize)
         {
             if (f.IsFixedSizeBuffer || f.RefKind != RefKind.None || Attribute(f, "MarshalAs") != null)
                 throw new ArgumentException($"{f} needs special marshalling");
-            var part = Field(f.Type, extended != null);
+            var part = Field(f.Type);
             int align = Math.Min(part.Alignment, pack);
             alignment = Math.Max(alignment, align);
             int start = kind == 2 ? Argument(Attribute(f, "FieldOffset"))
@@ -71,7 +71,7 @@ internal sealed class Layout(int pointerSize)
         return cache[t] = new Structure(new Shape(Math.Max(1, bytes), alignment), offsets);
     }
 
-    public Shape Field(ITypeSymbol type, bool extended)
+    public Shape Field(ITypeSymbol type)
     {
         if (type is INamedTypeSymbol { EnumUnderlyingType: {} underlying }) type = underlying;
         int size = type.SpecialType switch
@@ -81,14 +81,16 @@ internal sealed class Layout(int pointerSize)
             SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => 4,
             SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double => 8,
             SpecialType.System_IntPtr or SpecialType.System_UIntPtr => pointerSize,
-            SpecialType.System_Boolean when extended => 1,
-            SpecialType.System_Char when extended => 2,
             _ when type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer => pointerSize,
             _ => 0
         };
         if (size != 0) return new Shape(size, size);
         if (type.SpecialType != SpecialType.None || !type.IsUnmanagedType)
             throw new ArgumentException($"{type} is not a supported blittable field");
+        // SDK references expose the neutral core. The final native build
+        // substitutes the LLP64 core on Windows and UEFI.
+        if (type.ToDisplayString() is Interop + "CLong" or Interop + "CULong")
+            return new Shape(longSize, longSize);
         return Measure(type).Shape;
     }
 }

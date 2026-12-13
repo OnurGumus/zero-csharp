@@ -10,7 +10,7 @@ namespace ZeroCSharp.Layouts;
 internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : CSharpSyntaxRewriter
 {
     const string Interop = "global::System.Runtime.InteropServices.";
-    readonly Layout narrow = new(4), wide = new(8);
+    readonly Layout ilp32 = new(4, 4), lp64 = new(8, 8), llp64 = new(8, 4);
 
     public override SyntaxNode? VisitStructDeclaration(StructDeclarationSyntax node)
     {
@@ -28,11 +28,19 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
         bool supported = kind is 0 or 1 && !type.IsGenericType && type.IsUnmanagedType
             && type.DeclaringSyntaxReferences.Length == 1
             && !type.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic && f.IsImplicitlyDeclared);
+        // Sequential and explicit layout can marshal bool and char
+        // differently, even in a nested struct. Only lower fields that
+        // pass the same blittability check as Marshal queries.
+        if (supported)
+        {
+            try { ilp32.Field(type); }
+            catch (ArgumentException) { supported = false; }
+        }
         if (!supported)
         {
             string layout = kind switch { 0 => "CStruct", 1 => "CUnion", _ => kind.ToString() };
             unsupported.Add($"{kind} error ZERO022: {type} has [ExtendedLayout(ExtendedLayoutKind.{layout})]. " +
-                "Use a non-generic unmanaged struct with explicit fields in one declaration.");
+                "Use a non-generic unmanaged struct with explicit blittable fields in one declaration.");
             return base.VisitStructDeclaration(node);
         }
 
@@ -73,17 +81,23 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
                 else if (type.SpecialType == SpecialType.System_Char) sizeOf = "SizeOf<byte>";
                 else
                 {
-                    narrow.Field(type, false);
-                    wide.Field(type, false);
+                    ilp32.Field(type);
+                    lp64.Field(type);
+                    llp64.Field(type);
                     sizeOf = name.ToString();
                 }
                 return ParseExpression($"(global::System.Runtime.CompilerServices.Unsafe.{sizeOf}())").WithTriviaFrom(node);
             }
             if (model.GetConstantValue(node.ArgumentList.Arguments.Single().Expression).Value is not string field)
                 throw new ArgumentException("use a constant field name such as nameof(Point.X)");
-            int a = narrow.OffsetOf(type, field);
-            int b = wide.OffsetOf(type, field);
-            string value = a == b ? a.ToString() : $"global::System.IntPtr.Size == 8 ? {b} : {a}";
+            int a = ilp32.OffsetOf(type, field);
+            int b = lp64.OffsetOf(type, field);
+            int c = llp64.OffsetOf(type, field);
+            // A library can be compiled once and linked for any ABI. Let
+            // the native compiler fold both sizes against its own core.
+            string wide = b == c ? b.ToString()
+                : $"global::System.Runtime.CompilerServices.Unsafe.SizeOf<{Interop}CLong>() == 8 ? {b} : {c}";
+            string value = a == b && b == c ? a.ToString() : $"global::System.IntPtr.Size == 8 ? {wide} : {a}";
             return ParseExpression($"((nint)({value}))").WithTriviaFrom(node);
         }
         catch (ArgumentException error)

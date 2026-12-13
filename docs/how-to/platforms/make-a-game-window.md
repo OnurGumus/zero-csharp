@@ -241,7 +241,10 @@ can't be mixed up with another kind of handle. A C union like `SDL_Event` is a s
 
 For a C struct or union you can also use .NET 11's
 `[ExtendedLayout(ExtendedLayoutKind.CStruct)]` or `CUnion`. Put the fields in
-one non-generic, unmanaged C# struct declaration. The SDK and `build.sh` give the
+one non-generic, unmanaged C# struct declaration. Use blittable fields throughout,
+including in nested structs. For a one-byte flag or a two-byte character use
+`byte` or `ushort` because lowering `bool` or `char` can change the layout at a
+native call boundary. The SDK and `build.sh` give the
 native compiler a sequential struct or an explicit struct with every field at
 offset zero. `ZeroTarget=dotnet` uses .NET's own layout. If a type outside this
 subset reaches a compiler that cannot lay it out, the build reports `ZERO022`
@@ -254,6 +257,7 @@ Zero mode resolves direct C# calls at build time. Use a constant field name
 and a non-generic struct declared in the project with blittable fields such
 as integers, floating-point numbers or pointers. Packing, explicit offsets
 and nested structs count. A pointer takes the target's width.
+`CLong` and `CULong` take four bytes on Windows and UEFI, even on 64-bit targets.
 
 `Marshal.SizeOf<bool>()` is 4 and `Marshal.SizeOf<char>()` is 1. These are
 native sizes. For the bytes stored in the program use `Unsafe.SizeOf<T>()`.

@@ -634,11 +634,11 @@ public class ZeroFSharpNative : Task
             string why;
             if (kind == 0)
                 why = name + " has [ExtendedLayout(ExtendedLayoutKind.CStruct)], which this target's native compiler can't lay out yet;"
-                    + " for C# put all fields in one non-generic unmanaged struct declaration."
+                    + " for C# use only blittable fields in one non-generic unmanaged struct declaration."
                     + " For a struct every target builds, use [StructLayout(LayoutKind.Sequential)]: C's order and alignment for fields of primitive types.";
             else if (kind == 1)
                 why = name + " has [ExtendedLayout(ExtendedLayoutKind.CUnion)], which no native compiler of the SDK lays out yet; ZeroTarget=dotnet does."
-                    + " Put the fields in one non-generic unmanaged C# struct declaration or use [StructLayout(LayoutKind.Explicit)] with [FieldOffset(0)] on each field.";
+                    + " Use only blittable fields in one non-generic unmanaged C# struct declaration or use [StructLayout(LayoutKind.Explicit)] with [FieldOffset(0)] on each field.";
             else
                 why = name + " has [ExtendedLayout] with a kind this SDK doesn't know" + (kind < 0 ? "" : " (" + kind + ")")
                     + "; the native compilers lay out at most ExtendedLayoutKind.CStruct.";

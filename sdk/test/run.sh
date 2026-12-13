@@ -4674,6 +4674,9 @@ test_extended_layout() {
     if [ "$(cd "$dir" && "$(exe "bin/Debug/$TFM/extended-layout")" | tr -d '\r')" != "$(printf '16 8\n4\n0\n8')" ]; then fail "$name" "wrong layout"; return; fi
     if run_in "$dir" extended-layout-split build -p:Case=UNSUPPORTED || ! grep -q 'ZERO022.*Split' "$LOG"; then fail "$name" "expected ZERO022 for Split"; return; fi
     if run_in "$dir" extended-layout-bool build -p:Case=NONBLITTABLE || ! grep -q 'ZERO033.*WithBool' "$LOG"; then fail "$name" "expected ZERO033 for WithBool"; return; fi
+    if run_in "$dir" extended-layout-flag build -p:Case=FLAG_OFFSET || ! grep -q 'ZERO033.*Flagged' "$LOG"; then fail "$name" "expected ZERO033 for Flagged"; return; fi
+    if run_in "$dir" extended-layout-nested build -p:Case=NESTED_SIZE || ! grep -q 'ZERO033.*Nested' "$LOG"; then fail "$name" "expected ZERO033 for Nested"; return; fi
+    if run_in "$dir" extended-layout-char build -p:Case=CHAR_UNION || ! grep -q 'ZERO022.*Character' "$LOG"; then fail "$name" "expected ZERO022 for Character"; return; fi
     if run_in "$dir" extended-layout-missing build -p:Case=MISSING || ! grep -q 'ZERO033.*Missing' "$LOG"; then fail "$name" "expected ZERO033 for Missing"; return; fi
     if run_in "$dir" extended-layout-dynamic build -p:Case=DYNAMIC || ! grep -q 'ZERO033.*constant field' "$LOG"; then fail "$name" "expected ZERO033 for dynamic field name"; return; fi
     if ! run_in "$dir" extended-layout-unused build -p:Unused=true; then fail "$name" "the build of unused types failed: $(grep -m1 'error' "$LOG")"; return; fi

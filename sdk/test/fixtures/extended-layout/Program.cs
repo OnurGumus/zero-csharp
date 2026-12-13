@@ -24,9 +24,18 @@ struct Either
 partial struct Split { public safe int Number; }
 partial struct Split { public safe float Real; }
 
-#if NONBLITTABLE
 struct WithBool { public bool Flag; public int Value; }
-#endif
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+struct Flagged { public safe bool Flag; public safe byte Tag; }
+
+[ExtendedLayout(ExtendedLayoutKind.CUnion)]
+struct Character { public safe char Value; public safe ushort Bits; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+struct Nested { public safe Character Item; public safe byte Tag; }
+
+struct NativeLongs { public nint Address; public CLong Signed; public CULong Unsigned; public byte Tag; }
 
 [StructLayout(LayoutKind.Sequential, Pack = 2)]
 struct Header { public byte Tag; public int Id; }
@@ -40,6 +49,12 @@ static class Program
         unsafe { Console.WriteLine(sizeof(Split)); }
 #elif NONBLITTABLE
         Console.WriteLine(Marshal.SizeOf<WithBool>());
+#elif FLAG_OFFSET
+        Console.WriteLine((int)Marshal.OffsetOf<Flagged>("Tag"));
+#elif NESTED_SIZE
+        Console.WriteLine(Marshal.SizeOf<Nested>());
+#elif CHAR_UNION
+        unsafe { Console.WriteLine(sizeof(Character)); }
 #elif MISSING
         Console.WriteLine((int)Marshal.OffsetOf<Point>("Missing"));
 #elif DYNAMIC
@@ -54,7 +69,10 @@ static class Program
             throw new Exception("nested packed layout");
         unsafe
         {
-            // SAFETY: both pointers are into the local p.
+            // SAFETY: each subtraction uses pointers into one local.
+            NativeLongs longs = default;
+            if (Native.OffsetOf<NativeLongs>("Tag") != (byte*)&longs.Tag - (byte*)&longs)
+                throw new Exception("C long layout");
             Point p = default;
             Console.WriteLine(sizeof(Point) + " " + (int)((byte*)&p.Value - (byte*)&p));
 #if UNION
