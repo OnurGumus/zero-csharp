@@ -17,7 +17,7 @@ using System.Runtime.InteropServices;
 [AttributeUsage(AttributeTargets.Method)]
 sealed class ProveAttribute : Attribute;
 
-/// <summary>Expects a counterexample, or a specific skip when the reason starts with <c>skipped:</c>.</summary>
+/// <summary>Expects a counterexample. To expect a skip, prefix the reason with <c>skipped:</c> and a space.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 sealed class ProveFailsAttribute(string reason = null) : Attribute
 {
@@ -38,7 +38,8 @@ static class Prove
 {
     /// <summary>Restricts the proof to paths where <paramref name="c"/> holds.</summary>
     /// <remarks>
-    /// The prover assumes this condition without checking it. The method does nothing at run time.
+    /// The prover takes this condition as true when checking the current method.
+    /// If it appears in the method's contract block, checked callers must establish it.
     /// </remarks>
     public static void Assume(bool c) { }
 

@@ -12,7 +12,7 @@ open ContractHelpers
 [<AttributeUsage(AttributeTargets.Method)>]
 type ProveAttribute() = inherit Attribute()
 
-/// <summary>Expects a counterexample, or a specific skip when the reason starts with <c>skipped:</c>.</summary>
+/// <summary>Expects a counterexample. To expect a skip, prefix the reason with <c>skipped:</c> and a space.</summary>
 [<AttributeUsage(AttributeTargets.Method)>]
 type ProveFailsAttribute(reason: string) =
     inherit Attribute()
