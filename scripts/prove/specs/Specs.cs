@@ -43,6 +43,11 @@ static class Prove
     // A precondition: the proof covers only inputs where c holds.
     public static void Assume(bool c) { }
 
+    // Loop invariants hold before the test. Every iteration must lower
+    // the nonnegative measure supplied by Decreases.
+    public static void Invariant(bool condition) { }
+    public static void Decreases(long measure) { }
+
     // A bound on a span's length, which a loop over it needs to unroll. The
     // result says "proved for spans up to max items": nothing longer is.
     public static void UpTo(int length, int max) { }
