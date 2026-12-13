@@ -300,6 +300,75 @@ public sealed class NpgsqlDataReader : DbDataReader
     protected override void Release() => PQclear(_result);
     protected override string Name(int ordinal) => Marshal.PtrToStringUTF8(PQfname(_result, ordinal));
 
+    ReadOnlySpan<byte> Field(int ordinal, out uint type)
+    {
+        if (IsDBNull(ordinal)) throw new InvalidCastException();
+        type = PQftype(_result, ordinal);
+        unsafe
+        {
+            // SAFETY: libpq owns this storage until PQclear. Only synchronous
+            // getters use the span and none return it to the caller.
+            return new ReadOnlySpan<byte>((void*)PQgetvalue(_result, _row, ordinal),
+                PQgetlength(_result, _row, ordinal));
+        }
+    }
+
+    public override bool TryCopyUtf8(int ordinal, Span<byte> destination, out int byteCount)
+    {
+        var field = Field(ordinal, out uint type);
+        // text, varchar, bpchar and name
+        if (type is not (25 or 1043 or 1042 or 19)) throw new InvalidCastException();
+        return CopyField(field, destination, out byteCount);
+    }
+
+    static int HexDigit(byte c)
+    {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        throw new FormatException();
+    }
+
+    public override bool TryCopyBytes(int ordinal, Span<byte> destination, out int byteCount)
+    {
+        var field = Field(ordinal, out uint type);
+        if (type != 17) throw new InvalidCastException();
+        if (field.Length < 2 || field[0] != '\\' || field[1] != 'x')
+            throw new NotSupportedException("Expected hex bytea.");
+        if ((field.Length & 1) != 0) throw new FormatException();
+        byteCount = (field.Length - 2) / 2;
+        if (destination.Length < byteCount) return false;
+        for (int i = 0; i < byteCount; i++)
+            destination[i] = (byte)((HexDigit(field[2 + 2 * i]) << 4) | HexDigit(field[3 + 2 * i]));
+        return true;
+    }
+
+    public override long GetInt64(int ordinal)
+    {
+        var field = Field(ordinal, out uint type);
+        if (type is not (20 or 21 or 23)) throw new InvalidCastException();
+        return long.Parse(field, CultureInfo.InvariantCulture);
+    }
+
+    public override double GetDouble(int ordinal)
+    {
+        var field = Field(ordinal, out uint type);
+        return type switch
+        {
+            20 or 21 or 23 => long.Parse(field, CultureInfo.InvariantCulture),
+            700 => float.Parse(field, CultureInfo.InvariantCulture),
+            701 => double.Parse(field, CultureInfo.InvariantCulture),
+            _ => throw new InvalidCastException()
+        };
+    }
+
+    public override bool GetBoolean(int ordinal)
+    {
+        var field = Field(ordinal, out uint type);
+        if (type != 16) throw new InvalidCastException();
+        return field.Length == 1 && field[0] == 't';
+    }
+
     protected override object Value(int ordinal)
     {
         if (IsNull(ordinal)) return DBNull.Value;

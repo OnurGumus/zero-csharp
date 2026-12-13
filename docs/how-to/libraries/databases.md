@@ -72,8 +72,123 @@ Use one statement per command. Bind integers, doubles, booleans, text,
 byte arrays and `DBNull.Value`. Call `Prepare()` to reuse a statement.
 Use `ExecuteNonQuery()` for a write, `ExecuteScalar()` for the first value,
 or `ExecuteReader()` and `Read()` for rows. Column ordinals start at zero.
-Check `IsDBNull(i)` before a typed getter. Strings and blobs are copied into
-the current object scope and live as long as that scope.
+Check `IsDBNull(i)` before reading a nullable column.
+
+## Read many rows without growing the heap
+
+Closing a reader releases its native result. The strings and byte arrays
+you read from it have a separate lifetime. In zero mode, `GetString` and
+`GetValue` allocate copies of text and blobs in the current object scope.
+Without a scope those objects stay on the heap for the life of the program.
+If a request already has an [object scope](../../concepts/memory.html),
+you can use it for the whole query.
+
+For a long scan, reuse a buffer or open a scope per row. Both approaches
+work with SQLite and PostgreSQL. PostgreSQL still buffers the complete
+native result. Limit the query or fetch batches to bound that memory too.
+
+### Reuse a buffer
+
+These zero03 methods on `DbDataReader` copy into a `Span<byte>` you supply.
+They allocate no managed objects on successful reads or short buffers.
+
+| Method | SQLite | PostgreSQL |
+|---|---|---|
+| `TryCopyUtf8` | TEXT | text, varchar, char and name |
+| `TryCopyBytes` | BLOB | bytea with the default hex output |
+
+The last argument gives the byte count, excluding any terminator. On
+success, read only the first `size` bytes. Those bytes remain valid after
+`Read()` or `Close()` until you overwrite the buffer. If the buffer is
+too small, the method returns `false`, leaves it untouched and reports the
+required size. Retry on the same row. Empty values succeed with zero bytes.
+A SQL NULL or a mismatched type throws `InvalidCastException`.
+
+This example counts names starting with a lowercase `o`. The first column
+contains at most 256 UTF-8 bytes per name. C# puts the buffer on the stack.
+F# allocates one array before the loop.
+
+<!-- sample: sdk/test/fixtures/database/Program.cs copy-utf8 -->
+```csharp no-check reason="Built by the database SDK test"
+Span<byte> buffer = stackalloc byte[256];
+int matches = 0;
+while (reader.Read())
+{
+    if (reader.IsDBNull(0)) continue;
+    if (!reader.TryCopyUtf8(0, buffer, out int size))
+        throw new InvalidOperationException("Name exceeds 256 bytes.");
+    if (size > 0 && buffer[0] == (byte)'o') matches++;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/databasefs/Program.fs copy-utf8 -->
+```fsharp no-check reason="Built by the database SDK test"
+let countMatches (reader: DbDataReader) =
+    let buffer = Array.zeroCreate<byte> 256
+    let mutable matches = 0
+    while reader.Read() do
+        if not (reader.IsDBNull(0)) then
+            let mutable size = 0
+            if not (reader.TryCopyUtf8(0, Span<byte>(buffer), &size)) then
+                failwith "Name exceeds 256 bytes."
+            if size > 0 && buffer.[0] = byte 'o' then
+                matches <- matches + 1
+    matches
+```
+
+Use `GetInt32`, `GetInt64`, `GetDouble` and `GetBoolean` directly for
+supported numeric and Boolean columns. They avoid boxing. PostgreSQL
+parses these values directly from the result bytes. `GetValue` and
+`ExecuteScalar` return `object` and can box values. Opening a connection,
+executing a command and creating a reader still allocate.
+
+### Reuse one arena for consecutive scopes
+
+When you need a string, create the arena once. Each iteration opens a
+scope and closes it before the next `Read()`. Closing the scope rewinds
+the arena to its position on entry. Anything allocated earlier survives.
+Destroy the arena once after the loop.
+
+Opening the scope is unsafe because the compiler cannot tell whether a
+reference to the string escapes. Storing it in an outer object or passing
+it to unfinished work would leave a reference to memory the next row can
+reuse. Here the first column is non-null and only a character count survives.
+
+<!-- sample: sdk/test/fixtures/database/Program.cs row-scopes -->
+```csharp no-check reason="Built by the database SDK test"
+Arena rows = Arena.Create(4096);
+int characters = 0;
+while (reader.Read())
+{
+    Arena.ObjectScope row;
+    // SAFETY: only a count escapes.
+    unsafe { row = rows.OpenObjectScope(); }
+    using (row)
+    {
+        string name = reader.GetString(0);
+        characters += name.Length;
+    }
+}
+unsafe { rows.Destroy(); } // SAFETY: all row scopes have closed.
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/databasefs/Program.fs row-scopes -->
+```fsharp no-check reason="Built by the database SDK test"
+[<Safety "Only a count leaves each row scope.">]
+let countCharacters (reader: DbDataReader) =
+    let rows = Arena.Create(4096un)
+    let mutable characters = 0
+    while reader.Read() do
+        use _ = rows.OpenObjectScope()
+        let name = reader.GetString(0)
+        characters <- characters + name.Length
+    rows.Destroy()
+    characters
+```
 
 ## Choose the isolation level
 
