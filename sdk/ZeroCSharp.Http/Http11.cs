@@ -13,6 +13,7 @@ namespace System.Net.Http;
 internal sealed class HttpConnection
 {
     readonly Arena _arena;
+    readonly byte[] _line = new byte[HttpInput.MaxLine];
     readonly string _host;
     readonly int _port;
     readonly bool _secure;
@@ -145,7 +146,7 @@ internal sealed class HttpConnection
         }
         output.FlushAsync().GetAwaiter().GetResult();
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
-        var parser = new ResponseReader(_input, limit);
+        var parser = new ResponseReader(_input, limit, _line);
         HttpResponseMessage response = parser.Read(method);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
         Reusable = parser.CanReuse && !_input.TryRead(out _);
@@ -215,7 +216,8 @@ internal sealed class Endpoint
     static ArgumentException Invalid() => new ArgumentException("Expected an absolute, escaped HTTP or HTTPS URL.");
 }
 
-internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(input, limit)
+internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuffer)
+    : HttpInput(input, limit, lineBuffer)
 {
     internal bool CanReuse { get; private set; }
 
@@ -319,13 +321,15 @@ internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(in
             return bytes;
         }
 
+        if (chunked) return ReadChunks();
+
         using var body = new MemoryStream();
         var buffer = new byte[4096];
         while (true)
         {
-            int n = chunked ? ReadChunk(buffer) : Data(buffer, allowEof: true);
+            int n = Data(buffer, allowEof: true);
             if (n == 0) break;
-            if (!chunked && n > Budget - body.Length) throw TooLarge();
+            if (n > Budget - body.Length) throw TooLarge();
             body.Write(buffer, 0, n);
         }
         return body.ToArray();

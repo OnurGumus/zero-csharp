@@ -138,7 +138,7 @@ static class Program
 
     static void ServePool(TcpListener first, TcpListener second)
     {
-        // A single accept must carry all four requests, even with another
+        // A single accept must carry all these requests, even with another
         // origin and a disposed client sharing the handler between them.
         using (var a = first.AcceptTcpClient())
         {
@@ -146,8 +146,16 @@ static class Program
             Respond(stream, "GET /first", Ok);
             using var b = second.AcceptTcpClient();
             Respond(b.GetStream(), "GET /other", Ok);
-            Respond(stream, "GET /chunks", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
-                "2\r\nok\r\n0\r\nX-Trailer: yes\r\n\r\n");
+            const string chunks = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n";
+            Respond(stream, "GET /chunks", chunks + "X-First: saved\r\n\r\n" +
+                "fff\r\n" + new string('a', 4095) + "\r\n1\r\nb\r\n0\r\nX-Trailer: yes\r\n\r\n");
+            Respond(stream, "GET /cross", chunks + "X-Later: " + new string('x', 6000) + "\r\n\r\n" +
+                "fff\r\n" + new string('c', 4095) + "\r\n1002\r\nd" + new string('e', 4096) +
+                "f\r\n0\r\n\r\n");
+            var tiny = new StringBuilder();
+            for (int i = 0; i < 4099; i++) tiny.Append("1\r\nx\r\n");
+            Respond(stream, "GET /tiny", chunks + "\r\n" + tiny.ToString() + "0\r\n\r\n");
+            Respond(stream, "GET /empty", chunks + "\r\n0\r\nX-End: yes\r\n\r\n");
             Respond(stream, "HEAD /head", "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n");
             Respond(stream, "GET /last", "HTTP/1.1 200 OK\r\nConnection: foo, ClOsE\r\nContent-Length: 2\r\n\r\nok");
             Closed(stream);
@@ -214,10 +222,21 @@ static class Program
         using (var client = new HttpClient(handler))
         {
             Check(await client.GetStringAsync(second + "/other") == "ok", "origin");
-            Check(await client.GetStringAsync(url + "/chunks") == "ok", "chunk reuse");
+            using var saved = await client.GetAsync(url + "/chunks");
+            client.MaxResponseContentBufferSize = 8193;
+            var cross = await client.GetByteArrayAsync(url + "/cross");
+            Check(cross.Length == 8193 && Encoding.ASCII.GetString(cross) ==
+                new string('c', 4095) + "d" + new string('e', 4096) + "f", "chunk crosses blocks");
+            Check(await client.GetStringAsync(url + "/tiny") == new string('x', 4099), "one-byte chunks");
+            Check((await client.GetByteArrayAsync(url + "/empty")).Length == 0, "empty with trailer");
             using var head = new HttpRequestMessage(HttpMethod.Head, url + "/head");
             Check((await client.SendAsync(head)).Content.ReadAsByteArray().Length == 0, "head reuse");
             Check(await client.GetStringAsync(url + "/last") == "ok", "close list");
+            // The first response must outlive reuse and destruction of the
+            // connection, even when its payload exactly filled one block.
+            Check(saved.Content.ReadAsString() == new string('a', 4095) + "b", "owned block");
+            Check(saved.Headers.TryGetValues("X-First", out var savedValues), "owned header");
+            foreach (string value in savedValues) Check(value == "saved", "owned header value");
             Check(await client.GetStringAsync(url + "/old") == "ok", "http 1.0 close");
             Check(await client.GetStringAsync(url + "/gone") == "ok", "silent close");
             await Task.Delay(20);

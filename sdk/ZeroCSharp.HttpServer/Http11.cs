@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Net;
@@ -125,9 +126,20 @@ internal static class Http11
     // owns the blocks across requests, including any bytes read ahead.
     internal sealed class Connection(NetworkStream stream, int timeout) : BodyStream
     {
+        readonly CollectionHome _home = CollectionHome.Here();
+        byte[] _chunkLine;
         long _started;
         public override bool CanRead => true;
         internal PipeReader Input { get; private set; }
+
+        // Fixed-length uploads never need a line buffer. The first chunked
+        // request may run in a shorter-lived scope than the connection.
+        internal byte[] ChunkLine()
+        {
+            if (_chunkLine != null) return _chunkLine;
+            using var home = _home.Enter();
+            return _chunkLine = new byte[HttpInput.MaxLine];
+        }
 
         internal void Open() => Input = PipeReader.Create(this);
         internal void BeginRequest() => _started = Clock.Monotonic;
@@ -148,7 +160,8 @@ internal static class Http11
             new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
     }
 
-    internal sealed class Upload(Connection connection, int limit) : HttpInput(connection.Input, limit)
+    internal sealed class Upload(Connection connection, int limit)
+        : HttpInput(connection.Input, limit, connection.ChunkLine())
     {
         protected override Exception Invalid() => new BadRequest(400);
         protected override Exception Incomplete() => connection.Incomplete();
@@ -160,6 +173,7 @@ internal static class Http11
         public override bool CanRead => true;
         int _remaining = length;
         internal bool Finished => chunks?.Finished ?? _remaining == 0;
+        internal byte[] ReadChunks() => chunks.ReadChunks();
 
         public override int Read(Span<byte> destination)
         {

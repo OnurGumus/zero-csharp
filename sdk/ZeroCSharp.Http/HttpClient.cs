@@ -170,7 +170,7 @@ internal static class Browser
             fixed (byte* p = reply) Copy(p);
         }
         var input = PipeReader.Create(new ReadOnlySequence<byte>(reply));
-        var response = new ResponseReader(input, limit).Read(method);
+        var response = new ResponseReader(input, limit, new byte[HttpInput.MaxLine]).Read(method);
         input.Complete();
         return response;
     }

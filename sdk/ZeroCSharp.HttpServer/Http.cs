@@ -68,9 +68,7 @@ public sealed class HttpRequest : IHasCollectionHome
             Body.ReadExactly(bytes);
             return Bytes = bytes;
         }
-        using var buffer = new MemoryStream();
-        Body.CopyTo(buffer, 4096);
-        using (_home.Enter()) return Bytes = buffer.ToArray();
+        using (_home.Enter()) return Bytes = ((Http11.RequestBody)Body).ReadChunks();
     }
 
     public string ReadAsString() => Encoding.UTF8.GetString(Buffered());

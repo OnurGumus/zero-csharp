@@ -284,6 +284,11 @@ static class Program
         app.IoTimeoutMilliseconds = 1000;
         app.MapGet("/", () => "ok");
         app.MapPost("/echo", ctx => Results.Text(ctx.Request.ReadAsString()));
+        app.MapPost("/rest", ctx =>
+        {
+            Check(ctx.Request.Body.ReadByte() == 'a', "first upload byte");
+            return Results.Text(ctx.Request.ReadAsString());
+        });
         app.MapPost("/ignore", ctx => Results.Ok());
         app.MapGet("/parts", async ctx =>
         {
@@ -325,6 +330,11 @@ static class Program
                 Expect(s, alive + type + "0\r\n\r\n" + ok);
                 if (streaming)
                 {
+                    // Switch from streaming to buffering partway through a
+                    // chunk. Both the budget and the next request survive.
+                    s.Write(Encoding.ASCII.GetBytes("POST /rest" + chunked +
+                        "3\r\nabc\r\n7\r\ndefghij\r\n0\r\n\r\n" + get));
+                    Expect(s, alive + type + "9\r\n\r\nbcdefghij" + ok);
                     // The handler must see the first bytes without waiting
                     // for the rest of the chunk or the zero terminator.
                     s.Write(Encoding.ASCII.GetBytes("POST /chunks" + chunked + "3\r\na"));

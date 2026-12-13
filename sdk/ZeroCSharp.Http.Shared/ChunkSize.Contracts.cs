@@ -40,4 +40,20 @@ internal static class ChunkSize
         Contract.Ensures(Contract.Result<int>() == (size > budget ? -1 : budget - size));
         return size > budget ? -1 : budget - size;
     }
+
+    // A small single chunk or tail can fit exactly. After a short block,
+    // aggregate small chunks so a stream of one-byte chunks cannot force
+    // an allocation per chunk. The budget already excludes pending bytes.
+    [Pure, NoAlloc, NoLock]
+    internal static int BlockCapacity(int pending, int budget, int previous)
+    {
+        Contract.Requires(pending > 0 && budget >= 0);
+        Contract.Ensures(Contract.Result<int>() > 0 && Contract.Result<int>() <= 4096);
+        Contract.Ensures(Contract.Result<int>() ==
+            (pending <= 256 && (previous == 0 || previous == 4096) ? pending :
+                (long)pending + budget < 4096 ? pending + budget : 4096));
+
+        if (pending <= 256 && (previous == 0 || previous == 4096)) return pending;
+        return (long)pending + budget < 4096 ? pending + budget : 4096;
+    }
 }
