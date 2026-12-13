@@ -26,7 +26,7 @@ static class ListSpecs
     static bool ListAddIndex(int count, int capacity)
     {
         Prove.Assume(count >= 0 && count <= capacity);
-        bool fits = ListStorage.HasRoom(count, capacity, 1);
+        bool fits = !ListStorage.IsFull(count, capacity);
         int target = fits ? capacity : ListStorage.GrowthCapacity(count, capacity, 1);
         if (count == int.MaxValue)
             return target == -1;

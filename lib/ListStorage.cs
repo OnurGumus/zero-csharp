@@ -1,15 +1,19 @@
 using System;
+using System.Runtime.CompilerServices;
 
 // Shared by ArenaList<T> and scripts/prove/specs/List.cs.
 internal static class ListStorage
 {
     // A live list has 0 <= count <= capacity. Check free slots without
     // adding length to count until the sum is known to fit.
+    internal static bool IsFull(int count, int capacity) => count == capacity;
+
     internal static bool HasRoom(int count, int capacity, int length)
         => length <= capacity - count;
 
     // Called only when the current buffer is too small. On count overflow
     // return -1, which Arena.TryArrayBytes rejects before any allocation.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int GrowthCapacity(int count, int capacity, int length)
     {
         if (length > int.MaxValue - count)

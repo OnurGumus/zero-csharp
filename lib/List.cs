@@ -105,7 +105,7 @@ public struct ArenaList<T> where T : unmanaged
         {
             // SAFETY: _header points at a live header (the arena hasn't been reset;
             // Arena.Reset() is unsafe and its caller promises that).
-            if (!ListStorage.HasRoom(_header->Count, _header->Capacity, 1) && !Grow(1))
+            if (ListStorage.IsFull(_header->Count, _header->Capacity) && !Grow(1))
                 added = false;
             else
                 _header->Data[_header->Count++] = item;
@@ -136,7 +136,7 @@ public struct ArenaList<T> where T : unmanaged
                 added = false;
             else
             {
-                items.CopyTo(new Span<T>(_header->Data + count, items.Length));
+                ListStorage.Copy(items, new Span<T>(_header->Data + count, items.Length));
                 _header->Count = count + items.Length;
             }
         }
@@ -317,7 +317,8 @@ public struct ArenaList<T> where T : unmanaged
         unsafe
         {
             int oldCapacity = _header->Capacity;
-            int newCapacity = ListStorage.GrowthCapacity(_header->Count, oldCapacity, length);
+            int count = _header->Count;
+            int newCapacity = ListStorage.GrowthCapacity(count, oldCapacity, length);
             if (!Arena.TryArrayBytes(newCapacity, (uint)sizeof(T), out nuint newBytes))
                 return false;
             Arena arena = _header->Arena;
@@ -334,8 +335,10 @@ public struct ArenaList<T> where T : unmanaged
             if (newData == null)
                 return false;
 
-            ListStorage.Copy(new ReadOnlySpan<T>(oldData, _header->Count),
-                new Span<T>(newData, newCapacity));
+            // Copy only the live elements. The direct loop keeps a single
+            // Add from pulling in the span-copy machinery on small targets.
+            for (int i = 0; i < count; i++)
+                newData[i] = oldData[i];
 
             _header->Data = newData;
             _header->Capacity = newCapacity;
