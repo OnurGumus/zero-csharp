@@ -58,9 +58,13 @@ public static partial class Catch
             // the method across awaits just as a file's record does.
             CatchFrame* frame = Listing(CatchFrames.Innermost);
 #if ZERO_DOTNET_BCL
-            // A nested synchronous Run still owns its own registrations.
-            if ((frame == null || frame->AsyncStep) && BclScope.Current.Value is BclScope scope)
-                return scope.Add(cleanup);
+            // Only a synchronous Run entered in this execution context
+            // owns the registration. An inline completer can have its own.
+            BclScope.Context context = BclScope.Current.Value;
+            if (frame != null && frame->Context != context)
+                frame = null;
+            if (frame == null && context != null)
+                return context.Scope.Add(cleanup);
 #endif
             if (frame == null)
                 throw new InvalidOperationException("Catch.Defer needs a Catch.Run or an async method.");

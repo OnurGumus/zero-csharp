@@ -322,6 +322,24 @@ public static class Program
         source.SetException(original);
         Check(pending.Result == original && order == 1,
             "a task factory keeps its cleanup until the returned task finishes");
+
+        // A BCL continuation may run inline on the thread that completes
+        // the first task, inside that thread's unrelated Catch.Run.
+        order = 0;
+        var first = new TaskCompletionSource<int>();
+        var second = new TaskCompletionSource<int>();
+        pending = Catch.RunAsync(async () =>
+        {
+            await first.Task.ConfigureAwait(false);
+            Catch.Defer(() => order++);
+            Catch.Run(() => Catch.Defer(() => order += 10));
+            await second.Task.ConfigureAwait(false);
+            throw original;
+        });
+        Exception other = Task.Run(() => Catch.Run(() => first.SetResult(1))).Result;
+        second.SetResult(2);
+        Check(other == null && pending.Result == original && order == 1,
+            "an inline continuation keeps its own cleanup across two waits");
     }
 
     public static int Main()

@@ -7,6 +7,7 @@ ok   Defer rejects a null callback
 ok   cancellation, success and failure let a callback's arena go
 ok   RunAsync keeps registrations across waits and nested calls
 ok   a task factory keeps its cleanup until the returned task finishes
+ok   an inline continuation keeps its own cleanup across two waits
 ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer

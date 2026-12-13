@@ -85,7 +85,14 @@ public static partial class Catch
 {
     internal sealed class BclScope
     {
-        internal static readonly System.Threading.AsyncLocal<BclScope> Current = new();
+        // A nested synchronous Run gets its own identity, while retaining
+        // the operation an async continuation must return to.
+        internal sealed class Context(BclScope scope)
+        {
+            internal readonly BclScope Scope = scope;
+        }
+
+        internal static readonly System.Threading.AsyncLocal<Context> Current = new();
         readonly System.Collections.Generic.LinkedList<Action> _actions = new();
         bool _finished;
 
@@ -121,10 +128,8 @@ public static partial class Catch
             var scope = new BclScope();
             Exception error = Run(() =>
             {
-                // SAFETY: only the factory invocation owns this mark.
-                unsafe { System.Runtime.CatchFrames.Innermost->AsyncStep = true; }
-                BclScope previous = Current.Value;
-                Current.Value = scope;
+                Context previous = Current.Value;
+                Current.Value = new Context(scope);
                 try { return body() ?? throw new InvalidOperationException("Catch.RunAsync needs a task."); }
                 finally { Current.Value = previous; }
             }, out System.Threading.Tasks.Task task);
