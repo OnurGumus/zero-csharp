@@ -63,6 +63,35 @@ static class Program
     }
 #endif
 
+#if !REFERENCE
+    static void ParameterLifetime(Provider db)
+    {
+        using var cmd = db.CreateCommand();
+        Arena scratch = Arena.Create(4096);
+        unsafe
+        {
+            // SAFETY: the command outlives this scope. Even the parameter
+            // name, text and boxed value are made in temporary storage.
+            using (scratch.AllocateObjectsHere())
+            {
+#if POSTGRES
+                cmd.CommandText = new string("SELECT $1".AsSpan());
+                var parameter = cmd.Parameters.AddWithValue(DBNull.Value);
+#else
+                cmd.CommandText = new string("SELECT @number".AsSpan());
+                var parameter = cmd.Parameters.AddWithValue(
+                    new string("@number".AsSpan()), DBNull.Value);
+#endif
+                parameter.Value = 42;
+                cmd.Prepare();
+            }
+            scratch.Destroy();
+        }
+        using var reader = cmd.ExecuteReader();
+        Check(reader.Read() && reader.GetInt32(0) == 42, "prepared outside scratch");
+    }
+#endif
+
     static async Task Main()
     {
 #if POSTGRES
@@ -75,6 +104,9 @@ static class Program
         using var other = new Provider(source);
         await db.OpenAsync();
         other.Open();
+#if !REFERENCE
+        ParameterLifetime(db);
+#endif
         Isolation(db, IsolationLevel.Unspecified);
         Isolation(db, IsolationLevel.ReadCommitted);
         Isolation(db, IsolationLevel.ReadUncommitted);
@@ -135,6 +167,8 @@ static class Program
             Check(changes.RecordsAffected == 2, "returned writes");
         }
         Check(cmd.ExecuteNonQuery() == 2, "non-query with RETURNING");
+        cmd.CommandText = "UPDATE zero_ado_fixture SET name=name WHERE id=99 RETURNING id";
+        Check(cmd.ExecuteNonQuery() == 0, "zero writes with RETURNING");
         cmd.CommandText = count;
         Check(cmd.ExecuteNonQuery() == -1, "SELECT is not a write");
         cmd.CommandText = "DELETE FROM zero_ado_fixture";

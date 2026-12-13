@@ -198,11 +198,12 @@ public sealed class SqliteDataReader : DbDataReader
     {
         _db = db;
         _prepared = prepared;
-        FieldCount = sqlite3_column_count(db.Statement);
         _before = sqlite3_total_changes64(db.Db);
         // Match ExecuteReader: even if the caller never reads a row,
         // a non-query must already have taken effect.
         HasRows = Step();
+        // SQLite can recompile the statement during the first step.
+        FieldCount = sqlite3_column_count(db.Statement);
         db.Reading = true;
     }
 
@@ -230,12 +231,16 @@ public sealed class SqliteDataReader : DbDataReader
         }
         if (sqlite3_total_changes64(_db.Db) != _before)
             _affected = sqlite3_changes(_db.Db);
-        else if (FieldCount == 0) _affected = 0;
+        else if (sqlite3_column_count(_db.Statement) == 0) _affected = 0;
         return false;
     }
 
     protected override void Release()
     {
+        // A zero-row UPDATE ... RETURNING has columns and leaves total
+        // changes unchanged. SQLite reports its count when the reader closes.
+        if (_affected < 0 && sqlite3_stmt_readonly(_db.Statement) == 0)
+            _affected = 0;
         _db.Reading = false;
         if (!_prepared) _db.ClearStatement();
         else
@@ -280,6 +285,7 @@ internal static class Native
     [DllImport(Lib)] internal static safe extern int sqlite3_finalize(nint stmt);
     [DllImport(Lib)] internal static safe extern int sqlite3_reset(nint stmt);
     [DllImport(Lib)] internal static safe extern int sqlite3_clear_bindings(nint stmt);
+    [DllImport(Lib)] internal static safe extern int sqlite3_stmt_readonly(nint stmt);
     [DllImport(Lib)] internal static safe extern int sqlite3_step(nint stmt);
     [DllImport(Lib)] internal static safe extern int sqlite3_bind_parameter_count(nint stmt);
     [DllImport(Lib)] internal static unsafe extern int sqlite3_bind_parameter_index(nint stmt, byte* name);

@@ -4,14 +4,54 @@ using System.Threading.Tasks;
 
 namespace System.Data.Common;
 
-public sealed class DbParameter
+public sealed class DbParameter : IHasCollectionHome
 {
-    public string ParameterName { get; set; }
-    public object Value { get; set; }
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
+    string _name;
+    object _value;
+
+    public string ParameterName
+    {
+        get => _name;
+        set
+        {
+            using var home = _home.Enter();
+            _name = home.Changed && value != null ? new string(value.AsSpan()) : value;
+        }
+    }
+
+    public object Value
+    {
+        get => _value;
+        set
+        {
+            using var home = _home.Enter();
+            _value = home.Changed ? CopyValue(value) : value;
+        }
+    }
+
+    // The boxed primitive itself can belong to the short-lived scope.
+    static object CopyValue(object value) => value switch
+    {
+        null => null,
+        DBNull => DBNull.Value,
+        string text => new string(text.AsSpan()),
+        byte[] bytes => bytes.AsSpan().ToArray(),
+        int i => i,
+        long l => l,
+        double d => d,
+        bool b => b,
+        _ => throw new NotSupportedException("Unsupported parameter value.")
+    };
 }
 
-public sealed class DbParameterCollection
+public sealed class DbParameterCollection : IHasCollectionHome
 {
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
     readonly List<DbParameter> _items = new();
     public int Count => _items.Count;
     public DbParameter this[int ordinal] => _items[ordinal];
@@ -19,17 +59,33 @@ public sealed class DbParameterCollection
     public DbParameter AddWithValue(object value) => AddWithValue("", value);
     public DbParameter AddWithValue(string name, object value)
     {
-        var parameter = new DbParameter { ParameterName = name, Value = value };
+        DbParameter parameter;
+        using (_home.Enter()) parameter = new DbParameter();
+        // Set these back in the caller's scope so setters detect the change.
+        parameter.ParameterName = name;
+        parameter.Value = value;
         _items.Add(parameter);
         return parameter;
     }
 }
 
-public abstract class DbCommand : IDisposable
+public abstract class DbCommand : IDisposable, IHasCollectionHome
 {
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+    string _text;
+
     public DbConnection Connection { get; }
     public DbTransaction Transaction { get; set; }
-    public string CommandText { get; set; }
+    public string CommandText
+    {
+        get => _text;
+        set
+        {
+            using var home = _home.Enter();
+            _text = home.Changed && value != null ? new string(value.AsSpan()) : value;
+        }
+    }
     public DbParameterCollection Parameters { get; } = new();
 
     protected DbCommand(DbConnection connection) => Connection = connection;
@@ -65,6 +121,7 @@ public abstract class DbCommand : IDisposable
     {
         using var reader = ExecuteReader();
         while (reader.Read()) { }
+        reader.Close();
         return reader.RecordsAffected;
     }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
@@ -173,7 +174,10 @@ public sealed class NpgsqlCommand : DbCommand
     readonly NpgsqlConnection _db;
     long _generation = -1;
     string _sql;
-    uint[] _preparedTypes;
+    // A re-prepare may run inside a temporary request scope. List grows
+    // its backing storage in the allocator where the command was made.
+    readonly List<uint> _preparedTypes = new();
+    bool _prepared;
 
     internal NpgsqlCommand(NpgsqlConnection db) : base(db) => _db = db;
 
@@ -222,9 +226,11 @@ public sealed class NpgsqlCommand : DbCommand
                     types.Length, (nint)t) == 0) throw _db.Error();
         }
         PQclear(_db.Receive());
+        _preparedTypes.Clear();
+        foreach (uint type in types) _preparedTypes.Add(type);
         _sql = CommandText;
         _generation = _db.Generation;
-        _preparedTypes = types;
+        _prepared = true;
     }
 
     protected override DbDataReader ExecuteCore()
@@ -236,9 +242,9 @@ public sealed class NpgsqlCommand : DbCommand
             object value = Parameters[i].Value;
             if (value != DBNull.Value) values[i] = NpgsqlConnection.CString(Encode(value));
         }
-        if (_preparedTypes == null) _db.Generation++;
+        if (!_prepared) _db.Generation++;
         else if (_generation != _db.Generation || _sql != CommandText ||
-                 !types.AsSpan().SequenceEqual(_preparedTypes)) Prepare(types);
+                 !types.AsSpan().SequenceEqual(CollectionsMarshal.AsSpan(_preparedTypes))) Prepare(types);
         int sent;
         unsafe
         {
@@ -246,7 +252,7 @@ public sealed class NpgsqlCommand : DbCommand
             // libpq consumes the parameter vectors before the send returns.
             fixed (nint* p = values)
             fixed (uint* t = types)
-                sent = _preparedTypes != null
+                sent = _prepared
                     ? PQsendQueryPrepared(_db.Db, NpgsqlConnection.CString(""), values.Length, p, 0, 0, 0)
                     : PQsendQueryParams(_db.Db, NpgsqlConnection.CString(CommandText), values.Length,
                         (nint)t, p, 0, 0, 0);
@@ -282,7 +288,8 @@ public sealed class NpgsqlDataReader : DbDataReader
     public override int FieldCount { get; }
     public override bool HasRows => _rows != 0;
     protected override bool IsNull(int ordinal) => PQgetisnull(_result, _row, ordinal) != 0;
-    public override int RecordsAffected => FieldCount == 0 || _row >= _rows || IsClosed ? _affected : -1;
+    public override int RecordsAffected =>
+        _rows == 0 || _row >= _rows || IsClosed ? _affected : -1;
     protected override bool Next() => ++_row < _rows;
     protected override void Release() => PQclear(_result);
     protected override string Name(int ordinal) => Marshal.PtrToStringUTF8(PQfname(_result, ordinal));
