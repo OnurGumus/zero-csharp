@@ -247,9 +247,23 @@ public static partial class Catch
     }
 #endif
 
-    // For lib/Tasks.cs: the stack mark lasts one MoveNext. Only the list
-    // of handles follows the method across an incomplete await.
-    internal static Exception RunStep<TStateMachine>(ref TStateMachine stateMachine, nint suspended = 0)
+    // Isolate the first synchronous part too. Invoke returns even after
+    // zero mode's non-unwinding throw, so the caller always gets its share
+    // back. Later steps have a captured continuation or their own fiber.
+    internal static Exception StartStep<TStateMachine>(ref TStateMachine stateMachine)
+        where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
+    {
+#if ZERO_DOTNET
+        return RunStep(ref stateMachine, 0, true);
+#else
+        nint caller = AsyncFlow.Capture();
+        Exception error = RunStep(ref stateMachine, 0);
+        AsyncFlow.Restore(caller);
+        return error;
+#endif
+    }
+
+    internal static Exception RunStep<TStateMachine>(ref TStateMachine stateMachine, nint suspended, bool first = false)
         where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
     {
         unsafe
@@ -259,6 +273,7 @@ public static partial class Catch
             StepFrame step;
             step.Suspended = suspended;
 #if ZERO_DOTNET
+            step.First = first;
             // Real .NET: the box is an object the GC could move during the step.
             fixed (byte* pinned = &Unsafe.As<TStateMachine, byte>(ref stateMachine))
             {
@@ -335,6 +350,9 @@ public static partial class Catch
     {
         public unsafe void* Machine;
         public nint Suspended;
+#if ZERO_DOTNET
+        public bool First;
+#endif
     }
 
     sealed class StepInvoker<TStateMachine> : Invoker where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
@@ -349,6 +367,12 @@ public static partial class Catch
                 StepFrame* step = (StepFrame*)frame;
 #if ZERO_DOTNET
                 CatchFrames.Innermost->AsyncStep = true;
+                if (step->First && ExecutionContext.Capture() is { } caller)
+                {
+                    ExecutionContext.Run(caller, static address =>
+                        Unsafe.AsRef<TStateMachine>((void*)(nint)address).MoveNext(), (nint)step->Machine);
+                    return;
+                }
 #endif
                 if (step->Suspended != 0)
                     ResumeHandles((OpenHandle*)step->Suspended);

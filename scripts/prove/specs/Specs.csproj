@@ -8,6 +8,8 @@
     <Compile Include="Contracts.cs" />
     <Compile Include="Records.cs" />
     <Compile Include="Heap.cs" />
+    <Compile Include="AsyncFlow.cs" />
+    <Compile Include="../../../zerocore/Runtime/AsyncFlowRules.cs" Link="AsyncFlowRules.cs" />
     <Compile Include="Arena.cs" />
     <Compile Include="../../../lib/ArenaBounds.cs" Link="ArenaBounds.cs" />
     <Compile Include="List.cs" />

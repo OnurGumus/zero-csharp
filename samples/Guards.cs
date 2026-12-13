@@ -55,6 +55,7 @@ public static class Program
                   cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
                   culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)
                   ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)
+                  async-local-in-scope an AsyncLocal value in a reset arena (DebugChecks)
                   scope-not-created    AllocateObjectsHere on an arena that was never created
                   destroy-in-scope     an arena destroyed inside its own object scope
                   copyout-after-close  CopyOut on an object scope's variable after `using` closed it
@@ -195,6 +196,7 @@ public static class Program
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "cache-in-scope": CacheInScope(); break;
             case "culture-in-scope": CultureInScope(); break;
+            case "async-local-in-scope": AsyncLocalInScope(); break;
             case "ui-culture-in-scope": UICultureInScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
@@ -725,6 +727,18 @@ public static class Program
         unsafe { objects = frame.AllocateObjectsHere(); }
         using (objects)
             System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+        unsafe { frame.Reset(); }
+    }
+
+    static void AsyncLocalInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "local");
+        var local = new System.Threading.AsyncLocal<object>();
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            local.Value = new object();
         unsafe { frame.Reset(); }
     }
 
