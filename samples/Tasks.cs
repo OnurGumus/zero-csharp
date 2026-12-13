@@ -1063,12 +1063,19 @@ public static class Program
     {
         var channel = Channel.CreateBounded<int>(1);
         var cancel = new CancellationTokenSource();
+        var empty = Channel.CreateBounded<int>(1);
+        var full = Channel.CreateBounded<int>(1);
+        full.Writer.TryWrite(1);
+        var read = empty.Reader.ReadAsync();
+        var write = full.Writer.WriteAsync(2);
         Arena frame = Arena.Create(4096);
         unsafe
         {
-            // SAFETY: only integer values cross the scope.
+            // SAFETY: the channels own the pending tasks and their errors.
             using (frame.AllocateObjectsHere())
             {
+                empty.Writer.Complete();
+                full.Writer.Complete();
                 _ = channel.Reader.Completion;
                 var first = channel.Reader.ReadAsync(cancel.Token);
                 channel.Writer.TryWrite(10);
@@ -1076,6 +1083,10 @@ public static class Program
             }
             frame.Destroy();
         }
+        Check("reader error outlives completing scope",
+            Catch.Run(() => read.Result, out int _) is ChannelClosedException);
+        Check("writer error outlives completing scope",
+            Catch.Run(() => write.GetAwaiter().GetResult()) is ChannelClosedException);
         var second = channel.Reader.ReadAsync(cancel.Token);
         channel.Writer.TryWrite(11);
         channel.Writer.Complete();

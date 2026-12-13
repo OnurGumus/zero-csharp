@@ -20,7 +20,7 @@
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
-enum VKind : byte { Plain, Shared, LocalAddress, Obj, Fn, Delegate, Task, Unknown }
+enum VKind : byte { Plain, Index, Shared, LocalAddress, Obj, Fn, Delegate, Task, Unknown }
 
 // What a stack slot or local holds. Shared: reached from what the threads
 // share (Key: how, for reports). Obj: an object or struct the method can
@@ -69,6 +69,10 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
 // taken to be under the same one).
 readonly record struct Hand(string Target, string What, int Id, bool Locked = false);
 
+// A known array index identifies a slot even across branches. For an
+// unknown index, distinguish stores by IL offset.
+readonly record struct ActionSlot(string Array, int? Index, int Store, V Action);
+
 sealed class FlowState : IFlowState<FlowState>
 {
     public V[] Locals;
@@ -77,7 +81,7 @@ sealed class FlowState : IFlowState<FlowState>
     public HashSet<Hand> Handed;   // given to a thread, not waited for
 
     // Delegates stored in a params array that Parallel.Invoke may receive.
-    public HashSet<(string Array, int Token)> Actions;
+    public HashSet<ActionSlot> Actions;
 
     public FlowState Copy() => new()
     {
@@ -296,6 +300,8 @@ sealed class Capture
         int _argBase; // arguments are kept in Locals from here: starg changes them
         public Dictionary<string, int> Offsets;
         public bool Statics;
+        // For Invoke, a path maps to null for a read or the call that mutates it.
+        Dictionary<string, string> _accesses;
         // A task kept in a field (an async method's state machine keeps its
         // locals there in a Debug build): "this.<t>5__2" -> the task.
         readonly Dictionary<string, V> _taskFields = new();
@@ -395,6 +401,9 @@ sealed class Capture
                         s.Locals[_argBase + i.Operand] = v with { Src = null };
                     return true;
                 }
+                case >= 0x16 and <= 0x20 when HandOffRun: // ldc.i4.0-8, ldc.i4.s, ldc.i4
+                    s.Stack.Add(new V(VKind.Index, Id: op <= 0x1E ? op - 0x16 : i.Operand));
+                    return true;
                 case 0x74 or 0x75 or 0xA5 or 0x79: return true;                                                         // castclass, isinst, unbox.any, unbox: the same object
                 case 0x9A or 0xA3 or 0x8F:                                                                              // ldelem.ref, ldelem, ldelema
                 {
@@ -492,15 +501,23 @@ sealed class Capture
                 }
                 case 0x8D when HandOffRun: // newarr
                     Pop(s);
-                    s.Stack.Add(new V(VKind.Obj, Key: "array@" + i.Offset));
+                    string key = "array@" + i.Offset;
+                    s.Actions?.RemoveWhere(a => a.Array == key);
+                    s.Stack.Add(new V(VKind.Obj, Key: key));
                     return true;
                 case 0xA2 or 0xA4 or (>= 0x9B and <= 0xA1):                                                            // stelem
                 {
                     V v = Pop(s);
-                    Pop(s);
+                    V index = Pop(s);
                     V array = Pop(s);
-                    if (HandOffRun && array.Kind == VKind.Obj && v.Kind == VKind.Delegate)
-                        (s.Actions ??= new()).Add((array.Key, v.Token));
+                    if (HandOffRun && array.Kind == VKind.Obj)
+                    {
+                        int? slot = index.Kind == VKind.Index ? index.Id : null;
+                        if (slot.HasValue)
+                            s.Actions?.RemoveWhere(a => a.Array == array.Key && a.Index == slot);
+                        if (v.Kind == VKind.Delegate)
+                            (s.Actions ??= new()).Add(new ActionSlot(array.Key, slot, i.Offset, v));
+                    }
                     // Task.WaitAll(a, b) and WhenAll get their tasks in an array.
                     Lose(s, v);
                     return true;
@@ -695,9 +712,7 @@ sealed class Capture
             if (callee.Name == "Parallel::Invoke")
             {
                 if (last.Kind == VKind.Obj && s.Actions is not null)
-                    foreach (var action in s.Actions)
-                        if (action.Array == last.Key)
-                            ReportDelegate(api, action.Token, withState: false);
+                    CheckInvoke(s.Actions.Where(a => a.Array == last.Key));
                 return;
             }
             bool withState = callee.Name switch
@@ -715,6 +730,45 @@ sealed class Capture
                     if (tm.Reader.GetString(tm.Reader.GetMethodDefinition(mh).Name).EndsWith("Invoke", StringComparison.Ordinal))
                         ReportChanges(api, new MethodRef(tm, mh), new Dictionary<int, string> { [0] = "" });
             }
+        }
+
+        // Each action runs once. Only report an unlocked change when an
+        // action in another slot also reaches the same captured or static value.
+        void CheckInvoke(IEnumerable<ActionSlot> actions)
+        {
+            var uses = new List<(ActionSlot Slot, string Storage, string Name, string Change)>();
+            foreach (ActionSlot slot in actions)
+            {
+                V action = slot.Action;
+                if (_m.ResolveCallee(action.Token).Targets is not [var body] ||
+                    body.Module.Body(body.Handle) is not { } il)
+                    continue;
+                var roots = new Dictionary<int, string> { [0] = "this" };
+                var accesses = new Dictionary<string, string>();
+                new Run(_c, body.Module, body.Handle, il, roots, new SortedSet<string>())
+                    { Statics = true, _accesses = accesses }.Go();
+                foreach (var (path, change) in accesses)
+                {
+                    bool captured = path.StartsWith("this.", StringComparison.Ordinal);
+                    string name = captured ? path[5..] : path;
+                    string storage = "static:" + path;
+                    if (captured)
+                    {
+                        storage = action.Key ?? "this";
+                        foreach (string field in name.Split('.'))
+                            storage = Resolve(storage + "." + field);
+                        if (action.Key != null && _copies.TryGetValue(action.Key, out var copies)
+                            && copies.TryGetValue(name, out string source))
+                            storage = source;
+                    }
+                    uses.Add((slot, storage, name, change));
+                }
+            }
+            foreach (var use in uses)
+                if (use.Change != null && uses.Any(other => other.Storage == use.Storage &&
+                    (use.Slot.Index.HasValue && other.Slot.Index.HasValue
+                        ? use.Slot.Index != other.Slot.Index : use.Slot.Store != other.Slot.Store)))
+                    Report($"an action given to Parallel.Invoke changes {Describe(use.Name, use.Change)}, used by another action");
         }
 
         void ReportDelegate(string api, int token, bool withState)
@@ -759,6 +813,10 @@ sealed class Capture
         // A changes run: a call that changes what's shared.
         void Change(FlowState s, Callee callee, V[] args, bool newobj, string type, string member)
         {
+            if (_accesses != null)
+                foreach (V arg in args)
+                    if (Seen(s, arg) is { Kind: VKind.Shared } value)
+                        _accesses.TryAdd(value.Key, null);
             if (s.Held > 0)
                 return;
             V receiver = !newobj && callee.HasThis && args.Length > 0 ? Seen(s, args[0]) : V.Plain;
@@ -769,7 +827,7 @@ sealed class Capture
                     : Changes.TryGetValue(type, out var set) && set.Contains(member);
                 if (changes && receiver.Kind == VKind.Shared && !newobj)
                 {
-                    Report(Describe(receiver.Key, callee.Name));
+                    Mutation(receiver.Key, callee.Name);
                     return;
                 }
                 // ArenaList.Create(shared), Dict.Create(shared), list.Clone(shared):
@@ -779,7 +837,7 @@ sealed class Capture
                     for (int a = first; a < args.Length; a++)
                         if (Seen(s, args[a]) is { Kind: VKind.Shared } arg)
                         {
-                            Report(Describe(arg.Key, callee.Name));
+                            Mutation(arg.Key, callee.Name);
                             return;
                         }
                 return;
@@ -794,9 +852,17 @@ sealed class Capture
                 if (_c.ChangesShared(target, shared) is { } chain)
                 {
                     string key = args.Select(a => Seen(s, a)).First(a => a.Kind == VKind.Shared).Key;
-                    Report(Describe(key, callee.Name + " -> " + chain[(chain.IndexOf(" (", StringComparison.Ordinal) + 2)..^1]));
+                    Mutation(key, callee.Name + " -> " + chain[(chain.IndexOf(" (", StringComparison.Ordinal) + 2)..^1]);
                     return;
                 }
+        }
+
+        void Mutation(string key, string chain)
+        {
+            if (_accesses != null)
+                _accesses[key] = chain;
+            else
+                Report(Describe(key, chain));
         }
 
         // "list (ArenaList`1::Add)"; a callee's own report is "x (chain)".

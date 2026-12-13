@@ -294,8 +294,16 @@ sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
         return true;
     }
 
-    internal Exception ClosedError() =>
-        Error is OperationCanceledException ? Error : new ChannelClosedException(Error);
+    internal Exception ClosedError()
+    {
+        if (Error is OperationCanceledException)
+            return Error;
+#if !ZERO_DOTNET
+        // A pending task keeps its error after the completing scope ends.
+        using var home = _home.Enter();
+#endif
+        return new ChannelClosedException(Error);
+    }
 
     internal Task Completion
     {

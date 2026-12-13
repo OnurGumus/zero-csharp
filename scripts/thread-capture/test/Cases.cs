@@ -292,6 +292,31 @@ public sealed class Cases
         Parallel.Invoke(new ParallelOptions(), actions);
     }
 
+    public static void InvokeSeparateLists()
+    {
+        ArenaList<int> left = ArenaList<int>.Create(s_arena);
+        ArenaList<int> right = ArenaList<int>.Create(s_arena);
+        Parallel.Invoke(() => left.Add(1));
+        Parallel.Invoke(() => left.Add(1), () => right.Add(2));
+    }
+
+    public static void InvokeReplaced()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Action[] actions = { () => list.Add(1), () => _ = list.Count };
+        actions[0] = () => _ = list.Count;
+        Parallel.Invoke(actions);
+    }
+
+    public static void InvokeConditional(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Action[] actions = { () => list.Add(1), () => _ = list.Count };
+        if (replace)
+            actions[0] = () => _ = list.Count;
+        Parallel.Invoke(actions);
+    }
+
     public static void InvokeReadsOnly()
     {
         ArenaList<int> list = ArenaList<int>.Create(s_arena);
