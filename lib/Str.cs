@@ -607,7 +607,7 @@ public static class Str
     public static string Concat(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b, ReadOnlySpan<char> c)
     {
         long length = (long)a.Length + b.Length + c.Length;
-        if (length > int.MaxValue / 2)
+        if (length > StrBounds.MaxLength)
             return null;
 
         byte* obj = AllocStringObject(arena, (int)length);
@@ -629,9 +629,6 @@ public static class Str
 
     static nint s_stringMethodTable;
 
-    internal static nuint StringObjectSize(int length)
-        => (nuint)RuntimeHelpers.OffsetToStringData + (nuint)(length + 1) * sizeof(char);
-
     /// <summary>Room for a string object of <paramref name="length"/> chars plus a terminator, or null.</summary>
     internal static byte* AllocStringObject(Arena arena, int length)
 #if ZERO_DOTNET
@@ -640,14 +637,14 @@ public static class Str
         // RuntimeHelpers.GetHashCode use it): room for it, zeroed, so that a
         // string in arena memory is a well-formed object there too. The GC
         // leaves it alone, as it does .NET's own objects outside its heap.
-        byte* memory = (byte*)arena.Alloc(StringObjectSize(length) + (nuint)sizeof(nint), (nuint)sizeof(nint), zero: false);
+        byte* memory = (byte*)arena.Alloc(StrBounds.ObjectSize(length) + (nuint)sizeof(nint), (nuint)sizeof(nint), zero: false);
         if (memory == null)
             return null;
         unsafe { *(nint*)memory = 0; } // SAFETY: the first word of what Alloc gave
         return memory + sizeof(nint);
     }
 #else
-        => (byte*)arena.Alloc(StringObjectSize(length), (nuint)sizeof(nint), zero: false);
+        => (byte*)arena.Alloc(StrBounds.ObjectSize(length), (nuint)sizeof(nint), zero: false);
 #endif
 
     /// <summary>Writes the object header and terminator around chars already in place.</summary>

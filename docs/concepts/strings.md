@@ -208,6 +208,9 @@ contents, and it grows its buffer in place while that buffer is still the arena'
 Its buffer is laid out like a string object, which is how `Str.Format` turns its finished buffer into
 a string without copying. `sb.ToArenaString()` copies the text into a new string.
 
+A builder can hold at most `int.MaxValue / 2` UTF-16 code units. If you request a larger initial
+capacity, `StrBuilder.Create` returns a builder with `IsCreated == false` without using any arena space.
+
 An arena string is freed with the rest of its arena, by `Restore`, `Reset` or `Destroy`. After that it
 must not be used. This is the one rule that replaces the garbage collector for strings: **a string
 lives exactly as long as its arena**.
