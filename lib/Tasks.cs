@@ -1836,12 +1836,12 @@ namespace System.Runtime.CompilerServices
         internal void CaptureFlow() => _flow = System.Threading.ExecutionContext.Capture();
         internal void Run()
         {
-            var flow = _flow;
+            // SpawnDetached starts the dispatcher with no inherited values.
+            // Even when flow was suppressed, Run must restore that clean
+            // context so a write cannot escape into the next continuation.
+            var flow = _flow ?? System.Threading.ExecutionContext.Capture()!;
             _flow = null;
-            if (flow == null)
-                Resume();
-            else
-                System.Threading.ExecutionContext.Run(flow, static box => ((Continuation)box!).Resume(), this);
+            System.Threading.ExecutionContext.Run(flow, static box => ((Continuation)box!).Resume(), this);
         }
 #else
         nint _flow;
@@ -1864,10 +1864,7 @@ namespace System.Runtime.CompilerServices
         internal static void StartRunner<T>(T runner, Action<T> start)
         {
 #if ZERO_DOTNET
-            if (System.Threading.ExecutionContext.Capture() is { } caller)
-                System.Threading.ExecutionContext.Run(caller, state => start((T)state!), runner);
-            else
-                start(runner);
+            StepContext.Run(state => start((T)state!), runner);
 #else
             nint caller = AsyncFlow.Capture();
             start(runner);
@@ -2107,10 +2104,7 @@ namespace System.Runtime.CompilerServices
             Task signal = new Task();
             Action register = () => awaiter.OnCompleted(() => signal.Complete());
 #if ZERO_DOTNET
-            if (System.Threading.ExecutionContext.Capture() is { } caller)
-                System.Threading.ExecutionContext.Run(caller, static a => ((Action)a!)(), register);
-            else
-                register();
+            StepContext.Run(static a => ((Action)a!)(), register);
 #else
             nint caller = AsyncFlow.Capture();
             Exception? error = Catch.Run(register);

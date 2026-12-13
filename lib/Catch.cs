@@ -367,9 +367,9 @@ public static partial class Catch
                 StepFrame* step = (StepFrame*)frame;
 #if ZERO_DOTNET
                 CatchFrames.Innermost->AsyncStep = true;
-                if (step->First && ExecutionContext.Capture() is { } caller)
+                if (step->First)
                 {
-                    ExecutionContext.Run(caller, static address =>
+                    StepContext.Run(static address =>
                         Unsafe.AsRef<TStateMachine>((void*)(nint)address).MoveNext(), (nint)step->Machine);
                     return;
                 }

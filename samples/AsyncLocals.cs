@@ -89,6 +89,42 @@ public static class Program
     }
 #endif
 
+#if ZERO_DOTNET
+    static async Task<int> SuppressedChild(Task gate, int id)
+    {
+        bool suppressed = ExecutionContext.IsFlowSuppressed();
+        s_id.Value = id;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        await gate.ConfigureAwait(false);
+        int before = s_id.Value;
+        s_id.Value = id;
+        return suppressed && !ExecutionContext.IsFlowSuppressed() ? before : -1;
+    }
+
+    static async Task Suppressed()
+    {
+        // Exercise queued resumptions on both schedulers. BCL SetResult
+        // can otherwise run the first child inline in the caller's context.
+#if ZERO_DOTNET_BCL
+        var source = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+#else
+        var source = new TaskCompletionSource<int>();
+#endif
+        var parent = CultureInfo.CurrentCulture;
+        Task<int> a, b;
+        using (ExecutionContext.SuppressFlow())
+        {
+            a = SuppressedChild(source.Task, 10);
+            b = SuppressedChild(source.Task, 20);
+            Check(ExecutionContext.IsFlowSuppressed() && s_id.Value == 8
+                && ReferenceEquals(CultureInfo.CurrentCulture, parent), "suppressed caller");
+        }
+        source.SetResult(0);
+        int first = await a, second = await b;
+        Check(first == 0 && second == 0 && s_id.Value == 8, "suppressed siblings");
+    }
+#endif
+
     public static async Task<int> Main()
     {
         Check(s_id.Value == 0 && s_name.Value == null, "defaults");
@@ -135,6 +171,9 @@ public static class Program
         Check(await work == 47 && s_id.Value == 8, "Task.Run captures at submission");
 #if !ZERO_DOTNET_BCL
         Check(await Dedicated() == 6 && s_id.Value == 8, "dedicated fiber");
+#endif
+#if ZERO_DOTNET
+        await Suppressed();
 #endif
         Out.Line(s_failures == 0 ? "async locals ok" : "async locals failed");
         return s_failures;
