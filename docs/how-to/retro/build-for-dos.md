@@ -108,9 +108,11 @@ without a coprocessor isn't supported.
 
 - **Failure messages go to standard output,** since DOS's command line can't redirect anything else. A
   failed cast or an index out of range that no `Catch.Run` catches ends the program with exit code 134.
-- **Floating point is the 387's,** set to 53-bit precision. `+ - * /` and `Sqrt` on doubles match other
-  targets. A `long` above 2^53 converted to `double`, `float` arithmetic, and `Exp`, `Log`, `Pow`,
-  `Sin` and the like can differ in the last digits.
+- **Floating point uses the 387** at 53-bit precision for doubles. The DOS build stores and
+  reloads scalar `float` arithmetic results at single precision so intermediate sums round
+  even when the 387 has room to keep them in registers. Converting a `long` above 2^53 to
+  `double`, rounding twice near a midpoint, and functions such as `Exp`, `Log`, `Pow` and `Sin`
+  can still give different last digits.
 - **32-bit pointers and one thread,** as on WebAssembly. [Fibers](../concurrency/use-fibers.html) do work: many
   functions taking turns on that thread, on stacks of 4 KB unless told otherwise.
 - **C# can call only the C functions `dos/runtime.c` defines.** `[DllImport("libc")]` of anything else
