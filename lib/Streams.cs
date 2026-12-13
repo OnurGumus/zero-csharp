@@ -93,6 +93,7 @@ public enum FileShare
     Delete = 4,
 }
 
+#if ZERO_DOTNET
 /// <summary>An input or output failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
 public class IOException : Exception
 {
@@ -101,6 +102,7 @@ public class IOException : Exception
     /// <summary>An IOException with this message.</summary>
     public IOException(string message) : base(message) { }
 }
+#endif
 
 /// <summary>A file that isn't there, in a directory that is.</summary>
 public class FileNotFoundException : IOException
@@ -115,6 +117,7 @@ public class FileNotFoundException : IOException
     public string FileName { get; }
 }
 
+#if ZERO_DOTNET
 /// <summary>A directory on the way to a file that isn't there.</summary>
 public class DirectoryNotFoundException : IOException
 {
@@ -123,6 +126,7 @@ public class DirectoryNotFoundException : IOException
     /// <summary>A DirectoryNotFoundException with this message.</summary>
     public DirectoryNotFoundException(string message) : base(message) { }
 }
+#endif
 
 /// <summary>A path, or a name in it, longer than the system takes.</summary>
 public class PathTooLongException : IOException

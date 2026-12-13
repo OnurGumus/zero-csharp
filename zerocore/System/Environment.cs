@@ -13,6 +13,149 @@ namespace System
 {
     public static unsafe class Environment
     {
+        public static bool Is64BitProcess => sizeof(nint) == 8;
+
+        /// <summary>A fresh copy including the program name when the host supplies one.</summary>
+        public static string[] GetCommandLineArgs() => StartupCodeHelpers.Arguments(0);
+
+        public static string CommandLine
+        {
+            get
+            {
+                var line = new Text.StringBuilder();
+                foreach (string argument in GetCommandLineArgs())
+                {
+                    if (line.Length != 0)
+                        line.Append(' ');
+                    AppendQuoted(line, argument);
+                }
+                return line.ToString();
+            }
+        }
+
+        internal static void AppendQuoted(Text.StringBuilder line, string argument)
+        {
+            bool plain = argument.Length > 0;
+            foreach (char c in argument)
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '"')
+                    plain = false;
+            if (plain)
+            {
+                line.Append(argument);
+                return;
+            }
+            line.Append('"');
+            int i = 0;
+            while (i < argument.Length)
+            {
+                int backslashes = 0;
+                while (i < argument.Length && argument[i] == '\\')
+                {
+                    i++;
+                    backslashes++;
+                }
+                if (i == argument.Length)
+                    line.Append('\\', backslashes * 2);
+                else if (argument[i] == '"')
+                {
+                    line.Append('\\', backslashes * 2 + 1);
+                    line.Append('"');
+                    i++;
+                }
+                else
+                {
+                    line.Append('\\', backslashes);
+                    line.Append(argument[i]);
+                    i++;
+                }
+            }
+            line.Append('"');
+        }
+
+        public static string MachineName
+        {
+            get
+            {
+#if !WASM
+                byte* name = stackalloc byte[256];
+                if (Platform.gethostname(name, 256) == 0)
+                {
+                    name[255] = 0;
+                    string host = FromCString(name);
+                    int dot = host.IndexOf('.');
+                    return dot < 0 ? host : host.Substring(0, dot);
+                }
+#endif
+                throw new PlatformNotSupportedException();
+            }
+        }
+
+        public static string CurrentDirectory
+        {
+            get
+            {
+#if !WASM
+                if (Platform.ZeroSystem() != OperatingSystem.Uefi)
+                {
+                    // A fiber stack can be smaller than a complete path.
+                    const int room = 4096;
+                    byte* path = (byte*)Platform.calloc(room, 1);
+                    if (path == null)
+                        throw new OutOfMemoryException();
+                    string directory = Platform.getcwd(path, room) == null ? null : FromCString(path);
+                    Platform.free(path);
+                    return directory ?? throw new IO.IOException("Could not read the current directory.");
+                }
+#endif
+                throw new PlatformNotSupportedException();
+            }
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                if (value.Length == 0 || value.IndexOf('\0') >= 0)
+                    throw new ArgumentException("Invalid directory name.", nameof(value));
+#if !WASM
+                if (Platform.ZeroSystem() != OperatingSystem.Uefi)
+                {
+                    fixed (byte* path = Text.Encoding.UTF8.GetBytes(value + "\0"))
+                        if (Platform.chdir(path) != 0)
+                            throw new IO.DirectoryNotFoundException();
+                    return;
+                }
+#endif
+                throw new PlatformNotSupportedException();
+            }
+        }
+
+        public static void SetEnvironmentVariable(string variable, string value)
+        {
+            ArgumentNullException.ThrowIfNull(variable);
+            if (variable.Length == 0)
+                throw new ArgumentException("The value cannot be an empty string.", nameof(variable));
+            if (variable[0] == '\0')
+                throw new ArgumentException("The first char in the string is the null character.", nameof(variable));
+            if (variable.IndexOf('=') >= 0)
+                throw new ArgumentException("Environment variable name cannot contain equal character.", nameof(variable));
+#if WASM
+            throw new PlatformNotSupportedException();
+#else
+            int status;
+#if LLP64
+            if (Platform.ZeroSystem() == OperatingSystem.Uefi)
+                throw new PlatformNotSupportedException();
+            fixed (char* name = variable + "\0")
+            fixed (char* text = value == null ? null : value + "\0")
+                status = Platform.ZeroSetEnvironment(name, text);
+#else
+            fixed (byte* name = Text.Encoding.UTF8.GetBytes(variable + "\0"))
+            fixed (byte* text = value == null ? null : Text.Encoding.UTF8.GetBytes(value + "\0"))
+                status = text == null ? Platform.unsetenv(name) : Platform.setenv(name, text, 1);
+#endif
+            if (status != 0)
+                throw new InvalidOperationException("Could not change the environment variable.");
+#endif
+        }
+
         /// <summary>
         /// "\n", on every target: the line ending lib/'s Out.Line writes. (.NET's is "\r\n"
         /// on Windows; here a program's output is the same bytes everywhere.)

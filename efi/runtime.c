@@ -855,6 +855,8 @@ int __lxstat64(int version, const char *path, void *out) { (void)version; (void)
 int mkdir(const char *path, u32 mode) { (void)path; (void)mode; file_system_errno = 38; return -1; }
 int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
 int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
+int ZeroSetEnvironment(const void *name, const void *value) { (void)name; (void)value; return -1; }
+int gethostname(char *name, usize size) { (void)name; (void)size; return -1; }
 char *getcwd(char *buffer, usize size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
 int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
 

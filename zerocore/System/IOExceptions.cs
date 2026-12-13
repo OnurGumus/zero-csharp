@@ -1,0 +1,20 @@
+// Environment.CurrentDirectory also needs these without lib/.
+namespace System.IO;
+
+/// <summary>An input or output failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
+public class IOException : Exception
+{
+    /// <summary>An IOException with the default message.</summary>
+    public IOException() : base("IOException") { }
+    /// <summary>An IOException with this message.</summary>
+    public IOException(string message) : base(message) { }
+}
+
+/// <summary>A directory on the way to a file that isn't there.</summary>
+public class DirectoryNotFoundException : IOException
+{
+    /// <summary>A DirectoryNotFoundException with the default message.</summary>
+    public DirectoryNotFoundException() : base("Attempted to access a path that is not on the disk.") { }
+    /// <summary>A DirectoryNotFoundException with this message.</summary>
+    public DirectoryNotFoundException(string message) : base(message) { }
+}

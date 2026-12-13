@@ -126,12 +126,14 @@ namespace Internal.Runtime.CompilerHelpers
 
         // For Main(string[] args) and top-level statements: the arguments after
         // the program's name, converted from UTF-8.
-        private static string[] GetMainMethodArguments()
+        private static string[] GetMainMethodArguments() => Arguments(1);
+
+        internal static string[] Arguments(int skip)
         {
-            int count = s_argc > 1 ? s_argc - 1 : 0;
+            int count = s_argc > skip ? s_argc - skip : 0;
             string[] args = new string[count];
             for (int i = 0; i < count; i++)
-                args[i] = FromUtf8(s_argv[i + 1]);
+                args[i] = FromUtf8(s_argv[i + skip]);
             return args;
         }
 

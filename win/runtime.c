@@ -567,6 +567,13 @@ static char *env_buffer(u64 size)
     return buffer ? buffer->text : 0;
 }
 
+int ZeroSetEnvironment(const wchar *name, const wchar *value)
+{
+    if (SetEnvironmentVariableW(name, value))
+        return 0;
+    return !value && GetLastError() == 203 ? 0 : -1; // ERROR_ENVVAR_NOT_FOUND
+}
+
 char *__wrap_getenv(const char *name)
 {
     wchar wide_name[256];
@@ -581,9 +588,10 @@ char *__wrap_getenv(const char *name)
         if (!text)
             return 0;
         wchar *wide = (wchar *)text;
+        SetLastError(0);
         u32 length = GetEnvironmentVariableW(wide_name, wide, needed);
         if (length == 0)
-            return 0; // removed meanwhile, or empty
+            return GetLastError() ? 0 : ""; // removed meanwhile, or empty
         if (length >= needed)
             continue; // longer meanwhile: size it again
         char *value = text + (u64)needed * 2;

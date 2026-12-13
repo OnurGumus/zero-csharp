@@ -8,9 +8,8 @@ index: 5
 A command-line tool learns what to do from its arguments and its environment (`tool --verbose
 input.txt`, `HOME`, `PATH`), and tells the shell how it went with its exit code. In .NET that is
 `Main(string[] args)`, `System.Environment` and `Environment.Exit`, and all three work here.
-`Environment` has the members of .NET's that make sense without a runtime: `GetEnvironmentVariable`,
-`Exit`, `ProcessorCount`, `TickCount64`, `ProcessPath` and `NewLine`. It is part of zerocore, so it
-works in every program, on every target. `samples/Env.cs` runs the examples below.
+`Environment` is part of zerocore. The host determines which process facilities are available.
+`samples/Env.cs` runs the examples below.
 
 ## Read the command line
 
@@ -33,8 +32,9 @@ from a span; `int.TryParse(args[1], out int code)` works too. Each argument is a
 startup, and decoded from UTF-8 (on Windows they are read as UTF-16 first, so any character comes
 through). On WebAssembly they are what the runtime passes
 (`wasmtime run program.wasm a b`); on a microcontroller in QEMU they come from the host, through
-semihosting. `Environment.GetCommandLineArgs` and `Environment.CommandLine` aren't here: keep `args`
-from `Main`.
+semihosting. `Environment.GetCommandLineArgs()` returns a fresh array including the program name
+when supplied. `Environment.CommandLine` reconstructs the command with quoting for spaces, empty
+arguments and embedded quotes. The shell's original spelling may differ.
 
 ## Read an environment variable
 
@@ -94,17 +94,25 @@ is fine when the process is about to end anyway. Exit codes are 0 to 255 everywh
   `"\r\n"` on Windows; here a program writes the same bytes everywhere, and Windows programs and consoles
   read `"\n"` fine.
 
+## Change the process environment
+
+On Linux, macOS, Windows and Android, `Environment.SetEnvironmentVariable(name, value)` changes
+the process environment. Pass `null` to remove a variable. An empty string keeps the variable.
+`Environment.CurrentDirectory` reads and changes the working directory for the whole process.
+`Environment.MachineName` gives the host name without the domain. These operations throw
+`PlatformNotSupportedException` on targets without those host facilities.
+
+`Environment.Is64BitProcess` reports whether pointers are eight bytes on the current target.
+
 ## Not here, and what to use
 
 | .NET | Use instead |
 |---|---|
-| `Environment.GetCommandLineArgs()`, `CommandLine` | the `args` of `Main` |
-| `Environment.SetEnvironmentVariable`, `GetEnvironmentVariables` | nothing for your own process; a child gets its own with `ProcessStartInfo.Environment` ([Start programs](start-programs.html#environment-and-working-directory)) |
-| `Environment.CurrentDirectory` | `Directory.GetCurrentDirectory` and `SetCurrentDirectory` ([Work with paths and directories](work-with-paths-and-directories.html#the-current-directory)) |
+| `Environment.GetEnvironmentVariables` | read individual variables with `GetEnvironmentVariable`. A child gets its own with `ProcessStartInfo.Environment` ([Start programs](start-programs.html#environment-and-working-directory)) |
 | `Environment.OSVersion`, `RuntimeInformation.OSDescription` | `OperatingSystem.IsLinux()`, `IsWindows()`, `IsMacOS()` and the rest, with .NET's answers (all false on DOS, UEFI, the C64 and microcontrollers); no versions |
-| `Environment.MachineName`, `UserName` | `GetEnvironmentVariable("HOSTNAME")` or `("USER")` (`"COMPUTERNAME"`, `"USERNAME"` on Windows), where the shell sets them |
+| `Environment.UserName` | `GetEnvironmentVariable("USER")` or `("USERNAME")` on Windows, where the shell sets it |
 | `Environment.GetFolderPath`, `Path.GetTempPath` | `GetEnvironmentVariable("HOME")`, `("TMPDIR")` and the like |
 | `Environment.ExitCode` | return the code from `Main`, or call `Environment.Exit` |
-| `Environment.Is64BitProcess`, `StackTrace` | not here |
+| `Environment.StackTrace` | not here |
 
 See also: [Read input from the user](../text/read-input.html), [What to use instead](../../from-dotnet/what-to-use-instead.html).
