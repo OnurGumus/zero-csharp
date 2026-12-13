@@ -35,7 +35,7 @@ done
 # side doesn't fail for not having it; a name in neither fails.
 # A definition, not a mention in a comment or a call.
 in_cs() {
-    grep -E -- "^[[:space:]]*(\[[^]]*\][[:space:]]*)*([A-Za-z_][]A-Za-z0-9_<>,?.[]*[[:space:]]+)+$1[[:space:]]*[(<]" "$here"/specs/*.cs \
+    grep -E -- "^[[:space:]]*(\[[^]]*\][[:space:]]*)*([A-Za-z_][]A-Za-z0-9_<>,?.[]*[[:space:]]+)+$1[[:space:]]*[(<]" "$here"/specs/*.cs "$repo"/sdk/ZeroCSharp.*/*.Contracts.cs \
         | grep -vE '^[^:]*:[[:space:]]*(//|return |throw |await |else |case |var |yield |new )' | grep -q .
 }
 in_fs() {
@@ -94,7 +94,7 @@ while read -r variant defines widths; do
 done <<'VARIANTS'
 host - 32,64
 llp64 LLP64 64
-wasm WASM%3BWASM_SIMD 32
+wasm WASM%3BWASI%3BWASM_SIMD 32
 dos WASM 32
 c64 WASM%3BC64%3BMOS6502 32
 arm WASM%3BINTERRUPTS%3BNO_MODULE_INITIALIZERS 32

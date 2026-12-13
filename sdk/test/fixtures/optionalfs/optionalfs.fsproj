@@ -1,0 +1,11 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+    <PackageReference Include="ZeroCSharp.Compression" Version="$(ZeroSdkVersion)" />
+    <PackageReference Include="ZeroCSharp.MemoryCache" Version="$(ZeroSdkVersion)" />
+    <PackageReference Include="ZeroCSharp.Http" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

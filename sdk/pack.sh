@@ -6,6 +6,7 @@
 #                                Windows sdk/trim-windows-layout.sh from the linux-x64 one)
 #   ZeroCSharp.Stories260K       the Llama sample's model, as a zero library
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
+#   ZeroCSharp.Compression, ZeroCSharp.MemoryCache and ZeroCSharp.Http
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu
 #
 # Usage:  sdk/pack.sh
@@ -87,6 +88,18 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
+# Independent zero libraries. Reuse the fresh SDK and compiler cache above.
+for library in Compression MemoryCache Http; do
+    id=ZeroCSharp.$library
+    dest=sdk/$id/obj/stage
+    rm -rf "$dest" && mkdir -p "$dest"
+    sed "s/@ZERO_SDK_VERSION@/$version/g" "sdk/$id/$id.csproj" > "$dest/$id.csproj"
+    cp sdk/"$id"/*.cs "sdk/$id/README.md" "$stage/nuget.config" "$dest/"
+    if [ "$library" = Http ]; then
+        cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
+    fi
+    NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$dest/$id.csproj" -o sdk/feed -v:q -nologo
+done
 # ZeroCSharp.SDL3, the SDL 3 bindings, the same way, with SDL's own Windows
 # files (fetch-windows-sdl.sh: a pinned release, checked by its SHA-256).
 sdk/ZeroCSharp.SDL3/fetch-windows-sdl.sh
