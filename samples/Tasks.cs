@@ -569,6 +569,34 @@ public static class Program
         return ok;
     }
 
+    // Complete the oldest registration first on every step. This grows
+    // the observer table several times and exercises removal after collisions.
+    static bool CompleteInOrder(int count)
+    {
+        Arena frame = Arena.Create(4096, "many observers");
+        bool ok;
+        unsafe
+        {
+            // SAFETY: the combined task and all its inputs finish here.
+            using (frame.OpenObjectScope())
+            {
+                var sources = new TaskCompletionSource[count];
+                var tasks = new Task[count];
+                for (int i = 0; i < count; i++)
+                {
+                    sources[i] = new TaskCompletionSource();
+                    tasks[i] = sources[i].Task;
+                }
+                Task all = Task.WhenAll(tasks);
+                for (int i = 0; i < count; i++)
+                    sources[i].SetResult();
+                ok = all.IsCompletedSuccessfully;
+            }
+            frame.Destroy();
+        }
+        return ok;
+    }
+
     // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
     // it that complete only after the scope has ended: those tasks must not
     // keep the observers the scope made, which it frees. The memory is
@@ -1227,6 +1255,7 @@ public static class Program
         bool checks = Arena.DebugChecks;
         Arena.DebugChecks = true;
         Check("an outer await survives an inner WhenAll scope", NestedObserverScopes());
+        Check("WhenAll completes in registration order", CompleteInOrder(small ? 64 : 2000));
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
         Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
         Check("WhenAny is done with its memory before its callbacks", WhenAnyCallbackEndsItsScope());
