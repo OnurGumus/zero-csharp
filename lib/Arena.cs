@@ -1784,9 +1784,9 @@ public partial struct Arena
                     Fail(state, name + ": a static field points at an object it is about to free: a lambda that captures "
                         + "nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).");
 #if !ZERO_DOTNET
-                string culture = start < end ? System.Runtime.ObjectAllocator.ThreadCultureReferInto(start, end) : null;
-                if (culture != null)
-                    Fail(state, name + ": " + culture + " points at an object it is about to free. Restore the previous culture before the scope ends.");
+                string local = start < end ? System.Runtime.ObjectAllocator.FlowReferInto(start, end) : null;
+                if (local != null)
+                    Fail(state, name + ": " + local + " points at an object it is about to free. Restore the previous value and finish child work before the scope ends.");
 #endif
                 // Each set by the first use of what it looks at.
                 string work = null;
