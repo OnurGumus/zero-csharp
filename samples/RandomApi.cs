@@ -21,8 +21,30 @@ public static class Program
         Console.WriteLine();
     }
 
-    public static int Main()
+    // Run these Guards.fail cases here so the R4 Guards binary does not
+    // have to link the random number generators too.
+    static void Guard(string name)
     {
+        var random = new Random(1);
+        switch (name)
+        {
+            case "random-max": random.Next(-1); break;
+            case "random-range": random.Next(2, 1); break;
+            case "random-max64": random.NextInt64(-1); break;
+            case "random-range64": random.NextInt64(2, 1); break;
+            case "random-bytes": random.NextBytes((byte[])null!); break;
+            case "random-shuffle": random.Shuffle((int[])null!); break;
+        }
+    }
+
+    public static int Main(string[] args)
+    {
+        if (args.Length != 0)
+        {
+            Guard(args[0]);
+            return 0;
+        }
+
         Sequence(42);
         Sequence(-42);
         Sequence(int.MinValue);

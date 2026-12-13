@@ -6,8 +6,8 @@
 # A sample with a tests/input/<Sample>.txt reads it as standard input; the
 # others get an empty one.
 #
-# Guards is also run once per line of tests/expected/Guards.fail, with the
-# line's first field as its argument. Each of those runs makes a mistake that
+# Guards (RandomApi for random-*) runs for each tests/expected/Guards.fail
+# case with the first field as its argument. Each run makes a mistake that
 # lib/ must end the program for: the exit code must not be 0, and the output
 # must hold every other field of the line (fields are separated by "|").
 #
@@ -526,7 +526,7 @@ TEST_TIMEOUT=${ZERO_TEST_TIMEOUT:-900}
 
 # $1: a label for the report; $2: "native", "wasm", "dos", ...; $3: "check" or "update"
 run_all() {
-    local label=$1 target=$2 mode=$3 name out status expected argument input line missing i
+    local label=$1 target=$2 mode=$3 name guard_sample out status expected argument input line missing i
     local timeout_status=142
     local fields=()
     local run=(./run.sh)
@@ -767,23 +767,26 @@ run_all() {
             esac
         fi
         status=0
-        out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
+        # Keep the random generators out of Guards on flash-limited boards.
+        guard_sample=Guards
+        if [[ "$name" == random-* ]]; then guard_sample=RandomApi; fi
+        out=$("${run[@]}" "$guard_sample" "$name" < /dev/null 2>&1) || status=$?
         missing=
         for ((i = 1; i < ${#fields[@]}; i++)); do
             [[ "$out" == *"${fields[$i]}"* ]] || missing=${fields[$i]}
         done
         if [ "$status" = 0 ]; then
-            echo "FAIL Guards $name: the program wasn't stopped"
+            echo "FAIL $guard_sample $name: the program wasn't stopped"
             failures=$((failures + 1))
         elif [ "$status" = "$timeout_status" ]; then
-            echo "FAIL Guards $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            echo "FAIL $guard_sample $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             failures=$((failures + 1))
         elif [ -n "$missing" ]; then
-            echo "FAIL Guards $name: stopped (exit code $status) without the message \"$missing\""
+            echo "FAIL $guard_sample $name: stopped (exit code $status) without the message \"$missing\""
             echo "$out" | tail -3 | sed 's/^/       /'
             failures=$((failures + 1))
         else
-            echo "ok   Guards $name (stopped, as it must be)"
+            echo "ok   $guard_sample $name (stopped, as it must be)"
         fi
     done < "$EXPECTED/Guards.fail"
 

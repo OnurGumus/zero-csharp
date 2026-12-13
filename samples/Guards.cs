@@ -6,6 +6,7 @@
 // on stderr and a non-zero exit code. Each case below makes one such mistake
 // on purpose. test.sh runs them all and checks the message of each against
 // tests/expected/Guards.fail, so a guard that stops working is noticed.
+// The random-* cases run in RandomApi.cs to keep Guards within the R4 flash budget.
 //
 // Debug.Assert and Debug.Fail only exist where DEBUG is defined (the SDK
 // defines it in Debug builds); build.sh doesn't, so this file does. The same
@@ -330,12 +331,6 @@ public static class Program
             case "format-overflow": FormatOverflow(); break;
             case "arena-growth": ArenaGrowth(false); break;
             case "heap-growth": ArenaGrowth(true); break;
-            case "random-max": new Random(1).Next(-1); break;
-            case "random-range": new Random(1).Next(2, 1); break;
-            case "random-max64": new Random(1).NextInt64(-1); break;
-            case "random-range64": new Random(1).NextInt64(2, 1); break;
-            case "random-bytes": new Random(1).NextBytes((byte[])null!); break;
-            case "random-shuffle": new Random(1).Shuffle((int[])null!); break;
             case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
             case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
             case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
