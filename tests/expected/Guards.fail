@@ -103,6 +103,7 @@ native-bad-alignment|NativeMemory: the alignment isn't a power of two
 native-aligned-overflow|NativeMemory: the size overflows
 pages-pointer-after-reset|Arena "frame":|Arena.GuardPages: memory was used after Arena.Reset freed it
 pages-exception-after-reset|Arena "errors":|Arena.GuardPages: memory was used after Arena.Reset freed it
+pages-deferred|Arena "cleanup":|Arena.Reset: a Catch.Defer callback still uses this memory
 pages-object-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
 pages-field-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
 pages-span-after-scope|Arena "spans":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it

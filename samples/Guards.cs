@@ -130,6 +130,7 @@ public static class Program
                   native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
                   pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
                   pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
+                  pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and GuardPages)
                   pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
                   pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
                   pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
@@ -1325,6 +1326,7 @@ public static class Program
         {
             case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
             case "pages-exception-after-reset": PagesExceptionAfterReset(); break;
+            case "pages-deferred": PagesDeferred(); break;
             case "pages-object-after-scope": PagesObjectAfterScope(); break;
             case "pages-field-after-scope": PagesFieldAfterScope(); break;
             case "pages-span-after-scope": PagesSpanAfterScope(); break;
@@ -1359,6 +1361,25 @@ public static class Program
     {
         public string Name;
         public int Score;
+    }
+
+    static void PagesDeferred()
+    {
+        Arena.GuardPages = true;
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(4096, "cleanup");
+        Catch.Run(ref frame, static (ref Arena a) =>
+        {
+            unsafe
+            {
+                using (a.AllocateObjectsHere())
+                {
+                    var player = new Player();
+                    Catch.Defer(() => player.Score++);
+                }
+                a.Reset(); // DebugChecks must stop here, before the callback.
+            }
+        });
     }
 
     static void PagesExceptionAfterReset()

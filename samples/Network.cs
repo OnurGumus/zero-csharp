@@ -548,9 +548,55 @@ public static class Program
             await failing is IOException && sockets[0].Handle == -1
             && sockets[1].Handle == -1 && sockets[2].Handle != -1);
         sockets[2].Dispose();
+        Check("another thread can close and keep sockets across two waits",
+            await SuspendedSockets());
         v4.Stop();
         listener.Stop();
         Section("Closed and failed, async");
+    }
+
+    // A worker unlinks the middle and head, then a different head after
+    // resumption. Repeating makes the same records serve different owners.
+    static async Task<bool> SuspendedSockets()
+    {
+        for (int round = 0; round < 32; round++)
+        {
+            var first = new TaskCompletionSource<int>();
+            var ready = new TaskCompletionSource<int>();
+            var second = new TaskCompletionSource<int>();
+            var sockets = new Socket[4];
+            Catch.Deferred registration = default;
+            bool canceled = false, ran = false;
+            Task<Exception> result = Catch.RunAsync(async () =>
+            {
+                for (int i = 0; i < 3; i++)
+                    sockets[i] = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                registration = Catch.Defer(() => ran = true);
+                await first.Task;
+                sockets[3] = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                ready.SetResult(1);
+                await second.Task;
+                throw new IOException("after the second wait");
+            });
+            await Task.RunOnThread(() =>
+            {
+                canceled = registration.Cancel();
+                sockets[1].Dispose();
+                Catch.Keep(sockets[2]);
+            });
+            first.SetResult(1);
+            await ready.Task;
+            await Task.RunOnThread(() => sockets[3].Dispose());
+            second.SetResult(1);
+            Exception error = await result;
+            bool ok = canceled && !ran && error is IOException && sockets[0].Handle == -1
+                && sockets[1].Handle == -1 && sockets[2].Handle != -1
+                && sockets[3].Handle == -1;
+            sockets[2].Dispose();
+            if (!ok)
+                return false;
+        }
+        return true;
     }
 
     // A Catch.Run that closes a socket after a throw wakes another

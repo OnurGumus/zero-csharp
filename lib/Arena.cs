@@ -1587,6 +1587,7 @@ public partial struct Arena
         internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
 #if !ZERO_DOTNET
         internal static delegate*<byte*, byte*, string> s_observers;
+        internal static delegate*<byte*, byte*, string> s_deferred;
 #endif
         internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
         internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
@@ -1780,6 +1781,12 @@ public partial struct Arena
 #if !ZERO_DOTNET
                 if (work == null && start < end && QueuedWork.s_observers != null)
                     work = QueuedWork.s_observers(start, end);
+                if (start < end && QueuedWork.s_deferred != null)
+                {
+                    string problem = QueuedWork.s_deferred(start, end);
+                    if (problem != null)
+                        Fail(state, name + problem);
+                }
 #endif
                 if (work == null && start < end && QueuedWork.s_threadCalls != null)
                     work = QueuedWork.s_threadCalls(start, end);

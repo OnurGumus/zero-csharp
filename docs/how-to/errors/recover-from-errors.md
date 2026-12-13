@@ -163,8 +163,7 @@ let serveGuarded (client: TcpClient) =
     Result.isOk served
 ```
 
-For what the callback acquires deep inside, where the code around can't reach, `Catch.Run` does three
-things after a throw:
+When a throw skips the code that would release a resource, `Catch.Run` handles the following cases.
 
 - **Files and sockets are closed.** A `FileStream`, a `File` handle (from `File.OpenRead`,
   `File.Create` and the like) or a `Socket` opened inside the callback and still open is closed, at
@@ -184,6 +183,7 @@ things after a throw:
 - **Scratch memory is freed**: that of the [`Arena.Scratch`](../memory/free-memory-yourself.html) calls jumped
   out of.
 - **Objects go where they went before**: an `AllocateObjectsHere` scope opened inside is over.
+- **Registered cleanup runs.** Use `Catch.Defer` for a resource that needs its own release operation.
 
 In the copy at the top, that closes both files when the second one fails to open or the copy fails
 halfway.
@@ -222,6 +222,52 @@ would go through with nothing behind it. So a `Wait` inside a callback whose `Re
 over stays taken, and the next `Wait` can block forever. Async code that uses a `SemaphoreSlim` as its
 lock is where this bites. Keep the pair outside the `Catch.Run` and only the work inside it: `Wait`,
 then `Catch.Run` (or `await Catch.RunAsync`) around the work, then `Release` whatever came back.
+
+## Registering cleanup on failure
+
+A helper may need to acquire a semaphore slot inside the operation. Register the release
+immediately after the wait succeeds. If the work throws, the slot goes back before
+`Catch.Run` returns. If the work succeeds, release it yourself.
+
+<!-- sample: samples/Catches.cs defer -->
+```csharp
+static Exception WithSlot(SemaphoreSlim slots, Action work) =>
+    Catch.Run(() =>
+    {
+        slots.Wait();
+        var release = Catch.Defer(() => slots.Release());
+        work();
+        slots.Release();
+        release.Cancel(); // a later throw must not release it again
+    });
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Catches.fs defer -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
+    Catch.result (fun () ->
+        slots.Wait()
+        let release = Catch.Defer(fun () -> slots.Release() |> ignore)
+        work ()
+        slots.Release() |> ignore
+        release.Cancel() |> ignore)
+```
+
+`Catch.Defer` returns a registration. Its `Cancel()` removes the callback without
+running it and returns `true` only on the first successful removal. Keep the registration
+when you might release the resource early or hand it to another owner.
+
+Each `Catch.Run` owns its registrations. A successful return forgets them, even inside
+another `Catch.Run`. On failure, the most recently registered callback runs first.
+Once cleanup starts, the callbacks are committed to run. If one throws, the others
+still run and the caller gets the original exception.
+
+Use a synchronous callback. Keep the delegate and everything it uses alive until
+the operation finishes or you cancel the registration. In zero mode,
+`Arena.DebugChecks` checks the delegate and its direct target when an arena releases
+memory. It cannot see every reference inside a captured object.
 
 ## Keeping something open
 
@@ -586,6 +632,14 @@ Disposing a handle or calling `Catch.Keep` removes it from the list, even during
 A handle opened by the caller stays the caller's responsibility. In zero mode the jump
 still skips `finally` and `using` cleanup. Closing the underlying handle doesn't flush a
 stream's buffer or dispose arbitrary objects.
+
+`Catch.Defer` also follows an async method across waits, including a `ValueTask` method
+or one running on a dedicated fiber. A canceled method runs its callbacks too.
+A successful method forgets its callbacks before notifying completion observers.
+When the delegate passed to `Catch.RunAsync` returns another method's task directly, its
+registrations last until that task finishes. With .NET's own task builders, register
+inside `Catch.RunAsync`. Its execution context carries the registrations for the
+whole operation, including calls to other async methods.
 
 ## In F#
 

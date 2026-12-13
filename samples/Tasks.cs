@@ -490,6 +490,101 @@ public static class Program
         File.Delete("TASKSY.TMP");
     }
 
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder))]
+    static async Task DeferredOnFiber(Action release)
+    {
+        Catch.Defer(release);
+        await Task.Yield();
+        await Task.Yield();
+        throw new OperationCanceledException();
+    }
+
+    static async ValueTask<int> DeferredValue(Action release)
+    {
+        Catch.Defer(release);
+        await Task.Yield();
+        throw new IOException("deferred value");
+    }
+
+    static async Task DeferredAcrossWaits()
+    {
+        int order = 0;
+        var gate = new TaskCompletionSource<int>();
+        Catch.Deferred pending = default;
+        Task<Exception> failed = Catch.RunAsync(async () =>
+        {
+            Catch.Defer(() => order = order * 10 + 1);
+            pending = Catch.Defer(() => order += 100);
+            await gate.Task;
+            // Publishing another task must leave this step's cleanup intact.
+            new TaskCompletionSource().SetResult();
+            Catch.Defer(() => order = order * 10 + 2);
+            await Task.Yield();
+            throw new IOException("deferred");
+        });
+        Check("cancel a registration while suspended", pending.Cancel() && order == 0);
+        gate.SetResult(1);
+        Check("one cleanup list across two waits", await failed is IOException && order == 21);
+
+        order = 0;
+        Exception error = await Catch.RunAsync(async () =>
+        {
+            pending = Catch.Defer(() => order++);
+            await Task.Yield();
+        });
+        Check("async success forgets callbacks", error == null && order == 0 && !pending.Cancel());
+
+        // Completion observers run inline and may immediately release the
+        // memory that held a successful method's callbacks.
+        var finish = new TaskCompletionSource();
+        Task<Exception> factory = Catch.RunAsync(() =>
+        {
+            pending = Catch.Defer(() => order++);
+            return finish.Task;
+        });
+        bool expired = false;
+        factory.GetAwaiter().OnCompleted(() => expired = !pending.Cancel());
+        finish.SetResult();
+        Check("cleanup expires before success is published",
+            await factory == null && expired && order == 0);
+
+        // A worker canceling at the same time must not leave an arena
+        // watch visible after the method has forgotten its callbacks.
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Arena callbacks = Arena.Create(4096);
+        Arena.DebugChecks = checks;
+        finish = new TaskCompletionSource();
+        factory = Catch.RunAsync(() =>
+        {
+            unsafe
+            {
+                // SAFETY: the delegate expires before the observer runs.
+                using (callbacks.AllocateObjectsHere())
+                    pending = Catch.Defer(() => order++);
+            }
+            return finish.Task;
+        });
+        bool reset = false;
+        factory.GetAwaiter().OnCompleted(() =>
+        {
+            unsafe { callbacks.Reset(); } // SAFETY: the task has succeeded.
+            reset = true;
+        });
+        Task<bool> worker = Task.RunOnThread(() => pending.Cancel());
+        finish.SetResult();
+        error = await factory;
+        await worker;
+        unsafe { callbacks.Destroy(); } // SAFETY: both operations finished.
+        Check("an observer can reset the callback's arena during cancellation",
+            error == null && reset && order == 0 && !pending.Cancel());
+
+        error = await Catch.RunAsync(() => DeferredOnFiber(() => order++));
+        Check("cancellation unwinds on a dedicated fiber", error is OperationCanceledException && order == 1);
+        error = await Catch.RunAsync(async () => await DeferredValue(() => order++));
+        Check("a ValueTask unwinds once", error is IOException && order == 2);
+    }
+
     static async void FireAndThrow()
     {
         await Task.Yield();
@@ -1531,6 +1626,7 @@ public static class Program
         File.Delete("TASKSX.TMP");
 
         await HandlesAcrossWaits();
+        await DeferredAcrossWaits();
 
         // An async write that fails (Linux's /dev/full: the disk is full)
         // leaves its stream usable: it can be disposed after the throw.
