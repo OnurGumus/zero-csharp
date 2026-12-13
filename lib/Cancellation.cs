@@ -53,7 +53,7 @@ namespace System.Threading
     {
         // Parallel workers may poll this flag. Callback registration and
         // cancellation still belong to the source's own thread.
-        volatile bool _canceled;
+        bool _canceled;
         // Callbacks, the latest first.
         internal Registration? _callbacks;
         // CancelAfter's timer, on Task.Delay's list; or, for a source made
@@ -73,7 +73,7 @@ namespace System.Threading
         static CancellationTokenSource Canceled()
         {
             var source = new CancellationTokenSource();
-            source._canceled = true;
+            Volatile.Write(ref source._canceled, true);
             return source;
         }
 
@@ -99,16 +99,16 @@ namespace System.Threading
             CancelAfter(delay);
         }
 
-        public bool IsCancellationRequested => _canceled;
+        public bool IsCancellationRequested => Volatile.Read(ref _canceled);
 
         public CancellationToken Token => new CancellationToken(this);
 
         /// <summary>Cancels: runs the callbacks, the last registered first. Does nothing the second time.</summary>
         public void Cancel()
         {
-            if (_canceled)
+            if (IsCancellationRequested)
                 return;
-            _canceled = true;
+            Volatile.Write(ref _canceled, true);
             StopTimer();
             while (_callbacks != null)
             {
@@ -142,7 +142,7 @@ namespace System.Threading
         {
             if (millisecondsDelay < -1)
                 throw new ArgumentOutOfRangeException(nameof(millisecondsDelay));
-            if (_canceled)
+            if (IsCancellationRequested)
                 return;
             StopTimer();
             if (millisecondsDelay == -1)
@@ -168,7 +168,7 @@ namespace System.Threading
         /// <summary>Stops CancelAfter's timer, if the source hasn't been canceled: false if it has.</summary>
         public bool TryReset()
         {
-            if (_canceled)
+            if (IsCancellationRequested)
                 return false;
             StopTimer();
             return true;
@@ -325,7 +325,7 @@ namespace System.Threading
 
         internal Registration? Register(Action? action, Action<object?>? withState, object? state)
         {
-            if (_canceled)
+            if (IsCancellationRequested)
             {
                 if (action != null)
                     action();
@@ -342,7 +342,7 @@ namespace System.Threading
         // having run it, if the source is canceled already.
         internal bool Attach(Registration r)
         {
-            if (_canceled)
+            if (IsCancellationRequested)
             {
                 r.Invoke();
                 return false;
