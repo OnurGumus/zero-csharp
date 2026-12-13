@@ -142,8 +142,8 @@ that across waits.
 
 `Async.InArena(frame, computation)` runs an `async` computation inside an object scope of `frame`:
 each piece of it, from a wait to the next, allocates in `frame`, whatever else runs in between, and
-the scope is freed when it ends. C# can't do this for an async method, whose continuations run
-under the dispatcher's allocator. In an agent it gives each message a scope of its own:
+the scope is freed when it ends. A C# async method also keeps the allocator across waits,
+but its caller manages the scope. In an F# agent `Async.InArena` gives each message a scope of its own.
 
 <!-- sample: sdk/test/fixtures/fsmemory/Program.fs agent-arena -->
 ```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
