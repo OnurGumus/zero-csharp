@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+from itertools import permutations
 import os
 from pathlib import Path
 import platform
@@ -18,13 +19,27 @@ HERE = Path(__file__).resolve().parent
 CASES = [
     ("fresh", 64, False),
     ("pooled", 64, False),
+    ("pooled", 64, True),
     ("pooled", 4096, False),
     ("pooled", 4096, True),
+    ("pooled", 8193, True),
     ("pooled", 65536, False),
 ]
 
 
-def build(root, feed, version):
+def feed_version(parser, feed):
+    packages = list(feed.glob("ZeroCSharp.Sdk.*.nupkg"))
+    if len(packages) != 1:
+        parser.error(f"expected one ZeroCSharp.Sdk package in {feed}, run sdk/pack.sh first")
+    version = packages[0].stem[len("ZeroCSharp.Sdk."):]
+    for name in ("Http", "Pipelines"):
+        if not (feed / f"ZeroCSharp.{name}.{version}.nupkg").exists():
+            parser.error(f"missing ZeroCSharp.{name} {version} in {feed}")
+    return version
+
+
+def build(root, feed, version, clients):
+    root.mkdir()
     (root / "NuGet.Config").write_text(f"""<configuration>
   <packageSources>
     <clear/>
@@ -33,11 +48,11 @@ def build(root, feed, version):
   </packageSources>
 </configuration>""")
     commands = {}
-    for name in ("zero", "net11"):
+    for name in clients:
         project = root / name
         project.mkdir()
         shutil.copy(HERE / "Client.cs", project)
-        native = name == "zero"
+        native = name != "net11"
         sdk = f"ZeroCSharp.Sdk/{version}" if native else "Microsoft.NET.Sdk"
         reference = (f'<PackageReference Include="ZeroCSharp.Http" Version="{version}"/>'
                      if native else "")
@@ -139,7 +154,7 @@ def trial(name, command, case, warmup, count):
                 requests_per_s=round(count * hz / ticks, 3),
                 p50_us=round(p50 * 1e6 / hz, 3), p95_us=round(p95 * 1e6 / hz, 3),
                 p99_us=round(p99 * 1e6 / hz, 3), heap_bytes=round(heap / count, 3),
-                arena_bytes=round(arena / count, 3) if name == "zero" else None)
+                arena_bytes=round(arena / count, 3) if name != "net11" else None)
 
 
 def report(trials):
@@ -147,7 +162,7 @@ def report(trials):
         return median(t[key] for t in trials)
 
     row = trials[0]
-    arena = f"{mid('arena_bytes'):.1f}" if row["client"] == "zero" else "-"
+    arena = f"{mid('arena_bytes'):.1f}" if row["client"] != "net11" else "-"
     print(f"{row['client']:6} {row['mode']:6} {row['size']:5} {row['framing']:7}"
           f" {mid('requests_per_s'):7.0f} {mid('p50_us'):8.2f} {mid('p95_us'):8.2f}"
           f" {mid('p99_us'):8.2f} {mid('heap_bytes'):10.1f} {arena:>11}", flush=True)
@@ -158,24 +173,31 @@ def main():
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--warmup", type=int, default=150)
     parser.add_argument("--count", type=int, default=3000, help="measured pooled GETs per trial")
-    parser.add_argument("--fresh", type=int, default=750, help="measured fresh GETs per trial")
+    parser.add_argument("--fresh", type=int, help="fresh GETs per trial (750, or 450 with baseline)")
+    parser.add_argument("--baseline-feed", type=Path, help="also time an earlier zero package feed")
     parser.add_argument("--output", type=Path, help="save trials in execution order as CSV")
     args = parser.parse_args()
+    # With three clients, 6 x 3 x 900 fresh connections almost exhausts
+    # macOS's 16,384 ephemeral ports before sockets leave TIME_WAIT.
+    if args.fresh is None:
+        args.fresh = 450 if args.baseline_feed else 750
     if min(args.rounds, args.warmup, args.count, args.fresh) <= 0:
         parser.error("rounds and request counts must be positive")
     feed = Path(os.environ.get("ZERO_FEED", HERE.parents[1] / "sdk/feed")).resolve()
-    packages = list(feed.glob("ZeroCSharp.Sdk.*.nupkg"))
-    if len(packages) != 1:
-        parser.error(f"expected one ZeroCSharp.Sdk package in {feed}, run sdk/pack.sh first")
-    version = packages[0].stem[len("ZeroCSharp.Sdk."):]
-    for name in ("Http", "Pipelines"):
-        if not (feed / f"ZeroCSharp.{name}.{version}.nupkg").exists():
-            parser.error(f"missing ZeroCSharp.{name} {version} in {feed}")
+    version = feed_version(parser, feed)
+    if args.baseline_feed:
+        baseline = feed_version(parser, args.baseline_feed)
+        if baseline == version:
+            parser.error("use distinct package versions so NuGet can resolve both clients")
+        print(f"before: zero {baseline}")
     dotnet = subprocess.check_output(["dotnet", "--version"], text=True).strip()
     print(f"{platform.platform()}, {os.cpu_count()} CPUs, zero {version}, .NET SDK {dotnet}")
     results = []
     with tempfile.TemporaryDirectory() as root:
-        commands = build(Path(root), feed, version)
+        commands = build(Path(root) / "current", feed, version, ["zero", "net11"])
+        if args.baseline_feed:
+            commands.update(build(Path(root) / "old", args.baseline_feed.resolve(), baseline, ["before"]))
+        orders = list(permutations(commands))
         print("client mode   size framing   req/s   p50 us   p95 us   p99 us  heap B/op  arena B/op")
         # Spread each case over the whole run so changes in machine load
         # don't systematically favor one payload or framing.
@@ -183,7 +205,7 @@ def main():
         for i in range(args.rounds):
             for case in (reversed(CASES) if i % 2 else CASES):
                 count = args.fresh if case[0] == "fresh" else args.count
-                for name in (reversed(commands) if i % 2 else commands):
+                for name in orders[i % len(orders)]:
                     row = trial(name, commands[name], case, args.warmup, count)
                     groups[case, name].append(row)
                     results.append(dict(round=i + 1, **row))
