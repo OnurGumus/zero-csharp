@@ -5,53 +5,26 @@ index: 0
 
 # From .NET
 
-You already know the language. Zero mode compiles the C# you write for .NET (classes, generics,
-records, lambdas, pattern matching, spans) into a native program with no runtime under it. Most of
-the base class library you reach for is here under its .NET name, with .NET's results: `List<T>`,
-`Dictionary`, `string.Format`, `File`, `DateTime`, `Utf8JsonWriter`, `Task` and `async`.
+How much of a C# or F# application can you keep? Start with one part that you can test.
+The same C# and F# compilers can compile ordinary code against zero's libraries. The
+available APIs and the behavior of the native program determine what needs to change.
 
-So the first thing to know is that **ordinary .NET code works**. Write it the way you would for
-.NET, and it builds and runs. What changes is underneath, and three differences matter from the
-first day:
+1. [Check compatibility](check-compatibility.html) on an existing `.csproj` or `.fsproj`.
+   Find missing APIs, dependencies to check and places where a successful compile can hide a problem.
+2. [Your first port](first-port.html) follows a small word counter. Run it once, run it in
+   a loop, then give it a missing file. Choose C# or F# in any example.
+3. [Port a .NET program](port-a-dotnet-program.html) keeps a larger application running on
+   .NET while you move one component at a time.
+4. [What to use instead](what-to-use-instead.html) lists familiar APIs, replacements and
+   behavior that changes.
 
-1. **Nothing is freed for you.** There is no garbage collector: `new`, a string built with `+`, a
-   lambda that captures, all allocate memory that nothing gives back. A program that runs once and
-   ends doesn't care. A loop that runs for hours does, and that is where arenas come in: a block of
-   memory you free all at once. You add them where the program grows, not everywhere, and the
-   allocation report (`ZeroAllocationReport`) tells you where that is.
-2. **A `catch` block doesn't run.** `throw` works, and so do .NET's exceptions, but the code that
-   gets them back is `Catch.Run`, which returns the exception as a value. Without one, a `throw`
-   prints its message and ends the program.
-3. **There is no reflection.** Code that looks at types while running (`JsonSerializer` without a
-   context, `Activator.CreateInstance`, `GetProperties`) is written by a source generator at build
-   time instead, as NativeAOT already asks.
-```text
-  .NET                              zero mode
-  ----                              ---------
-  new List<string>()        ->      the same; nothing frees it
-  GC collects it later      ->      an arena frees it, when you add one
-  try { } catch (E e) { }   ->      var e = Catch.Run(() => { });
-  reflection, Emit          ->      source generators
-  LINQ, list.Where(...)     ->      the same (SDK 0.22.0+), or AsQuery()
-  Task.Run, async/await     ->      the same names, on fibers in one thread
-```
+## Three differences to try first
 
-## Where to go
+| What to try | What to look for |
+|---|---|
+| Run the same work many times | Without a garbage collector, temporary strings, collections and closures accumulate. Use an object scope when the work repeats. |
+| Give the program a missing file | Ordinary `catch` and synchronous `try/with` handlers are skipped. Use `Catch.Run` or return errors as values. |
+| Print or serialize a record | Zero mode has no runtime reflection. Select the fields explicitly or generate the code at build time. |
 
-Read these in order:
-
-1. [Your first port](first-port.html): a small .NET program built as it is, then given an object
-   scope for its loop and `Catch.Run` for its errors, each step a working program.
-2. [Port a .NET program](port-a-dotnet-program.html): move a bigger program in steps, with a
-   working program at each one: NativeAOT first, then one library at a time.
-3. [What to use instead](what-to-use-instead.html): the .NET types and habits you know, each with
-   what to use here and the page that explains it, and what compiles as in .NET but behaves
-   differently.
-
-And when you need them:
-
-- [Memory without a GC](../concepts/memory.html): why arenas, and how to give memory a lifetime.
-- [Recover from errors](../how-to/errors/recover-from-errors.html): `Catch.Run` where you would
-  write `try`/`catch`.
-- [Build for .NET](../how-to/platforms/build-for-dotnet.html): the same project as an ordinary .NET
-  program, for .NET's debugger and profilers.
+See [Memory without a GC](../concepts/memory.html), [Recover from errors](../how-to/errors/recover-from-errors.html)
+and [Build for .NET](../how-to/platforms/build-for-dotnet.html) for the details.

@@ -72,9 +72,6 @@ public partial struct Arena
 {
     public const nuint DefaultAlign = 16;
 
-    // The core library's nuint has no MaxValue.
-    static nuint MaxSize => ~(nuint)0;
-
     // 32 bytes, so block data starts 16-byte aligned behind malloc's pointer.
     struct Block
     {
@@ -766,7 +763,7 @@ public partial struct Arena
         if (ThreadsChecked && NeedsClaim())
             return AllocClaimed(size, align, zero);
         State* state = _state;
-        if (state == null || align == 0 || (align & (align - 1)) != 0)
+        if (state == null || !ValidAlign(align))
             return null;
 
         unsafe
@@ -776,7 +773,7 @@ public partial struct Arena
             {
                 // A block of its own, next to a guard page; then the block
                 // is full, so the next allocation gets one too.
-                if (size > MaxSize - align || AddBlock(state, size, align) == null)
+                if (!TryPaddedSize(size, align, out _) || AddBlock(state, size, align) == null)
                     return OutOfMemory(state, size);
                 p = state->Ptr;
                 state->Ptr = state->Current->End;
@@ -787,12 +784,12 @@ public partial struct Arena
                     memset(p, 0, size); // SAFETY: [p, p + size) lies inside the new block.
                 return p;
             }
-            if (!Fits(state, p, size))
+            if (!Fits(state->Ptr, p, state->Current->End, size))
             {
-                if (size > MaxSize - align)
+                // Worst-case padding in a fresh block.
+                if (!TryPaddedSize(size, align, out nuint needed))
                     return OutOfMemory(state);
 
-                nuint needed = size + align - 1; // worst-case padding in a fresh block
                 nuint normal = NextNormalSize(state);
                 // Under a limit, a normal block shrinks to what is left, so
                 // the request fails only if it doesn't fit in that.
@@ -841,14 +838,10 @@ public partial struct Arena
     /// <summary>Returns room for <paramref name="count"/> elements, or null on overflow or OOM.</summary>
     public T* AllocArray<T>(int count, nuint align = DefaultAlign, bool zero = true) where T : unmanaged
     {
-        if (count < 0)
+        if (!TryArrayBytes(count, (uint)sizeof(T), out nuint bytes))
             return null;
 
-        nuint elementSize = (nuint)sizeof(T);
-        if ((nuint)count > MaxSize / elementSize)
-            return null;
-
-        return (T*)Alloc((nuint)count * elementSize, OwnAlign<T>(align), zero);
+        return (T*)Alloc(bytes, OwnAlign<T>(align), zero);
     }
 
     /// <summary>Like AllocArray, wrapped in a span. Returns an empty span on failure.</summary>
@@ -875,19 +868,18 @@ public partial struct Arena
         if (ThreadsChecked && NeedsClaim())
             return TryExtendClaimed(allocation, oldSize, newSize);
         State* state = _state;
-        if (state == null || allocation == null || newSize < oldSize)
+        if (state == null)
             return false;
 
         unsafe
         {
             // Comparing addresses only; nothing is dereferenced through allocation.
-            byte* end = (byte*)allocation + oldSize;
-            nuint extra = newSize - oldSize;
-            if (end != state->Ptr || extra > (nuint)(state->Current->End - end))
+            Block* block = state->Current;
+            if (!CanExtend((byte*)allocation, oldSize, newSize, block->Start, state->Ptr, block->End))
                 return false;
 
-            state->Ptr = end + extra;
-            state->Used += extra;
+            state->Ptr = (byte*)allocation + newSize;
+            state->Used += newSize - oldSize;
             if (state->Used > state->PeakUsed)
                 state->PeakUsed = state->Used;
         }
@@ -2160,12 +2152,11 @@ public partial struct Arena
     // align: alignment of the data for a guard per allocation.
     static unsafe Block* AddBlock(State* state, nuint size, nuint align = 1)
     {
-        if (size > MaxSize - (nuint)sizeof(Block))
-            return null;
+        nuint bytes;
         unsafe
         {
             // SAFETY: callers pass a live state.
-            if (state->MaxCapacity != 0 && size > state->MaxCapacity - state->Capacity)
+            if (!TryBlockBytes(size, (nuint)sizeof(Block), state->Capacity, state->MaxCapacity, out bytes))
                 return null; // over the limit: leave the arena exactly as it was
         }
 
@@ -2216,7 +2207,7 @@ public partial struct Arena
         }
         else
         {
-            memory = (byte*)malloc((nuint)sizeof(Block) + size);
+            memory = (byte*)malloc(bytes);
             start = memory + sizeof(Block);
         }
         if (memory == null)
@@ -2643,14 +2634,4 @@ public partial struct Arena
             return next == 0 ? state->InitialSize : next;
         }
     }
-
-    static unsafe bool Fits(State* state, byte* p, nuint size)
-    {
-        byte* end;
-        unsafe { end = state->Current->End; }
-        return p <= end && size <= (nuint)(end - p);
-    }
-
-    static byte* AlignUp(byte* p, nuint align)
-        => (byte*)(((nuint)p + (align - 1)) & ~(align - 1));
 }
