@@ -1203,7 +1203,7 @@
   <Target Name="ZeroLayouts" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
           Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true' and '$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
-      <_ZeroLayoutUse Include="@(Compile)" Condition="Exists('%(Compile.FullPath)') and $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(Compile.FullPath)')), 'ExtendedLayout|(SizeOf|OffsetOf)\s*&lt;'))" />
+      <_ZeroLayoutUse Include="@(Compile)" Condition="Exists('%(Compile.FullPath)') and $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(Compile.FullPath)')), 'ExtendedLayout|SizeOf|OffsetOf'))" />
     </ItemGroup>
     <PropertyGroup Condition="'@(_ZeroLayoutUse)' != ''">
       <_ZeroLayoutsDir>$(IntermediateOutputPath)zero-layouts/</_ZeroLayoutsDir>

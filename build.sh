@@ -1190,7 +1190,7 @@ needs_generators() {
 }
 
 needs_layouts() {
-    grep -Eq 'ExtendedLayout|(SizeOf|OffsetOf)[[:space:]]*<' "$1"
+    grep -Eq 'ExtendedLayout|SizeOf|OffsetOf' "$1"
 }
 
 # Run before entering the build container, as for the source generators.

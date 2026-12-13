@@ -9,6 +9,7 @@ struct Point
 {
     public safe byte Tag;
     public safe long Value;
+    public static nint ValueOffset => Marshal.OffsetOf<Point>(nameof(Value));
 }
 
 [ExtendedLayout(ExtendedLayoutKind.CUnion)]
@@ -16,6 +17,7 @@ struct Either
 {
     public safe int Number;
     public safe float Real;
+    public static string SizeText => $"{Marshal.SizeOf<Either>()}";
 }
 
 [ExtendedLayout(ExtendedLayoutKind.CUnion)]
@@ -56,9 +58,9 @@ static class Program
             Point p = default;
             Console.WriteLine(sizeof(Point) + " " + (int)((byte*)&p.Value - (byte*)&p));
 #if UNION
-            Console.WriteLine(Marshal.SizeOf<Either>());
+            Console.WriteLine(Either.SizeText);
             Console.WriteLine((int)Marshal.OffsetOf<Either>(nameof(Either.Real)));
-            Console.WriteLine((int)Marshal.OffsetOf<Point>("Value"));
+            Console.WriteLine((int)Point.ValueOffset);
 #endif
         }
 #endif

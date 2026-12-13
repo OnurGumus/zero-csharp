@@ -36,10 +36,12 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
             return base.VisitStructDeclaration(node);
         }
 
-        var result = (StructDeclarationSyntax)base.VisitStructDeclaration(node)!;
+        // Bind member expressions on the original tree. Rewriting even one
+        // call detaches the result and changes its absolute source positions.
+        var members = VisitList(node.Members);
         var replacement = ParseAttributeArgumentList($"({Interop}LayoutKind.{(kind == 0 ? "Sequential" : "Explicit")})");
-        var original = result.AttributeLists.SelectMany(a => a.Attributes).Single(a => a.SpanStart == attribute.SpanStart);
-        result = result.ReplaceNode(original, Attribute(ParseName(Interop + "StructLayout"), replacement).WithTriviaFrom(original));
+        var result = node.ReplaceNode(attribute, Attribute(ParseName(Interop + "StructLayout"), replacement)
+            .WithTriviaFrom(attribute)).WithMembers(members);
         if (kind == 0) return result;
         var offset = AttributeList(SingletonSeparatedList(Attribute(ParseName(Interop + "FieldOffset"), ParseAttributeArgumentList("(0)"))));
         return result.ReplaceNodes(result.Members.OfType<FieldDeclarationSyntax>()
@@ -63,11 +65,19 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
             {
                 // Avoid linking Type.Of and equality into a 6502 program just
                 // to distinguish the two non-blittable scalars.
-                if (type.SpecialType == SpecialType.System_Boolean) return ParseExpression("4").WithTriviaFrom(node);
-                if (type.SpecialType == SpecialType.System_Char) return ParseExpression("1").WithTriviaFrom(node);
-                narrow.Field(type, false);
-                wide.Field(type, false);
-                return ParseExpression($"global::System.Runtime.CompilerServices.Unsafe.{name}()").WithTriviaFrom(node);
+                // Keep an int-valued call, since replacing it with a literal
+                // can change overload resolution. Parentheses protect the
+                // alias qualifier from the format colon in interpolations.
+                string sizeOf;
+                if (type.SpecialType == SpecialType.System_Boolean) sizeOf = "SizeOf<int>";
+                else if (type.SpecialType == SpecialType.System_Char) sizeOf = "SizeOf<byte>";
+                else
+                {
+                    narrow.Field(type, false);
+                    wide.Field(type, false);
+                    sizeOf = name.ToString();
+                }
+                return ParseExpression($"(global::System.Runtime.CompilerServices.Unsafe.{sizeOf}())").WithTriviaFrom(node);
             }
             if (model.GetConstantValue(node.ArgumentList.Arguments.Single().Expression).Value is not string field)
                 throw new ArgumentException("use a constant field name such as nameof(Point.X)");
