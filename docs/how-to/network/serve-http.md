@@ -25,7 +25,9 @@ add the following reference.
 ## Map a route
 
 Import `Microsoft.AspNetCore.Builder` and `Microsoft.AspNetCore.Http`.
-Register handlers before starting the server.
+Register handlers before starting the server. Create the handler delegates
+and any state they capture in storage that lives as long as the app.
+The app owns its route data, adapters and listening socket.
 
 <!-- sample: sdk/test/fixtures/httpserver/Program.cs server -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"

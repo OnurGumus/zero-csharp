@@ -92,6 +92,33 @@ static class Program
         Raw(port, "HEAD /meta HTTP/1.0\r\n\r\n", "200");
     }
 
+    static void TemporaryConfiguration()
+    {
+        using var app = WebApplication.Create();
+        Func<string> hello = () => "hello";
+        Func<HttpContext, IResult> custom = ctx => Results.Text(ctx.Request.RouteValues["id"]);
+        Arena temporary = Arena.Create();
+        Task running;
+        unsafe
+        {
+            // SAFETY: the handlers live outside this scope. The app must
+            // own the parsed routes, adapters, socket and worker tasks.
+            using (temporary.OpenObjectScope())
+            {
+                app.MapGet(new string("/hello".AsSpan()), hello);
+                app.Map(new string("GET".AsSpan()), new string("/test/{id}".AsSpan()), custom);
+                running = app.RunAsync(IPAddress.Parse("127.0.0.1"), 0);
+            }
+            temporary.Destroy();
+        }
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        string url = "http://127.0.0.1:" + app.Port;
+        Check(client.GetStringAsync(url + "/hello").Result == "hello", "adapter lifetime");
+        Check(client.GetStringAsync(url + "/test/abc").Result == "abc", "route lifetime");
+        app.Stop();
+        running.Wait();
+    }
+
     static async Task Timeouts()
     {
         using var app = WebApplication.Create();
@@ -190,6 +217,7 @@ static class Program
         Check(await client.GetStringAsync(url + "/slow") == "async", "recovery");
         app.Stop();
         await running;
+        TemporaryConfiguration();
         await Timeouts();
         Console.WriteLine("C# server passed");
     }

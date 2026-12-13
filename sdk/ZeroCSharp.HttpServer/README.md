@@ -26,7 +26,8 @@ Read headers, query parameters and route values on `ctx.Request`. Use
 `Results.Text`, `Results.Bytes` or `Results.Json` to send a response.
 `ReadFromJson` and `Results.Json` take source-generated `JsonTypeInfo<T>`.
 
-Each request has its own object scope. Finish all work using request data
+Keep the supplied handler delegates and their captured state alive for the
+lifetime of the application. Each request has its own object scope. Finish all work using request data
 before returning. To save a value, copy it into storage that outlives the
 request. Never keep a request object or its strings in a field or background task.
 

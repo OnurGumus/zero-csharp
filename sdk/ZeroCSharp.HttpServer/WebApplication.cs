@@ -9,10 +9,12 @@ namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>Registers routes and serves one HTTP request per connection.
 /// Handlers share one thread. Finish all work with request data before returning.</summary>
-public sealed class WebApplication : IDisposable
+public sealed class WebApplication : IDisposable, IHasCollectionHome
 {
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
     readonly List<Route> _routes = new();
-    TcpListener _listener;
     Socket _server;
     bool _stopped;
     int _limit = 1024 * 1024;
@@ -59,25 +61,39 @@ public sealed class WebApplication : IDisposable
     void Configuring()
     {
         if (_stopped) throw new ObjectDisposedException(nameof(WebApplication));
-        if (_listener != null) throw new InvalidOperationException("The server has already started.");
+        if (_server != null) throw new InvalidOperationException("The server has already started.");
     }
+
+    // Construct the adapter in a separate method. Otherwise the compiler
+    // can allocate the closure at method entry, before we enter _home.
+    static Func<HttpContext, IResult> Adapt(Func<string> handler) =>
+        _ => Results.Text(handler());
+    static Func<HttpContext, IResult> Adapt(Func<IResult> handler) =>
+        _ => handler();
+    static Func<HttpContext, IResult> Adapt(Func<HttpContext, string> handler) =>
+        context => Results.Text(handler(context));
+    static Func<HttpContext, IResult> Adapt(Func<HttpContext, Task<IResult>> handler) =>
+        context => handler(context).Result;
 
     public WebApplication MapGet(string pattern, Func<string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return Map("GET", pattern, _ => Results.Text(handler()));
+        using var home = _home.Enter();
+        return Map("GET", pattern, Adapt(handler));
     }
 
     public WebApplication MapGet(string pattern, Func<IResult> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return Map("GET", pattern, _ => handler());
+        using var home = _home.Enter();
+        return Map("GET", pattern, Adapt(handler));
     }
 
     public WebApplication MapGet(string pattern, Func<HttpContext, string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return Map("GET", pattern, context => Results.Text(handler(context)));
+        using var home = _home.Enter();
+        return Map("GET", pattern, Adapt(handler));
     }
 
     public WebApplication MapGet(string pattern, Func<HttpContext, IResult> handler) =>
@@ -86,7 +102,8 @@ public sealed class WebApplication : IDisposable
     public WebApplication MapGet(string pattern, Func<HttpContext, Task<IResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return Map("GET", pattern, context => handler(context).Result);
+        using var home = _home.Enter();
+        return Map("GET", pattern, Adapt(handler));
     }
 
     public WebApplication MapPost(string pattern, Func<HttpContext, IResult> handler) =>
@@ -95,7 +112,8 @@ public sealed class WebApplication : IDisposable
     public WebApplication MapPost(string pattern, Func<HttpContext, Task<IResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return Map("POST", pattern, context => handler(context).Result);
+        using var home = _home.Enter();
+        return Map("POST", pattern, Adapt(handler));
     }
 
     public WebApplication MapPut(string pattern, Func<HttpContext, IResult> handler) =>
@@ -112,6 +130,10 @@ public sealed class WebApplication : IDisposable
         Configuring();
         if (!Http11.Token(method)) throw new ArgumentException("Invalid HTTP method.");
         ArgumentNullException.ThrowIfNull(handler);
+        using var home = _home.Enter();
+        // Route retains the method and freshly split segments. The
+        // caller owns the handler and any state it captures.
+        if (home.Changed) method = new string(method.AsSpan());
         var route = new Route(method, pattern, handler);
         foreach (var other in _routes)
             if (route.ConflictsWith(other)) throw new ArgumentException("Duplicate route.");
@@ -125,9 +147,10 @@ public sealed class WebApplication : IDisposable
     public Task RunAsync(IPAddress address, int port)
     {
         Configuring();
+        using var home = _home.Enter();
+        // Retain only the bound socket, never the caller's address.
         var listener = new TcpListener(address, port);
         listener.Start();
-        _listener = listener;
         _server = listener.Server;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var workers = new Task[_workers];
@@ -141,7 +164,8 @@ public sealed class WebApplication : IDisposable
     public void Stop()
     {
         _stopped = true;
-        _listener?.Stop();
+        _server?.Close();
+        _server = null;
     }
 
     public void Dispose() => Stop();
