@@ -516,7 +516,9 @@ namespace System.Runtime.CompilerServices
                 nint seen = Volatile.Read(ref context->cctorMethodAddress);
                 if (seen == 0 || seen == mine)
                     break;   // run, or running on this core
-                if (seen <= 2)
+                // Generic constructors can have bit 31 set (a fat function
+                // pointer). Only 1 and 2 are core markers.
+                if ((nuint)seen <= 2)
                 {
                     // Running on the other core: wait, unless it waits for
                     // a constructor this core runs. The exchange orders the
@@ -737,7 +739,7 @@ namespace System.Runtime.CompilerServices
             // Started before the first Fiber.Spawn, by RunOrWait's own code,
             // which keeps 1 + its core's number there while it runs: as
             // there, the same core goes on, the other waits.
-            if (constructor <= 2)
+            if ((nuint)constructor <= 2)
             {
                 Unlock();
                 if (constructor != 1 + Platform.zero_core_number())

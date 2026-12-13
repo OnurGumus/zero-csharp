@@ -153,6 +153,7 @@ ALL_SAMPLES=(
     Pipe
     WordCount
     Env
+    GenericStatics
     Simd
     Kernels
     Strings
@@ -262,6 +263,7 @@ DOS_SAMPLES=(
     RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     StringFuzz
     QuizStep1
@@ -433,6 +435,7 @@ ARM_SAMPLES=(
     RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     QuizStep1
     QuizStep2
@@ -519,6 +522,7 @@ R4_SAMPLES=(
     RandomApi
     Pipe
     Env
+    GenericStatics
     QuizStep1
     QuizStep2
     QuizStep3
