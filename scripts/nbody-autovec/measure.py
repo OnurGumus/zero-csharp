@@ -50,7 +50,7 @@ def main():
     parser.add_argument("--steps", type=int, default=50_000_000)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--fsharp", action="store_true", help="Include F# scalar and LLVM builds")
-    parser.add_argument("--rust", type=Path, help="Optional NBodyLab Rust executable")
+    parser.add_argument("--rust", type=Path, help="Path to the optional bench.rs executable")
     args = parser.parse_args()
     if args.rounds < 1 or not 1 <= args.steps <= 2_147_483_647:
         parser.error("Use positive rounds and a positive Int32 step count")

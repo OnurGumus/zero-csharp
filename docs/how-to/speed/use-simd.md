@@ -132,6 +132,12 @@ time bin/mac/NBody 50000000 scalar
 Both runs print the initial energy `-0.169075164` and the final energy
 `-0.169059907`. For Linux use `./build.sh NBody` and `bin/NBody`.
 
+To see which interactions LLVM can pair automatically, try the
+[C# and F# N-body experiment](https://github.com/OnurGumus/zero-csharp/tree/master/scripts/nbody-autovec)
+on Apple Silicon. It measures the same scalar loops with vectorization
+enabled and disabled, then checks the result against the scalar sample.
+The experiment uses a separate build step.
+
 ## Know what `IsSupported` means here
 
 When bflat compiles for a target, it replaces `IsSupported` with `true` or `false` according to the

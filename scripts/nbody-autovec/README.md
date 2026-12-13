@@ -28,11 +28,23 @@ scripts/nbody-autovec/run.sh --fsharp
 python3 scripts/nbody-autovec/measure.py --fsharp --rounds 5
 ```
 
-Both commands accept an optional `--rust /path/to/rust` for the separate
-NBodyLab comparison. The runner calls that binary with `fixed STEPS` and
-expects a timer, both energies and the 30 position and velocity bit patterns
-in hexadecimal. It measures the same process wall time for every variant,
-including startup, the two payload copies in the LLVM variants and output.
+For the optional Rust comparison, compile [`bench.rs`](bench.rs) once.
+This reconstructs the five-body workload from the sample. The original
+source from [issue 408](https://github.com/OnurGumus/zero-csharp/issues/408)
+was unavailable. The comparison used rustc 1.98.1.
+
+```sh
+mkdir -p bin/nbody-autovec
+rustc -C target-cpu=native -C opt-level=3 -C lto=fat -C codegen-units=1 \
+    scripts/nbody-autovec/bench.rs -o bin/nbody-autovec/rust
+scripts/nbody-autovec/run.sh --fsharp --rust bin/nbody-autovec/rust
+```
+
+Both `run.sh` and `measure.py` accept `--rust PATH`.
+The runner uses the fixed-size array entry point and checks the two energies
+and all 30 position and velocity bit patterns. It measures wall time for
+every variant, including process startup, the two payload copies in the
+LLVM variants and output. The internal Rust timer is ignored.
 
 ## What to compare
 
@@ -45,12 +57,13 @@ including startup, the two payload copies in the LLVM variants and output.
 | fs-scalar | F# array loops | bflat native |
 | fs-unroll | Same F# loops, specialized and unrolled, vectorizers disabled | LLVM |
 | fs-auto | Same unrolled F# input, vectorizers enabled | LLVM |
+| rust | Fixed array of five bodies | rustc |
 
 Compare **auto** with **unroll** to isolate vectorization. Comparing with
 **scalar** includes switching backends and specializing the array length.
 The driver checks the two-body fallback and rejects fallback for the timed
-system. The runner checks both energies and all 35 double bit patterns against
-scalar at 0, 1, 10, 10,000 and 1,000,000 steps and in every timed run.
+system. The C# and F# runs check both energies and all 35 double bit patterns
+against the C# scalar loop at 0, 1, 10, 10,000 and 1,000,000 steps and in every timed run.
 It rotates the order between rounds and reports the median.
 
 ## F# comparison

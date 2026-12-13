@@ -1,6 +1,7 @@
 // Compiled alongside a temporary partial copy of samples/NBody.cs.
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace NBodySample;
 
@@ -60,7 +61,11 @@ public static partial class Program
         {
             case "scalar": Reference(bodies, steps); break;
 #if !FSHARP
-            case "manual": Advance(bodies, steps); break;
+            case "manual":
+                if (bodies.Length != 5 || !Vector128.IsHardwareAccelerated)
+                    return 4;
+                AdvanceFive(bodies, steps);
+                break;
 #endif
             case "auto":
             case "unroll":
