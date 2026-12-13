@@ -69,7 +69,7 @@ let fsharp defines file source =
             match path with
             | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
               SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ ->
-                id.idText = "task" || id.idText = "async"
+                id.idText = "task" || id.idText = "backgroundTask" || id.idText = "async"
             | SyntaxNode.SynMatchClause (SynMatchClause(resultExpr = body)) :: outer ->
                 contains body && handledByBuilder handler outer
             | SyntaxNode.SynExpr parent :: outer ->
