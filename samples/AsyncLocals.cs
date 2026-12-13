@@ -125,6 +125,30 @@ public static class Program
     }
 #endif
 
+    // An invalid callback must not retain a captured map after the caller
+    // clears its local. DebugChecks catches even an unreachable share.
+    static void NullContinuation()
+    {
+        bool before = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        var local = new AsyncLocal<object>();
+        Arena arena = Arena.Create(1024, "null continuation");
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); }
+        using (objects)
+            local.Value = new object();
+        var pending = new TaskCompletionSource<int>();
+        Check(Catch.Run(() => Task.CompletedTask.GetAwaiter().OnCompleted(null))
+            is ArgumentNullException, "null callback on completed task");
+        Check(Catch.Run(() => pending.Task.GetAwaiter().OnCompleted(null))
+            is ArgumentNullException, "null callback on pending task");
+        Check(Catch.Run(() => Task.Yield().GetAwaiter().UnsafeOnCompleted(null))
+            is ArgumentNullException, "null yield callback");
+        local.Value = null;
+        unsafe { arena.Destroy(); } // SAFETY: no callback was registered
+        Arena.DebugChecks = before;
+    }
+
     public static async Task<int> Main()
     {
         Check(s_id.Value == 0 && s_name.Value == null, "defaults");
@@ -175,6 +199,7 @@ public static class Program
 #if ZERO_DOTNET
         await Suppressed();
 #endif
+        NullContinuation();
         Out.Line(s_failures == 0 ? "async locals ok" : "async locals failed");
         return s_failures;
     }

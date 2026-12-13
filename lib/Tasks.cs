@@ -1721,8 +1721,17 @@ namespace System.Runtime.CompilerServices
             // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
             static readonly Action<Action> s_yieldThenRun = static c => { Fiber.Yield(); c(); };
 
-            public void OnCompleted(Action continuation) => Fiber.Spawn(continuation, s_yieldThenRun);
-            public void UnsafeOnCompleted(Action continuation) => Fiber.SpawnDetached(continuation, s_yieldThenRun);
+            public void OnCompleted(Action continuation)
+            {
+                ArgumentNullException.ThrowIfNull(continuation);
+                Fiber.Spawn(continuation, s_yieldThenRun);
+            }
+
+            public void UnsafeOnCompleted(Action continuation)
+            {
+                ArgumentNullException.ThrowIfNull(continuation);
+                Fiber.SpawnDetached(continuation, s_yieldThenRun);
+            }
         }
     }
 
@@ -2117,6 +2126,8 @@ namespace System.Runtime.CompilerServices
 
         internal static void OnCompleted(Task task, Action continuation, bool capture = true)
         {
+            // Reject before the observer acquires a share of the current map.
+            ArgumentNullException.ThrowIfNull(continuation);
             var observer = new ActionObserver(continuation, capture);
             if (task.IsCompleted)
                 observer.Completed(task);
