@@ -18,7 +18,7 @@
 
 const utf16 = new TextDecoder('utf-16le');
 
-export async function load(url, { log = console.log } = {}) {
+export async function load(url, { log = console.log, http } = {}) {
   let memory, exports;
   const nodes = [null];      // handle -> node; 0 is "none"
   const owners = [null];     // handle -> the element instance that made it
@@ -58,7 +58,17 @@ export async function load(url, { log = console.log } = {}) {
   // error is thrown once the queue is empty.
   let busy = false;
   const waiting = [];
+  // With the optional Fetch imports an export can pause in the middle
+  // of a call. Serialize those calls until each Promise settles, including
+  // reactions queued while the browser was waiting for a response.
+  let turn = http && Promise.resolve();
+  const after = (result, next) => http ? result.then(next) : next(result);
   function enter(call) {
+    if (http) {
+      const result = turn.then(call);
+      turn = result.catch(error => console.error(error));
+      return result;
+    }
     waiting.push(call);
     if (busy) return;
     busy = true;
@@ -77,7 +87,7 @@ export async function load(url, { log = console.log } = {}) {
   // The module drops its instance and the element's handles go back.
   const finish = (instance, owner) => {
     owner.live = false;
-    if (instance >= 0) exports.zero_disconnected(instance);
+    if (instance >= 0) return after(exports.zero_disconnected(instance), () => release(owner));
     release(owner);
   };
 
@@ -96,17 +106,18 @@ export async function load(url, { log = console.log } = {}) {
           enter(() => {
             if (!this.isConnected) { this.zeroInstance = undefined; return; }
             const owner = { live: true, handles: [] };
-            const instance = exports.zero_connected(kind, handle(this, owner), handle(root, owner));
-            if (!this.isConnected) {
-              // Removed while zero_connected ran (by a listener of an event
-              // it sent): disconnectedCallback saw null and left it to us.
-              this.zeroInstance = undefined;
-              root.replaceChildren();
-              finish(instance, owner);
-              return;
-            }
-            this.zeroInstance = instance;
-            this.zeroOwner = owner;
+            const connected = exports.zero_connected(kind, handle(this, owner), handle(root, owner));
+            return after(connected, instance => {
+              if (!this.isConnected) {
+                // Removed while zero_connected ran (by a listener of an event
+                // it sent): disconnectedCallback saw null and left it to us.
+                this.zeroInstance = undefined;
+                root.replaceChildren();
+                return finish(instance, owner);
+              }
+              this.zeroInstance = instance;
+              this.zeroOwner = owner;
+            });
           });
         }
         disconnectedCallback() {
@@ -136,7 +147,7 @@ export async function load(url, { log = console.log } = {}) {
     listen(h, typeP, typeN, callback) {
       const owner = owners[h];
       nodes[h].addEventListener(text(typeP, typeN), () => {
-        if (owner.live) enter(() => { if (owner.live) exports.zero_event(callback); });
+        if (owner.live) enter(() => { if (owner.live) return exports.zero_event(callback); });
       });
     },
     dispatch(h, typeP, typeN, detail) {
@@ -190,10 +201,19 @@ export async function load(url, { log = console.log } = {}) {
   const { instance } = await WebAssembly.instantiateStreaming(response, {
     wasi_snapshot_preview1: stub(wasi),
     'zero-dom': dom,
+    'zero-http': http?.(() => memory) ?? {},
   });
   exports = instance.exports;
   memory = exports.memory;
   exports._initialize?.();
-  enter(() => exports.zero_start());
+  if (http) {
+    exports = Object.fromEntries(Object.entries(exports).map(([name, value]) =>
+      [name, typeof value === 'function' ? WebAssembly.promising(value) : value]));
+    await enter(() => exports.zero_start());
+    return Object.fromEntries(Object.entries(exports).map(([name, value]) =>
+      [name, typeof value === 'function' ? (...args) => enter(() => value(...args)) : value]));
+  } else {
+    enter(() => exports.zero_start());
+  }
   return exports;
 }

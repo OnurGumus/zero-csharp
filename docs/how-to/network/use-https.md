@@ -9,10 +9,10 @@ A plain TCP connection hides nothing: anyone on the way can read it, change it, 
 the server. HTTPS and most other protocols on the internet put TLS between the program and the
 connection. TLS encrypts what goes through, and the server proves who it is with a certificate.
 
-In .NET you would reach for `HttpClient`, which does all of this for you. **There is no
-`HttpClient` here.** What there is, is the layer under it: `SslStream`, with .NET's API. Wrap a
-connection's stream in it, authenticate, then read and write as usual, and write the HTTP request
-yourself ([below](#no-httpclient-write-the-request)):
+For HTTP requests, [ZeroCSharp.Http](../libraries/optional-libraries.html#http-and-https)
+provides `HttpClient`. To speak another protocol over TLS or control the bytes on the wire,
+wrap the connection in `SslStream`, authenticate, then read and write as usual. This example
+[writes the HTTP request directly](#write-the-request).
 
 ```
   your program ── SslStream ── NetworkStream ── TCP ── the server
@@ -40,14 +40,14 @@ if (!tls.TryAuthenticateAsClient(options, out string error))
 After that, `tls.Write` sends encrypted and `tls.Read` returns what the server sent, until it
 closes. `samples/Https.cs` fetches a page this way: `./run.sh Https github.com /`.
 
-## No HttpClient: write the request
+## Write the request
 
 HTTP/1.1 is text: a request line, headers, an empty line. For a `GET`, that is a few lines to write
 and a loop to read the answer:
 
 <!-- sample: samples/Https.cs https-request -->
 ```csharp
-// No HttpClient: write the HTTP/1.1 request yourself, then read
+// Write the HTTP/1.1 request directly to the TLS stream, then read
 // the response until the server closes the connection.
 string request = $"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
     + "User-Agent: zero-csharp\r\nConnection: close\r\n\r\n";

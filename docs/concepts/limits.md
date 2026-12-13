@@ -23,7 +23,7 @@ libraries to `lib/`'s.
 | The thread pool | `Task.Run` starts a fiber on the same thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
 | Generic variance | Implicit interface calls work by default except on C64, Commander X16 and Uno R4. Runtime casts that need variance still stop the program. | [Enable variant dispatch](what-works.html#casts-and-variance), use the exact type or call `list.Cast<object>()` |
 | Boxing a `Nullable<T>` (`object o = (int?)5`) | Stops the program | Keep it unboxed; test `HasValue` |
-| `HttpClient` | Not there | [`SslStream`](../how-to/network/use-https.html) over a `TcpClient` |
+| `HttpClient` | Buffered requests and responses, no connection pooling | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) or [`SslStream`](../how-to/network/use-https.html) |
 | `PriorityQueue`, `LinkedList`, `SortedDictionary` | Not there; `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` are | `ArenaPriorityQueue`, `ArenaLinkedList` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
 | `Avx2.IsSupported` checked at run time | A constant, decided when building | `ZeroInstructionSet` (`-m`): [Use SIMD](../how-to/speed/use-simd.html) |
 | Time zones other than the system's | No time zone database | UTC and the local zone ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |

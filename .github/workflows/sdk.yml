@@ -304,6 +304,8 @@ jobs:
           ZERO_PAYLOAD_PREBUILT=1 sdk/pack.sh
           # F# projects on ZeroTarget=dotnet need it (pack.sh leaves it out without the .NET SDK 11).
           ls sdk/feed/ZeroCSharp.Dotnet.[0-9]*.nupkg sdk/feed/ZeroCSharp.Dotnet.Net.[0-9]*.nupkg
+      - name: Check compression and ZIP against .NET 11
+        run: dotnet run --project sdk/test/compression-check/driver -c Release
       - uses: actions/upload-artifact@v4
         with:
           name: feed

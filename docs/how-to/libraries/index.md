@@ -5,6 +5,7 @@ index: 12
 
 # Libraries and interop
 
+- [Compression, caching and HTTP](optional-libraries.html) in C# and F# with optional NuGet packages.
 - [Create a reusable library](create-a-library.html): a folder in `libs/` that every program can use,
   how it's built, and how to design its API for zero mode.
 - [Build a native library](build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET

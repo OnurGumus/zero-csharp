@@ -70,9 +70,10 @@ jobs:
           files = open(sys.argv[1]).read().splitlines()
           code = [f for f in files if not any(re.fullmatch(p, f) for p in ignored)]
           print("code=" + ("true" if code or not files else "false"), flush=True)
-          # The proofs read zerocore, the specs and the F# core they build,
-          # and the root Directory.Build.props both compile with.
-          proved = [r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
+          # The proofs read zerocore, the specs, optional package contracts,
+          # the F# core and the root Directory.Build.props.
+          proved = [r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",
+                    r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
                     r"\.github/workflows/test\.yml"]
           prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
           print("prove=" + ("true" if prove or not files else "false"), flush=True)
@@ -894,8 +895,8 @@ jobs:
 
   # The Z3 proofs of zerocore's integer, span and contract code
   # (scripts/prove/check.sh), one zerocore build each, as check.sh's variants
-  # are: the fallbacks differ per target. Run when zerocore, the specs or the
-  # F# core change, and on master. A proof that fails, is skipped or runs out
+  # are: the fallbacks differ per target. Run when a proof input changes
+  # and on master. A proof that fails, is skipped or runs out
   # of time fails the job. Needs no bflat.
   prove:
     needs: changes

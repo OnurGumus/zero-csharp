@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup Condition="'$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page'">
+    <ZeroPageFile Include="$(MSBuildThisFileDirectory)../web/zero-http.js" />
+  </ItemGroup>
+</Project>
