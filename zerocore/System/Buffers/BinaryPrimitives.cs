@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Threading;
 
 namespace System.Buffers.Binary
 {
@@ -19,10 +18,6 @@ namespace System.Buffers.Binary
     // add a byte swap.
     public static unsafe class BinaryPrimitives
     {
-#if WASM
-        private static int s_zero; // never written: always 0
-#endif
-
         // The compiler turns these into the processor's byte-swap instruction
         // (bswap, rev). Not in the WASM build, which DOS shares: LLVM's bswap
         // is a 486 instruction, and DOS programs must run on a 386.
@@ -36,7 +31,10 @@ namespace System.Buffers.Binary
 #endif
         public static sbyte ReverseEndianness(sbyte value) => value;
 
-#if !WASM
+#if WASM
+        // Keep the two half-word swaps separate in the 32-bit overload below.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+#else
         [Intrinsic]
 #endif
         public static ushort ReverseEndianness(ushort value) => (ushort)((value >> 8) + (value << 8));
@@ -52,15 +50,10 @@ namespace System.Buffers.Binary
         public static uint ReverseEndianness(uint value)
         {
 #if WASM
-            // LLVM recognizes a byte swap written any usual way and emits
-            // bswap. A shift count it can't see as a constant stops that: a
-            // volatile read of a static field (one of a local is optimized
-            // into a plain value before LLVM sees it).
-            // Every shift needs it: from (value << 24) | (value >> 24) alone,
-            // LLVM still makes a bswap of the outer bytes.
-            int eight = 8 + Volatile.Read(ref s_zero);
-            int twentyFour = 3 * eight;
-            return (value << twentyFour) | ((value & 0xFF00u) << eight) | ((value >> eight) & 0xFF00u) | (value >> twentyFour);
+            // A single 32-bit byte swap lets LLVM emit bswap, which needs a 486.
+            // A 386 can swap the bytes in each 16-bit half with a rotate.
+            return ((uint)ReverseEndianness((ushort)value) << 16)
+                | ReverseEndianness((ushort)(value >> 16));
 #else
             return BitOperations.RotateRight(value & 0x00FF00FFu, 8) + BitOperations.RotateLeft(value & 0xFF00FF00u, 8);
 #endif
