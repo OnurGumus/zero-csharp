@@ -324,18 +324,6 @@ public static class Program
             case "native-out-of-memory": NativeOutOfMemory(); break;
             case "native-bad-alignment": NativeBadAlignment(); break;
             case "native-aligned-overflow": NativeAlignedOverflow(); break;
-            case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
-            case "pages-exception-after-reset": PagesExceptionAfterReset(); break;
-            case "pages-object-after-scope": PagesObjectAfterScope(); break;
-            case "pages-field-after-scope": PagesFieldAfterScope(); break;
-            case "pages-span-after-scope": PagesSpanAfterScope(); break;
-            case "pages-scratch-pointer": PagesScratchPointer(); break;
-            case "pages-after-destroy": PagesAfterDestroy(); break;
-            case "pages-arena-after-destroy": PagesArenaAfterDestroy(); break;
-            case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
-            case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
-            case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
-            case "pages-underrun": PagesUnderrun(); break;
             case "arena-leak": ArenaLeak(); break;
             case "heap-allocation": HeapAllocation(); break;
             case "format-overflow": FormatOverflow(); break;
@@ -350,6 +338,10 @@ public static class Program
             case "big-date-too-long": DateTooLong(Opaque(1 << 19)); break;
             case "byte-count-too-large": ByteCountTooLarge(Opaque(0x40000000)); break;
             default:
+                // Guard pages need a 64-bit address space. Smaller targets
+                // such as the Uno R4 can leave all these cases out of flash.
+                if (IntPtr.Size == 8 && RunGuardPageCase(args[0]))
+                    break;
                 Console.WriteLine("Unknown case");
                 return 0;
         }
@@ -1325,6 +1317,27 @@ public static class Program
 
     // The GuardPages cases use freed memory in ways nothing else notices:
     // without guard pages each of them reads its old data and carries on.
+
+    static bool RunGuardPageCase(string name)
+    {
+        switch (name)
+        {
+            case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
+            case "pages-exception-after-reset": PagesExceptionAfterReset(); break;
+            case "pages-object-after-scope": PagesObjectAfterScope(); break;
+            case "pages-field-after-scope": PagesFieldAfterScope(); break;
+            case "pages-span-after-scope": PagesSpanAfterScope(); break;
+            case "pages-scratch-pointer": PagesScratchPointer(); break;
+            case "pages-after-destroy": PagesAfterDestroy(); break;
+            case "pages-arena-after-destroy": PagesArenaAfterDestroy(); break;
+            case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
+            case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
+            case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "pages-underrun": PagesUnderrun(); break;
+            default: return false;
+        }
+        return true;
+    }
 
     static void PagesPointerAfterReset()
     {
