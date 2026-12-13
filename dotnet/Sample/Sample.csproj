@@ -23,6 +23,7 @@
   <ItemGroup>
     <Compile Include="../../samples/$(SampleFile).cs" />
     <Compile Include="ZeroStartup.cs" />
+    <RuntimeHostConfigurationOption Include="Zero.UseThisThreadForContinuations" Value="true" />
     <!-- Llama's model, as C# (scripts/llama-model-cs.sh, as build.sh). -->
     <Compile Include="../../bin/gen/Stories260K.cs" Condition="'$(Sample)' == 'Llama'" />
     <!-- The Kanban page's rules and HTML, which KanbanRules tests (build.sh's sample_sources). -->
