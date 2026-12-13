@@ -95,6 +95,10 @@ public static class Program
     public static void Main()
     {
         // Values of the wrong kind, at the top and deep down.
+        byte[] bad = Encoding.UTF8.GetBytes("{\"Name\":\"x\"}");
+        bad[9] = 0xff;
+        Try("bad UTF-8", () => JsonSerializer.Deserialize(bad.AsSpan(), ErrorsJson.Default.Person));
+        Read("{\"Name\":\"\\uD800\"}", ErrorsJson.Default.Person);
         Read("{\"Name\":1}", ErrorsJson.Default.Person);
         Read("{\"Age\":\"7\"}", ErrorsJson.Default.Person);
         Read("{\"Age\":7.5}", ErrorsJson.Default.Person);

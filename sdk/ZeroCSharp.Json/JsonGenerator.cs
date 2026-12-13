@@ -781,7 +781,7 @@ namespace ZeroCSharp.Json
                         Line(read, d + 1, $"var dictionary = new {CurrentType}();");
                         Line(read, d + 1, $"while (reader.Read() && reader.TokenType != {Json}JsonTokenType.EndObject)");
                         Line(read, d + 1, "{");
-                        Line(read, d + 2, "string key = reader.GetString();");
+                        Line(read, d + 2, "string key = state.ReadPropertyName(ref reader);");
                         Line(read, d + 2, "state.Push(key);");
                         Line(read, d + 2, "reader.Read();");
                         Line(read, d + 2, $"dictionary[key] = {ReadValue(entry.Element!)};");
@@ -939,7 +939,7 @@ namespace ZeroCSharp.Json
                         Line(read, d + 1, $"while (reader.Read() && reader.TokenType != {Json}JsonTokenType.EndObject)");
                         Line(read, d + 1, "{");
                         Line(read, d + 2, "int index = state.Match(ref reader, _names);");
-                        Line(read, d + 2, "state.Push(index >= 0 ? _names[index] : reader.GetString());");
+                        Line(read, d + 2, "state.Push(index >= 0 ? _names[index] : state.ReadPropertyName(ref reader));");
                         Line(read, d + 2, "reader.Read();");
                         Line(read, d + 2, "switch (index)");
                         Line(read, d + 2, "{");

@@ -72,6 +72,8 @@ jobs:
             sdk/test/fixtures/optional
             sdk/test/fixtures/optionalfs
             sdk/test/fixtures/http
+            sdk/test/fixtures/httpserver
+            sdk/test/fixtures/httpserverfs
           persist-credentials: false
       - name: Restore and run the optional packages
         env:
@@ -80,7 +82,9 @@ jobs:
           fixtures=release-fixtures/sdk/test/fixtures
           # Releases before 0.23.0 have no optional packages.
           if [ "$(printf '%s\n' 0.23.0 "$VERSION" | sort -V | head -1)" = 0.23.0 ]; then
-            for app in optional http optionalfs; do
+            apps=(optional http optionalfs)
+            if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
+            for app in "${apps[@]}"; do
               cp -R "$fixtures/$app" "$app"
               sed -i.bak "s|@ZERO_SDK_VERSION@|$VERSION|g" "$app/$app".*proj
               (cd "$app" && dotnet run)

@@ -1,3 +1,5 @@
+bad UTF-8: JsonException: The JSON value could not be converted to System.String. Path: $.Name | LineNumber: 0 | BytePositionInLine: 11.
+{"Name":"\uD800"}: JsonException: The JSON value could not be converted to System.String. Path: $.Name | LineNumber: 0 | BytePositionInLine: 16.
 {"Name":1}: JsonException: The JSON value could not be converted to System.String. Path: $.Name | LineNumber: 0 | BytePositionInLine: 9.
 {"Age":"7"}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 10.
 {"Age":7.5}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 10.

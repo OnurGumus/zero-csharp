@@ -38,7 +38,7 @@ A page module is a `ZeroCSharp.Sdk` project with two settings, and the page in a
 next to the C#:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.23.0">
+<Project Sdk="ZeroCSharp.Sdk/0.24.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -408,7 +408,7 @@ public static int Main(string[] args)
 It is a project of its own, `prerender/Prerender.csproj`, built for the machine you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.23.0">
+<Project Sdk="ZeroCSharp.Sdk/0.24.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

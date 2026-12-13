@@ -162,10 +162,11 @@ This one is C# only: `[AsyncMethodBuilder]` chooses how a C# `async` method runs
 
   That's fine for a program that does its work and ends. A loop that never ends, on a
   microcontroller above all, should wait on a timer or a channel, or with the fibers' own calls,
-  rather than `Task.Delay`. An arena doesn't help: after its first wait an async method runs on
-  the dispatcher, under its allocator.
-- If an arena makes a task, the arena must stay alive until whoever awaits the task has finished
-  with it.
+  rather than `Task.Delay`.
+- An async method keeps the allocator that made its box at the first incomplete await.
+  Later steps allocate in the same arena, even on the dispatcher. The caller must keep the
+  arena and its scope alive until the task and its awaiters have finished. A new fiber
+  started with `Task.Run` has its own allocator.
 
 ## Await a channel
 
