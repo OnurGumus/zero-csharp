@@ -162,4 +162,36 @@ static class OptionalLibraries
         int decoded = ChunkSize.AppendChunkDigit(size >> 4, digit, room);
         return decoded == (size <= room ? size : -1) && (size == 0 || (size >> 4) < size);
     }
+
+    // A data read can require a separator but cannot finish the message.
+    // Only parsing the terminal chunk and trailers may do that.
+    [Prove, NoAlloc]
+    static bool ChunkProgress(int pending, int count)
+    {
+        Prove.Assume(pending > 0 && count > 0 && count <= pending);
+        int next = ChunkSize.AfterRead(pending, count);
+        return next != ChunkSize.Done && next != ChunkSize.NeedSize &&
+            (count == pending ? next == ChunkSize.NeedSeparator :
+                next > 0 && next < pending && checked(next + count) == pending);
+    }
+
+    [Prove, NoAlloc]
+    static bool ChunkBudget(int limit, int first, int second)
+    {
+        Prove.Assume(limit >= 0 && first >= 0 && second >= 0);
+        int left = ChunkSize.Reserve(limit, first);
+        if (left < 0) return first > limit;
+        int rest = ChunkSize.Reserve(left, second);
+        if (rest < 0) return (long)first + second > limit;
+        return rest >= 0 && rest <= left && checked(first + second + rest) == limit;
+    }
+
+    [Prove, NoAlloc]
+    static bool ChunkReuse(bool persistent, bool stopped, int pending, int count)
+    {
+        Prove.Assume(pending > 0 && count > 0 && count <= pending);
+        int next = ChunkSize.AfterRead(pending, count);
+        return !RequestLimits.CanReuse(persistent, stopped, next == ChunkSize.Done) &&
+            RequestLimits.CanReuse(persistent, stopped, true) == (persistent && !stopped);
+    }
 }

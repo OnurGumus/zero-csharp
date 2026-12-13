@@ -62,4 +62,11 @@ internal static class RequestLimits
         Contract.Ensures((long)(size >> 4) * 16 + Contract.Result<int>() == size);
         return size & 15;
     }
+
+    [Pure, NoAlloc, NoLock]
+    internal static bool CanReuse(bool persistent, bool stopped, bool bodyFinished)
+    {
+        Contract.Ensures(Contract.Result<bool>() == (persistent && !stopped && bodyFinished));
+        return persistent && !stopped && bodyFinished;
+    }
 }

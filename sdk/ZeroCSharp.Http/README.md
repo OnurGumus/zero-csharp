@@ -16,7 +16,10 @@ Use `TrySend(request, out var response, out string error)` to handle a
 transport failure directly, especially on WebAssembly.
 
 Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. Each request
-opens a connection. The timeout applies to socket reads and writes. There
+opens a connection. The package brings in `ZeroCSharp.Pipelines` to write
+requests and parse replies, including chunked responses. The body limit
+applies to the combined payload of all chunks. The client discards trailers.
+The timeout applies to socket reads and writes. There
 is no automatic redirection, cookie jar, decompression or connection pool.
 
 For a WebAssembly page, set ZeroTarget to wasm and ZeroWasmModule to page.

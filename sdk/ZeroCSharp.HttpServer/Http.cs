@@ -41,7 +41,8 @@ public sealed class HttpRequest : IHasCollectionHome
     public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal bool KeepAlive;
     internal byte[] Bytes;
-    public int ContentLength { get; internal set; }
+    /// <summary>The declared byte length, or null when the field is absent.</summary>
+    public long? ContentLength { get; internal set; }
     public Stream Body { get; internal set; }
     PipeReader _reader;
     // A handler may first ask for an adapter inside a temporary scope.
@@ -56,14 +57,20 @@ public sealed class HttpRequest : IHasCollectionHome
         }
     }
 
-    byte[] Buffered()
+    internal byte[] Buffered()
     {
         if (Bytes != null) return Bytes;
         if (_reader != null) throw new InvalidOperationException("Already reading the request through BodyReader.");
-        byte[] bytes;
-        using (_home.Enter()) bytes = new byte[ContentLength];
-        Body.ReadExactly(bytes);
-        return Bytes = bytes;
+        if (ContentLength is long length)
+        {
+            byte[] bytes;
+            using (_home.Enter()) bytes = new byte[(int)length];
+            Body.ReadExactly(bytes);
+            return Bytes = bytes;
+        }
+        using var buffer = new MemoryStream();
+        Body.CopyTo(buffer, 4096);
+        using (_home.Enter()) return Bytes = buffer.ToArray();
     }
 
     public string ReadAsString() => Encoding.UTF8.GetString(Buffered());

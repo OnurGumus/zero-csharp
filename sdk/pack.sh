@@ -91,13 +91,16 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
-# Pack Pipelines before its HTTP server consumer. Reuse the fresh SDK and compiler cache above.
-for library in Compression MemoryCache Http Pipelines HttpServer; do
+# Pack Pipelines before both HTTP packages. Reuse the fresh SDK and compiler cache above.
+for library in Compression MemoryCache Pipelines Http HttpServer; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"
     sed "s/@ZERO_SDK_VERSION@/$version/g" "sdk/$id/$id.csproj" > "$dest/$id.csproj"
     cp sdk/"$id"/*.cs "sdk/$id/README.md" "$stage/nuget.config" "$dest/"
+    if [ "$library" = Http ] || [ "$library" = HttpServer ]; then
+        cp sdk/ZeroCSharp.Http.Shared/*.cs "$dest/"
+    fi
     if [ "$library" = Http ]; then
         cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
     fi
