@@ -11,7 +11,6 @@ Queries|parallel queries allocate nothing|.NET allocates ~210 bytes for each nat
 QueriesAvx|parallel queries allocate nothing|as Queries
 Threads|workers' allocations went to their arenas|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
 Streams|the buffer came from the arena|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
-Catches|and its next read runs the factory again|.NET's Lazy keeps a factory's exception and throws it again on every read; zerocore's runs the factory again (the exception may be in an arena freed meanwhile)
 Catches|what was flushed is in it; what was still buffered isn't|a throw runs the using's Dispose on .NET, which writes the stream's buffer out; zero mode jumps over it and the buffer is lost
 Catches|and disposing it then does nothing|as above: the file already holds all five bytes
 Catches|Copy copies|as above: the file it copies holds five bytes, not three

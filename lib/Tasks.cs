@@ -33,8 +33,8 @@
 //
 // Exceptions: each step of an async method (from its start or an await to
 // its next await or its end) runs as a Catch.Run (lib/Catch.cs). A throw in
-// a step faults the method's task, as in .NET, after Catch.Run has closed
-// what the step opened, rather than ending the program; an
+// a step faults the method's task after closing files and sockets still
+// tracked from this or any earlier step of the same method. An
 // OperationCanceledException cancels it instead. Awaiting the task, Wait()
 // and .Result throw the exception again, so it climbs the awaits until it
 // reaches a Catch.Run (around a Wait() in code that isn't async, or
@@ -52,9 +52,11 @@
 // Tasks are objects like any other: from the fiber's ObjectAllocator,
 // calloc by default (never freed), or an arena's while one is set. A task
 // must outlive whoever awaits it, so don't let an arena that made a task
-// end before the task's awaiters have finished with it.
+// end before the task's awaiters have finished with it. The allocator
+// that makes a suspended method's box also serves its later steps.
 //
-// Not on WebAssembly, which has no fibers.
+// On WebAssembly only completed tasks work. A host import can suspend
+// the WASM stack and return a completed task without a fiber scheduler.
 
 using System;
 using System.Runtime;
@@ -198,13 +200,21 @@ namespace System.Threading.Tasks
         // Told when this task completes: WhenAll, WhenAny, OnCompleted.
         Observer? _observers;
 
-        // An async method's task, once the method has waited: its boxed state
-        // machine. Or, with OwnFiberMethodBuilder, once the method has a
-        // fiber: what that fiber waits for before it calls the state machine
-        // again.
-        internal Continuation? Box;
-        internal Task? Pending;
+        // Only one builder drives a task. The dispatcher stores its
+        // Continuation here. A dedicated fiber already has the machine on
+        // its stack and stores the Task it waits for instead. Sharing this
+        // slot leaves room for the handles without growing every Task.
+        internal object? WaitState;
         internal bool HasFiber;
+        internal nint SuspendedHandles;
+
+        // MoveNext may suspend again and refill the slot before it returns.
+        internal nint TakeHandles()
+        {
+            nint saved = SuspendedHandles;
+            SuspendedHandles = 0;
+            return saved;
+        }
 
         // A task that its owner uses again and again (PeriodicTimer's, a
         // channel's), handed out only inside a ValueTask, as .NET's
@@ -289,6 +299,12 @@ namespace System.Threading.Tasks
         {
             if (_completed)
                 return false;
+            // A resumed method owns the current step. Its OnCompleted
+            // observers run inline and can already free the memory that
+            // held its cleanup. Completing a TaskCompletionSource or a
+            // timer here must leave the current method's cleanup alone.
+            if ((WaitState != null || HasFiber) && !canceled && _exception == null)
+                Catch.StepSucceeded();
             _completed = true;
             _canceled = canceled;
             unsafe
@@ -311,7 +327,7 @@ namespace System.Threading.Tasks
             {
                 Observer? next = o.Next;
                 _observers = next;
-                o.Next = null; // Completed may reuse it
+                o.Detach(); // Completed may reuse it
                 o.Completed(this);
                 if (next == null)
                     break;
@@ -374,8 +390,23 @@ namespace System.Threading.Tasks
 
         internal void AddObserver(Observer observer)
         {
+#if !ZERO_DOTNET
+            Arena.PendingObservers.Add(observer);
+#endif
             observer.Next = _observers;
             _observers = observer;
+        }
+
+        // WhenAny registers all inputs in one pass without yielding. If
+        // this input occurred earlier, our Forward is still at the head.
+        // Register only once so completing the winner never needs to
+        // remove a second observer from its own traversal.
+        internal bool WatchOnce(IObserved target)
+        {
+            if (_observers is Forward head && head.Target == target)
+                return false;
+            AddObserver(new Forward(target));
+            return true;
         }
 
         // Takes target's Forward off the observers, once target has stopped
@@ -393,7 +424,7 @@ namespace System.Threading.Tasks
                         _observers = o.Next;
                     else
                         previous.Next = o.Next;
-                    o.Next = null;
+                    o.Detach();
                     return;
                 }
                 previous = o;
@@ -428,6 +459,8 @@ namespace System.Threading.Tasks
         {
             if (_completed)
                 return;
+            if (OperatingSystem.IsWasi())
+                throw new PlatformNotSupportedException("WebAssembly cannot wait for an incomplete task.");
             unsafe
             {
                 // SAFETY: the current fiber's record, which stays alive while
@@ -1217,6 +1250,15 @@ namespace System.Threading.Tasks
     internal abstract class Observer
     {
         internal Observer? Next;
+
+        internal void Detach()
+        {
+            Next = null;
+#if !ZERO_DOTNET
+            Arena.PendingObservers.Remove(this);
+#endif
+        }
+
         internal abstract void Completed(Task task);
     }
 
@@ -1366,8 +1408,9 @@ namespace System.Threading.Tasks
                     TrySetResult(t);
                     return;
                 }
-            foreach (TTask t in watched)
-                t.AddObserver(new Forward(this));
+            for (int i = 0; i < watched.Length; i++)
+                if (!watched[i].WatchOnce(this))
+                    watched[i] = null!; // duplicate, nothing to detach
         }
 
         // The first to complete wins, and the others stop telling this task
@@ -1383,7 +1426,7 @@ namespace System.Threading.Tasks
             _watched = null;
             if (watched != null)
                 foreach (TTask t in watched)
-                    if (t != task)
+                    if (t != null && t != task)
                         t.RemoveObserver(this);
             unsafe { TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)); } // SAFETY: only tasks of this type are given this observer
         }
@@ -1553,7 +1596,7 @@ namespace System.Runtime.CompilerServices
                 _task.Complete();
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1592,7 +1635,7 @@ namespace System.Runtime.CompilerServices
                 _task.TrySetResult(result);
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task<TResult>()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task<TResult>(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1703,7 +1746,7 @@ namespace System.Runtime.CompilerServices
                 _task.Complete();
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1742,7 +1785,7 @@ namespace System.Runtime.CompilerServices
                 _task.TrySetResult(result);
         }
 
-        public void SetException(Exception exception) => (_task ??= new Task<TResult>()).Fail(exception);
+        public void SetException(Exception exception) => AsyncMethods.FailStep(_task ??= new Task<TResult>(), exception);
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
@@ -1766,16 +1809,54 @@ namespace System.Runtime.CompilerServices
 
     internal static partial class AsyncMethods
     {
-        sealed class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
+        // Called by an async method builder, never a TaskCompletionSource.
+        internal static void FailStep(Task task, Exception exception)
+        {
+#if ZERO_DOTNET
+            Catch.StepFailed();
+#endif
+            task.Fail(exception);
+        }
+
+        class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
+
+            internal static Box<TStateMachine> Create(TStateMachine machine, Task owner)
+            {
+                Arena.AllocatorSetting allocator = Arena.CurrentAllocator();
+                // SAFETY: only testing whether a custom allocator is active.
+                unsafe
+                {
+                    return allocator.Allocate == null ? new Box<TStateMachine>(machine, owner)
+                        : new ScopedBox<TStateMachine>(machine, owner, allocator);
+                }
+            }
+
+            protected virtual Exception? Step() => Catch.RunStep(ref _stateMachine, task.TakeHandles());
 
             // A step on the dispatcher: a throw faults the method's task.
             internal override void Resume()
             {
-                Exception? thrown = Catch.RunStep(ref _stateMachine);
+                Exception? thrown = Step();
                 if (thrown != null)
                     task.Fail(thrown);
+            }
+        }
+
+        // Only a box made under a custom allocator pays for the setting.
+        // Its storage must already outlive every step. RunStep catches a
+        // throw, so we restore the dispatcher even when the task faults.
+        sealed class ScopedBox<TStateMachine>(TStateMachine machine, Task owner, Arena.AllocatorSetting allocator)
+            : Box<TStateMachine>(machine, owner) where TStateMachine : IAsyncStateMachine
+        {
+            protected override Exception? Step()
+            {
+                Arena.AllocatorSetting previous = Arena.CurrentAllocator();
+                Arena.SetAllocator(allocator);
+                Exception? thrown = base.Step();
+                Arena.SetAllocator(previous);
+                return thrown;
             }
         }
 
@@ -1798,7 +1879,9 @@ namespace System.Runtime.CompilerServices
         internal static void Suspend<TAwaiter, TStateMachine>(Task task, ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
         {
-            Continuation box = task.Box ??= new Box<TStateMachine>(stateMachine, task);
+            if (OperatingSystem.IsWasi())
+                throw new PlatformNotSupportedException("WebAssembly cannot suspend an async method.");
+            var box = (Continuation)(task.WaitState ??= Box<TStateMachine>.Create(stateMachine, task));
             Task target = Target(ref awaiter);
             if (target == Task.YieldMarker || target.IsCompleted) // IsCompleted: ForceYielding
             {
@@ -1809,6 +1892,9 @@ namespace System.Runtime.CompilerServices
             {
                 target.AddObserver(box);
             }
+            // Detach only once setup has succeeded. A throw from Target
+            // must still close everything on the current step's mark.
+            task.SuspendedHandles = Catch.SuspendHandles();
         }
 
         // Arena.QueuedWork.s_into: what of this thread's queued work lies in
@@ -1955,11 +2041,13 @@ namespace System.Runtime.CompilerServices
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
         {
             Task target = Target(ref awaiter);
-            task.Pending = target.IsCompleted ? Task.YieldMarker : target; // IsCompleted: ForceYielding
-            if (task.HasFiber)
-                return;
-            task.HasFiber = true;
-            Fiber.Spawn(new Resumer<TStateMachine>(stateMachine, task), Resume<TStateMachine>.Body);
+            task.WaitState = target.IsCompleted ? Task.YieldMarker : target; // IsCompleted: ForceYielding
+            if (!task.HasFiber)
+            {
+                task.HasFiber = true;
+                Fiber.Spawn(new Resumer<TStateMachine>(stateMachine, task), Resume<TStateMachine>.Body);
+            }
+            task.SuspendedHandles = Catch.SuspendHandles();
         }
 
         // The task to wait for. An awaiter from this file holds it; any other
@@ -1986,18 +2074,21 @@ namespace System.Runtime.CompilerServices
         struct Resumer<TStateMachine>(TStateMachine stateMachine, Task task) where TStateMachine : IAsyncStateMachine
         {
             TStateMachine _stateMachine = stateMachine;
+            readonly Arena.AllocatorSetting _allocator = Arena.CurrentAllocator();
 
             public void Run()
             {
-                while (task.Pending is Task pending)
+                // This fiber belongs to this one method until it exits.
+                Arena.SetAllocator(_allocator);
+                while (task.WaitState is Task pending)
                 {
-                    task.Pending = null;
+                    task.WaitState = null;
                     if (pending == Task.YieldMarker)
                         Fiber.Yield();
                     else
                         pending.WaitDone(); // GetResult, in MoveNext, says what a cancel or a fault means
                     // A step on the method's own fiber: a throw faults its task.
-                    Exception? thrown = Catch.RunStep(ref _stateMachine);
+                    Exception? thrown = Catch.RunStep(ref _stateMachine, task.TakeHandles());
                     if (thrown != null)
                     {
                         task.Fail(thrown);

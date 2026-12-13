@@ -34,6 +34,22 @@ match copy "no-such-file" "copy.tmp" with
 // docs:end
 check "copy failed, and went on" (failedCopies = 1)
 
+// docs:defer
+let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
+    Catch.result (fun () ->
+        slots.Wait()
+        let release = Catch.Defer(fun () -> slots.Release() |> ignore)
+        work ()
+        slots.Release() |> ignore
+        release.Cancel() |> ignore)
+// docs:end
+
+let slots = new System.Threading.SemaphoreSlim(1, 1)
+let slotFailure = withSlot slots (fun () -> raise (IOException("send")))
+check "slot returned after failure" (Result.isError slotFailure && slots.CurrentCount = 1)
+check "slot returned after success" (Result.isOk (withSlot slots (fun () -> ())) && slots.CurrentCount = 1)
+slots.Dispose()
+
 // docs:serve-catch
 // Every fiber that should survive a throw needs a Catch of its own: a throw
 // while serving (here, for a message that starts with '!') ends this
@@ -162,6 +178,7 @@ let mutable minValue = Int32.MinValue
 let mutable minValue64 = Int64.MinValue
 let mutable minValue16 = Int16.MinValue
 let mutable minValue8 = SByte.MinValue
+let mutable minNative : nativeint = IntPtr.MinValue
 let overflows f = match Catch.result f with
                   | Error (:? OverflowException) -> true
                   | _ -> false
@@ -169,6 +186,8 @@ check "abs of Int32.MinValue throws" (overflows (fun () -> abs minValue |> ignor
 check "and of Int64, Int16 and SByte MinValue" (overflows (fun () -> abs minValue64 |> ignore)
                                                 && overflows (fun () -> abs minValue16 |> ignore)
                                                 && overflows (fun () -> abs minValue8 |> ignore))
+check "abs of nativeint MinValue throws" (overflows (fun () -> abs minNative |> ignore))
+check "abs keeps nativeint width" (abs (minNative + 1n) = IntPtr.MaxValue)
 check "while MinValue + 1 gives MaxValue" (abs (minValue + 1) = Int32.MaxValue
                                            && abs (minValue64 + 1L) = Int64.MaxValue
                                            && abs (minValue16 + 1s) = Int16.MaxValue

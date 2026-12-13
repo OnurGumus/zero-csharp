@@ -254,8 +254,8 @@ ready, the thread sleeps until the earliest deadline:
 
 <!-- sample: samples/Fibers.cs sleep -->
 ```csharp
-// Sleeping fibers wake in the order of their deadlines, whatever the
-// order they were spawned in.
+// Each deadline starts at Sleep. The last fiber records when all
+// three sleeps have been scheduled, including any pauses between them.
 var woke = new Log();
 foreach (int ms in (int[])[30, 10, 20])
     Fiber.Spawn((woke, ms), static s =>
@@ -263,6 +263,8 @@ foreach (int ms in (int[])[30, 10, 20])
         Fiber.Sleep(s.ms);
         s.woke.Add(s.ms);
     });
+var registered = new long[1];
+Fiber.Spawn(registered, static stamp => stamp[0] = Clock.Monotonic);
 long start = Clock.Monotonic;
 Fiber.Run();
 long took = (Clock.Monotonic - start) / 1_000_000;
@@ -272,13 +274,15 @@ long took = (Clock.Monotonic - start) / 1_000_000;
 
 <!-- sample: samples/Fibers.fs sleep -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Sleeping fibers wake in the order of their deadlines, whatever the order
-// they were spawned in.
+// Each deadline starts at Sleep. The last fiber records when all
+// three sleeps have been scheduled, including any pauses between them.
 let woke = ref ([]: int list)
 for ms in [ 30; 10; 20 ] do
     Fiber.Spawn(ms, fun ms ->
         Fiber.Sleep(int64 ms)
         woke.Value <- ms :: woke.Value) |> ignore
+let registered = ref 0L
+Fiber.Spawn((), fun () -> registered.Value <- Clock.Monotonic) |> ignore
 let start = Clock.Monotonic
 Fiber.Run()
 let took = (Clock.Monotonic - start) / 1_000_000L
@@ -426,7 +430,7 @@ Fiber.Run();
 
 ```text
 Fiber 1 ran for 200 ms without yielding (Fiber.WatchdogMilliseconds is 50)
-Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.
+Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking C call, a synchronous read or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.
 ```
 
 An async method is checked from one `await` to the next (the message then says "An async method").

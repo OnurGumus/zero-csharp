@@ -77,7 +77,12 @@ check('the 65th card is refused', s.message === 'The board is full: remove a car
 const before = s.board.columns.flatMap(c => c.cards).length;
 board.snapshot();
 const bytes0 = board.memory.buffer.byteLength;
-for (let i = 0; i < 2000; i++) { board.move(test, i % 3, i); board.rename(test, `round ${i}`); }
+const tooLong = 'x'.repeat(61);
+for (let i = 0; i < 2000; i++) {
+  board.move(test, i % 3, i);
+  board.rename(test, `round ${i}`);
+  board.rename(test, tooLong);
+}
 s = board.snapshot();
 check('2000 moves and renames later: the same cards, the same memory',
   s.board.columns.flatMap(c => c.cards).length === before && idOf(s, 'round 1999') === test

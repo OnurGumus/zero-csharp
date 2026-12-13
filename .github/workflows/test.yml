@@ -87,9 +87,13 @@ jobs:
           if not files or "all" in targets:
               targets = {"all"}
           print("targets=" + json.dumps(sorted(targets)))
-          # The proofs read zerocore, the specs and the F# core they build,
-          # and the root Directory.Build.props both compile with.
-          proved = [r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
+          # Include the arithmetic helpers and their callers.
+          proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
+                    r"lib/NoAlloc\.cs",
+                    r"lib/List(Storage)?\.cs", r"lib/Str(Bounds|Builder)?\.cs",
+                    r"lib/(Dict(Storage)?|StrDict)\.cs",
+                    r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",
+                    r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
                     r"\.github/workflows/test\.yml"]
           prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
           print("prove=" + ("true" if prove or not files else "false"), flush=True)
@@ -180,13 +184,28 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Install what bflat and the build need
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils musl-tools
       - name: Test
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_PREINIT_LOG: bin/preinit.log
         run: ./test.sh
+      # Directories calls all three file shims. Startup also calls
+      # ZeroBacktrace on x64, where musl has no backtrace.
+      - name: Link and run Directories with static musl
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+        run: |
+          "$BFLAT_DIR/bflat" build samples/Directories.cs -c -o bin/Directories-musl.o \
+            -r bin/BflatLib.dll -r bin/System.Private.CoreLib.dll --stdlib:none \
+            --langversion preview --compiler-feature updated-memory-safety-rules \
+            --no-reflection -i libc -i libm.so.6
+          musl-gcc -static -O2 -Wl,--gc-sections,-z,nostart-stop-gc,--defsym=main=__managed__Main \
+            bin/Directories-musl.o bin/zerocore-${{ matrix.arch }}.o musl/runtime.c -o bin/Directories-musl
+          bin/Directories-musl > bin/Directories-musl.out
+          diff -u tests/expected/Directories.txt bin/Directories-musl.out
       - name: Trace filter streaming and maps
         working-directory: zero-csharp
         run: python3 tests/name-trace.py
@@ -221,18 +240,22 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_FIBER_WATCHDOG: 1
         run: ./test.sh
-      # lib/'s cross-thread close races (sockets, Catch.Run), each forced by a
-      # test hook that only this build has (ZERO_TEST_HOOKS, lib/TestHooks.cs):
-      # samples/NetworkRaces.cs, checked against its expected output.
-      - name: Test the socket close races with the test hooks
+      # ZERO_TEST_HOOKS lets NetworkRaces force cross-thread closes and
+      # Guards fail a cleanup allocation without exhausting the machine.
+      - name: Test socket close races and cleanup allocation failure
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_TEST_HOOKS: 1
         run: |
-          ./build.sh NetworkRaces
+          ./build.sh NetworkRaces Guards
           bin/NetworkRaces | tee bin/NetworkRaces.out
           diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
+          if bin/Guards hooks-catch-record > bin/Guards.out 2>&1; then
+            echo "Catch.Run continued without a cleanup record"
+            exit 1
+          fi
+          sed -n 's/^hooks-catch-record|//p' tests/expected/Guards.fail | grep -Ff - bin/Guards.out
       - name: Test with guard pages after every allocation
         if: matrix.arch == 'arm64'
         working-directory: zero-csharp
@@ -256,7 +279,7 @@ jobs:
         run: scripts/svd2cs/check.sh
       # Every C function zerocore and lib/ call, against what each target's
       # runtime files and C library have, with argument sizes for the ones
-      # the runtime files define (scripts/shim-coverage). Linux, macOS,
+      # the runtime files define (scripts/shim-coverage). Linux (glibc and musl), macOS,
       # Windows (the layout has its import libraries), Android, DOS, UEFI and
       # the C64; WebAssembly and the microcontrollers need toolchains only
       # their jobs download: run it locally after ./setup.sh --wasm / --arm.
@@ -916,11 +939,9 @@ jobs:
           dotnet build BflatTest.slnx -v q
           dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
 
-  # The Z3 proofs of zerocore's integer, span and contract code
-  # (scripts/prove/check.sh), one zerocore build each, as check.sh's variants
-  # are: the fallbacks differ per target. Run when zerocore, the specs or the
-  # F# core change, and on master. A proof that fails, is skipped or runs out
-  # of time fails the job. Needs no bflat.
+  # Z3 checks zerocore, the arena, collections, strings, optional libraries and F# contracts.
+  # Run scripts/prove/check.sh for each variant because the fallbacks
+  # differ per target. Unexpected failures, skips and timeouts fail the job.
   prove:
     needs: changes
     if: needs.changes.outputs.prove == 'true'

@@ -3,7 +3,7 @@
 //
 //   zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
 //       NativeAOT-LLVM, as for the C64 (C64.cs) but optimized for speed.
-//       CORE.dll is zerocore's WebAssembly build (-d WASM -d WASM_SIMD). On a
+//       CORE.dll is zerocore's WebAssembly build (-d WASM -d WASI -d WASM_SIMD). On a
 //       Mac it runs in a Linux container. --page: a page module (below): IN.dll's
 //       [UnmanagedCallersOnly(EntryPoint = ...)] methods are compiled and
 //       their names written to OUTDIR/exports.txt.

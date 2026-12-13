@@ -1,6 +1,6 @@
 ---
 title: What to use instead
-index: 3
+index: 4
 ---
 
 # What to use instead
@@ -46,7 +46,7 @@ compiles.
 | `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
 | A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
-| `Lazy<T>` | The same | [Behaves differently](#things-that-compile-but-behave-differently) |
+| `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
 | A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Interrupt handlers](../how-to/platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts) |
 
 ## Errors
@@ -57,7 +57,7 @@ compiles.
 | `finally`, `using` | The same, but a `throw` skips them | [Nothing runs on the way back](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back) |
 | An exception for an expected failure | A `Try` method or a union | [Limits](../concepts/limits.html) |
 | `Debug.Assert` | The same | [Limits](../concepts/limits.html) |
-| `Contract.Requires`, `Contract.Ensures` | The same, checked by the prover (`scripts/prove`) | [`Contracts.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/zerocore/System/Contracts.cs) |
+| `Contract.Requires`, `Contract.Ensures` | The same, checked by DotNetProve through [`scripts/prove/check.sh`](../how-to/errors/prove-with-contracts.html#run-it) | [`Contracts.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/zerocore/System/Contracts.cs) |
 
 ## Concurrency
 
@@ -90,7 +90,7 @@ compiles.
 | `Environment.GetEnvironmentVariable`, `Exit` | The same | [The environment](../how-to/system/use-the-environment.html) |
 | `DateTime`, `DateTimeOffset`, `TimeZoneInfo` | The same; no time zone database | [Dates and times](../how-to/system/work-with-dates-and-times.html) |
 | `Stopwatch` | The same | [Measure time](../how-to/system/work-with-dates-and-times.html#measure-how-long-something-takes) |
-| `new Random()`, `Random.Shared` | `Random.FromClock()`; `Random` is a struct, pass it by `ref` | [Roll dice](../how-to/system/use-random-numbers.html#roll-dice) |
+| `new Random()`, `Random.Shared` | The same | [Roll dice](../how-to/system/use-random-numbers.html#roll-dice) |
 | `Guid.NewGuid` | The same, where there is a random source | [Unique identifiers](../how-to/network/use-cryptography.html#unique-identifiers) |
 
 ## Network and the web
@@ -98,7 +98,10 @@ compiles.
 | In .NET | Here | More |
 |---|---|---|
 | `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same, on fibers | [Use the network](../how-to/network/use-the-network.html) |
-| `HttpClient` | None; `SslStream` over a `TcpClient` | [Use HTTPS](../how-to/network/use-https.html) |
+| ASP.NET Core Minimal APIs | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html) | Native HTTP listener with explicit routes and JSON metadata |
+| `HttpClient` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) | HTTP/1.1 over sockets or Fetch on a web page |
+| `System.IO.Compression` | [ZeroCSharp.Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) | DEFLATE, gzip, zlib and classic ZIP |
+| `Microsoft.Extensions.Caching.Memory` | [ZeroCSharp.MemoryCache](../how-to/libraries/optional-libraries.html#cache-values) | Expiration, size limits and eviction |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../how-to/network/use-cryptography.html) |
 | Blazor WebAssembly | A module the page calls, tens of KB | [Make web components](../how-to/web/make-web-components.html) |
 | WinForms, WPF, MAUI | None; SDL 3 for a window | [Make a game window](../how-to/platforms/make-a-game-window.html) |
@@ -122,24 +125,18 @@ compiles.
   Only an object scope frees them ([Your first port](first-port.html#step-2-free-each-round)).
 - **A Debug build may print `leak:` and `growth:` lines** on standard error, for arenas and scopes
   lost again and again ([Find leaks](../how-to/memory/catch-arena-mistakes.html#find-leaks)).
-- **`new Random()` gives the same numbers on every run**: it is seeded with 0. Use
-  `Random.FromClock()`. `Random` is a struct, so a copy repeats the original's numbers
-  ([Pass a Random by ref](../how-to/system/use-random-numbers.html#pass-a-random-by-ref)).
 - **`Directory.Create`, `Delete` and `Move` return a `FileError`** instead of throwing
   ([Paths and directories](../how-to/system/work-with-paths-and-directories.html)).
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as
   .NET with `InvariantGlobalization` ([Cultures](../concepts/strings.html#cultures)).
 - **`HashCode` is the same on every run**: zero mode has nothing random at startup to seed it.
-- **A `Lazy<T>` whose factory threw runs it again** on the next read, inside a `Catch.Run`; .NET
-  keeps the exception and throws it every time.
 - **A struct that overrides only `Equals(object)` allocates on every comparison.** Implement
   `IEquatable<T>` ([Limits](../concepts/limits.html)).
 - **A `Type` has no name.** `typeof` and `GetType()` compare types; a class without its own
   `ToString` prints `object`.
-- **Generic variance aborts**: a `List<string>` passed where an `IEnumerable<object>` is expected
-  compiles, but the first call through it (`foreach`, `Count()`) ends the program with a message.
-  Pass `names.Cast<object>()` instead ([#528](https://github.com/OnurGumus/zero-csharp/issues/528)).
-  Arrays are covariant as in .NET: a `string[]` is an `object[]`.
+- **Generic variance in casts** can stop the program. Pass a `List<string>` directly where
+  `IEnumerable<object>` is expected. On the C64, Commander X16 and Uno R4, first
+  [enable variant dispatch](../concepts/what-works.html#casts-and-variance) or use `names.Cast<object>()`.
 - **`Avx2.IsSupported` is a constant**, `true` only when the build names the instruction set.
 - **`[ModuleInitializer]` doesn't run** on the C64, the Commander X16, the microcontrollers or in a
   native library.

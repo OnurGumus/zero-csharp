@@ -163,8 +163,7 @@ let serveGuarded (client: TcpClient) =
     Result.isOk served
 ```
 
-For what the callback acquires deep inside, where the code around can't reach, `Catch.Run` does three
-things after a throw:
+When a throw skips the code that would release a resource, `Catch.Run` handles the following cases.
 
 - **Files and sockets are closed.** A `FileStream`, a `File` handle (from `File.OpenRead`,
   `File.Create` and the like) or a `Socket` opened inside the callback and still open is closed, at
@@ -184,6 +183,7 @@ things after a throw:
 - **Scratch memory is freed**: that of the [`Arena.Scratch`](../memory/free-memory-yourself.html) calls jumped
   out of.
 - **Objects go where they went before**: an `AllocateObjectsHere` scope opened inside is over.
+- **Registered cleanup runs.** Use `Catch.Defer` for a resource that needs its own release operation.
 
 In the copy at the top, that closes both files when the second one fails to open or the copy fails
 halfway.
@@ -222,6 +222,52 @@ would go through with nothing behind it. So a `Wait` inside a callback whose `Re
 over stays taken, and the next `Wait` can block forever. Async code that uses a `SemaphoreSlim` as its
 lock is where this bites. Keep the pair outside the `Catch.Run` and only the work inside it: `Wait`,
 then `Catch.Run` (or `await Catch.RunAsync`) around the work, then `Release` whatever came back.
+
+## Registering cleanup on failure
+
+A helper may need to acquire a semaphore slot inside the operation. Register the release
+immediately after the wait succeeds. If the work throws, the slot goes back before
+`Catch.Run` returns. If the work succeeds, release it yourself.
+
+<!-- sample: samples/Catches.cs defer -->
+```csharp
+static Exception WithSlot(SemaphoreSlim slots, Action work) =>
+    Catch.Run(() =>
+    {
+        slots.Wait();
+        var release = Catch.Defer(() => slots.Release());
+        work();
+        slots.Release();
+        release.Cancel(); // a later throw must not release it again
+    });
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Catches.fs defer -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
+    Catch.result (fun () ->
+        slots.Wait()
+        let release = Catch.Defer(fun () -> slots.Release() |> ignore)
+        work ()
+        slots.Release() |> ignore
+        release.Cancel() |> ignore)
+```
+
+`Catch.Defer` returns a registration. Its `Cancel()` removes the callback without
+running it and returns `true` only on the first successful removal. Keep the registration
+when you might release the resource early or hand it to another owner.
+
+Each `Catch.Run` owns its registrations. A successful return forgets them, even inside
+another `Catch.Run`. On failure, the most recently registered callback runs first.
+Once cleanup starts, the callbacks are committed to run. If one throws, the others
+still run and the caller gets the original exception.
+
+Use a synchronous callback. Keep the delegate and everything it uses alive until
+the operation finishes or you cancel the registration. In zero mode,
+`Arena.DebugChecks` checks the delegate and its direct target when an arena releases
+memory. It cannot see every reference inside a captured object.
 
 ## Keeping something open
 
@@ -322,7 +368,9 @@ for _ in 1 .. 3 do
 
 An arena created inside the callback and not destroyed is lost, and so is `NativeMemory` not freed:
 create and free those around `Catch.Run` too. The exception is an object like any other: made while
-objects went to an arena, it lives as long as that arena's memory, so look at it before the `Reset`.
+objects went to an arena, it lives as long as that arena's memory. Read it before resetting the
+arena. To keep it longer, open `AllocateObjectsHere()` on a longer-lived arena and call
+`source.CopyOut(error)` before `source.Reset()`. Use the returned copy from then on.
 
 ## A loop that keeps failing
 
@@ -472,7 +520,8 @@ of the program."), not the arena's name, and a loop that keeps running out leave
 
 Some memory is still needed to carry on, and running out of it ends the program even inside
 `Catch.Run`: a fiber's stack (`Fiber.Spawn`), a thread's own records, a static constructor's objects,
-and `lock`'s table of locked objects.
+the table of locked objects and the records `Catch.Run` needs to clean up files, sockets, object
+scopes and `Arena.CopyOut`. If a cleanup record can't be allocated, the program stops immediately.
 
 When the heap itself is full, rather than an arena's budget, a caught `OutOfMemoryException` gets you a
 message, not memory back: what `new` made outside arenas is never freed. On Linux and macOS that hardly
@@ -538,8 +587,8 @@ first (`Catch.Keep`), or open it on the thread that uses it.
 ## Async code
 
 Each step of an async method, from its start or an `await` to its next `await` or its end, runs
-as a `Catch.Run` of its own. A throw in a step faults the method's task, as in .NET, after closing
-what the step opened. Awaiting the task, `Wait()` or `.Result` throws the exception again, so it
+as a `Catch.Run` of its own. A throw in a step faults the method's task after closing the files
+and sockets the method still owns. Awaiting the task, `Wait()` or `.Result` throws the exception again, so it
 climbs the awaits until it reaches a `Catch.Run` or ends the program from an async `Main`. Inside an
 async method, where an `await` can't sit in a `Catch.Run` callback, use `Catch.RunAsync`:
 
@@ -574,9 +623,23 @@ which says you chose to ignore the fault:
 Unobserved task exception: a task faulted and nothing awaited it: Connection refused
 ```
 
-A step closes what it opened itself. A file opened before an `await` and still open when a later
-step throws isn't closed by that throw, since the step that opened it had already returned. Open
-such a file around the method, in its caller, and close it there.
+In a C# async method, a file or socket opened before an `await` stays on that method's
+cleanup list while it waits. If a later step throws or is canceled by an exception, the
+method closes the handles still on its list. This also works when the exception comes
+from the awaited task. A successful return leaves the handles open for the caller.
+
+Disposing a handle or calling `Catch.Keep` removes it from the list, even during the wait.
+A handle opened by the caller stays the caller's responsibility. In zero mode the jump
+still skips `finally` and `using` cleanup. Closing the underlying handle doesn't flush a
+stream's buffer or dispose arbitrary objects.
+
+`Catch.Defer` also follows an async method across waits, including a `ValueTask` method
+or one running on a dedicated fiber. A canceled method runs its callbacks too.
+A successful method forgets its callbacks before notifying completion observers.
+When the delegate passed to `Catch.RunAsync` returns another method's task directly, its
+registrations last until that task finishes. With .NET's own task builders, register
+inside `Catch.RunAsync`. Its execution context carries the registrations for the
+whole operation, including calls to other async methods.
 
 ## In F#
 
@@ -660,8 +723,8 @@ parameter as .NET's do, in the message and in `ParamName`.
   `Arena.GuardPages` on, with a message saying which arena). So does running out of stack. An
   endless loop never comes back to `Catch.Run` at all.
 - **A throw out of a static constructor** ends the program even inside `Catch.Run`: jumping out
-  would leave the type half made. (A `Lazy<T>` whose factory throws is left as it was, and its next
-  read runs the factory again.)
+  would leave the type half made. A `Lazy<T>` caches a factory exception and throws it again
+  on every read.
 - **A throw in a `Parallel.For` iteration** ends the program, whichever thread it runs on and
   also when the loop is inside `Catch.Run`: the loop's other threads would be left working for a
   loop that is gone. A `Catch.Run` inside the iteration catches as usual.

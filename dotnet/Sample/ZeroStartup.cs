@@ -10,9 +10,12 @@ static class ZeroStartup
         // The program's DllImport("libc") and ("libm.so.6"), as lib/'s.
         ZeroCompatNative.Register(typeof(ZeroStartup).Assembly);
 
-        // Async methods' continuations run on the main thread, one at a time,
-        // as in zero mode (dotnet/ZeroCompat/Async.cs).
-        Fiber.UseThisThreadForContinuations();
+        // Only zero executables opt in. In a plain .NET app the JIT may
+        // initialize ZeroLib.Net inside async Main. An await would capture
+        // a context that Main's caller never waits on (#444).
+        if (System.AppContext.TryGetSwitch("Zero.UseThisThreadForContinuations", out bool useContext) && useContext)
+            Fiber.UseThisThreadForContinuations();
+
         // Console.Out and Error write what lib/'s Out holds first, as lib/'s
         // Console does (dotnet/ZeroCompat/Shims.cs).
         ZeroConsole.PutOutFirst();

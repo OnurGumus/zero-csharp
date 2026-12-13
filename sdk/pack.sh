@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Packs the Zero C# packages into sdk/feed/:
+#   ZeroCSharp.Check             dotnet zero check for C# and F# projects
 #   ZeroCSharp.Sdk               the MSBuild SDK and its payload (./build.sh --sdk-payload)
 #   ZeroCSharp.Dotnet(.Net)      lib/ built for .NET, for F# on ZeroTarget=dotnet (needs the .NET SDK 11)
 #   ZeroCSharp.Bflat.<rid>       bflat for each host, trimmed (sdk/trim-layout.sh, and for
 #                                Windows sdk/trim-windows-layout.sh from the linux-x64 one)
 #   ZeroCSharp.Stories260K       the Llama sample's model, as a zero library
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
+#   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http and ZeroCSharp.HttpServer
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu
 #
 # Usage:  sdk/pack.sh
@@ -54,6 +56,8 @@ done
 
 dotnet pack sdk/ZeroCSharp.Sdk/ZeroCSharp.Sdk.csproj -o sdk/feed -v:q -nologo -p:ZeroSdkVersion="$version"
 
+dotnet pack sdk/ZeroCSharp.Check/ZeroCSharp.Check.fsproj -o sdk/feed -v:q -nologo -p:ZeroSdkVersion="$version"
+
 # ZeroCSharp.Dotnet and ZeroCSharp.Dotnet.Net: lib/ built for .NET, which F#
 # projects on ZeroTarget=dotnet reference (dotnet/ZeroLib.FSharp and
 # dotnet/ZeroLib.Net.FSharp, each with its C# lib/ inside). They target
@@ -87,6 +91,18 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
+# Independent zero libraries. Reuse the fresh SDK and compiler cache above.
+for library in Compression MemoryCache Http HttpServer; do
+    id=ZeroCSharp.$library
+    dest=sdk/$id/obj/stage
+    rm -rf "$dest" && mkdir -p "$dest"
+    sed "s/@ZERO_SDK_VERSION@/$version/g" "sdk/$id/$id.csproj" > "$dest/$id.csproj"
+    cp sdk/"$id"/*.cs "sdk/$id/README.md" "$stage/nuget.config" "$dest/"
+    if [ "$library" = Http ]; then
+        cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
+    fi
+    NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$dest/$id.csproj" -o sdk/feed -v:q -nologo
+done
 # ZeroCSharp.SDL3, the SDL 3 bindings, the same way, with SDL's own Windows
 # files (fetch-windows-sdl.sh: a pinned release, checked by its SHA-256).
 sdk/ZeroCSharp.SDL3/fetch-windows-sdl.sh

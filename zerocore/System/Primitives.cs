@@ -28,6 +28,8 @@ namespace System
         public const sbyte MaxValue = 0x7F;
         public const sbyte MinValue = -0x80;
 
+        public static sbyte Abs(sbyte value) => Math.Abs(value);
+
         public bool Equals(sbyte other) => (sbyte)this == other;
 
         public int CompareTo(sbyte other) => (sbyte)this - other; // as .NET: the difference, not just its sign
@@ -67,6 +69,8 @@ namespace System
 
         public const short MaxValue = 0x7FFF;
         public const short MinValue = -0x8000;
+
+        public static short Abs(short value) => Math.Abs(value);
 
         public bool Equals(short other) => (short)this == other;
 
@@ -108,6 +112,8 @@ namespace System
         public const int MaxValue = 0x7FFFFFFF;
         public const int MinValue = -0x80000000;
 
+        public static int Abs(int value) => Math.Abs(value);
+
         public bool Equals(int other) => (int)this == other;
 
         public int CompareTo(int other) => (int)this < other ? -1 : (int)this > other ? 1 : 0;
@@ -148,6 +154,8 @@ namespace System
         public const long MaxValue = 0x7FFFFFFFFFFFFFFF;
         public const long MinValue = -0x8000000000000000;
 
+        public static long Abs(long value) => Math.Abs(value);
+
         public bool Equals(long other) => (long)this == other;
 
         public int CompareTo(long other) => (long)this < other ? -1 : (long)this > other ? 1 : 0;
@@ -184,6 +192,8 @@ namespace System
     public unsafe partial struct IntPtr : IEquatable<nint>, IComparable<nint>, IComparable, ISpanFormattable
     {
         public int CompareTo(object obj) => obj is nint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type IntPtr.");
+
+        public static nint Abs(nint value) => Math.Abs(value);
 
         public bool Equals(nint other) => (nint)this == other;
         public int CompareTo(nint other) => (nint)this < other ? -1 : (nint)this > other ? 1 : 0;

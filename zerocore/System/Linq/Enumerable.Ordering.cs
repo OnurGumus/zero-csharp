@@ -13,12 +13,10 @@
 // InvalidOperationException ("Failed to compare two elements in the
 // array."), as .NET's sort wraps it; a key selector's throw comes out as it
 // is. First, Last and Any go through the items once and don't wrap, as in
-// .NET. Where .NET sorts only part (ElementAt, Take, Skip: its own partial
-// sort, which doesn't wrap) or not at all (Contains), this sorts everything,
-// so a comparer's throw there comes out wrapped where .NET's doesn't (a
-// partial sort as .NET's: issue #539). The wrapping happens only where a
-// throw can be caught (lib's Catch.Run was called): elsewhere the throw
-// ends the program either way.
+// .NET. ElementAt, Skip and Take compare directly to order only the
+// requested range. Contains without a comparer bypasses ordering entirely.
+// Wrapping matters only where a throw can be caught (lib's Catch.Run
+// was called). Elsewhere the throw ends the program either way.
 //
 // ThenBy reaches the OrderedEnumerable it is given directly: .NET calls the
 // interface's CreateOrderedEnumerable<TKey>, a generic virtual method, which
@@ -122,9 +120,22 @@ namespace System.Linq
         // only enumerating would tell and onlyIfCheap.
         internal int GetCount(bool onlyIfCheap)
         {
+            if (Source is OrderedPartition<TElement> partition)
+                return partition.GetCount(onlyIfCheap);
             if (Source is OrderedEnumerable<TElement> ordered)
                 return ordered.GetCount(onlyIfCheap);
             return !onlyIfCheap || Source is ICollection<TElement> || Source is ICollection ? Enumerable.Count(Source) : -1;
+        }
+
+        internal TElement TryGetElementAt(int index, out bool found)
+        {
+            if (index == 0)
+                return TryGetFirst(out found);
+            TElement[] buffer = Enumerable.ToArray(Source);
+            found = (uint)index < (uint)buffer.Length;
+            if (!found) return default;
+            int[] map = GetSorter(null).PartialSort(buffer, index, index);
+            return buffer[map[index]];
         }
 
         internal TElement TryGetFirst(out bool found)
@@ -196,6 +207,83 @@ namespace System.Linq
         }
     }
 
+    // Inclusive bounds keep Skip(int.MaxValue) distinct from an empty
+    // slice: its first lookup must still read the source. Clamp relative
+    // indices before adding the offset so chained slices cannot overflow.
+    internal sealed class OrderedPartition<T> : IEnumerable<T>
+    {
+        private readonly OrderedEnumerable<T> _order;
+        private readonly int _start, _last;
+
+        private OrderedPartition(OrderedEnumerable<T> order, int start, int last)
+        {
+            _order = order;
+            _start = start;
+            _last = last;
+        }
+
+        internal static IEnumerable<T> Slice(IEnumerable<T> source, int start, int last)
+        {
+            if (source is OrderedEnumerable<T> order)
+                return new OrderedPartition<T>(order, start, last);
+            if (source is not OrderedPartition<T> part)
+                return null;
+            int limit = part._last - part._start;
+            if (start > limit)
+                return [];
+            return new OrderedPartition<T>(part._order, part._start + start, part._start + Math.Min(limit, last));
+        }
+
+        internal int GetCount(bool onlyIfCheap)
+        {
+            int count = _order.GetCount(onlyIfCheap);
+            return count < 0 ? -1 : Math.Max(0, Math.Min(count - 1, _last) + 1 - _start);
+        }
+
+        internal T TryGetElementAt(int index, out bool found)
+        {
+            if ((uint)index <= (uint)(_last - _start))
+                return _order.TryGetElementAt(_start + index, out found);
+            found = false;
+            return default;
+        }
+
+        internal T TryGetLast(out bool found)
+        {
+            T[] buffer = Enumerable.ToArray(_order.Source);
+            found = _start < buffer.Length;
+            if (!found) return default;
+            if (_last < buffer.Length - 1)
+            {
+                int[] map = _order.GetSorter(null).PartialSort(buffer, _last, _last);
+                return buffer[map[_last]];
+            }
+
+            // The slice includes the overall maximum. As in Last on the
+            // whole order, only evaluate secondary keys when needed.
+            CachingComparer<T> comparer = _order.GetComparer(null);
+            T value = buffer[0];
+            comparer.SetElement(value);
+            for (int i = 1; i < buffer.Length; i++)
+                if (comparer.Compare(buffer[i], false) >= 0)
+                    value = buffer[i];
+            return value;
+        }
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            T[] buffer = Enumerable.ToArray(_order.Source);
+            int last = Math.Min(_last, buffer.Length - 1);
+            if (_start > last)
+                yield break;
+            int[] map = _order.GetSorter(null).PartialSort(buffer, _start, last);
+            for (int i = _start; i <= last; i++)
+                yield return buffer[map[i]];
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     // One level of the order: its key selector (null: the item is the key,
     // for Order), comparer and direction, and the level before it (parent).
     internal sealed class OrderedEnumerable<TElement, TKey> : OrderedEnumerable<TElement>
@@ -233,13 +321,113 @@ namespace System.Linq
 
         internal abstract int CompareAnyKeys(int index1, int index2);
 
-        // The items' indices in order.
-        internal int[] Sort(TElement[] elements)
+        private int[] ComputeMap(TElement[] elements)
         {
             ComputeKeys(elements);
             int[] map = new int[elements.Length];
             for (int i = 0; i < map.Length; i++)
                 map[i] = i;
+            return map;
+        }
+
+        // Only positions first through last need their final indices.
+        // For one position this is quickselect: only one side survives.
+        internal int[] PartialSort(TElement[] elements, int first, int last)
+        {
+            if (last == 0)
+            {
+                // A one-item prefix needs one scan and no full index map.
+                ComputeKeys(elements);
+                int best = 0;
+                for (int i = 1; i < elements.Length; i++)
+                    if (CompareAnyKeys(i, best) < 0)
+                        best = i;
+                return [best];
+            }
+            int[] map = ComputeMap(elements);
+            Partition(map, first, last);
+            return map;
+        }
+
+        private void Partition(int[] map, int first, int last)
+            => Partition(map, 0, map.Length - 1, first, last, 2 * (ArraySortHelper.Log2((uint)map.Length) + 1));
+
+        private void Partition(int[] map, int left, int right, int first, int last, int depth)
+        {
+            while (left < right)
+            {
+                // A bad sequence of pivots must not turn a sort quadratic.
+                if (depth-- == 0)
+                {
+                    HeapSort(map, left, right - left + 1);
+                    return;
+                }
+                int i = left, j = right;
+                int pivot = map[left + ((right - left) >> 1)];
+                do
+                {
+                    while (i < right && CompareAnyKeys(map[i], pivot) < 0) i++;
+                    while (j > left && CompareAnyKeys(map[j], pivot) > 0) j--;
+                    if (i > j) break;
+                    (map[i], map[j]) = (map[j], map[i]);
+                    i++;
+                    j--;
+                } while (i <= j);
+
+                // Skip disjoint pieces. Recurse only on the smaller side
+                // when both intersect, keeping stack use logarithmic.
+                if (first > j && last < i)
+                    return;
+                if (first > j)
+                    left = i;
+                else if (last < i)
+                    right = j;
+                else if (j - left < right - i)
+                {
+                    Partition(map, left, j, first, last, depth);
+                    left = i;
+                }
+                else
+                {
+                    Partition(map, i, right, first, last, depth);
+                    right = j;
+                }
+            }
+        }
+
+        // Sift indices directly in the map. Bringing in the generic span
+        // sort as well would overflow the C64's memory on SmallLinq.
+        private void HeapSort(int[] map, int start, int count)
+        {
+            int root = count >> 1;
+            while (count > 1)
+            {
+                int item;
+                if (root > 0)
+                    item = map[start + --root];
+                else
+                {
+                    item = map[start + --count];
+                    map[start + count] = map[start];
+                }
+                int parent = root;
+                while (parent < count >> 1)
+                {
+                    int child = 2 * parent + 1;
+                    if (child + 1 < count && CompareAnyKeys(map[start + child], map[start + child + 1]) < 0)
+                        child++;
+                    if (CompareAnyKeys(item, map[start + child]) >= 0)
+                        break;
+                    map[start + parent] = map[start + child];
+                    parent = child;
+                }
+                map[start + parent] = item;
+            }
+        }
+
+        internal int[] Sort(TElement[] elements)
+        {
+            int[] map = ComputeMap(elements);
             // Only comparers run in the sort: the keys are made above.
             Exception thrown = CollectionMemory.CallUnderMark(this, Unsafe.AsPointer(ref map));
             if (thrown != null)
@@ -248,6 +436,14 @@ namespace System.Linq
         }
 
         void ICallUnderMark.Call(void* state)
+#if MOS6502 || INTERRUPTS
+        {
+            // Share the partition code on small targets. Equal keys
+            // still compare by original index, and full sorts still wrap.
+            int[] map = Unsafe.AsRef<int[]>(state);
+            Partition(map, 0, map.Length - 1);
+        }
+#else
             => ArraySortHelper.IntrospectiveSort(new Span<int>(Unsafe.AsRef<int[]>(state)), new ByKeys(this));
 
         private readonly struct ByKeys : ISortComparer<int>
@@ -256,6 +452,7 @@ namespace System.Linq
             internal ByKeys(EnumerableSorter<TElement> sorter) => _sorter = sorter;
             public int Compare(int x, int y) => _sorter.CompareAnyKeys(x, y);
         }
+#endif
     }
 
     internal sealed class EnumerableSorter<TElement, TKey> : EnumerableSorter<TElement>

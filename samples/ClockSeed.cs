@@ -69,7 +69,7 @@ public static class Program
         int a = CX16.Entropy, b = CX16.Entropy, c = CX16.Entropy, d = CX16.Entropy;
         Check("24 bits", (uint)a < 0x1000000 && (uint)b < 0x1000000 && (uint)c < 0x1000000);
         Check("they differ", !(a == b && b == c && c == d));
-        Random rng = new Random((ulong)CX16.Entropy);
+        SeededRandom rng = new SeededRandom((ulong)CX16.Entropy);
         Check("a Random from them works", rng.Next(100) < 100);
 
         // Put the time back.

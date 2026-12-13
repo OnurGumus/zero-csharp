@@ -8,7 +8,7 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 | `core/map.fs`, `core/set.fs` | dotnet/fsharp's own, made by `core/adapt-mapset.py` (edit that, not them): the AVL trees and modules as they are, without serialization, debugger views and `IDictionary` |
 | `printf/` | `FSharp.Printf.dll`: `printf`, `printfn`, `eprintf`, `sprintf`, `Arena.Sprintf`, `failwithf`, `ksprintf` and the others |
 | `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `lock` (on lib's `Monitor`), `arena frame { }` (on lib's object scopes) |
-| `thoth/` | `Thoth.Json.dll` (in `ref/`): Thoth.Json.Core's decoders, encoders and codecs, made from its sources by `thoth/adapt-thoth.py` with the JSON type fixed (no generic virtual methods in zero mode), and `Thoth.Json.System.Text.Json`'s `Decode.fromString` and `Encode.toString` on lib's `JsonDocument` and `Utf8JsonWriter`. No `Guid`, `Uri`, `bigint`, date or enum decoders |
+| `thoth/` | `Thoth.Json.dll` (in `ref/`): Thoth.Json.Core's decoders, encoders and codecs, made from its sources by `thoth/adapt-thoth.py` with the JSON type fixed (no generic virtual methods in zero mode), and `Thoth.Json.System.Text.Json`'s `Decode.fromString` and `Encode.toString` on lib's `JsonDocument` and `Utf8JsonWriter`. No `Uri`, `bigint` or enum decoders |
 | `shim/` | `System.Runtime.Extensions.dll`: `Tuple` (with .NET's `ToString`), `KeyValuePair`, `IStructuralEquatable`, `IList<T>`, `IAsyncResult` and `AsyncCallback` (which delegate types' `BeginInvoke` names) and attributes the F# compiler emits or looks up |
 
 `decimal` itself is zerocore's (`zerocore/System/Decimal.cs`), so C# zero programs have it too.
@@ -31,6 +31,11 @@ Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/
 1. fsc compiles the project against `ref/fsharp/` (zerocore as `System.Runtime.dll`, the shim, FSharp.Core) and `ref/` (`lib/`, with FSharp.Printf and FSharp.Control next to it), as C# projects compile against zerocore.
 2. The SDK reads the entry point from the IL (an `[<EntryPoint>]` function, or the `main@` fsc makes for top-level code) and writes a C# `Main` that calls it through `[UnsafeAccessor]`. For a native library it writes a C# export for each `[<UnmanagedCallersOnly(EntryPoint = ...)>]` F# function instead.
 3. bflat compiles that C# with the F# IL, FSharp.Core and the libraries as references, into one native program, as for C#.
+
+A C# zero project can reference an F# zero library through a project or a NuGet
+package. When a resolved library references FSharp.Core, the SDK supplies zero's
+F# assemblies to the C# compiler, bflat and NativeAOT-LLVM. This also lets C#
+call functions that return F# types such as `option<int>`.
 
 ## Module tables and build-time initialization
 
@@ -68,7 +73,7 @@ element stores, not arbitrary initializer code. It runs with the native
 build's ZERO017 check, not on .NET or unoptimized native builds.
 `WarningsAsErrors=ZERO024` makes it an error; `NoWarn=ZERO024` suppresses it.
 It is checked again on incremental builds, without recompiling the program.
-The linked program's F# zero-library references are checked too.
+The check includes linked F# zero libraries, even when the program is written in C#.
 
 The simplest fix is to move the table to a file of its own that holds only
 constant numeric arrays: that file's startup constructor then folds, whatever

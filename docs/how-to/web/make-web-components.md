@@ -16,7 +16,7 @@ milliseconds, and the page talks to it as to any other JavaScript module. That l
 split the work between the page and C#:
 
 ```text
-Lit for the view, C# for the state               web/Kanban, about 59 KB
+Lit for the view, C# for the state               web/Kanban, about 63 KB
 
   <kanban-board> (Lit) ── kanban_move(id, column, position) ──▶ KanbanBoard
   draws what it gets   ◀── the whole board, as JSON ─────────── cards, rules
@@ -38,7 +38,7 @@ A page module is a `ZeroCSharp.Sdk` project with two settings, and the page in a
 next to the C#:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.24.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -314,8 +314,8 @@ inside one. The names are in `<kanban-board>`'s shadow root, which a transition 
 doesn't see, so the transition is started on the columns element (`element.startViewTransition`,
 Chrome and Edge 147 on); other browsers show the change at once.
 
-Lit comes from a CDN in this sample (`lit-core.min.js`); a project with a bundler would import it from
-npm instead. Nothing on the C# side changes either way.
+This sample loads Lit 3.3.3 from a CDN (`lit-core.min.js`). A project with a bundler can import
+it from npm. Nothing on the C# side changes either way.
 
 ### Show the board before the module loads
 
@@ -408,7 +408,7 @@ public static int Main(string[] args)
 It is a project of its own, `prerender/Prerender.csproj`, built for the machine you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.24.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -426,10 +426,10 @@ It is a project of its own, `prerender/Prerender.csproj`, built for the machine 
 </ItemGroup>
 <Target Name="Prerender" AfterTargets="ZeroWasmPage">
   <PropertyGroup>
-    <PageFrom>"$(MSBuildProjectDirectory)/wwwroot"</PageFrom>
-    <PageTo>"$(TargetDir)wasm"</PageTo>
+    <PageFrom>$(MSBuildProjectDirectory)/wwwroot</PageFrom>
+    <PageTo>$(TargetDir)wasm</PageTo>
   </PropertyGroup>
-  <Exec Command="dotnet run --project prerender -- $(PageFrom) $(PageTo)" />
+  <Exec Command="dotnet run --project prerender -- &quot;$(PageFrom)&quot; &quot;$(PageTo)&quot;" />
 </Target>
 ```
 
@@ -439,10 +439,15 @@ board; the first real render then replaces the prerendered one, at the same size
 
 ```js
 createRenderRoot() {
-  if (!this.shadowRoot) return super.createRenderRoot();
-  this.prerendered = this.shadowRoot.childNodes.length > 0;
-  adoptStyles(this.shadowRoot, this.constructor.elementStyles);
-  return this.shadowRoot;
+  // Keep the initial nodes separate from any style nodes Lit installs.
+  const initial = this.shadowRoot ? [...this.shadowRoot.childNodes] : [];
+  this.shadowRoot?.replaceChildren();
+  const root = super.createRenderRoot();
+  if (initial.length) {
+    this.prerendered = initial;
+    root.prepend(...initial);
+  }
+  return root;
 }
 ```
 
@@ -479,7 +484,7 @@ name; without it, a `DllImport` is a C function linked in at build time:
 // A function of the page's JavaScript: WasmImportLinkage makes it an
 // import of the module ("zero-dom" "create") instead of a C function.
 [DllImport("zero-dom", EntryPoint = "create"), WasmImportLinkage]
-static unsafe extern int CreateImport(int parent, char* tag, int length);
+private static unsafe extern int CreateImport(int parent, char* tag, int size);
 ```
 
 Each import has a method that takes a `string` or a span:

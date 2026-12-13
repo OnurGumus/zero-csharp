@@ -25,7 +25,7 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.22.0">
+<Project Sdk="ZeroCSharp.Sdk/0.24.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -290,9 +290,11 @@ Expecting an object with a field named `y` but instead got:
 `Encode.toString 0 (encodePoint p)` writes `{"x":1,"y":2}`; `Encode.toString 2` indents. Decoding
 runs on lib's `JsonDocument`, and encoding writes with its `Utf8JsonWriter`.
 
-What differs from the packages: there are no decoders or encoders for `Guid`, `Uri`, `bigint` or
-enums, and no decoders for `DateTime`, `DateTimeOffset` or `TimeSpan` (their encoders are there).
-zerocore has no `Uri` or `bigint` and can't parse dates and times yet, and enums need reflection. And `Decoder<'T>` is an interface over lib's `JsonElement` alone,
+Use `Codec.guid`, `Codec.datetimeOffset` and `Codec.timespan` to read and write those values.
+`Decode.datetimeUtc` converts a timestamp to UTC. `Decode.datetimeLocal` follows
+[`DateTime.TryParse`](../system/work-with-dates-and-times.html#read-a-date-from-text).
+
+Zero mode leaves out `Uri`, `bigint` and enum codecs. `Decoder<'T>` is an interface over lib's `JsonElement` alone,
 where Thoth's is generic over each backend's JSON type: a call to a generic method through an
 interface needs run-time support zero mode doesn't have. A program that only uses Thoth's functions
 doesn't notice.
@@ -355,8 +357,8 @@ let useExpensive () =
 ```
 
 As in .NET, it's safe to read from several threads (`Parallel.For`): the first runs the expression,
-and the others wait for its value. Reading a lazy value from inside its own expression ends the
-program, where .NET would throw. C# programs have the same `Lazy<T>`.
+and the others wait for its value. Reading a lazy value from inside its own expression throws
+`InvalidOperationException`. If the expression throws, later reads rethrow the same exception. C# programs have the same `Lazy<T>`.
 
 ## Count money with decimal
 
@@ -679,6 +681,26 @@ With both, the project names the package in a `<PackageReference>` like any othe
 checked with HtmlTypeProvider, whose provided types built and ran on macOS and Linux; the SDK's
 own tests don't build a type provider yet, so another provider may find something it needs that
 zero mode lacks.
+
+## Call a native source
+
+When a [C or assembly file](../libraries/write-c-and-assembly.html) has
+`Feature="Fixture.Answer"`, guard the import with a property of the same switch name.
+
+<!-- sample: sdk/test/fixtures/fsnativefeature/Program.fs switch -->
+```fsharp
+open System.Diagnostics.CodeAnalysis
+
+type Native =
+    [<FeatureSwitchDefinition("Fixture.Answer")>]
+    static member HasAnswer
+        with [<NoCompilerInlining>] get () = false
+```
+
+In `if Native.HasAnswer then answer() else 42`, the F# compiler can otherwise replace
+the whole expression with `42` before the native compiler turns the switch on. ZERO031
+warns when an enabled F# switch getter can be inlined. Put the attribute on `get`.
+This leaves the native compiler free to drop the import on targets without the file.
 
 ## Build a native library
 

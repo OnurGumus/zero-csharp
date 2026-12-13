@@ -41,6 +41,26 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern byte* getenv(byte* name);
 
+#if !WASM
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int* __errno_location();
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern byte* getcwd(byte* buffer, nuint size);
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int chdir(byte* path);
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int gethostname(byte* buffer, nuint size);
+#if LLP64
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroSetEnvironment(char* name, char* value);
+#else
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int setenv(byte* name, byte* value, int overwrite);
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int unsetenv(byte* name);
+#endif
+#endif
+
         [DllImport("*"), SuppressGCTransition]
         internal static extern int get_nprocs();
 

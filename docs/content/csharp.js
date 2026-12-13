@@ -56,9 +56,11 @@
       return pane;
     }
     document.querySelectorAll('.fs-alt').forEach((marker, index) => {
-      const cs = [...blocks].reverse().find(code => matches(code, 'csharp') &&
+      // For paired project files or commands both panes have the same syntax.
+      const format = marker.dataset.format;
+      const cs = [...blocks].reverse().find(code => matches(code, format || 'csharp') &&
         marker.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_PRECEDING);
-      const fs = blocks.find(code => matches(code, 'fsharp') &&
+      const fs = blocks.find(code => matches(code, format || 'fsharp') &&
         marker.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING);
       if (!cs || !fs) return;
       const panes = [cs, fs].map(code => {

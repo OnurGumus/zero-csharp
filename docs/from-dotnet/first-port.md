@@ -1,29 +1,45 @@
 ---
 title: Your first port
-index: 1
+index: 2
 ---
 
 # Your first port
 
-You have a small .NET console program and want to know what zero mode asks of it. Mostly, nothing:
-written the .NET way, it builds and runs. What changes is that nothing frees memory and no `catch`
-block runs, and you deal with each only where it matters. This page takes one ordinary program
-through three steps:
+A word counter reads a file, prints the three most common words and exits. It already works
+on .NET. How much changes when you compile it for zero mode?
 
-```text
-  step 1   the .NET code, built as it is     runs; leaks, which is fine once
-  step 2   the work in a loop                add an object scope per round
-  step 3   a file that isn't there           Catch.Run where .NET has catch
+| Run the program | What changes in C# and F# |
+|---|---|
+| Once, on a file that exists | Keep the counting and sorting code. |
+| A thousand times in one process | Free each round's temporary objects with an object scope. |
+| On a missing file | Recover explicitly so the program can keep running. |
+
+Choose a language in any example to switch the whole page. The complete programs are
+[FirstPort.cs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/FirstPort.cs) and
+[FirstPort.fs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/FirstPort.fs).
+Both write the same test file and check the length of the reports. To follow along, create a
+[zero project](../get-started/install-with-dotnet.html) and replace its Program file with the
+matching sample.
+
+```bash
+dotnet new zero -o Words
 ```
 
-The program counts the words in a text file and prints the most common ones.
-[`samples/FirstPort.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/FirstPort.cs)
-holds every step; it builds for zero mode and for .NET, and the tests run it on both.
+<div class="fs-alt" data-format="bash"></div>
+
+```bash
+dotnet new zero -lang F# -o Words
+```
+
+Run `dotnet run` in the new directory. The original typed F# handler in the full sample
+needs SDK 0.24.0 or later. In SDK 0.22.0 and 0.23.0 the linker can report
+a missing `RhpRethrow` symbol for that handler.
 
 ## Step 1: build the .NET code
 
-Here is how the words are counted. It is .NET code: `File.ReadAllText`, `string.Split`, a
-`Dictionary`, nothing written for zero mode. It compiles here unchanged:
+Both versions read the whole file, split it into words and count the lowercase keys in a
+dictionary. On the first occurrence of a word, `TryGetValue` gives zero for the previous count.
+F# can take the return value and the `out` argument as a pair.
 
 <!-- sample: samples/FirstPort.cs count -->
 ```csharp
@@ -44,7 +60,24 @@ static Dictionary<string, int> CountWords(string path)
 }
 ```
 
-The report sorts the counts with LINQ, as on .NET; `System.Linq` is here with .NET's results (from SDK 0.22.0 on):
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs count -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+let separators = [| ' '; '\n'; '\r'; ','; '.' |]
+
+let countWords (path: string) =
+    let text = File.ReadAllText path
+    let counts = Dictionary<string, int>()
+    for word in text.Split(separators, StringSplitOptions.RemoveEmptyEntries) do
+        let key = word.ToLowerInvariant()
+        let _, n = counts.TryGetValue key
+        counts[key] <- n + 1
+    counts
+```
+
+Sort by descending count, then by word to break ties. C# uses LINQ (SDK 0.22.0 or later).
+F# sorts by a pair with a negative count, then takes at most `top` entries with `Seq.truncate`.
 
 <!-- sample: samples/FirstPort.cs report -->
 ```csharp
@@ -62,12 +95,35 @@ static string Report(string path, int top)
 }
 ```
 
-The rest is as in .NET too: `$"..."` with alignments, `+=` on a string, lambdas, deconstruction. `Main` calls
-it once:
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs report -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+let report path top =
+    let counts = countWords path
+    let common =
+        counts
+        |> Seq.sortBy (fun p -> -p.Value, p.Key)
+        |> Seq.truncate top
+
+    let mutable text = sprintf "%d different words in %s\n" counts.Count path
+    for p in common do
+        text <- text + sprintf "  %-5s %2d\n" p.Key p.Value
+    text
+```
+
+Print one report. The two versions produce the same text, including the order of the tied words.
 
 <!-- sample: samples/FirstPort.cs run-once -->
 ```csharp
 Console.Write(Report(Notes, 3));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs run-once -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+Console.Write(report notes 3)
 ```
 
 ```text
@@ -79,18 +135,17 @@ Console.Write(Report(Notes, 3));
 
 ### It leaks, and here that's fine
 
-Every object the program made with `new` is still there when it ends: the text, the words, the
-dictionary and its arrays, the list, each piece of the report. There is no garbage collector, and
-nothing else frees them. One call to `Report` leaves about 3.5 KB on the heap.
+In zero mode the input text, words, dictionary, sorted entries and report stay allocated until
+exit. This includes objects created inside LINQ or `Seq`. One call in the C# sample leaves about
+3.5 KB on the heap. The F# implementation allocates a different amount.
 
-For a program that runs once and ends, that costs nothing: the system takes all of a program's
-memory back when it ends, as it would from a .NET program. Don't add arenas to it.
+For this one-shot program the operating system recovers the memory on exit. Leave the code alone.
 
 ## Step 2: free each round
 
-The leak matters when the work repeats: a loop, a server that answers request after request, a
-program that redoes the report each time the file changes. Each round leaves its 3.5 KB behind, and
-the program grows until it ends or runs out of memory. `GC.GetTotalAllocatedBytes` shows it:
+Now imagine a process that refreshes the report whenever the file changes. Run the report a
+thousand times and keep only the total length. In zero mode `GC.GetTotalAllocatedBytes` counts
+bytes allocated on the heap outside arenas. Measure before and after the loop.
 
 <!-- sample: samples/FirstPort.cs loop-leaks -->
 ```csharp
@@ -103,10 +158,22 @@ Console.WriteLine(
     $"1000 reports: the heap grew {(grew > 0 ? "every round" : "0")}");
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs loop-leaks -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+let before = GC.GetTotalAllocatedBytes()
+let mutable length = 0
+for _ in 1 .. 1000 do
+    length <- length + (report notes 3).Length
+let grew = GC.GetTotalAllocatedBytes() - before
+let growth = if grew > 0L then "every round" else "0"
+printfn "1000 reports: the heap grew %s" growth
+```
+
 To find which lines allocate, build with the allocation report (`dotnet build
 -p:ZeroAllocationReport=true`; in the repository, `ZERO_ALLOCATION_REPORT=1 ./build.sh FirstPort`).
-When the program ends it lists what was never freed, biggest first, with where it was made. For this
-program on arm64 Linux, shortened:
+When the program ends it lists what was never freed, biggest first, with where it was made. Here is part of the C# report on arm64 Linux.
 
 ```text
 never freed: 3569680 bytes in 60131 allocations
@@ -125,10 +192,9 @@ never freed: 3569680 bytes in 60131 allocations
 The Debug build's leak report is a different check: it lists arenas, scopes and native blocks lost
 over and over, not objects made with `new`.)
 
-All of it comes from one round's work, and nothing of a round is needed after it except a number.
-So each round gets an object scope: while it is open, `new` allocates in an arena, and closing it
-frees everything the round made. `Report` and `CountWords` don't change; the scope goes around the
-call:
+Only a number needs to survive a round. Open a scope around the call and close it at the end
+of the iteration. The code that reads, counts and sorts stays unchanged. In C# `using` closes
+the scope. In F# `use` does the same at the end of the loop body.
 
 <!-- sample: samples/FirstPort.cs loop-scope -->
 ```csharp
@@ -149,6 +215,24 @@ grew = GC.GetTotalAllocatedBytes() - before;
 Console.WriteLine($"1000 reports in a scope: the heap grew {grew}");
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs loop-scope -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+[<Safety "only a number leaves each scope, nothing made in it">]
+let repeatScoped () =
+    let work = Arena.Create(16384un)
+    let before = GC.GetTotalAllocatedBytes()
+    let mutable length = 0
+    for _ in 1 .. 1000 do
+        use _ = work.OpenObjectScope()
+        length <- length + (report notes 3).Length
+    let grew = GC.GetTotalAllocatedBytes() - before
+    work.Destroy()
+    printfn "1000 reports in a scope: the heap grew %d" grew
+    length
+```
+
 ```text
 1000 reports: the heap grew every round
 1000 reports in a scope: the heap grew 0
@@ -160,18 +244,19 @@ Console.WriteLine($"1000 reports in a scope: the heap grew {grew}");
         grows every round              stays at one round's size
 ```
 
-Opening the scope is `unsafe`, because freeing is what can leave a reference to freed memory: if the
-round stored its report in a list that lives outside the block, the list would point at memory the
-next round reuses. The `SAFETY` comment says why that can't happen here. To keep something past the
-block, copy it out first ([Keep a string](../how-to/memory/keep-a-string.html)).
+This is the native output. On .NET the garbage collector still owns the objects, so the
+second measurement includes allocations too. The counter measures allocated bytes, even if
+the collector already reclaimed some. Compare the reports and lengths across builds.
 
-Built for .NET (`ZeroTarget=dotnet`), the scope does nothing and the garbage collector frees the
-rounds, so the same code is right on both. [Memory without a GC](../concepts/memory.html#ordinary-objects-in-an-arena)
-explains object scopes and the other ways to give memory a lifetime.
+Opening the scope asks for a lifetime guarantee. A string saved in an outer list would point
+into freed memory after that iteration. The C# `unsafe` block and F# `Safety` attribute mark
+where we check that only the length escapes. To keep a string,
+[copy it out](../how-to/memory/keep-a-string.html) first. When the arena itself is no longer
+needed, call `Destroy`. See [Memory without a GC](../concepts/memory.html#ordinary-objects-in-an-arena).
 
 ## Step 3: recover with Catch.Run
 
-On .NET, a missing file is a `try`/`catch`:
+On .NET the original code handles a missing file with `try/catch` or `try/with`.
 
 <!-- sample: samples/FirstPort.cs try-catch -->
 ```csharp
@@ -185,9 +270,19 @@ catch (FileNotFoundException)
 }
 ```
 
-That compiles in zero mode, and `File.ReadAllText` throws the same `FileNotFoundException`. But the
-`catch` block never runs: the `throw` prints its message and ends the program, with a trace of where
-it was thrown:
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs try-catch -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+try
+    Console.Write(report missing 3)
+with :? FileNotFoundException ->
+    printfn "no report: %s isn't there" missing
+```
+
+The native program raises the same `FileNotFoundException`, but skips both kinds of
+synchronous handler. Run the original path with `dotnet run -- try`. The native process stops.
+Here is part of the C# trace.
 
 ```text
 Unhandled exception: Could not find file '/w/missing.tmp'.
@@ -198,8 +293,8 @@ Unhandled exception: Could not find file '/w/missing.tmp'.
    ...
 ```
 
-To get past it, run the code in `Catch.Run`. It returns the exception the code threw, or `null`
-when it returned:
+Use `Catch.Run` in both languages. The callback either completes, giving `null`, or throws,
+giving an exception to match. Handle only the missing file and pass other failures on.
 
 <!-- sample: samples/FirstPort.cs catch-run -->
 ```csharp
@@ -211,22 +306,30 @@ else if (error != null)
     throw error;   // not the failure we expected: pass it on
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs catch-run -->
+```fsharp no-check reason="the first_port SDK test builds and runs this program"
+match Catch.Run(fun () -> Console.Write(report missing 3)) with
+| null -> ()
+| :? FileNotFoundException -> printfn "no report: %s isn't there" missing
+| error -> raise error
+```
+
 ```text
 no report: missing.tmp isn't there
 ```
 
-| .NET | zero mode |
-|---|---|
-| `try { work(); }` | `Exception error = Catch.Run(() => work());` |
-| `catch (FileNotFoundException) { ... }` | `if (error is FileNotFoundException) { ... }` |
-| an exception no `catch` takes goes on up | `else if (error != null) throw error;` |
-| `finally { ... }` | the code after `Catch.Run`, which runs either way |
+The sample uses `Catch.Run` because the same source also builds with `ZeroDotnetTypes=Net`.
+In native F# you can use [`Catch.result`](../how-to/errors/recover-from-errors.html#in-f)
+to get a `Result`. That helper lives in zero's printf library. For an expected error you
+control, returning `Result` yourself works in both builds.
 
-A `throw` jumps straight back to `Catch.Run`, so no `finally` block or `using` disposal between the
-two runs; `Catch.Run` closes the files and sockets opened inside. Keep `Catch.Run` for failures of
-the outside world (files, connections) and return errors you expect as values. WebAssembly can't jump
-back, so there a `throw` always ends the program. On .NET, `Catch.Run` is a `try`/`catch`.
-[Recover from errors](../how-to/errors/recover-from-errors.html) has the details.
+A throw jumps back to `Catch.Run`. Intervening `finally` blocks and `using` or `use` disposals
+are skipped. Put cleanup that must run after `Catch.Run`. Files and sockets opened inside
+are closed by `Catch.Run`. WebAssembly cannot jump back, so a throw ends the program there.
+Inside F# `async { }` and `task { }`, the builders handle `try/with` themselves.
+[Recover from errors](../how-to/errors/recover-from-errors.html) covers these cases.
 
 ## Next
 

@@ -62,6 +62,34 @@ jobs:
             x=; [[ "$t" = win-* ]] && x=.exe
             ls -la "bin/Debug/$(ls bin/Debug)/$t/Hello$x"
           done
+      # Copy just the release's fixtures into clean projects. Restore every
+      # package from NuGet without using the repository's local feed.
+      - uses: actions/checkout@v4
+        with:
+          ref: sdk-v${{ inputs.version }}
+          path: release-fixtures
+          sparse-checkout: |
+            sdk/test/fixtures/optional
+            sdk/test/fixtures/optionalfs
+            sdk/test/fixtures/http
+            sdk/test/fixtures/httpserver
+            sdk/test/fixtures/httpserverfs
+          persist-credentials: false
+      - name: Restore and run the optional packages
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          fixtures=release-fixtures/sdk/test/fixtures
+          # Releases before 0.23.0 have no optional packages.
+          if [ "$(printf '%s\n' 0.23.0 "$VERSION" | sort -V | head -1)" = 0.23.0 ]; then
+            apps=(optional http optionalfs)
+            if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
+            for app in "${apps[@]}"; do
+              cp -R "$fixtures/$app" "$app"
+              sed -i.bak "s|@ZERO_SDK_VERSION@|$VERSION|g" "$app/$app".*proj
+              (cd "$app" && dotnet run)
+            done
+          fi
       # The storyteller: ZeroCSharp.Stories260K from nuget.org, and the story
       # the repository's Llama sample tells.
       - name: Make and run the storyteller

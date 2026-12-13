@@ -92,7 +92,7 @@ namespace System.Collections.Generic
                 IntroSort(keys, 2 * (Log2((uint)keys.Length) + 1), comparer);
         }
 
-        private static int Log2(uint value)
+        internal static int Log2(uint value)
         {
             int log = 0;
             while ((value >>= 1) != 0)

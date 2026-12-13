@@ -88,22 +88,42 @@
        its own name instead (ZeroNative="false" here, ZeroNativeCommand). -->
   <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)fsharp/System.Runtime.dll" Private="false" ZeroFramework="true" ZeroNative="false" />
-    <Reference Include="$(ZeroRefDir)fsharp/System.Runtime.Extensions.dll" Private="false" ZeroFramework="true" />
-    <Reference Include="$(ZeroRefDir)fsharp/FSharp.Core.dll" Private="false" ZeroFramework="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_ZeroDotnet)' != 'true'">
+    <_ZeroFSharpFramework Include="$(ZeroRefDir)fsharp/System.Runtime.Extensions.dll" Private="false" ZeroFramework="true" />
+    <_ZeroFSharpFramework Include="$(ZeroRefDir)fsharp/FSharp.Core.dll" Private="false" ZeroFramework="true" />
     <!-- printf and the others (fsharp/printf/Printf.fs); next to BflatLib,
          which its signatures name. -->
-    <Reference Include="$(ZeroRefDir)FSharp.Printf.dll" Private="false" ZeroFramework="true" />
+    <_ZeroFSharpFramework Include="$(ZeroRefDir)FSharp.Printf.dll" Private="false" ZeroFramework="true" />
     <!-- async, task and MailboxProcessor (fsharp/control/Control.fs); next to
          BflatLib, which its signatures name (see fsharp/build-core.sh). -->
-    <Reference Include="$(ZeroRefDir)FSharp.Control.dll" Private="false" ZeroFramework="true" />
+    <_ZeroFSharpFramework Include="$(ZeroRefDir)FSharp.Control.dll" Private="false" ZeroFramework="true" />
     <!-- Thoth.Json (fsharp/thoth/), on lib/'s JsonDocument; nothing in a
          program that doesn't use it. On ZeroTarget=dotnet, the Thoth.Json
          packages do the same. -->
-    <Reference Include="$(ZeroRefDir)Thoth.Json.dll" Private="false" ZeroFramework="true" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(_ZeroDotnet)' != 'true'">
+    <_ZeroFSharpFramework Include="$(ZeroRefDir)Thoth.Json.dll" Private="false" ZeroFramework="true" />
+    <Reference Include="@(_ZeroFSharpFramework)" Condition="'$(ZeroLanguage)' == 'FSharp'" />
     <Reference Include="$(ZeroRefDir)BflatLib.dll" Private="false" ZeroFramework="true" />
   </ItemGroup>
+
+  <!-- A C# caller can use F# types in a library's public API. Look at the
+       resolved IL (project and package references alike) before compiling.
+       ReferencePath feeds csc, Reference feeds bflat and NativeAOT-LLVM.
+       System.Runtime.dll is only fsc's alias for zerocore. -->
+  <Target Name="ZeroResolveFSharpReferences" AfterTargets="ResolveAssemblyReferences"
+          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
+    <ItemGroup>
+      <_ZeroFSharpCandidate Include="@(ReferencePath)" Condition="'%(ReferencePath.ZeroFramework)' != 'true'" />
+    </ItemGroup>
+    <ZeroFSharpNative Assembly="%(_ZeroFSharpCandidate.FullPath)" FindFSharpReference="true"
+                      Condition="Exists('%(_ZeroFSharpCandidate.FullPath)')">
+      <Output TaskParameter="FSharpReference" ItemName="_ZeroFSharpReference" />
+    </ZeroFSharpNative>
+    <ItemGroup Condition="'@(_ZeroFSharpReference)' != ''">
+      <Reference Include="@(_ZeroFSharpFramework)" />
+      <ReferencePath Include="@(_ZeroFSharpFramework)" />
+    </ItemGroup>
+  </Target>
 
   <!-- bflat for this host, restored with the project. -->
   <ItemGroup Condition="'$(ZeroHostRid)' != '' and ('$(ZeroBuildsNative)' == 'true' or '$(_ZeroBuildEachTarget)' == 'true')">
@@ -337,6 +357,7 @@
        default build's goes in the output folder itself. Here, after the project
        and Directory.Build.targets, a ZeroTarget other than the host's is chosen. -->
   <PropertyGroup>
+    <DefineConstants Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(DefineConstants);UEFI</DefineConstants>
     <ZeroTargetFolder Condition="'$(ZeroTargetChosen)' == 'true' or '$(ZeroTarget)' != '$(ZeroHostRid)'">$(ZeroTarget)/</ZeroTargetFolder>
     <!-- The targets bflat doesn't compile for: it makes IL, NativeAOT-LLVM
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
@@ -366,6 +387,9 @@
     <ZeroLeakReport Condition="'$(ZeroLeakReport)' == ''">false</ZeroLeakReport>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
+    <ZeroVariantDispatch Condition="'$(ZeroVariantDispatch)' == '' and ('$(ZeroTarget)' == 'r4' or '$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')">false</ZeroVariantDispatch>
+    <_ZeroIlcFeatures Condition="'$(ZeroVariantDispatch)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.VariantDispatch=true</_ZeroIlcFeatures>
+    <_ZeroIlcFeatures Condition="'$(ZeroVariantDispatch)' == 'false'">$(_ZeroIlcFeatures) --feature:Zero.VariantDispatch=false</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->
@@ -507,13 +531,13 @@
   -->
   <Target Name="ZeroGpuKernels" Condition="('$(ZeroGpu)' == 'Metal' or '$(ZeroGpu)' == 'Cuda') and '$(ZeroBuildsNative)' == 'true'"
           DependsOnTargets="ZeroNativeCommand"
-          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);$(ZeroGpuSource)"
+          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroBitcodeReference);$(ZeroGpuSource)"
           Outputs="$(ZeroGpuObjects)">
     <MakeDir Directories="$(ZeroGpuDir)" />
     <!-- Cuda: a missing or unfit clang is reported before NativeAOT-LLVM runs. -->
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) cuda-clang &quot;$(ZeroCudaClang)&quot;" Condition="'$(ZeroGpu)' == 'Cuda'" StandardOutputImportance="low" />
     <!-- Against zerocore's build for bitcode targets, the C64's. -->
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) gpu-bitcode &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(ZeroGpuDir)bitcode&quot; &quot;$(ZeroSdkRoot)payload/native/c64/System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) gpu-bitcode &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(ZeroGpuDir)bitcode&quot; &quot;$(ZeroSdkRoot)payload/native/c64/System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) gpu-kernels &quot;$(ZeroGpuDir)bitcode&quot; &quot;$(AssemblyName)&quot; &quot;$(ZeroSdkRoot)payload/native/gpu/metal.m&quot; &quot;$(ZeroGpuDir)&quot;" Condition="'$(ZeroGpu)' == 'Metal'" />
     <!-- Cuda: a clang with the NVPTX backend (ZeroCudaClang, or found), then
          ptxas if it's on the PATH; the PTX goes into kernels.o. -->
@@ -601,7 +625,7 @@
   </Target>
 
   <!--
-    ZERO025: a source's Feature that no [FeatureSwitchDefinition] in the
+    ZERO029: a source's Feature that no [FeatureSwitchDefinition] in the
     program, its libraries or the SDK's names. The switch would turn nothing on: ILC
     leaves the call out, the linker the source's routines, and the program
     runs the C# beside the call without a word (a typo, a rename, a
@@ -617,19 +641,24 @@
     <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile)" Condition="'@(_ZeroNativeFeature)' != ''">
       <Output TaskParameter="Lines" PropertyName="_ZeroFeatureSwitchNames" />
     </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile).inline" Condition="'@(_ZeroNativeFeature)' != ''">
+      <Output TaskParameter="Lines" PropertyName="_ZeroInlineSwitches" />
+    </ReadLinesFromFile>
     <!-- Each name of each source's Feature, split and trimmed as for ILC
          (_ZeroNativeFeature). -->
     <ItemGroup>
       <_ZeroNativeFeatureUse Remove="@(_ZeroNativeFeatureUse)" />
       <_ZeroNativeFeatureUse Include="%(_ZeroNativeSourceHere.Feature)" Source="%(_ZeroNativeSourceHere.Identity)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" />
     </ItemGroup>
-    <Error Code="ZERO025" Condition="'@(_ZeroNativeFeatureUse)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
+    <Error Code="ZERO029" Condition="'@(_ZeroNativeFeatureUse)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
            Text="'%(_ZeroNativeFeatureUse.Identity)' (Feature of the ZeroNativeSource '%(_ZeroNativeFeatureUse.Source)') isn't the name of a [FeatureSwitchDefinition] in the program, its libraries or the SDK's: nothing would call the source, and the C# beside the call would run instead." />
+    <Warning Code="ZERO031" Condition="'@(_ZeroNativeFeatureUse)' != '' and $([System.String]::Copy(';$(_ZeroInlineSwitches);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
+             Text="F# can inline the getter for '%(_ZeroNativeFeatureUse.Identity)' before the native compiler enables it, leaving the fallback in the program. Put [&lt;NoCompilerInlining&gt;] on the getter." />
   </Target>
 
   <Target Name="_ZeroNativeFeatureSwitches" Condition="'$(ZeroBuildsNative)' == 'true' and '@(_ZeroNativeFeature)' != ''"
           DependsOnTargets="ZeroNativeSources;ZeroNativeCommand;_ZeroNativeFeatureSwitchesFile"
-          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroFrameworkPath)" Outputs="$(_ZeroFeatureSwitchesFile)">
+          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroFrameworkPath)" Outputs="$(_ZeroFeatureSwitchesFile);$(_ZeroFeatureSwitchesFile).inline">
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_ZeroFeatureSwitchesFile)'))" />
     <Exec StandardErrorImportance="high"
           Command="$(_ZeroBitcode) feature-switches &quot;$(_ZeroFeatureSwitchesFile)&quot; @(IntermediateAssembly->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') @(_ZeroFrameworkPath->'&quot;%(Identity)&quot;', ' ')" />
@@ -640,7 +669,7 @@
       <_ZeroFeatureSwitchesFile>$(IntermediateOutputPath)$(ZeroTarget)/feature-switches</_ZeroFeatureSwitchesFile>
     </PropertyGroup>
     <ItemGroup>
-      <FileWrites Include="$(_ZeroFeatureSwitchesFile)" />
+      <FileWrites Include="$(_ZeroFeatureSwitchesFile);$(_ZeroFeatureSwitchesFile).inline" />
     </ItemGroup>
   </Target>
 
@@ -743,6 +772,12 @@
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
+    <!-- Check project imports before ILC erases the distinction between
+         native integers and int32. Framework imports have their own ABI. -->
+    <ItemGroup>
+      <_ZeroMosAssembly Include="@(IntermediateAssembly->'%(FullPath)');@(ZeroLibraryReference->'%(FullPath)')" />
+    </ItemGroup>
+    <ZeroFSharpNative Assembly="%(_ZeroMosAssembly.Identity)" CheckMosImports="true" />
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
          big by ...") on standard error, which Exec logs at normal
          importance: a plain dotnet build shows only "exited with code 1"
@@ -940,21 +975,31 @@
   <Target Name="_ZeroFSharpTableCheckArm" AfterTargets="ZeroArmBuild"
           Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'" DependsOnTargets="ZeroFSharpTableCheck" />
   <Target Name="ZeroFSharpTableCheck"
-          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' != 'wasm' and ('$(ZeroOptimizeFor)' != 'None' or '$(_ZeroBitcodeTarget)' == 'true')">
+          Condition="('$(ZeroLanguage)' == 'FSharp' or '@(_ZeroFSharpReference)' != '') and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' != 'wasm' and ('$(ZeroOptimizeFor)' != 'None' or '$(_ZeroBitcodeTarget)' == 'true')">
     <PropertyGroup>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).elf</_ZeroTableElf>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroArmQemuOutput)</_ZeroTableElf>
       <_ZeroTableLog Condition="'$(_ZeroBitcodeTarget)' == 'true'">$(ZeroBitcodeDir)bitcode/ilc.log</_ZeroTableLog>
     </PropertyGroup>
-    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ModuleTablesOnly="true"
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ModuleTablesOnly="true" Condition="'$(ZeroLanguage)' == 'FSharp'"
                       ComptimeMap="$(ZeroComptimeMap)" ComptimeElf="$(_ZeroTableElf)"
                       ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(_ZeroTableLog)" />
     <ItemGroup>
-      <_ZeroTableReference Include="@(ZeroLibraryReference)" />
+      <_ZeroTableReference Include="@(ZeroLibraryReference)" Condition="'$(ZeroLanguage)' == 'FSharp'" />
+      <_ZeroTableReference Include="@(_ZeroFSharpReference)" />
     </ItemGroup>
     <ZeroFSharpNative Assembly="%(_ZeroTableReference.Identity)" ModuleTablesOnly="true"
                       ComptimeMap="$(ZeroComptimeMap)" ComptimeElf="$(_ZeroTableElf)" ComptimeLogFile="$(_ZeroTableLog)"
                       Condition="'@(_ZeroTableReference)' != ''" />
+  </Target>
+
+  <Target Name="ZeroCheckRuntimeIdentifier" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(RuntimeIdentifier)' != ''">
+    <!-- An outer build can dispatch only .NET frameworks. _ZeroDotnet
+         is set by their inner builds, so check the framework list here. -->
+    <Error Code="ZERO030"
+           Condition="'$(_ZeroOuterBuild)' != 'true' or $([System.Text.RegularExpressions.Regex]::IsMatch('$(TargetFrameworks)', '(?i)(^|;)\s*$(ZeroFramework)\s*(;|$)'))"
+           Text="Zero mode cannot select a target with -r or RuntimeIdentifier ('$(RuntimeIdentifier)'). Use ZeroTarget instead, for example dotnet build -p:ZeroTarget=linux-x64." />
   </Target>
 
   <!-- The framework is the SDK's: a TargetFramework set in the project would
@@ -1332,12 +1377,11 @@
            (project references and packages; NuGet only lets zero ones in). -->
       <_ZeroFrameworkPath Include="@(Reference->'%(FullPath)')" Condition="'%(Reference.ZeroFramework)' == 'true'" />
       <ZeroLibraryReference Include="@(ReferencePath)" Exclude="@(_ZeroFrameworkPath)" />
-      <!-- The C64: what NativeAOT-LLVM compiles besides the entry program,
-           zerocore, lib/ and the zero libraries: for F#, the program's IL,
-           FSharp.Core and the rest of ref/fsharp/. -->
+      <!-- NativeAOT-LLVM also needs the F# framework for a C# caller.
+           Only an F# entry point needs the program's own IL as a reference. -->
       <_ZeroBitcodeReference Include="@(IntermediateAssembly->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp'" />
-      <_ZeroBitcodeReference Include="@(Reference->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' and '%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'BflatLib'" />
-      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
+      <_ZeroBitcodeReference Include="@(_ZeroFSharpFramework->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' or '@(_ZeroFSharpReference)' != ''" />
+      <ZeroNativeInput Include="@(_ZeroFrameworkPath);$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
       <_ZeroArg Include="@(Compile->'&quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'CSharp'" />
       <!-- What the source generators wrote, the SDK's own ([LibraryImport],
            [JsonSerializable], XmlSerializer; Sdk.props) and the project's:
@@ -1430,6 +1474,7 @@
       <_ZeroArg Include="--ldflags -T --ldflags &quot;$(MSBuildThisFileDirectory)no-unwind-tables.ld&quot;" Condition="'$(_ZeroNoUnwindTables)' == 'true'" />
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
+      <_ZeroArg Include="--feature Zero.VariantDispatch=false" Condition="'$(ZeroVariantDispatch)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->

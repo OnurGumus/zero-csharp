@@ -7,13 +7,14 @@
 # A target whose C library isn't on this machine is skipped, with a note:
 # WebAssembly needs ./setup.sh --wasm, the microcontrollers ./setup.sh --arm,
 # Windows a bflat layout (BFLAT_DIR, or BFLAT_FORK's layouts/windows-x64),
-# Linux the C library of the machine (glibc's libc.so.6).
+# Linux glibc's libc.so.6, musl its libc.a (musl-dev).
 #
 # Usage:  scripts/shim-coverage/check.sh [target ...]   (default: all)
 #         after ./build.sh --il
 # Needs:  the .NET 10 SDK (or newer), and llvm-nm as nm (Xcode's is) or NM.
 # Env:    GLIBC: a glibc libc.so.6 to check Linux against, where this
 #         machine has none (copy it out of the build image on a Mac);
+#         MUSL: a musl libc.a to check instead of the installed one;
 #         SHIMS_DUMP=1 lists the functions read from the runtime files.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,6 +47,8 @@ layout=${BFLAT_DIR:-${BFLAT_FORK:+$BFLAT_FORK/layouts/windows-x64}}
 wasi=$(ls -d tools/wasm/wasi-sdk-*/share/wasi-sysroot/lib/wasm32-wasip1 2>/dev/null | head -1 || true)
 picolibc=$(ls -d tools/arm/ATfE-*/lib/clang-runtimes/arm-none-eabi/armv8m.main_hard_fp_unaligned_size/lib 2>/dev/null | head -1 || true)
 glibc=${GLIBC:-$(ls /lib/*-linux-gnu/libc.so.6 /lib64/libc.so.6 2>/dev/null | head -1 || true)}
+musl=${MUSL:-$(ls /usr/lib/*-linux-musl/libc.a 2>/dev/null | head -1 || true)}
+if [ -z "$musl" ] && [ -f /etc/alpine-release ] && [ -f /usr/lib/libc.a ]; then musl=/usr/lib/libc.a; fi
 
 core=bin/System.Private.CoreLib.dll
 status=0
@@ -58,13 +61,17 @@ check() {
 skip() { echo "[shims] $1: skipped ($2)" >&2; }
 
 targets=("$@")
-[ ${#targets[@]} -gt 0 ] || targets=(linux mac win android wasm dos uefi arm c64)
+[ ${#targets[@]} -gt 0 ] || targets=(linux musl mac win android wasm dos uefi arm c64)
 for target in "${targets[@]}"; do
     case "$target" in
         linux)
             if [ -z "$glibc" ]; then skip linux "no glibc here"; continue; fi
             check linux 8 8 4 - "$core" --sources zerocore/native/x64.S zerocore/native/arm64.S \
                 --libs "$glibc" "$(dirname "$glibc")/libm.so.6" ;;
+        musl)
+            if [ -z "$musl" ]; then skip musl "no musl libc.a: install musl-dev or set MUSL"; continue; fi
+            check musl 8 8 4 - "$core" --sources musl/runtime.c zerocore/native/x64.S zerocore/native/arm64.S \
+                --libs "$musl" ;;
         mac)
             check mac 8 8 4 - "$core" --sources mac/*.c zerocore/native/mac-arm64.S --libs mac/libSystem.tbd ;;
         win)

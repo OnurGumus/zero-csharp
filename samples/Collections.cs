@@ -51,6 +51,70 @@ public struct SquareWork
 
 public static class Program
 {
+    struct Collisions : IEqualityComparer<int>
+    {
+        public bool Equals(int x, int y) => x == y;
+        public int GetHashCode(int key) => -1;
+    }
+
+    static long AllocatedBytes()
+    {
+#if ZERO_DOTNET
+        return GC.GetAllocatedBytesForCurrentThread();
+#else
+        return GC.GetTotalAllocatedBytes();
+#endif
+    }
+
+    static void CheckChains()
+    {
+        Arena arena = Arena.Create(4096);
+        if (!arena.IsCreated || Dict<int, int>.Create(arena, int.MaxValue).IsCreated ||
+            StrDict<int>.Create(arena, int.MaxValue).IsCreated || arena.Used != 0)
+            Environment.FailFast("Oversized dictionary consumed arena space");
+
+        // Every key goes into one chain, even through two resizes.
+        var map = Dict<int, int, Collisions>.Create(arena, 8);
+        for (int i = 0; i < 32; i++)
+            if (!map.TryAdd(i, i + 1))
+                Environment.FailFast("Failed to insert colliding keys");
+        for (int i = 0; i < 32; i++)
+            if (!map.TryGet(i, out int value) || value != i + 1)
+                Environment.FailFast("Rehash lost a colliding key");
+
+        nuint used = arena.Used;
+        long allocated = AllocatedBytes();
+        if (!map.Set(0, 100) || map.TryAdd(0, -1) || !map.TryGet(0, out int updated) ||
+            updated != 100 || map.ContainsKey(-1) || map.Count != 32)
+            Environment.FailFast("Updating a full chain changed its keys");
+
+        // Remove the head, an interior entry and the tail. Reusing the
+        // tail slot first puts a low index in front of higher ones.
+        if (!map.Remove(31) || !map.Remove(15) || !map.Remove(0) || map.Remove(15) ||
+            !map.TryAdd(32, 33) || !map.TryAdd(33, 34) || !map.TryAdd(34, 35) || map.Count != 32)
+            Environment.FailFast("Dictionary failed to reuse freed entries");
+        for (int i = 0; i < 35; i++)
+        {
+            bool expected = i != 31 && i != 15 && i != 0;
+            if (map.TryGet(i, out int value) != expected || (expected && value != i + 1))
+                Environment.FailFast("Removal changed another key");
+        }
+        if (arena.Used != used || AllocatedBytes() != allocated)
+            Environment.FailFast("Dictionary allocated during lookup, update or slot reuse");
+
+        // These keys share their low three bits under the string hash.
+        var text = StrDict<int>.Create(arena, 8);
+        if (!text.Set("a", 1) || !text.Set("i", 2) || !text.Set("q", 3) ||
+            !text.Remove("i") || !text.Set("y", 4))
+            Environment.FailFast("String dictionary failed to reuse a slot");
+        used = arena.Used;
+        if (!text.Set("q", 5) || text.ContainsKey("i") || text.Count != 3 ||
+            !text.TryGet("a", out int a) || a != 1 || !text.TryGet("q", out int q) || q != 5 ||
+            !text.TryGet("y", out int y) || y != 4 || arena.Used != used)
+            Environment.FailFast("String dictionary lost a key or copied an existing key");
+        unsafe { arena.Destroy(); } // SAFETY: neither map is used again.
+    }
+
     // The order foreach gives after adds and removes: .NET's Dictionary and
     // HashSet give these same lines (an add after a Remove takes its place).
     static void PrintOrder()
@@ -187,19 +251,47 @@ public static class Program
         Console.WriteLine("--- ArenaList AddRange ---");
         var ranged = ArenaList<int>.Create(arena, 4);
         ranged.Add(1);
+        int* first = ranged.GetPtr(0);
+        nuint usedBeforeGrowth = arena.Used;
         bool grew = ranged.AddRange(stackalloc int[] { 2, 3, 4, 5, 6 });
+        // With a guard per allocation each buffer has to move.
+        if (!grew || ranged.Capacity != 8 || (!Arena.GuardOverruns && !Arena.GuardUnderruns &&
+            (ranged.GetPtr(0) != first || arena.Used != usedBeforeGrowth + 4 * sizeof(int))))
+            Environment.FailFast("ArenaList failed to extend its last buffer");
         Console.WriteLine($"AddRange grows to fit: {grew}, Count {ranged.Count}, last {ranged.Get(5)}");
         arena.Alloc<int>(); // so the next growth can't extend the buffer in place
         Span<int> own;
         unsafe { own = ranged.AsSpan(); } // SAFETY: growing leaves the old buffer allocated.
+        first = ranged.GetPtr(0);
         bool doubled = ranged.AddRange(own);
+        if (!doubled || ranged.Count != 12 || ranged.Capacity != 16 || ranged.GetPtr(0) == first)
+            Environment.FailFast("ArenaList failed to move its buffer");
+        for (int i = 0; i < ranged.Count; i++)
+            if (ranged.Get(i) != 1 + i % 6)
+                Environment.FailFast("ArenaList lost an item during self-append");
         Console.WriteLine($"AddRange of its own items: {doubled}, Count {ranged.Count}, [6] {ranged.Get(6)}, [11] {ranged.Get(11)}");
         Console.WriteLine($"AddRange of nothing: {ranged.AddRange(default)}, Count {ranged.Count}");
         Console.WriteLine($"AddRange on default(List): {notCreated.AddRange(stackalloc int[] { 1 })}");
         Arena capped = Arena.Create(64, maxCapacity: 64);
         var full = ArenaList<int>.Create(capped, 4);
-        bool added = full.AddRange(stackalloc int[20]);
+        usedBeforeGrowth = capped.Used;
+        if (!full.Add(1) || !full.AddRange(stackalloc int[] { 2, 3, 4 }) ||
+            full.Count != 4 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
+            Environment.FailFast("ArenaList allocated while filling its existing buffer");
+        Span<int> tooMany = stackalloc int[20];
+        first = full.GetPtr(0);
+        if (full.AddRange(tooMany) || full.Count != 4 || full.Capacity != 4 ||
+            full.GetPtr(0) != first || capped.Used != usedBeforeGrowth)
+            Environment.FailFast("ArenaList changed its buffer after failed growth");
+        for (int i = 0; i < full.Count; i++)
+            if (full.Get(i) != i + 1)
+                Environment.FailFast("ArenaList lost an item after failed growth");
+        full.Clear();
+        bool added = full.AddRange(tooMany);
+        if (!full.IsCreated || added || full.Count != 0 || full.Capacity != 4 || capped.Used != usedBeforeGrowth)
+            Environment.FailFast("ArenaList changed after failed growth");
         Console.WriteLine($"AddRange past a full arena: {added}, Count {full.Count}");
+        unsafe { capped.Destroy(); } // SAFETY: full is no longer used.
         Console.WriteLine();
 
         Console.WriteLine("--- ArenaList<Point> ---");
@@ -312,6 +404,7 @@ public static class Program
                 odd++;
         }
         Console.WriteLine($"After removing the 500 even keys: Count {squares.Count}, odd keys intact: {odd}");
+        CheckChains();
         PrintOrder();
         Console.WriteLine();
 

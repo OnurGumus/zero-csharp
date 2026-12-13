@@ -6,8 +6,8 @@
 # A sample with a tests/input/<Sample>.txt reads it as standard input; the
 # others get an empty one.
 #
-# Guards is also run once per line of tests/expected/Guards.fail, with the
-# line's first field as its argument. Each of those runs makes a mistake that
+# Guards (RandomApi for random-*) runs for each tests/expected/Guards.fail
+# case with the first field as its argument. Each run makes a mistake that
 # lib/ must end the program for: the exit code must not be 0, and the output
 # must hold every other field of the line (fields are separated by "|").
 #
@@ -47,8 +47,8 @@ set -euo pipefail
 # the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
 # The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
 # take it, as they don't take SortingRoot's switch.
-# ZERO_TEST_HOOKS=1 (build.sh) builds lib/ with the test hooks NetworkRaces
-# needs; without it that sample only says so, and just its exit code is checked.
+# ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and
+# the races in NetworkRaces. Without it only NetworkRaces' exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -72,6 +72,7 @@ SMALL_SAMPLES=(
     SmallNativeSource
     SmallLists
     SmallOrdering
+    SmallLinq
     SmallDicts
     SmallStrDicts
     SmallText
@@ -99,6 +100,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallBarriers
     SmallLayouts
     SmallUnaligned
     SmallTypeShapes
@@ -129,9 +131,11 @@ SAMPLES=(
     Processes
     Directories
     Dice
+    RandomApi
     Pipe
     WordCount
     Env
+    GenericStatics
     Simd
     Kernels
     Strings
@@ -170,6 +174,7 @@ SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -187,6 +192,7 @@ SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -243,8 +249,10 @@ DOS_SAMPLES=(
     Faults
     ScratchCatches
     Dice
+    RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     StringFuzz
     QuizStep1
@@ -277,6 +285,7 @@ DOS_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -288,6 +297,7 @@ DOS_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -403,8 +413,10 @@ ARM_SAMPLES=(
     Catches
     ScratchCatches
     Dice
+    RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     QuizStep1
     QuizStep2
@@ -436,6 +448,7 @@ ARM_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -446,6 +459,7 @@ ARM_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -486,8 +500,10 @@ R4_SAMPLES=(
     Core
     Bits
     Dice
+    RandomApi
     Pipe
     Env
+    GenericStatics
     QuizStep1
     QuizStep2
     QuizStep3
@@ -497,6 +513,7 @@ R4_SAMPLES=(
     Shapes
     Refs
     Dates
+    DateParsing
     Casing
     CustomFormats
     "${SMALL_SAMPLES[@]}"
@@ -518,7 +535,7 @@ TEST_TIMEOUT=${ZERO_TEST_TIMEOUT:-900}
 
 # $1: a label for the report; $2: "native", "wasm", "dos", ...; $3: "check" or "update"
 run_all() {
-    local label=$1 target=$2 mode=$3 name out status expected argument input line missing i
+    local label=$1 target=$2 mode=$3 name guard_sample out status expected argument input line missing i
     local timeout_status=142
     local fields=()
     local run=(./run.sh)
@@ -711,6 +728,9 @@ run_all() {
         [ -n "$line" ] || continue
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
+        if [[ "$name" == hooks-* && -z "${ZERO_TEST_HOOKS:-}" ]]; then
+            continue
+        fi
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && { [ "$name" = list-after-reset ] || [ "$name" = order-after-reset ] || [ "$name" = top-after-reset ]; } && continue
@@ -759,23 +779,26 @@ run_all() {
             esac
         fi
         status=0
-        out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
+        # Keep the random generators out of Guards on flash-limited boards.
+        guard_sample=Guards
+        if [[ "$name" == random-* ]]; then guard_sample=RandomApi; fi
+        out=$("${run[@]}" "$guard_sample" "$name" < /dev/null 2>&1) || status=$?
         missing=
         for ((i = 1; i < ${#fields[@]}; i++)); do
             [[ "$out" == *"${fields[$i]}"* ]] || missing=${fields[$i]}
         done
         if [ "$status" = 0 ]; then
-            echo "FAIL Guards $name: the program wasn't stopped"
+            echo "FAIL $guard_sample $name: the program wasn't stopped"
             failures=$((failures + 1))
         elif [ "$status" = "$timeout_status" ]; then
-            echo "FAIL Guards $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            echo "FAIL $guard_sample $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             failures=$((failures + 1))
         elif [ -n "$missing" ]; then
-            echo "FAIL Guards $name: stopped (exit code $status) without the message \"$missing\""
+            echo "FAIL $guard_sample $name: stopped (exit code $status) without the message \"$missing\""
             echo "$out" | tail -3 | sed 's/^/       /'
             failures=$((failures + 1))
         else
-            echo "ok   Guards $name (stopped, as it must be)"
+            echo "ok   $guard_sample $name (stopped, as it must be)"
         fi
     done < "$EXPECTED/Guards.fail"
 
@@ -984,6 +1007,23 @@ run_all() {
         fi
     fi
 
+    # A single-threaded run cannot detect a missing or reversed fence.
+    # Check the actual IR compiled for each half of the publication sample.
+    if [[ "$target" = pico2 || "$target" = r4 ]] && [[ " ${samples[*]} " == *" SmallBarriers "* ]]; then
+        ir=bin/$target/obj/SmallBarriers
+        if awk '
+            /^define / { method = $0 }
+            /fence release/ && method ~ /__Publish\(/ { published = 1 }
+            /fence acquire/ && method ~ /__ReadPublished\(/ { readBack = 1 }
+            END { exit !(published && readBack) }
+        ' "$ir"/*.ll; then
+            echo "ok   SmallBarriers IR (release before publication, acquire on read)"
+        else
+            echo "FAIL SmallBarriers IR: expected release in Publish and acquire in ReadPublished (see $ir/*.ll)"
+            failures=$((failures + 1))
+        fi
+    fi
+
     # A throw in an interrupt handler must stop the program, also when the
     # code it interrupted is inside a Catch.Run (microcontrollers only: the
     # other targets have no handlers written in C#).
@@ -1143,6 +1183,11 @@ run_all() {
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
+        cases+=("await-in-scope|Arena.Restore: a task observer hasn't finished"
+                "all-in-scope|Arena.Reset: a task observer hasn't finished"
+                "any-in-scope|Arena.Destroy: a task observer hasn't finished"
+                "wait-in-scope|Arena.Reset: a task observer hasn't finished"
+                "again-in-scope|Arena.Reset: a task observer hasn't finished")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call hasn't finished" "thread-target-in-scope|a Task.RunOnThread call hasn't finished" "file-in-scope|an async file operation hasn't finished") ;; esac
         for case in "${cases[@]}"; do
@@ -1426,6 +1471,12 @@ test_uefi() {
 # build.sh --dos also checks every program for instructions newer than a 386.
 test_dos() {
     tests/dos-clock/run.sh || failures=$((failures + 1))
+    # Only scalar results pass through the x87 rounding helper.
+    local vector='  %v = fadd <2 x float> %x, <float 1.0, float 2.0>'
+    if [ "$(echo "$vector" | awk -f dos/round-float.awk)" != "$vector" ]; then
+        echo "FAIL DOS float rounding changed a vector instruction"
+        failures=$((failures + 1))
+    fi
     ./build.sh --dos > /dev/null
     local emulator cpu=486
     emulator=$(find_dos_emulator)

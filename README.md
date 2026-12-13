@@ -272,7 +272,7 @@ nothing AGPL is linked into them.
 | `Fibers` | `lib/Fibers.cs`: green threads taking turns, channels, sleeping, 2,000 fibers at once (6 on DOS or a microcontroller), and the cost of a switch | 147 KB |
 | `Timers` | `lib/Timers.cs`: `System.Timers.Timer`, `System.Threading.Timer` and `PeriodicTimer` on fibers, and `TimeSpan`: repeating and one-shot timers, stopping and restarting from a handler, changing the interval | 151 KB |
 | `Files` | `lib/File.cs`: whole files, and an open file read, written and moved through | 58 KB |
-| `Dice` | `lib/Random.cs` and `lib/Clock.cs`: seeded dice rolls that match on every target, durations, the date | 38 KB |
+| `Dice` | `lib/SeededRandom.cs` and `lib/Clock.cs`: seeded dice rolls that match on every target, durations, the date | 38 KB |
 | `Env` | `System.Environment`: variables, `Exit` from anywhere (writing what `Console` holds), the processor count | 18 KB |
 | `Pipe` | `In.Read`: standard input as bytes, checked byte for byte through a pipe | 24 KB |
 | `Records` | `record struct` and `record class`, `with`, `ToString`, `typeof`, anonymous types | 44 KB |

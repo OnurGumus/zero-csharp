@@ -5,26 +5,31 @@ index: 7
 
 # Use random numbers
 
-A game rolls dice, a test shuffles its input, a simulation draws a thousand samples. In .NET that
-is `new Random()` or `Random.Shared`. Here it is `lib/Random.cs`, with .NET's method names, on every
-target. Two things work differently, and both are about where the numbers start:
+Use `Random.Shared.Next(1, 7)` for a die roll. The shared generator is safe to call from
+several threads. Use `new Random()` for a separate stream. Both are in `System`.
 
-| In .NET | Here |
+| When you need | Use |
 |---|---|
-| `new Random()` starts somewhere different each run | `new Random()` is `new Random(0)`: the same numbers every run. `Random.FromClock()` starts from the clock |
-| `new Random(seed)` gives .NET's sequence for that seed | `new Random(seed)` gives the same numbers on every target, but not .NET's. The seed is a `ulong` |
-| `Random.Shared`, one generator for the whole program | not here: make one, and pass it by `ref` |
-| `Random` is a class: copies share one generator | `Random` is a struct: a copy goes on from the same point ([below](#pass-a-random-by-ref)) |
+| A stream shared by workers | `Random.Shared` |
+| A fresh stream | `new Random()` |
+| A repeatable .NET sequence | `new Random(intSeed)` |
+| The original zero-mode xoshiro256** sequence without an allocation | `new SeededRandom(ulongSeed)` |
 
-`samples/Dice.cs` runs the examples below.
+`Random` is a class. Assigning it to a second variable shares the stream. Keep one instance
+for repeated use. As with other objects, an instance allocated in an arena belongs to that arena.
+
+The default constructor uses a clock-based starting seed and a counter, so even calls on the
+same clock tick get distinct seeds. On a board without a running clock, two boots can still
+produce the same sequence.
 
 ## Roll dice
 
-`new Random(seed)` gives the same numbers for the same seed, on every target:
+The original rolls in `samples/Dice.cs` use `SeededRandom`. For a given seed they are the same
+on every target.
 
 <!-- sample: samples/Dice.cs dice -->
 ```csharp
-var random = new Random(42);
+var random = new SeededRandom(42);
 Console.Write("Ten rolls:");
 for (int i = 0; i < 10; i++)
     Console.Write($" {random.Next(1, 7)}");
@@ -32,7 +37,7 @@ Console.WriteLine();
 
 // How often each face comes up in 60,000 rolls: about 10,000 each.
 Span<int> counts = stackalloc int[7];
-var dice = new Random(7);
+var dice = new SeededRandom(7);
 for (int i = 0; i < 60_000; i++)
     counts[dice.Next(1, 7)]++;
 for (int face = 1; face <= 6; face++)
@@ -41,7 +46,7 @@ for (int face = 1; face <= 6; face++)
 Span<int> cards = stackalloc int[10];
 for (int i = 0; i < cards.Length; i++)
     cards[i] = i + 1;
-var shuffler = new Random(3);
+var shuffler = new SeededRandom(3);
 shuffler.Shuffle(cards);
 Console.Write("Shuffled:");
 foreach (int card in cards)
@@ -63,23 +68,23 @@ Shuffled: 10 5 9 1 8 3 4 2 6 7
 `Next(min, max)` excludes `max`, as in .NET, and every number in the range is equally likely.
 `NextDouble`, `NextSingle`, `NextInt64`, `NextBytes` and `Shuffle` work as .NET's do.
 
-A fixed seed is what a test or a replay wants: the same run every time. For numbers that differ from
-run to run, use `Random.FromClock()`, which seeds from the clock.
+For keys, tokens and passwords use
+[`RandomNumberGenerator`](../network/use-cryptography.html#random-bytes).
 
-The generator is xoshiro256\*\*, which is fast and passes the usual statistical tests. It is not for
-anything an attacker could gain from predicting: keys, tokens, passwords. For those, use
-`RandomNumberGenerator` (see [Use cryptography](../network/use-cryptography.html#random-bytes)).
+## Port an existing seed
 
-## Pass a Random by ref
+If you relied on the old `new Random(42)` sequence, change it to `new SeededRandom(42)`.
+An integer literal now selects the signed `Random(int)` constructor, which follows .NET's
+sequence. `samples/RandomApi.cs` checks it against .NET.
 
-`Random` is a struct that holds its state, unlike .NET's class. A copy carries on from the same point,
-so it repeats the numbers the original gives next. Pass it with `ref`, and keep it in a field or local
-that isn't `readonly`:
+`SeededRandom` is a mutable struct. Copy it to replay the next numbers or pass it by
+reference to advance the original stream.
 
 ```csharp no-sample
-static int Roll(ref Random random) => random.Next(1, 7);
+static int Roll(ref SeededRandom random) => random.Next(1, 7);
 ```
 
-`default(Random)` works, and gives the same numbers as `new Random(0)`.
+`default(SeededRandom)` starts at seed zero. `default(Random)` is now null.
 
-See also: the [`Random`](../../reference/random.html) reference.
+See the [Random](../../reference/random.html) and
+[SeededRandom](../../reference/seeded-random.html) references.

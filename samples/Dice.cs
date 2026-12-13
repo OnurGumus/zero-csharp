@@ -1,5 +1,5 @@
-// Example: random numbers (lib/Random.cs) and the clock (lib/Clock.cs).
-// A seeded Random gives the same numbers on every target, so the output below
+// Example: random numbers (lib/SeededRandom.cs) and the clock (lib/Clock.cs).
+// SeededRandom gives the same numbers on every target, so the output below
 // is the same everywhere; the clock is checked, not printed.
 // Exit code = number of failed checks.
 // Build: ./build.sh Dice
@@ -49,7 +49,7 @@ public static class Program
     static void Rolls()
     {
         // docs:dice
-        var random = new Random(42);
+        var random = new SeededRandom(42);
         Console.Write("Ten rolls:");
         for (int i = 0; i < 10; i++)
             Console.Write($" {random.Next(1, 7)}");
@@ -57,7 +57,7 @@ public static class Program
 
         // How often each face comes up in 60,000 rolls: about 10,000 each.
         Span<int> counts = stackalloc int[7];
-        var dice = new Random(7);
+        var dice = new SeededRandom(7);
         for (int i = 0; i < 60_000; i++)
             counts[dice.Next(1, 7)]++;
         for (int face = 1; face <= 6; face++)
@@ -66,7 +66,7 @@ public static class Program
         Span<int> cards = stackalloc int[10];
         for (int i = 0; i < cards.Length; i++)
             cards[i] = i + 1;
-        var shuffler = new Random(3);
+        var shuffler = new SeededRandom(3);
         shuffler.Shuffle(cards);
         Console.Write("Shuffled:");
         foreach (int card in cards)
@@ -74,30 +74,30 @@ public static class Program
         Console.WriteLine();
         // docs:end
 
-        var bits = new Random(0);
-        Console.WriteLine($"Random(0): {bits.NextUInt64():X16} {bits.NextUInt64():X16}");
+        var bits = new SeededRandom(0);
+        Console.WriteLine($"SeededRandom(0): {bits.NextUInt64():X16} {bits.NextUInt64():X16}");
     }
 
     static void RandomChecks()
     {
-        var a = new Random(123);
-        var b = new Random(123);
+        var a = new SeededRandom(123);
+        var b = new SeededRandom(123);
         bool same = true;
         for (int i = 0; i < 100; i++)
             same &= a.NextUInt64() == b.NextUInt64();
         Check("the same seed gives the same numbers", same);
 
         // A struct: the copy goes on from the same point.
-        var original = new Random(5);
+        var original = new SeededRandom(5);
         original.Next();
-        Random copy = original;
+        SeededRandom copy = original;
         Check("a copy repeats the original", copy.Next() == original.Next());
 
-        Random unseeded = default;
-        var zero = new Random(0);
-        Check("default(Random) is Random(0)", unseeded.NextUInt64() == zero.NextUInt64());
+        SeededRandom unseeded = default;
+        var zero = new SeededRandom(0);
+        Check("default(SeededRandom) is SeededRandom(0)", unseeded.NextUInt64() == zero.NextUInt64());
 
-        var r = new Random(99);
+        var r = new SeededRandom(99);
         bool inRange = true;
         for (int i = 0; i < 10_000; i++)
         {
@@ -121,7 +121,7 @@ public static class Program
                 nonzero++;
         Check("NextBytes fills every byte", nonzero > 8);
 
-        var timed = Random.FromClock();
+        var timed = SeededRandom.FromClock();
         Check("FromClock", timed.Next(1, 7) is >= 1 and <= 6);
         Section("random");
     }

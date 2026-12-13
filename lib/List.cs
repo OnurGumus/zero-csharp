@@ -105,7 +105,7 @@ public struct ArenaList<T> where T : unmanaged
         {
             // SAFETY: _header points at a live header (the arena hasn't been reset;
             // Arena.Reset() is unsafe and its caller promises that).
-            if (_header->Count == _header->Capacity && !Grow(_header->Count + 1))
+            if (ListStorage.IsFull(_header->Count, _header->Capacity) && !Grow(1))
                 added = false;
             else
                 _header->Data[_header->Count++] = item;
@@ -132,11 +132,11 @@ public struct ArenaList<T> where T : unmanaged
             // SAFETY: a live header, as in Add. If items is this list's own
             // AsSpan, growing leaves the old buffer allocated, so it stays readable.
             int count = _header->Count;
-            if (items.Length > _header->Capacity - count && !Grow(count + items.Length))
+            if (!ListStorage.HasRoom(count, _header->Capacity, items.Length) && !Grow(items.Length))
                 added = false;
             else
             {
-                items.CopyTo(new Span<T>(_header->Data + count, items.Length));
+                ListStorage.Copy(items, new Span<T>(_header->Data + count, items.Length));
                 _header->Count = count + items.Length;
             }
         }
@@ -186,7 +186,7 @@ public struct ArenaList<T> where T : unmanaged
         unsafe
         {
             int count = _header->Count;
-            if ((uint)index < (uint)count)
+            if (ListStorage.InRange(index, count))
             {
                 T* data = _header->Data;
                 for (int i = index; i < count - 1; i++)
@@ -286,10 +286,8 @@ public struct ArenaList<T> where T : unmanaged
         unsafe
         {
             // SAFETY: both are live headers; copy has capacity for at least count items.
-            T* source = _header->Data;
-            T* destination = copy._header->Data;
-            for (int i = 0; i < count; i++)
-                destination[i] = source[i];
+            ListStorage.Copy(new ReadOnlySpan<T>(_header->Data, count),
+                new Span<T>(copy._header->Data, copy._header->Capacity));
             copy._header->Count = count;
         }
         return copy;
@@ -314,24 +312,20 @@ public struct ArenaList<T> where T : unmanaged
         }
     }
 
-    // Grows to at least needed items: double, or needed if that is more.
-    unsafe bool Grow(int needed)
+    unsafe bool Grow(int length)
     {
         unsafe
         {
             int oldCapacity = _header->Capacity;
-            if (needed < 0) // count + items overflowed
-                return false;
-            int newCapacity = oldCapacity > int.MaxValue / 2 ? int.MaxValue : oldCapacity * 2;
-            if (newCapacity < needed)
-                newCapacity = needed;
-            if (newCapacity == oldCapacity || (nuint)newCapacity > ~(nuint)0 / (nuint)sizeof(T))
+            int count = _header->Count;
+            int newCapacity = ListStorage.GrowthCapacity(count, oldCapacity, length);
+            if (!Arena.TryArrayBytes(newCapacity, (uint)sizeof(T), out nuint newBytes))
                 return false;
             Arena arena = _header->Arena;
             T* oldData = _header->Data;
 
             // Nothing was allocated after the buffer: just make it longer.
-            if (arena.TryExtend(oldData, (nuint)oldCapacity * (nuint)sizeof(T), (nuint)newCapacity * (nuint)sizeof(T)))
+            if (arena.TryExtend(oldData, (nuint)oldCapacity * (nuint)sizeof(T), newBytes))
             {
                 _header->Capacity = newCapacity;
                 return true;
@@ -341,7 +335,9 @@ public struct ArenaList<T> where T : unmanaged
             if (newData == null)
                 return false;
 
-            for (int i = 0; i < _header->Count; i++)
+            // Copy only the live elements. The direct loop keeps a single
+            // Add from pulling in the span-copy machinery on small targets.
+            for (int i = 0; i < count; i++)
                 newData[i] = oldData[i];
 
             _header->Data = newData;
@@ -363,7 +359,7 @@ public struct ArenaList<T> where T : unmanaged
         {
             if (_header != null)
                 DebugCheck();
-            if (_header == null || (uint)index >= (uint)_header->Count)
+            if (_header == null || !ListStorage.InRange(index, _header->Count))
                 Environment.FailFast("ArenaList: index out of range");
         }
     }

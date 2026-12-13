@@ -20,5 +20,5 @@ index: 4
 - [Work with dates and times](work-with-dates-and-times.html): `DateTime`, `DateTimeOffset`,
   `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET; reading ISO 8601 dates, `Stopwatch`,
   and `Clock` for small targets.
-- [Use random numbers](use-random-numbers.html): `Random` with .NET's methods, as a struct passed by
-  `ref`, giving the same numbers on every target.
+- [Use random numbers](use-random-numbers.html): `Random.Shared`, signed seeds and
+  reproducible xoshiro sequences with `SeededRandom`.

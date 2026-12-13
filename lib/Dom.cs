@@ -29,35 +29,35 @@ namespace Web;
 /// through exports of its own (<c>[UnmanagedCallersOnly(EntryPoint = ...)]</c>):
 /// <c>zero_connected(kind, host, root)</c> when one of its elements is put in
 /// the page, returning a number for the element; <c>zero_disconnected(number)</c>
-/// when it's taken out; and <c>zero_event(callback)</c> for a
-/// <see cref="Listen"/>'s event.
+/// when it's taken out; and <c>zero_event(callback)</c> for events
+/// registered with <see cref="Listen"/>.
 /// </remarks>
 public static class Dom
 {
     [DllImport("zero-dom", EntryPoint = "define"), WasmImportLinkage]
-    static unsafe extern void DefineImport(char* tag, int tagLength, int kind);
+    private static unsafe extern void DefineImport(char* tag, int tagLength, int kind);
 
     // docs:import
     // A function of the page's JavaScript: WasmImportLinkage makes it an
     // import of the module ("zero-dom" "create") instead of a C function.
     [DllImport("zero-dom", EntryPoint = "create"), WasmImportLinkage]
-    static unsafe extern int CreateImport(int parent, char* tag, int length);
+    private static unsafe extern int CreateImport(int parent, char* tag, int size);
     // docs:end
 
     [DllImport("zero-dom", EntryPoint = "setText"), WasmImportLinkage]
-    static unsafe extern void SetTextImport(int node, char* text, int length);
+    private static unsafe extern void SetTextImport(int node, char* text, int length);
 
     [DllImport("zero-dom", EntryPoint = "setAttribute"), WasmImportLinkage]
-    static unsafe extern void SetAttributeImport(int node, char* name, int nameLength, char* value, int valueLength);
+    private static unsafe extern void SetAttributeImport(int node, char* name, int nameLength, char* value, int valueLength);
 
     [DllImport("zero-dom", EntryPoint = "getAttribute"), WasmImportLinkage]
-    static unsafe extern int GetAttributeImport(int node, char* name, int nameLength, char* buffer, int bufferLength);
+    private static unsafe extern int GetAttributeImport(int node, char* name, int nameLength, char* buffer, int bufferLength);
 
     [DllImport("zero-dom", EntryPoint = "listen"), WasmImportLinkage]
-    static unsafe extern void ListenImport(int node, char* type, int typeLength, int callback);
+    private static unsafe extern void ListenImport(int node, char* type, int typeLength, int callback);
 
     [DllImport("zero-dom", EntryPoint = "dispatch"), WasmImportLinkage]
-    static unsafe extern void DispatchImport(int node, char* type, int typeLength, int detail);
+    private static unsafe extern void DispatchImport(int node, char* type, int typeLength, int detail);
 
     /// <summary>
     /// Makes <paramref name="tag"/> a custom element of the page that this

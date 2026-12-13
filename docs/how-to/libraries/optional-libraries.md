@@ -1,0 +1,177 @@
+---
+title: Compression, caching and HTTP
+index: 6
+---
+
+# Compression, caching and HTTP
+
+To create a ZIP, keep a value between requests or fetch a web page, add the
+package you need to your C# or F# project with SDK 0.23.0 or later. Each is a separate zero03 library.
+Use the same NuGet source and version as the SDK. For a local build,
+`sdk/pack.sh` puts the SDK and the libraries in `sdk/feed/`.
+
+```xml
+<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <PackageReference Include="ZeroCSharp.Compression" Version="$(ZeroSdkVersion)" />
+  <PackageReference Include="ZeroCSharp.MemoryCache" Version="$(ZeroSdkVersion)" />
+  <PackageReference Include="ZeroCSharp.Http" Version="$(ZeroSdkVersion)" />
+</ItemGroup>
+```
+
+On .NET, use the platform's compression and HTTP types and reference
+`Microsoft.Extensions.Caching.Memory` for the cache. The zero packages cover
+the operations below. The APIs specific to zero mode include `HttpClient.TrySend`.
+
+The repository [proves the size checks](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+used for ZIP writes, cache entries and HTTP chunks with DotNetProve.
+
+## Compression and ZIP files
+
+The types live in `System.IO.Compression`. For a single stream, wrap a writable
+stream in `GZipStream`, `ZLibStream` or `DeflateStream` and copy the input into
+it. Dispose the wrapper to write the final block. Pass `leaveOpen: true` when
+you still need the underlying stream. To decompress, wrap a readable stream
+with `CompressionMode.Decompress` and read through the end to check the trailer.
+
+For named files, this example takes an existing `item.txt`, creates a new
+archive, then extracts the entry to a new file. Closing the archive writes
+the directory. The destination path comes from the program, so a name inside
+the archive cannot redirect the write.
+
+<!-- sample: sdk/test/fixtures/optional/Program.cs archive -->
+```csharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+using (var file = ZipFile.Open("test.zip", ZipArchiveMode.Create))
+    file.CreateEntryFromFile("item.txt", "item");
+using (var file = ZipFile.OpenRead("test.zip"))
+    file.GetEntry("item").ExtractToFile("copy.txt");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optionalfs/Program.fs archive -->
+```fsharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+do
+    use file = ZipFile.Open("test.zip", ZipArchiveMode.Create)
+    file.CreateEntryFromFile("item.txt", "item") |> ignore
+do
+    use file = ZipFile.OpenRead("test.zip")
+    file.GetEntry("item").ExtractToFile("copy.txt")
+```
+
+Use `ZipArchive` for streams. Open each entry with `Open()` and finish writing
+it before creating the next. Creating works on a forward-only stream. Reading
+needs a seekable stream such as a `MemoryStream` or `FileStream`. Limit how
+many decompressed bytes you accept from an untrusted input. Classic single-disk
+ZIP, UTF-8 names, stored and deflated entries work. Updating, encryption and ZIP64
+are unsupported.
+
+## Cache values
+
+Import `Microsoft.Extensions.Caching.Memory`. This entry expires two minutes
+after its last hit or ten minutes after insertion, whichever comes first.
+
+<!-- sample: sdk/test/fixtures/optional/Program.cs cache -->
+```csharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+using var cache = new MemoryCache(new MemoryCacheOptions());
+var options = new MemoryCacheEntryOptions()
+    .SetAbsoluteExpiration(TimeSpan.FromMinutes(10))
+    .SetSlidingExpiration(TimeSpan.FromMinutes(2));
+cache.Set("answer", 42, options);
+int answer = cache.Get<int>("answer");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optionalfs/Program.fs cache -->
+```fsharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+use cache = new MemoryCache(MemoryCacheOptions())
+let options =
+    MemoryCacheEntryOptions()
+        .SetAbsoluteExpiration(TimeSpan.FromMinutes(10.0))
+        .SetSlidingExpiration(TimeSpan.FromMinutes(2.0))
+cache.Set("answer", 42, options) |> ignore
+let answer = cache.Get<int>("answer")
+```
+
+Use `TryGetValue` to distinguish a cached null from a miss. `GetOrCreate`
+runs the factory on a miss. Use `GetOrCreateAsync` for a task-returning factory.
+Concurrent misses can run more than one factory.
+The cache checks expiration on access. To cap its size, set `SizeLimit` in
+`MemoryCacheOptions` and give every entry a size in the same units. An entry
+that would exceed the limit is rejected. `Compact` evicts by priority and
+then by least recent use. There are no eviction callbacks or change tokens.
+
+Keep keys and values alive while the cache holds them. Removing an entry
+drops a reference. The [arena](../../concepts/memory.html) holding the object
+still owns its storage.
+
+## HTTP and HTTPS
+
+For incoming requests, see [Serve an HTTP API](../network/serve-http.html).
+
+Import `System.Net.Http`. Supply an escaped absolute HTTP or HTTPS URL in
+`url`. `GetAsync`, `PostAsync`, `PutAsync`, `DeleteAsync` and `SendAsync`
+return a response even for a 404. `GetStringAsync` and `GetByteArrayAsync`
+require a successful status. For a POST, use `StringContent` or `ByteArrayContent`.
+
+Use `TrySend` to handle transport errors directly. A successful send can still
+produce an HTTP error status.
+
+<!-- sample: sdk/test/fixtures/http/Program.cs http -->
+```csharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+using var client = new HttpClient();
+using var request = new HttpRequestMessage(HttpMethod.Get, url);
+if (client.TrySend(request, out var reply, out string error))
+{
+    if (reply.IsSuccessStatusCode)
+        Console.WriteLine(reply.Content.ReadAsString());
+    else
+        Console.WriteLine((int)reply.StatusCode);
+}
+else
+    Console.WriteLine(error);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optionalfs/Program.fs http -->
+```fsharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+use client = new HttpClient()
+use request = new HttpRequestMessage(HttpMethod.Get, url)
+match client.TrySend(request) with
+| true, reply, _ when reply.IsSuccessStatusCode ->
+    Console.WriteLine(reply.Content.ReadAsString())
+| true, reply, _ -> Console.WriteLine(int reply.StatusCode)
+| false, _, error -> Console.WriteLine(error)
+```
+
+On Linux, macOS, Windows and Android the client opens a TCP connection per
+request, using [TLS 1.3](../network/use-https.html) for HTTPS. The timeout
+applies to socket reads and writes. There is no native redirect handling,
+cookie jar, connection pooling or automatic decompression. The client
+accepts HTTP/1.1 responses framed by length, chunks or connection close.
+
+Both transports buffer the response, including `ReadAsStream`. Use
+`MaxResponseContentBufferSize` to change the default body limit of 16 MiB.
+Text is read as UTF-8. In a long-running program, scope each request's
+allocations to the lifetime of its data.
+
+## WebAssembly pages
+
+Set `ZeroTarget` to `wasm` and `ZeroWasmModule` to `page` in the project.
+The package supplies `zero-http.js` beside the module. In a module script,
+load the app with the Fetch import enabled.
+
+```javascript
+import { load } from './zero-dom.js';
+import { http } from './zero-http.js';
+await load('./app.wasm', { http });
+```
+
+A page also accepts a root-relative URL such as `/api/items`. Browser rules for
+origins, credentials and headers apply. The timeout covers the whole Fetch.
+Use a browser with WebAssembly JavaScript Promise Integration (JSPI). Fetch
+pauses this module while the page remains responsive. Calls into the module
+run one at a time and its HTTP tasks have completed when execution resumes.
+A WASI command has no Fetch import. Compression and caching work in WASI, with
+file access limited to directories the host grants.

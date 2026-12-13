@@ -126,12 +126,14 @@ namespace Internal.Runtime.CompilerHelpers
 
         // For Main(string[] args) and top-level statements: the arguments after
         // the program's name, converted from UTF-8.
-        private static string[] GetMainMethodArguments()
+        private static string[] GetMainMethodArguments() => Arguments(1);
+
+        internal static string[] Arguments(int skip)
         {
-            int count = s_argc > 1 ? s_argc - 1 : 0;
+            int count = s_argc > skip ? s_argc - skip : 0;
             string[] args = new string[count];
             for (int i = 0; i < count; i++)
-                args[i] = FromUtf8(s_argv[i + 1]);
+                args[i] = FromUtf8(s_argv[i + skip]);
             return args;
         }
 
@@ -514,7 +516,9 @@ namespace System.Runtime.CompilerServices
                 nint seen = Volatile.Read(ref context->cctorMethodAddress);
                 if (seen == 0 || seen == mine)
                     break;   // run, or running on this core
-                if (seen <= 2)
+                // Generic constructors can have bit 31 set (a fat function
+                // pointer). Only 1 and 2 are core markers.
+                if ((nuint)seen <= 2)
                 {
                     // Running on the other core: wait, unless it waits for
                     // a constructor this core runs. The exchange orders the
@@ -578,12 +582,16 @@ namespace System.Runtime.CompilerServices
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
+#if !WASI
+            // The WASI host has one stack. Even an unreachable fiber hook
+            // here would require a stack switch at link time.
             FiberExecution.Hooks fibers = FiberExecution.s_hooks;
             if (fibers != null)
             {
                 fibers.RunConstructor(context);
                 return;
             }
+#endif
             nint constructor = context->cctorMethodAddress;
             context->cctorMethodAddress = 0;
             ObjectAllocator.RunStaticConstructor(constructor);
@@ -731,7 +739,7 @@ namespace System.Runtime.CompilerServices
             // Started before the first Fiber.Spawn, by RunOrWait's own code,
             // which keeps 1 + its core's number there while it runs: as
             // there, the same core goes on, the other waits.
-            if (constructor <= 2)
+            if ((nuint)constructor <= 2)
             {
                 Unlock();
                 if (constructor != 1 + Platform.zero_core_number())

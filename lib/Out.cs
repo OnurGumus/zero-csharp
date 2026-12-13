@@ -167,6 +167,10 @@ public static class Out
         s_length = 0;
     }
 
+    // Keep the flush and first-write checks shared. Duplicating them
+    // for every byte of the UTF-8 encoder costs over 500 bytes of flash
+    // in small programs that use the arena diagnostics.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     static void Put(byte b)
     {
         if (s_length == Capacity)
@@ -278,12 +282,16 @@ public static class Out
                 Aligned(value.ToString(format, null), alignment); // longer than the buffer: a string, never freed
         }
 
+        // A caller with several numbers should share one formatting
+        // routine. Inlining just one of them grew Quiz on the Uno R4.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         static void Whole(long value, int alignment)
         {
             Span<char> buffer = stackalloc char[Fmt.MaxChars];
             Aligned(buffer.Slice(0, Fmt.Int(value, buffer)), alignment);
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         static void Whole(ulong value, int alignment)
         {
             Span<char> buffer = stackalloc char[Fmt.MaxChars];

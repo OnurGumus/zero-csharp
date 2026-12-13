@@ -5,13 +5,14 @@
 // A throw inside Catch.Run jumps straight back to it: no catch or finally
 // block on the way runs. Run then closes the files and sockets opened inside
 // and left open, frees the Arena.Scratch memory of the calls jumped out of,
-// and puts the object allocator back.
+// runs registered cleanup and puts the object allocator back.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -198,11 +199,169 @@ public static class Program
     }
     // docs:end
 
+    // docs:defer
+    static Exception WithSlot(SemaphoreSlim slots, Action work) =>
+        Catch.Run(() =>
+        {
+            slots.Wait();
+            var release = Catch.Defer(() => slots.Release());
+            work();
+            slots.Release();
+            release.Cancel(); // a later throw must not release it again
+        });
+    // docs:end
+
+    static void DeferredCleanup()
+    {
+        var slots = new SemaphoreSlim(1, 1);
+        Exception failure = WithSlot(slots, static () => throw new IOException("send"));
+        Check(failure is IOException && slots.CurrentCount == 1
+            && WithSlot(slots, static () => { }) == null && slots.CurrentCount == 1,
+            "a semaphore slot comes back once after failure or success");
+        slots.Dispose();
+
+        int order = 0;
+        var original = new IOException("original");
+        Catch.Deferred expired = default;
+        Exception error = Catch.Run(() =>
+        {
+            expired = Catch.Defer(() => order = order * 10 + 1);
+            Catch.Defer(() =>
+            {
+                order = order * 10 + 2;
+                throw new FormatException("cleanup");
+            });
+            Catch.Defer(() => order = order * 10 + 3);
+            throw original;
+        });
+        Check(error == original && order == 321 && !expired.Cancel(),
+            "deferred cleanup runs newest first and preserves the original throw");
+
+        order = 0;
+        bool canceled = false;
+        error = Catch.Run(() =>
+        {
+            Catch.Deferred ticket = Catch.Defer(() => order += 10);
+            Catch.Deferred copy = ticket;
+            canceled = ticket.Cancel();
+            Catch.Defer(() => order++);
+            canceled &= !copy.Cancel() && !expired.Cancel();
+            throw original;
+        });
+        Check(error == original && canceled && order == 1 && !default(Catch.Deferred).Cancel(),
+            "cancellation is once only even after record reuse");
+
+        order = 0;
+        error = Catch.Run(() =>
+        {
+            Catch.Defer(() => order++);
+            Catch.Run(() => expired = Catch.Defer(() => order += 10));
+            Catch.Run(() =>
+            {
+                Catch.Defer(() => order += 100);
+                throw original;
+            });
+            throw original;
+        });
+        Check(error == original && order == 101 && !expired.Cancel(),
+            "nested calls forget successful registrations and unwind only their own");
+        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException,
+            "Defer rejects a null callback");
+
+        // A checked arena may be reset as soon as the last registration
+        // using it expires, even while the surrounding Run is still active.
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Arena callbacks = Arena.Create(4096);
+        Arena.DebugChecks = checks;
+        order = 0;
+        error = Catch.Run(() =>
+        {
+            Catch.Deferred ticket;
+            unsafe
+            {
+                // SAFETY: each callback expires before its arena is reset.
+                using (callbacks.AllocateObjectsHere())
+                    ticket = Catch.Defer(() => order += 100);
+                ticket.Cancel();
+                callbacks.Reset();
+                using (callbacks.AllocateObjectsHere())
+                    Catch.Run(() => Catch.Defer(() => order += 10));
+                callbacks.Reset();
+                using (callbacks.AllocateObjectsHere())
+                    Catch.Defer(() => order++);
+            }
+            throw original;
+        });
+        unsafe { callbacks.Destroy(); } // SAFETY: the last callback ran.
+        Check(error == original && order == 1,
+            "cancellation, success and failure let a callback's arena go");
+
+        order = 0;
+        error = Catch.RunAsync(async () =>
+        {
+            Catch.Defer(() => order = order * 10 + 1);
+            await Task.Yield();
+            Catch.Run(() => Catch.Defer(() => order += 100));
+            var registration = Catch.Defer(() => order += 200);
+            await Task.Yield();
+            registration.Cancel();
+            Catch.Defer(() => order = order * 10 + 2);
+            throw original;
+        }).Result;
+        Check(error == original && order == 21,
+            "RunAsync keeps registrations across waits and nested calls");
+
+        order = 0;
+        var source = new TaskCompletionSource<int>();
+        Task<Exception> pending = Catch.RunAsync(() =>
+        {
+            Catch.Defer(() => order++);
+            return source.Task;
+        });
+        source.SetException(original);
+        Check(pending.Result == original && order == 1,
+            "a task factory keeps its cleanup until the returned task finishes");
+
+        // A BCL continuation may run inline on the thread that completes
+        // the first task, inside that thread's unrelated Catch.Run.
+        order = 0;
+        var first = new TaskCompletionSource<int>();
+        var second = new TaskCompletionSource<int>();
+        pending = Catch.RunAsync(async () =>
+        {
+            await first.Task.ConfigureAwait(false);
+            Catch.Defer(() => order++);
+            Catch.Run(() => Catch.Defer(() => order += 10));
+            await second.Task.ConfigureAwait(false);
+            throw original;
+        });
+        Exception other = Task.Run(() => Catch.Run(() => first.SetResult(1))).Result;
+        second.SetResult(2);
+        Check(other == null && pending.Result == original && order == 1,
+            "an inline continuation keeps its own cleanup across two waits");
+    }
+
     public static int Main()
     {
+        // The first scratch allocation must release its arena if the
+        // thread record doesn't fit. A later attempt can try again.
+        Arena.LeakChecks = true;
+        Arena.ScratchMaxCapacity = 1;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            Exception failure = Catch.Run(static () => Arena.Scratch(static s => { }));
+            if (!(failure is OutOfMemoryException))
+                Environment.FailFast("expected scratch initialization to fail");
+            Arena.AssertNoLeaks();
+        }
+        Arena.ScratchMaxCapacity = 0;
+        Arena.LeakChecks = false;
+
         // Nothing thrown: null.
         int ran = 0;
         Check(Catch.Run(() => ran++) == null && ran == 1, "a callback that returns gives null");
+        DeferredCleanup();
 
         // A throw deep down comes back here, and nothing in between runs.
         s_after = 0;
@@ -348,6 +507,10 @@ public static class Program
         Check(e is ArgumentException, "and so does comparing a tuple with something else");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { IList<object> list = Objects(); list[0] = Opaque(1); });
+        Check(e is ArrayTypeMismatchException, "an int stored through IList<object> into a string[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { ICollection<object> source = new string[1]; source.CopyTo(new Exception[1], 0); });
+        Check(e is ArrayTypeMismatchException, "copying unrelated array types through ICollection<object> rejects even null elements");
         e = Catch.Run(static () => { Rows()[0] = (object[])Boxed(Things); });
         Check(e is ArrayTypeMismatchException, "and so does an object[] stored in a string[][] seen as object[][]");
 
@@ -460,6 +623,17 @@ public static class Program
         Exception e8 = Catch.Run(static () => { Numbers[0] = Math.Abs((sbyte)(sbyte.MinValue + Opaque(0))); });
         Check(e64 is OverflowException && e16 is OverflowException && e8 is OverflowException,
             "and of long, short and sbyte MinValue");
+        nint native = Math.Abs(nint.MinValue + 1 + Opaque(0));
+        Check(native == nint.MaxValue && nint.Abs(native) == native && int.Abs(Opaque(0)) == 0
+            && long.Abs(-7L) == 7 && short.Abs((short)-7) == 7 && sbyte.Abs((sbyte)-7) == 7,
+            "native and signed integer Abs return the magnitude in the original type");
+        Check(Catch.Run(static () => Numbers[0] = (int)Math.Abs(nint.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = (int)nint.Abs(nint.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = int.Abs(int.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = (int)long.Abs(long.MinValue + Opaque(0))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = short.Abs((short)(short.MinValue + Opaque(0)))) is OverflowException
+            && Catch.Run(static () => Numbers[0] = sbyte.Abs((sbyte)(sbyte.MinValue + Opaque(0)))) is OverflowException,
+            "native and signed integer Abs throw for MinValue");
         Check(Math.Abs(int.MinValue + 1 + Opaque(0)) == int.MaxValue
             && Math.Abs(long.MinValue + 1 + Opaque(0)) == long.MaxValue
             && Math.Abs((short)(short.MinValue + 1 + Opaque(0))) == short.MaxValue
@@ -501,14 +675,21 @@ public static class Program
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'inArray')",
             "and a null array");
 
-        // A Lazy whose factory throws is as it was: the next read tries again.
+        // The first read's scope can end before the next read.
         int tries = 0;
         var lazy = new Lazy<int>(() => ++tries == 1 ? throw new IOException("not yet") : 42);
-        e = Catch.Run(() => lazy.Value, out int early);
+        Arena reader = Arena.Create();
+        unsafe
+        {
+            // SAFETY: the factory makes its exception in the Lazy's own storage.
+            using (reader.AllocateObjectsHere())
+                e = Catch.Run(() => lazy.Value, out int early);
+            reader.Destroy();
+        }
         Check(e is IOException && !lazy.IsValueCreated, "a Lazy whose factory threw has no value");
-        // (Read inside a Catch.Run: .NET's Lazy keeps the exception and throws it again.)
-        e = Catch.Run(() => lazy.Value, out int again);
-        Check(e == null && again == 42 && tries == 2, "and its next read runs the factory again");
+        Exception again = Catch.Run(() => lazy.Value, out int ignored);
+        Check(ReferenceEquals(e, again) && again.Message == "not yet" && tries == 1,
+            "and its next read rethrows the same exception");
 
         // State by ref, without a closure; what changed before the throw stays.
         // docs:state
@@ -764,17 +945,22 @@ public static class Program
         Arena copySource = Arena.Create();
         Arena copyTarget = Arena.Create();
         Exception caughtError, copiedError;
+        // The compiler caches this delegate. Only the exception and its
+        // message should be allocated in the source arena.
+        Action fail = static () => throw new InvalidOperationException(new string('m', 6));
         Arena.ObjectScope copyScope;
         // SAFETY: what is made in copySource is copied out before any Reset.
         unsafe { copyScope = copySource.AllocateObjectsHere(); }
         using (copyScope)
-            caughtError = Catch.Run(static () => throw new InvalidOperationException("traced"));
+            caughtError = Catch.Run(fail);
+        string trace = caughtError.StackTrace;
         // SAFETY: the copy lives in copyTarget, which outlives this method's use.
         unsafe { copyScope = copyTarget.AllocateObjectsHere(); }
         using (copyScope)
             copiedError = copySource.CopyOut(caughtError);
-        Check(copiedError is InvalidOperationException && copiedError.Message == "traced" && copiedError.StackTrace == caughtError.StackTrace,
-            "Arena.CopyOut of a caught exception keeps its stack trace");
+        unsafe { copySource.Reset(); } // SAFETY: only the copy and the saved trace are read below.
+        Check(copiedError is InvalidOperationException && copiedError.Message == "mmmmmm" && copiedError.StackTrace == trace,
+            "Arena.CopyOut keeps an exception's message and stack trace after Reset");
 
         // A copy that runs out of memory under Catch.Run is reported; Run
         // frees the copy's own bookkeeping, which the throw jumped past.
@@ -808,6 +994,19 @@ public static class Program
 #endif
         Check(copyFailures == 100, "a CopyOut that runs out of memory under Catch.Run is reported, every time");
         unsafe { copySource.Destroy(); copyTarget.Destroy(); copySmall.Destroy(); } // SAFETY: nothing from them is used after this
+
+#if !ZERO_DOTNET
+        // A zero-mode throw skips Dispose. A heap guard opened inside
+        // the callback must not block the next allocation outside it.
+        Exception ready = new InvalidOperationException("inside a heap guard");
+        e = Catch.Run(ref ready, static (ref Exception saved) =>
+        {
+            using var guard = Arena.GuardHeapAllocations();
+            throw saved;
+        });
+        if (e != ready)
+            Environment.FailFast("Catch.Run lost the guarded exception");
+#endif
 
         // The object allocator is put back.
         // (The exception itself was made inside the scope, so it's in the arena.)

@@ -84,7 +84,7 @@ namespace System.Runtime
 
             nint target = FindImplementation(type, cache->Interface, (int)cache->Slot);
             if (target == 0)
-                Environment.FailFast("Interface method not implemented (variance isn't supported)");
+                Environment.FailFast("Interface method not implemented");
 
             if (free != null && Threading.Interlocked.CompareExchange(ref free->Type, (nint)type, 0) == 0)
                 free->Target = target;
@@ -139,12 +139,22 @@ namespace System.Runtime
             return encoding == RelativePointer ? (MethodTable*)address : *(MethodTable**)address;
         }
 
+        // The smallest machines can omit the generic argument walk entirely.
+        [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.VariantDispatch")]
+#if MOS6502
+        internal static bool VariantDispatch => false;
+#else
+        internal static bool VariantDispatch => true;
+#endif
+
         // Looks for the method in the object's type, then its base types: first
         // among the methods classes implement, then among the default
         // implementations interfaces provide.
         private static nint FindImplementation(MethodTable* objectType, MethodTable* interfaceType, int slot)
         {
-            for (int pass = 0; pass < 2; pass++)
+            // Try both kinds of exact implementation before varying arguments.
+            int passes = VariantDispatch && interfaceType->HasGenericVariance ? 4 : 2;
+            for (int pass = 0; pass < passes; pass++)
             {
                 for (MethodTable* type = objectType; type != null; type = type->BaseType)
                 {
@@ -152,11 +162,16 @@ namespace System.Runtime
                     if (map == null)
                         continue;
 
-                    DispatchMap.Entry* entry = map->Entries + (pass == 0 ? 0 : map->StandardEntryCount);
-                    int count = pass == 0 ? map->StandardEntryCount : map->DefaultEntryCount;
+                    DispatchMap.Entry* entry = map->Entries + ((pass & 1) == 0 ? 0 : map->StandardEntryCount);
+                    int count = (pass & 1) == 0 ? map->StandardEntryCount : map->DefaultEntryCount;
                     for (int i = 0; i < count; i++, entry++)
                     {
-                        if (entry->InterfaceMethodSlot != slot || type->InterfaceMap[entry->InterfaceIndex] != interfaceType)
+                        if (entry->InterfaceMethodSlot != slot)
+                            continue;
+                        MethodTable* candidate = type->InterfaceMap[entry->InterfaceIndex];
+                        if (VariantDispatch && pass >= 2
+                            ? !TypeCast.DispatchMatch(objectType, candidate, interfaceType)
+                            : candidate != interfaceType)
                             continue;
 
                         int implSlot = entry->ImplMethodSlot;

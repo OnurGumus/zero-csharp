@@ -744,6 +744,28 @@ public static class Program
         Expect("Replace with the builder's own text", edit.AsSpan(), "xx-yy");
         Check("Insert into a not-created builder", !default(StrBuilder).Insert(0, "x"));
 
+        Arena capped = Arena.Create(128, maxCapacity: 128);
+        nuint used = capped.Used;
+        Check("Oversized capacity leaves the arena untouched",
+            !StrBuilder.Create(capped, int.MaxValue).IsCreated && capped.Used == used);
+        StrBuilder bounded = StrBuilder.Create(capped, 16);
+        used = capped.Used;
+        Check("Append fits exactly without allocating", bounded.Append("0123456789abcdef") &&
+            bounded.Length == 16 && capped.Used == used);
+        nint original = Address(bounded.AsSpan());
+        Check("Failed growth preserves the text",
+            !bounded.Append(stackalloc char[80]) && !bounded.Insert(1, stackalloc char[80]) &&
+            !bounded.Replace("a", stackalloc char[80]) && bounded.AsSpan().SequenceEqual("0123456789abcdef")
+            && Address(bounded.AsSpan()) == original && capped.Used == used);
+        unsafe { capped.Destroy(); } // SAFETY: bounded is no longer used.
+
+        StrBuilder self = StrBuilder.Create(s_arena, 16);
+        self.Append("0123456789");
+        s_arena.Alloc<int>(); // force the append to move the buffer
+        original = Address(self.AsSpan());
+        Check("Append the builder's own text across a move", self.Append(self.AsSpan()) &&
+            Address(self.AsSpan()) != original && self.AsSpan().SequenceEqual("01234567890123456789"));
+
         End("StrBuilder");
 
         // ---- Out: $"..." straight to stdout ----

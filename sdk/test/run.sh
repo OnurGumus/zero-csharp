@@ -367,6 +367,10 @@ test_payload_complete() {
        ! grep -q "arm64-macos" "$payload/native/osx-arm64/libSystem.tbd"; then
         fail "payload complete" "libSystem.tbd doesn't name /usr/lib/libSystem.B.dylib for arm64-macos"; return
     fi
+    # Apple's clang emits this call for large stack frames in runtime.o.
+    if ! grep -qw ___chkstk_darwin "$payload/native/osx-arm64/libSystem.tbd"; then
+        fail "payload complete" "libSystem.tbd lacks the Darwin stack probe"; return
+    fi
     for f in start.o runtime.o zerocore.o launch.o; do
         if ! is_macho_arm64 "$payload/native/iossimulator-arm64/$f"; then fail "payload complete" "iossimulator-arm64/$f isn't arm64 Mach-O"; return; fi
         if [ "$(macho_platform "$payload/native/iossimulator-arm64/$f")" != 7 ]; then fail "payload complete" "iossimulator-arm64/$f isn't built for the iOS simulator"; return; fi
@@ -535,6 +539,54 @@ test_c64_target() {
     if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
     if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
     pass "$name"
+}
+
+# Restore actual packages so missing build assets and references fail here.
+test_optional_libraries() {
+    test_package_apps "compression, cache and HTTP packages" optional http optionalfs
+}
+
+test_http_server() {
+    test_package_apps "HTTP server packages" httpserver httpserverfs
+}
+
+test_package_apps() {
+    local name="$1" dir app
+    shift
+    can_build "$name" || return
+    for app in "$@"; do
+        dir=$(fixture "$app")
+        if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
+        LOG=$WORK/$app-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$app")"); then
+            fail "$name" "$app failed to run"; return
+        fi
+        if ! grep -q 'passed' "$LOG"; then fail "$name" "$app did not finish"; return; fi
+    done
+    pass "$name"
+}
+
+test_optional_wasm() {
+    local name="compression, cache and HTTP on WebAssembly" dir out
+    can_build "$name" || return
+    if [ "$HOST_OS" = Darwin ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "WebAssembly needs Docker on macOS"; return
+    fi
+    dir=$(fixture optional optional-wasi)
+    if ! run_in "$dir" optional-wasi run -p:ZeroTarget=wasm || ! grep -q 'cache and compression passed' "$LOG"; then
+        fail "$name" "the WASI program failed"; return
+    fi
+    dir=$(fixture http http-page)
+    if ! run_in "$dir" http-page build -p:ZeroTarget=wasm; then fail "$name" "HTTP page build failed"; return; fi
+    out=$dir/bin/Debug/$TFM/wasm
+    if [ ! -s "$out/zero-http.js" ]; then fail "$name" "the package did not supply zero-http.js"; return; fi
+    if node -e 'process.exit(typeof WebAssembly.Suspending === "function" ? 0 : 1)' > /dev/null 2>&1; then
+        LOG=$WORK/http-page-node.log
+        if ! run_limited 60 "$LOG" node "$dir/check.mjs" "$out"; then fail "$name" "Fetch failed"; return; fi
+        pass "$name"
+    else
+        pass "$name (HTTP built only, no Node with JSPI)"
+    fi
 }
 
 # ZeroTarget=wasm: a WASI program, which dotnet run runs with wasmtime, and a
@@ -809,11 +861,23 @@ test_native_source() {
         echo "     (no clang: the host's C and assembly not built)"
     else
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
-        # A Feature no [FeatureSwitchDefinition] names (ZERO025), twice: a
+        local fsdir fsexe
+        fsdir=$(fixture fsnativefeature)
+        fsexe=$(exe "$fsdir/bin/Release/$TFM/fsnativefeature")
+        if ! run_in "$fsdir" fs-inline build -c Release -p:NativeAnswer=true -p:InlineSwitch=true || ! grep -q "warning ZERO031: .*Fixture.Answer" "$LOG"; then
+            fail "$name" "no warning for an inlineable F# switch"; return
+        fi
+        if ! run_in "$fsdir" fs-native build -c Release -p:NativeAnswer=true || grep -q ZERO031 "$LOG" || [ "$("$fsexe")" != "answer: 90" ]; then
+            fail "$name" "F# did not select the C routine cleanly"; return
+        fi
+        if ! run_in "$fsdir" fs-fallback build -c Release || [ "$("$fsexe")" != "answer: 42" ]; then
+            fail "$name" "F# did not select the fallback"; return
+        fi
+        # A Feature no [FeatureSwitchDefinition] names (ZERO029), twice: a
         # failed build is no up-to-date one.
         for attempt in 1 2; do
             if run_in "$dir" nativesource-mismatch-host build -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host build with a misspelled feature worked"; return; fi
-            if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO025 for the host build"; return; fi
+            if ! grep -q "ZERO029: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO029 for the host build"; return; fi
         done
         # A program that doesn't call the source: no error, the link leaves it out.
         if ! run_in "$dir" nativesource-nocall build -p:EveryTarget=true -p:NoCall=true; then fail "$name" "the host build that doesn't call the source failed"; return; fi
@@ -890,19 +954,25 @@ test_native_source() {
     fi
     # After the header and .incbin checks, which a build here would weaken.
     if run_in "$dir" nativesource-mismatch-r4 build -p:ZeroTarget=r4 -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the r4 build with a misspelled feature worked"; return; fi
-    if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO025 for r4"; return; fi
+    if ! grep -q "ZERO029: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO029 for r4"; return; fi
     if ! run_in "$dir" nativesource-nocall-r4 build -p:ZeroTarget=r4 -p:NoCall=true; then fail "$name" "the r4 build that doesn't call the source failed"; return; fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
         pass "$name"
         return
     fi
+    local imports
+    imports=$(fixture fsmosimports)
     for target in c64 cx16; do
+        if run_in "$imports" mos-imports-$target build -p:ZeroTarget=$target; then fail "$name" "$target accepted native integers in an import"; return; fi
+        if ! grep -q 'ZERO032: .*return type.*UIntPtr' "$LOG" || ! grep -q 'ZERO032: .*parameter 3.*IntPtr' "$LOG" || grep -q 'ZERO032: .*parameter [12] ' "$LOG"; then
+            fail "$name" "$target should reject only the native integer result and parameter 3"; return
+        fi
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
         if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
-        if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO025 for $target"; return; fi
+        if ! grep -q "ZERO029: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO029 for $target"; return; fi
     done
     # Only the file the assembly .includes changes: the C64 program is built again.
     echo 'ANSWER = 91' > "$dir/answer.inc"
@@ -1134,6 +1204,26 @@ test_dotnet_fsharp() {
 EOF2
     cat > "$dir/PlainCs/Program.cs" <<'EOF2'
 using Microsoft.FSharp.Collections;
+using System.Threading;
+using System.Threading.Tasks;
+
+// The fiber's awaits use its context. The plain .NET caller's await
+// must not post back to the stopped scheduler (#444).
+static async Task CheckFiber()
+{
+    var context = SynchronizationContext.Current;
+    await Task.Yield();
+    if (context == null || SynchronizationContext.Current != context)
+        throw new System.Exception("Lost the fiber context");
+}
+
+Task work = null;
+Fiber.Spawn(0, _ => { work = CheckFiber(); Fiber.Yield(); });
+Fiber.Run();
+if (SynchronizationContext.Current != null)
+    throw new System.Exception("Fiber.Run left a context on the caller");
+await Task.Yield();
+await work;
 
 var shapes = ListModule.OfArray(new[] { Shapes.Shape.NewCircle(1), Shapes.Shape.NewSquare(2), Shapes.Shape.NewCircle(3) });
 System.Console.WriteLine($"total {Shapes.totalArea(shapes).Result}");
@@ -1265,6 +1355,17 @@ test_bad_target() {
     local name="bad target" dir
     can_build "$name" || return
     dir=$(fixture native badtarget)
+    if run_in "$dir" bad-rid build -r linux-x64; then fail "$name" "accepted -r"; return; fi
+    if ! grep -q 'ZERO030: .*ZeroTarget' "$LOG"; then fail "$name" "no guidance for -r"; return; fi
+    if ! run_in "$dir" rid-dotnet msbuild -t:ZeroCheckRuntimeIdentifier -p:RuntimeIdentifier=linux-x64 -p:ZeroTargets=dotnet; then
+        fail "$name" "rejected a RID for .NET alone"; return
+    fi
+    if run_in "$dir" rid-mixed msbuild -t:ZeroCheckRuntimeIdentifier -p:RuntimeIdentifier=linux-x64 "-p:ZeroTargets=linux-x64%3Bdotnet" || ! grep -q ZERO030 "$LOG"; then
+        fail "$name" "missing ZERO030 for mixed targets"; return
+    fi
+    if ! run_in "$dir" uefi-define msbuild -p:ZeroTarget=uefi-arm64 -getProperty:DefineConstants || ! grep -qw UEFI "$LOG"; then
+        fail "$name" "UEFI missing from the first compile"; return
+    fi
     if run_in "$dir" badtarget build -p:ZeroTarget=mac-arm64; then fail "$name" "the build succeeded"; return; fi
     if ! grep -q 'linux-x64, linux-arm64, win-x64' "$LOG"; then fail "$name" "the error doesn't list the targets"; return; fi
     pass "$name"
@@ -1324,8 +1425,9 @@ test_size() {
     local name="size" dir
     can_build "$name" || return
     dir=$(fixture native size)
-    if ! run_in "$dir" size build -v:n -p:ZeroOptimizeFor=Size; then fail "$name" "dotnet build failed"; return; fi
+    if ! run_in "$dir" size build -v:n -p:ZeroOptimizeFor=Size -p:ZeroVariantDispatch=false; then fail "$name" "dotnet build failed"; return; fi
     if ! grep -q 'bflat arguments:.* -Os' "$LOG"; then fail "$name" "bflat wasn't given -Os"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.VariantDispatch=false' "$LOG"; then fail "$name" "bflat did not receive ZeroVariantDispatch=false"; return; fi
     pass "$name"
 }
 
@@ -1734,6 +1836,9 @@ test_project_reference() {
     can_build "$name" || return
     dir=$(app_with_lib projref)
     if ! run_in "$dir/App" projref build; then fail "$name" "dotnet build failed"; return; fi
+    if grep -q 'FSharp.Core' "$dir/App/obj/Debug/$TFM/zero-native.args"; then
+        fail "$name" "a C# library brought in FSharp.Core"; return
+    fi
     out=$("$(exe "$dir/App/bin/Debug/$TFM/App")"); if [ "$out" != "Floor area: 37.00" ]; then fail "$name" "printed '$out'"; return; fi
     pass "$name"
 }
@@ -2490,6 +2595,10 @@ test_target_from_directory_targets() {
     program=$dir/bin/Debug/$TFM/$target/dirtargets
     if [ "$target" = win-x64 ]; then is_pe "$program.exe"; else is_elf "$program" x86-64; fi \
         || { fail "$name" "no $target program in $target/"; return; }
+    sed -i.bak "s|<ZeroTarget>$target</ZeroTarget>|<ZeroTarget>uefi-x64</ZeroTarget>|" "$dir/Directory.Build.targets"
+    if ! run_in "$dir" dirtargets-uefi msbuild -getProperty:DefineConstants || ! grep -qw UEFI "$LOG"; then
+        fail "$name" "UEFI missing when Directory.Build.targets selects uefi-x64"; return
+    fi
     pass "$name"
 }
 
@@ -3835,6 +3944,48 @@ test_fsharp_libraries() {
     pass "$name"
 }
 
+# The C# compiler needs the library's option type. Both native compilers
+# need FSharp.Core, and the linked library's table must be checked too.
+test_csharp_fsharp_library() {
+    local name="C# with an F# library" dir out
+    can_build "$name" || return
+    dir=$(fixture cs-with-fs)
+    if ! run_in "$dir/App" cs-with-fs build -c Release; then fail "$name" "build failed"; return; fi
+    if ! grep -q 'Lookup.fs(3,.*warning ZERO024: Lookup.table.*64 elements' "$LOG"; then
+        fail "$name" "no ZERO024 for the library's table"; return
+    fi
+    out=$("$(exe "$dir/App/bin/Release/$TFM/App")" | tr -d '\r\n')
+    if [ "$out" != "lookup: 42" ]; then fail "$name" "printed: $out"; return; fi
+    if run_in "$dir/App" cs-with-fs-again build -c Release -p:WarningsAsErrors=ZERO024; then
+        fail "$name" "incremental build ignored WarningsAsErrors"; return
+    fi
+    if ! grep -q 'error ZERO024: Lookup.table' "$LOG"; then fail "$name" "no incremental ZERO024 error"; return; fi
+    if ! run_in "$dir/App" cs-with-fs-nowarn build -c Release -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
+    if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
+    pass "$name"
+}
+
+test_csharp_fsharp_library_bitcode() {
+    local name="C# with an F# library on bitcode targets" dir target file targets=r4
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the C64 and the microcontrollers need Docker, which isn't running"; return
+    fi
+    c64_usable && targets="c64 r4"
+    dir=$(fixture cs-with-fs cs-with-fs-bitcode)
+    for target in $targets; do
+        if ! run_in "$dir/App" "cs-with-fs-$target" build -c Release -p:ZeroTarget="$target"; then
+            fail "$name" "$target build failed"; return
+        fi
+        case "$target" in c64) file=App.prg ;; r4) file=App.elf ;; esac
+        if [ ! -s "$dir/App/bin/Release/$TFM/$target/$file" ]; then fail "$name" "no $target/$file"; return; fi
+        if ! grep -q 'warning ZERO024: Lookup.table.*64 elements' "$LOG"; then
+            fail "$name" "no ZERO024 for the library on $target"; return
+        fi
+    done
+    pass "$name ($targets)"
+}
+
 # The other targets: bflat writes the program under another name (it names
 # the C# entry program's assembly after it), the build copies it.
 test_fsharp_cross_targets() {
@@ -4073,6 +4224,8 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+    optional_libraries optional_wasm
+    http_server
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
@@ -4085,6 +4238,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
+    port_check first_port
     tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
@@ -4094,6 +4248,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
     fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    csharp_fsharp_library csharp_fsharp_library_bitcode
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 
@@ -4632,6 +4787,74 @@ test_extended_layout_dotnet() {
     if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/extended-layout.dll); then fail "$name" "the program failed"; return; fi
     if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
     pass "$name"
+}
+
+# Exercise the installed command on ordinary projects, including linked F#
+# sources, conditional Compile items, SDK imports and an excluded C# file.
+test_port_check() {
+    local name="dotnet zero check" dir code pattern
+    dir=$(fixture portcheck "port check")
+    if ! run_in "$dir" port-install tool install ZeroCSharp.Check --version "$VERSION" --source "$(native_path "$FEED")" --tool-path installed; then
+        fail "$name" "tool install failed"; return
+    fi
+    local PATH="$dir/installed:$PATH"
+    # Prime the SDK resolver with the unpublished test SDK from this feed.
+    if ! run_in "$(fixture fstoplevel port-sdk)" port-sdk msbuild -getProperty:ZeroSdkVersion; then
+        fail "$name" "could not resolve the SDK"; return
+    fi
+    if ! run_in "$dir" port-cs zero check cs/App.csproj; then fail "$name" "clean C# failed"; return; fi
+    if ! grep -q "1 source file checked with ZeroCSharp.Sdk/$VERSION" "$LOG"; then fail "$name" "wrong files or SDK"; return; fi
+    code=0; run_in "$dir" port-unknown zero check cs/App.csproj --framework net8.0 || code=$?
+    if [ "$code" != 2 ] || ! grep -q "Unknown framework" "$LOG"; then fail "$name" "accepted a nonexistent target"; return; fi
+    mv "$dir/cs/Program.cs" "$dir/cs/Original.txt"
+    sed 's/>Exe</>library</' "$dir/cs/App.csproj" > "$dir/cs/Library.csproj"
+    echo 'public class Library { }' > "$dir/cs/Program.cs"
+    if ! run_in "$dir" port-library zero check cs/Library.csproj; then fail "$name" "lowercase library failed"; return; fi
+    mv "$dir/cs/Review.txt" "$dir/cs/Program.cs"
+    code=0; run_in "$dir" port-cs-review zero check cs/App.csproj || code=$?
+    if [ "$code" != 1 ]; then fail "$name" "C# findings exited with $code"; return; fi
+    for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Possible allocations in loops (1)"; do
+        if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "C# report missing $pattern"; return; fi
+    done
+    code=0; run_in "$dir" port-multi zero check fs/App.fsproj || code=$?
+    if [ "$code" != 2 ] || ! grep -q -- "--framework" "$LOG"; then fail "$name" "framework choice missing"; return; fi
+    if ! run_in "$dir" port-fs zero check fs/App.fsproj --framework net10.0; then fail "$name" "clean F# failed"; return; fi
+    code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
+    if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
+    for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
+        "Exception handling differences (6)" "Review.fs(7," "Review.fs(8," "Review.fs(13," "Review.fs(14," "Review.fs(19," \
+        "Possible allocations in loops (1)"; do
+        if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
+    done
+    if [ -d "$dir/cs/obj" ] || [ -d "$dir/fs/obj" ]; then fail "$name" "built inside the input project"; return; fi
+    pass "$name"
+}
+
+# FirstPort.fs prints the C# sample's output. On .NET object scopes leave
+# allocations to the GC, so only the measured byte count can differ.
+test_first_port() {
+    local name="F# first port" dir
+    can_build "$name" || return
+    dir=$(fixture fstoplevel first-port)
+    cp "$ROOT/samples/FirstPort.fs" "$dir/Program.fs"
+    if ! run_in "$dir" first-port build; then fail "$name" "native build failed"; return; fi
+    LOG=$WORK/first-port.out
+    if ! (cd "$dir" && "$(exe "bin/Debug/$TFM/fstoplevel")") > "$LOG" ||
+       ! same_output "$LOG" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port.diff"; then
+        fail "$name" "native output differs"; return
+    fi
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11 ||
+       { [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        pass "$name (native only)"; return
+    fi
+    if ! run_in "$dir" first-port-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" ".NET build failed"; return; fi
+    LOG=$WORK/first-port-net.out
+    if ! (cd "$dir" && dotnet bin/Debug/net11.0/fstoplevel.dll) > "$LOG"; then fail "$name" ".NET run failed"; return; fi
+    sed 's/^1000 reports in a scope: the heap grew [0-9][0-9]*/1000 reports in a scope: the heap grew 0/' "$LOG" > "$LOG.normalized"
+    if ! same_output "$LOG.normalized" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port-net.diff"; then
+        fail "$name" ".NET output differs"; return
+    fi
+    pass "$name (native and .NET)"
 }
 
 # The docs' F# tabs: each samples/<Name>.fs here is the Program.fs of an F# zero

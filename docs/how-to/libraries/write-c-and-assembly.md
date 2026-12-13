@@ -86,10 +86,14 @@ target stops the build (`ZERO021`). Without `ZeroTarget`, a file is for every ta
 Several files can turn on the same switch, one per processor.
 
 A `Feature` must be the name of a `[FeatureSwitchDefinition]` in the program, the libraries it uses
-or the SDK's own (`Zero.DebugChecks`), or the build stops (`ZERO025`); a switch named only in an
+or the SDK's own (`Zero.DebugChecks`), or the build stops (`ZERO029`); a switch named only in an
 `ILLink.Substitutions.xml` doesn't count. With a typo in either name, the switch would turn nothing on: the
 call and the routine would be left out, and the program would run the C# without a word. A routine
 the program never calls is no error: the link leaves it out, as it does any unused code.
+
+In F#, put `[<NoCompilerInlining>]` on the switch getter. Otherwise the F# compiler can
+replace the call with the fallback before the native compiler sees the switch (warning ZERO031).
+See [Write F#](../fsharp/write-fsharp.html#call-a-native-source).
 
 `#include` and `.include` find files next to the source, by relative paths anywhere in the project, and
 in the folders of `ZeroNativeIncludePath` (separated by semicolons). Every file a source included when
@@ -104,6 +108,12 @@ it was last compiled is an input of the build: changing one builds the program a
 | Linux, Windows, Android, UEFI, `pico2`, `r4` | `zn_sum_bytes` |
 | `osx-arm64`, `iossimulator-arm64` | `zn_sum_bytes` in C, `_zn_sum_bytes` in assembly (Apple's prefix for C names) |
 | `c64`, `cx16` | `cs_zn_sum_bytes` (the 6502 runtime's prefix for C# imports) |
+
+On the C64 and X16, declare pointer arguments and results with a pointer type such as
+`byte*` in C# or F#. The SDK rejects `nint`, `nuint`, `IntPtr`, `UIntPtr`, and F#'s
+`nativeint` and `unativeint` passed by value in imports (ZERO032). The compiler lowers
+them to 32-bit integers, which use different registers from 16-bit pointers.
+The check covers import declarations in your project and zero libraries, even unused ones.
 
 A prefix of your own, such as `zn_`, keeps the name away from the C library's. On the 6502, C's `int` is
 16 bits: C#'s `int` is C's `long`. llvm-mos passes a pointer in `__rc2` and `__rc3`, a `long` in A, X,
@@ -169,7 +179,7 @@ which a clang has for the system it runs on: build that for the machine you're o
 ## Watch out for
 
 - **The switch's name must match.** A `Feature` that no `[FeatureSwitchDefinition]` declares stops
-  the build (`ZERO025`); a switch that is true without the file fails the link with the missing name.
+  the build (`ZERO029`); a switch that is true without the file fails the link with the missing name.
 - **The C# is the reference.** Every target without a file runs it, so it has to stay correct; a test
   that runs on both kinds of target compares them.
 - **A file is compiled for each target in its `ZeroTarget`.** One file for the C64 and the X16 must

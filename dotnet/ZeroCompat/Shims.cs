@@ -3,6 +3,9 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if ZERO_DOTNET_BCL
+using BclScope = Catch.BclScope;
+#endif
 
 static class ZeroCoreExtensions
 {
@@ -233,6 +236,10 @@ namespace System.Runtime
         public Exception Exception;
         public unsafe void* Handles;
         public bool Inner;
+        public bool AsyncStep;      // MoveNext reports failures through its builder
+#if ZERO_DOTNET_BCL
+        public BclScope.Context Context;
+#endif
         public unsafe void* Locks;   // never filled here: a throw unwinds through lock's finally
         public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
     }
@@ -255,12 +262,23 @@ namespace System.Runtime
             {
                 // SAFETY: frame is in the caller's stack frame, as zerocore's Run needs.
                 frame->Exception = null;
+                frame->AsyncStep = false;
                 delegate*<int> claimCount = s_claimCount;
                 frame->Claims = claimCount != null ? claimCount() : 0;
                 frame->Outer = t_innermost;
+#if ZERO_DOTNET_BCL
+                // A continuation running inline can share this stack, but
+                // it restores the execution context from its own await.
+                var previous = BclScope.Current.Value;
+                frame->Context = previous == null ? null : new BclScope.Context(previous.Scope);
+#endif
                 t_innermost = frame;
                 try
                 {
+#if ZERO_DOTNET_BCL
+                    if (previous != null)
+                        BclScope.Current.Value = frame->Context;
+#endif
                     body(argument);
                 }
                 catch (Exception e) when (e is not (StackOverflowException or InsufficientExecutionStackException) && ReleaseClaims(frame))
@@ -270,6 +288,10 @@ namespace System.Runtime
                 finally
                 {
                     t_innermost = frame->Outer;
+#if ZERO_DOTNET_BCL
+                    if (previous != null)
+                        BclScope.Current.Value = previous;
+#endif
                 }
             }
         }

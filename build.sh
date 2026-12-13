@@ -90,6 +90,7 @@ SMALL_SAMPLES=(
     SmallNativeSource
     SmallLists
     SmallOrdering
+    SmallLinq
     SmallDicts
     SmallStrDicts
     SmallText
@@ -117,6 +118,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallBarriers
     SmallLayouts
     SmallUnaligned
     SmallTypeShapes
@@ -147,9 +149,11 @@ ALL_SAMPLES=(
     Processes
     Directories
     Dice
+    RandomApi
     Pipe
     WordCount
     Env
+    GenericStatics
     Simd
     Kernels
     Strings
@@ -189,6 +193,7 @@ ALL_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -206,6 +211,7 @@ ALL_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -255,8 +261,10 @@ DOS_SAMPLES=(
     Faults
     ScratchCatches
     Dice
+    RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     StringFuzz
     QuizStep1
@@ -289,6 +297,7 @@ DOS_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -300,6 +309,7 @@ DOS_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -424,8 +434,10 @@ ARM_SAMPLES=(
     Catches
     ScratchCatches
     Dice
+    RandomApi
     Pipe
     Env
+    GenericStatics
     Strings
     QuizStep1
     QuizStep2
@@ -457,6 +469,7 @@ ARM_SAMPLES=(
     Decimals
     Cultures
     Dates
+    DateParsing
     Casing
     CustomFormats
     Locales
@@ -467,6 +480,7 @@ ARM_SAMPLES=(
     NetCollections
     Linq
     LinqErrors
+    Unboxing
     Json
     JsonErrors
     JsonDocuments
@@ -508,8 +522,10 @@ R4_SAMPLES=(
     Core
     Bits
     Dice
+    RandomApi
     Pipe
     Env
+    GenericStatics
     QuizStep1
     QuizStep2
     QuizStep3
@@ -519,6 +535,7 @@ R4_SAMPLES=(
     Shapes
     Refs
     Dates
+    DateParsing
     Casing
     CustomFormats
     "${SMALL_SAMPLES[@]}"
@@ -568,6 +585,7 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 [ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
 # ZERO_TEST_HOOKS=1 builds lib/ with the hooks that samples/NetworkRaces.cs
 # uses to force one interleaving of two threads at a time (lib/TestHooks.cs).
+# Guards also uses a hook to force cleanup record allocation to fail.
 # Without it the hooks are not in lib/, and NetworkRaces only says so.
 [ -z "${ZERO_TEST_HOOKS:-}" ] || CSHARP_FLAGS+=(-d ZERO_TEST_HOOKS)
 
@@ -1019,7 +1037,7 @@ build_wasm() {
     # WASM_SIMD: only this build has wasm/simd.c linked in, so only here does
     # zerocore's PackedSimd.IsSupported say true (DOS, C64 and ARM build
     # zerocore with -d WASM too).
-    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$WASM_CORE" -d WASM -d WASI -d WASM_SIMD
     build_lib
     # simd128 is in every WebAssembly engine since 2021 (Chrome 91, Firefox 89,
     # Safari 16.4, wasmtime, Node 16.4).
@@ -1218,7 +1236,8 @@ build_dos_objects() {
             # per check, so make it an ordinary variable: bitcode -> text ->
             # edit -> object file.
             "$clang" "${DOS_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.bc.ll"
-            sed -E 's/^(@[A-Za-z0-9_.$]+ = external) thread_local /\1 /' "$source.bc.ll" > "$source.ll"
+            sed -E 's/^(@[A-Za-z0-9_.$]+ = external) thread_local /\1 /' "$source.bc.ll" |
+                awk -f dos/round-float.awk > "$source.ll"
             rm "$source.bc.ll"
             # As a word: a string constant's symbol can contain it ("thread-local").
             if grep -qw thread_local "$source.ll"; then
@@ -1467,11 +1486,17 @@ arm_bitcode_dir() {
     esac
 }
 
-# $1: the processor the bitcode is for, arm (Pico 2, R4) or riscv: a sample's
+# $1: the board or processor (pico2, r4 or riscv): a sample's
 # native routines (samples/native/<Sample>/*-<processor>.*) and the switch
 # that calls them come only with its own; the rest: samples.
 build_arm_bitcode() {
     local processor=$1 name
+    local variant=true
+    if [ "$processor" = pico2 ]; then processor=arm; fi
+    if [ "$processor" = r4 ]; then
+        processor=arm
+        variant=false
+    fi
     shift
     check_bflat
     check_dos_ilc
@@ -1486,7 +1511,7 @@ build_arm_bitcode() {
         echo "[arm]   $name -> bitcode"
         # ARM_DEBUG=1: C# lines and variables for a debugger (DWARF), at the
         # cost of some flash: less is inlined.
-        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name") ${ARM_DEBUG:+-g}
+        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O --feature:Zero.VariantDispatch="$variant" $(native_ilc_flags "$processor" "$name") ${ARM_DEBUG:+-g}
     done
 }
 
@@ -2008,7 +2033,7 @@ build_sdk_payload() {
     # the WASI SDK, and, for page modules, web/'s reactor start and
     # zero-dom.js, the page's half, which the build copies next to a module.
     mkdir -p "$dir/native/wasm"
-    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASM_SIMD
+    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASI -d WASM_SIMD
     cp wasm/runtime.c wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
@@ -2179,7 +2204,7 @@ build_cuda_link() {
 # scripts/static-stores and scripts/dead-catches read.
 #   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Android
 #   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
-#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
+#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASI -d WASM_SIMD)
 #   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
 #   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64 -d MOS6502)
 #   bin/arm/System.Private.CoreLib.dll   the microcontrollers as --pico2/--r4 build them
@@ -2189,7 +2214,7 @@ build_il() {
     check_bflat
     build_core "$CORE"
     build_core "$LLP64_CORE" -d LLP64
-    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$WASM_CORE" -d WASM -d WASI -d WASM_SIMD
     build_core "$DOS_CORE" -d WASM
     build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
     build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
@@ -2733,7 +2758,7 @@ case "$TARGET" in
     pico2 | r4)
         check_arm
         build_bitcode_tool
-        run arm-bitcode arm "$@"
+        run arm-bitcode "$TARGET" "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
         exit 0

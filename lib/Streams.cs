@@ -30,6 +30,7 @@
 // - FileStream.SetLength isn't there yet.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -92,6 +93,7 @@ public enum FileShare
     Delete = 4,
 }
 
+#if ZERO_DOTNET
 /// <summary>An input or output failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
 public class IOException : Exception
 {
@@ -100,6 +102,7 @@ public class IOException : Exception
     /// <summary>An IOException with this message.</summary>
     public IOException(string message) : base(message) { }
 }
+#endif
 
 /// <summary>A file that isn't there, in a directory that is.</summary>
 public class FileNotFoundException : IOException
@@ -114,6 +117,7 @@ public class FileNotFoundException : IOException
     public string FileName { get; }
 }
 
+#if ZERO_DOTNET
 /// <summary>A directory on the way to a file that isn't there.</summary>
 public class DirectoryNotFoundException : IOException
 {
@@ -122,7 +126,9 @@ public class DirectoryNotFoundException : IOException
     /// <summary>A DirectoryNotFoundException with this message.</summary>
     public DirectoryNotFoundException(string message) : base(message) { }
 }
+#endif
 
+#if ZERO_DOTNET
 /// <summary>A path, or a name in it, longer than the system takes.</summary>
 public class PathTooLongException : IOException
 {
@@ -131,6 +137,7 @@ public class PathTooLongException : IOException
     /// <summary>A PathTooLongException with this message.</summary>
     public PathTooLongException(string message) : base(message) { }
 }
+#endif
 
 /// <summary>Reading past the end of a stream that had to have more.</summary>
 public class EndOfStreamException : IOException
@@ -456,7 +463,15 @@ public abstract class Stream : IDisposable, IAsyncDisposable
 /// give it, which it never grows past.
 /// </summary>
 public class MemoryStream : Stream
+#if !ZERO_DOTNET
+    , IHasCollectionHome
+#endif
 {
+#if !ZERO_DOTNET
+    // A stream can grow while a caller is using a shorter-lived arena.
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+#endif
     byte[] _buffer;
     readonly int _origin;  // where the stream starts in _buffer
     int _position;         // in _buffer
@@ -531,6 +546,9 @@ public class MemoryStream : Stream
                 return;
             if (!_expandable)
                 throw new NotSupportedException("MemoryStream: this stream's buffer can't grow");
+#if !ZERO_DOTNET
+            using var home = _home.Enter();
+#endif
             byte[] bigger = value == 0 ? [] : new byte[value];
             new ReadOnlySpan<byte>(_buffer, 0, _length).CopyTo(bigger);
             _buffer = bigger;

@@ -90,7 +90,7 @@ public static partial class Fiber
     /// Debugging aid, 0 (off) by default: a fiber that runs longer than this
     /// many milliseconds without yielding stops the program, saying which
     /// fiber and for how long. Fibers take turns on one thread, so a fiber
-    /// that doesn't yield (a blocking call such as Thread.Sleep or a read
+    /// that doesn't yield (a blocking C function, a read
     /// that isn't async, or a long computation) makes every other fiber,
     /// timer and socket on its thread wait. An async method counts from one
     /// await to the next. It catches a turn that ends: a fiber that never
@@ -158,7 +158,7 @@ public static partial class Fiber
         Out.Write(" ms without yielding (Fiber.WatchdogMilliseconds is ");
         Out.Write(Watchdog.s_nanos / 1_000_000);
         Out.Line(")");
-        Environment.FailFast("Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.");
+        Environment.FailFast("Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking C call, a synchronous read or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.");
     }
 
     /// <summary>
@@ -220,6 +220,9 @@ public static partial class Fiber
 #endif
         public int Id;
         public bool Done;
+#if !ZERO_DOTNET
+        public bool GuardHeap;     // this fiber's Arena.GuardHeapAllocations scope
+#endif
         public bool Woken;          // by a channel, as opposed to closed
         public void* Slot;          // while waiting on a channel: the T to send, or to receive into
         public int Fd;              // while waiting on input or output (WaitForIO): what for,
@@ -502,6 +505,14 @@ public static partial class Fiber
                 System.Runtime.ObjectAllocator.Get(out var mainAllocate, out void* mainContext);
                 if (f->Allocate != mainAllocate || f->AllocateContext != mainContext)
                     System.Runtime.ObjectAllocator.Set(f->Allocate, f->AllocateContext);
+#if !ZERO_DOTNET
+                bool mainGuard = false;
+                if (System.Runtime.ObjectAllocator.s_checkHeap != null)
+                {
+                    mainGuard = System.Runtime.ObjectAllocator.HeapGuardActive;
+                    System.Runtime.ObjectAllocator.HeapGuardActive = f->GuardHeap;
+                }
+#endif
                 void* mainScratch = Arena.SwapScratch(f->Scratch);
                 // Null in a program that never calls Catch.Run (Catch.cs).
                 delegate*<void*, void*> swapCatch = System.Runtime.CatchFrames.s_swap;
@@ -529,6 +540,14 @@ public static partial class Fiber
                 for (int i = 0; i < CanaryWords; i++)
                     if (f->Bottom[i] != Canary)
                         StackOverflowed(f);
+#if !ZERO_DOTNET
+                // This fiber may have installed the first heap guard.
+                if (System.Runtime.ObjectAllocator.s_checkHeap != null)
+                {
+                    f->GuardHeap = System.Runtime.ObjectAllocator.HeapGuardActive;
+                    System.Runtime.ObjectAllocator.HeapGuardActive = mainGuard;
+                }
+#endif
                 f->Scratch = Arena.SwapScratch(mainScratch);
                 // The fiber may have been the first to call Catch.Run.
                 if (swapCatch == null && (swapCatch = System.Runtime.CatchFrames.s_swap) != null)
@@ -1128,7 +1147,17 @@ public static partial class Fiber
         }
     }
 
-    internal static Record* CurrentRecord { get { unsafe { return This->Current; } } } // SAFETY: the thread's scheduler
+    // Taking an ordinary lock asks whether it runs on a fiber. Don't
+    // allocate a scheduler on every short-lived worker just to answer no.
+    internal static Record* CurrentRecord
+    {
+        get
+        {
+            Scheduler* scheduler = t_scheduler;
+            // SAFETY: a non-null value is this thread's live scheduler.
+            unsafe { return scheduler == null ? null : scheduler->Current; }
+        }
+    }
 
     static void Enqueue(Scheduler* s, Record* f)
     {

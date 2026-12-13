@@ -49,6 +49,8 @@
 // - Arena.GuardPages = true (ArenaGuard.cs) goes further on a system with
 //   memory protection: freed memory is taken away for good, so any use of it
 //   stops the program at that very access.
+// - LeakChecks tracks arenas until Destroy. AssertNoLeaks checks them at
+//   a checkpoint. GuardHeapAllocations and AssertNoGrowth check hot loops.
 // - For finding out what an arena does: give it a name in Create (failure
 //   messages then say which arena), print its blocks with Dump(), and read
 //   PeakUsed after a run to choose the first block's size.
@@ -69,9 +71,6 @@ using System.Threading;
 public partial struct Arena
 {
     public const nuint DefaultAlign = 16;
-
-    // The core library's nuint has no MaxValue.
-    static nuint MaxSize => ~(nuint)0;
 
     // 32 bytes, so block data starts 16-byte aligned behind malloc's pointer.
     struct Block
@@ -96,7 +95,8 @@ public partial struct Arena
         public bool ThrowOnOutOfMemory;
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // GuardPages was on when the arena was created
-        public bool Overruns;      // and GuardOverruns: an allocation per block, a guard page after each
+        public bool PerAllocation; // GuardOverruns or GuardUnderruns: one block per allocation
+        public bool Underruns;     // guard before the data instead of after it
         public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
@@ -118,6 +118,20 @@ public partial struct Arena
         // is freed (a mark: Restore; null: everything, for Reset or Destroy).
         // A pointer, so programs without object scopes don't link the checks.
         public delegate*<State*, Mark*, bool, void> BeforeFree;
+    }
+
+    // Only Create can list an arena. Keep the counters out of FromBuffer
+    // and out of every allocation when the feature switch is off.
+    static nuint CreatedStateSize
+    {
+        get
+        {
+#if !ZERO_DOTNET
+            if (System.Runtime.LeakReport.Enabled)
+                return (nuint)(sizeof(State) + sizeof(System.Runtime.LeakReport.Growth));
+#endif
+            return (nuint)sizeof(State);
+        }
     }
 
     /// <summary>A point in an arena's history, from Save(). Restore() frees everything allocated after it.</summary>
@@ -169,9 +183,9 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field or zerocore thread culture points into what they free, and
-    ///   that no async work made in it is still queued: an async method
-    ///   waiting to resume, a Task.Delay still pending.
+    ///   first check for references into the memory they free from static
+    ///   fields, the thread's culture and unfinished async work. This includes
+    ///   queued continuations, observers waiting on tasks and pending delays.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
     ///   arena, ArenaList or Dict used by two threads at once stops the
     ///   program: allocating, adding, setting, removing or clearing while
@@ -303,16 +317,15 @@ public partial struct Arena
     static delegate*<State*, byte*, byte*, int, void> s_guardRetire;
     static nuint s_guardPage;
 
-    const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4, PastTheEnd = 5;
+    const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4, PastTheEnd = 5, BeforeStart = 6;
 
-    // GuardOverruns (ArenaGuard.cs) was on when Create ran: arenas made then
-    // give each allocation pages of its own, ending where a page without
-    // access begins.
-    static bool s_guardOverruns;
+    // Modes for new arenas. The mapping functions stay installed so
+    // older guarded arenas can grow after GuardPages is turned off.
+    static bool s_guardOverruns, s_guardUnderruns;
 
-    static bool Overruns(State* state)
+    static bool PerAllocation(State* state)
     {
-        unsafe { return sizeof(nuint) == 8 && state->Overruns; } // SAFETY: callers pass a live state.
+        unsafe { return sizeof(nuint) == 8 && state->PerAllocation; } // SAFETY: callers pass a live state.
     }
 
     // For GuardOverruns: an allocation of T ends at the guard page only if
@@ -328,7 +341,7 @@ public partial struct Arena
         unsafe
         {
             // SAFETY: a non-null _state is live (see BlockCount).
-            if (!Overruns(_state))
+            if (!PerAllocation(_state) || _state->Underruns)
                 return align;
         }
         nuint size = (nuint)sizeof(T), own = 1;
@@ -376,17 +389,20 @@ public partial struct Arena
     /// fit under the cap, so it fails only when the request itself doesn't fit
     /// in what is left. A first block bigger than the cap is cut down to it.
     /// </summary>
+    // Member and line identify the call without embedding the build machine's
+    // source paths in every program, even on a microcontroller.
     // Not inlined: the leak report counts it as the one frame between the
     // program and its Add.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
-        nuint maxCapacity = 0)
+        nuint maxCapacity = 0, [CallerMemberName] string member = null, [CallerLineNumber] int line = 0)
     {
         if (GuardsFromBuild)
             ApplyBuildGuards();
 #if ZERO_GUARD_OVERRUNS
-        // Built with ZERO_GUARD_OVERRUNS=1 (build.sh): on before the first arena.
-        GuardOverruns = true;
+        // An explicit switch of direction takes precedence.
+        if (!GuardUnderruns)
+            GuardOverruns = true;
 #elif ZERO_GUARD_PAGES
         // Built with ZERO_GUARD_PAGES=1 (build.sh): on before the first arena.
         GuardPages = true;
@@ -400,7 +416,7 @@ public partial struct Arena
             // SAFETY: s_guardMap is ArenaGuard.cs's MapPages once
             // GuardSetUp.s_new is set.
             guard = sizeof(nuint) == 8 && Volatile.Read(ref GuardSetUp.s_new) != 0;
-            state = guard ? (State*)s_guardMap(GuardPageUp((nuint)sizeof(State))) : (State*)malloc((nuint)sizeof(State));
+            state = guard ? (State*)s_guardMap(GuardPageUp(CreatedStateSize)) : (State*)malloc(CreatedStateSize);
         }
         if (state == null)
         {
@@ -414,13 +430,16 @@ public partial struct Arena
 
         unsafe
         {
-            // SAFETY: state holds sizeof(State) bytes.
-            memset(state, 0, (nuint)sizeof(State));
+            // SAFETY: Create allocated the state and any growth counters together.
+            memset(state, 0, CreatedStateSize);
             state->Guard = guard;
             // Only where it can be true: on the C64 even storing false (which
             // memset left) costs 40 bytes, a null check and the store.
             if (sizeof(nuint) == 8)
-                state->Overruns = guard && s_guardOverruns;
+            {
+                state->PerAllocation = guard && (s_guardOverruns || s_guardUnderruns);
+                state->Underruns = guard && s_guardUnderruns;
+            }
             state->InitialSize = blockSize == 0 ? 4096 : blockSize;
             if (maxCapacity != 0 && state->InitialSize > maxCapacity)
                 state->InitialSize = maxCapacity;
@@ -434,9 +453,9 @@ public partial struct Arena
 #endif
             state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
-            // With GuardOverruns every allocation gets a block of its own: the
+            // With a guard per allocation, every allocation gets a block of its own: the
             // first block is empty, so it takes nothing from maxCapacity.
-            if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
+            if (AddBlock(state, PerAllocation(state) ? 0 : state->InitialSize) == null)
             {
                 CreateFailed(state);
                 return default;
@@ -446,10 +465,12 @@ public partial struct Arena
         // Listed until Destroy, for the report of what Main left behind.
         if (System.Runtime.LeakReport.Enabled)
         {
-            unsafe { System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); } // SAFETY: only keeps the address
-            unsafe { state->Watched = true; } // SAFETY: Create's own state, live
+            // SAFETY: Create owns the state. The report keeps only its address.
+            unsafe { state->Watched = System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); }
         }
 #endif
+        if (s_track != null)
+            unsafe { s_track(state, member, line); } // SAFETY: created above, held until Destroy
         return new Arena { _state = state };
     }
 
@@ -469,6 +490,8 @@ public partial struct Arena
     // don't report to the growth watch either.
     internal static void KeptForGood(Arena arena)
     {
+        if (s_untrack != null && arena._state != null)
+            unsafe { s_untrack(arena._state); } // SAFETY: still live and owned by the thread
 #if !ZERO_DOTNET
         if (System.Runtime.LeakReport.Enabled && arena._state != null)
         {
@@ -492,6 +515,9 @@ public partial struct Arena
             // SAFETY: Create's live state, freed here and not used after.
             throws = state->ThrowOnOutOfMemory;
             named = NameOf(state);
+#if ZERO_DOTNET
+            Kept.Free(state->Name);
+#endif
             FreeState(state);
         }
         if (throws)
@@ -578,7 +604,8 @@ public partial struct Arena
 #if ZERO_DOTNET
     /// <summary>FromBuffer over an array, which real .NET's GC would move: pinned until Destroy.</summary>
     /// <safety>As for FromBuffer(void*, nuint), and the arena must be destroyed to let the array go.</safety>
-    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool throwOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool throwOnOutOfMemory = false,
+        [CallerMemberName] string member = null, [CallerLineNumber] int line = 0)
     {
         if (buffer == null)
             return default;
@@ -598,7 +625,13 @@ public partial struct Arena
         if (arena._state == null)
             unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
         else
-            unsafe { arena._state->Pinned = GCHandle.ToIntPtr(pin); } // SAFETY: the state FromBuffer just made
+            unsafe
+            {
+                // SAFETY: the state FromBuffer just made.
+                arena._state->Pinned = GCHandle.ToIntPtr(pin);
+                if (s_track != null)
+                    s_track(arena._state, member, line);
+            }
         return arena;
     }
 #endif
@@ -744,17 +777,17 @@ public partial struct Arena
         if (ThreadsChecked && NeedsClaim())
             return AllocClaimed(size, align, zero);
         State* state = _state;
-        if (state == null || align == 0 || (align & (align - 1)) != 0)
+        if (state == null || !ValidAlign(align))
             return null;
 
         unsafe
         {
             byte* p = AlignUp(state->Ptr, align);
-            if (Overruns(state))
+            if (PerAllocation(state))
             {
-                // A block of its own, ending at a guard page; then the block
+                // A block of its own, next to a guard page; then the block
                 // is full, so the next allocation gets one too.
-                if (size > MaxSize - align || AddBlock(state, size, align) == null)
+                if (!TryPaddedSize(size, align, out _) || AddBlock(state, size, align) == null)
                     return OutOfMemory(state, size);
                 p = state->Ptr;
                 state->Ptr = state->Current->End;
@@ -765,12 +798,12 @@ public partial struct Arena
                     memset(p, 0, size); // SAFETY: [p, p + size) lies inside the new block.
                 return p;
             }
-            if (!Fits(state, p, size))
+            if (!Fits(state->Ptr, p, state->Current->End, size))
             {
-                if (size > MaxSize - align)
+                // Worst-case padding in a fresh block.
+                if (!TryPaddedSize(size, align, out nuint needed))
                     return OutOfMemory(state);
 
-                nuint needed = size + align - 1; // worst-case padding in a fresh block
                 nuint normal = NextNormalSize(state);
                 // Under a limit, a normal block shrinks to what is left, so
                 // the request fails only if it doesn't fit in that.
@@ -819,14 +852,10 @@ public partial struct Arena
     /// <summary>Returns room for <paramref name="count"/> elements, or null on overflow or OOM.</summary>
     public T* AllocArray<T>(int count, nuint align = DefaultAlign, bool zero = true) where T : unmanaged
     {
-        if (count < 0)
+        if (!TryArrayBytes(count, (uint)sizeof(T), out nuint bytes))
             return null;
 
-        nuint elementSize = (nuint)sizeof(T);
-        if ((nuint)count > MaxSize / elementSize)
-            return null;
-
-        return (T*)Alloc((nuint)count * elementSize, OwnAlign<T>(align), zero);
+        return (T*)Alloc(bytes, OwnAlign<T>(align), zero);
     }
 
     /// <summary>Like AllocArray, wrapped in a span. Returns an empty span on failure.</summary>
@@ -853,19 +882,18 @@ public partial struct Arena
         if (ThreadsChecked && NeedsClaim())
             return TryExtendClaimed(allocation, oldSize, newSize);
         State* state = _state;
-        if (state == null || allocation == null || newSize < oldSize)
+        if (state == null)
             return false;
 
         unsafe
         {
             // Comparing addresses only; nothing is dereferenced through allocation.
-            byte* end = (byte*)allocation + oldSize;
-            nuint extra = newSize - oldSize;
-            if (end != state->Ptr || extra > (nuint)(state->Current->End - end))
+            Block* block = state->Current;
+            if (!CanExtend((byte*)allocation, oldSize, newSize, block->Start, state->Ptr, block->End))
                 return false;
 
-            state->Ptr = end + extra;
-            state->Used += extra;
+            state->Ptr = (byte*)allocation + newSize;
+            state->Used += newSize - oldSize;
             if (state->Used > state->PeakUsed)
                 state->PeakUsed = state->Used;
         }
@@ -1059,7 +1087,7 @@ public partial struct Arena
 #if !ZERO_DOTNET
             // Tells the growth watch the level this arena went back to.
             if (System.Runtime.LeakReport.Enabled && state->Watched)
-                System.Runtime.LeakReport.Restored(state, state->Used);
+                System.Runtime.LeakReport.Restored(state, (System.Runtime.LeakReport.Growth*)(state + 1), state->Used);
 #endif
         }
     }
@@ -1154,6 +1182,10 @@ public partial struct Arena
         {
             // SAFETY: ObjectAllocator only stores the pointers; AllocateObject
             // is given this arena's live state, which the caller keeps alive.
+#if !ZERO_DOTNET
+            if (_state->Poison && _state->BeforeFree == null)
+                Interlocked.Increment(ref PendingObservers.CheckedArenas);
+#endif
             _state->BeforeFree = &CheckObjectsBeforeFree;
             scope.Record = ScopeRecords.Take(frames);
             scope.Generation = scope.Record->Generation;
@@ -1559,7 +1591,7 @@ public partial struct Arena
 
     // Set by lib/Tasks.cs the first time it queues work, so programs without
     // async code don't link the check: what of this thread's queued async
-    // work (a resumed or yielded async method, a pending Task.Delay) lies in
+    // work (a continuation, a task observer or a pending Task.Delay) lies in
     // [start, end), or null. In a class of its own: a static of Arena is laid
     // out in every program that uses Arena, and on the C64 statics sit in
     // front of the heap (SmallScratch has almost none to spare, #216). Where
@@ -1567,16 +1599,158 @@ public partial struct Arena
     internal static class QueuedWork
     {
         internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+#if !ZERO_DOTNET
+        internal static delegate*<byte*, byte*, string> s_observers;
+        internal static delegate*<byte*, byte*, string> s_deferred;
+#endif
         internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
         internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
+
+#if !ZERO_DOTNET
+    // Before an await can join the ready queue it may spend a long time
+    // on another task's observer list. Keep just the addresses on this
+    // thread, as tasks are thread-bound. No fields on tasks or observers.
+    // On .NET these objects are on the GC heap and can move.
+    internal static class PendingObservers
+    {
+        // Open addressing, at most half full. Completing WhenAll in input
+        // order mustn't walk all the other observers for each removal.
+        struct Table
+        {
+            internal nuint* Slots; // 0 is empty
+            internal nuint Capacity;
+            internal nuint Count;
+
+            // Fibonacci hashing, as in ArenaCopy. Adjacent objects have
+            // several low bits in common.
+            readonly nuint Home(nuint address)
+                => (nuint)(((ulong)address >> 2) * 0x9E3779B97F4A7C15UL >> 32) & (Capacity - 1);
+
+            internal readonly nuint Find(nuint address)
+            {
+                unsafe
+                {
+                    // SAFETY: power-of-two capacity with at least one empty slot.
+                    nuint i = Home(address);
+                    while (Slots[i] != 0 && Slots[i] != address)
+                        i = (i + 1) & (Capacity - 1);
+                    return i;
+                }
+            }
+
+            internal void Grow()
+            {
+                unsafe
+                {
+                    // SAFETY: only this thread uses either table.
+                    Table old = this;
+                    Capacity = old.Capacity == 0 ? 8u : old.Capacity * 2;
+                    if (Capacity == 0 || Capacity > MaxSize / (nuint)sizeof(nuint))
+                        Environment.FailFast(OutOfSpace);
+                    Slots = (nuint*)calloc(Capacity, (nuint)sizeof(nuint));
+                    if (Slots == null)
+                        Environment.FailFast(OutOfSpace);
+                    for (nuint i = 0; i < old.Capacity; i++)
+                    {
+                        nuint address = old.Slots[i];
+                        if (address != 0)
+                            Slots[Find(address)] = address;
+                    }
+                    free(old.Slots);
+                }
+            }
+
+            internal void Remove(nuint address)
+            {
+                unsafe
+                {
+                    // SAFETY: Find and the mask keep indices within Slots.
+                    nuint hole = Find(address);
+                    if (Slots[hole] == 0)
+                        return; // registered before checks started
+                    if (--Count == 0)
+                    {
+                        free(Slots);
+                        this = default;
+                        return;
+                    }
+                    // Move only entries whose probe passed through the hole.
+                    // Distances wrap at the end of the table.
+                    nuint mask = Capacity - 1;
+                    for (nuint i = (hole + 1) & mask; Slots[i] != 0; i = (i + 1) & mask)
+                    {
+                        nuint home = Home(Slots[i]);
+                        if (((hole - home) & mask) < ((i - home) & mask))
+                        {
+                            Slots[hole] = Slots[i];
+                            hole = i;
+                        }
+                    }
+                    Slots[hole] = 0;
+                }
+            }
+        }
+
+        const string OutOfSpace = "Arena.DebugChecks: out of memory tracking task observers";
+
+        // From the arena's first object scope through Destroy. A method
+        // may suspend again outside the scope, or after DebugChecks was
+        // turned off for subsequently created arenas.
+        internal static int CheckedArenas;
+        [ThreadStatic] static Table t_pending;
+
+        internal static void Add(object observer)
+        {
+            if (Volatile.Read(ref CheckedArenas) == 0)
+                return;
+            unsafe
+            {
+                // SAFETY: compare addresses only. Each observer can be
+                // linked to just one task at a time through Observer.Next.
+                ref Table table = ref t_pending;
+                if (table.Count == table.Capacity / 2)
+                    table.Grow();
+                nuint address = Unsafe.As<object, nuint>(ref observer);
+                table.Slots[table.Find(address)] = address;
+                table.Count++;
+                QueuedWork.s_observers = &WaitingInto;
+            }
+        }
+
+        internal static void Remove(object observer)
+        {
+            // The last checked arena may have gone since registration.
+            if (QueuedWork.s_observers == null || t_pending.Count == 0)
+                return;
+            unsafe
+            {
+                // SAFETY: remove by address before the callback can reuse it.
+                t_pending.Remove(Unsafe.As<object, nuint>(ref observer));
+            }
+        }
+
+        static string WaitingInto(byte* start, byte* end)
+        {
+            unsafe
+            {
+                // SAFETY: no callbacks or table changes during this scan.
+                Table table = t_pending;
+                for (nuint i = 0; i < table.Capacity; i++)
+                    if (table.Slots[i] >= (nuint)start && table.Slots[i] < (nuint)end)
+                        return "a task observer";
+            }
+            return null;
+        }
+    }
+#endif
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
     // objects here. With debug checks on: stops it if a static field,
-    // current culture, or this thread's unfinished async work (an async
-    // method, Task.Delay, Task.RunOnThread call or async file operation)
+    // current culture, or this thread's unfinished async work (a continuation,
+    // task observer, Task.Delay, Task.RunOnThread call or async file operation)
     // points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
@@ -1593,6 +1767,10 @@ public partial struct Arena
             }
             if (!state->Poison)
                 return;
+#if !ZERO_DOTNET
+            if (destroying)
+                Interlocked.Decrement(ref PendingObservers.CheckedArenas);
+#endif
             // SAFETY: Restore has checked that the mark's block is in the
             // chain and its pointer inside it.
             Block* block = mark != null ? (Block*)mark->Block : state->First;
@@ -1614,6 +1792,16 @@ public partial struct Arena
                 string work = null;
                 if (start < end && QueuedWork.s_into != null)
                     work = QueuedWork.s_into(start, end);
+#if !ZERO_DOTNET
+                if (work == null && start < end && QueuedWork.s_observers != null)
+                    work = QueuedWork.s_observers(start, end);
+                if (start < end && QueuedWork.s_deferred != null)
+                {
+                    string problem = QueuedWork.s_deferred(start, end);
+                    if (problem != null)
+                        Fail(state, name + problem);
+                }
+#endif
                 if (work == null && start < end && QueuedWork.s_threadCalls != null)
                     work = QueuedWork.s_threadCalls(start, end);
                 if (work == null && start < end && QueuedWork.s_fileJobs != null)
@@ -1724,7 +1912,7 @@ public partial struct Arena
             state->Generation++;
 #if !ZERO_DOTNET
             if (System.Runtime.LeakReport.Enabled && state->Watched)
-                System.Runtime.LeakReport.Restored(state, 0);
+                System.Runtime.LeakReport.Restored(state, (System.Runtime.LeakReport.Growth*)(state + 1), 0);
 #endif
 
             // With guard pages the block is never used again: the arena gets
@@ -1743,11 +1931,11 @@ public partial struct Arena
 
             nuint total = state->Capacity;
             // Save, with guard pages, takes the rest of a block out of the
-            // capacity. With GuardOverruns every allocation gets a block of
+            // capacity. With a guard per allocation, every allocation gets a block of
             // its own: the one after Reset is empty, like Create's.
             if (total < state->InitialSize && Guarded(state))
                 total = state->InitialSize;
-            if (Overruns(state))
+            if (PerAllocation(state))
                 total = 0;
             FreeAllBlocks(state, FreedByReset);
 
@@ -1761,7 +1949,7 @@ public partial struct Arena
             // Shrink back (or fall back when the merged block can't be allocated).
             state->LastNormal = state->InitialSize;
             state->PrevNormal = 0;
-            if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
+            if (AddBlock(state, PerAllocation(state) ? 0 : state->InitialSize) == null)
                 Fail(state, "Arena.Reset: out of memory");
         }
     }
@@ -1804,6 +1992,8 @@ public partial struct Arena
         {
             if (state->BeforeFree != null)
                 state->BeforeFree(state, null, true);
+            if (s_untrack != null)
+                s_untrack(state);
 #if ZERO_DOTNET
             // The GC handles this arena holds: its name, the array under it,
             // and those for references in its memory.
@@ -1937,7 +2127,7 @@ public partial struct Arena
             // SAFETY: the state came from s_guardMap or malloc in Create, and
             // is freed once.
             if (Guarded(state))
-                s_guardRetire(state, (byte*)state, (byte*)state + GuardPageUp((nuint)sizeof(State)), DestroyedArena);
+                s_guardRetire(state, (byte*)state, (byte*)state + GuardPageUp(CreatedStateSize), DestroyedArena);
             else
                 free(state);
         }
@@ -1952,7 +2142,7 @@ public partial struct Arena
             // and its callers free it once.
             if (Guarded(state))
             {
-                s_guardRetire(state, (byte*)block, block->End, what);
+                s_guardRetire(state, (byte*)block, AlignUp(block->End, s_guardPage), what);
                 return;
             }
             Poison(state, block->Start, usedEnd);
@@ -1980,16 +2170,14 @@ public partial struct Arena
         }
     }
 
-    // align: with GuardOverruns, the start of the block's data, which ends
-    // at its guard page.
+    // align: alignment of the data for a guard per allocation.
     static unsafe Block* AddBlock(State* state, nuint size, nuint align = 1)
     {
-        if (size > MaxSize - (nuint)sizeof(Block))
-            return null;
+        nuint bytes;
         unsafe
         {
             // SAFETY: callers pass a live state.
-            if (state->MaxCapacity != 0 && size > state->MaxCapacity - state->Capacity)
+            if (!TryBlockBytes(size, (nuint)sizeof(Block), state->Capacity, state->MaxCapacity, out bytes))
                 return null; // over the limit: leave the arena exactly as it was
         }
 
@@ -1997,32 +2185,50 @@ public partial struct Arena
         byte* start;
         if (Guarded(state))
         {
-            // Pages of its own, with the data at their end, so the block ends
-            // on a page boundary whatever its size.
-            nuint mapped = GuardPageUp((nuint)sizeof(Block) + size + align);
-            if (mapped < size)
+            // For underruns put the header on a separate page. The data
+            // starts on a page boundary, even with a larger alignment:
+            // [header + padding][no access][data + final page padding].
+            bool before;
+            unsafe { before = state->Underruns; } // SAFETY: live state
+            bool after = PerAllocation(state) && !before;
+            nuint padding = before ? (align > s_guardPage ? align : s_guardPage) - s_guardPage : align - 1;
+            nuint overhead = before ? 2 * s_guardPage : (nuint)sizeof(Block) + (after ? s_guardPage : 0);
+            if (padding > MaxSize - overhead - (s_guardPage - 1) ||
+                size > MaxSize - overhead - padding - (s_guardPage - 1))
                 return null;
-            bool overruns = Overruns(state);
-            if (overruns)
-                mapped += s_guardPage; // the guard page
+            nuint mapped = GuardPageUp(overhead + padding + size);
             unsafe { memory = s_guardMap(mapped); } // SAFETY: ArenaGuard.cs's MapPages.
             if (memory == null)
                 return null;
             byte* end = memory + mapped;
-            if (overruns)
+            if (before)
             {
-                // The last page goes now: reading or writing past the end of
-                // the data stops the program there.
-                end -= s_guardPage;
-                unsafe { s_guardRetire(state, end, end + s_guardPage, PastTheEnd); } // SAFETY: pages just mapped
+                start = AlignUp(memory + 2 * s_guardPage, align);
+                byte* tail = start + GuardPageUp(size);
+                unsafe
+                {
+                    // SAFETY: the mapping includes both pages before start.
+                    s_guardRetire(state, start - s_guardPage, start, BeforeStart);
+                    if (tail < end)
+                        s_guardRetire(state, tail, end, NeverHandedOut);
+                }
             }
-            // The data ends at the guard page (or the page boundary), its
-            // start aligned down as asked.
-            start = (byte*)((nuint)(end - size) & ~(align - 1));
+            else
+            {
+                byte* limit = after ? end - s_guardPage : end;
+                start = (byte*)((nuint)(limit - size) & ~(align - 1));
+                if (after)
+                {
+                    // An alignment larger than a page can leave several
+                    // whole pages after the allocation. Retire all of them.
+                    byte* tail = AlignUp(start + size, s_guardPage);
+                    unsafe { s_guardRetire(state, tail, end, PastTheEnd); } // SAFETY: pages just mapped
+                }
+            }
         }
         else
         {
-            memory = (byte*)malloc((nuint)sizeof(Block) + size);
+            memory = (byte*)malloc(bytes);
             start = memory + sizeof(Block);
         }
         if (memory == null)
@@ -2281,7 +2487,7 @@ public partial struct Arena
             fixed (HeldClaims** own = &HeldList.t_held)
                 return (void**)own; // SAFETY: a thread static's address, which doesn't move
 #else
-            // SAFETY: the thread's record (zerocore's), never freed.
+            // SAFETY: the record stays live until this thread exits.
             return System.Runtime.ObjectAllocator.ClaimsOf(System.Runtime.ObjectAllocator.CurrentThreadRecord());
 #endif
         }
@@ -2449,14 +2655,4 @@ public partial struct Arena
             return next == 0 ? state->InitialSize : next;
         }
     }
-
-    static unsafe bool Fits(State* state, byte* p, nuint size)
-    {
-        byte* end;
-        unsafe { end = state->Current->End; }
-        return p <= end && size <= (nuint)(end - p);
-    }
-
-    static byte* AlignUp(byte* p, nuint align)
-        => (byte*)(((nuint)p + (align - 1)) & ~(align - 1));
 }

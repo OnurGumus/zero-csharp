@@ -18,8 +18,9 @@
 // TaskCompletionSource on another thread (where there are threads), as
 // `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
-// pending as the object scope that made it ends (Arena.DebugChecks), as
-// `Tasks thread-call-in-scope` does a Task.RunOnThread call (and `Tasks
+// pending as the object scope that made it ends (Arena.DebugChecks).
+// The await/all/any/wait/again-in-scope cases leave an observer on an
+// outside task. `Tasks thread-call-in-scope` does a Task.RunOnThread call (and `Tasks
 // thread-target-in-scope` one on an object in the arena it resets) and `Tasks
 // file-in-scope` an async file operation (where there are threads): each must
 // end the program with a message. `Tasks forwarded` awaits faults
@@ -406,6 +407,184 @@ public static class Program
         throw new IOException("with a file open");
     }
 
+    static async Task UsingAcrossYield(Holder holder)
+    {
+        using var file = new FileStream("TASKSX.TMP", FileMode.Create);
+        holder.File = file;
+        await Task.Yield();
+        throw new IOException("after yielding");
+    }
+
+    static async Task OpenAndWait(Holder holder, string path, Task gate)
+    {
+        holder.File = new FileStream(path, FileMode.Create);
+        await gate;
+        await Task.Yield();
+        throw new IOException("after two waits");
+    }
+
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder))]
+    static async Task OpenAndCancel(Holder holder)
+    {
+        holder.File = new FileStream("TASKSX.TMP", FileMode.Create);
+        await Task.Yield();
+        await Task.Yield();
+        throw new OperationCanceledException();
+    }
+
+    static async ValueTask<int> OpenAndRethrow(Holder holder)
+    {
+        await Task.Yield();
+        // A successful nested Run hands this file to the current step.
+        Exception error = Catch.Run(() => holder.File = new FileStream("TASKSX.TMP", FileMode.Create));
+        if (error != null)
+            throw error;
+        await FailLate("nested");
+        return 0;
+    }
+
+    static async Task<FileStream> OpenAndReturn()
+    {
+        var file = new FileStream("TASKSX.TMP", FileMode.Create);
+        await Task.Yield();
+        return file;
+    }
+
+    static async Task HandlesAcrossWaits()
+    {
+        var a = new Holder();
+        var b = new Holder();
+        Exception error = await Catch.RunAsync(() => UsingAcrossYield(a));
+        Check("using across a wait", error is IOException && a.File != null && !a.File.CanWrite);
+
+        var first = new TaskCompletionSource<int>();
+        var second = new TaskCompletionSource<int>();
+        Task one = OpenAndWait(a, "TASKSX.TMP", first.Task);
+        Task two = OpenAndWait(b, "TASKSY.TMP", second.Task);
+        first.SetResult(1);
+        error = await Catch.RunAsync(() => one);
+        Check("only the failed method closes its file", error is IOException && !a.File.CanWrite && b.File.CanWrite);
+        Catch.Keep(b.File);
+        second.SetResult(2);
+        error = await Catch.RunAsync(() => two);
+        Check("Keep while suspended", error is IOException && b.File.CanWrite);
+        b.File.Dispose();
+
+        var gate = new TaskCompletionSource<int>();
+        Task waiting = OpenAndWait(a, "TASKSX.TMP", gate.Task);
+        a.File.Dispose();
+        using (var replacement = new FileStream("TASKSY.TMP", FileMode.Create))
+        {
+            gate.SetResult(3);
+            error = await Catch.RunAsync(() => waiting);
+            Check("close while suspended and reuse the ticket", error is IOException && replacement.CanWrite);
+        }
+
+        error = await Catch.RunAsync(() => OpenAndCancel(a));
+        Check("cancellation on a dedicated fiber", error is OperationCanceledException && !a.File.CanWrite);
+        error = await Catch.RunAsync(async () => await OpenAndRethrow(a));
+        Check("a failing await in a ValueTask", error is IOException && error.Message == "nested" && !a.File.CanWrite);
+        using (FileStream returned = await OpenAndReturn())
+            Check("success leaves the returned file open", returned.CanWrite);
+        File.Delete("TASKSX.TMP");
+        File.Delete("TASKSY.TMP");
+    }
+
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder))]
+    static async Task DeferredOnFiber(Action release)
+    {
+        Catch.Defer(release);
+        await Task.Yield();
+        await Task.Yield();
+        throw new OperationCanceledException();
+    }
+
+    static async ValueTask<int> DeferredValue(Action release)
+    {
+        Catch.Defer(release);
+        await Task.Yield();
+        throw new IOException("deferred value");
+    }
+
+    static async Task DeferredAcrossWaits()
+    {
+        int order = 0;
+        var gate = new TaskCompletionSource<int>();
+        Catch.Deferred pending = default;
+        Task<Exception> failed = Catch.RunAsync(async () =>
+        {
+            Catch.Defer(() => order = order * 10 + 1);
+            pending = Catch.Defer(() => order += 100);
+            await gate.Task;
+            // Publishing another task must leave this step's cleanup intact.
+            new TaskCompletionSource().SetResult();
+            Catch.Defer(() => order = order * 10 + 2);
+            await Task.Yield();
+            throw new IOException("deferred");
+        });
+        Check("cancel a registration while suspended", pending.Cancel() && order == 0);
+        gate.SetResult(1);
+        Check("one cleanup list across two waits", await failed is IOException && order == 21);
+
+        order = 0;
+        Exception error = await Catch.RunAsync(async () =>
+        {
+            pending = Catch.Defer(() => order++);
+            await Task.Yield();
+        });
+        Check("async success forgets callbacks", error == null && order == 0 && !pending.Cancel());
+
+        // Completion observers run inline and may immediately release the
+        // memory that held a successful method's callbacks.
+        var finish = new TaskCompletionSource();
+        Task<Exception> factory = Catch.RunAsync(() =>
+        {
+            pending = Catch.Defer(() => order++);
+            return finish.Task;
+        });
+        bool expired = false;
+        factory.GetAwaiter().OnCompleted(() => expired = !pending.Cancel());
+        finish.SetResult();
+        Check("cleanup expires before success is published",
+            await factory == null && expired && order == 0);
+
+        // A worker canceling at the same time must not leave an arena
+        // watch visible after the method has forgotten its callbacks.
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Arena callbacks = Arena.Create(4096);
+        Arena.DebugChecks = checks;
+        finish = new TaskCompletionSource();
+        factory = Catch.RunAsync(() =>
+        {
+            unsafe
+            {
+                // SAFETY: the delegate expires before the observer runs.
+                using (callbacks.AllocateObjectsHere())
+                    pending = Catch.Defer(() => order++);
+            }
+            return finish.Task;
+        });
+        bool reset = false;
+        factory.GetAwaiter().OnCompleted(() =>
+        {
+            unsafe { callbacks.Reset(); } // SAFETY: the task has succeeded.
+            reset = true;
+        });
+        Task<bool> worker = Task.RunOnThread(() => pending.Cancel());
+        finish.SetResult();
+        error = await factory;
+        await worker;
+        unsafe { callbacks.Destroy(); } // SAFETY: both operations finished.
+        Check("an observer can reset the callback's arena during cancellation",
+            error == null && reset && order == 0 && !pending.Cancel());
+
+        error = await Catch.RunAsync(() => DeferredOnFiber(() => order++));
+        Check("cancellation unwinds on a dedicated fiber", error is OperationCanceledException && order == 1);
+        error = await Catch.RunAsync(async () => await DeferredValue(() => order++));
+        Check("a ValueTask unwinds once", error is IOException && order == 2);
+    }
+
     static async void FireAndThrow()
     {
         await Task.Yield();
@@ -455,6 +634,114 @@ public static class Program
         s_log += name;
         await Task.Delay(delay);
         semaphore.Release();
+    }
+
+    // Restoring the inner scope must allow a wait from before its mark.
+    // Both the inner await and WhenAll must have left the observer list.
+    static bool NestedObserverScopes()
+    {
+        var outer = new TaskCompletionSource<string>();
+        var inner = new TaskCompletionSource<string>();
+        Arena frame = Arena.Create(4096, "nested observers");
+        bool ok;
+        unsafe
+        {
+            // SAFETY: each wait finishes before its own scope closes.
+            using (frame.OpenObjectScope())
+            {
+                Task<string> first = Echo(outer);
+                using (frame.OpenObjectScope())
+                {
+                    Task<string[]> both = Task.WhenAll(inner.Task, Echo(inner));
+                    inner.SetResult("two");
+                    ok = both.Result[1] == "got two";
+                }
+                outer.SetResult("one");
+                ok &= first.Result == "got one";
+            }
+            frame.Destroy();
+        }
+        return ok;
+    }
+
+    // Complete the oldest registration first on every step. This grows
+    // the observer table several times and exercises removal after collisions.
+    static bool CompleteInOrder(int count)
+    {
+        Arena frame = Arena.Create(4096, "many observers");
+        bool ok;
+        unsafe
+        {
+            // SAFETY: the combined task and all its inputs finish here.
+            using (frame.OpenObjectScope())
+            {
+                var sources = new TaskCompletionSource[count];
+                var tasks = new Task[count];
+                for (int i = 0; i < count; i++)
+                {
+                    sources[i] = new TaskCompletionSource();
+                    tasks[i] = sources[i].Task;
+                }
+                Task all = Task.WhenAll(tasks);
+                for (int i = 0; i < count; i++)
+                    sources[i].SetResult();
+                ok = all.IsCompletedSuccessfully;
+            }
+            frame.Destroy();
+        }
+        return ok;
+    }
+
+    static nint AllocatorContext()
+    {
+        unsafe
+        {
+            // SAFETY: compare only, without dereferencing the context.
+            System.Runtime.ObjectAllocator.Get(out _, out void* context);
+            return (nint)context;
+        }
+    }
+
+    static async Task<bool> ResumeIn(nint expected, bool fail = false)
+    {
+        await Task.Yield();
+        if (fail) throw new InvalidOperationException("scoped failure");
+        if (AllocatorContext() != expected) return false;
+        await Task.Delay(1);
+        return AllocatorContext() == expected;
+    }
+
+    [AsyncMethodBuilder(typeof(OwnFiberMethodBuilder<>))]
+    static async Task<bool> OwnResumeIn(nint expected)
+    {
+        await Task.Yield();
+        return AllocatorContext() == expected;
+    }
+
+    static bool ScopedSteps()
+    {
+        Arena frame = Arena.Create(4096);
+        nint previous = AllocatorContext();
+        bool ok;
+        unsafe
+        {
+            // SAFETY: every continuation finishes before the arena is freed.
+            using (frame.OpenObjectScope())
+            {
+                nint context = AllocatorContext();
+                Task<bool> first = ResumeIn(context);
+                Task<bool> second = OwnResumeIn(context);
+                Task<bool> fault = ResumeIn(context, fail: true);
+                // The next step on the dispatcher after the fault must
+                // see its original allocator even before the scope closes.
+                Task<bool> next;
+                using (System.Runtime.ObjectAllocator.Lasting())
+                    next = ResumeIn(0);
+                ok = first.Result & second.Result & next.Result & fault.IsFaulted;
+            }
+            frame.Destroy();
+        }
+        return ok && AllocatorContext() == previous && ResumeIn(previous).Result;
     }
 
     // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
@@ -556,16 +843,22 @@ public static class Program
     }
 
     // A WhenAny made in an arena, whose own completion callback empties the
-    // arena: WhenAny must be done with its memory before telling anyone.
+    // arena: WhenAny must have detached every observer before telling
+    // anyone, even when the winning task appears twice and the callback
+    // also frees the winner itself.
     static bool WhenAnyCallbackEndsItsScope()
     {
         var pending = new TaskCompletionSource();
-        var gate = new TaskCompletionSource();
+        TaskCompletionSource gate;
         s_reused = Arena.Create(4096, "whenany2");
         Arena.ObjectScope objects;
         unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
         using (objects)
-            Task.WhenAny(pending.Task, gate.Task).GetAwaiter().OnCompleted(s_emptyTheArena);
+        {
+            gate = new TaskCompletionSource();
+            Task.WhenAny(gate.Task, pending.Task, gate.Task, pending.Task)
+                .GetAwaiter().OnCompleted(s_emptyTheArena);
+        }
         gate.SetResult();
         pending.SetResult(); // must find no observer of the freed WhenAny
         return ReusedArenaUntouched();
@@ -612,6 +905,52 @@ public static class Program
             untouched &= b == 0;
         unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
         return untouched;
+    }
+
+    static async Task WaitTwice(Task first, Task second)
+    {
+        await first;
+        await second;
+    }
+
+    // The source survives the arena. No timer or ready queue points to
+    // the wait yet, but completing the source would call freed memory.
+    static void ObserverInScope(string kind)
+    {
+        Arena.DebugChecks = true;
+        var source = new TaskCompletionSource<string>();
+        var other = new TaskCompletionSource<string>();
+        Arena frame = Arena.Create(4096, "observers");
+        Arena.ObjectScope objects;
+        unsafe
+        {
+            objects = kind == "await-in-scope" ? frame.OpenObjectScope() : frame.AllocateObjectsHere();
+        }
+        using (objects)
+        {
+            switch (kind)
+            {
+                case "await-in-scope": _ = Echo(source); break;
+                case "all-in-scope": _ = Task.WhenAll(source.Task, other.Task); break;
+                case "any-in-scope": _ = Task.WhenAny(source.Task, other.Task); break;
+                case "wait-in-scope": _ = source.Task.WaitAsync(new CancellationTokenSource().Token); break;
+                case "again-in-scope": _ = WaitTwice(other.Task, source.Task); break;
+            }
+        }
+        if (kind == "again-in-scope")
+        {
+            // The same box registers on source from outside the object scope.
+            Arena.DebugChecks = false; // the existing arena is still checked
+            other.SetResult("first");
+            Fiber.Run();
+        }
+        unsafe
+        {
+            if (kind == "any-in-scope")
+                frame.Destroy();
+            else
+                frame.Reset();
+        }
     }
 
     // Under Arena.DebugChecks, a Task.Delay made in an object scope and still
@@ -715,6 +1054,12 @@ public static class Program
             await once;
             await timer.WaitForNextTickAsync();
             await once; // its task has been reused
+            return 0;
+        }
+        if (args.Length > 0 && args[0] is "await-in-scope" or "all-in-scope"
+            or "any-in-scope" or "wait-in-scope" or "again-in-scope")
+        {
+            ObserverInScope(args[0]);
             return 0;
         }
         if (args.Length > 0 && args[0] == "delay-in-scope")
@@ -1054,9 +1399,15 @@ public static class Program
         never.SetResult(5);
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Check("object allocator follows a suspended method", ScopedSteps());
+        Check("an outer await survives an inner WhenAll scope", NestedObserverScopes());
+        Check("WhenAll completes in registration order", CompleteInOrder(small ? 64 : 2000));
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
         Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
         Check("WhenAny is done with its memory before its callbacks", WhenAnyCallbackEndsItsScope());
+        Arena.DebugChecks = checks;
         Check("TryReset stops a CancelAfter that fired", ResetBeforeTheCancelRuns());
         Check("a CancelAfter that fired leaves a disposed source", SourceFreedBeforeTheCancelRuns());
 
@@ -1326,6 +1677,9 @@ public static class Program
         error = await Catch.RunAsync(() => OpenAndFail(holder));
         Check("a file opened in the step that threw is closed", error is IOException && holder.File != null && !holder.File.CanWrite);
         File.Delete("TASKSX.TMP");
+
+        await HandlesAcrossWaits();
+        await DeferredAcrossWaits();
 
         // An async write that fails (Linux's /dev/full: the disk is full)
         // leaves its stream usable: it can be disposed after the throw.

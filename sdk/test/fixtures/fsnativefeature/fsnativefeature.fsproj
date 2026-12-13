@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <DefineConstants Condition="'$(InlineSwitch)' == 'true'">$(DefineConstants);INLINE_SWITCH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+    <ZeroNativeSource Include="answer.c" Feature="Fixture.Answer" Condition="'$(NativeAnswer)' == 'true'" />
+  </ItemGroup>
+</Project>

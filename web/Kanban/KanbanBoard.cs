@@ -121,11 +121,14 @@ public sealed class KanbanBoard
         return Result.Ok;
     }
 
+    // Format once so repeated rejections do not grow the module's heap.
+    static readonly string s_titleTooLong = $"Titles are at most {MaxTitle} characters.";
+
     public static string Describe(Result result) => result switch
     {
         Result.Ok => "",
         Result.EmptyTitle => "A card needs a title.",
-        Result.TitleTooLong => "Titles are at most 60 characters.",
+        Result.TitleTooLong => s_titleTooLong,
         Result.BoardFull => "The board is full: remove a card first.",
         Result.NoSuchCard => "That card is gone.",
         Result.NoSuchColumn => "There is no such column.",

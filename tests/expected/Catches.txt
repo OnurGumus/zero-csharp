@@ -1,4 +1,13 @@
 ok   a callback that returns gives null
+ok   a semaphore slot comes back once after failure or success
+ok   deferred cleanup runs newest first and preserves the original throw
+ok   cancellation is once only even after record reuse
+ok   nested calls forget successful registrations and unwind only their own
+ok   Defer rejects a null callback
+ok   cancellation, success and failure let a callback's arena go
+ok   RunAsync keeps registrations across waits and nested calls
+ok   a task factory keeps its cleanup until the returned task finishes
+ok   an inline continuation keeps its own cleanup across two waits
 ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
@@ -39,6 +48,8 @@ ok   Comparer<object> on two objects without IComparable throws ArgumentExceptio
 ok   an eight-item ValueTuple whose Rest isn't a tuple throws ArgumentException
 ok   and so does comparing a tuple with something else
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   an int stored through IList<object> into a string[] throws ArrayTypeMismatchException
+ok   copying unrelated array types through ICollection<object> rejects even null elements
 ok   and so does an object[] stored in a string[][] seen as object[][]
 ok   a Span<object> over a string[] throws ArrayTypeMismatchException
 ok   and so does one over part of it
@@ -78,6 +89,8 @@ ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   and so does Math.Abs of int.MinValue, as on .NET
 ok   and of long, short and sbyte MinValue
+ok   native and signed integer Abs return the magnitude in the original type
+ok   native and signed integer Abs throw for MinValue
 ok   while MinValue + 1 gives MaxValue
 ok   a cast to the wrong type throws InvalidCastException
 ok   unboxing uint as int throws InvalidCastException
@@ -92,7 +105,7 @@ ok   Convert.ToHexString past the end names offset, as .NET does
 ok   and a negative length
 ok   and a null array
 ok   a Lazy whose factory threw has no value
-ok   and its next read runs the factory again
+ok   and its next read rethrows the same exception
 ok   changes to a ref state before the throw stay
 ok   10000 throws in a row, each caught
 ok   opening a missing file throws an IOException
@@ -126,7 +139,7 @@ ok   a file a callback returns stays open
 ok   Copy reports a missing source
 ok   Copy copies
 ok   scratch memory from the calls jumped out of is freed
-ok   Arena.CopyOut of a caught exception keeps its stack trace
+ok   Arena.CopyOut keeps an exception's message and stack trace after Reset
 ok   a CopyOut that runs out of memory under Catch.Run is reported, every time
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated

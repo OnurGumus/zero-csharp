@@ -4,7 +4,7 @@ namespace System
     // and messages: the UTC time (a DateTime) and the offset in minutes.
     // Two are equal when they are the same instant, whatever their offsets
     // (EqualsExact compares the offsets too). No Calendar overloads.
-    public readonly struct DateTimeOffset : IComparable, IComparable<DateTimeOffset>, IEquatable<DateTimeOffset>, ISpanFormattable, IKeepsNoArgument
+    public readonly partial struct DateTimeOffset : IComparable, IComparable<DateTimeOffset>, IEquatable<DateTimeOffset>, ISpanFormattable, IKeepsNoArgument
     {
         private const long MaxOffset = 14 * TimeSpan.TicksPerHour;
         private const long MinOffset = -MaxOffset;

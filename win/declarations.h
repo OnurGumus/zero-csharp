@@ -29,6 +29,7 @@ IMPORT int ReadConsoleW(Handle console, wchar *buffer, u32 count, u32 *read, voi
 IMPORT int ReadConsoleInputW(Handle console, void *records, u32 capacity, u32 *count);
 IMPORT int PeekConsoleInputW(Handle console, void *records, u32 capacity, u32 *count);
 IMPORT int GetNumberOfConsoleInputEvents(Handle console, u32 *count);
+IMPORT int SetEnvironmentVariableW(const wchar *name, const wchar *value);
 IMPORT u32 GetEnvironmentVariableW(const wchar *name, wchar *buffer, u32 size);
 IMPORT int MultiByteToWideChar(u32 page, u32 flags, const char *text, int length, wchar *out, int size);
 IMPORT int SetConsoleOutputCP(u32 page);

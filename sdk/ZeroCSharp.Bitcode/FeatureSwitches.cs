@@ -1,6 +1,6 @@
 // zero-bitcode feature-switches OUT ASSEMBLY.dll...: the names of the
 // [FeatureSwitchDefinition] attributes in the assemblies, one per line, for
-// the SDK's check of ZeroNativeSource Feature names (ZERO025).
+// the SDK's check of ZeroNativeSource Feature names (ZERO029).
 //
 // A ZeroNativeSource's Feature turns its switch on; the C# that calls the
 // source checks a property marked [FeatureSwitchDefinition("Name")]. When the
@@ -22,19 +22,23 @@ static class FeatureSwitches
         if (args.Length < 1)
             throw Tools.Fail("usage: feature-switches OUT ASSEMBLY.dll...");
         var names = new SortedSet<string>(StringComparer.Ordinal);
+        var inline = new SortedSet<string>(StringComparer.Ordinal);
         foreach (string path in args[1..])
             if (File.Exists(path))
-                names.UnionWith(Find(path));
+                names.UnionWith(Find(path, inline));
         Files.WriteText(args[0], string.Concat(names.Select(name => name + "\n")));
+        Files.WriteText(args[0] + ".inline", string.Concat(inline.Select(name => name + "\n")));
     }
 
-    static IEnumerable<string> Find(string path)
+    static IEnumerable<string> Find(string path, ISet<string> inline)
     {
         using var stream = File.OpenRead(path);
         using var pe = new PEReader(stream);
         if (!pe.HasMetadata)
             return [];
         MetadataReader md = pe.GetMetadataReader();
+        bool fsharp = md.IsAssembly && HasAttribute(md, md.GetAssemblyDefinition().GetCustomAttributes(),
+            "Microsoft.FSharp.Core.FSharpInterfaceDataVersionAttribute");
         var found = new List<string>();
         foreach (CustomAttributeHandle handle in md.CustomAttributes)
         {
@@ -44,10 +48,27 @@ static class FeatureSwitches
             // Prolog 0x0001, then the name as a SerString.
             BlobReader value = md.GetBlobReader(attribute.Value);
             if (value.Length >= 2 && value.ReadUInt16() == 1 && value.ReadSerializedString() is string name)
+            {
                 found.Add(name);
+                // Check the getter, not whether this program calls it. A library
+                // can declare a switch that only some of its consumers use.
+                if (fsharp && attribute.Parent.Kind == HandleKind.PropertyDefinition)
+                {
+                    var getter = md.GetPropertyDefinition((PropertyDefinitionHandle)attribute.Parent).GetAccessors().Getter;
+                    if (!getter.IsNil && CanInline(md, md.GetMethodDefinition(getter)))
+                        inline.Add(name);
+                }
+            }
         }
         return found;
     }
+
+    static bool CanInline(MetadataReader md, MethodDefinition getter) =>
+        (getter.ImplAttributes & System.Reflection.MethodImplAttributes.NoInlining) == 0 &&
+        !HasAttribute(md, getter.GetCustomAttributes(), "Microsoft.FSharp.Core.NoCompilerInliningAttribute");
+
+    static bool HasAttribute(MetadataReader md, CustomAttributeHandleCollection attributes, string name) =>
+        attributes.Any(handle => AttributeType(md, md.GetCustomAttribute(handle).Constructor) == name);
 
     static string AttributeType(MetadataReader md, EntityHandle constructor)
     {

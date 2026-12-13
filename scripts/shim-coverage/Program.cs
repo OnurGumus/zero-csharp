@@ -45,6 +45,8 @@ if (positional.Count != 6)
     return 2;
 }
 string target = positional[1];
+// Both Linux C libraries must cover the same imports.
+string platform = target == "musl" ? "linux" : target;
 var sizes = new CSizes(int.Parse(positional[2]), int.Parse(positional[3]), int.Parse(positional[4]));
 string prefix = positional[5] == "-" ? "" : positional[5];
 
@@ -74,7 +76,7 @@ bool IsAllowed(string type, string import, string kind)
 {
     foreach (var a in allowed)
     {
-        if ((a.Targets.Contains("*") || a.Targets.Contains(target))
+        if ((a.Targets.Contains("*") || a.Targets.Contains(platform))
             && (a.Type == "*" || a.Type == type)
             && (a.Import == "*" || a.Import == import || a.Import == import + kind
                 || (a.Import.EndsWith('*') && import.StartsWith(a.Import[..^1], StringComparison.Ordinal))))
@@ -93,8 +95,14 @@ foreach (string source in lists["--sources"])
 {
     if (source.EndsWith(".S", StringComparison.OrdinalIgnoreCase) || source.EndsWith(".s", StringComparison.Ordinal))
     {
-        foreach (Match m in Regex.Matches(File.ReadAllText(source), @"^\s*\.(?:globl|global|weak)\s+([A-Za-z_][\w$.]*)", RegexOptions.Multiline))
-            defined.TryAdd(m.Groups[1].Value, null);
+        string text = File.ReadAllText(source);
+        foreach (Match m in Regex.Matches(text, @"^\s*\.(globl|global|weak)\s+([A-Za-z_][\w$.]*)", RegexOptions.Multiline))
+        {
+            string name = m.Groups[2].Value;
+            // A weak reference (x64's backtrace) supplies no definition.
+            if (m.Groups[1].Value != "weak" || Regex.IsMatch(text, $@"^\s*{Regex.Escape(name)}:", RegexOptions.Multiline))
+                defined.TryAdd(name, null);
+        }
     }
     else
     {
@@ -149,9 +157,9 @@ foreach (string p in problems)
 // Lines for this target nothing matched (only checked for lines naming it,
 // not for * lines, which other targets may use).
 foreach (var a in allowed)
-    if (a.Targets.Contains(target) && !used.Contains(a.Line))
+    if (a.Targets.Contains(platform) && !used.Contains(a.Line))
         Console.WriteLine($"{target}: allowed.txt has a line nothing needs any more: {a.Line}");
-int stale = allowed.Count(a => a.Targets.Contains(target) && !used.Contains(a.Line));
+int stale = allowed.Count(a => a.Targets.Contains(platform) && !used.Contains(a.Line));
 Console.Error.WriteLine($"[shims] {target}: {imports.Count} imports, {problems.Count + stale} problem(s)");
 return problems.Count + stale > 0 ? 1 : 0;
 

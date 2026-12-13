@@ -104,8 +104,8 @@ comments are the API reference.
   with `Create(arena)`) for anything rebuilt often, except on the C64 (below). `new ArenaList<int>()` is an uncreated list whose
   `Add` returns `false`. .NET's `List<T>`/`Dictionary` also work.
 - **LINQ** is `lib/Seq.cs`: start from `.AsQuery()`.
-- Structs used as keys implement `IEquatable<T>`. Generic variance aborts (an `IEnumerable<string>`
-  used as an `IEnumerable<object>`); array covariance (`string[]` as `object[]`) works.
+- Structs used as keys implement `IEquatable<T>`. Runtime casts needing generic variance can abort.
+  Implicit variant interface calls work by default except on C64, X16 and R4 (`ZeroVariantDispatch`).
   `IsSupported` is decided at build time (`ZeroInstructionSet`).
 - **Pay for use**: on small targets (C64 has 50 KB for program, heap and stack) every feature costs.
   Read the target's page before using strings, formatting, cultures, `double` or collections there.

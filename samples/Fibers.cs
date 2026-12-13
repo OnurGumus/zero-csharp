@@ -342,6 +342,22 @@ public static class Program
         // machine a few MB: fewer fibers, on smaller stacks.
         bool small = Fiber.DefaultStackSize < 64 * 1024;
 
+#if !ZERO_DOTNET
+        // The first fiber suspends a heap guard. Ordinary allocations on
+        // the other fiber must stay legal until the first one resumes.
+        Fiber.Spawn(0, static _ =>
+        {
+            using var guard = Arena.GuardHeapAllocations();
+            Fiber.Yield();
+        });
+        Fiber.Spawn(3, static size =>
+        {
+            if (new int[size].Length != size)
+                Environment.FailFast("unexpected array length");
+        });
+        Fiber.Run();
+#endif
+
         // docs:yield
         // Three fibers take turns: each logs its number and yields, so the
         // log interleaves them, in the order they were spawned.
@@ -500,8 +516,8 @@ public static class Program
         Section("Ping-pong");
 
         // docs:sleep
-        // Sleeping fibers wake in the order of their deadlines, whatever the
-        // order they were spawned in.
+        // Each deadline starts at Sleep. The last fiber records when all
+        // three sleeps have been scheduled, including any pauses between them.
         var woke = new Log();
         foreach (int ms in (int[])[30, 10, 20])
             Fiber.Spawn((woke, ms), static s =>
@@ -509,13 +525,20 @@ public static class Program
                 Fiber.Sleep(s.ms);
                 s.woke.Add(s.ms);
             });
+        var registered = new long[1];
+        Fiber.Spawn(registered, static stamp => stamp[0] = Clock.Monotonic);
         long start = Clock.Monotonic;
         Fiber.Run();
         long took = (Clock.Monotonic - start) / 1_000_000;
         // docs:end
-        Check("10 first", woke.Entries[0] == 10);
-        Check("20 second", woke.Entries[1] == 20);
-        Check("30 third", woke.Entries[2] == 30);
+        // 10 always precedes 20. The first sleeper (30) can overtake
+        // either only if registration spanned at least the difference.
+        long window = registered[0] - start;
+        int a = woke.Entries[0], b = woke.Entries[1], c = woke.Entries[2];
+        Check("all woke", woke.Count == 3 && window >= 0);
+        Check("10 before 20", (a == 10 && (b == 20 || c == 20)) || (b == 10 && c == 20));
+        Check("30 in deadline order", c == 30 || (b == 30 && window >= 10_000_000)
+                                              || (a == 30 && window >= 20_000_000));
         Check("30 ms or more in all", took >= 30 && took < 2000);
         Section("Sleep");
 

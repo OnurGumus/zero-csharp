@@ -86,13 +86,15 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 - [Work with dates and times](system/work-with-dates-and-times.html): `DateTime`, `DateTimeOffset`,
   `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET; reading ISO 8601 dates, `Stopwatch`,
   and `Clock` for small targets.
-- [Use random numbers](system/use-random-numbers.html): `Random` with .NET's methods, as a struct passed by
-  `ref`, giving the same numbers on every target.
+- [Use random numbers](system/use-random-numbers.html): `Random.Shared`, signed seeds and
+  reproducible xoshiro sequences with `SeededRandom`.
 
 ## [Network and security](network/index.html)
 
 - [Use the network](network/use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
-  `Dns`, as in .NET, with a fiber or an async method per connection; no `HttpClient`.
+  `Dns`, as in .NET, with a fiber or an async method per connection.
+- [Compression, caching and HTTP](libraries/optional-libraries.html) with optional NuGet packages.
+- [Serve an HTTP API](network/serve-http.html) with a native C# or F# application.
 - [Connect with TLS (HTTPS)](network/use-https.html): `SslStream` over a connection, as in .NET: a TLS 1.3
   handshake that checks the server's certificate, then an HTTP request written by hand.
 - [Use cryptography](network/use-cryptography.html): SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM and
