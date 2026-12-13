@@ -92,9 +92,16 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
     protected abstract DbDataReader ExecuteCore();
     protected abstract void PrepareCore();
 
+    void Enter()
+    {
+        if (string.IsNullOrWhiteSpace(CommandText))
+            throw new InvalidOperationException("CommandText is required.");
+        Connection.Enter(Transaction);
+    }
+
     public void Prepare()
     {
-        Connection.Enter(Transaction);
+        Enter();
         Exception error = Catch.Run(PrepareCore);
         Connection.Leave();
         if (error != null) throw error;
@@ -104,7 +111,7 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
 
     DbDataReader Run(PendingReader pending)
     {
-        Connection.Enter(Transaction);
+        Enter();
         Exception error = Catch.Run(ExecuteCore, out DbDataReader reader);
         Connection.Leave();
         if (error != null) throw error;
@@ -249,9 +256,11 @@ public abstract class DbDataReader : IDisposable
     public void Dispose()
     {
         if (IsClosed) return;
-        Release();
+        // Completing a pending write can fail. It must not leave the
+        // connection holding a reader whose statement has been released.
         _owner.Reader = null;
         _owner = null;
         _cleanup.Cancel();
+        Release();
     }
 }

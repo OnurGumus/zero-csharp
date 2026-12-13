@@ -122,6 +122,16 @@ static class Program
 #endif
 #endif
         using var cmd = db.CreateCommand();
+#if !REFERENCE
+        Check(Catch.Run(cmd.Prepare) is InvalidOperationException, "unset command");
+        cmd.CommandText = null;
+        Check(Catch.Run(() => { cmd.ExecuteScalar(); }) is InvalidOperationException, "null SQL");
+#if !POSTGRES
+        Check((long)Scalar(db, "SELECT 1; -- trailing\n /* comment */") == 1, "comments");
+        Check(Catch.Run(() => { Scalar(db, "SELECT 1; /* c */ SELECT 2"); })
+            is NotSupportedException, "second statement");
+#endif
+#endif
         cmd.CommandText = "CREATE TABLE zero_ado_fixture (id integer primary key, name text, data bytea, note text)";
         cmd.ExecuteNonQuery();
         const string count = "SELECT count(*) FROM zero_ado_fixture";
@@ -167,6 +177,32 @@ static class Program
             Check(changes.RecordsAffected == 2, "returned writes");
         }
         Check(cmd.ExecuteNonQuery() == 2, "non-query with RETURNING");
+        using (var partial = cmd.ExecuteReader())
+        {
+            Check(partial.Read(), "first returned write");
+            partial.Close();
+            Check(partial.RecordsAffected == 2, "early close counts all writes");
+        }
+#if !POSTGRES && !REFERENCE
+        // A reader on the second connection blocks the implicit commit
+        // after INSERT has already supplied its RETURNING row.
+        using (var blocker = other.CreateCommand())
+        {
+            blocker.CommandText = "SELECT id FROM zero_ado_fixture";
+            using var locked = blocker.ExecuteReader();
+            Check(locked.Read(), "read lock");
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                using var insert = db.CreateCommand();
+                insert.CommandText = "INSERT INTO zero_ado_fixture(id) VALUES (3) RETURNING id";
+                if (attempt == 1) insert.Prepare();
+                var busy = Catch.Run(() => { insert.ExecuteScalar(); });
+                Check(busy is Microsoft.Data.Sqlite.SqliteException ex && ex.SqliteErrorCode == 5,
+                    "commit failure after RETURNING");
+            }
+        }
+        Check((long)Scalar(db, count) == 2, "failed writes rolled back");
+#endif
         cmd.CommandText = "UPDATE zero_ado_fixture SET name=name WHERE id=99 RETURNING id";
         Check(cmd.ExecuteNonQuery() == 0, "zero writes with RETURNING");
         cmd.CommandText = count;

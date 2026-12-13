@@ -122,8 +122,14 @@ public sealed class NpgsqlConnection : DbConnection
     // Extended query protocol yields one result, then a null terminator.
     // Leave the connection usable after SQL errors. Drop it on a timeout,
     // COPY or transport error, when a clean protocol boundary isn't known.
-    internal nint Receive()
+    internal nint Receive(int sent)
     {
+        if (sent == 0)
+        {
+            var error = Error();
+            if (PQstatus(Db) != 0) BreakConnection();
+            throw error;
+        }
         var broken = Catch.Defer(BreakConnection);
         long start = Clock.Monotonic;
         int flush;
@@ -218,14 +224,15 @@ public sealed class NpgsqlCommand : DbCommand
     void Prepare(uint[] types)
     {
         _db.Generation++;
+        int sent;
         unsafe
         {
             // SAFETY: the type vector lives through the send.
             fixed (uint* t = types)
-                if (PQsendPrepare(_db.Db, NpgsqlConnection.CString(""), NpgsqlConnection.CString(CommandText),
-                    types.Length, (nint)t) == 0) throw _db.Error();
+                sent = PQsendPrepare(_db.Db, NpgsqlConnection.CString(""),
+                    NpgsqlConnection.CString(CommandText), types.Length, (nint)t);
         }
-        PQclear(_db.Receive());
+        PQclear(_db.Receive(sent));
         _preparedTypes.Clear();
         foreach (uint type in types) _preparedTypes.Add(type);
         _sql = CommandText;
@@ -257,8 +264,7 @@ public sealed class NpgsqlCommand : DbCommand
                     : PQsendQueryParams(_db.Db, NpgsqlConnection.CString(CommandText), values.Length,
                         (nint)t, p, 0, 0, 0);
         }
-        if (sent == 0) throw _db.Error();
-        nint result = _db.Receive();
+        nint result = _db.Receive(sent);
         var clear = Catch.Defer(() => PQclear(result));
         var reader = new NpgsqlDataReader(result);
         clear.Cancel();

@@ -144,11 +144,12 @@ namespace System.Data.Common
             if (State == ConnectionState.Closed) return;
             if (_busy || State == ConnectionState.Connecting)
                 throw new InvalidOperationException("Connection busy.");
-            Reader?.Dispose();
+            Exception error = Reader == null ? null : Catch.Run(Reader.Dispose);
             Active?.Detach();
             CloseCore();
             State = ConnectionState.Closed;
             _cleanup.Cancel();
+            if (error != null) throw error;
         }
 
         public void Dispose() => Close();
@@ -157,6 +158,7 @@ namespace System.Data.Common
         // parameters with explicit lengths can opt in to embedded NULs.
         protected internal static byte[] Utf8(string text, bool allowNul = false)
         {
+            ArgumentNullException.ThrowIfNull(text);
             if (!allowNul && text.IndexOf('\0') >= 0)
                 throw new ArgumentException("Embedded NUL in a native string.");
             int size = DatabaseBounds.BufferSize(Encoding.UTF8.GetByteCount(text));

@@ -113,8 +113,7 @@ public sealed class SqliteCommand : DbCommand
                 nint statement;
                 _db.Check(sqlite3_prepare_v2(_db.Db, p, sql.Length, &statement, &tail));
                 if (statement == 0) throw new ArgumentException("Empty command.");
-                while (*tail == 32 || *tail == 9 || *tail == 13 || *tail == 10) tail++;
-                if (*tail != 0)
+                if (!OnlyComments(new ReadOnlySpan<byte>(tail, (int)(p + sql.Length - 1 - tail))))
                 {
                     sqlite3_finalize(statement);
                     throw new NotSupportedException("Use one SQL statement per command.");
@@ -124,6 +123,32 @@ public sealed class SqliteCommand : DbCommand
         }
         _generation = _db.Generation;
         _sql = CommandText;
+    }
+
+    // SQL after the statement terminator can contain whitespace and
+    // comments. Do not prepare another statement just to inspect it.
+    static bool OnlyComments(ReadOnlySpan<byte> tail)
+    {
+        while (!tail.IsEmpty)
+        {
+            if (tail[0] is 9 or 10 or 12 or 13 or 32)
+                tail = tail.Slice(1);
+            else if (tail.StartsWith("--"u8))
+            {
+                int end = tail.IndexOf((byte)10);
+                if (end < 0) return true;
+                tail = tail.Slice(end + 1);
+            }
+            else if (tail.StartsWith("/*"u8))
+            {
+                tail = tail.Slice(2);
+                int end = tail.IndexOf("*/"u8);
+                if (end < 0) return true;
+                tail = tail.Slice(end + 2);
+            }
+            else return false;
+        }
+        return true;
     }
 
     protected override DbDataReader ExecuteCore()
@@ -237,17 +262,22 @@ public sealed class SqliteDataReader : DbDataReader
 
     protected override void Release()
     {
-        // A zero-row UPDATE ... RETURNING has columns and leaves total
-        // changes unchanged. SQLite reports its count when the reader closes.
-        if (_affected < 0 && sqlite3_stmt_readonly(_db.Statement) == 0)
-            _affected = 0;
+        // A RETURNING write can still fail to commit after SQLITE_ROW.
+        // Reset even before finalizing so both paths see that error.
+        bool write = sqlite3_stmt_readonly(_db.Statement) == 0;
+        int rc = sqlite3_reset(_db.Statement);
         _db.Reading = false;
-        if (!_prepared) _db.ClearStatement();
-        else
+        if (rc != 0)
         {
-            sqlite3_reset(_db.Statement);
-            sqlite3_clear_bindings(_db.Statement);
+            var failure = _db.Failure(rc);
+            _db.ClearStatement();
+            throw failure;
         }
+        if (_prepared) sqlite3_clear_bindings(_db.Statement);
+        else _db.ClearStatement();
+        if (write && _affected < 0)
+            _affected = sqlite3_total_changes64(_db.Db) == _before
+                ? 0 : sqlite3_changes(_db.Db);
     }
 
     protected override string Name(int ordinal) =>
