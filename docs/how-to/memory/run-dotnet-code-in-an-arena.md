@@ -433,6 +433,13 @@ Arena "frame":
 Arena.Restore: a Task.Delay hasn't finished, and memory it uses is about to be freed. Await it first.
 ```
 
+An unfinished task can also hold an observer from the arena. Suppose you create a
+`TaskCompletionSource` outside the scope and await its task inside it. Completing the source
+after the scope ends would resume the method in freed memory. The same check covers
+`WhenAll`, `WhenAny` and `WaitAsync`. Finish the wait before freeing the arena. Once `WhenAny`
+has a winner or a token cancels `WaitAsync`, the wait removes its other observers. Tasks
+that use no memory from the scope can then finish later.
+
 ## Caches filled on first use
 
 A static field that is filled the first time it's needed, a table or a lookup, is filled by whichever

@@ -172,9 +172,9 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field or zerocore thread culture points into what they free, and
-    ///   that no async work made in it is still queued: an async method
-    ///   waiting to resume, a Task.Delay still pending.
+    ///   first check for references into the memory they free from static
+    ///   fields, the thread's culture and unfinished async work. This includes
+    ///   queued continuations, observers waiting on tasks and pending delays.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
     ///   arena, ArenaList or Dict used by two threads at once stops the
     ///   program: allocating, adding, setting, removing or clearing while
@@ -1176,6 +1176,10 @@ public partial struct Arena
         {
             // SAFETY: ObjectAllocator only stores the pointers; AllocateObject
             // is given this arena's live state, which the caller keeps alive.
+#if !ZERO_DOTNET
+            if (_state->Poison && _state->BeforeFree == null)
+                Interlocked.Increment(ref PendingObservers.CheckedArenas);
+#endif
             _state->BeforeFree = &CheckObjectsBeforeFree;
             scope.Record = ScopeRecords.Take(frames);
             scope.Generation = scope.Record->Generation;
@@ -1581,7 +1585,7 @@ public partial struct Arena
 
     // Set by lib/Tasks.cs the first time it queues work, so programs without
     // async code don't link the check: what of this thread's queued async
-    // work (a resumed or yielded async method, a pending Task.Delay) lies in
+    // work (a continuation, a task observer or a pending Task.Delay) lies in
     // [start, end), or null. In a class of its own: a static of Arena is laid
     // out in every program that uses Arena, and on the C64 statics sit in
     // front of the heap (SmallScratch has almost none to spare, #216). Where
@@ -1589,16 +1593,97 @@ public partial struct Arena
     internal static class QueuedWork
     {
         internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+#if !ZERO_DOTNET
+        internal static delegate*<byte*, byte*, string> s_observers;
+#endif
         internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
         internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
+
+#if !ZERO_DOTNET
+    // Before an await can join the ready queue it may spend a long time
+    // on another task's observer list. Keep just the addresses on this
+    // thread, as tasks are thread-bound. No fields on tasks or observers.
+    // On .NET these objects are on the GC heap and can move.
+    internal static class PendingObservers
+    {
+        struct Entry
+        {
+            internal Entry* Next;
+            internal byte* Address;
+        }
+
+        // From the arena's first object scope through Destroy. A method
+        // may suspend again outside the scope, or after DebugChecks was
+        // turned off for subsequently created arenas.
+        internal static int CheckedArenas;
+        [ThreadStatic] static Entry* t_first;
+
+        internal static void Add(object observer)
+        {
+            if (Volatile.Read(ref CheckedArenas) == 0)
+                return;
+            unsafe
+            {
+                // SAFETY: native records live until Remove. The object
+                // address is only compared, never dereferenced.
+                Entry* entry = (Entry*)malloc((nuint)sizeof(Entry));
+                if (entry == null)
+                    Environment.FailFast("Arena.DebugChecks: out of memory tracking task observers");
+                entry->Address = *(byte**)Unsafe.AsPointer(ref observer);
+                entry->Next = t_first;
+                t_first = entry;
+                QueuedWork.s_observers = &WaitingInto;
+            }
+        }
+
+        internal static void Remove(object observer)
+        {
+            // The last checked arena may have gone since registration.
+            if (QueuedWork.s_observers == null || t_first == null)
+                return;
+            unsafe
+            {
+                // SAFETY: this thread owns the list. Unlink before the
+                // callback can reuse the observer or free its arena.
+                byte* address = *(byte**)Unsafe.AsPointer(ref observer);
+                Entry* previous = null;
+                for (Entry* e = t_first; e != null; e = e->Next)
+                {
+                    if (e->Address == address)
+                    {
+                        if (previous == null)
+                            t_first = e->Next;
+                        else
+                            previous->Next = e->Next;
+                        free(e);
+                        return;
+                    }
+                    previous = e;
+                }
+            }
+        }
+
+        static string WaitingInto(byte* start, byte* end)
+        {
+            unsafe
+            {
+                // SAFETY: only reads this thread's linked records.
+                for (Entry* e = t_first; e != null; e = e->Next)
+                    if (e->Address >= start && e->Address < end)
+                        return "a task observer";
+            }
+            return null;
+        }
+    }
+#endif
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
     // objects here. With debug checks on: stops it if a static field,
-    // current culture, or this thread's unfinished async work (an async
-    // method, Task.Delay, Task.RunOnThread call or async file operation)
+    // current culture, or this thread's unfinished async work (a continuation,
+    // task observer, Task.Delay, Task.RunOnThread call or async file operation)
     // points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
@@ -1615,6 +1700,10 @@ public partial struct Arena
             }
             if (!state->Poison)
                 return;
+#if !ZERO_DOTNET
+            if (destroying)
+                Interlocked.Decrement(ref PendingObservers.CheckedArenas);
+#endif
             // SAFETY: Restore has checked that the mark's block is in the
             // chain and its pointer inside it.
             Block* block = mark != null ? (Block*)mark->Block : state->First;
@@ -1636,6 +1725,10 @@ public partial struct Arena
                 string work = null;
                 if (start < end && QueuedWork.s_into != null)
                     work = QueuedWork.s_into(start, end);
+#if !ZERO_DOTNET
+                if (work == null && start < end && QueuedWork.s_observers != null)
+                    work = QueuedWork.s_observers(start, end);
+#endif
                 if (work == null && start < end && QueuedWork.s_threadCalls != null)
                     work = QueuedWork.s_threadCalls(start, end);
                 if (work == null && start < end && QueuedWork.s_fileJobs != null)

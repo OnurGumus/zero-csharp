@@ -18,8 +18,9 @@
 // TaskCompletionSource on another thread (where there are threads), as
 // `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
-// pending as the object scope that made it ends (Arena.DebugChecks), as
-// `Tasks thread-call-in-scope` does a Task.RunOnThread call (and `Tasks
+// pending as the object scope that made it ends (Arena.DebugChecks).
+// The await/all/any/wait/again-in-scope cases leave an observer on an
+// outside task. `Tasks thread-call-in-scope` does a Task.RunOnThread call (and `Tasks
 // thread-target-in-scope` one on an object in the arena it resets) and `Tasks
 // file-in-scope` an async file operation (where there are threads): each must
 // end the program with a message. `Tasks forwarded` awaits faults
@@ -540,6 +541,34 @@ public static class Program
         semaphore.Release();
     }
 
+    // Restoring the inner scope must allow a wait from before its mark.
+    // Both the inner await and WhenAll must have left the observer list.
+    static bool NestedObserverScopes()
+    {
+        var outer = new TaskCompletionSource<string>();
+        var inner = new TaskCompletionSource<string>();
+        Arena frame = Arena.Create(4096, "nested observers");
+        bool ok;
+        unsafe
+        {
+            // SAFETY: each wait finishes before its own scope closes.
+            using (frame.OpenObjectScope())
+            {
+                Task<string> first = Echo(outer);
+                using (frame.OpenObjectScope())
+                {
+                    Task<string[]> both = Task.WhenAll(inner.Task, Echo(inner));
+                    inner.SetResult("two");
+                    ok = both.Result[1] == "got two";
+                }
+                outer.SetResult("one");
+                ok &= first.Result == "got one";
+            }
+            frame.Destroy();
+        }
+        return ok;
+    }
+
     // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
     // it that complete only after the scope has ended: those tasks must not
     // keep the observers the scope made, which it frees. The memory is
@@ -699,6 +728,52 @@ public static class Program
         return untouched;
     }
 
+    static async Task WaitTwice(Task first, Task second)
+    {
+        await first;
+        await second;
+    }
+
+    // The source survives the arena. No timer or ready queue points to
+    // the wait yet, but completing the source would call freed memory.
+    static void ObserverInScope(string kind)
+    {
+        Arena.DebugChecks = true;
+        var source = new TaskCompletionSource<string>();
+        var other = new TaskCompletionSource<string>();
+        Arena frame = Arena.Create(4096, "observers");
+        Arena.ObjectScope objects;
+        unsafe
+        {
+            objects = kind == "await-in-scope" ? frame.OpenObjectScope() : frame.AllocateObjectsHere();
+        }
+        using (objects)
+        {
+            switch (kind)
+            {
+                case "await-in-scope": _ = Echo(source); break;
+                case "all-in-scope": _ = Task.WhenAll(source.Task, other.Task); break;
+                case "any-in-scope": _ = Task.WhenAny(source.Task, other.Task); break;
+                case "wait-in-scope": _ = source.Task.WaitAsync(new CancellationTokenSource().Token); break;
+                case "again-in-scope": _ = WaitTwice(other.Task, source.Task); break;
+            }
+        }
+        if (kind == "again-in-scope")
+        {
+            // The same box registers on source from outside the object scope.
+            Arena.DebugChecks = false; // the existing arena is still checked
+            other.SetResult("first");
+            Fiber.Run();
+        }
+        unsafe
+        {
+            if (kind == "any-in-scope")
+                frame.Destroy();
+            else
+                frame.Reset();
+        }
+    }
+
     // Under Arena.DebugChecks, a Task.Delay made in an object scope and still
     // pending when the scope ends stops the program: the timer fiber would
     // complete freed memory.
@@ -800,6 +875,12 @@ public static class Program
             await once;
             await timer.WaitForNextTickAsync();
             await once; // its task has been reused
+            return 0;
+        }
+        if (args.Length > 0 && args[0] is "await-in-scope" or "all-in-scope"
+            or "any-in-scope" or "wait-in-scope" or "again-in-scope")
+        {
+            ObserverInScope(args[0]);
             return 0;
         }
         if (args.Length > 0 && args[0] == "delay-in-scope")
@@ -1139,9 +1220,13 @@ public static class Program
         never.SetResult(5);
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        Check("an outer await survives an inner WhenAll scope", NestedObserverScopes());
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
         Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
         Check("WhenAny is done with its memory before its callbacks", WhenAnyCallbackEndsItsScope());
+        Arena.DebugChecks = checks;
         Check("TryReset stops a CancelAfter that fired", ResetBeforeTheCancelRuns());
         Check("a CancelAfter that fired leaves a disposed source", SourceFreedBeforeTheCancelRuns());
 

@@ -319,7 +319,7 @@ namespace System.Threading.Tasks
             {
                 Observer? next = o.Next;
                 _observers = next;
-                o.Next = null; // Completed may reuse it
+                o.Detach(); // Completed may reuse it
                 o.Completed(this);
                 if (next == null)
                     break;
@@ -382,6 +382,9 @@ namespace System.Threading.Tasks
 
         internal void AddObserver(Observer observer)
         {
+#if !ZERO_DOTNET
+            Arena.PendingObservers.Add(observer);
+#endif
             observer.Next = _observers;
             _observers = observer;
         }
@@ -401,7 +404,7 @@ namespace System.Threading.Tasks
                         _observers = o.Next;
                     else
                         previous.Next = o.Next;
-                    o.Next = null;
+                    o.Detach();
                     return;
                 }
                 previous = o;
@@ -1225,6 +1228,15 @@ namespace System.Threading.Tasks
     internal abstract class Observer
     {
         internal Observer? Next;
+
+        internal void Detach()
+        {
+            Next = null;
+#if !ZERO_DOTNET
+            Arena.PendingObservers.Remove(this);
+#endif
+        }
+
         internal abstract void Completed(Task task);
     }
 
