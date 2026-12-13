@@ -183,11 +183,29 @@ public static partial class Catch
     }
 #endif
 
+    // Called before a resumed method publishes success. A method that
+    // never suspended has no observers yet and HandOver does this for it.
+    internal static void StepSucceeded()
+    {
+        unsafe
+        {
+            // SAFETY: the builder is completing inside this step's MoveNext.
+            if (s_discard == null)
+                return;
+            CatchFrame* mark = CatchFrames.Innermost;
+            if (mark == null || mark->Handles == null)
+                return;
+            Lock();
+            s_discard(mark);
+            Unlock();
+        }
+    }
+
     static unsafe void DiscardCallbacks(CatchFrame* mark)
     {
         unsafe
         {
-            // SAFETY: HandOver holds the lock. Forget only this invocation's
+            // SAFETY: the caller holds the lock. Forget only this invocation's
             // callbacks. Files and sockets still pass to the enclosing Run.
             OpenHandle* item = (OpenHandle*)mark->Handles;
             while (item != null)

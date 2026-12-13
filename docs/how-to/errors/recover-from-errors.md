@@ -634,8 +634,9 @@ still skips `finally` and `using` cleanup. Closing the underlying handle doesn't
 stream's buffer or dispose arbitrary objects.
 
 `Catch.Defer` also follows an async method across waits, including a `ValueTask` method
-or one running on a dedicated fiber. A canceled method runs its callbacks too. When
-the delegate passed to `Catch.RunAsync` returns another method's task directly, its
+or one running on a dedicated fiber. A canceled method runs its callbacks too.
+A successful method forgets its callbacks before notifying completion observers.
+When the delegate passed to `Catch.RunAsync` returns another method's task directly, its
 registrations last until that task finishes. With .NET's own task builders, register
 inside `Catch.RunAsync`. Its execution context carries the registrations for the
 whole operation, including calls to other async methods.

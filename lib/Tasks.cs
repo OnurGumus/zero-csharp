@@ -298,6 +298,12 @@ namespace System.Threading.Tasks
         {
             if (_completed)
                 return false;
+            // A resumed method owns the current step. Its OnCompleted
+            // observers run inline and can already free the memory that
+            // held its cleanup. Completing a TaskCompletionSource or a
+            // timer here must leave the current method's cleanup alone.
+            if ((WaitState != null || HasFiber) && !canceled && _exception == null)
+                Catch.StepSucceeded();
             _completed = true;
             _canceled = canceled;
             unsafe

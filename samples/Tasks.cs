@@ -516,6 +516,8 @@ public static class Program
             Catch.Defer(() => order = order * 10 + 1);
             pending = Catch.Defer(() => order += 100);
             await gate.Task;
+            // Publishing another task must leave this step's cleanup intact.
+            new TaskCompletionSource().SetResult();
             Catch.Defer(() => order = order * 10 + 2);
             await Task.Yield();
             throw new IOException("deferred");
@@ -531,6 +533,21 @@ public static class Program
             await Task.Yield();
         });
         Check("async success forgets callbacks", error == null && order == 0 && !pending.Cancel());
+
+        // Completion observers run inline and may immediately release the
+        // memory that held a successful method's callbacks.
+        var finish = new TaskCompletionSource();
+        Task<Exception> factory = Catch.RunAsync(() =>
+        {
+            pending = Catch.Defer(() => order++);
+            return finish.Task;
+        });
+        bool expired = false;
+        factory.GetAwaiter().OnCompleted(() => expired = !pending.Cancel());
+        finish.SetResult();
+        Check("cleanup expires before success is published",
+            await factory == null && expired && order == 0);
+
         error = await Catch.RunAsync(() => DeferredOnFiber(() => order++));
         Check("cancellation unwinds on a dedicated fiber", error is OperationCanceledException && order == 1);
         error = await Catch.RunAsync(async () => await DeferredValue(() => order++));
