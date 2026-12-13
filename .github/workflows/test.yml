@@ -72,6 +72,7 @@ jobs:
           print("code=" + ("true" if code or not files else "false"), flush=True)
           # Include both the allocation arithmetic and its callers in Arena.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
+                    r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",
                     r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
                     r"\.github/workflows/test\.yml"]
           prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
@@ -892,7 +893,7 @@ jobs:
           dotnet build BflatTest.slnx -v q
           dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
 
-  # Z3 checks zerocore, arena allocation arithmetic and F# contracts.
+  # Z3 checks zerocore, arena allocation arithmetic, optional libraries and F# contracts.
   # Run scripts/prove/check.sh for each variant because the fallbacks
   # differ per target. Unexpected failures, skips and timeouts fail the job.
   prove:

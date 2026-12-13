@@ -1,4 +1,4 @@
-PASS MemoryStream (15 checks)
+PASS MemoryStream (16 checks)
 PASS FileStream (10 checks)
 PASS File modes (6 checks)
 PASS Arena (2 checks)
