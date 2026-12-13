@@ -5,7 +5,7 @@ ok   Catch.Run: null when nothing is raised
 ok   typed handler skipped
 ok   a file opened with use is closed after a raise
 2 bytes
-couldn't: FileStream: couldn't open 'no-such-file': not found
+ok   missing file reports its full path
 ok   raised again, it goes to the outer one
 ok   an incomplete match raises MatchFailureException
 ok   with .NET's message

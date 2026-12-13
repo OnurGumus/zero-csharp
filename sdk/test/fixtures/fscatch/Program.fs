@@ -62,7 +62,13 @@ check ((match halfway with Error _ -> true | Ok _ -> false) && not kept.CanWrite
     "a file opened with use is closed after a raise"
 
 report "fscatch.tmp" "fscatch-copy.tmp"
-report "no-such-file" "fscatch-copy.tmp"
+let missing = "no-such-file"
+let full = Path.GetFullPath(missing)
+let missingResult = Catch.result (fun () -> download missing "fscatch-copy.tmp")
+check (match missingResult with
+       | Error (:? FileNotFoundException as error) ->
+           error.FileName = full && error.Message = "Could not find file '" + full + "'."
+       | _ -> false) "missing file reports its full path"
 
 let outer =
     Catch.result (fun () ->
