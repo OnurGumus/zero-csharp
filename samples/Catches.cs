@@ -15,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CatchesSample;
@@ -493,6 +494,8 @@ public static class Program
         });
         Check(e is DataMisalignedException, "Interlocked on a short across 8-byte words throws DataMisalignedException");
 #endif
+
+        InvalidInputs();
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
@@ -1447,6 +1450,62 @@ public static class Program
 
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
+    }
+
+    static void InvalidInputs()
+    {
+        Exception e = Catch.Run(static () => Convert.FromHexString("abc"));
+        Check(e is FormatException && e.Message == "The input is not a valid hex string as its length is not a multiple of 2.",
+            "FromHexString rejects an odd length");
+        e = Catch.Run(static () => Convert.FromHexString("xz"));
+        Check(e is FormatException && e.Message == "The input is not a valid hex string as it contains a non-hex character.",
+            "FromHexString rejects non-hex digits");
+        const string BadBase64 = "The input is not a valid Base-64 string as it contains a non-base 64 character, "
+            + "more than two padding characters, or an illegal character among the padding characters.";
+        e = Catch.Run(static () => Convert.FromBase64String("not base64!"));
+        Check(e is FormatException && e.Message == BadBase64, "FromBase64String rejects a bad length");
+        e = Catch.Run(static () => Convert.FromBase64String("ab!d"));
+        Check(e is FormatException && e.Message == BadBase64, "FromBase64String rejects a bad character");
+
+        Arena arena = Arena.Create(1024);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
+        list.Add(1);
+        e = Catch.Run(() => list.Get(1));
+        Check(e is ArgumentOutOfRangeException a && a.ParamName == "index"
+            && e.Message == "Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')",
+            "ArenaList.Get past the end names index");
+        e = Catch.Run(() => list.Set(-1, 2));
+        Check(e is ArgumentOutOfRangeException && list.Get(0) == 1, "ArenaList.Set rejects a negative index without writing");
+        RefList<string> names = RefList<string>.Create(arena);
+        e = Catch.Run(() => names.Set(0, "name"));
+        Check(e is ArgumentOutOfRangeException && names.Count == 0, "RefList.Set checks the index before storing a handle");
+        unsafe { arena.Destroy(); } // SAFETY: no collection is used again.
+
+        const string NoMemory = "Insufficient memory to continue the execution of the program.";
+        unsafe
+        {
+            e = Catch.Run(static () => { NativeMemory.Alloc(~(nuint)0 / 2, 4); });
+            Check(e is OutOfMemoryException && e.Message == NoMemory, "NativeMemory.Alloc throws on size overflow");
+            e = Catch.Run(static () => { NativeMemory.AllocZeroed(3, ~(nuint)0 / 2); });
+            Check(e is OutOfMemoryException && e.Message == NoMemory, "NativeMemory.AllocZeroed throws on size overflow");
+            e = Catch.Run(static () => { NativeMemory.AlignedAlloc(~(nuint)0 - 8, 64); });
+            Check(e is OutOfMemoryException && e.Message == NoMemory, "NativeMemory.AlignedAlloc throws on size overflow");
+            e = Catch.Run(static () => { NativeMemory.AlignedAlloc(16, 24); });
+            Check(e is ArgumentException && e.Message == "The alignment must be a power of two.",
+                "NativeMemory.AlignedAlloc rejects an invalid alignment");
+            e = Catch.Run(static () => { NativeMemory.AlignedAlloc(16, 0); });
+            Check(e is ArgumentException && e.Message == "The alignment must be a power of two.",
+                "NativeMemory.AlignedAlloc rejects zero alignment");
+
+            // SAFETY: only replace the owning pointer on success. Whichever
+            // block we own still has at least one byte, and is freed once.
+            nint block = (nint)NativeMemory.AlignedAlloc(16, 64);
+            *(byte*)block = 42;
+            e = Catch.Run(() => { block = (nint)NativeMemory.AlignedRealloc((void*)block, ~(nuint)0 - 8, 64); });
+            Check(e is OutOfMemoryException && e.Message == NoMemory && *(byte*)block == 42,
+                "NativeMemory.AlignedRealloc leaves the old block intact on overflow");
+            NativeMemory.AlignedFree((void*)block);
+        }
     }
 
     // Big enough to be still running on the I/O thread when the throw comes;

@@ -64,7 +64,7 @@ They take .NET's names where they can, but they are not drop-in replacements:
 | | .NET's `List<T>` and the rest | Arena collections |
 |---|---|---|
 | Items | any type | unmanaged types (numbers, enums, structs of them), except `RefList` and `RefDict` (references) and `StrDict` (any value, string keys) |
-| Index out of range | `ArgumentOutOfRangeException` | `ArenaList: index out of range`, and the program stops |
+| Index out of range | `ArgumentOutOfRangeException` | `ArgumentOutOfRangeException` |
 | Out of memory | `OutOfMemoryException` | `Add` returns false (or throws, with `throwOnOutOfMemory: true`) |
 | `foreach` over a list | yes | `RefList` yes; `ArenaList` no: use `AsSpan()` or `Get` |
 | Indexer | `list[i]` | `Get(i)` and `Set(i, v)` on lists, `AsSpan()[i]` |
@@ -125,8 +125,8 @@ The same rules hold for every arena collection:
   return false. `IsCreated` tells you which you have.
 - **Out of memory returns false.** `Add`, and `Set` on a map, return false when the arena is full, unless the
   arena was created with `throwOnOutOfMemory: true`.
-- **Out of range stops the program.** `Get` and `Set` on an `ArenaList` or `RefList` with a bad index end it
-  with `ArenaList: index out of range`. `RemoveAt` returns false instead.
+- **An invalid index throws.** On an `ArenaList` or `RefList`, `Get` and `Set` throw
+  `ArgumentOutOfRangeException`. `RemoveAt` returns false instead.
 - **Freed with the arena.** `Reset`, `Restore` or `Destroy` on the arena frees the collection.
 
 Items removed one at a time, `Pool<T>`, handles and `ArenaLinkedList<T>` have a page of their own:

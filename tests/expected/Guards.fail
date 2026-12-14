@@ -6,7 +6,6 @@ list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was fre
 map-query-grew-in-scope|Arena "maps":|Arena.DebugChecks: collection's buffer was freed
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
-list-index|ArenaList: index out of range
 array-index|IndexOutOfRangeException
 span-index|IndexOutOfRangeException
 vector-element|Specified argument was out of the range of valid values.
@@ -72,7 +71,6 @@ null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source'
 list-parallel-grown|Unhandled exception: Collection was modified; enumeration operation may not execute.
 list-parallel-moved|seen 6|Unhandled exception: Collection was modified; enumeration operation may not execute.
 dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
-bad-base64|Convert.FromBase64String: not valid Base64
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')
 bad-pattern|Regex: missing ) at 0 in the pattern
 scratch-outer-scope|Arena.Scratch: a scope allocated inside a nested Arena.Scratch
@@ -97,11 +95,7 @@ scratch-limit|Arena "scratch":|Arena: out of memory (it reached its maxCapacity)
 scratch-buffer-full|Arena "scratch buffer":|Arena: out of memory (its buffer is full)
 scratch-stack-full|Arena "scratch buffer":|Arena: out of memory (its buffer is full)
 scratch-stack-size|Arena.ScratchOnStack: the size must be positive
-native-overflow|NativeMemory: the size overflows
-native-zeroed-overflow|NativeMemory: the size overflows
 native-out-of-memory|NativeMemory: out of memory
-native-bad-alignment|NativeMemory: the alignment isn't a power of two
-native-aligned-overflow|NativeMemory: the size overflows
 pages-pointer-after-reset|Arena "frame":|Arena.GuardPages: memory was used after Arena.Reset freed it
 pages-exception-after-reset|Arena "errors":|Arena.GuardPages: memory was used after Arena.Reset freed it
 pages-deferred|Arena "cleanup":|Arena.Reset: a Catch.Defer callback still uses this memory

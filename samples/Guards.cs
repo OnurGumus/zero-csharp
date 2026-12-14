@@ -40,7 +40,6 @@ public static class Program
                   map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)
                   list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)
                   builder-grew-in-place  the same for a StrBuilder (DebugChecks)
-                  list-index           a list index out of range
                   array-index          an array index out of range
                   span-index           a span index out of range
                   span-slice           a span slice that ends past the span
@@ -103,7 +102,6 @@ public static class Program
                   list-parallel-grown  a List grown by a lambda of AsParallel over it
                   list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
                   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
-                  bad-base64           Convert.FromBase64String on text that isn't Base64
                   string-builder-range a StringBuilder.Remove past the end
                   bad-pattern          Regex.Create with a pattern that isn't valid
                   scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one
@@ -125,11 +123,7 @@ public static class Program
                   scratch-buffer-full  an Arena.Scratch callback allocating past the end of its buffer
                   scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for
                   scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive
-                  native-overflow      NativeMemory.Alloc with a count times size past the address space
-                  native-zeroed-overflow  the same for NativeMemory.AllocZeroed
                   native-out-of-memory NativeMemory.Alloc of more than the system can give
-                  native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two
-                  native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
                   pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
                   pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
                   pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and GuardPages)
@@ -178,7 +172,6 @@ public static class Program
             case "map-query-grew-in-scope": MapQueryGrewInScope(); break;
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
-            case "list-index": ListIndex(); break;
             case "array-index": ArrayIndex(Opaque(3)); break;
             case "span-index": SpanIndex(Opaque(3)); break;
             case "vector-element": VectorElement(Opaque(4)); break;
@@ -296,7 +289,6 @@ public static class Program
                 Dictionary<int, int> squares = new() { [1] = 1, [Opaque(2)] = 4 };
                 squares.AsQuery().AsParallel().Where(p => { squares[p.Key + 10] = 0; return true; }).Count();
                 break;
-            case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
             // The case never needs the arena: the pattern is refused while it
             // is parsed, before anything goes in it. So it is a small one; it
@@ -325,11 +317,7 @@ public static class Program
             case "scratch-buffer-full": ScratchBufferFull(); break;
             case "scratch-stack-full": ScratchStackFull(); break;
             case "scratch-stack-size": ScratchStackSize(Opaque(0) - 1); break;
-            case "native-overflow": NativeOverflow(); break;
-            case "native-zeroed-overflow": NativeZeroedOverflow(); break;
             case "native-out-of-memory": NativeOutOfMemory(); break;
-            case "native-bad-alignment": NativeBadAlignment(); break;
-            case "native-aligned-overflow": NativeAlignedOverflow(); break;
             case "arena-leak": ArenaLeak(); break;
             case "heap-allocation": HeapAllocation(); break;
             case "format-overflow": FormatOverflow(); break;
@@ -558,14 +546,6 @@ public static class Program
     static int SpanSlice(int start) { Span<int> numbers = stackalloc int[3]; return numbers.Slice(start, 2).Length; }
 
     static void CopyTooShort(int length) { Span<int> numbers = stackalloc int[3]; numbers.CopyTo(stackalloc int[length]); }
-
-    static void ListIndex()
-    {
-        Arena arena = Arena.Create(256);
-        ArenaList<int> list = ArenaList<int>.Create(arena);
-        list.Add(1);
-        list.Get(1);
-    }
 
 #if ZERO_TEST_HOOKS
     // A scope opened under Catch.Run needs a cleanup record even if the
@@ -1210,17 +1190,6 @@ public static class Program
         });
     }
 
-    // Where .NET throws OutOfMemoryException, zero mode stops the program.
-    static void NativeOverflow()
-    {
-        unsafe { System.Runtime.InteropServices.NativeMemory.Alloc(~(nuint)0 / 2, 4); }
-    }
-
-    static void NativeZeroedOverflow()
-    {
-        unsafe { System.Runtime.InteropServices.NativeMemory.AllocZeroed(3, ~(nuint)0 / 2); }
-    }
-
     static void NativeOutOfMemory()
     {
         // More than half the address space: no system has that much to give.
@@ -1321,17 +1290,6 @@ public static class Program
             char one = 'x';
             Console.WriteLine("counted " + System.Text.Encoding.Unicode.GetByteCount(&one, count).ToString() + " bytes");
         }
-    }
-
-    // .NET throws ArgumentException.
-    static void NativeBadAlignment()
-    {
-        unsafe { System.Runtime.InteropServices.NativeMemory.AlignedAlloc(16, 24); }
-    }
-
-    static void NativeAlignedOverflow()
-    {
-        unsafe { System.Runtime.InteropServices.NativeMemory.AlignedAlloc(~(nuint)0 - 8, 64); }
     }
 
     // The GuardPages cases use freed memory in ways nothing else notices:

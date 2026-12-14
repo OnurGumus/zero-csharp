@@ -40,6 +40,19 @@ ok   and Exchange of a Nullable of one
 ok   and CompareExchange of a Nullable of one
 ok   Interlocked.And of a float throws NotSupportedException
 ok   Interlocked on a short across 8-byte words throws DataMisalignedException
+ok   FromHexString rejects an odd length
+ok   FromHexString rejects non-hex digits
+ok   FromBase64String rejects a bad length
+ok   FromBase64String rejects a bad character
+ok   ArenaList.Get past the end names index
+ok   ArenaList.Set rejects a negative index without writing
+ok   RefList.Set checks the index before storing a handle
+ok   NativeMemory.Alloc throws on size overflow
+ok   NativeMemory.AllocZeroed throws on size overflow
+ok   NativeMemory.AlignedAlloc throws on size overflow
+ok   NativeMemory.AlignedAlloc rejects an invalid alignment
+ok   NativeMemory.AlignedAlloc rejects zero alignment
+ok   NativeMemory.AlignedRealloc leaves the old block intact on overflow
 ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)

@@ -512,7 +512,7 @@ program with a message, as before:
   `"x".PadLeft(int.MaxValue)`, as in .NET on x64 (.NET 11 on arm64 throws
   `OverflowException` for the string). A negative array length is a bug instead, and throws
   `OverflowException`, as in .NET.
-- **`NativeMemory.Alloc` and `Realloc`** when the system has no memory to give.
+- **`NativeMemory.Alloc` and `Realloc`** when the size overflows or the system has no memory to give.
 
 Every one throws the same exception object, made by the first `Catch.Run`: making one when memory has
 run out could fail too. So its message is always .NET's ("Insufficient memory to continue the execution

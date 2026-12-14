@@ -8,7 +8,6 @@ Usage: Guards <case>, where the case is one of:
   map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)
   list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)
   builder-grew-in-place  the same for a StrBuilder (DebugChecks)
-  list-index           a list index out of range
   array-index          an array index out of range
   span-index           a span index out of range
   span-slice           a span slice that ends past the span
@@ -71,7 +70,6 @@ Usage: Guards <case>, where the case is one of:
   list-parallel-grown  a List grown by a lambda of AsParallel over it
   list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
-  bad-base64           Convert.FromBase64String on text that isn't Base64
   string-builder-range a StringBuilder.Remove past the end
   bad-pattern          Regex.Create with a pattern that isn't valid
   scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one
@@ -93,11 +91,7 @@ Usage: Guards <case>, where the case is one of:
   scratch-buffer-full  an Arena.Scratch callback allocating past the end of its buffer
   scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for
   scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive
-  native-overflow      NativeMemory.Alloc with a count times size past the address space
-  native-zeroed-overflow  the same for NativeMemory.AllocZeroed
   native-out-of-memory NativeMemory.Alloc of more than the system can give
-  native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two
-  native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
   pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
   pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
   pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and GuardPages)
