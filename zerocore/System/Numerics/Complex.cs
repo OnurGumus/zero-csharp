@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Numerics
 {
     // A complex number, as in .NET: two doubles, the same members and, for
@@ -440,7 +441,7 @@ namespace System.Numerics
         public static bool IsImaginaryNumber(Complex value) => value.m_real == 0 && !double.IsNaN(value.m_imaginary);
 
         public bool Equals(Complex value) => m_real.Equals(value.m_real) && m_imaginary.Equals(value.m_imaginary);
-        public override bool Equals(object obj) => obj is Complex other && Equals(other);
+        public override bool Equals(object? obj) => obj is Complex other && Equals(other);
 
         public override int GetHashCode()
         {

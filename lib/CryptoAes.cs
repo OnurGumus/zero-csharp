@@ -50,6 +50,7 @@
 // AuthenticationTagMismatchException, which ends the program unless a
 // Catch.Run is waiting for it (Catch.cs). Only 12-byte nonces, as in .NET.
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
@@ -500,7 +501,7 @@ public sealed class AesGcm : IDisposable
     /// Encrypts plaintext into ciphertext (the same length) and writes the
     /// tag, which covers the ciphertext and <paramref name="associatedData"/>.
     /// </summary>
-    public void Encrypt(byte[] nonce, byte[] plaintext, byte[] ciphertext, byte[] tag, byte[] associatedData = null)
+    public void Encrypt(byte[] nonce, byte[] plaintext, byte[] ciphertext, byte[] tag, byte[]? associatedData = null)
         => Encrypt(In(nonce, nameof(nonce)), In(plaintext, nameof(plaintext)),
                    Out(ciphertext, nameof(ciphertext)), Out(tag, nameof(tag)), associatedData);
 
@@ -526,7 +527,7 @@ public sealed class AesGcm : IDisposable
     /// Checks the tag, then decrypts ciphertext into plaintext. If the tag
     /// doesn't match it writes zeros and throws AuthenticationTagMismatchException.
     /// </summary>
-    public void Decrypt(byte[] nonce, byte[] ciphertext, byte[] tag, byte[] plaintext, byte[] associatedData = null)
+    public void Decrypt(byte[] nonce, byte[] ciphertext, byte[] tag, byte[] plaintext, byte[]? associatedData = null)
         => Decrypt(In(nonce, nameof(nonce)), In(ciphertext, nameof(ciphertext)),
                    In(tag, nameof(tag)), Out(plaintext, nameof(plaintext)), associatedData);
 

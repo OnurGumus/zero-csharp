@@ -13092,7 +13092,7 @@ namespace System.Xml
     // .NET's messages (System.Private.Xml's Strings.resx), the ones the reader uses.
     internal static class SR
     {
-        internal static string Format(string format, params string[] args) => XmlChars.Format(format, args);
+        internal static string Format(string format, params string?[] args) => XmlChars.Format(format, args);
 
         internal const string XmlConvert_BadFormat = "The string '{0}' is not a valid {1} value.";
         internal const string Xml_BadAttributeChar = "'{0}', hexadecimal value {1}, is an invalid attribute character.";

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Globalization;
 
 namespace System
@@ -13,13 +14,13 @@ namespace System
     // constructor sets, so a program that never makes one doesn't carry this.
     internal static unsafe partial class Number
     {
-        internal static NumberCulture s_culture;
+        internal static NumberCulture? s_culture;
 
         // Hands the text to the NumberFormatInfo's formatting (not inlined, so
         // Emit stays small).
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void CultureEmit(ref Digits n, char format, int precision, int maxDigits, bool noScientific, ref Sink s)
-            => s_culture.Emit(ref n, format, precision, maxDigits, noScientific, ref s);
+            => s_culture!.Emit(ref n, format, precision, maxDigits, noScientific, ref s);
 
         internal static void UseCultures()
         {
@@ -31,27 +32,27 @@ namespace System
         // The symbols for a provider: null for the invariant culture's. Not
         // inlined, so each call site stays one call.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static NumberFormatInfo InfoFor(IFormatProvider provider) => s_culture == null ? null : s_culture.InfoFor(provider);
+        internal static NumberFormatInfo? InfoFor(IFormatProvider? provider) => s_culture == null ? null : s_culture!.InfoFor(provider);
 
         // The symbols for a provider, and the precision a format without one
         // takes with them ("N" is NumberDecimalDigits digits).
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static NumberFormatInfo InfoFor(IFormatProvider provider, char letter, ref int precision)
+        internal static NumberFormatInfo? InfoFor(IFormatProvider? provider, char letter, ref int precision)
         {
             if (s_culture == null)
                 return null;
-            NumberFormatInfo info = s_culture.InfoFor(provider);
+            NumberFormatInfo? info = s_culture!.InfoFor(provider);
             if (info != null)
-                precision = s_culture.Precision(letter, precision, info);
+                precision = s_culture!.Precision(letter, precision, info);
             return info;
         }
 
         internal abstract class NumberCulture
         {
-            internal abstract NumberFormatInfo InfoFor(IFormatProvider provider);
+            internal abstract NumberFormatInfo? InfoFor(IFormatProvider? provider);
             // An integer's text by the current culture's symbols, or null when
             // they are the invariant ones.
-            internal abstract string CurrentText(ulong value, bool signed);
+            internal abstract string? CurrentText(ulong value, bool signed);
             internal abstract int Precision(char format, int precision, NumberFormatInfo info);
             internal abstract void Emit(ref Digits n, char format, int precision, int maxDigits, bool noScientific, ref Sink s);
             internal abstract void NonFinite(bool nan, bool negative, ref Sink s);
@@ -68,15 +69,15 @@ namespace System
             if (s.Info == null)
                 s.Add('-');
             else
-                s_culture.Negative(ref s);
+                s_culture!.Negative(ref s);
         }
 
         private sealed class CultureNumbers : NumberCulture
         {
-            internal override string CurrentText(ulong value, bool signed)
+            internal override string? CurrentText(ulong value, bool signed)
                 => InfoFor(null) == null ? null : IntegerToString(value, signed, 64, null, null);
 
-            internal override NumberFormatInfo InfoFor(IFormatProvider provider)
+            internal override NumberFormatInfo? InfoFor(IFormatProvider? provider)
             {
                 NumberFormatInfo info = NumberFormatInfo.GetInstance(provider);
                 return ReferenceEquals(info, NumberFormatInfo.InvariantInfo) ? null : info;
@@ -110,7 +111,7 @@ namespace System
 
             internal override void Emit(ref Digits n, char format, int precision, int maxDigits, bool noScientific, ref Sink s)
             {
-                NumberFormatInfo info = s.Info;
+                NumberFormatInfo info = s.Info!;
                 char upper = Upper(format);
                 switch (upper)
                 {
@@ -148,7 +149,7 @@ namespace System
 
             // A pattern: '#' the number, '-' the negative sign, '$' or '%'
             // the symbol, anything else itself.
-            private static void Pattern(ref Digits n, string pattern, int decimals, int[] groups, string point, string separator, string symbol, ref Sink s)
+            private static void Pattern(ref Digits n, string pattern, int decimals, int[] groups, string point, string separator, string? symbol, ref Sink s)
             {
                 for (int i = 0; i < pattern.Length; i++)
                 {
@@ -156,9 +157,9 @@ namespace System
                     if (c == '#')
                         Fixed(ref n, decimals, groups, point, separator, ref s);
                     else if (c == '-')
-                        s.Add(s.Info._negativeSign);
+                        s.Add(s.Info!._negativeSign);
                     else if (c == '$' || c == '%')
-                        s.Add(symbol);
+                        s.Add(symbol!);
                     else
                         s.Add(c);
                 }
@@ -166,7 +167,7 @@ namespace System
 
             // The whole part, grouped from the right by `groups` (the last
             // size repeats; a 0 stops grouping), then `decimals` digits.
-            private static void Fixed(ref Digits n, int decimals, int[] groups, string point, string separator, ref Sink s)
+            private static void Fixed(ref Digits n, int decimals, int[]? groups, string point, string? separator, ref Sink s)
             {
                 int whole = n.Scale;
                 int i = 0;
@@ -176,7 +177,7 @@ namespace System
                     {
                         s.Add(DigitAt(ref n, i++));
                         if (groups != null && IsBoundary(groups, position - 1))
-                            s.Add(separator);
+                            s.Add(separator!);
                     }
                 }
                 else
@@ -289,11 +290,11 @@ namespace System
                     s.Add(digits[--count]);
             }
 
-            internal override void Negative(ref Sink s) => s.Add(s.Info._negativeSign);
+            internal override void Negative(ref Sink s) => s.Add(s.Info!._negativeSign);
 
             internal override void NonFinite(bool nan, bool negative, ref Sink s)
             {
-                NumberFormatInfo info = s.Info;
+                NumberFormatInfo info = s.Info!;
                 s.Add(nan ? info._nanSymbol : negative ? info._negativeInfinitySymbol : info._positiveInfinitySymbol);
             }
 
@@ -326,7 +327,7 @@ namespace System
 
             internal override bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n, NumberFormatInfo info)
             {
-                string point, separator, symbol = null;
+                string? point, separator, symbol = null;
                 bool currency = false;
                 if ((style & NumberStyles.AllowCurrencySymbol) != 0)
                 {

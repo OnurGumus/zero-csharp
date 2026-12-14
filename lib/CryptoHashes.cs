@@ -27,6 +27,7 @@
 //   too small) throws, which ends the program unless a Catch.Run is waiting
 //   for it (Catch.cs).
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -56,7 +57,7 @@ public readonly struct HashAlgorithmName : IEquatable<HashAlgorithmName>, IKeeps
     public static bool operator ==(HashAlgorithmName left, HashAlgorithmName right) => left._name == right._name;
     public static bool operator !=(HashAlgorithmName left, HashAlgorithmName right) => left._name != right._name;
     public bool Equals(HashAlgorithmName other) => other._name == _name;
-    public override bool Equals(object obj) => obj is HashAlgorithmName other && Equals(other);
+    public override bool Equals(object? obj) => obj is HashAlgorithmName other && Equals(other);
     public override int GetHashCode() => _name == null ? 0 : _name.GetHashCode();
     public override string ToString() => _name ?? "";
 
@@ -853,7 +854,7 @@ public sealed class IncrementalHash : IDisposable
 public static class HKDF
 {
     /// <summary>The pseudorandom key from <paramref name="ikm"/> and <paramref name="salt"/> (none: zeros).</summary>
-    public static byte[] Extract(HashAlgorithmName hashAlgorithmName, byte[] ikm, byte[] salt = null)
+    public static byte[] Extract(HashAlgorithmName hashAlgorithmName, byte[] ikm, byte[]? salt = null)
     {
         if (ikm == null)
             throw new ArgumentNullException(nameof(ikm));
@@ -875,7 +876,7 @@ public static class HKDF
     }
 
     /// <summary><paramref name="outputLength"/> bytes of key from <paramref name="prk"/>, bound to info.</summary>
-    public static byte[] Expand(HashAlgorithmName hashAlgorithmName, byte[] prk, int outputLength, byte[] info = null)
+    public static byte[] Expand(HashAlgorithmName hashAlgorithmName, byte[] prk, int outputLength, byte[]? info = null)
     {
         if (prk == null)
             throw new ArgumentNullException(nameof(prk));
@@ -919,7 +920,7 @@ public static class HKDF
     }
 
     /// <summary>Extract then Expand: <paramref name="outputLength"/> bytes of key from a secret.</summary>
-    public static byte[] DeriveKey(HashAlgorithmName hashAlgorithmName, byte[] ikm, int outputLength, byte[] salt = null, byte[] info = null)
+    public static byte[] DeriveKey(HashAlgorithmName hashAlgorithmName, byte[] ikm, int outputLength, byte[]? salt = null, byte[]? info = null)
     {
         if (ikm == null)
             throw new ArgumentNullException(nameof(ikm));

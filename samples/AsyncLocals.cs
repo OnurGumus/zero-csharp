@@ -11,7 +11,7 @@ public static class Program
 {
     static readonly AsyncLocal<int> s_id = new();
     static readonly AsyncLocal<int> s_other = new();
-    static readonly AsyncLocal<string> s_name = new();
+    static readonly AsyncLocal<string?> s_name = new();
     static readonly AsyncLocal<(long, string)> s_pair = new();
     static int s_failures;
 
@@ -131,18 +131,18 @@ public static class Program
     {
         bool before = Arena.DebugChecks;
         Arena.DebugChecks = true;
-        var local = new AsyncLocal<object>();
+        var local = new AsyncLocal<object?>();
         Arena arena = Arena.Create(1024, "null continuation");
         Arena.ObjectScope objects;
         unsafe { objects = arena.AllocateObjectsHere(); }
         using (objects)
             local.Value = new object();
         var pending = new TaskCompletionSource<int>();
-        Check(Catch.Run(() => Task.CompletedTask.GetAwaiter().OnCompleted(null))
+        Check(Catch.Run(() => Task.CompletedTask.GetAwaiter().OnCompleted(null!))
             is ArgumentNullException, "null callback on completed task");
-        Check(Catch.Run(() => pending.Task.GetAwaiter().OnCompleted(null))
+        Check(Catch.Run(() => pending.Task.GetAwaiter().OnCompleted(null!))
             is ArgumentNullException, "null callback on pending task");
-        Check(Catch.Run(() => Task.Yield().GetAwaiter().UnsafeOnCompleted(null))
+        Check(Catch.Run(() => Task.Yield().GetAwaiter().UnsafeOnCompleted(null!))
             is ArgumentNullException, "null yield callback");
         local.Value = null;
         unsafe { arena.Destroy(); } // SAFETY: no callback was registered
@@ -169,7 +169,7 @@ public static class Program
             && ReferenceEquals(CultureInfo.CurrentUICulture, parent), "caller after await");
         await Change(false);
         Check(s_id.Value == 4, "synchronous completion");
-        Exception error = await Catch.RunAsync(() => Change(true));
+        Exception? error = await Catch.RunAsync(() => Change(true));
         Check(error is InvalidOperationException && s_id.Value == 4, "fault");
         var source = new TaskCompletionSource<int>();
         var observed = new TaskCompletionSource<int>();

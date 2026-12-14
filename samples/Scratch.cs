@@ -303,7 +303,7 @@ public static class Program
         // rest of the scratch memory. The string to keep is copied out into
         // an arena of yours.
         Arena keep = Arena.Create(4096);
-        string report = Arena.Scratch(ref keep,
+        string? report = Arena.Scratch(ref keep,
             static (scoped ScratchScope scratch, scoped ref Arena target) =>
             {
                 ScratchList<int> evens = scratch.List<int>(4);

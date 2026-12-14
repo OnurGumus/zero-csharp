@@ -64,7 +64,7 @@ public static class Program
                 "-i" => (prompt = value) != null,
                 _ => false,
             };
-            if (!ok)
+            if (!ok || prompt == null)
             {
                 Usage();
                 return 1;

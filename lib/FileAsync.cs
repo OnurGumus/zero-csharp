@@ -35,6 +35,7 @@
 // - A failure ends the program, as the IOException would (FileNotFound when
 //   opening, a short write). FileStream.TryOpen opens without ending it.
 
+#nullable enable annotations
 using System;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -80,7 +81,7 @@ sealed partial class FileThread : Fiber.IoWaiter
         public nint Result;     // bytes read or written; fflush's result
 #if ZERO_DOTNET
         nint _task; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
-        public Task<int> Task { get => (Task<int>)Fiber.Held(_task); set => Fiber.Hold(ref _task, value); }
+        public Task<int> Task { get => (Task<int>)Fiber.Held(_task)!; set => Fiber.Hold(ref _task, value); }
 #else
         public Task<int> Task;
 #endif
@@ -257,7 +258,7 @@ sealed partial class FileThread : Fiber.IoWaiter
     // Arena.QueuedWork.s_fileJobs: an operation of this thread's, not
     // finished, whose task or buffer is in [start, end), memory about to be
     // freed (the I/O thread may still be reading or writing the buffer).
-    static string JobsInto(byte* start, byte* end)
+    static string? JobsInto(byte* start, byte* end)
     {
         FileThread? thread = t_thread;
         if (thread == null)

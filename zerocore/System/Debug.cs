@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -27,10 +28,10 @@ namespace System.Diagnostics
         [Conditional("DEBUG")]
         public static void Assert(
             [DoesNotReturnIf(false)] bool condition,
-            string message = null,
-            [CallerArgumentExpression(nameof(condition))] string expression = null,
-            [CallerMemberName] string member = null,
-            [CallerFilePath] string file = null,
+            string? message = null,
+            [CallerArgumentExpression(nameof(condition))] string? expression = null,
+            [CallerMemberName] string? member = null,
+            [CallerFilePath] string? file = null,
             [CallerLineNumber] int line = 0)
         {
             if (!condition)
@@ -41,8 +42,8 @@ namespace System.Diagnostics
         [DoesNotReturn]
         public static void Fail(
             string message,
-            [CallerMemberName] string member = null,
-            [CallerFilePath] string file = null,
+            [CallerMemberName] string? member = null,
+            [CallerFilePath] string? file = null,
             [CallerLineNumber] int line = 0)
         {
             Stop("Debug.Fail: ", message, null, member, file, line);
@@ -51,7 +52,7 @@ namespace System.Diagnostics
         // Also Contract's checks (System.Diagnostics.Contracts).
         [MethodImpl(MethodImplOptions.NoInlining)]
         [DoesNotReturn]
-        internal static void Stop(string what, string text, string message, string member, string file, int line)
+        internal static void Stop(string what, string? text, string? message, string? member, string? file, int line)
         {
             Write(what);
             Write(text);
@@ -84,7 +85,7 @@ namespace System.Diagnostics
         }
 
         // text from index start on, as UTF-8, to stderr, without allocating.
-        private static void Write(string text, int start = 0)
+        private static void Write(string? text, int start = 0)
         {
             if (text == null)
                 return;

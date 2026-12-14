@@ -27,7 +27,7 @@ public static class Program
     static IEnumerable<T> Single<T>(T value) { yield return value; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static T Read<T>(IEnumerable<T> source)
+    static T? Read<T>(IEnumerable<T> source)
     {
         using IEnumerator<T> e = source.GetEnumerator();
         return e.MoveNext() ? e.Current : default;

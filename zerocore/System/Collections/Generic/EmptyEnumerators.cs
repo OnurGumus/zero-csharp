@@ -1,6 +1,7 @@
 // The shared enumerators the collections give for foreach through an
 // interface when they are empty (EmptyEnumerator, NeverStartedEnumerator).
 
+#nullable enable annotations
 namespace System.Collections.Generic
 {
     // What IEnumerable<T>.GetEnumerator() returns for an empty List, HashSet,
@@ -19,7 +20,7 @@ namespace System.Collections.Generic
         }
 
         public T Current => throw new InvalidOperationException(_index < 0 ? "Enumeration has not started. Call MoveNext." : "Enumeration already finished.");
-        object IEnumerator.Current => Current;
+        object? IEnumerator.Current => Current;
         public void Reset() => _index = -1;
         public void Dispose() { }
     }
@@ -31,7 +32,7 @@ namespace System.Collections.Generic
         internal static readonly NeverStartedEnumerator<T> Instance = new NeverStartedEnumerator<T>();
         public bool MoveNext() => false;
         public T Current => throw new InvalidOperationException("Enumeration has not started. Call MoveNext.");
-        object IEnumerator.Current => Current;
+        object? IEnumerator.Current => Current;
         public void Reset() { }
         public void Dispose() { }
     }

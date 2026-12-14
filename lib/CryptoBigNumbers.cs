@@ -12,6 +12,7 @@
 // bits of an exponent, for one). Code that handles secrets (X25519, the
 // ciphers) has its own constant-time arithmetic.
 
+#nullable enable annotations
 using System;
 
 namespace System.Security.Cryptography;
@@ -50,7 +51,7 @@ internal sealed class Modulus
     }
 
     /// <summary>A modulus from big-endian bytes; null unless it is odd and above 1.</summary>
-    internal static Modulus Create(ReadOnlySpan<byte> bigEndian)
+    internal static Modulus? Create(ReadOnlySpan<byte> bigEndian)
     {
         bigEndian = TrimZeros(bigEndian);
         if (bigEndian.IsEmpty || (bigEndian[bigEndian.Length - 1] & 1) == 0)

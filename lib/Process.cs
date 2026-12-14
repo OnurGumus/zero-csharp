@@ -38,6 +38,7 @@
 //   the program ends.
 // - A throw ends the program unless a Catch.Run waits for it (lib/Catch.cs).
 
+#nullable enable annotations
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -982,13 +983,13 @@ public class Process : IDisposable
         // Made by the static constructor (scripts/static-stores).
         public static readonly Action<FiberJob<TState, TResult>> Run = static j =>
         {
-            Exception? thrown = Catch.Run(() => j.Body(j.State, j.Token), out TResult result);
+            Exception? thrown = Catch.Run(() => j.Body(j.State, j.Token), out TResult? result);
             if (thrown is OperationCanceledException)
                 j.Completion.TrySetCanceled(j.Token);
             else if (thrown != null)
                 j.Completion.TrySetException(thrown);
             else
-                j.Completion.TrySetResult(result);
+                j.Completion.TrySetResult(result!);
         };
 
         public TState State = default!;

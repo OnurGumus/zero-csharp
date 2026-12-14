@@ -20,6 +20,7 @@
 // object does, unless it was made in an arena. The items are what they are:
 // a string in the list must outlive the list's use of it.
 
+#nullable enable annotations
 namespace System.Collections.Generic
 {
     /// <summary>A list of items of any type, in one array that grows as needed.</summary>
@@ -28,11 +29,13 @@ namespace System.Collections.Generic
         private const int DefaultCapacity = 4;
         private const int MaxLength = 0x7FFFFFC7;
 
-        internal T[] _items;     // null until the first item, or capacity 0
+        internal T[]? _items;     // null until the first item, or capacity 0
+        // A valid index or a successful grow guarantees storage.
+        private T[] Items => _items!;
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
-        private T[] _reading;    // the array a Sort or a parallel query reads, kept until it ends
+        private T[]? _reading;    // the array a Sort or a parallel query reads, kept until it ends
         internal int _size;
         internal int _version;
 
@@ -86,9 +89,9 @@ namespace System.Collections.Generic
 
         // Moves the items to a new array of length value (none for 0): the
         // old array, for FreeOld once nothing reads it any more.
-        private T[] MoveTo(int value)
+        private T[]? MoveTo(int value)
         {
-            T[] old = _items;
+            T[]? old = _items;
             if (value > 0)
             {
                 T[] items = CollectionMemory.NewArray<T>(value, _home);
@@ -107,7 +110,7 @@ namespace System.Collections.Generic
         // parallel query still reads it (a comparer or a lambda that adds to
         // the list moves it, and the reader goes on in the old array, as in
         // .NET; EndRead frees it at the end).
-        internal void FreeOld(T[] old)
+        internal void FreeOld(T[]? old)
         {
             if (old != _reading)
                 CollectionMemory.Free(old, _home);
@@ -117,14 +120,14 @@ namespace System.Collections.Generic
         // caller's: Sort, and lib's AsParallel over a List (SeqParallel.cs).
         // The array stays allocated if that code moves the list to another,
         // until EndRead, which takes what StartRead gave.
-        internal T[] StartRead(T[] items)
+        internal T[]? StartRead(T[] items)
         {
-            T[] outer = _reading; // a reader of this list inside another one
+            T[]? outer = _reading; // a reader of this list inside another one
             _reading = items;
             return outer;
         }
 
-        internal void EndRead(T[] items, T[] outer)
+        internal void EndRead(T[] items, T[]? outer)
         {
             _reading = outer;
             if (_items != items)
@@ -143,13 +146,13 @@ namespace System.Collections.Generic
             {
                 if ((uint)index >= (uint)_size)
                     ThrowIndex();
-                return _items[index];
+                return Items[index];
             }
             set
             {
                 if ((uint)index >= (uint)_size)
                     ThrowIndex();
-                _items[index] = value;
+                Items[index] = value;
                 _version++;
             }
         }
@@ -177,7 +180,7 @@ namespace System.Collections.Generic
             _version++;
             if (_items == null || _size == _items.Length)
                 Grow(_size + 1);
-            _items[_size++] = item;
+            Items[_size++] = item;
         }
 
         /// <summary>Adds collection's items at the end, in order.</summary>
@@ -192,7 +195,7 @@ namespace System.Collections.Generic
                 {
                     if (Capacity - _size < count)
                         Grow(checked(_size + count));
-                    c.CopyTo(_items, _size);
+                    c.CopyTo(Items, _size);
                     _size += count;
                     _version++;
                 }
@@ -209,7 +212,7 @@ namespace System.Collections.Generic
 
         // Grow, but the old array is the caller's to give to FreeOld: for
         // items copied in from a span that may be over it.
-        internal T[] GrowKeepingOld(int capacity)
+        internal T[]? GrowKeepingOld(int capacity)
         {
             int length = Capacity;
             int newCapacity = length == 0 ? DefaultCapacity : 2 * length;
@@ -284,7 +287,7 @@ namespace System.Collections.Generic
                 throw new ArgumentOutOfRangeException("count", "Count must be positive and count must refer to a location within the string/array/collection.");
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = startIndex; i < startIndex + count; i++)
-                if (comparer.Equals(_items[i], item))
+                if (comparer.Equals(Items[i], item))
                     return i;
             return -1;
         }
@@ -315,7 +318,7 @@ namespace System.Collections.Generic
                 throw new ArgumentOutOfRangeException("count", "Larger than collection size.");
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = index; i > index - count; i--)
-                if (comparer.Equals(_items[i], item))
+                if (comparer.Equals(Items[i], item))
                     return i;
             return -1;
         }
@@ -329,7 +332,7 @@ namespace System.Collections.Generic
                 Grow(_size + 1);
             if (index < _size)
                 new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index + 1, _size - index));
-            _items[index] = item;
+            Items[index] = item;
             _size++;
             _version++;
         }
@@ -358,7 +361,7 @@ namespace System.Collections.Generic
                     }
                     else
                     {
-                        c.CopyTo(_items, index);
+                        c.CopyTo(Items, index);
                     }
                     _size += count;
                     _version++;
@@ -389,7 +392,7 @@ namespace System.Collections.Generic
             _size--;
             if (index < _size)
                 new ReadOnlySpan<T>(_items, index + 1, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index, _size - index));
-            _items[_size] = default;
+            Items[_size] = default!;
             _version++;
         }
 
@@ -413,17 +416,17 @@ namespace System.Collections.Generic
             if (match == null)
                 throw new ArgumentNullException("match");
             int free = 0;
-            while (free < _size && !match(_items[free]))
+            while (free < _size && !match(Items[free]))
                 free++;
             if (free >= _size)
                 return 0;
             int current = free + 1;
             while (current < _size)
             {
-                while (current < _size && match(_items[current]))
+                while (current < _size && match(Items[current]))
                     current++;
                 if (current < _size)
-                    _items[free++] = _items[current++];
+                    Items[free++] = Items[current++];
             }
             ArrayTypeCheck.Own(_items, free, _size - free).Clear();
             int removed = _size - free;
@@ -483,13 +486,13 @@ namespace System.Collections.Generic
         public bool Exists(Predicate<T> match) => FindIndex(match) != -1;
 
         /// <summary>The first item match is true for, or default.</summary>
-        public T Find(Predicate<T> match)
+        public T? Find(Predicate<T> match)
         {
             if (match == null)
                 throw new ArgumentNullException("match");
             for (int i = 0; i < _size; i++)
-                if (match(_items[i]))
-                    return _items[i];
+                if (match(Items[i]))
+                    return Items[i];
             return default;
         }
 
@@ -500,8 +503,8 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("match");
             var list = new List<T>();
             for (int i = 0; i < _size; i++)
-                if (match(_items[i]))
-                    list.Add(_items[i]);
+                if (match(Items[i]))
+                    list.Add(Items[i]);
             return list;
         }
 
@@ -521,19 +524,19 @@ namespace System.Collections.Generic
             if (match == null)
                 throw new ArgumentNullException("match");
             for (int i = startIndex; i < startIndex + count; i++)
-                if (match(_items[i]))
+                if (match(Items[i]))
                     return i;
             return -1;
         }
 
         /// <summary>The last item match is true for, or default.</summary>
-        public T FindLast(Predicate<T> match)
+        public T? FindLast(Predicate<T> match)
         {
             if (match == null)
                 throw new ArgumentNullException("match");
             for (int i = _size - 1; i >= 0; i--)
-                if (match(_items[i]))
-                    return _items[i];
+                if (match(Items[i]))
+                    return Items[i];
             return default;
         }
 
@@ -560,7 +563,7 @@ namespace System.Collections.Generic
             if (count < 0 || startIndex - count + 1 < 0)
                 throw new ArgumentOutOfRangeException("count", "Count must be positive and count must refer to a location within the string/array/collection.");
             for (int i = startIndex; i > startIndex - count; i--)
-                if (match(_items[i]))
+                if (match(Items[i]))
                     return i;
             return -1;
         }
@@ -571,7 +574,7 @@ namespace System.Collections.Generic
             if (match == null)
                 throw new ArgumentNullException("match");
             for (int i = 0; i < _size; i++)
-                if (!match(_items[i]))
+                if (!match(Items[i]))
                     return false;
             return true;
         }
@@ -586,7 +589,7 @@ namespace System.Collections.Generic
             {
                 if (version != _version)
                     break;
-                action(_items[i]);
+                action(Items[i]);
             }
             if (version != _version)
                 throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
@@ -599,7 +602,7 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("converter");
             var list = new List<TOutput>(_size);
             for (int i = 0; i < _size; i++)
-                list._items[i] = converter(_items[i]);
+                list.Items[i] = converter(Items[i]);
             list._size = _size;
             return list;
         }
@@ -615,9 +618,9 @@ namespace System.Collections.Generic
             {
                 for (int i = index, j = index + count - 1; i < j; i++, j--)
                 {
-                    T t = _items[i];
-                    _items[i] = _items[j];
-                    _items[j] = t;
+                    T t = Items[i];
+                    Items[i] = Items[j];
+                    Items[j] = t;
                 }
             }
             _version++;
@@ -627,10 +630,10 @@ namespace System.Collections.Generic
         public void Sort() => Sort(0, _size, null);
 
         /// <summary>Sorts the items by comparer (null: Comparer&lt;T&gt;.Default).</summary>
-        public void Sort(IComparer<T> comparer) => Sort(0, _size, comparer);
+        public void Sort(IComparer<T>? comparer) => Sort(0, _size, comparer);
 
         /// <summary>Sorts count items from index by comparer (null: Comparer&lt;T&gt;.Default).</summary>
-        public void Sort(int index, int count, IComparer<T> comparer)
+        public void Sort(int index, int count, IComparer<T>? comparer)
         {
             CheckRange(index, count);
             if (count > 1)
@@ -643,7 +646,7 @@ namespace System.Collections.Generic
         {
             public int Index;
             public int Count;
-            public IComparer<T> Comparer;
+            public IComparer<T>? Comparer;
             public Comparison<T> Comparison;
         }
 
@@ -656,9 +659,9 @@ namespace System.Collections.Generic
         // back before throwing on.
         private void SortItems(SortCall call)
         {
-            T[] items = _items;
-            T[] outer = StartRead(items);
-            Exception thrown = CollectionMemory.CallUnderMark(this, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            T[] items = Items;
+            T[]? outer = StartRead(items);
+            Exception? thrown = CollectionMemory.CallUnderMark(this, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
             EndRead(items, outer);
             if (thrown != null)
                 throw thrown;
@@ -691,7 +694,7 @@ namespace System.Collections.Generic
         public int BinarySearch(T item, IComparer<T> comparer) => BinarySearch(0, _size, item, comparer);
 
         /// <summary>Where item is in count sorted items from index, or the complement of where it would go.</summary>
-        public int BinarySearch(int index, int count, T item, IComparer<T> comparer)
+        public int BinarySearch(int index, int count, T item, IComparer<T>? comparer)
         {
             CheckRange(index, count);
             comparer ??= Comparer<T>.Default;
@@ -699,7 +702,7 @@ namespace System.Collections.Generic
             while (lo <= hi)
             {
                 int i = lo + ((hi - lo) >> 1);
-                int order = comparer.Compare(_items[i], item);
+                int order = comparer.Compare(Items[i], item);
                 if (order == 0)
                     return i;
                 if (order < 0)
@@ -730,7 +733,7 @@ namespace System.Collections.Generic
                 _list = list;
                 _version = list._version;
                 _index = 0;
-                _current = default;
+                _current = default!;
             }
 
             public bool MoveNext()
@@ -740,18 +743,18 @@ namespace System.Collections.Generic
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
                 if ((uint)_index < (uint)list._size)
                 {
-                    _current = list._items[_index];
+                    _current = list.Items[_index];
                     _index++;
                     return true;
                 }
-                _current = default;
+                _current = default!;
                 _index = -1; // ended
                 return false;
             }
 
             public T Current => _current;
 
-            object IEnumerator.Current
+            object? IEnumerator.Current
             {
                 get
                 {
@@ -766,7 +769,7 @@ namespace System.Collections.Generic
                 if (_version != _list._version)
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
                 _index = 0;
-                _current = default;
+                _current = default!;
             }
 
             public void Dispose() { }
@@ -785,7 +788,7 @@ namespace System.Collections.Generic
             {
                 // source may be over the list's own items: their array stays
                 // until they are copied (CollectionsMarshal.AsSpan).
-                T[] old = null;
+                T[]? old = null;
                 if (list.Capacity - list._size < source.Length)
                     old = list.GrowKeepingOld(checked(list._size + source.Length));
                 source.CopyTo(ArrayTypeCheck.Own(list._items, list._size, source.Length));
@@ -812,7 +815,7 @@ namespace System.Collections.Generic
                 throw new ArgumentOutOfRangeException("index", "Index must be within the bounds of the List.");
             if (source.Length > 0)
             {
-                T[] old = null; // as in AddRange
+                T[]? old = null; // as in AddRange
                 if (list.Capacity - list._size < source.Length)
                     old = list.GrowKeepingOld(checked(list._size + source.Length));
                 if (index < list._size)
@@ -825,15 +828,15 @@ namespace System.Collections.Generic
         }
 
         /// <summary>The value of key, or default if dictionary doesn't have it.</summary>
-        public static TValue GetValueOrDefault<TKey, TValue>(this IReadOnlyDictionary<TKey, TValue> dictionary, TKey key) =>
-            dictionary.GetValueOrDefault(key, default);
+        public static TValue? GetValueOrDefault<TKey, TValue>(this IReadOnlyDictionary<TKey, TValue> dictionary, TKey key) =>
+            dictionary.GetValueOrDefault(key, default!);
 
         /// <summary>The value of key, or defaultValue if dictionary doesn't have it.</summary>
         public static TValue GetValueOrDefault<TKey, TValue>(this IReadOnlyDictionary<TKey, TValue> dictionary, TKey key, TValue defaultValue)
         {
             if (dictionary == null)
                 throw new ArgumentNullException("dictionary");
-            return dictionary.TryGetValue(key, out TValue value) ? value : defaultValue;
+            return dictionary.TryGetValue(key, out TValue? value) ? value : defaultValue;
         }
 
         /// <summary>Adds key and value if dictionary doesn't have key: whether it did so.</summary>
@@ -848,7 +851,7 @@ namespace System.Collections.Generic
         }
 
         /// <summary>Removes key, giving its value: whether dictionary had it.</summary>
-        public static bool Remove<TKey, TValue>(this IDictionary<TKey, TValue> dictionary, TKey key, out TValue value)
+        public static bool Remove<TKey, TValue>(this IDictionary<TKey, TValue> dictionary, TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
         {
             if (dictionary == null)
                 throw new ArgumentNullException("dictionary");

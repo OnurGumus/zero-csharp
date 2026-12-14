@@ -15,11 +15,12 @@
 // a scratch arena dangles once that arena is reset, even if the list lives in
 // another one, so copy it into a long-lived arena before adding it.
 
+#nullable enable annotations
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 
-public struct RefList<T> where T : class
+public struct RefList<T> where T : class?
 {
     ArenaList<nint> _items;
 #if ZERO_DOTNET
@@ -190,8 +191,8 @@ public struct RefList<T> where T : class
     static T FromAddress(nint address)
     {
         if (address == 0)
-            return default;
-        unsafe { return (T)GCHandle.FromIntPtr(address).Target; } // SAFETY: every nonzero address came from ToAddress
+            return default!;
+        unsafe { return (T)GCHandle.FromIntPtr(address).Target!; } // SAFETY: every nonzero address came from ToAddress
     }
 #else
     static nint ToAddress(T item) => Unsafe.As<T, nint>(ref item);
@@ -207,7 +208,7 @@ public struct RefList<T> where T : class
 // Never share spares across collections with different Restore lifetimes.
 sealed class SpareHandles
 {
-    nint[] _handles;
+    nint[] _handles = null!; // Assigned by Create before the pool is published.
     int _count;
 
     // A failed insertion can return one more handle while all slots
@@ -218,10 +219,10 @@ sealed class SpareHandles
     static SpareHandles Pool(nint spare)
     {
         // SAFETY: Create kept this pool for the lifetime of the collection.
-        unsafe { return (SpareHandles)GCHandle.FromIntPtr(spare).Target; }
+        unsafe { return (SpareHandles)GCHandle.FromIntPtr(spare).Target!; }
     }
 
-    internal static nint Take(nint spare, Arena arena, object value)
+    internal static nint Take(nint spare, Arena arena, object? value)
     {
         if (value is null)
             return 0;
@@ -249,7 +250,7 @@ sealed class SpareHandles
         pool._handles[pool._count++] = handle;
     }
 
-    internal static nint Replace(nint spare, Arena arena, nint old, object value)
+    internal static nint Replace(nint spare, Arena arena, nint old, object? value)
     {
         if (old != 0 && value is not null)
             return Retarget(old, value);

@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System
 {
     // A date and time with its offset from UTC, with .NET's members, results
@@ -169,7 +170,7 @@ namespace System
         public static int Compare(DateTimeOffset first, DateTimeOffset second) => first.UtcTicks.CompareTo(second.UtcTicks);
         public int CompareTo(DateTimeOffset other) => UtcTicks.CompareTo(other.UtcTicks);
 
-        int IComparable.CompareTo(object obj)
+        int IComparable.CompareTo(object? obj)
         {
             if (obj == null)
                 return 1;
@@ -180,7 +181,7 @@ namespace System
 
         public static bool Equals(DateTimeOffset first, DateTimeOffset second) => first.UtcTicks == second.UtcTicks;
         public bool Equals(DateTimeOffset other) => UtcTicks == other.UtcTicks;
-        public override bool Equals(object obj) => obj is DateTimeOffset other && UtcTicks == other.UtcTicks;
+        public override bool Equals(object? obj) => obj is DateTimeOffset other && UtcTicks == other.UtcTicks;
         public bool EqualsExact(DateTimeOffset other) => UtcTicks == other.UtcTicks && _offsetMinutes == other._offsetMinutes;
         public override int GetHashCode() => UtcDateTime.GetHashCode();
 
@@ -232,11 +233,11 @@ namespace System
         // ---- text ----
 
         public override string ToString() => DateTimeFormat.Format(ClockDateTime, null, Offset);
-        public string ToString(string format) => DateTimeFormat.Format(ClockDateTime, format, Offset);
-        public string ToString(IFormatProvider formatProvider) => DateTimeFormat.Format(ClockDateTime, null, Offset, formatProvider);
-        public string ToString(string format, IFormatProvider formatProvider) => DateTimeFormat.Format(ClockDateTime, format, Offset, formatProvider);
+        public string ToString(string? format) => DateTimeFormat.Format(ClockDateTime, format, Offset);
+        public string ToString(IFormatProvider? formatProvider) => DateTimeFormat.Format(ClockDateTime, null, Offset, formatProvider);
+        public string ToString(string? format, IFormatProvider? formatProvider) => DateTimeFormat.Format(ClockDateTime, format, Offset, formatProvider);
 
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider formatProvider = null)
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? formatProvider = null)
             => DateTimeFormat.TryFormat(ClockDateTime, destination, out charsWritten, format, Offset, formatProvider);
     }
 }

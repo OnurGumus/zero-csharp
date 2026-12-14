@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Globalization;
 
 namespace System
@@ -17,32 +18,32 @@ namespace System
         public string ToLower(CultureInfo culture) => (culture ?? CultureInfo.CurrentCulture).TextInfo.ToLower(this);
         public string ToLowerInvariant() => StringOps.ToLower(this);
 
-        public bool Equals(string value, StringComparison comparisonType) => StringOps.Equals(this, value, comparisonType);
-        public static bool Equals(string a, string b, StringComparison comparisonType) => StringOps.Equals(a, b, comparisonType);
+        public bool Equals(string? value, StringComparison comparisonType) => StringOps.Equals(this, value, comparisonType);
+        public static bool Equals(string? a, string? b, StringComparison comparisonType) => StringOps.Equals(a, b, comparisonType);
 
-        public static int Compare(string strA, string strB) => StringOps.Compare(strA, strB, StringComparison.CurrentCulture);
-        public static int Compare(string strA, string strB, bool ignoreCase)
+        public static int Compare(string? strA, string? strB) => StringOps.Compare(strA, strB, StringComparison.CurrentCulture);
+        public static int Compare(string? strA, string? strB, bool ignoreCase)
             => StringOps.Compare(strA, strB, ignoreCase ? StringComparison.CurrentCultureIgnoreCase : StringComparison.CurrentCulture);
-        public static int Compare(string strA, string strB, StringComparison comparisonType) => StringOps.Compare(strA, strB, comparisonType);
-        public static int Compare(string strA, string strB, CultureInfo culture, CompareOptions options) => StringOps.Compare(strA, strB, culture, options);
-        public static int Compare(string strA, string strB, bool ignoreCase, CultureInfo culture)
+        public static int Compare(string? strA, string? strB, StringComparison comparisonType) => StringOps.Compare(strA, strB, comparisonType);
+        public static int Compare(string? strA, string? strB, CultureInfo culture, CompareOptions options) => StringOps.Compare(strA, strB, culture, options);
+        public static int Compare(string? strA, string? strB, bool ignoreCase, CultureInfo? culture)
             => StringOps.Compare(strA, strB, culture, ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
-        public static int Compare(string strA, int indexA, string strB, int indexB, int length)
+        public static int Compare(string? strA, int indexA, string? strB, int indexB, int length)
             => StringOps.Compare(strA, indexA, strB, indexB, length, CultureInfo.CurrentCulture, CompareOptions.None);
-        public static int Compare(string strA, int indexA, string strB, int indexB, int length, bool ignoreCase)
+        public static int Compare(string? strA, int indexA, string? strB, int indexB, int length, bool ignoreCase)
             => StringOps.Compare(strA, indexA, strB, indexB, length, CultureInfo.CurrentCulture, ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
-        public static int Compare(string strA, int indexA, string strB, int indexB, int length, bool ignoreCase, CultureInfo culture)
+        public static int Compare(string? strA, int indexA, string? strB, int indexB, int length, bool ignoreCase, CultureInfo? culture)
             => StringOps.Compare(strA, indexA, strB, indexB, length, culture, ignoreCase ? CompareOptions.IgnoreCase : CompareOptions.None);
-        public static int Compare(string strA, int indexA, string strB, int indexB, int length, CultureInfo culture, CompareOptions options)
+        public static int Compare(string? strA, int indexA, string? strB, int indexB, int length, CultureInfo culture, CompareOptions options)
             => StringOps.Compare(strA, indexA, strB, indexB, length, culture, options);
-        public static int Compare(string strA, int indexA, string strB, int indexB, int length, StringComparison comparisonType)
+        public static int Compare(string? strA, int indexA, string? strB, int indexB, int length, StringComparison comparisonType)
             => StringOps.Compare(strA, indexA, strB, indexB, length, comparisonType);
 
         public bool StartsWith(string value, StringComparison comparisonType) => StringOps.StartsWith(this, value, comparisonType);
-        public bool StartsWith(string value, bool ignoreCase, CultureInfo culture)
+        public bool StartsWith(string value, bool ignoreCase, CultureInfo? culture)
             => StringOps.StartsWith(this, value, ignoreCase, culture);
         public bool EndsWith(string value, StringComparison comparisonType) => StringOps.EndsWith(this, value, comparisonType);
-        public bool EndsWith(string value, bool ignoreCase, CultureInfo culture)
+        public bool EndsWith(string value, bool ignoreCase, CultureInfo? culture)
             => StringOps.EndsWith(this, value, ignoreCase, culture);
 
         public bool Contains(string value, StringComparison comparisonType) => StringOps.IndexOf(this, value, 0, Length, comparisonType) >= 0;

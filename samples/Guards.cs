@@ -247,7 +247,7 @@ public static class Program
                 foreach (int item in items.AsQuery().Where(static x => x > 1))
                     items.Add(item);
                 break;
-            case "null-string-query": NullText().AsQuery().Where(static c => c == 'a').Count(); break;
+            case "null-string-query": NullText()!.AsQuery().Where(static c => c == 'a').Count(); break;
             case "set-changed":
                 HashSet<int> seen = new() { 1, Opaque(2), 3 };
                 foreach (int item in seen.AsQuery().Where(static x => x > 1))
@@ -572,7 +572,7 @@ public static class Program
     {
         Arena arena = Arena.Create(512, "copied");
         Arena fresh = Arena.Create(512, "fresh");
-        object[] holder = new object[1];
+        object[]? holder = new object[1];
         Arena.ObjectScope objects;
         unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
         using (objects)
@@ -589,7 +589,7 @@ public static class Program
     {
         Arena arena = Arena.Create(512, "copied");
         Arena fresh = Arena.Create(512, "fresh");
-        List<object> holder = new(4);
+        List<object>? holder = new(4);
         Arena.ObjectScope objects;
         unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
         using (objects)
@@ -607,7 +607,7 @@ public static class Program
         unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
         using (objects)
         {
-            int[] numbers = new int[4];
+            int[]? numbers = new int[4];
             numbers = arena.CopyOut(numbers);
             Console.WriteLine(numbers.Length);
         }
@@ -649,7 +649,7 @@ public static class Program
         unsafe { frame.Reset(); }
     }
 
-    static string[] s_cache;
+    static string[]? s_cache;
 
     static void CacheInScope()
     {
@@ -771,11 +771,11 @@ public static class Program
 
     static void ThrowNull()
     {
-        throw null;
+        throw null!;
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    static string NoText() => null;
+    static string? NoText() => null;
 
     static int s_faultSink;
 
@@ -785,7 +785,7 @@ public static class Program
     static void FaultNull()
     {
         Catch.Run(static () => { });
-        s_faultSink = NoText().Length;
+        s_faultSink = NoText()!.Length;
     }
 
     static void FaultDivide(int zero)
@@ -872,7 +872,7 @@ public static class Program
     // jumping out of it would leave the type half made for good.
     static void ThrowInStaticConstructor()
     {
-        Exception error = Catch.Run(static () => Console.WriteLine(Settings.Port));
+        Exception? error = Catch.Run(static () => Console.WriteLine(Settings.Port));
         Console.WriteLine(error == null ? "returned" : "caught");
     }
 
@@ -881,7 +881,7 @@ public static class Program
     // it's the calling thread's, the one with the Catch.Run.)
     static void ThrowInParallelFor()
     {
-        Exception error = Catch.Run(static () => Parallel.For(0, 1, 0,
+        Exception? error = Catch.Run(static () => Parallel.For(0, 1, 0,
             static (_, i) => throw new System.InvalidOperationException("thrown in a Parallel.For")));
         Console.WriteLine(error == null ? "returned" : "caught");
     }
@@ -921,14 +921,14 @@ public static class Program
     // Under DebugChecks, inside a Catch.Run, each thread lists the claims
     // it holds (a throw gives them back); 17 at once is more than it lists.
     // A comparer that adds to the next Dict makes them.
-    internal static Dict<int, int, NestedSet>[] s_nested;
+    internal static Dict<int, int, NestedSet>[]? s_nested;
 
     internal struct NestedSet : IEqualityComparer<int>
     {
         public bool Equals(int a, int b) => a == b;
         public int GetHashCode(int depth)
         {
-            if (depth + 1 < s_nested.Length)
+            if (depth + 1 < s_nested!.Length)
                 s_nested[depth + 1].Set(depth + 1, 0);
             return depth;
         }
@@ -1328,7 +1328,7 @@ public static class Program
 
     sealed class Player
     {
-        public string Name;
+        public string? Name;
         public int Score;
     }
 
@@ -1355,7 +1355,7 @@ public static class Program
     {
         Arena.GuardPages = true;
         Arena frame = Arena.Create(4096, "errors");
-        Exception error = Catch.Run(ref frame, static (ref Arena a) =>
+        Exception? error = Catch.Run(ref frame, static (ref Arena a) =>
         {
             unsafe
             {
@@ -1364,7 +1364,7 @@ public static class Program
             }
         });
         unsafe { frame.Reset(); }
-        Console.WriteLine(error.Message); // the exception lived in frame
+        Console.WriteLine(error!.Message); // the exception lived in frame
     }
 
     static void PagesObjectAfterScope()
@@ -1390,7 +1390,7 @@ public static class Program
 
     sealed class Team
     {
-        public Player Captain;
+        public Player? Captain;
     }
 
     static void PagesFieldAfterScope()
@@ -1592,7 +1592,7 @@ public static class Program
     static object Boxed(object value) => value;
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    static string NullText() => null;
+    static string? NullText() => null;
 
     // int.MaxValue, 1, 0 ..., -1 at 9: only a running total overflows, which
     // Sum in vector lanes doesn't see (Queries checks that side).
@@ -1625,6 +1625,6 @@ public union Choice(Left, Right);
 // List<string>, whose type tables would take the R4's heap room.
 sealed class Names : IEnumerable<string>
 {
-    public IEnumerator<string> GetEnumerator() => null;
-    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null;
+    public IEnumerator<string> GetEnumerator() => null!;
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!;
 }

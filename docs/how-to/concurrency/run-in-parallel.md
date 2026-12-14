@@ -317,7 +317,7 @@ A `[ThreadStatic]` field has one copy per thread, starting at its default value 
 public static class PerThread
 {
     [ThreadStatic] public static int Index;
-    [ThreadStatic] public static string Name;
+    [ThreadStatic] public static string? Name;
 }
 ```
 

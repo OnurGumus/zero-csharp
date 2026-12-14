@@ -6,7 +6,7 @@ using System.IO;
 public static class ZeroMemoryExtensions
 {
     // lib/Str.cs: zerocore's string has these as extensions.
-    public static bool SequenceEqual(this string text, ReadOnlySpan<char> other) => text.AsSpan().SequenceEqual(other);
+    public static bool SequenceEqual(this string? text, ReadOnlySpan<char> other) => text.AsSpan().SequenceEqual(other);
     public static bool Contains(this ReadOnlySpan<char> span, ReadOnlySpan<char> value) => span.IndexOf(value) >= 0;
 }
 
@@ -25,7 +25,7 @@ public static class ZeroStreamExtensions
     extension(FileStream)
     {
         /// <summary>lib/Streams.cs: opens the file, or says why it couldn't.</summary>
-        public static bool TryOpen(string path, FileMode mode, FileAccess access, out FileStream stream, out FileError error, int bufferSize = 4096)
+        public static bool TryOpen(string path, FileMode mode, FileAccess access, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FileStream? stream, out FileError error, int bufferSize = 4096)
         {
             try
             {
@@ -92,7 +92,7 @@ public static partial class Catch
             internal readonly BclScope Scope = scope;
         }
 
-        internal static readonly System.Threading.AsyncLocal<Context> Current = new();
+        internal static readonly System.Threading.AsyncLocal<Context?> Current = new();
         readonly System.Collections.Generic.LinkedList<Action> _actions = new();
         bool _finished;
 
@@ -107,7 +107,7 @@ public static partial class Catch
                     if (owner._finished || node.List == null)
                         return false;
                     owner._actions.Remove(node);
-                    node.Value = null;
+                    node.Value = null!;
                     return true;
                 }
             }
@@ -123,19 +123,19 @@ public static partial class Catch
             }
         }
 
-        internal static async System.Threading.Tasks.Task<Exception> RunAsync(Func<System.Threading.Tasks.Task> body)
+        internal static async System.Threading.Tasks.Task<Exception?> RunAsync(Func<System.Threading.Tasks.Task> body)
         {
             var scope = new BclScope();
-            Exception error = Run(() =>
+            Exception? error = Run(() =>
             {
-                Context previous = Current.Value;
+                Context? previous = Current.Value;
                 Current.Value = new Context(scope);
                 try { return body() ?? throw new InvalidOperationException("Catch.RunAsync needs a task."); }
                 finally { Current.Value = previous; }
-            }, out System.Threading.Tasks.Task task);
+            }, out System.Threading.Tasks.Task? task);
             if (error == null)
             {
-                await task.ConfigureAwait(System.Threading.Tasks.ConfigureAwaitOptions.SuppressThrowing);
+                await task!.ConfigureAwait(System.Threading.Tasks.ConfigureAwaitOptions.SuppressThrowing);
                 error = task.Failure;
             }
             lock (scope)
@@ -145,7 +145,7 @@ public static partial class Catch
             {
                 scope._actions.RemoveFirst();
                 Action action = item.Value;
-                item.Value = null;
+                item.Value = null!;
                 if (error != null)
                     Run(action);
             }
@@ -166,7 +166,7 @@ static class ZeroCatchExtensions
     extension(System.Threading.Tasks.Task task)
     {
         // lib/Tasks.cs: what a faulted or canceled task ended with, or null.
-        internal Exception Failure => task.IsFaulted ? task.Exception.InnerException
+        internal Exception? Failure => task.IsFaulted ? task.Exception.InnerException
             : task.IsCanceled ? new System.Threading.Tasks.TaskCanceledException(task) : null;
     }
 }

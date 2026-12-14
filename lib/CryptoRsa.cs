@@ -15,6 +15,7 @@
 // Verification accepts odd public exponents from 3 through 64 bits, bounding
 // the cost of checking an untrusted key. Larger exponents can still be imported.
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 
@@ -66,9 +67,9 @@ public struct RSAParameters
 /// <summary>RSA signature checking with a public key.</summary>
 public sealed class RSA : AsymmetricAlgorithm
 {
-    byte[] _modulus;  // big-endian, no leading zeros
-    byte[] _exponent;
-    Modulus _n;
+    byte[]? _modulus;  // big-endian, no leading zeros
+    byte[]? _exponent;
+    Modulus? _n;
 
     RSA() { }
 
@@ -165,7 +166,7 @@ public sealed class RSA : AsymmetricAlgorithm
         exponent = Modulus.TrimZeros(exponent);
         if (modulus.Length < 64 || modulus.Length > 1024 || exponent.IsEmpty || exponent.Length > modulus.Length)
             return false;
-        Modulus n = Modulus.Create(modulus);
+        Modulus? n = Modulus.Create(modulus);
         if (n == null)
             return false;
         _n = n;
@@ -221,14 +222,14 @@ public sealed class RSA : AsymmetricAlgorithm
     // the signature isn't exactly that long or isn't below n.
     bool Open(ReadOnlySpan<byte> signature, Span<byte> em)
     {
-        if (signature.Length != _modulus.Length)
+        if (signature.Length != _modulus!.Length)
             return false;
         // Each exponent bit costs a squaring; the key may come from a peer.
         // Cap every modulus size, not only those over 3072 bits as OpenSSL does.
-        if (_exponent.Length > 8 || (_exponent[_exponent.Length - 1] & 1) == 0
+        if (_exponent!.Length > 8 || (_exponent[_exponent!.Length - 1] & 1) == 0
             || (_exponent.Length == 1 && _exponent[0] <= 1))
             return false;
-        int length = _n.Length;
+        int length = _n!.Length;
         Span<uint> s = stackalloc uint[length];
         if (!Modulus.FromBytes(signature, s) || !_n.IsReduced(s))
             return false;
@@ -241,7 +242,7 @@ public sealed class RSA : AsymmetricAlgorithm
 
     bool VerifyPkcs1(ReadOnlySpan<byte> hash, ReadOnlySpan<byte> signature, HashKind kind)
     {
-        int k = _modulus.Length;
+        int k = _modulus!.Length;
         ReadOnlySpan<byte> prefix = kind == HashKind.Sha256 ? DigestInfoSha256
             : kind == HashKind.Sha384 ? DigestInfoSha384 : DigestInfoSha512;
         int t = prefix.Length + hash.Length;
@@ -264,10 +265,10 @@ public sealed class RSA : AsymmetricAlgorithm
 
     bool VerifyPss(ReadOnlySpan<byte> hash, ReadOnlySpan<byte> signature, HashKind kind)
     {
-        int k = _modulus.Length;
+        int k = _modulus!.Length;
         int hLen = hash.Length;
         int sLen = hLen;
-        int emBits = _n.Bits - 1;
+        int emBits = _n!.Bits - 1;
         int emLen = (emBits + 7) / 8;
         if (emLen < hLen + sLen + 2)
             return false;

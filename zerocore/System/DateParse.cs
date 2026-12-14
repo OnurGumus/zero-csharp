@@ -1,5 +1,6 @@
 // Numeric dates, ISO timestamps and durations. Read the input directly so a
 // failed TryParse neither allocates substrings nor needs an exception frame.
+#nullable enable annotations
 using System.Globalization;
 
 namespace System
@@ -71,7 +72,7 @@ namespace System
             return 0;
         }
 
-        bool Calendar(IFormatProvider provider, out DateTime date)
+        bool Calendar(IFormatProvider? provider, out DateTime date)
         {
             date = default;
             int begin = _at;
@@ -185,7 +186,7 @@ namespace System
 
         internal enum Target { Date, Timestamp, Offset }
 
-        internal bool ReadDate(IFormatProvider provider, Target target, out DateTime date, out TimeSpan offset, out bool zone)
+        internal bool ReadDate(IFormatProvider? provider, Target target, out DateTime date, out TimeSpan offset, out bool zone)
         {
             date = default;
             offset = default;
@@ -234,7 +235,7 @@ namespace System
             return true;
         }
 
-        internal bool Duration(IFormatProvider provider, out TimeSpan value, out bool overflow)
+        internal bool Duration(IFormatProvider? provider, out TimeSpan value, out bool overflow)
         {
             value = default;
             overflow = false;
@@ -305,28 +306,28 @@ namespace System
     {
         public static DateOnly Parse(string s) => Parse(s, null);
 
-        public static DateOnly Parse(string s, IFormatProvider provider)
+        public static DateOnly Parse(string s, IFormatProvider? provider)
         {
             ArgumentNullException.ThrowIfNull(s);
             return Parse(Number.AsSpan(s), provider);
         }
 
-        public static DateOnly Parse(ReadOnlySpan<char> s, IFormatProvider provider = null)
+        public static DateOnly Parse(ReadOnlySpan<char> s, IFormatProvider? provider = null)
         {
             if (TryParse(s, provider, out DateOnly result)) return result;
             throw new FormatException("String '" + s.ToString() + "' was not recognized as a valid DateOnly.");
         }
 
-        public static bool TryParse(string s, out DateOnly result) =>
+        public static bool TryParse(string? s, out DateOnly result) =>
             TryParse(Number.AsSpan(s), null, out result);
 
-        public static bool TryParse(string s, IFormatProvider provider, out DateOnly result) =>
+        public static bool TryParse(string? s, IFormatProvider? provider, out DateOnly result) =>
             TryParse(Number.AsSpan(s), provider, out result);
 
         public static bool TryParse(ReadOnlySpan<char> s, out DateOnly result) =>
             TryParse(s, null, out result);
 
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out DateOnly result)
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out DateOnly result)
         {
             result = default;
             if (!new DateReader(s).ReadDate(provider, DateReader.Target.Date, out DateTime date, out _, out _)) return false;
@@ -339,28 +340,28 @@ namespace System
     {
         public static DateTime Parse(string s) => Parse(s, null);
 
-        public static DateTime Parse(string s, IFormatProvider provider)
+        public static DateTime Parse(string s, IFormatProvider? provider)
         {
             ArgumentNullException.ThrowIfNull(s);
             return Parse(Number.AsSpan(s), provider);
         }
 
-        public static DateTime Parse(ReadOnlySpan<char> s, IFormatProvider provider = null)
+        public static DateTime Parse(ReadOnlySpan<char> s, IFormatProvider? provider = null)
         {
             if (TryParse(s, provider, out DateTime result)) return result;
             throw new FormatException("String '" + s.ToString() + "' was not recognized as a valid DateTime.");
         }
 
-        public static bool TryParse(string s, out DateTime result) =>
+        public static bool TryParse(string? s, out DateTime result) =>
             TryParse(Number.AsSpan(s), null, out result);
 
-        public static bool TryParse(string s, IFormatProvider provider, out DateTime result) =>
+        public static bool TryParse(string? s, IFormatProvider? provider, out DateTime result) =>
             TryParse(Number.AsSpan(s), provider, out result);
 
         public static bool TryParse(ReadOnlySpan<char> s, out DateTime result) =>
             TryParse(s, null, out result);
 
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out DateTime result)
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out DateTime result)
         {
             result = default;
             if (!new DateReader(s).ReadDate(provider, DateReader.Target.Timestamp, out DateTime date, out TimeSpan offset, out bool zone))
@@ -385,28 +386,28 @@ namespace System
     {
         public static DateTimeOffset Parse(string s) => Parse(s, null);
 
-        public static DateTimeOffset Parse(string s, IFormatProvider provider)
+        public static DateTimeOffset Parse(string s, IFormatProvider? provider)
         {
             ArgumentNullException.ThrowIfNull(s);
             return Parse(Number.AsSpan(s), provider);
         }
 
-        public static DateTimeOffset Parse(ReadOnlySpan<char> s, IFormatProvider provider = null)
+        public static DateTimeOffset Parse(ReadOnlySpan<char> s, IFormatProvider? provider = null)
         {
             if (TryParse(s, provider, out DateTimeOffset result)) return result;
             throw new FormatException("String '" + s.ToString() + "' was not recognized as a valid DateTime.");
         }
 
-        public static bool TryParse(string s, out DateTimeOffset result) =>
+        public static bool TryParse(string? s, out DateTimeOffset result) =>
             TryParse(Number.AsSpan(s), null, out result);
 
-        public static bool TryParse(string s, IFormatProvider provider, out DateTimeOffset result) =>
+        public static bool TryParse(string? s, IFormatProvider? provider, out DateTimeOffset result) =>
             TryParse(Number.AsSpan(s), provider, out result);
 
         public static bool TryParse(ReadOnlySpan<char> s, out DateTimeOffset result) =>
             TryParse(s, null, out result);
 
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out DateTimeOffset result)
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out DateTimeOffset result)
         {
             result = default;
             if (!new DateReader(s).ReadDate(provider, DateReader.Target.Offset, out DateTime date, out TimeSpan offset, out bool zone))
@@ -422,13 +423,13 @@ namespace System
     {
         public static TimeSpan Parse(string s) => Parse(s, null);
 
-        public static TimeSpan Parse(string s, IFormatProvider provider)
+        public static TimeSpan Parse(string s, IFormatProvider? provider)
         {
             ArgumentNullException.ThrowIfNull(s);
             return Parse(Number.AsSpan(s), provider);
         }
 
-        public static TimeSpan Parse(ReadOnlySpan<char> s, IFormatProvider provider = null)
+        public static TimeSpan Parse(ReadOnlySpan<char> s, IFormatProvider? provider = null)
         {
             if (new DateReader(s).Duration(provider, out TimeSpan result, out bool overflow)) return result;
             if (overflow)
@@ -436,16 +437,16 @@ namespace System
             throw new FormatException("String '" + s.ToString() + "' was not recognized as a valid TimeSpan.");
         }
 
-        public static bool TryParse(string s, out TimeSpan result) =>
+        public static bool TryParse(string? s, out TimeSpan result) =>
             TryParse(Number.AsSpan(s), null, out result);
 
-        public static bool TryParse(string s, IFormatProvider provider, out TimeSpan result) =>
+        public static bool TryParse(string? s, IFormatProvider? provider, out TimeSpan result) =>
             TryParse(Number.AsSpan(s), provider, out result);
 
         public static bool TryParse(ReadOnlySpan<char> s, out TimeSpan result) =>
             TryParse(s, null, out result);
 
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out TimeSpan result)
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out TimeSpan result)
         {
             return new DateReader(s).Duration(provider, out result, out _);
         }

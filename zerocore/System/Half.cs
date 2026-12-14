@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 
 // System.Half: an IEEE 754 binary16 number (1 sign bit, 5 exponent bits, 10
@@ -175,7 +176,7 @@ namespace System
         public bool Equals(Half other) =>
             _value == other._value || (IsZero(this) && IsZero(other)) || (IsNaN(this) && IsNaN(other));
 
-        public override bool Equals(object obj) => obj is Half other && Equals(other);
+        public override bool Equals(object? obj) => obj is Half other && Equals(other);
 
         public override int GetHashCode() =>
             IsNaN(this) || IsZero(this) ? _value & ExponentMask : _value;
@@ -195,11 +196,11 @@ namespace System
 
         // The shortest text that converts back to this value, as .NET writes it:
         // 0.1, 65500 (MaxValue, 65504), 6E-08 (Epsilon). Formats as for double.
-        public override string ToString() => ToString((string)null);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IeeeToString(_value, 10, 5, 5, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public override string ToString() => ToString((string?)null);
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IeeeToString(_value, 10, 5, 5, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatIeee(_value, 10, 5, 5, destination, out charsWritten, format, provider);
     }
 

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Text;
 
 namespace System.Globalization
@@ -11,7 +12,7 @@ namespace System.Globalization
     // start a word, and Dutch cultures write "IJ" for "ij" at a word's start.
     public sealed class TextInfo
     {
-        private static TextInfo s_invariant;
+        private static TextInfo? s_invariant;
 
         private bool _isReadOnly;
         private readonly string _cultureName = "", _listSeparator = ",";
@@ -81,7 +82,7 @@ namespace System.Globalization
             return textInfo._isReadOnly ? textInfo : new TextInfo(textInfo, true);
         }
 
-        public override bool Equals(object obj) => obj is TextInfo other && other._cultureName == _cultureName;
+        public override bool Equals(object? obj) => obj is TextInfo other && other._cultureName == _cultureName;
         public override int GetHashCode() => _cultureName.GetHashCode();
         public override string ToString() => "TextInfo - " + _cultureName;
 
@@ -98,7 +99,7 @@ namespace System.Globalization
             if (str.Length == 0)
                 return str;
             StringBuilder result = new StringBuilder(str.Length);
-            string lowercase = null;
+            string? lowercase = null;
             for (int i = 0; i < str.Length; i++)
             {
                 UnicodeCategory category = Category(str, i, out int length);

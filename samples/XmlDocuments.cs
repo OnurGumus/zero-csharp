@@ -24,25 +24,25 @@ public static class Program
               <book id="2" year="1949"><title>1984</title></book>
             </library>
             """);
-        foreach (XmlElement book in doc.GetElementsByTagName("book"))
+        foreach (XmlElement? book in doc.GetElementsByTagName("book"))
         {
-            string title = book["title"].InnerText;
+            string title = book!["title"]!.InnerText;
             Console.WriteLine($"{title}: {book.GetAttribute("year")}");
         }
         // docs:end
 
         // docs:edit
-        XmlElement first = (XmlElement)doc.DocumentElement.FirstChild;
+        XmlElement first = (XmlElement)doc.DocumentElement!.FirstChild!;
         first.SetAttribute("year", "1966");
         XmlElement author = doc.CreateElement("author");
         author.InnerText = "Frank Herbert";
         first.AppendChild(author);
-        XmlNode second = first.NextSibling;
-        doc.DocumentElement.RemoveChild(second);
+        XmlNode? second = first.NextSibling;
+        doc.DocumentElement!.RemoveChild(second!);
         XmlElement added = doc.CreateElement("book");
         added.SetAttribute("id", "3");
         added.InnerXml = "<title>Emma</title><note>&lt;new&gt;</note>";
-        doc.DocumentElement.AppendChild(added);
+        doc.DocumentElement!.AppendChild(added);
         Console.WriteLine(doc.OuterXml);
         // docs:end
 
@@ -71,22 +71,22 @@ public static class Program
         var mixed = new XmlDocument();
         mixed.PreserveWhitespace = true;
         mixed.LoadXml("<?xml version=\"1.0\"?><!--top--><p:a xmlns:p=\"urn:p\" x=\"1\"> <b>t<![CDATA[<c>]]></b><?pi data?></p:a>");
-        foreach (XmlNode n in mixed.ChildNodes)
-            Console.WriteLine($"{(int)n.NodeType} {n.Name} [{n.Value}]");
-        XmlElement a = mixed.DocumentElement;
+        foreach (XmlNode? n in mixed.ChildNodes)
+            Console.WriteLine($"{(int)n!.NodeType} {n.Name} [{n.Value}]");
+        XmlElement a = mixed.DocumentElement!;
         Console.WriteLine($"{a.Name} {a.LocalName} {a.Prefix} {a.NamespaceURI} {a.ChildNodes.Count} {a.InnerText}");
-        foreach (XmlNode n in a.ChildNodes)
-            Console.WriteLine($"  {(int)n.NodeType} {n.Name} [{n.Value}] {n.ParentNode.Name} {n.PreviousSibling?.Name ?? "-"}");
+        foreach (XmlNode? n in a.ChildNodes)
+            Console.WriteLine($"  {(int)n!.NodeType} {n.Name} [{n.Value}] {n.ParentNode!.Name} {n.PreviousSibling?.Name ?? "-"}");
         Console.WriteLine(a.GetNamespaceOfPrefix("p") + " " + a.GetPrefixOfNamespace("urn:p") + " [" + a.GetNamespaceOfPrefix("q") + "]");
 
         // Attributes: by name, by namespace, the collection.
         XmlAttributeCollection attrs = a.Attributes;
-        Console.WriteLine($"{attrs.Count} {attrs[0].Name}={attrs[0].Value} {attrs["x"].Value} {a.HasAttribute("x")} {a.HasAttribute("y")}");
+        Console.WriteLine($"{attrs.Count} {attrs[0].Name}={attrs[0].Value} {attrs["x"]!.Value} {a.HasAttribute("x")} {a.HasAttribute("y")}");
         a.SetAttribute("y", "urn:q", "2");
         a.Attributes.Prepend(mixed.CreateAttribute("first"));
         a.RemoveAttribute("x");
-        foreach (XmlAttribute attr in a.Attributes)
-            Console.WriteLine($"  {attr.Name} {attr.NamespaceURI} [{attr.Value}] {attr.OwnerElement.Name}");
+        foreach (XmlAttribute? attr in a.Attributes)
+            Console.WriteLine($"  {attr!.Name} {attr.NamespaceURI} [{attr.Value}] {attr.OwnerElement!.Name}");
         Console.WriteLine(a.OuterXml);
 
         // Text: InnerText, Normalize, splitting, character data.
@@ -97,7 +97,7 @@ public static class Program
         Console.WriteLine($"{p.ChildNodes.Count} [{p.InnerText}]");
         p.Normalize();
         Console.WriteLine($"{p.ChildNodes.Count} {p.OuterXml}");
-        XmlText split = ((XmlText)p.FirstChild).SplitText(4);
+        XmlText split = ((XmlText)p.FirstChild!).SplitText(4);
         split.AppendData("!");
         split.InsertData(0, "<");
         Console.WriteLine($"{p.ChildNodes.Count} {p.OuterXml} {split.Length}");
@@ -105,11 +105,11 @@ public static class Program
         Console.WriteLine(p.OuterXml + " " + p.InnerXml);
 
         // Copies: CloneNode deep and shallow, ImportNode into another document.
-        XmlNode deep = doc.DocumentElement.CloneNode(true);
-        XmlNode shallow = doc.DocumentElement.CloneNode(false);
+        XmlNode deep = doc.DocumentElement!.CloneNode(true);
+        XmlNode shallow = doc.DocumentElement!.CloneNode(false);
         Console.WriteLine($"{deep.ChildNodes.Count} {shallow.ChildNodes.Count} {deep.ParentNode == null} {deep.OwnerDocument == doc}");
-        XmlNode imported = feed.ImportNode(doc.DocumentElement.FirstChild, true);
-        feed.DocumentElement.AppendChild(imported);
+        XmlNode imported = feed.ImportNode(doc.DocumentElement!.FirstChild!, true);
+        feed.DocumentElement!.AppendChild(imported);
         Console.WriteLine(feed.DocumentElement.OuterXml);
 
         // Moving nodes: InsertBefore, InsertAfter, ReplaceChild, fragments.
@@ -125,10 +125,10 @@ public static class Program
         Console.WriteLine($"{list.OuterXml} {fragment.ChildNodes.Count}");
         XmlNodeList live = list.GetElementsByTagName("*");
         Console.WriteLine(live.Count);
-        list.RemoveChild(list.LastChild);
+        list.RemoveChild(list.LastChild!);
         list.AppendChild(mixed.CreateElement("i4"));
         list.AppendChild(mixed.CreateElement("i5"));
-        Console.WriteLine($"{live.Count} {live[live.Count - 1].Name}");
+        Console.WriteLine($"{live.Count} {live[live.Count - 1]!.Name}");
 
         // Saving with an XmlWriter, and loading from a stream and a reader.
         var output = new StringBuilder();
@@ -141,7 +141,7 @@ public static class Program
         // Environment.NewLine (which differs on Windows).
         var fromStream = new XmlDocument { PreserveWhitespace = true };
         fromStream.Load(bytes);
-        Console.WriteLine(Escape(fromStream.DocumentElement.InnerText));
+        Console.WriteLine(Escape(fromStream.DocumentElement!.InnerText));
         Console.WriteLine(Escape(fromStream.DocumentElement.GetAttribute("a")));
         var saved = new MemoryStream();
         fromStream.Save(saved);

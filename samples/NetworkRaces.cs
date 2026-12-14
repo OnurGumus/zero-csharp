@@ -42,9 +42,9 @@ public static class Program
 
     // Flags between threads.
     static int s_reached, s_go, s_armed, s_closed;
-    static Socket s_socket;
-    static Socket s_other;
-    static TcpClient s_peer;
+    static Socket? s_socket;
+    static Socket? s_other;
+    static TcpClient? s_peer;
     static int s_old, s_new, s_otherNumber;
 
     static bool Flag(ref int flag) => Volatile.Read(ref flag) != 0;
@@ -92,7 +92,7 @@ public static class Program
     // ---- 0. Arena.GuardPages: set up once, whichever threads turn it on ----
 
     static int s_setUps, s_otherWaiting, s_otherWaitedInSetUp;
-    static Task s_otherThread;
+    static Task? s_otherThread;
 
     // In the setup, on the thread running it: a second thread turns guard
     // pages on now. It must wait for this setup, not run one of its own: two
@@ -121,7 +121,7 @@ public static class Program
             ArenaTestHooks.WaitingForSetUp = &WaitingForSetUp;
         }
         Arena.GuardPages = true;
-        s_otherThread.Wait();
+        s_otherThread!.Wait();
         unsafe
         {
             ArenaTestHooks.InGuardSetUp = null;
@@ -170,7 +170,7 @@ public static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         TcpClient near = Connected(listener, out TcpClient far);
-        near.Client.ReceiveTimeout = 3000;  // not forever, where the wait isn't woken
+        near.Client!.ReceiveTimeout = 3000;  // not forever, where the wait isn't woken
         var waiter = new CrossThread { Socket = near.Client };
         Volatile.Write(ref s_reached, 0);
         Volatile.Write(ref s_go, 0);
@@ -180,11 +180,11 @@ public static class Program
         Task waiting = Task.RunOnThread(() =>
         {
             Span<byte> one = stackalloc byte[1];
-            waiter.Received = waiter.Socket.Receive(one, SocketFlags.None, out waiter.Error);
+            waiter.Received = waiter.Socket!.Receive(one, SocketFlags.None, out waiter.Error);
         });
         Check("the waiter reached its first wait", WaitFor(ref s_reached, 5000));
         long start = Clock.Monotonic;
-        near.Client.Close();                // wakes the pipes there are: none is this thread's
+        near.Client!.Close();                // wakes the pipes there are: none is this thread's
         Raise(ref s_go);
         waiting.Wait();
         ReleaseWorkers(holds);
@@ -203,7 +203,7 @@ public static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         TcpClient near = Connected(listener, out TcpClient far);
-        near.Client.ReceiveTimeout = 3000;
+        near.Client!.ReceiveTimeout = 3000;
         var waiter = new CrossThread { Socket = near.Client };
         Volatile.Write(ref s_reached, 0);
         Volatile.Write(ref s_go, 0);
@@ -215,13 +215,13 @@ public static class Program
             Fiber.Spawn(waiter, static c =>
             {
                 Span<byte> one = stackalloc byte[1];
-                c.Received = c.Socket.Receive(one, SocketFlags.None, out c.Error);
+                c.Received = c.Socket!.Receive(one, SocketFlags.None, out c.Error);
             });
             Fiber.Run();
         });
         Check("a fiber's thread reached its first poll", WaitFor(ref s_reached, 5000));
         long start = Clock.Monotonic;
-        near.Client.Close();
+        near.Client!.Close();
         Raise(ref s_go);
         waiting.Wait();
         ReleaseWorkers(holds);
@@ -239,17 +239,17 @@ public static class Program
     {
         if (Interlocked.Exchange(ref s_armed, 0) != 1)
             return;
-        s_peer.Client.Send("y"u8, SocketFlags.None, out _);
+        s_peer!.Client!.Send("y"u8, SocketFlags.None, out _);
         Fiber.Sleep(300);                   // the receiver returns and leaves
     }
 
     static bool SeesClose(TcpClient far)
     {
-        far.Client.ReceiveTimeout = 3000;
+        far.Client!.ReceiveTimeout = 3000;
         Span<byte> rest = stackalloc byte[16];
         int n;
         SocketError error;
-        while ((n = far.Client.Receive(rest, SocketFlags.None, out error)) > 0) { }
+        while ((n = far.Client!.Receive(rest, SocketFlags.None, out error)) > 0) { }
         return n == 0 && error == SocketError.Success; // the end of the stream, not a timeout
     }
 
@@ -266,24 +266,24 @@ public static class Program
         s_peer = new TcpClient();
         s_peer.Connect(IPAddress.Loopback, port);
         var caught = new CrossThread();
-        Task receiving = null;
+        Task? receiving = null;
         Volatile.Write(ref s_armed, 1);
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             TcpClient inside = listener.AcceptTcpClient();
             caught.Socket = inside.Client;
             receiving = Task.RunOnThread(() =>
             {
                 Span<byte> one = stackalloc byte[1];
-                caught.Received = caught.Socket.Receive(one, SocketFlags.None, out caught.Error);
+                caught.Received = caught.Socket!.Receive(one, SocketFlags.None, out caught.Error);
             });
-            for (int i = 0; i < 5000 && SocketTestHooks.Busy(caught.Socket) == 0; i++)
+            for (int i = 0; i < 5000 && SocketTestHooks.Busy(caught.Socket!) == 0; i++)
                 Fiber.Sleep(1);
             unsafe { SocketTestHooks.AfterTake = &SendAndLetItFinish; } // SAFETY: a static method
             throw new IOException("closes inside");
         });
         SocketTestHooks.AfterTake = null;
-        receiving.Wait();
+        receiving!.Wait();
         Check("the Catch.Run caught the throw", error is IOException);
         Check($"the call finished with the byte ({caught.Error}, {caught.Received})", caught.Error == SocketError.Success && caught.Received == 1);
         Check("the socket really closed", SeesClose(s_peer));
@@ -318,22 +318,22 @@ public static class Program
             Raise(ref s_closed);
         });
         Check("the socket was made", WaitFor(ref s_go, 5000));
-        s_old = (int)s_socket.Handle;
+        s_old = (int)s_socket!.Handle;
         Volatile.Write(ref s_go, 0);
         unsafe { SocketTestHooks.AfterRenewCreate = &TakeAndReuseNumberAfterClose; } // SAFETY: a static method
-        Exception failed = Catch.Run(() =>
+        Exception? failed = Catch.Run(() =>
         {
             SocketError error = SocketTestHooks.Renew(s_socket);
             SocketTestHooks.AfterRenewCreate = null;
             closing.Wait();
             Check($"Renew went on ({error})", error == SocketError.Success);
             Check($"the closed number came again ({s_old}, {s_otherNumber})", s_otherNumber == s_old);
-            Exception bind = Catch.Run(() => s_other.Bind(new IPEndPoint(IPAddress.Loopback, 0)));
+            Exception? bind = Catch.Run(() => s_other!.Bind(new IPEndPoint(IPAddress.Loopback, 0)));
             Check($"the other socket is still open ({bind?.Message})", bind == null);
             s_socket.Dispose(); // closed by the Catch.Run: nothing more to close
             using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             Check($"Renew's new socket was closed ({s_new}, next {probe.Handle})", (int)probe.Handle == s_new);
-            s_other.Dispose();
+            s_other!.Dispose();
         });
         Check($"no call failed ({failed?.Message})", failed == null);
         Section("Renew while a Catch.Run takes the socket");
@@ -353,7 +353,7 @@ public static class Program
     // ---- 6. Renew against a Close on another thread ----
 
     static int s_atClose, s_renewDone;
-    static Task s_closing;
+    static Task? s_closing;
 
     static void PauseInClose()
     {
@@ -366,7 +366,7 @@ public static class Program
     static void CloseOnAnotherThread(int fd)
     {
         s_new = fd;
-        s_closing = Task.RunOnThread(() => s_socket.Close());
+        s_closing = Task.RunOnThread(() => s_socket!.Close());
         WaitFor(ref s_atClose, 10000);      // it has taken the number, not yet the record
     }
 
@@ -388,7 +388,7 @@ public static class Program
         Volatile.Write(ref s_armed, 1);
         SocketTestHooks.Renew(s_socket);
         Raise(ref s_renewDone);
-        s_closing.Wait();
+        s_closing!.Wait();
         SocketTestHooks.AfterRenewCreate = null;
         SocketTestHooks.BetweenCloseSteps = null;
         Check($"the socket stays closed ({s_socket.Handle})", s_socket.Handle < 0);
@@ -406,8 +406,8 @@ public static class Program
     static void RenewKeepsOwnership()
     {
         var outside = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        Socket kept = null;
-        Exception error = Catch.Run(() =>
+        Socket? kept = null;
+        Exception? error = Catch.Run(() =>
         {
             kept = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             Catch.Keep(kept);
@@ -416,14 +416,14 @@ public static class Program
             throw new IOException("closes what it made");
         });
         Check("the Catch.Run caught the throw", error is IOException);
-        Exception bound = Catch.Run(() =>
+        Exception? bound = Catch.Run(() =>
         {
             outside.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-            kept.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            kept!.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         });
         Check($"both sockets are still open ({bound?.Message})", bound == null);
         outside.Dispose();
-        kept.Dispose();
+        kept!.Dispose();
         Section("Renew and Catch.Run's ownership");
     }
 
@@ -464,7 +464,7 @@ public static class Program
 // A socket used on another thread while this one closes it.
 public sealed class CrossThread
 {
-    public Socket Socket;
+    public Socket? Socket;
     public SocketError Error;
     public int Received = -1;
 }

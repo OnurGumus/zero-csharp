@@ -18,7 +18,7 @@ public struct Gapped { public byte B; public int I; }
 public struct ByLastDigit
 {
     public int A;
-    public override bool Equals(object obj) => obj is ByLastDigit other && other.A % 10 == A % 10;
+    public override bool Equals(object? obj) => obj is ByLastDigit other && other.A % 10 == A % 10;
     public override int GetHashCode() => A % 10;
 }
 
@@ -36,7 +36,7 @@ public struct Wide
 {
     public long A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15;
     public string Name;
-    public override bool Equals(object obj) => obj is Wide other && other.Name == Name && other.A15 == A15;
+    public override bool Equals(object? obj) => obj is Wide other && other.Name == Name && other.A15 == A15;
     public override int GetHashCode() => Name.Length;
 }
 
@@ -56,9 +56,9 @@ public struct Stamped { public decimal Amount; public DateTime At; public string
 public struct Keeper
 {
     public int A;
-    public static object Kept;
+    public static object? Kept;
 
-    public override bool Equals(object obj)
+    public override bool Equals(object? obj)
     {
         Kept = obj;
         return obj is Keeper other && other.A == A;
@@ -73,7 +73,7 @@ public struct Measured
 {
     public double V;
     public long L;
-    public override bool Equals(object obj) => obj is Measured other && other.V == V && other.L == L;
+    public override bool Equals(object? obj) => obj is Measured other && other.V == V && other.L == L;
     public override int GetHashCode() => (int)L ^ (int)V;
 }
 
@@ -81,7 +81,7 @@ public struct Measured
 public class Rank : IComparable
 {
     public int V;
-    public int CompareTo(object obj) => V.CompareTo(((Rank)obj).V);
+    public int CompareTo(object? obj) => obj is null ? 1 : V.CompareTo(((Rank)obj).V);
 }
 
 public static class Program
@@ -125,7 +125,7 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int? Opaque(int? value) => value;
 
-    static string Show<T>(T value) => value.ToString();
+    static string Show<T>(T value) => value?.ToString() ?? "";
 
     // Fills the stack below the caller with junk, as later calls would.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -182,7 +182,7 @@ public static class Program
             && (a, 1).Equals((object)(b, 1)) && !(a, 1).Equals((object)1));
         Check("tuples print as in .NET",
             (1, Opaque(2)).ToString() == "(1, 2)"
-            && (1, "x", (string)null).ToString() == "(1, x, )"
+            && (1, "x", (string?)null).ToString() == "(1, x, )"
             && (1, 2, 3, 4, 5, 6, 7, 8, Opaque(9)).ToString() == "(1, 2, 3, 4, 5, 6, 7, 8, 9)"
             && new ValueTuple<int>(Opaque(1)).ToString() == "(1)");
         var eight = (1, 2, 3, 4, 5, 6, 7, a);

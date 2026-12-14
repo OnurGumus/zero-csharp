@@ -29,6 +29,7 @@
 // another thread stops the program with a message. Not on WebAssembly,
 // which has no fibers.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -193,7 +194,7 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
         public Shared* Inbox;
 #if ZERO_DOTNET
         nint _source; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
-        public System.Threading.Tasks.ThreadCompletion Source { get => (System.Threading.Tasks.ThreadCompletion)Fiber.Held(_source); set => Fiber.Hold(ref _source, value); }
+        public System.Threading.Tasks.ThreadCompletion Source { get => (System.Threading.Tasks.ThreadCompletion)Fiber.Held(_source)!; set => Fiber.Hold(ref _source, value); }
 #else
         // A one-shot ThreadCompletion owns a calloc'd node. A reusable
         // Signal embeds its node in the (non-moving) signal itself.

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -34,7 +35,7 @@ namespace System.Runtime
         private static int s_keyState;   // NoKey, Creating or Ready
         private const int NoKey = 0, Creating = 1, Ready = 2;
         internal static int s_threadsWithSetting;
-        internal static delegate*<nuint, nuint, string> s_flowReferInto;
+        internal static delegate*<nuint, nuint, string?> s_flowReferInto;
 
         // This thread's setting, or null if it has never set one.
         internal static void* CurrentSetting()
@@ -147,7 +148,7 @@ namespace System.Runtime
         // Gives back an object that came from calloc (made with no allocator
         // set). Nothing may use it afterwards: the collections free the arrays
         // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).
-        internal static void FreeFromHeap(object obj)
+        internal static void FreeFromHeap(object? obj)
         {
             if (obj != null)
                 FreeHeapMemory((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
@@ -326,7 +327,7 @@ namespace System.Runtime
             => Internal.Runtime.CompilerHelpers.StartupCodeHelpers.StaticsReferInto((byte*)start, (byte*)end);
 
         /// <summary>The async-local key or value holding a reference into [start, end), or null.</summary>
-        public static string FlowReferInto(void* start, void* end)
+        public static string? FlowReferInto(void* start, void* end)
         {
             var check = s_flowReferInto;
             return check == null ? null : check((nuint)start, (nuint)end);

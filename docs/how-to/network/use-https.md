@@ -30,7 +30,7 @@ var options = new SslClientAuthenticationOptions
     TargetHost = host,
     ApplicationProtocols = new[] { SslApplicationProtocol.Http11 },
 };
-if (!tls.TryAuthenticateAsClient(options, out string error))
+if (!tls.TryAuthenticateAsClient(options, out string? error))
 {
     Console.WriteLine(error);
     return 1;
@@ -54,7 +54,7 @@ string request = $"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
 tls.Write(System.Text.Encoding.ASCII.GetBytes(request));
 byte[] buffer = new byte[16384];
 long total = 0;
-string firstLine = null;
+string? firstLine = null;
 int n;
 while ((n = tls.Read(buffer, 0, buffer.Length)) > 0)
 {

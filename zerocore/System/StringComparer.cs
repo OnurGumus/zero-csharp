@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Collections;
 using System.Collections.Generic;
@@ -71,7 +72,7 @@ namespace System
             return false;
         }
 
-        public static bool IsWellKnownCultureAwareComparer(IEqualityComparer<string> comparer, out CompareInfo compareInfo, out CompareOptions compareOptions)
+        public static bool IsWellKnownCultureAwareComparer(IEqualityComparer<string> comparer, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CompareInfo? compareInfo, out CompareOptions compareOptions)
         {
             if (comparer is StringComparer stringComparer)
                 return stringComparer.IsWellKnownCultureAwareComparerCore(out compareInfo, out compareOptions);
@@ -80,14 +81,14 @@ namespace System
             return false;
         }
 
-        private protected virtual bool IsWellKnownCultureAwareComparerCore(out CompareInfo compareInfo, out CompareOptions compareOptions)
+        private protected virtual bool IsWellKnownCultureAwareComparerCore([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CompareInfo? compareInfo, out CompareOptions compareOptions)
         {
             compareInfo = null;
             compareOptions = CompareOptions.None;
             return false;
         }
 
-        public int Compare(object x, object y)
+        public int Compare(object? x, object? y)
         {
             if (x == y)
                 return 0;
@@ -103,7 +104,7 @@ namespace System
             return 0;
         }
 
-        public new bool Equals(object x, object y)
+        public new bool Equals(object? x, object? y)
         {
             if (x == y)
                 return true;
@@ -121,9 +122,9 @@ namespace System
             return obj is string s ? GetHashCode(s) : obj.GetHashCode();
         }
 
-        public abstract int Compare(string x, string y);
+        public abstract int Compare(string? x, string? y);
 
-        public abstract bool Equals(string x, string y);
+        public abstract bool Equals(string? x, string? y);
 
         public abstract int GetHashCode(string obj);
 
@@ -131,8 +132,8 @@ namespace System
         {
             // No CompareInfo yet (null stands for the invariant one), so ILC
             // makes these while compiling: nothing runs at startup.
-            internal static readonly CultureAwareComparer CaseSensitive = new CultureAwareComparer((CompareInfo)null, CompareOptions.None);
-            internal static readonly CultureAwareComparer IgnoreCase = new CultureAwareComparer((CompareInfo)null, CompareOptions.IgnoreCase);
+            internal static readonly CultureAwareComparer CaseSensitive = new CultureAwareComparer((CompareInfo?)null, CompareOptions.None);
+            internal static readonly CultureAwareComparer IgnoreCase = new CultureAwareComparer((CompareInfo?)null, CompareOptions.IgnoreCase);
         }
     }
 
@@ -142,14 +143,14 @@ namespace System
         private const CompareOptions ValidOptions = CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols | CompareOptions.IgnoreNonSpace
             | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth | CompareOptions.NumericOrdering | CompareOptions.StringSort;
 
-        private readonly CompareInfo _compareInfo; // null: the invariant culture's, made when first used
+        private readonly CompareInfo? _compareInfo; // null: the invariant culture's, made when first used
         private readonly CompareOptions _options;
 
         private CompareInfo Info => _compareInfo ?? CompareInfo.Invariant;
 
         internal CultureAwareComparer(CultureInfo culture, CompareOptions options) : this(culture.CompareInfo, options) { }
 
-        internal CultureAwareComparer(CompareInfo compareInfo, CompareOptions options)
+        internal CultureAwareComparer(CompareInfo? compareInfo, CompareOptions options)
         {
             if ((options & ~ValidOptions) != 0)
                 ThrowHelpers.Fail(RuntimeFailure.Argument, "Value of flags is invalid. (Parameter 'options')");
@@ -157,7 +158,7 @@ namespace System
             _options = options;
         }
 
-        public override int Compare(string x, string y)
+        public override int Compare(string? x, string? y)
         {
             if (ReferenceEquals(x, y))
                 return 0;
@@ -168,7 +169,7 @@ namespace System
             return Info.Compare(x, y, _options);
         }
 
-        public override bool Equals(string x, string y)
+        public override bool Equals(string? x, string? y)
         {
             if (ReferenceEquals(x, y))
                 return true;
@@ -185,7 +186,7 @@ namespace System
         }
 
         // Two comparers are equal when they compare the same way.
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
             => obj is CultureAwareComparer comparer && _options == comparer._options && Info.Equals(comparer.Info);
 
         public override int GetHashCode() => Info.GetHashCode() ^ ((int)_options & 0x7FFFFFFF);
@@ -205,7 +206,7 @@ namespace System
 
         internal OrdinalComparer(bool ignoreCase) => _ignoreCase = ignoreCase;
 
-        public override int Compare(string x, string y)
+        public override int Compare(string? x, string? y)
         {
             if (ReferenceEquals(x, y))
                 return 0;
@@ -216,7 +217,7 @@ namespace System
             return _ignoreCase ? StringOps.Compare(x, y, StringComparison.OrdinalIgnoreCase) : string.CompareOrdinal(x, y);
         }
 
-        public override bool Equals(string x, string y)
+        public override bool Equals(string? x, string? y)
         {
             if (ReferenceEquals(x, y))
                 return true;
@@ -232,7 +233,7 @@ namespace System
             return _ignoreCase ? obj.GetHashCode(StringComparison.OrdinalIgnoreCase) : obj.GetHashCode();
         }
 
-        public override bool Equals(object obj) => obj is OrdinalComparer comparer && _ignoreCase == comparer._ignoreCase;
+        public override bool Equals(object? obj) => obj is OrdinalComparer comparer && _ignoreCase == comparer._ignoreCase;
 
         public override int GetHashCode()
         {
@@ -253,9 +254,9 @@ namespace System
 
         private OrdinalCaseSensitiveComparer() : base(false) { }
 
-        public override int Compare(string x, string y) => string.CompareOrdinal(x, y);
+        public override int Compare(string? x, string? y) => string.CompareOrdinal(x, y);
 
-        public override bool Equals(string x, string y) => string.Equals(x, y);
+        public override bool Equals(string? x, string? y) => string.Equals(x, y);
 
         public override int GetHashCode(string obj)
         {

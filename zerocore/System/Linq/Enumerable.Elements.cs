@@ -4,6 +4,7 @@
 // Enumerable's element operators (First, Last, Single, ElementAt), its
 // quantifiers (Any, All, Contains, SequenceEqual) and Count.
 
+#nullable enable annotations
 using System.Collections;
 using System.Collections.Generic;
 
@@ -15,35 +16,35 @@ namespace System.Linq
 
         public static TSource First<TSource>(this IEnumerable<TSource> source)
         {
-            TSource first = TryGetFirst(source, out bool found);
+            TSource? first = TryGetFirst(source, out bool found);
             if (!found) throw Error.NoElements();
-            return first;
+            return first!;
         }
 
         public static TSource First<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate)
         {
-            TSource first = TryGetFirst(source, predicate, out bool found);
+            TSource? first = TryGetFirst(source, predicate, out bool found);
             if (!found) throw Error.NoMatch();
-            return first;
+            return first!;
         }
 
-        public static TSource FirstOrDefault<TSource>(this IEnumerable<TSource> source) => TryGetFirst(source, out _);
+        public static TSource? FirstOrDefault<TSource>(this IEnumerable<TSource> source) => TryGetFirst(source, out _);
 
         public static TSource FirstOrDefault<TSource>(this IEnumerable<TSource> source, TSource defaultValue)
         {
-            TSource first = TryGetFirst(source, out bool found);
-            return found ? first : defaultValue;
+            TSource? first = TryGetFirst(source, out bool found);
+            return found ? first! : defaultValue;
         }
 
-        public static TSource FirstOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate) => TryGetFirst(source, predicate, out _);
+        public static TSource? FirstOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate) => TryGetFirst(source, predicate, out _);
 
         public static TSource FirstOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate, TSource defaultValue)
         {
-            TSource first = TryGetFirst(source, predicate, out bool found);
-            return found ? first : defaultValue;
+            TSource? first = TryGetFirst(source, predicate, out bool found);
+            return found ? first! : defaultValue;
         }
 
-        private static TSource TryGetFirst<TSource>(IEnumerable<TSource> source, out bool found)
+        private static TSource? TryGetFirst<TSource>(IEnumerable<TSource> source, out bool found)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (source is OrderedEnumerable<TSource> ordered)
@@ -71,7 +72,7 @@ namespace System.Linq
             return default;
         }
 
-        private static TSource TryGetFirst<TSource>(IEnumerable<TSource> source, Func<TSource, bool> predicate, out bool found)
+        private static TSource? TryGetFirst<TSource>(IEnumerable<TSource> source, Func<TSource, bool> predicate, out bool found)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (predicate == null) throw Error.ArgumentNull("predicate");
@@ -80,7 +81,7 @@ namespace System.Linq
                 if (predicate(element))
                 {
                     found = true;
-                    return element;
+                    return element!;
                 }
             }
             found = false;
@@ -91,35 +92,35 @@ namespace System.Linq
 
         public static TSource Last<TSource>(this IEnumerable<TSource> source)
         {
-            TSource last = TryGetLast(source, out bool found);
+            TSource? last = TryGetLast(source, out bool found);
             if (!found) throw Error.NoElements();
-            return last;
+            return last!;
         }
 
         public static TSource Last<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate)
         {
-            TSource last = TryGetLast(source, predicate, out bool found);
+            TSource? last = TryGetLast(source, predicate, out bool found);
             if (!found) throw Error.NoMatch();
-            return last;
+            return last!;
         }
 
-        public static TSource LastOrDefault<TSource>(this IEnumerable<TSource> source) => TryGetLast(source, out _);
+        public static TSource? LastOrDefault<TSource>(this IEnumerable<TSource> source) => TryGetLast(source, out _);
 
         public static TSource LastOrDefault<TSource>(this IEnumerable<TSource> source, TSource defaultValue)
         {
-            TSource last = TryGetLast(source, out bool found);
-            return found ? last : defaultValue;
+            TSource? last = TryGetLast(source, out bool found);
+            return found ? last! : defaultValue;
         }
 
-        public static TSource LastOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate) => TryGetLast(source, predicate, out _);
+        public static TSource? LastOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate) => TryGetLast(source, predicate, out _);
 
         public static TSource LastOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate, TSource defaultValue)
         {
-            TSource last = TryGetLast(source, predicate, out bool found);
-            return found ? last : defaultValue;
+            TSource? last = TryGetLast(source, predicate, out bool found);
+            return found ? last! : defaultValue;
         }
 
-        private static TSource TryGetLast<TSource>(IEnumerable<TSource> source, out bool found)
+        private static TSource? TryGetLast<TSource>(IEnumerable<TSource> source, out bool found)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (source is OrderedEnumerable<TSource> ordered)
@@ -156,7 +157,7 @@ namespace System.Linq
 
         // A list is searched from its end, as on .NET: the predicate sees the
         // items last to first, and only up to the match.
-        private static TSource TryGetLast<TSource>(IEnumerable<TSource> source, Func<TSource, bool> predicate, out bool found)
+        private static TSource? TryGetLast<TSource>(IEnumerable<TSource> source, Func<TSource, bool> predicate, out bool found)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (predicate == null) throw Error.ArgumentNull("predicate");
@@ -170,7 +171,7 @@ namespace System.Linq
                     if (predicate(element))
                     {
                         found = true;
-                        return element;
+                        return element!;
                     }
                 }
             }
@@ -201,35 +202,35 @@ namespace System.Linq
 
         public static TSource Single<TSource>(this IEnumerable<TSource> source)
         {
-            TSource single = TryGetSingle(source, out bool found);
+            TSource? single = TryGetSingle(source, out bool found);
             if (!found) throw Error.NoElements();
-            return single;
+            return single!;
         }
 
         public static TSource Single<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate)
         {
-            TSource single = TryGetSingle(source, predicate, out bool found);
+            TSource? single = TryGetSingle(source, predicate, out bool found);
             if (!found) throw Error.NoMatch();
-            return single;
+            return single!;
         }
 
-        public static TSource SingleOrDefault<TSource>(this IEnumerable<TSource> source) => TryGetSingle(source, out _);
+        public static TSource? SingleOrDefault<TSource>(this IEnumerable<TSource> source) => TryGetSingle(source, out _);
 
         public static TSource SingleOrDefault<TSource>(this IEnumerable<TSource> source, TSource defaultValue)
         {
-            TSource single = TryGetSingle(source, out bool found);
-            return found ? single : defaultValue;
+            TSource? single = TryGetSingle(source, out bool found);
+            return found ? single! : defaultValue;
         }
 
-        public static TSource SingleOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate) => TryGetSingle(source, predicate, out _);
+        public static TSource? SingleOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate) => TryGetSingle(source, predicate, out _);
 
         public static TSource SingleOrDefault<TSource>(this IEnumerable<TSource> source, Func<TSource, bool> predicate, TSource defaultValue)
         {
-            TSource single = TryGetSingle(source, predicate, out bool found);
-            return found ? single : defaultValue;
+            TSource? single = TryGetSingle(source, predicate, out bool found);
+            return found ? single! : defaultValue;
         }
 
-        private static TSource TryGetSingle<TSource>(IEnumerable<TSource> source, out bool found)
+        private static TSource? TryGetSingle<TSource>(IEnumerable<TSource> source, out bool found)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (source is IList<TSource> list)
@@ -262,7 +263,7 @@ namespace System.Linq
             throw Error.MoreThanOneElement();
         }
 
-        private static TSource TryGetSingle<TSource>(IEnumerable<TSource> source, Func<TSource, bool> predicate, out bool found)
+        private static TSource? TryGetSingle<TSource>(IEnumerable<TSource> source, Func<TSource, bool> predicate, out bool found)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (predicate == null) throw Error.ArgumentNull("predicate");
@@ -292,9 +293,9 @@ namespace System.Linq
             if (source == null) throw Error.ArgumentNull("source");
             if (source is IList<TSource> list)
                 return list[index];
-            TSource element = TryGetElementAt(source, index, out bool found);
+            TSource? element = TryGetElementAt(source, index, out bool found);
             if (!found) throw Error.ArgumentOutOfRange("index");
-            return element;
+            return element!;
         }
 
         public static TSource ElementAt<TSource>(this IEnumerable<TSource> source, Index index)
@@ -304,12 +305,12 @@ namespace System.Linq
                 return ElementAt(source, index.Value);
             if (TryGetNonEnumeratedCount(source, out int count))
                 return ElementAt(source, count - index.Value);
-            TSource element = TryGetElementAtFromEnd(source, index.Value, out bool found);
+            TSource? element = TryGetElementAtFromEnd(source, index.Value, out bool found);
             if (!found) throw Error.ArgumentOutOfRange("index");
-            return element;
+            return element!;
         }
 
-        public static TSource ElementAtOrDefault<TSource>(this IEnumerable<TSource> source, int index)
+        public static TSource? ElementAtOrDefault<TSource>(this IEnumerable<TSource> source, int index)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (source is IList<TSource> list)
@@ -317,7 +318,7 @@ namespace System.Linq
             return TryGetElementAt(source, index, out _);
         }
 
-        public static TSource ElementAtOrDefault<TSource>(this IEnumerable<TSource> source, Index index)
+        public static TSource? ElementAtOrDefault<TSource>(this IEnumerable<TSource> source, Index index)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (!index.IsFromEnd)
@@ -327,7 +328,7 @@ namespace System.Linq
             return TryGetElementAtFromEnd(source, index.Value, out _);
         }
 
-        private static TSource TryGetElementAt<TSource>(IEnumerable<TSource> source, int index, out bool found)
+        private static TSource? TryGetElementAt<TSource>(IEnumerable<TSource> source, int index, out bool found)
         {
             if (index >= 0)
             {
@@ -350,7 +351,7 @@ namespace System.Linq
             return default;
         }
 
-        private static TSource TryGetElementAtFromEnd<TSource>(IEnumerable<TSource> source, int indexFromEnd, out bool found)
+        private static TSource? TryGetElementAtFromEnd<TSource>(IEnumerable<TSource> source, int indexFromEnd, out bool found)
         {
             if (indexFromEnd > 0)
             {
@@ -433,7 +434,7 @@ namespace System.Linq
             return Contains(source, value, null);
         }
 
-        public static bool Contains<TSource>(this IEnumerable<TSource> source, TSource value, IEqualityComparer<TSource> comparer)
+        public static bool Contains<TSource>(this IEnumerable<TSource> source, TSource value, IEqualityComparer<TSource>? comparer)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (comparer == null)
@@ -453,7 +454,7 @@ namespace System.Linq
 
         public static bool SequenceEqual<TSource>(this IEnumerable<TSource> first, IEnumerable<TSource> second) => SequenceEqual(first, second, null);
 
-        public static bool SequenceEqual<TSource>(this IEnumerable<TSource> first, IEnumerable<TSource> second, IEqualityComparer<TSource> comparer)
+        public static bool SequenceEqual<TSource>(this IEnumerable<TSource> first, IEnumerable<TSource> second, IEqualityComparer<TSource>? comparer)
         {
             if (first == null) throw Error.ArgumentNull("first");
             if (second == null) throw Error.ArgumentNull("second");

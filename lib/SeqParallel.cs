@@ -46,6 +46,7 @@
 // live on the caller's stack, which outlives the workers, as Parallel.For's
 // job does. A program that never calls AsParallel gets none of this.
 
+#nullable enable annotations
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -214,7 +215,7 @@ public struct SlotSource<T, TSlots> : ISeqSource<T> where TSlots : struct, ISeqS
         _end = end;
         _whole = start == 0 && end == slots.Length;
         _read = 0;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -627,11 +628,11 @@ public readonly struct ListItems<T> : IParallelItems<T>
         // SAFETY: .NET's GC keeps the array while the span is in use.
         unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
 #else
-        T[] items = _list._items;
-        T[] outer = _list.StartRead(items);
+        T[]? items = _list._items;
+        T[]? outer = _list.StartRead(items!);
         // SAFETY: the span is the array StartRead keeps until EndRead.
         unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
-        _list.EndRead(items, outer);
+        _list.EndRead(items!, outer);
 #endif
         if (_list.Count != count || _list.Capacity != capacity)
             throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");

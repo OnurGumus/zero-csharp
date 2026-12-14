@@ -153,9 +153,9 @@ var settings = new XmlReaderSettings
 using (var reader = XmlReader.Create(new StringReader(library), settings))
 {
     reader.ReadToFollowing("book");
-    string id = reader.GetAttribute("id");
-    string format = reader.GetAttribute("format", "urn:media");
-    string m = reader.LookupNamespace("m");
+    string? id = reader.GetAttribute("id");
+    string? format = reader.GetAttribute("format", "urn:media");
+    string? m = reader.LookupNamespace("m");
     Console.WriteLine($"book {id}, format {format}, m is {m}");
     reader.ReadStartElement("book");
     string title = reader.ReadElementContentAsString();
@@ -208,10 +208,10 @@ XDocument doc = XDocument.Parse("""
       <book id="2" year="1949"><title>1984</title></book>
     </library>
     """);
-foreach (XElement book in doc.Root.Elements("book"))
+foreach (XElement book in doc.Root!.Elements("book"))
 {
-    string title = book.Element("title").Value;
-    int year = (int)book.Attribute("year");
+    string title = book.Element("title")!.Value;
+    int year = (int)book.Attribute("year")!;
     Console.WriteLine($"{title}: {year}");
 }
 ```
@@ -226,15 +226,15 @@ again, indented unless `SaveOptions.DisableFormatting` says otherwise:
 
 <!-- sample: samples/XDocuments.cs change -->
 ```csharp
-XElement first = doc.Root.Element("book");
-first.SetAttributeValue("year", 1966);
+XElement? first = doc.Root!.Element("book");
+first!.SetAttributeValue("year", 1966);
 first.Add(new XElement("author", "Frank Herbert"));
-XElement second = null;
-foreach (XElement book in doc.Root.Elements("book"))
-    if ((string)book.Attribute("id") == "2")
+XElement? second = null;
+foreach (XElement book in doc.Root!.Elements("book"))
+    if ((string?)book.Attribute("id") == "2")
         second = book;
-second.Remove();
-doc.Root.Add(new XElement("book",
+second!.Remove();
+doc.Root!.Add(new XElement("book",
     new XAttribute("id", 3),
     new XElement("title", "Emma")));
 Console.WriteLine(doc);
@@ -295,9 +295,9 @@ doc.LoadXml("""
       <book id="2" year="1949"><title>1984</title></book>
     </library>
     """);
-foreach (XmlElement book in doc.GetElementsByTagName("book"))
+foreach (XmlElement? book in doc.GetElementsByTagName("book"))
 {
-    string title = book["title"].InnerText;
+    string title = book!["title"]!.InnerText;
     Console.WriteLine($"{title}: {book.GetAttribute("year")}");
 }
 ```
@@ -313,17 +313,17 @@ node to another document takes `ImportNode`, which copies it.
 
 <!-- sample: samples/XmlDocuments.cs edit -->
 ```csharp
-XmlElement first = (XmlElement)doc.DocumentElement.FirstChild;
+XmlElement first = (XmlElement)doc.DocumentElement!.FirstChild!;
 first.SetAttribute("year", "1966");
 XmlElement author = doc.CreateElement("author");
 author.InnerText = "Frank Herbert";
 first.AppendChild(author);
-XmlNode second = first.NextSibling;
-doc.DocumentElement.RemoveChild(second);
+XmlNode? second = first.NextSibling;
+doc.DocumentElement!.RemoveChild(second!);
 XmlElement added = doc.CreateElement("book");
 added.SetAttribute("id", "3");
 added.InnerXml = "<title>Emma</title><note>&lt;new&gt;</note>";
-doc.DocumentElement.AppendChild(added);
+doc.DocumentElement!.AppendChild(added);
 Console.WriteLine(doc.OuterXml);
 ```
 

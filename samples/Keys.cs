@@ -24,12 +24,12 @@ public static class Program
         Console.Write(' ');
         Console.WriteLine(ulong.MaxValue);
         // docs:end
-        Console.WriteLine((object)null);
+        Console.WriteLine((object?)null);
         Console.WriteLine(-7L);
 
         // docs:read
         Console.Write("Your name? ");
-        string name = Console.ReadLine();
+        string? name = Console.ReadLine();
         Console.WriteLine($"Hello, {name}.");
         int c = Console.Read();
         Console.WriteLine($"Read: {(char)c}");

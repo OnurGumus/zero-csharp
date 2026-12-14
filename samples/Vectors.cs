@@ -81,7 +81,7 @@ public static class Program
     // fits a microcontroller's or a DOS program's heap.
     static readonly Arena s_lines = Arena.Create(16 * 1024);
 
-    static void Print(string what, string vector)
+    static void Print(string what, string? vector)
     {
         Console.Write("  ");
         Console.Write(what);
@@ -116,7 +116,7 @@ public static class Program
             Print(what, v.ToString());
     }
 
-    static void S(string what, string value) => Print(what, value);
+    static void S(string what, string? value) => Print(what, value);
     static void S(string what, bool value) => S(what, value ? "true" : "false");
 
     static void Ops128<T>(string name, T[] a, T[] b, bool integer) where T : struct

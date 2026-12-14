@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Globalization
 {
     // The names, patterns and separators dates are written with, as .NET's:
@@ -8,22 +9,23 @@ namespace System.Globalization
     // Calendar: the calendar is always the Gregorian one.
     public sealed class DateTimeFormatInfo : IFormatProvider
     {
-        private static DateTimeFormatInfo s_invariant;
+        private static DateTimeFormatInfo? s_invariant;
 
         private bool _isReadOnly;
         internal string _amDesignator = "AM", _pmDesignator = "PM", _dateSeparator = "/", _timeSeparator = ":";
         internal string _timeSpanDecimalSeparator = ".";
         internal string _shortDatePattern = DateTimeFormat.ShortDate, _longDatePattern = DateTimeFormat.LongDate;
         internal string _shortTimePattern = DateTimeFormat.ShortTime, _longTimePattern = DateTimeFormat.LongTime;
-        internal string _fullDateTimePattern = DateTimeFormat.FullDateTime, _monthDayPattern = DateTimeFormat.MonthDay;
+        internal string? _fullDateTimePattern = DateTimeFormat.FullDateTime;
+        internal string _monthDayPattern = DateTimeFormat.MonthDay;
         internal string _yearMonthPattern = DateTimeFormat.YearMonth;
-        internal string[] _dayNames, _abbreviatedDayNames, _shortestDayNames;
-        internal string[] _monthNames, _abbreviatedMonthNames, _monthGenitiveNames, _abbreviatedMonthGenitiveNames;
+        internal string[]? _dayNames, _abbreviatedDayNames, _shortestDayNames;
+        internal string[]? _monthNames, _abbreviatedMonthNames, _monthGenitiveNames, _abbreviatedMonthGenitiveNames;
         private DayOfWeek _firstDayOfWeek = DayOfWeek.Sunday;
         private CalendarWeekRule _calendarWeekRule = CalendarWeekRule.FirstDay;
         internal string _eraName = "A.D.", _abbreviatedEraName = "AD", _nativeCalendarName = "Gregorian Calendar";
         // A culture's own lists of patterns (null: the invariant culture's).
-        private string[] _shortDatePatterns, _longDatePatterns, _shortTimePatterns, _longTimePatterns, _yearMonthPatterns;
+        private string[]? _shortDatePatterns, _longDatePatterns, _shortTimePatterns, _longTimePatterns, _yearMonthPatterns;
 
         // A culture's own values (CultureData), and whether they may change.
         internal void SetData(DayOfWeek firstDayOfWeek, CalendarWeekRule rule, string eraName, string abbreviatedEraName, string nativeCalendarName,
@@ -88,7 +90,7 @@ namespace System.Globalization
         }
         public static DateTimeFormatInfo CurrentInfo => CultureInfo.CurrentCulture.DateTimeFormat;
 
-        public static DateTimeFormatInfo GetInstance(IFormatProvider provider)
+        public static DateTimeFormatInfo GetInstance(IFormatProvider? provider)
         {
             if (provider is CultureInfo culture)
                 return culture.DateTimeFormat;
@@ -146,7 +148,7 @@ namespace System.Globalization
             return copy;
         }
 
-        public object GetFormat(Type formatType) => formatType == typeof(DateTimeFormatInfo) ? this : null;
+        public object? GetFormat(Type formatType) => formatType == typeof(DateTimeFormatInfo) ? this : null;
 
         public bool IsReadOnly => _isReadOnly;
 

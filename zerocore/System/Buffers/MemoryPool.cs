@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Buffers;
 
 public interface IMemoryOwner<T> : IDisposable
@@ -28,7 +29,7 @@ public abstract class MemoryPool<T> : IDisposable
 
     sealed class Owner(int size) : IMemoryOwner<T>
     {
-        T[] _array = new T[size];
+        T[]? _array = new T[size];
         public Memory<T> Memory => _array ?? throw new ObjectDisposedException(nameof(Owner));
         public void Dispose() => _array = null;
     }

@@ -87,7 +87,7 @@ public static class Program
                     Console.WriteLine($"no, it's {a + b}");
                     // Kept until the end, so the string is built in `keep`, not in
                     // the buffer the next answer overwrites.
-                    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}"));
+                    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}")!);
                 }
                 // docs:end
                 break;

@@ -1,6 +1,7 @@
 // Channels belong to one fiber scheduler. FiberChannel owns the bounded
 // ring and parked fibers. Async operations wait as reusable tasks instead.
 // A zero-capacity channel pairs readers and writers directly, as in .NET 11.
+#nullable enable annotations
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
@@ -284,7 +285,7 @@ sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
     internal bool TryPeek(out T item)
     {
         if (_unbounded != null)
-            return _unbounded.TryPeek(out item);
+            return _unbounded.TryPeek(out item!);
         // A rendezvous has Count == 0 even when a pending writer can be read.
         if (Queue.TryPeek(out item))
             return true;
@@ -485,7 +486,7 @@ sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
     {
         if (_unbounded != null)
         {
-            bool read = _unbounded.TryDequeue(out value);
+            bool read = _unbounded.TryDequeue(out value!);
             if (read && Queue.IsClosed && _unbounded.Count == 0)
                 Drained();
             return read;

@@ -103,7 +103,7 @@ public static class Program
         Check("ticks waited for the sleep, and ran again after it", ticks <= 1 && after >= 15);
         Power.Sleep(TimeSpan.Zero);
         Check("Power.Sleep(0) returns", true);
-        Exception refused = Catch.Run(static () => Power.Sleep(TimeSpan.FromMilliseconds(-1)));
+        Exception? refused = Catch.Run(static () => Power.Sleep(TimeSpan.FromMilliseconds(-1)));
         Check("a negative time is refused", refused is ArgumentOutOfRangeException);
 
         // The button's pin still isolated, as after a reset: no press could

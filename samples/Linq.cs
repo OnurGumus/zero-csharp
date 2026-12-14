@@ -33,8 +33,8 @@ sealed class Person
 
 sealed class Alias : IEquatable<Alias>
 {
-    public bool Equals(Alias other) => false;
-    public override bool Equals(object other) => other is Alias || other is string s && s == "alias";
+    public bool Equals(Alias? other) => false;
+    public override bool Equals(object? other) => other is Alias || other is string s && s == "alias";
     public override int GetHashCode() => "alias".GetHashCode();
 }
 
@@ -53,7 +53,7 @@ interface IMap<in T, out TResult>
 
 sealed class TextMap : IMap<object, string>
 {
-    public string Map(object value) => value.ToString();
+    public string Map(object value) => value.ToString() ?? "";
 }
 
 sealed class Both : IMap<object, string>, IMap<string, object>
@@ -82,12 +82,12 @@ public static class Program
 
     static string Sign(double zero) => double.IsNegative(zero) ? "-0" : "+0";
 
-    static void Show(string name, string value) => Console.WriteLine($"{name}: {value ?? "null"}");
+    static void Show(string name, string? value) => Console.WriteLine($"{name}: {value ?? "null"}");
 
     // Zero mode can't box a T?: printed without.
     static void Show<T>(string name, T? value) where T : struct => Show(name, value.HasValue ? value.GetValueOrDefault().ToString() : "null");
 
-    static void Show(string name, object value) => Console.WriteLine($"{name}: {(value == null ? "null" : value.ToString())}");
+    static void Show(string name, object? value) => Console.WriteLine($"{name}: {(value == null ? "null" : value.ToString())}");
 
     // Notes that a lambda ran, with what.
     static T Log<T>(string what, T value)
@@ -148,7 +148,7 @@ public static class Program
         Show("SelectMany", new[] { "ab", "cde" }.SelectMany(s => s));
         Show("SelectMany with index", new[] { "ab", "cd" }.SelectMany((s, i) => s.Select(c => $"{c}{i}")));
         Show("SelectMany with result", s_people.Take(2).SelectMany(p => new[] { 1, 2 }, (p, n) => p.Name + n));
-        object[] mixed = [1, "two", 3, null, "four", 5L];
+        object?[] mixed = [1, "two", 3, null, "four", 5L];
         Show("OfType<string>", mixed.OfType<string>());
         Show("OfType<int>", mixed.OfType<int>());
         Show("Cast<int>", new object[] { 1, 2, 3 }.Cast<int>());

@@ -42,6 +42,7 @@
 // with more names times constraints than OpenSSL's limit (2^20), which OpenSSL
 // reports as an unspecified error, is refused the same way.
 
+#nullable enable annotations
 using System;
 using System.Security.Cryptography;
 
@@ -74,7 +75,7 @@ internal static class NameConstraints
         for (int i = count - 2; i >= 0; i--)
         {
             X509Certificate2 x = path[i];
-            byte[] subject = Canonical(x.SubjectEncoded);
+            byte[]? subject = Canonical(x.SubjectEncoded);
             if (i != 0 && subject != null && Canonical(x.IssuerEncoded) is byte[] issuer && Same(subject, issuer))
                 continue; // self-issued: not checked
             for (int j = count - 1; j > i; j--)
@@ -166,7 +167,7 @@ internal static class NameConstraints
             if (kind == DirectoryName)
             {
                 // [4] holds a Name, compared in canonical form as the subject is.
-                byte[] canonical = Canonical(value);
+                byte[]? canonical = Canonical(value);
                 r = canonical == null ? Result.BadSyntax : Match(kind, canonical, default, nc, bases);
             }
             else
@@ -194,7 +195,7 @@ internal static class NameConstraints
                 ReadOnlySpan<byte> value = attribute.ReadAny(out int tag, out _);
                 if (attribute.Failed || !DerReader.Same(oid, DistinguishedName.CommonName))
                     continue;
-                byte[] utf8 = ToUtf8(tag, value);
+                byte[]? utf8 = ToUtf8(tag, value);
                 if (utf8 == null)
                     return Result.BadSyntax;
                 int length = utf8.Length;
@@ -554,7 +555,7 @@ internal static class NameConstraints
     // UTF8String, trimmed, inner runs of spaces made one, ASCII lowercased; the
     // SETs one after the other, without the outer SEQUENCE. Null if the name
     // can't be read.
-    internal static byte[] Canonical(ReadOnlySpan<byte> name)
+    internal static byte[]? Canonical(ReadOnlySpan<byte> name)
     {
         DerReader outer = new DerReader(name);
         DerReader rdns = outer.ReadSequence();
@@ -584,7 +585,7 @@ internal static class NameConstraints
                 entry.Add(oid);
                 if (IsCanonicalKind(tag))
                 {
-                    byte[] text = ToUtf8(tag, value);
+                    byte[]? text = ToUtf8(tag, value);
                     if (text == null)
                         return null;
                     int length = Squeeze(text);
@@ -656,7 +657,7 @@ internal static class NameConstraints
 
     // ASN1_STRING_to_UTF8: one byte per character for the 8-bit kinds (as
     // Latin-1), two for BMPString, four for UniversalString. Null if it can't.
-    static byte[] ToUtf8(int tag, ReadOnlySpan<byte> value)
+    static byte[]? ToUtf8(int tag, ReadOnlySpan<byte> value)
     {
         if (tag == DerReader.Utf8String)
             return value.ToArray();

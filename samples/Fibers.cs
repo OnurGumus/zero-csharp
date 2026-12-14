@@ -31,10 +31,10 @@ public sealed class Stages
 
 public sealed class Transfer
 {
-    public Pipe Pipe;
+    public required Pipe Pipe;
     public int Sent, Received, Wrong, MostBuffered;
     public bool WriteRefused;
-    public System.IO.MemoryStream Copy;
+    public System.IO.MemoryStream? Copy;
 }
 
 public sealed class PingPong
@@ -176,7 +176,7 @@ public static class Program
 
         static UnfinishedConstructor()
         {
-            s_schedulerStarted.SetResult();
+            s_schedulerStarted!.SetResult();
             Fiber.Yield();
             s_value = 42;
         }
@@ -185,7 +185,7 @@ public static class Program
         internal static int Read() => s_value;
     }
 
-    static TaskCompletionSource s_schedulerStarted;
+    static TaskCompletionSource? s_schedulerStarted;
 
     // A constructor, run outside the fibers, that runs fibers itself: they
     // share its thread, so as in .NET they go on with the statics as they
@@ -207,8 +207,8 @@ public static class Program
         internal static int Read() => s_value;
     }
 
-    static Lazy<int> s_pumped;
-    static Exception s_pumpedError;
+    static Lazy<int>? s_pumped;
+    static Exception? s_pumpedError;
 
     // A task can return the scheduler to Main while its fiber is still
     // running a factory or constructor. Main cannot spin on that fiber.
@@ -265,7 +265,7 @@ public static class Program
         // A factory, likewise: .NET's Lazy throws for the same thread.
         s_pumped = new Lazy<int>(static () =>
         {
-            Fiber.Spawn(0, static _ => s_pumpedError = Catch.Run(static () => { int unused = s_pumped.Value; }));
+            Fiber.Spawn(0, static _ => s_pumpedError = Catch.Run(static () => { int unused = s_pumped!.Value; }));
             Fiber.Run();
             return 42;
         });
@@ -486,7 +486,7 @@ public static class Program
             for (int i = 0; i < 10; i++)
                 output.Write("0123456789"u8);
         });
-        Fiber.Spawn(streamed, static t => t.Pipe.AsStream().CopyTo(t.Copy));
+        Fiber.Spawn(streamed, static t => t.Pipe.AsStream().CopyTo(t.Copy!));
         Fiber.Run();
         // docs:end
         Check("streamed 100 bytes", streamed.Copy.Length == 100 && streamed.Copy.AsSpan()[99] == (byte)'9');

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -19,7 +20,7 @@ namespace System
         // An object is equal only to itself, its hash is its address (objects
         // never move), and with no type names there is nothing better to
         // print than "object".
-        public virtual bool Equals(object obj) => (object)this == obj;
+        public virtual bool Equals(object? obj) => (object)this == obj;
 
         public virtual int GetHashCode()
         {
@@ -32,9 +33,9 @@ namespace System
 
         public Type GetType() => Type.Of(m_pEEType);
 
-        public static bool ReferenceEquals(object a, object b) => a == b;
+        public static bool ReferenceEquals(object? a, object? b) => a == b;
 
-        public static bool Equals(object a, object b) => a == b || (a != null && b != null && a.Equals(b));
+        public static bool Equals(object? a, object? b) => a == b || (a != null && b != null && a.Equals(b));
     }
 
     // A struct is equal to another of the same type whose fields are equal, as
@@ -70,7 +71,7 @@ namespace System
             return UseFastHelper;
         }
 
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             if (obj == null || obj.m_pEEType != m_pEEType)
                 return false;
@@ -176,7 +177,7 @@ namespace System
         private struct OwnEquals
         {
             public int Value;
-            public override bool Equals(object obj) => obj is OwnEquals other && other.Value == Value;
+            public override bool Equals(object? obj) => obj is OwnEquals other && other.Value == Value;
         }
 #pragma warning restore CS0659
 
@@ -470,12 +471,12 @@ namespace System
 
         public static implicit operator T?(T value) => new T?(value);
 
-        public static explicit operator T(T? value) => value.Value;
+        public static explicit operator T(T? value) => value!.Value;
 
         // .NET's overrides. Without them, calling one would box the Nullable
         // itself, which zero mode refuses. These call T's, on a copy of the
         // value boxed on the stack (Boxes), where .NET boxes it on the heap.
-        public override bool Equals(object other)
+        public override bool Equals(object? other)
         {
             if (!hasValue)
                 return other == null;
@@ -517,15 +518,15 @@ namespace System
     // creating and invoking delegates.
     public abstract class Delegate
     {
-        private object _firstParameter;
-        private object _helperObject;
+        private object? _firstParameter;
+        private object? _helperObject;
         private nint _extraFunctionPointerOrData;
         private nint _functionPointer;
 
         /// <summary>The object an instance method is called on, or the first
         /// argument a closed static delegate binds; null for a static method
         /// (as .NET).</summary>
-        public object Target => _firstParameter == (object)this ? _helperObject : _firstParameter;
+        public object? Target => _firstParameter == (object)this ? _helperObject : _firstParameter;
 
         // A delegate to an instance method: call _functionPointer with _firstParameter as `this`.
         private void InitializeClosedInstance(object firstParameter, nint functionPointer)

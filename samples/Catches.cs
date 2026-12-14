@@ -101,19 +101,19 @@ public static class Program
     static object Boxed(object value) => value;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] Objects() => Words;
-    static readonly object[] Things = [null];
+    static readonly object[] Things = [null!];
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] RealObjects() => Things;
-    static readonly string[][] WordRows = [null];
+    static readonly string[][] WordRows = [null!];
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[][] Rows() => WordRows;
     static readonly string[] TwoWords = ["a", "b"];
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] Pair() => TwoWords;
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static int[] NoNumbers() => null;
+    static int[]? NoNumbers() => null;
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string NoText() => null;
+    static string? NoText() => null;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int[] NoItems() => [];
@@ -122,7 +122,7 @@ public static class Program
     static readonly int[] s_amounts = [120, 40];
     static readonly Arena s_arena = Arena.Create();
 
-    static bool IsNoElements(Exception e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
+    static bool IsNoElements(Exception? e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
 
     static bool SyntaxError(string pattern, RegexParseError error, int offset)
         => Catch.Run(() => Regex.Create(s_arena, pattern)) is RegexParseException ex
@@ -134,9 +134,9 @@ public static class Program
     static int s_after;
 
     // A request that runs over its arena's budget: what it threw.
-    static Exception OverBudget(Arena request)
+    static Exception? OverBudget(Arena request)
     {
-        Exception error = Catch.Run(ref request, static (ref Arena a) =>
+        Exception? error = Catch.Run(ref request, static (ref Arena a) =>
         {
             // SAFETY: nothing made in the scope is used after the Reset
             unsafe
@@ -170,7 +170,7 @@ public static class Program
 
     // docs:copy
     // Copies a file. A failure is one to report and go on from.
-    static Exception Copy(string from, string to) => Catch.Run(() =>
+    static Exception? Copy(string from, string to) => Catch.Run(() =>
     {
         using var source = new FileStream(from, FileMode.Open, FileAccess.Read);
         using var target = new FileStream(to, FileMode.Create);
@@ -190,7 +190,7 @@ public static class Program
         int failed = 0;
         while (failed < limit)
         {
-            Exception error = Catch.Run(ref attempts, static (ref Arena a) =>
+            Exception? error = Catch.Run(ref attempts, static (ref Arena a) =>
             {
                 // SAFETY: nothing made in the scope is used after the Reset
                 unsafe
@@ -209,7 +209,7 @@ public static class Program
     // docs:end
 
     // docs:defer
-    static Exception WithSlot(SemaphoreSlim slots, Action work) =>
+    static Exception? WithSlot(SemaphoreSlim slots, Action work) =>
         Catch.Run(() =>
         {
             slots.Wait();
@@ -223,7 +223,7 @@ public static class Program
     static void DeferredCleanup()
     {
         var slots = new SemaphoreSlim(1, 1);
-        Exception failure = WithSlot(slots, static () => throw new IOException("send"));
+        Exception? failure = WithSlot(slots, static () => throw new IOException("send"));
         Check(failure is IOException && slots.CurrentCount == 1
             && WithSlot(slots, static () => { }) == null && slots.CurrentCount == 1,
             "a semaphore slot comes back once after failure or success");
@@ -234,7 +234,7 @@ public static class Program
         int order = 0;
         var original = new IOException("original");
         Catch.Deferred expired = default;
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             if (!Catch.TryDefer(() => order = order * 10 + 1, out expired))
                 throw new Exception("missing recovery scope");
@@ -277,8 +277,8 @@ public static class Program
         });
         Check(error == original && order == 101 && !expired.Cancel(),
             "nested calls forget successful registrations and unwind only their own");
-        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException
-            && Catch.Run(() => Catch.TryDefer(null, out _))
+        Check(Catch.Run(() => Catch.Defer(null!)) is ArgumentNullException
+            && Catch.Run(() => Catch.TryDefer(null!, out _))
                 is ArgumentNullException { ParamName: "cleanup" },
             "Defer rejects a null callback");
 
@@ -328,7 +328,7 @@ public static class Program
 
         order = 0;
         var source = new TaskCompletionSource<int>();
-        Task<Exception> pending = Catch.RunAsync(() =>
+        Task<Exception?> pending = Catch.RunAsync(() =>
         {
             Catch.Defer(() => order++);
             return source.Task;
@@ -350,7 +350,7 @@ public static class Program
             await second.Task.ConfigureAwait(false);
             throw original;
         });
-        Exception other = Task.Run(() => Catch.Run(() => first.SetResult(1))).Result;
+        Exception? other = Task.Run(() => Catch.Run(() => first.SetResult(1))).Result;
         second.SetResult(2);
         Check(other == null && pending.Result == original && order == 1,
             "an inline continuation keeps its own cleanup across two waits");
@@ -364,7 +364,7 @@ public static class Program
         Arena.ScratchMaxCapacity = 1;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            Exception failure = Catch.Run(static () => Arena.Scratch(static s => { }));
+            Exception? failure = Catch.Run(static () => Arena.Scratch(static s => { }));
             if (!(failure is OutOfMemoryException))
                 Environment.FailFast("expected scratch initialization to fail");
             Arena.AssertNoLeaks();
@@ -379,16 +379,16 @@ public static class Program
 
         // A throw deep down comes back here, and nothing in between runs.
         s_after = 0;
-        Exception e = Catch.Run(() => Deep(3, "deep"));
+        Exception? e = Catch.Run(() => Deep(3, "deep"));
         Check(e is InvalidOperationException && e.Message == "deep" && s_after == 0,
             "a throw three calls down comes back, skipping the rest of each call");
 
         // Rethrown, it goes to the next Catch.Run out.
-        Exception inner = null;
-        Exception outer = Catch.Run(() =>
+        Exception? inner = null;
+        Exception? outer = Catch.Run(() =>
         {
             inner = Catch.Run(() => throw new ArgumentException("first"));
-            throw inner;
+            throw inner!;
         });
         Check(inner is ArgumentException && outer == inner, "rethrown, an exception goes to the Catch.Run around");
 
@@ -412,7 +412,7 @@ public static class Program
         Check(e != null && list.Count == 5 && list[0] == 0 && list[4] == 4, "a throw out of a Sort's comparison leaves the list usable");
 
         // throw null throws a NullReferenceException, as in .NET.
-        e = Catch.Run(static () => throw null);
+        e = Catch.Run(static () => throw null!);
         Check(e is NullReferenceException, "throw null throws a NullReferenceException");
 
         // .NET's argument checks, with its messages.
@@ -452,7 +452,7 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "and a range past an array's end");
         e = Catch.Run(static () => { ReadOnlySpan<int> all = Numbers; all.CopyTo(stackalloc int[Opaque(2)]); });
         Check(e is ArgumentException, "a CopyTo into a shorter span throws ArgumentException");
-        e = Catch.Run(static () => { Numbers[0] = NoNumbers()[0..1].Length; });
+        e = Catch.Run(static () => { Numbers[0] = NoNumbers()![0..1].Length; });
         Check(e is ArgumentNullException, "a range of a null array throws ArgumentNullException");
 
         e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(3)]; });
@@ -463,7 +463,7 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "Substring start past the end throws ArgumentOutOfRangeException");
         e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(2)..1].Length; });
         Check(e is ArgumentOutOfRangeException, "a reversed string range throws ArgumentOutOfRangeException");
-        e = Catch.Run(static () => { Numbers[0] = new string((char[])null, 0, 0).Length; });
+        e = Catch.Run(static () => { Numbers[0] = new string((char[])null!, 0, 0).Length; });
         Check(e is ArgumentNullException, "new string with a range on a null array throws ArgumentNullException");
         e = Catch.Run(static () => { Numbers[0] = new string(new[] { 'a' }, Opaque(1), 1).Length; });
         Check(e is ArgumentOutOfRangeException, "new string with an array range past the end throws ArgumentOutOfRangeException");
@@ -506,13 +506,13 @@ public static class Program
         InvalidInputs();
 
         // Null arguments, as .NET.
-        e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
+        e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()!).Length; });
         Check(e is ArgumentNullException, "Convert.FromHexString(null) throws ArgumentNullException");
-        e = Catch.Run(static () => { Numbers[0] = Convert.FromBase64String(NoText()).Length; });
+        e = Catch.Run(static () => { Numbers[0] = Convert.FromBase64String(NoText()!).Length; });
         Check(e is ArgumentNullException, "and so does Convert.FromBase64String(null)");
-        e = Catch.Run(static () => { Words[0] = Environment.GetEnvironmentVariable(NoText()); });
+        e = Catch.Run(static () => { Words[0] = Environment.GetEnvironmentVariable(NoText()!)!; });
         Check(e is ArgumentNullException, "and Environment.GetEnvironmentVariable(null)");
-        e = Catch.Run(static () => { Numbers[0] = Comparer<int>.Create(null).Compare(1, 2); });
+        e = Catch.Run(static () => { Numbers[0] = Comparer<int>.Create(null!).Compare(1, 2); });
         Check(e is ArgumentNullException, "and Comparer.Create(null)");
         e = Catch.Run(static () => { Numbers[0] = Comparer<object>.Default.Compare(Boxed(new object()), new object()); });
         Check(e is ArgumentException && e.Message == "At least one object must implement IComparable.",
@@ -672,9 +672,9 @@ public static class Program
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => { Numbers[0] = Math.Abs(int.MinValue + Opaque(0)); });
         Check(e is OverflowException, "and so does Math.Abs of int.MinValue, as on .NET");
-        Exception e64 = Catch.Run(static () => { Numbers[0] = (int)Math.Abs(long.MinValue + Opaque(0)); });
-        Exception e16 = Catch.Run(static () => { Numbers[0] = Math.Abs((short)(short.MinValue + Opaque(0))); });
-        Exception e8 = Catch.Run(static () => { Numbers[0] = Math.Abs((sbyte)(sbyte.MinValue + Opaque(0))); });
+        Exception? e64 = Catch.Run(static () => { Numbers[0] = (int)Math.Abs(long.MinValue + Opaque(0)); });
+        Exception? e16 = Catch.Run(static () => { Numbers[0] = Math.Abs((short)(short.MinValue + Opaque(0))); });
+        Exception? e8 = Catch.Run(static () => { Numbers[0] = Math.Abs((sbyte)(sbyte.MinValue + Opaque(0))); });
         Check(e64 is OverflowException && e16 is OverflowException && e8 is OverflowException,
             "and of long, short and sbyte MinValue");
         nint native = Math.Abs(nint.MinValue + 1 + Opaque(0));
@@ -725,7 +725,7 @@ public static class Program
         e = Catch.Run(() => Convert.ToHexStringLower(four, 0, -1));
         Check(e is ArgumentOutOfRangeException && e.Message == "length ('-1') must be a non-negative value. (Parameter 'length')\nActual value was -1.",
             "and a negative length");
-        e = Catch.Run(() => Convert.ToHexString((byte[])null));
+        e = Catch.Run(() => Convert.ToHexString((byte[])null!));
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'inArray')",
             "and a null array");
 
@@ -741,8 +741,8 @@ public static class Program
             reader.Destroy();
         }
         Check(e is IOException && !lazy.IsValueCreated, "a Lazy whose factory threw has no value");
-        Exception again = Catch.Run(() => lazy.Value, out int ignored);
-        Check(ReferenceEquals(e, again) && again.Message == "not yet" && tries == 1,
+        Exception? again = Catch.Run(() => lazy.Value, out int ignored);
+        Check(ReferenceEquals(e, again) && again?.Message == "not yet" && tries == 1,
             "and its next read rethrows the same exception");
 
         // State by ref, without a closure; what changed before the throw stays.
@@ -773,7 +773,7 @@ public static class Program
         // why (Linux, macOS, Windows), the exact type; elsewhere an IOException.
         bool says = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
         e = Catch.Run(() => File.ReadAllText("no-such-file.tmp"));
-        Check(e is FileNotFoundException f && f.FileName.EndsWith("no-such-file.tmp")
+        Check(e is FileNotFoundException f && f.FileName?.EndsWith("no-such-file.tmp") == true
             && e.Message.StartsWith("Could not find file '") && e.Message.EndsWith("no-such-file.tmp'."),
             "File.ReadAllText of a missing file throws FileNotFoundException");
         e = Catch.Run(() => File.ReadAllBytes("no-such-dir/x.tmp"));
@@ -802,7 +802,7 @@ public static class Program
         e = Catch.Run(() => File.ReadAllText(""));
         Check(e is ArgumentException && e.Message == "The value cannot be an empty string. (Parameter 'path')",
             "an empty path throws ArgumentException");
-        e = Catch.Run(() => File.WriteAllBytes("x.tmp", (byte[])null));
+        e = Catch.Run(() => File.WriteAllBytes("x.tmp", (byte[])null!));
         Check(e is ArgumentNullException, "null bytes throw ArgumentNullException");
 
         // MemoryMarshal refuses types with references, and too few bytes.
@@ -824,7 +824,7 @@ public static class Program
         // runs. The object finds itself closed at its next use, and what it
         // held in its buffer is lost, as when a stream is never disposed.
         const string Path = "catches.tmp";
-        FileStream kept = null;
+        FileStream? kept = null;
         e = Catch.Run(() =>
         {
             using var file = new FileStream(Path, FileMode.Create, FileAccess.Write);
@@ -836,16 +836,16 @@ public static class Program
         });
         Check(e is IOException && kept != null && !kept.CanWrite, "a file opened inside is closed after a throw");
         Check(Length(Path) == 3, "what was flushed is in it; what was still buffered isn't");
-        e = Catch.Run(() => kept.WriteByte(6));
+        e = Catch.Run(() => kept!.WriteByte(6));
         Check(e is ObjectDisposedException, "using the stream afterwards throws, as for a disposed one");
-        kept.Dispose();
+        kept!.Dispose();
         Check(Length(Path) == 3, "and disposing it then does nothing");
 
         // Catch.Keep: a file opened inside that should outlive a failure.
         // docs:keep
         // A log opened at its first line, wherever that is written from:
         // kept, it stays open when the work around it fails.
-        FileStream log = null;
+        FileStream? log = null;
         e = Catch.Run(() =>
         {
             log = new FileStream("catches.log", FileMode.Create);
@@ -853,7 +853,7 @@ public static class Program
             log.WriteByte((byte)'1');
             throw new IOException("the work failed");
         });
-        log.WriteByte((byte)'2'); // still open
+        log!.WriteByte((byte)'2'); // still open
         log.Dispose();
         // docs:end
         Check(e is IOException && Length("catches.log") == 2, "a kept file stays open after a throw, buffer and all");
@@ -862,16 +862,16 @@ public static class Program
         // A throw while a write still runs on the I/O thread (lib/FileAsync.cs):
         // Catch.Run leaves the closing to the write, which closes the file
         // when it's done, rather than pull it from under that thread.
-        FileStream writing = null;
-        System.Threading.Tasks.Task pending = null;
+        FileStream? writing = null;
+        System.Threading.Tasks.Task? pending = null;
         e = Catch.Run(() =>
         {
             writing = new FileStream("catches-async.tmp", FileMode.Create, FileAccess.Write, FileShare.Read, 0);
             pending = writing.WriteAsync(new byte[AsyncWriteSize]).AsTask();
             throw new IOException("while writing");
         });
-        pending.Wait();
-        Check(e is IOException && pending.IsCompletedSuccessfully && !writing.CanWrite && Length("catches-async.tmp") == AsyncWriteSize,
+        pending!.Wait();
+        Check(e is IOException && pending.IsCompletedSuccessfully && !writing!.CanWrite && Length("catches-async.tmp") == AsyncWriteSize,
             "a file in use on the I/O thread is closed once its write is done");
         File.Delete("catches-async.tmp");
 
@@ -961,14 +961,14 @@ public static class Program
         Check(e is IOException, "a file closed before the throw is left alone");
 
         // Opened inside a callback that returns, kept: still open.
-        e = Catch.Run(() => new FileStream(Path, FileMode.Open, FileAccess.Read), out FileStream open);
-        Check(e == null && open.CanRead, "a file a callback returns stays open");
-        open.Dispose();
+        e = Catch.Run(() => new FileStream(Path, FileMode.Open, FileAccess.Read), out FileStream? open);
+        Check(e == null && open!.CanRead, "a file a callback returns stays open");
+        open!.Dispose();
 
         // The example: a copy that fails is reported, not fatal.
         int failedCopies = 0;
         // docs:report
-        Exception error = Copy("no-such-file", "copy.tmp");
+        Exception? error = Copy("no-such-file", "copy.tmp");
         if (error is IOException)
             failedCopies++;  // count it, report it, and go on
         else if (error != null)
@@ -998,7 +998,7 @@ public static class Program
         // tracing keeps it after the exception's fields).
         Arena copySource = Arena.Create();
         Arena copyTarget = Arena.Create();
-        Exception caughtError, copiedError;
+        Exception? caughtError, copiedError;
         // The compiler caches this delegate. Only the exception and its
         // message should be allocated in the source arena.
         Action fail = static () => throw new InvalidOperationException(new string('m', 6));
@@ -1007,7 +1007,7 @@ public static class Program
         unsafe { copyScope = copySource.AllocateObjectsHere(); }
         using (copyScope)
             caughtError = Catch.Run(fail);
-        string trace = caughtError.StackTrace;
+        string? trace = caughtError!.StackTrace;
         // SAFETY: the copy lives in copyTarget, which outlives this method's use.
         unsafe { copyScope = copyTarget.AllocateObjectsHere(); }
         using (copyScope)
@@ -1083,7 +1083,7 @@ public static class Program
         int failures = 0;
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            Exception failure = Catch.Run(ref work, static (ref Arena a) =>
+            Exception? failure = Catch.Run(ref work, static (ref Arena a) =>
             {
                 Span<int> numbers;
                 // SAFETY: not used after the Reset below
@@ -1117,7 +1117,7 @@ public static class Program
         // that, the code after it couldn't make anything.)
         // docs:budget
         Arena request = Arena.Create(1024, maxCapacity: 4096);
-        Exception tooBig = Catch.Run(ref request, static (ref Arena a) =>
+        Exception? tooBig = Catch.Run(ref request, static (ref Arena a) =>
         {
             // SAFETY: nothing made in the scope is used after the Reset
             unsafe
@@ -1147,10 +1147,10 @@ public static class Program
             using (half.SetMemory.AllocateObjectsHere())
                 half.Set = new HashSet<int>();
         }
-        Exception tableOut = Catch.Run(ref half, static (ref HalfMade h) => h.Table.EnsureCapacity(1000));
-        Exception setOut = Catch.Run(ref half, static (ref HalfMade h) => h.Set.EnsureCapacity(1000));
+        Exception? tableOut = Catch.Run(ref half, static (ref HalfMade h) => h.Table.EnsureCapacity(1000));
+        Exception? setOut = Catch.Run(ref half, static (ref HalfMade h) => h.Set.EnsureCapacity(1000));
         bool halfUsable = false;
-        Exception afterHalf = Catch.Run(ref half, (ref HalfMade h) =>
+        Exception? afterHalf = Catch.Run(ref half, (ref HalfMade h) =>
         {
             bool empty = h.Table.Count == 0 && !h.Table.ContainsKey(1) && h.Set.Count == 0 && !h.Set.Contains(1);
             h.Table.Add(1, 2);
@@ -1241,7 +1241,7 @@ public static class Program
         // A Dispose of a copy kept outside then does nothing: what the scope
         // made stays until the arena is reset, as above.
         var gone = new Abandoned { Frame = Arena.Create(1024) };
-        Exception abandoned = Catch.Run(ref gone, static (ref Abandoned g) =>
+        Exception? abandoned = Catch.Run(ref gone, static (ref Abandoned g) =>
         {
             unsafe { g.Scope = g.Frame.OpenObjectScope(); } // SAFETY: nothing from it is kept
             Opaque(new int[4].Length);
@@ -1346,7 +1346,7 @@ public static class Program
         Check(clean == 100 && !anyHeld, "and six taken and left in a Catch.Run that returns, 100 times");
 
         // Fibers: each has its own Catch.Run, even across a yield.
-        string first = null, second = null;
+        string? first = null, second = null;
         Fiber.Spawn(0, _ => { first = Catch.Run(() => { Fiber.Yield(); throw new IOException("one"); })?.Message; });
         Fiber.Spawn(0, _ => { second = Catch.Run(() => { Fiber.Yield(); Fiber.Yield(); throw new IOException("two"); })?.Message; });
         Fiber.Run();
@@ -1439,23 +1439,23 @@ public static class Program
         Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Aggregate(static (a, b) => a * b))), "Aggregate without a seed over no items throws");
         Check(Catch.Run(static () => Longs().AsQuery().Average()) is OverflowException, "Average of longs whose sum overflows throws");
         Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
-        Exception duplicate = Catch.Run(static () => s_amounts.AsQuery().ToDictionary(s_arena, static n => n % 2));
+        Exception? duplicate = Catch.Run(static () => s_amounts.AsQuery().ToDictionary(s_arena, static n => n % 2));
         Check(duplicate is ArgumentException && duplicate.Message == "An item with the same key has already been added. Key: 0", "ToDictionary throws on a key that comes twice");
         // A key selector that throws while the query sorts: the query is left
         // with no items, not half-made ones.
         var sorted = s_amounts.AsQuery().OrderBy(s_arena, static n => n > 100 ? throw new InvalidOperationException("no key") : n);
-        Exception noKey = Catch.Run(ref sorted, static (ref q) => q.MoveNext());
+        Exception? noKey = Catch.Run(ref sorted, static (ref q) => q.MoveNext());
         Check(noKey is InvalidOperationException && !sorted.MoveNext(), "an OrderBy whose key selector threw has no items left");
 
         // string's argument checks (zerocore's ThrowHelpers.Fail) throw .NET's
         // exceptions, with .NET's messages, under Catch.Run.
-        string abc = Opaque(1) == 1 ? "abc" : null;
-        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        string? abc = Opaque(1) == 1 ? "abc" : null;
+        e = Catch.Run(() => abc!.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
         Check(e is ArgumentOutOfRangeException, "string.LastIndexOf ignoring case refuses startIndex == Length");
-        Check(abc.LastIndexOf('c', 3, 4, StringComparison.CurrentCulture) == 2, "string.LastIndexOf in a culture takes startIndex == Length");
+        Check(abc!.LastIndexOf('c', 3, 4, StringComparison.CurrentCulture) == 2, "string.LastIndexOf in a culture takes startIndex == Length");
         e = Catch.Run(() => abc.IndexOf('a', 4));
         Check(e is ArgumentOutOfRangeException && e.Message.StartsWith("Index was out of range."), "string.IndexOf refuses a start past the end");
-        e = Catch.Run(() => abc.Contains((string)null));
+        e = Catch.Run(() => abc.Contains((string)null!));
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'value')", "string.Contains(null) throws ArgumentNullException");
         // .NET 11's messages for these checks, with the value that was wrong.
         e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), -1));
@@ -1485,7 +1485,7 @@ public static class Program
 
         // The parameter an argument exception names, and the value that was
         // out of range, as .NET keeps them.
-        string badArgument = null;
+        string? badArgument = null;
         e = Catch.Run(() => ArgumentNullException.ThrowIfNull(NoText()));
         Check(e is ArgumentNullException { ParamName: "NoText()" }, "ArgumentNullException.ParamName is the argument's expression");
         // docs:param-name
@@ -1506,7 +1506,7 @@ public static class Program
         e = Catch.Run(() => abc.IndexOf('a', Opaque(5), StringComparison.OrdinalIgnoreCase));
         Check(e is ArgumentOutOfRangeException { ParamName: "startIndex", ActualValue: int and 5 },
             "string.IndexOf ignoring case keeps an int ActualValue, as .NET does");
-        e = Catch.Run(() => Convert.FromHexString(NoText()));
+        e = Catch.Run(() => Convert.FromHexString(NoText()!));
         Check(e is ArgumentNullException { ParamName: "s" } && e.Message == "Value cannot be null. (Parameter 's')",
             "Convert.FromHexString(null) names s, as .NET does");
         e = Catch.Run(() => abc.ToCharArray(Opaque(5), 0));
@@ -1539,17 +1539,17 @@ public static class Program
         s_partsLeft = false;
         Check(Contract.Exists(Counted(), n => n == 1) && s_partsLeft,
             "Contract.Exists disposes the enumerator it stopped early");
-        e = Catch.Run(() => Contract.ForAll(5, 1, null));
+        e = Catch.Run(() => Contract.ForAll(5, 1, null!));
         Check(e is ArgumentException and not ArgumentNullException
             && e.Message == "fromInclusive must be less than or equal to toExclusive.",
             "Contract.ForAll checks a reversed range before a null predicate, as .NET does");
-        e = Catch.Run(() => Contract.Exists(1, 1, null));
+        e = Catch.Run(() => Contract.Exists(1, 1, null!));
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'predicate')",
             "Contract.Exists names a null predicate");
-        e = Catch.Run(() => Contract.ForAll<int>(null, null));
+        e = Catch.Run(() => Contract.ForAll<int>(null!, null!));
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'collection')",
             "Contract.ForAll checks the collection first");
-        e = Catch.Run(() => Contract.Exists(Numbers, null));
+        e = Catch.Run(() => Contract.Exists(Numbers, null!));
         Check(e is ArgumentNullException
             && e.Message == "Value cannot be null. (Parameter 'predicate')",
             "Contract.Exists over a collection names a null predicate");
@@ -1560,7 +1560,7 @@ public static class Program
 
     static void InvalidInputs()
     {
-        Exception e = Catch.Run(static () => Convert.FromHexString("abc"));
+        Exception? e = Catch.Run(static () => Convert.FromHexString("abc"));
         Check(e is FormatException && e.Message == "The input is not a valid hex string as its length is not a multiple of 2.",
             "FromHexString rejects an odd length");
         e = Catch.Run(static () => Convert.FromHexString("xz"));

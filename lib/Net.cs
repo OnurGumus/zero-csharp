@@ -13,6 +13,7 @@
 // be wrong. Dns asks the system (getaddrinfo), on a thread of its own when
 // called from a fiber or async, so the other fibers and tasks run meanwhile.
 
+#nullable enable annotations
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
@@ -29,7 +30,7 @@ public abstract class EndPoint
 public class IPAddress
 {
     readonly uint _v4;          // IPv4: a.b.c.d is a << 24 | b << 16 | c << 8 | d
-    readonly ushort[] _v6;      // IPv6: the eight 16-bit groups; null for IPv4
+    readonly ushort[]? _v6;      // IPv6: the eight 16-bit groups; null for IPv4
     long _scopeId;
 
     /// <summary>0.0.0.0: every IPv4 address of this machine, to bind to.</summary>
@@ -191,13 +192,13 @@ public class IPAddress
     /// <summary>Parses an address. Invalid text throws FormatException. Use TryParse for input.</summary>
     public static IPAddress Parse(ReadOnlySpan<char> ipSpan)
     {
-        if (!TryParse(ipSpan, out IPAddress address))
+        if (!TryParse(ipSpan, out IPAddress? address))
             throw new FormatException("IPAddress: not a valid IP address");
         return address;
     }
 
     /// <summary>Parses an address: 192.168.0.1, ::1, fe80::1%2... False if the text isn't one.</summary>
-    public static bool TryParse(string ipString, out IPAddress address)
+    public static bool TryParse(string ipString, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
     {
         if (ipString == null)
         {
@@ -208,7 +209,7 @@ public class IPAddress
     }
 
     /// <summary>Parses an address: 192.168.0.1, ::1, fe80::1%2... False if the text isn't one.</summary>
-    public static bool TryParse(ReadOnlySpan<char> ipSpan, out IPAddress address)
+    public static bool TryParse(ReadOnlySpan<char> ipSpan, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
     {
         address = null;
         if (ipSpan.IndexOf(':') < 0)
@@ -304,7 +305,7 @@ public class IPAddress
     }
 
     /// <summary>Whether <paramref name="comparand"/> is the same address (and scope).</summary>
-    public override bool Equals(object comparand)
+    public override bool Equals(object? comparand)
     {
         if (comparand is not IPAddress other || (other._v6 == null) != (_v6 == null))
             return false;
@@ -313,7 +314,7 @@ public class IPAddress
         if (_scopeId != other._scopeId)
             return false;
         for (int i = 0; i < 8; i++)
-            if (_v6[i] != other._v6[i])
+            if (_v6[i] != other._v6![i])
                 return false;
         return true;
     }
@@ -507,7 +508,7 @@ public class IPEndPoint : EndPoint
     /// <summary>The largest port, 65535.</summary>
     public const int MaxPort = 65535;
 
-    IPAddress _address;
+    IPAddress _address = null!; // Both constructors set Address.
     int _port;
 
     /// <summary>An endpoint for the address and port.</summary>
@@ -553,7 +554,7 @@ public class IPEndPoint : EndPoint
     }
 
     /// <summary>Parses "address:port" or "[ipv6]:port"; false if the text isn't one.</summary>
-    public static bool TryParse(ReadOnlySpan<char> s, out IPEndPoint result)
+    public static bool TryParse(ReadOnlySpan<char> s, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result)
     {
         result = null;
         int colon = s.LastIndexOf(':');
@@ -580,7 +581,7 @@ public class IPEndPoint : EndPoint
             if (!ParsePort(s.Slice(colon + 1), out port))
                 return false;
         }
-        if (!IPAddress.TryParse(host, out IPAddress address))
+        if (!IPAddress.TryParse(host, out IPAddress? address))
             return false;
         result = new IPEndPoint(address, (int)port);
         return true;
@@ -591,7 +592,7 @@ public class IPEndPoint : EndPoint
     {
         if (s == null)
             throw new ArgumentNullException(nameof(s));
-        if (!TryParse(s.AsSpan(), out IPEndPoint result))
+        if (!TryParse(s.AsSpan(), out IPEndPoint? result))
             throw new FormatException("IPEndPoint: not a valid endpoint");
         return result;
     }
@@ -611,7 +612,7 @@ public class IPEndPoint : EndPoint
     }
 
     /// <summary>Whether <paramref name="comparand"/> is the same address and port.</summary>
-    public override bool Equals(object comparand)
+    public override bool Equals(object? comparand)
         => comparand is IPEndPoint other && other._port == _port && other._address.Equals(_address);
 
     /// <inheritdoc/>
@@ -628,7 +629,7 @@ public static class Dns
     /// </summary>
     public static IPAddress[] GetHostAddresses(string hostNameOrAddress)
     {
-        if (!TryGetHostAddresses(hostNameOrAddress, out IPAddress[] addresses, out SocketError error))
+        if (!TryGetHostAddresses(hostNameOrAddress, out IPAddress[]? addresses, out SocketError error))
             throw new SocketException((int)error);
         return addresses;
     }
@@ -639,11 +640,11 @@ public static class Dns
     /// answer), NoData... In a fiber, the other fibers run while the
     /// system's resolver works, on a thread of its own.
     /// </summary>
-    public static bool TryGetHostAddresses(string hostNameOrAddress, out IPAddress[] addresses, out SocketError error)
+    public static bool TryGetHostAddresses(string hostNameOrAddress, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress[]? addresses, out SocketError error)
     {
         if (hostNameOrAddress == null)
             throw new ArgumentNullException(nameof(hostNameOrAddress));
-        if (IPAddress.TryParse(hostNameOrAddress, out IPAddress literal))
+        if (IPAddress.TryParse(hostNameOrAddress, out IPAddress? literal))
         {
             addresses = new[] { literal };
             error = SocketError.Success;
@@ -671,7 +672,7 @@ public static class Dns
             throw new ArgumentNullException(nameof(hostNameOrAddress));
         if (cancellationToken.IsCancellationRequested)
             return System.Threading.Tasks.Task.FromCanceled<IPAddress[]>(cancellationToken);
-        if (IPAddress.TryParse(hostNameOrAddress, out IPAddress literal))
+        if (IPAddress.TryParse(hostNameOrAddress, out IPAddress? literal))
             return System.Threading.Tasks.Task.FromResult(new[] { literal });
         return SocketNative.ResolveAsync(hostNameOrAddress).WaitAsync(cancellationToken);
     }

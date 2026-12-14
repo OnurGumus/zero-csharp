@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System
 {
     // A date with no time of day: the number of days since 0001-01-01, with
@@ -59,7 +60,7 @@ namespace System
 
         public int CompareTo(DateOnly value) => _dayNumber.CompareTo(value._dayNumber);
 
-        public int CompareTo(object value)
+        public int CompareTo(object? value)
         {
             if (value == null)
                 return 1;
@@ -69,17 +70,17 @@ namespace System
         }
 
         public bool Equals(DateOnly value) => _dayNumber == value._dayNumber;
-        public override bool Equals(object value) => value is DateOnly other && _dayNumber == other._dayNumber;
+        public override bool Equals(object? value) => value is DateOnly other && _dayNumber == other._dayNumber;
         public override int GetHashCode() => _dayNumber;
 
         public override string ToString() => DateTimeFormat.FormatDate(this, null);
-        public string ToString(string format) => DateTimeFormat.FormatDate(this, format);
-        public string ToString(IFormatProvider provider) => DateTimeFormat.FormatDate(this, null, provider);
-        public string ToString(string format, IFormatProvider provider) => DateTimeFormat.FormatDate(this, format, provider);
+        public string ToString(string? format) => DateTimeFormat.FormatDate(this, format);
+        public string ToString(IFormatProvider? provider) => DateTimeFormat.FormatDate(this, null, provider);
+        public string ToString(string? format, IFormatProvider? provider) => DateTimeFormat.FormatDate(this, format, provider);
         public string ToLongDateString() => DateTimeFormat.FormatDate(this, "D");
         public string ToShortDateString() => DateTimeFormat.FormatDate(this, "d");
 
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
             => DateTimeFormat.TryFormatDate(this, destination, out charsWritten, format, provider);
     }
 
@@ -208,7 +209,7 @@ namespace System
 
         public int CompareTo(TimeOnly value) => _ticks.CompareTo(value._ticks);
 
-        public int CompareTo(object value)
+        public int CompareTo(object? value)
         {
             if (value == null)
                 return 1;
@@ -218,7 +219,7 @@ namespace System
         }
 
         public bool Equals(TimeOnly value) => _ticks == value._ticks;
-        public override bool Equals(object value) => value is TimeOnly other && _ticks == other._ticks;
+        public override bool Equals(object? value) => value is TimeOnly other && _ticks == other._ticks;
 
         public override int GetHashCode()
         {
@@ -227,13 +228,13 @@ namespace System
         }
 
         public override string ToString() => DateTimeFormat.FormatTime(this, null);
-        public string ToString(string format) => DateTimeFormat.FormatTime(this, format);
-        public string ToString(IFormatProvider provider) => DateTimeFormat.FormatTime(this, null, provider);
-        public string ToString(string format, IFormatProvider provider) => DateTimeFormat.FormatTime(this, format, provider);
+        public string ToString(string? format) => DateTimeFormat.FormatTime(this, format);
+        public string ToString(IFormatProvider? provider) => DateTimeFormat.FormatTime(this, null, provider);
+        public string ToString(string? format, IFormatProvider? provider) => DateTimeFormat.FormatTime(this, format, provider);
         public string ToLongTimeString() => DateTimeFormat.FormatTime(this, "T");
         public string ToShortTimeString() => DateTimeFormat.FormatTime(this, "t");
 
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
             => DateTimeFormat.TryFormatTime(this, destination, out charsWritten, format, provider);
     }
 }

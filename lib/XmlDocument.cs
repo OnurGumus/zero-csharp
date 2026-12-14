@@ -4218,7 +4218,7 @@ namespace System.Xml
             child = container.FirstChild;
         }
 
-        object IEnumerator.Current
+        object? IEnumerator.Current
         {
             get
             {
@@ -4250,7 +4250,7 @@ namespace System.Xml
         {
         }
 
-        object IEnumerator.Current
+        object? IEnumerator.Current
         {
             get
             {

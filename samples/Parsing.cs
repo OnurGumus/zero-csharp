@@ -87,7 +87,7 @@ public static class Program
         Check("TryParse", int.TryParse("12345", out int parsed) && parsed == 12345);
         Check("not a number", !int.TryParse("12a", out parsed) && parsed == 0);
         Check("too large", !int.TryParse("2147483648", out parsed));
-        Check("null", !int.TryParse((string)null, out parsed));
+        Check("null", !int.TryParse((string?)null, out parsed));
         // docs:end
 
         Check("long.MinValue", long.Parse(T("-9223372036854775808")) == long.MinValue);

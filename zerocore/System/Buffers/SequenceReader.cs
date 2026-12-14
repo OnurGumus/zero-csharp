@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Buffers;
 
 /// <summary>A forward cursor over a sequence. Empty segments are skipped.</summary>
@@ -36,7 +37,7 @@ public ref struct SequenceReader<T> where T : IEquatable<T>
 
     public readonly bool TryPeek(out T value)
     {
-        if (End) { value = default; return false; }
+        if (End) { value = default!; return false; }
         value = CurrentSpan[CurrentSpanIndex];
         return true;
     }
@@ -97,7 +98,7 @@ public ref struct SequenceReader<T> where T : IEquatable<T>
     public readonly bool TryPeek(long offset, out T value)
     {
         if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
-        if (offset >= Remaining) { value = default; return false; }
+        if (offset >= Remaining) { value = default!; return false; }
         var scan = this;
         scan.Advance(offset);
         return scan.TryPeek(out value);

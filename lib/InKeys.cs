@@ -15,6 +15,7 @@
 // a key is the next character of the input, and escape sequences in it are
 // keys too, as on .NET for Unix.
 
+#nullable enable annotations
 using System;
 using System.Runtime.InteropServices;
 
@@ -290,7 +291,7 @@ public static partial class In
     }
 
     /// <summary>The next line as a new string, without its line ending, or null at the end of input.</summary>
-    internal static string ReadLineString()
+    internal static string? ReadLineString()
     {
         Out.Flush();
         if (s_lowSurrogate == '\0' && Peek() < 0)

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Globalization;
 
 namespace System
@@ -21,7 +22,7 @@ namespace System
         // program without one keeps the invariant culture's built in.
         internal abstract class DateCulture
         {
-            internal abstract DateTimeFormatInfo InfoFor(IFormatProvider provider);
+            internal abstract DateTimeFormatInfo? InfoFor(IFormatProvider? provider);
             internal abstract string FullPattern(DateTimeFormatInfo info);
             internal abstract string OffsetPattern(DateTimeFormatInfo info);
             internal abstract string[] Patterns(DateTimeFormatInfo info, char format);
@@ -30,7 +31,7 @@ namespace System
 
         private sealed class CultureDates : DateCulture
         {
-            internal override DateTimeFormatInfo InfoFor(IFormatProvider provider)
+            internal override DateTimeFormatInfo? InfoFor(IFormatProvider? provider)
             {
                 DateTimeFormatInfo info = DateTimeFormatInfo.GetInstance(provider);
                 return ReferenceEquals(info, DateTimeFormatInfo.InvariantInfo) ? null : info;
@@ -44,10 +45,10 @@ namespace System
             // January" puts it) next to a day number, when it has one.
             internal override string MonthName(DateTimeFormatInfo info, int month, bool abbreviated, ReadOnlySpan<char> format, int index, int length)
             {
-                string[] names = abbreviated ? info._abbreviatedMonthNames : info._monthNames;
+                string[] names = abbreviated ? info._abbreviatedMonthNames! : info._monthNames!;
                 if (IsGenitive(format, index, length))
                 {
-                    string[] forms = abbreviated ? info._abbreviatedMonthGenitiveNames : info._monthGenitiveNames;
+                    string[] forms = abbreviated ? info._abbreviatedMonthGenitiveNames! : info._monthGenitiveNames!;
                     bool differ = false;
                     for (int k = 0; k < 12 && !differ; k++)
                         differ = forms[k] != names[k];
@@ -84,7 +85,7 @@ namespace System
             }
         }
 
-        private static DateCulture s_culture;
+        private static DateCulture? s_culture;
 
         internal static void UseCultures()
         {
@@ -94,7 +95,7 @@ namespace System
         }
 
         // The names and patterns for a provider: null for the invariant ones.
-        internal static DateTimeFormatInfo InfoFor(IFormatProvider provider) => s_culture == null ? null : s_culture.InfoFor(provider);
+        internal static DateTimeFormatInfo? InfoFor(IFormatProvider? provider) => s_culture == null ? null : s_culture!.InfoFor(provider);
 
         private const string InvalidString = "Input string was not in a correct format.";
 
@@ -140,7 +141,7 @@ namespace System
             public int Length;
             private char _last;
             // Names and patterns of your own, or null for the invariant ones.
-            public DateTimeFormatInfo Info;
+            public DateTimeFormatInfo? Info;
 
             public Writer(Span<char> buffer)
             {
@@ -227,31 +228,31 @@ namespace System
 
         // ---- entry points ----
 
-        internal static string Format(DateTime value, string format, TimeSpan offset, IFormatProvider provider = null)
+        internal static string Format(DateTime value, string? format, TimeSpan offset, IFormatProvider? provider = null)
             => ToText(What.DateTime, value.Ticks, value, offset.Ticks, format == null ? default : Number.AsSpan(format), InfoFor(provider));
 
-        internal static bool TryFormat(DateTime value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, TimeSpan offset, IFormatProvider provider = null)
+        internal static bool TryFormat(DateTime value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, TimeSpan offset, IFormatProvider? provider = null)
             => Try(What.DateTime, value, offset.Ticks, format, destination, out charsWritten, InfoFor(provider));
 
-        internal static string FormatDate(DateOnly value, string format, IFormatProvider provider = null)
+        internal static string FormatDate(DateOnly value, string? format, IFormatProvider? provider = null)
             => ToText(What.Date, value.DayNumber * TimeSpan.TicksPerDay, new DateTime(value.DayNumber * TimeSpan.TicksPerDay), NullOffset.Ticks, format == null ? default : Number.AsSpan(format), InfoFor(provider));
 
-        internal static bool TryFormatDate(DateOnly value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider = null)
+        internal static bool TryFormatDate(DateOnly value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider = null)
             => Try(What.Date, new DateTime(value.DayNumber * TimeSpan.TicksPerDay), NullOffset.Ticks, format, destination, out charsWritten, InfoFor(provider));
 
-        internal static string FormatTime(TimeOnly value, string format, IFormatProvider provider = null)
+        internal static string FormatTime(TimeOnly value, string? format, IFormatProvider? provider = null)
             => ToText(What.Time, value.Ticks, new DateTime(value.Ticks), NullOffset.Ticks, format == null ? default : Number.AsSpan(format), InfoFor(provider));
 
-        internal static bool TryFormatTime(TimeOnly value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider = null)
+        internal static bool TryFormatTime(TimeOnly value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider = null)
             => Try(What.Time, new DateTime(value.Ticks), NullOffset.Ticks, format, destination, out charsWritten, InfoFor(provider));
 
-        internal static string FormatTimeSpan(TimeSpan value, string format, IFormatProvider provider = null)
+        internal static string FormatTimeSpan(TimeSpan value, string? format, IFormatProvider? provider = null)
         {
             ReadOnlySpan<char> specifier = format == null ? default : Number.AsSpan(format);
             return ToText(What.Interval, value.Ticks, default, 0, specifier, null, IntervalDecimalSeparator(specifier, provider));
         }
 
-        internal static bool TryFormatTimeSpan(TimeSpan value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        internal static bool TryFormatTimeSpan(TimeSpan value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             Writer w = new Writer(destination);
             WriteInterval(ref w, value.Ticks, format, IntervalDecimalSeparator(format, provider));
@@ -260,12 +261,12 @@ namespace System
 
         // Only g/G read the culture's decimal separator, through its date-time
         // data, not through a possibly customized NumberFormatInfo.
-        private static string IntervalDecimalSeparator(ReadOnlySpan<char> format, IFormatProvider provider)
+        private static string IntervalDecimalSeparator(ReadOnlySpan<char> format, IFormatProvider? provider)
             => format.Length == 1 && (format[0] == 'g' || format[0] == 'G')
                 ? InfoFor(provider)?._timeSpanDecimalSeparator ?? "."
                 : ".";
 
-        private static bool Try(What what, DateTime value, long offset, ReadOnlySpan<char> format, Span<char> destination, out int charsWritten, DateTimeFormatInfo info)
+        private static bool Try(What what, DateTime value, long offset, ReadOnlySpan<char> format, Span<char> destination, out int charsWritten, DateTimeFormatInfo? info)
         {
             Writer w = new Writer(destination) { Info = info };
             Write(ref w, what, value, offset, format, true);
@@ -283,7 +284,7 @@ namespace System
             return false;
         }
 
-        private static string ToText(What what, long ticks, DateTime value, long offset, ReadOnlySpan<char> format, DateTimeFormatInfo info, string intervalDecimalSeparator = null)
+        private static string ToText(What what, long ticks, DateTime value, long offset, ReadOnlySpan<char> format, DateTimeFormatInfo? info, string? intervalDecimalSeparator = null)
         {
             char* stack = stackalloc char[64];
             Writer w = new Writer(new Span<char>(stack, 64)) { Info = info };
@@ -368,7 +369,7 @@ namespace System
                 }
             }
 
-            DateTimeFormatInfo info = w.Info;
+            DateTimeFormatInfo? info = w.Info;
             if (format.Length == 0)
             {
                 if (!isOffset)
@@ -377,14 +378,14 @@ namespace System
                     format = Number.AsSpan("MM/dd/yyyy HH:mm:ss zzz");
                 else
                 {
-                    Custom(ref w, value, s_culture.OffsetPattern(info), offset);
+                    Custom(ref w, value, s_culture!.OffsetPattern(info), offset);
                     return;
                 }
             }
 
             if (format.Length == 1)
             {
-                string pattern;
+                string? pattern;
                 switch (format[0])
                 {
                     case 'o':
@@ -405,7 +406,7 @@ namespace System
                     case 'U':
                         if (isOffset)
                             throw new FormatException(InvalidString);
-                        Custom(ref w, value.ToUniversalTime(), info == null ? FullDateTime : s_culture.FullPattern(info), offset);
+                        Custom(ref w, value.ToUniversalTime(), info == null ? FullDateTime : s_culture!.FullPattern(info), offset);
                         return;
                     case 's':
                         Invariant(ref w, value, Sortable, offset);
@@ -413,7 +414,7 @@ namespace System
                     case 'd': pattern = info == null ? ShortDate : info._shortDatePattern; break;
                     case 'D': pattern = info == null ? LongDate : info._longDatePattern; break;
                     case 'f': pattern = info == null ? LongDate + " " + ShortTime : info._longDatePattern + " " + info._shortTimePattern; break;
-                    case 'F': pattern = info == null ? FullDateTime : s_culture.FullPattern(info); break;
+                    case 'F': pattern = info == null ? FullDateTime : s_culture!.FullPattern(info); break;
                     case 'g': pattern = info == null ? ShortDate + " " + ShortTime : info._shortDatePattern + " " + info._shortTimePattern; break;
                     case 'G': pattern = info == null ? ShortDate + " " + LongTime : info._shortDatePattern + " " + info._longTimePattern; break;
                     case 'm':
@@ -465,7 +466,7 @@ namespace System
             }
         }
 
-        private static FormatException Unspecific(ReadOnlySpan<char> format, string type, bool isTry, FormatException otherwise)
+        private static FormatException Unspecific(ReadOnlySpan<char> format, string type, bool isTry, FormatException? otherwise)
             => isTry ? new FormatException("String '" + Text(format) + "' contains parts which are not specific to the " + type + ".")
                 : otherwise ?? new FormatException(InvalidString);
 
@@ -564,7 +565,7 @@ namespace System
         // "o", "r", "s", "u": the invariant culture's, whatever the provider.
         private static void Invariant(ref Writer w, DateTime value, string format, long offset)
         {
-            DateTimeFormatInfo info = w.Info;
+            DateTimeFormatInfo? info = w.Info;
             w.Info = null;
             Custom(ref w, value, Number.AsSpan(format), offset);
             w.Info = info;
@@ -660,7 +661,7 @@ namespace System
                             if (w.Info == null)
                                 w.Add(length == 3 ? AbbreviatedDayName(dayOfWeek) : DayName(dayOfWeek));
                             else
-                                w.Add(length == 3 ? w.Info._abbreviatedDayNames[dayOfWeek] : w.Info._dayNames[dayOfWeek]);
+                                w.Add(length == 3 ? w.Info._abbreviatedDayNames![dayOfWeek] : w.Info._dayNames![dayOfWeek]);
                         }
                         timeOnly = false;
                         break;
@@ -671,7 +672,7 @@ namespace System
                         else if (w.Info == null)
                             w.Add(length == 3 ? AbbreviatedMonthName(month) : MonthName(month));
                         else
-                            w.Add(s_culture.MonthName(w.Info, month, length == 3, format, i, length));
+                            w.Add(s_culture!.MonthName(w.Info, month, length == 3, format, i, length));
                         timeOnly = false;
                         break;
                     case 'y':
@@ -805,7 +806,7 @@ namespace System
 
         // ---- TimeSpan ----
 
-        private static void WriteInterval(ref Writer w, long ticks, ReadOnlySpan<char> format, string decimalSeparator)
+        private static void WriteInterval(ref Writer w, long ticks, ReadOnlySpan<char> format, string? decimalSeparator)
         {
             if (format.Length == 0)
                 format = Number.AsSpan("c");
@@ -826,7 +827,7 @@ namespace System
 
         // c: [-][d.]hh:mm:ss[.fffffff]; g: [-][d:]h:mm:ss[.FFFFFFF];
         // G: [-]d:hh:mm:ss.fffffff.
-        private static void IntervalStandard(ref Writer w, long ticks, char format, string decimalSeparator)
+        private static void IntervalStandard(ref Writer w, long ticks, char format, string? decimalSeparator)
         {
             ulong value = Magnitude(ticks);
             if (ticks < 0)
@@ -846,12 +847,12 @@ namespace System
             w.Digits(rest / TimeSpan.TicksPerSecond % 60, 2);
             if (format == 'G')
             {
-                w.Add(decimalSeparator);
+                w.Add(decimalSeparator!);
                 w.Digits(fraction, 7);
             }
             else if (fraction != 0)
             {
-                w.Add(decimalSeparator);
+                w.Add(decimalSeparator!);
                 int digits = 7;
                 if (format == 'g')
                 {
@@ -974,7 +975,7 @@ namespace System
 
         private const string StandardFormats = "dDfFgGmMoOrRstTuUyY";
 
-        internal static string[] AllFormats(DateTime value, char format, IFormatProvider provider = null)
+        internal static string[] AllFormats(DateTime value, char format, IFormatProvider? provider = null)
         {
             if (format != '\0')
                 return FormatsFor(value, format, provider);
@@ -992,7 +993,7 @@ namespace System
             return all;
         }
 
-        private static string[] FormatsFor(DateTime value, char format, IFormatProvider provider)
+        private static string[] FormatsFor(DateTime value, char format, IFormatProvider? provider)
         {
             switch (format)
             {
@@ -1005,8 +1006,8 @@ namespace System
                     return new[] { Format(value, format.ToString(), NullOffset, provider) };
                 case 'd': case 'D': case 'f': case 'F': case 'g': case 'G':
                 case 'm': case 'M': case 't': case 'T': case 'y': case 'Y': case 'U':
-                    DateTimeFormatInfo info = InfoFor(provider);
-                    string[] patterns = info == null ? Patterns(format) : s_culture.Patterns(info, format);
+                    DateTimeFormatInfo? info = InfoFor(provider);
+                    string[] patterns = info == null ? Patterns(format) : s_culture!.Patterns(info, format);
                     DateTime target = format == 'U' ? value.ToUniversalTime() : value;
                     string[] results = new string[patterns.Length];
                     for (int i = 0; i < patterns.Length; i++)

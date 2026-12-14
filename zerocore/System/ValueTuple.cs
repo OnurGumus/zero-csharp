@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
@@ -48,7 +49,7 @@ namespace System
         public bool Equals(ValueTuple<T1> other)
             => EqualityComparer<T1>.Default.Equals(Item1, other.Item1);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -63,7 +64,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -95,7 +96,7 @@ namespace System
             => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
                 && EqualityComparer<T2>.Default.Equals(Item2, other.Item2);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -114,7 +115,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -150,7 +151,7 @@ namespace System
                 && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
                 && EqualityComparer<T3>.Default.Equals(Item3, other.Item3);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2, T3> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -173,7 +174,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -213,7 +214,7 @@ namespace System
                 && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
                 && EqualityComparer<T4>.Default.Equals(Item4, other.Item4);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2, T3, T4> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -240,7 +241,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -284,7 +285,7 @@ namespace System
                 && EqualityComparer<T4>.Default.Equals(Item4, other.Item4)
                 && EqualityComparer<T5>.Default.Equals(Item5, other.Item5);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2, T3, T4, T5> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -315,7 +316,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -363,7 +364,7 @@ namespace System
                 && EqualityComparer<T5>.Default.Equals(Item5, other.Item5)
                 && EqualityComparer<T6>.Default.Equals(Item6, other.Item6);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -398,7 +399,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -450,7 +451,7 @@ namespace System
                 && EqualityComparer<T6>.Default.Equals(Item6, other.Item6)
                 && EqualityComparer<T7>.Default.Equals(Item7, other.Item7);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -489,7 +490,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;
@@ -550,7 +551,7 @@ namespace System
                 && EqualityComparer<T7>.Default.Equals(Item7, other.Item7)
                 && EqualityComparer<TRest>.Default.Equals(Rest, other.Rest);
 
-        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> other && Equals(other);
+        public override bool Equals(object? obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -593,7 +594,7 @@ namespace System
         }
 
         // Null goes first, as .NET's; another type is an error.
-        public int CompareTo(object other)
+        public int CompareTo(object? other)
         {
             if (other == null)
                 return 1;

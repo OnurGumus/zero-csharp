@@ -60,6 +60,7 @@
 // Destroy() are the dangerous operations, so they are marked unsafe: the
 // caller promises that nothing still points at the memory they free.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -396,8 +397,8 @@ public partial struct Arena
     // Not inlined: the leak report counts it as the one frame between the
     // program and its Add.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
-        nuint maxCapacity = 0, [CallerMemberName] string member = null, [CallerLineNumber] int line = 0)
+    public static Arena Create(nuint blockSize = 4096, string? name = null, bool throwOnOutOfMemory = false,
+        nuint maxCapacity = 0, [CallerMemberName] string? member = null, [CallerLineNumber] int line = 0)
     {
         if (GuardsFromBuild)
             ApplyBuildGuards();
@@ -451,7 +452,7 @@ public partial struct Arena
 #if ZERO_DOTNET
             state->Name = Kept.Address(name); // real .NET: a GC handle, since the GC moves strings
 #else
-            state->Name = Unsafe.As<string, nint>(ref name);
+            state->Name = Unsafe.As<string?, nint>(ref name);
 #endif
             state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
@@ -511,7 +512,7 @@ public partial struct Arena
     static unsafe void CreateFailed(State* state)
     {
         bool throws;
-        string named;
+        string? named;
         unsafe
         {
             // SAFETY: Create's live state, freed here and not used after.
@@ -548,7 +549,7 @@ public partial struct Arena
     /// allocated from it. For stackalloc, that means the arena must not be used
     /// after the method that allocated the buffer returns.
     /// </safety>
-    public static unsafe Arena FromBuffer(void* memory, nuint size, string name = null, bool throwOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(void* memory, nuint size, string? name = null, bool throwOnOutOfMemory = false)
     {
         if (GuardsFromBuild)
             ApplyBuildGuards();
@@ -583,7 +584,7 @@ public partial struct Arena
 #if ZERO_DOTNET
             state->Name = Kept.Address(name); // real .NET: a GC handle, since the GC moves strings
 #else
-            state->Name = Unsafe.As<string, nint>(ref name);
+            state->Name = Unsafe.As<string?, nint>(ref name);
 #endif
             state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
@@ -606,8 +607,8 @@ public partial struct Arena
 #if ZERO_DOTNET
     /// <summary>FromBuffer over an array, which real .NET's GC would move: pinned until Destroy.</summary>
     /// <safety>As for FromBuffer(void*, nuint), and the arena must be destroyed to let the array go.</safety>
-    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool throwOnOutOfMemory = false,
-        [CallerMemberName] string member = null, [CallerLineNumber] int line = 0)
+    public static unsafe Arena FromBuffer(byte[] buffer, string? name = null, bool throwOnOutOfMemory = false,
+        [CallerMemberName] string? member = null, [CallerLineNumber] int line = 0)
     {
         if (buffer == null)
             return default;
@@ -648,7 +649,7 @@ public partial struct Arena
     /// plain array is not: the GC moves the array and the arena keeps writing
     /// where it was.
     /// </safety>
-    public static unsafe Arena FromBuffer(Span<byte> buffer, string name = null, bool throwOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(Span<byte> buffer, string? name = null, bool throwOnOutOfMemory = false)
     {
         unsafe
         {
@@ -739,7 +740,7 @@ public partial struct Arena
     }
 
     /// <summary>The name given to Create, or null.</summary>
-    public string Name
+    public string? Name
     {
         get
         {
@@ -1317,7 +1318,7 @@ public partial struct Arena
     {
         if (default(T) != null)
             return false; // a value type
-        object obj = value;
+        object? obj = value;
         if (obj == null)
             return false;
         unsafe
@@ -1508,7 +1509,7 @@ public partial struct Arena
     }
 
     // A copy of text made by that allocator.
-    internal static string CopyStringWith(AllocatorSetting setting, string text)
+    internal static string? CopyStringWith(AllocatorSetting setting, string text)
     {
         if (text == null)
             return null;
@@ -1549,7 +1550,8 @@ public partial struct Arena
         /// using (objects) { name = objects.CopyOut(first + " " + last); }
         /// </code>
         /// </summary>
-        public readonly string CopyOut(string text)
+        [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
+        public readonly string? CopyOut(string? text)
         {
             if (!Open || !ScopeRecords.IsOpen(Record, Generation))
                 Environment.FailFast("Arena.ObjectScope.CopyOut: the scope is closed");
@@ -1600,13 +1602,13 @@ public partial struct Arena
     // nothing sets it, the reads fold to null and the class drops out.
     internal static class QueuedWork
     {
-        internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+        internal static delegate*<byte*, byte*, string?> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
 #if !ZERO_DOTNET
-        internal static delegate*<byte*, byte*, string> s_observers;
-        internal static delegate*<byte*, byte*, string> s_deferred;
+        internal static delegate*<byte*, byte*, string?> s_observers;
+        internal static delegate*<byte*, byte*, string?> s_deferred;
 #endif
-        internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
-        internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
+        internal static delegate*<byte*, byte*, string?> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
+        internal static delegate*<byte*, byte*, string?> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
 
 #if !ZERO_DOTNET
@@ -1732,7 +1734,7 @@ public partial struct Arena
             }
         }
 
-        static string WaitingInto(byte* start, byte* end)
+        static string? WaitingInto(byte* start, byte* end)
         {
             unsafe
             {
@@ -1786,12 +1788,12 @@ public partial struct Arena
                     Fail(state, name + ": a static field points at an object it is about to free: a lambda that captures "
                         + "nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).");
 #if !ZERO_DOTNET
-                string local = start < end ? System.Runtime.ObjectAllocator.FlowReferInto(start, end) : null;
+                string? local = start < end ? System.Runtime.ObjectAllocator.FlowReferInto(start, end) : null;
                 if (local != null)
                     Fail(state, name + ": " + local + " points at an object it is about to free. Restore the previous value and finish child work before the scope ends.");
 #endif
                 // Each set by the first use of what it looks at.
-                string work = null;
+                string? work = null;
                 if (start < end && QueuedWork.s_into != null)
                     work = QueuedWork.s_into(start, end);
 #if !ZERO_DOTNET
@@ -1799,7 +1801,7 @@ public partial struct Arena
                     work = QueuedWork.s_observers(start, end);
                 if (start < end && QueuedWork.s_deferred != null)
                 {
-                    string problem = QueuedWork.s_deferred(start, end);
+                    string? problem = QueuedWork.s_deferred(start, end);
                     if (problem != null)
                         Fail(state, name + problem);
                 }
@@ -1837,7 +1839,7 @@ public partial struct Arena
         unsafe
         {
             // SAFETY: the state is live (see above) and its blocks are read, not written.
-            string name = NameOf(state);
+            string? name = NameOf(state);
             Out.Write("Arena");
             if (name != null)
             {
@@ -2039,7 +2041,7 @@ public partial struct Arena
     // How many handles KeepObject has out (dotnet/'s checks).
     internal int KeptHandleCount { get { unsafe { return _state == null ? 0 : _state->HandleCount; } } } // SAFETY: a created arena's state
 
-    internal nint KeepObject(object value)
+    internal nint KeepObject(object? value)
     {
         State* state = _state;
         if (value is null || state == null)
@@ -2262,14 +2264,14 @@ public partial struct Arena
         return block;
     }
 
-    static unsafe string NameOf(State* state)
+    static unsafe string? NameOf(State* state)
     {
         // SAFETY: Name holds null or the address of the string given to Create,
         // which the caller keeps alive. In zero mode a reference is its address.
 #if ZERO_DOTNET
-        unsafe { return (string)Kept.Object(state->Name); }
+        unsafe { return (string?)Kept.Object(state->Name); }
 #else
-        unsafe { return Unsafe.As<nint, string>(ref state->Name); }
+        unsafe { return Unsafe.As<nint, string?>(ref state->Name); }
 #endif
     }
 
@@ -2617,7 +2619,7 @@ public partial struct Arena
     // Ends the program, saying first which arena it was if that one has a name.
     static unsafe void Fail(State* state, string message)
     {
-        string name;
+        string? name;
         unsafe { name = NameOf(state); } // SAFETY: callers pass a live state.
         FailNamed(name, message);
     }
@@ -2625,7 +2627,7 @@ public partial struct Arena
     // The same with the name already read (the state may be gone). Out of
     // line: each inlined copy cost the C64 some 150 bytes.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static void FailNamed(string name, string message)
+    static void FailNamed(string? name, string message)
     {
         if (name != null)
         {

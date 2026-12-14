@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System
 {
     // A length of time, in ticks of 100 ns, with .NET's members, results and
@@ -272,7 +273,7 @@ namespace System
         public static int Compare(TimeSpan t1, TimeSpan t2) => t1._ticks.CompareTo(t2._ticks);
         public int CompareTo(TimeSpan value) => _ticks.CompareTo(value._ticks);
 
-        public int CompareTo(object value)
+        public int CompareTo(object? value)
         {
             if (value == null)
                 return 1;
@@ -283,15 +284,15 @@ namespace System
 
         public static bool Equals(TimeSpan t1, TimeSpan t2) => t1._ticks == t2._ticks;
         public bool Equals(TimeSpan obj) => _ticks == obj._ticks;
-        public override bool Equals(object value) => value is TimeSpan other && _ticks == other._ticks;
+        public override bool Equals(object? value) => value is TimeSpan other && _ticks == other._ticks;
         public override int GetHashCode() => _ticks.GetHashCode();
 
         /// <summary>[-][d.]hh:mm:ss[.fffffff], as .NET's "c" format.</summary>
         public override string ToString() => DateTimeFormat.FormatTimeSpan(this, null);
-        public string ToString(string format) => DateTimeFormat.FormatTimeSpan(this, format);
-        public string ToString(string format, IFormatProvider formatProvider) => DateTimeFormat.FormatTimeSpan(this, format, formatProvider);
+        public string ToString(string? format) => DateTimeFormat.FormatTimeSpan(this, format);
+        public string ToString(string? format, IFormatProvider? formatProvider) => DateTimeFormat.FormatTimeSpan(this, format, formatProvider);
 
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider formatProvider = null)
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? formatProvider = null)
             => DateTimeFormat.TryFormatTimeSpan(this, destination, out charsWritten, format, formatProvider);
     }
 }

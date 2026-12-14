@@ -50,7 +50,7 @@ public static class Program
         {
             if (text.Length > 0)
                 text.Append(' ');
-            object o = item;
+            object? o = item;
             text.Append(o == null ? "null" : o.ToString());
         }
         return text.ToString();
@@ -74,11 +74,11 @@ public static class Program
     // something that changes the collection it compares for.
     sealed class ActingComparer : IEqualityComparer<int>
     {
-        public Action Action;
+        public Action? Action;
 
         public bool Equals(int x, int y)
         {
-            Action action = Action;
+            Action? action = Action;
             Action = null;
             action?.Invoke();
             return x == y;
@@ -90,11 +90,11 @@ public static class Program
     // A value whose first Equals makes its dictionary grow.
     sealed class GrowingValue
     {
-        public Dictionary<int, GrowingValue> Owner;
+        public Dictionary<int, GrowingValue>? Owner;
 
-        public override bool Equals(object other)
+        public override bool Equals(object? other)
         {
-            Dictionary<int, GrowingValue> owner = Owner;
+            Dictionary<int, GrowingValue>? owner = Owner;
             Owner = null;
             owner?.EnsureCapacity(50);
             return ReferenceEquals(this, other);
@@ -277,7 +277,7 @@ public static class Program
     }
 
     // Non-generic, as for an IEnumerable: the third value again after Reset.
-    static object ResetValues(Dictionary<string, int> d)
+    static object? ResetValues(Dictionary<string, int> d)
     {
         IEnumerator e = ((IEnumerable)d.Values).GetEnumerator();
         e.MoveNext();
@@ -299,7 +299,7 @@ public static class Program
         return e.MoveNext() + " " + e.Current;
     }
 
-    static int Trimmed<TKey, TValue>(Dictionary<TKey, TValue> d)
+    static int Trimmed<TKey, TValue>(Dictionary<TKey, TValue> d) where TKey : notnull
     {
         d.TrimExcess();
         return d.Capacity;
@@ -434,7 +434,7 @@ public static class Program
         string[] lines = { "a b a c", "x y x x", "b b c c" };
         nuint empty = requests.Used;
         bool emptiedEachTime = true;
-        List<string> kept = null;
+        List<string>? kept = null;
         for (int round = 0; round < 300; round++)
         {
             string line = lines[round % lines.Length];
@@ -470,9 +470,9 @@ public static class Program
             emptiedEachTime &= requests.Used == empty;
         }
         Check("each round gives back everything it made", emptiedEachTime);
-        Same("the copy outlives the scope", "b x2 c x2", Join(kept));
+        Same("the copy outlives the scope", "b x2 c x2", Join(kept!));
         unsafe { requests.Destroy(); } // SAFETY: nothing from it is used
-        Same("and its arena", "b x2 c x2", Join(kept));
+        Same("and its arena", "b x2 c x2", Join(kept!));
         Section("ordinary code in an object scope");
     }
 

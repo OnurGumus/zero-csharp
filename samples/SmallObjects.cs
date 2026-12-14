@@ -56,7 +56,7 @@ public interface IBox<T> { T Value { get; } }
 
 public class Box<T> : IBox<T>
 {
-    public T Item;
+    public T Item = default!;
     public T Value => Item;
 }
 
@@ -117,7 +117,8 @@ public static class Program
     static bool s_never;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static object Opaque(object o) => s_never ? null : o;
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(o))]
+    static object? Opaque(object? o) => s_never ? null! : o;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int Opaque(int value) => s_never ? 0 : value;
@@ -147,7 +148,7 @@ public static class Program
 
     static int Apply(Func<int, int> f, int x) => f(x);
 
-    static int TotalArea(object[] items)
+    static int TotalArea(object?[] items)
     {
         int total = 0;
         for (int i = 0; i < items.Length; i++)
@@ -164,13 +165,13 @@ public static class Program
         object circle = Opaque(new Circle { Radius = 2 });
         object rect = Opaque(new Rect { W = 3, H = 4 });
         object square = Opaque(new Square { W = 5, H = 5 });
-        object nothing = Opaque(null);
+        object? nothing = Opaque(null);
 
         Check("is, implemented directly", circle is IShape && rect is IScalable);
         Check("is, not implemented", !(circle is IScalable) && !(circle is Rect));
         Check("is, through the base class", square is IShape && square is IScalable && square is Rect);
         Check("null is never an instance", !(nothing is IShape));
-        IShape shape = rect as IShape;
+        IShape? shape = rect as IShape;
         Check("as, then a call", shape != null && shape.Area() == 12 && shape.Name == "rect");
         Check("as gives null", (circle as Rect) == null && (nothing as IShape) == null);
         ((IScalable)square).Scale(2);
@@ -189,7 +190,7 @@ public static class Program
         Counter ten = (Counter)Opaque(new ByTen());
         Check("abstract method", one.Next() == 1 && one.Next() == 2 && ten.Next() == 10 && ten.Next() == 20);
         Check("base constructor and static field", Counter.Created == 2);
-        object[] items = { circle, rect, square, Opaque("text"), null };
+        object?[] items = { circle, rect, square, Opaque("text"), null };
         Check("array of objects", items.Length == 5 && TotalArea(items) == 124);
         IShape[] shapes = new IShape[2];
         shapes[0] = (IShape)circle; // storing checks the element type

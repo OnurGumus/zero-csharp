@@ -62,7 +62,7 @@ public static class Program
 
     static bool RejectsDouble(string text) => !Str.TryParse(text, out double _);
 
-    static int Classify(string word)
+    static int Classify(string? word)
     {
         switch (word)
         {
@@ -79,7 +79,7 @@ public static class Program
 
     // Static fields of reference types need the core library to allocate their
     // storage at startup (zerocore/Runtime/Startup.cs).
-    static string s_label = "initial";
+    static string? s_label = "initial";
     static string[] s_words = { "zero", "one" };
 
     // The arena every string in this sample is built in. A static, so the
@@ -114,12 +114,12 @@ public static class Program
         char[] letters = { 'z', 'e', 'r', 'o' };
         ReadOnlySpan<char> middle = letters.AsSpan(1, 2);
         Check("new string(span)", new string(middle) == "er");
-        Check("new string(char[])", new string(letters) == "zero" && new string((char[])null) == "");
+        Check("new string(char[])", new string(letters) == "zero" && new string((char[]?)null) == "");
         Check("new string(char[], start, length)", new string(letters, 2, 2) == "ro");
         Check("new string(char, count)", new string('-', 3) == "---" && new string('x', 0) == "");
         Check("span ToString", middle.ToString() == "er" && letters.AsSpan().ToString() == "zero");
         Check("other span ToString", new ReadOnlySpan<int>(new[] { 1, 2 }).ToString() == "System.ReadOnlySpan[2]");
-        Check("null acts as empty", ((string)null).SequenceEqual(""));
+        Check("null acts as empty", ((string?)null).SequenceEqual(""));
         Check("StartsWith", "hello world".StartsWith("hello"));
         Check("StartsWith empty", "hello".StartsWith(""));
         Check("StartsWith longer", !"hi".StartsWith("hello"));
@@ -236,9 +236,9 @@ public static class Program
         Check("Span<int> twins", mutableInts.IndexOf(3) == 0 && mutableInts.LastIndexOf(3) == 2 && mutableInts.Contains(1)
             && mutableInts.IndexOf(new int[] { 1, 3 }) == 1 && mutableInts.LastIndexOf(new int[] { 3 }) == 2
             && mutableInts.StartsWith(new int[] { 3, 1 }) && mutableInts.EndsWith(new int[] { 1, 3 }));
-        ReadOnlySpan<string> maybeNames = new string[] { "a", null, "b" };
-        Check("IndexOf<string>, null too", maybeNames.IndexOf("b") == 2 && maybeNames.IndexOf((string)null) == 1 && maybeNames.Contains("a")
-            && maybeNames.IndexOf(new string[] { null, "b" }) == 1);
+        ReadOnlySpan<string?> maybeNames = new string?[] { "a", null, "b" };
+        Check("IndexOf<string>, null too", maybeNames.IndexOf("b") == 2 && maybeNames.IndexOf((string?)null) == 1 && maybeNames.Contains("a")
+            && maybeNames.IndexOf(new string?[] { null, "b" }) == 1);
         Check("SequenceCompareTo<int>", ints.SequenceCompareTo(new int[] { 4, 7, 2 }) == -1
             && ints.SequenceCompareTo(new int[] { 4, 7 }) == 1 && ints.SequenceCompareTo(ints) == 0
             && new int[] { 1 }.AsSpan().SequenceCompareTo(new int[] { 1, 2, 3 }) == -1);
@@ -246,8 +246,8 @@ public static class Program
             && "ab".AsSpan().SequenceCompareTo("abcd") == -2 && "abcd".AsSpan().SequenceCompareTo("ab") == 2);
         Check("SequenceCompareTo<byte>: differences", new byte[] { 1 }.AsSpan().SequenceCompareTo(new byte[] { 5 }) == -4
             && new byte[] { 1 }.AsSpan().SequenceCompareTo(new byte[] { 1, 2, 3 }) == -2);
-        Check("SequenceCompareTo<string>: null first", new string[] { null }.AsSpan().SequenceCompareTo(new string[] { "a" }) == -1
-            && new string[] { "a" }.AsSpan().SequenceCompareTo(new string[] { null }) == 1);
+        Check("SequenceCompareTo<string>: null first", new string?[] { null }.AsSpan().SequenceCompareTo(new string?[] { "a" }) == -1
+            && new string?[] { "a" }.AsSpan().SequenceCompareTo(new string?[] { null }) == 1);
         // SequenceCompareTo's answers are CompareTo's: as .NET's, the small
         // integer types and char answer with the difference, others -1, 0 or 1.
         int small = s_one;
@@ -410,9 +410,9 @@ public static class Program
             && ReferenceEquals(hi.Replace(smile, new System.Text.Rune('x')), hi));
         Check("TrimEnd Rune, all of it", "\U0001F600".TrimEnd(smile) == "" && "\U0001F600\U0001F600".TrimEnd(smile) == ""
             && "\U0001F600\U0001F600".Trim(smile) == "");
-        ReadOnlySpan<string> items = new[] { "a", null, "b" };
+        ReadOnlySpan<string> items = new[] { "a", null!, "b" };
         int itemParts = 0;
-        foreach (Range r in items.Split((string)null))
+        foreach (Range r in items.Split((string)null!))
             itemParts++;
         Check("Split on a null separator", itemParts == 2);
         Check("ReplaceLineEndings", "a\r\nb\rc\nd\u2028e".ReplaceLineEndings("|") == "a|b|c|d|e"
@@ -432,7 +432,7 @@ public static class Program
             && string.Join(",", new[] { "a", "b", "c" }, 1, 2) == "b,c");
         Check("Join enumerables and objects", string.Join("+", new System.Collections.Generic.List<string> { "1", "2" }) == "1+2"
             && string.Join(",", 1, 2, 3) == "1,2,3" && string.Join(";", new System.Collections.Generic.List<int> { 4, 5 }) == "4;5");
-        Check("Concat", string.Concat((object)null) == "" && string.Concat(1, "a", 'b') == "1ab"
+        Check("Concat", string.Concat((object?)null) == "" && string.Concat(1, "a", 'b') == "1ab"
             && string.Concat("ab".AsSpan(), "cd".AsSpan()) == "abcd"
             && string.Concat(new System.Collections.Generic.List<string> { "x", "y" }) == "xy");
         Check("Substring of nothing: string.Empty", ReferenceEquals("abc".Substring(1, 0), string.Empty));
@@ -485,13 +485,13 @@ public static class Program
         Check("underflow to 0", Str.TryParse("-1e-400", out parsedDouble) && parsedDouble == 0);
         Check("NaN", Str.TryParse("NaN", out parsedDouble) && IsNaN(parsedDouble));
         Check("Infinity", Str.TryParse("-Infinity", out parsedDouble) && parsedDouble < -1e308);
-        Check("round trip with Format", ParsesDouble(Str.Format(s_arena, $"{-1234.5678:F4}"), -1234.5678));
+        Check("round trip with Format", ParsesDouble(Str.Format(s_arena, $"{-1234.5678:F4}")!, -1234.5678));
         Check("rejects", RejectsDouble("") && RejectsDouble(".") && RejectsDouble("e5") && RejectsDouble("1e")
             && RejectsDouble("1e+") && RejectsDouble("--1") && RejectsDouble("1.2.3") && RejectsDouble(" 1"));
         End("parse: double");
 
         // ---- the core library's string operators ----
-        string foo = "foo", bar = "bar", none = null;
+        string? foo = "foo", bar = "bar", none = null;
         Check("==", foo == "foo" && !(foo == bar));
         Check("!=", foo != bar && !(foo != "foo"));
         Check("null ==", none == null && none != foo && foo != none);
@@ -526,10 +526,10 @@ public static class Program
             && StringComparer.Create(System.Globalization.CultureInfo.InvariantCulture, true).Equals(StringComparer.InvariantCultureIgnoreCase)
             && !ordinal.Equals(ignoreCase));
         Check("IsWellKnownOrdinalComparer", StringComparer.IsWellKnownOrdinalComparer(ignoreCase, out bool ignoring) && ignoring
-            && StringComparer.IsWellKnownOrdinalComparer(System.Collections.Generic.EqualityComparer<string>.Default, out bool notIgnoring) && !notIgnoring
+            && StringComparer.IsWellKnownOrdinalComparer(System.Collections.Generic.EqualityComparer<string?>.Default, out bool notIgnoring) && !notIgnoring
             && !StringComparer.IsWellKnownOrdinalComparer(StringComparer.InvariantCulture, out _));
         Check("IsWellKnownCultureAwareComparer", StringComparer.IsWellKnownCultureAwareComparer(StringComparer.InvariantCultureIgnoreCase,
-                out System.Globalization.CompareInfo compareInfo, out System.Globalization.CompareOptions compareOptions)
+                out System.Globalization.CompareInfo? compareInfo, out System.Globalization.CompareOptions compareOptions)
             && compareOptions == System.Globalization.CompareOptions.IgnoreCase && compareInfo.Name == ""
             && !StringComparer.IsWellKnownCultureAwareComparer(ordinal, out _, out _));
         Check("non-generic", ((System.Collections.IComparer)ordinal).Compare("a", "b") < 0
@@ -592,7 +592,7 @@ public static class Program
         End("format: doubles");
 
         string name = "bob";
-        string nothing = null;
+        string? nothing = null;
         ReadOnlySpan<char> span = "world".AsSpan();
         Expect("string", Str.Format(s_arena, $"hi {name}!"), "hi bob!");
         Expect("null string", Str.Format(s_arena, $"[{nothing}]"), "[]");
@@ -612,8 +612,8 @@ public static class Program
 
         // ---- arena strings are real strings ----
         // docs:real-string
-        string s = Str.Format(s_arena, $"n={5}");
-        Check("Length", s.Length == 3);
+        string? s = Str.Format(s_arena, $"n={5}");
+        Check("Length", s!.Length == 3);
         Check("indexer", s[0] == 'n' && s[2] == '5');
         unsafe
         {
@@ -634,8 +634,8 @@ public static class Program
         Arena.Mark mark = s_arena.Save();
         bool temporaryOk;
         {   // temporary can't be named after this block, so not after the Restore
-            string temporary = Str.Format(s_arena, $"{name} has {name.Length} letters");
-            temporaryOk = temporary.EndsWith("3 letters");
+            var temporary = Str.Format(s_arena, $"{name} has {name.Length} letters");
+            temporaryOk = temporary?.EndsWith("3 letters") == true;
         }
         unsafe { s_arena.Restore(mark); } // SAFETY: nothing from the block was kept.
         // docs:end
@@ -646,7 +646,7 @@ public static class Program
         // docs:scratch
         // Or build in scratch memory and copy only the result out: the
         // draft goes when the callback returns, the copy stays in s_arena.
-        string kept = Arena.Scratch(ref s_arena,
+        string? kept = Arena.Scratch(ref s_arena,
             static (scoped ScratchScope scratch, scoped ref Arena keep) =>
             {
                 ScratchText draft = scratch.Text();
@@ -655,7 +655,7 @@ public static class Program
                 return draft.ToArenaString(keep);
             });
         // docs:end
-        Check("scratch: result copied out", kept.StartsWith("0 1 2 ") && kept.EndsWith("48 49 "));
+        Check("scratch: result copied out", kept!.StartsWith("0 1 2 ") && kept!.EndsWith("48 49 "));
         Check("scratch: only the result is kept", s_arena.Used - usedBefore == (nuint)(System.Runtime.CompilerServices.RuntimeHelpers.OffsetToStringData + (kept.Length + 1) * 2));
 
         End("arena strings");
@@ -781,17 +781,17 @@ public static class Program
         return s_failures;
     }
 
-    static bool ReferenceEquals(string a, string b) => (object)a == (object)b;
+    static bool ReferenceEquals(string? a, string? b) => (object?)a == (object?)b;
 
     // Split into at most `slots` ranges, as "count:part|part|...".
-    static string SplitOn(string text, int slots, char separator, StringSplitOptions options = StringSplitOptions.None)
+    static string? SplitOn(string text, int slots, char separator, StringSplitOptions options = StringSplitOptions.None)
     {
         Span<Range> ranges = stackalloc Range[slots];
         int count = text.AsSpan().Split(ranges, separator, options);
         return Parts(text, ranges, count);
     }
 
-    static string Parts(ReadOnlySpan<char> source, ReadOnlySpan<Range> ranges, int count)
+    static string? Parts(ReadOnlySpan<char> source, ReadOnlySpan<Range> ranges, int count)
     {
         StrBuilder sb = StrBuilder.Create(s_arena);
         sb.Append(count);
@@ -805,7 +805,7 @@ public static class Program
         return sb.ToArenaString();
     }
 
-    static string Lines(string text)
+    static string? Lines(string text)
     {
         StrBuilder sb = StrBuilder.Create(s_arena);
         int count = 0;
@@ -822,7 +822,7 @@ public static class Program
         return result.ToArenaString();
     }
 
-    static string Runes(string text)
+    static string? Runes(string text)
     {
         StrBuilder sb = StrBuilder.Create(s_arena);
         bool first = true;
@@ -837,7 +837,7 @@ public static class Program
     }
 
     // Split, joined with '|', as a new arena string.
-    static string Join(string text)
+    static string? Join(string text)
     {
         StrBuilder sb = StrBuilder.Create(s_arena);
         bool first = true;

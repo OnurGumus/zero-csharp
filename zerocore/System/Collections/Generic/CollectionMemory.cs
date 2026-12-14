@@ -18,6 +18,7 @@
 // is the heap gives back each array it replaces (when it grows, or
 // TrimExcess shrinks it). In an arena, the old arrays go when the arena does.
 
+#nullable enable annotations
 namespace System.Collections.Generic
 {
     // Where a collection's arrays come from: the allocator set when it was made.
@@ -109,7 +110,7 @@ namespace System.Collections.Generic
         // (Runtime/Catch.cs), so this runs it under a mark of its own, as
         // Lazy does. In a program that never called Catch.Run a throw ends
         // it, and the call is a plain one.
-        internal static Exception CallUnderMark(ICallUnderMark target, void* state)
+        internal static Exception? CallUnderMark(ICallUnderMark target, void* state)
         {
             if (System.Runtime.CatchFrames.s_throw == null)
             {
@@ -147,7 +148,7 @@ namespace System.Collections.Generic
         }
 
         // Gives back an array the collection no longer uses, if it came from the heap.
-        internal static void Free(object array, CollectionHome home)
+        internal static void Free(object? array, CollectionHome home)
         {
             if (home.IsHeap)
                 System.Runtime.ObjectAllocator.FreeFromHeap(array);

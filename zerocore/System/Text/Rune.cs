@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Buffers;
 using System.Globalization;
 
@@ -235,7 +236,7 @@ namespace System.Text
 
         public int CompareTo(Rune other) => Value - other.Value;
 
-        int IComparable.CompareTo(object obj)
+        int IComparable.CompareTo(object? obj)
         {
             if (obj == null)
                 return 1;
@@ -245,7 +246,7 @@ namespace System.Text
         }
 
         public bool Equals(Rune other) => _value == other._value;
-        public override bool Equals(object obj) => obj is Rune other && _value == other._value;
+        public override bool Equals(object? obj) => obj is Rune other && _value == other._value;
         public override int GetHashCode() => Value;
 
         public override unsafe string ToString()

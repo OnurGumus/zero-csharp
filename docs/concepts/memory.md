@@ -122,8 +122,8 @@ nuint usedBefore = s_arena.Used;
 Arena.Mark mark = s_arena.Save();
 bool temporaryOk;
 {   // temporary can't be named after this block, so not after the Restore
-    string temporary = Str.Format(s_arena, $"{name} has {name.Length} letters");
-    temporaryOk = temporary.EndsWith("3 letters");
+    var temporary = Str.Format(s_arena, $"{name} has {name.Length} letters");
+    temporaryOk = temporary?.EndsWith("3 letters") == true;
 }
 unsafe { s_arena.Restore(mark); } // SAFETY: nothing from the block was kept.
 ```

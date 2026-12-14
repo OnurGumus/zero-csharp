@@ -42,9 +42,9 @@ public static class Program
         return text.ToString();
     }
 
-    static void Try(string what, string xml, XmlReaderSettings settings = null)
+    static void Try(string what, string xml, XmlReaderSettings? settings = null)
     {
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             using XmlReader reader = XmlReader.Create(new StringReader(xml), settings);
             while (reader.Read())
@@ -116,9 +116,9 @@ public static class Program
         using (var reader = XmlReader.Create(new StringReader(library), settings))
         {
             reader.ReadToFollowing("book");
-            string id = reader.GetAttribute("id");
-            string format = reader.GetAttribute("format", "urn:media");
-            string m = reader.LookupNamespace("m");
+            string? id = reader.GetAttribute("id");
+            string? format = reader.GetAttribute("format", "urn:media");
+            string? m = reader.LookupNamespace("m");
             Console.WriteLine($"book {id}, format {format}, m is {m}");
             reader.ReadStartElement("book");
             string title = reader.ReadElementContentAsString();
@@ -174,7 +174,7 @@ public static class Program
         Try("DTD by default", "<!DOCTYPE a><a/>");
         Try("DTD ignored", "<!DOCTYPE a><a/>", new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore });
         Try("too long", "<a>0123456789</a>", new XmlReaderSettings { MaxCharactersInDocument = 10 });
-        Exception notNumber = Catch.Run(() =>
+        Exception? notNumber = Catch.Run(() =>
         {
             using XmlReader reader = XmlReader.Create(new StringReader("<n>twelve</n>"));
             reader.MoveToContent();
@@ -188,20 +188,20 @@ public static class Program
         Dom("load: broken", () => doc.LoadXml("<a><b></a>"));
         doc.LoadXml("<a><b/></a>");
         Dom("second root", () => doc.AppendChild(doc.CreateElement("c")));
-        Dom("into itself", () => doc.DocumentElement.FirstChild.AppendChild(doc.DocumentElement));
-        Dom("other document", () => doc.DocumentElement.AppendChild(new XmlDocument().CreateElement("c")));
+        Dom("into itself", () => doc.DocumentElement!.FirstChild!.AppendChild(doc.DocumentElement));
+        Dom("other document", () => doc.DocumentElement!.AppendChild(new XmlDocument().CreateElement("c")));
         Dom("bad name", () => doc.CreateElement("a b"));
-        Dom("not a child", () => doc.DocumentElement.RemoveChild(doc.CreateElement("c")));
+        Dom("not a child", () => doc.DocumentElement!.RemoveChild(doc.CreateElement("c")));
         Dom("text has no children", () => doc.CreateTextNode("t").AppendChild(doc.CreateComment("c")));
         Dom("whitespace", () => doc.CreateWhitespace("x"));
-        Dom("InnerXml", () => doc.DocumentElement.InnerXml = "<c>");
-        Dom("element value", () => doc.DocumentElement.Value = "v");
+        Dom("InnerXml", () => doc.DocumentElement!.InnerXml = "<c>");
+        Dom("element value", () => doc.DocumentElement!.Value = "v");
         Console.WriteLine(doc.OuterXml);
     }
 
     static void Dom(string what, Action action)
     {
-        Exception error = Catch.Run(action);
+        Exception? error = Catch.Run(action);
         string kind = error switch
         {
             null => "ok",

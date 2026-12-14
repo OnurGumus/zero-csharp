@@ -51,7 +51,7 @@ public static class Program
         if (args.Length > 0)
         {
             // docs:variable
-            string value = Environment.GetEnvironmentVariable(args[0]);
+            string? value = Environment.GetEnvironmentVariable(args[0]);
             if (value == null)
                 Console.WriteLine($"{args[0]} isn't set");
             else
@@ -83,7 +83,7 @@ public static class Program
                 is System.IO.PathTooLongException);
 #endif
             string key = "ZERO_CSHARP_ENV_" + new string('x', 256);
-            string previous = Environment.GetEnvironmentVariable(key);
+            string? previous = Environment.GetEnvironmentVariable(key);
             Environment.SetEnvironmentVariable(key, "zéro");
             Check("set variable", Environment.GetEnvironmentVariable(key) == "zéro");
             Environment.SetEnvironmentVariable(key, "");

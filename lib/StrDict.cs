@@ -25,6 +25,7 @@
 // added, chained from buckets, Remove's freed entries reused), so foreach
 // gives .NET's order. Keys are hashed with FNV-1a over their chars.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 #if ZERO_DOTNET
@@ -35,7 +36,7 @@ public struct StrDict<TValue>
 {
     struct Entry
     {
-        public string Key; // the map's own copy
+        public string? Key; // the map's own copy
         public TValue Value;
         public uint Hash;
         public int Next; // as in Dict: the chain's next entry or -1; free: -3 minus the next free one
@@ -124,7 +125,7 @@ public struct StrDict<TValue>
             if (_header->FreeCount == 0 && _header->Used == _header->Capacity && !Grow(_header))
                 return false;
 
-            string copy = Str.ToArenaString(_header->Arena, key);
+            string? copy = Str.ToArenaString(_header->Arena, key);
             if (copy is null)
                 return false;
             Insert(_header, copy, value, hash);
@@ -132,7 +133,7 @@ public struct StrDict<TValue>
         return true;
     }
 
-    public bool TryGet(ReadOnlySpan<char> key, out TValue value)
+    public bool TryGet(ReadOnlySpan<char> key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
     {
         if (_header != null)
         {
@@ -175,7 +176,7 @@ public struct StrDict<TValue>
                     ref int link = ref (last < 0 ? ref *bucket : ref At(_header, last).Next);
                     DictStorage.Unlink(ref link, last < 0, entry.Next);
                     entry.Key = null;
-                    entry.Value = default;
+                    entry.Value = default!;
                     ClearValue(_header, i);
                     entry.Next = DictStorage.FreeLink(_header->FreeList);
                     _header->FreeList = i;
@@ -303,7 +304,7 @@ public struct StrDict<TValue>
             // SAFETY: slot is below a SlotCount read earlier, and the
             // entries only grow.
             ref Entry entry = ref At(_header, slot);
-            pair = new Pair { Key = entry.Key, Value = GetValue(_header, slot) };
+            pair = new Pair { Key = entry.Key!, Value = GetValue(_header, slot) };
             return slot < _header->Used && entry.Next >= -1; // as in Dict
         }
     }
@@ -344,7 +345,7 @@ public struct StrDict<TValue>
                 {
                     // SAFETY: MoveNext returned true, so _index names a used entry.
                     ref Entry entry = ref At(_dict._header, _index);
-                    return new Pair { Key = entry.Key, Value = GetValue(_dict._header, _index) };
+                    return new Pair { Key = entry.Key!, Value = GetValue(_dict._header, _index) };
                 }
             }
         }

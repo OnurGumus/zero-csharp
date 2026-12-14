@@ -37,6 +37,7 @@
 // - Exceptions leave the writer in WriteState.Error as on .NET; in zero
 //   mode a throw ends the program unless a Catch.Run waits for it.
 
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -196,7 +197,7 @@ namespace System.Xml
     public abstract class XmlWriter : IDisposable
     {
         /// <summary>A writer to <paramref name="output"/>, in settings.Encoding.</summary>
-        public static XmlWriter Create(Stream output, XmlWriterSettings settings = null)
+        public static XmlWriter Create(Stream output, XmlWriterSettings? settings = null)
         {
             if (output == null)
                 throw new ArgumentNullException(nameof(output));
@@ -206,7 +207,7 @@ namespace System.Xml
         }
 
         /// <summary>A writer to <paramref name="output"/>; the declaration names the writer's Encoding.</summary>
-        public static XmlWriter Create(TextWriter output, XmlWriterSettings settings = null)
+        public static XmlWriter Create(TextWriter output, XmlWriterSettings? settings = null)
         {
             if (output == null)
                 throw new ArgumentNullException(nameof(output));
@@ -216,7 +217,7 @@ namespace System.Xml
         }
 
         /// <summary>A writer that appends to <paramref name="output"/>; its declaration says utf-16.</summary>
-        public static XmlWriter Create(StringBuilder output, XmlWriterSettings settings = null)
+        public static XmlWriter Create(StringBuilder output, XmlWriterSettings? settings = null)
         {
             if (output == null)
                 throw new ArgumentNullException(nameof(output));
@@ -229,22 +230,22 @@ namespace System.Xml
         public abstract WriteState WriteState { get; }
 
         /// <summary>The settings it was made with.</summary>
-        public virtual XmlWriterSettings Settings => null;
+        public virtual XmlWriterSettings? Settings => null;
 
         /// <summary>The xml:space in scope.</summary>
         public virtual XmlSpace XmlSpace => XmlSpace.Default;
 
         /// <summary>The xml:lang in scope, or null.</summary>
-        public virtual string XmlLang => "";
+        public virtual string? XmlLang => "";
 
         public abstract void WriteStartDocument();
         public abstract void WriteStartDocument(bool standalone);
         public abstract void WriteEndDocument();
-        public abstract void WriteDocType(string name, string pubid, string sysid, string subset);
-        public abstract void WriteStartElement(string prefix, string localName, string ns);
+        public abstract void WriteDocType(string name, string? pubid, string? sysid, string? subset);
+        public abstract void WriteStartElement(string? prefix, string localName, string? ns);
         public abstract void WriteEndElement();
         public abstract void WriteFullEndElement();
-        public abstract void WriteStartAttribute(string prefix, string localName, string ns);
+        public abstract void WriteStartAttribute(string? prefix, string localName, string? ns);
         public abstract void WriteEndAttribute();
         public abstract void WriteCData(string text);
         public abstract void WriteComment(string text);
@@ -259,7 +260,7 @@ namespace System.Xml
         public abstract void WriteRaw(string data);
         public abstract void WriteBase64(byte[] buffer, int index, int count);
         public abstract void Flush();
-        public abstract string LookupPrefix(string ns);
+        public abstract string? LookupPrefix(string ns);
 
         public void WriteStartElement(string localName, string ns) => WriteStartElement(null, localName, ns);
         public void WriteStartElement(string localName) => WriteStartElement(null, localName, null);
@@ -281,7 +282,7 @@ namespace System.Xml
             WriteEndAttribute();
         }
 
-        public void WriteAttributeString(string prefix, string localName, string ns, string value)
+        public void WriteAttributeString(string? prefix, string localName, string? ns, string value)
         {
             WriteStartAttribute(prefix, localName, ns);
             WriteString(value);
@@ -291,7 +292,7 @@ namespace System.Xml
         public void WriteElementString(string localName, string value) => WriteElementString(null, localName, null, value);
         public void WriteElementString(string localName, string ns, string value) => WriteElementString(null, localName, ns, value);
 
-        public void WriteElementString(string prefix, string localName, string ns, string value)
+        public void WriteElementString(string? prefix, string localName, string? ns, string value)
         {
             WriteStartElement(prefix, localName, ns);
             if (value != null && value.Length != 0)
@@ -317,7 +318,7 @@ namespace System.Xml
         {
             if (!string.IsNullOrEmpty(ns))
             {
-                string prefix = LookupPrefix(ns);
+                string? prefix = LookupPrefix(ns);
                 if (prefix == null)
                     throw new ArgumentException("The '" + ns + "' namespace is not defined.");
                 WriteString(prefix);
@@ -454,7 +455,7 @@ namespace System.Xml
             : this(message, innerException, 0, 0) { }
 
         // .NET's FormatUserMessage: the position is added when there is one.
-        public XmlException(string message, Exception innerException, int lineNumber, int linePosition)
+        public XmlException(string message, Exception? innerException, int lineNumber, int linePosition)
             : base(message == null ? CreateMessage("An XML error has occurred.", null, lineNumber, linePosition)
                 : lineNumber == 0 && linePosition == 0 ? message : CreateMessage("{0}", new[] { message }, lineNumber, linePosition), innerException)
         {
@@ -466,18 +467,18 @@ namespace System.Xml
         // formatted by CreateMessage, which adds the position when the line isn't 0.
         internal XmlException(string res, string arg) : this(res, new[] { arg }, null, 0, 0, null) { }
         internal XmlException(string res, string arg, string sourceUri) : this(res, new[] { arg }, null, 0, 0, sourceUri) { }
-        internal XmlException(string res, string[] args) : this(res, args, null, 0, 0, null) { }
+        internal XmlException(string res, string?[] args) : this(res, args, null, 0, 0, null) { }
         internal XmlException(string res, string arg, int lineNumber, int linePosition, string sourceUri)
             : this(res, new[] { arg }, null, lineNumber, linePosition, sourceUri) { }
-        internal XmlException(string res, string[] args, int lineNumber, int linePosition, string sourceUri)
+        internal XmlException(string res, string?[] args, int lineNumber, int linePosition, string? sourceUri)
             : this(res, args, null, lineNumber, linePosition, sourceUri) { }
-        internal XmlException(string res, string arg, IXmlLineInfo lineInfo) : this(res, new[] { arg }, lineInfo) { }
-        internal XmlException(string res, string[] args, IXmlLineInfo lineInfo)
+        internal XmlException(string res, string arg, IXmlLineInfo? lineInfo) : this(res, new[] { arg }, lineInfo) { }
+        internal XmlException(string res, string?[] args, IXmlLineInfo? lineInfo)
             : this(res, args, null, lineInfo == null ? 0 : lineInfo.LineNumber, lineInfo == null ? 0 : lineInfo.LinePosition, null) { }
-        internal XmlException(string res, string arg, Exception innerException, IXmlLineInfo lineInfo)
+        internal XmlException(string res, string arg, Exception? innerException, IXmlLineInfo? lineInfo)
             : this(res, new[] { arg }, innerException, lineInfo == null ? 0 : lineInfo.LineNumber, lineInfo == null ? 0 : lineInfo.LinePosition, null) { }
 
-        internal XmlException(string res, string[] args, Exception innerException, int lineNumber, int linePosition, string sourceUri)
+        internal XmlException(string res, string?[] args, Exception? innerException, int lineNumber, int linePosition, string? sourceUri)
             : base(CreateMessage(res, args, lineNumber, linePosition), innerException)
         {
             LineNumber = lineNumber;
@@ -486,9 +487,9 @@ namespace System.Xml
         }
 
         /// <summary>Where the XML came from; "" for a stream or a TextReader.</summary>
-        public string SourceUri { get; }
+        public string? SourceUri { get; }
 
-        private static string CreateMessage(string res, string[] args, int lineNumber, int linePosition)
+        private static string CreateMessage(string res, string?[]? args, int lineNumber, int linePosition)
         {
             string message = args == null ? res : XmlChars.Format(res, args);
             if (lineNumber != 0)
@@ -620,7 +621,7 @@ namespace System.Xml
         internal static string[] CharArgs(string data, int index) =>
             CharArgs(data[index], index + 1 < data.Length ? data[index + 1] : '\0');
 
-        internal static string Format(string format, params string[] args)
+        internal static string Format(string format, params string?[] args)
         {
             var text = new StringBuilder();
             for (int i = 0; i < format.Length; i++)
@@ -733,10 +734,10 @@ namespace System.Xml
     // Where the text goes: a StringBuilder, a TextWriter, or a Stream in an encoding.
     internal sealed class XmlOutput
     {
-        private StringBuilder _builder;
-        private TextWriter _writer;
-        private Stream _stream;
-        private readonly Encoding _encoding;
+        private StringBuilder? _builder;
+        private TextWriter? _writer;
+        private Stream? _stream;
+        private readonly Encoding? _encoding;
         private readonly bool _closeOutput;
 
         internal XmlOutput(StringBuilder builder) { _builder = builder; }
@@ -775,7 +776,7 @@ namespace System.Xml
             }
             else if (_stream != null)
             {
-                byte[] bytes = _encoding.GetBytes(new string(chars, index, count));
+                byte[] bytes = _encoding!.GetBytes(new string(chars, index, count));
                 _stream.Write(bytes, 0, bytes.Length);
             }
         }
@@ -816,7 +817,7 @@ namespace System.Xml
         private const int BufferSize = 2048 * 3;
 
         private readonly XmlOutput _output;
-        private XmlWellFormedWriter _owner; // set into WriteState.Error when this throws
+        private XmlWellFormedWriter? _owner; // set into WriteState.Error when this throws
         private char[] _buf = new char[BufferSize + 64];
         private int _bufPos = 1; // _buf[0]: the last character of what was handed on
         private int _textPos = 1;
@@ -837,7 +838,7 @@ namespace System.Xml
         private readonly bool _indent;
         private int _indentLevel;
         private readonly bool _newLineOnAttributes;
-        private readonly string _indentChars;
+        private readonly string? _indentChars;
         private bool _mixedContent;
         private bool[] _mixedContentStack = new bool[8];
         private int _mixedContentTop;
@@ -959,14 +960,14 @@ namespace System.Xml
         {
             RawText(_newLineChars);
             for (int i = _indentLevel; i > 0; i--)
-                RawText(_indentChars);
+                RawText(_indentChars!);
         }
 
         internal void OnRootElement(ConformanceLevel level) => _conformanceLevel = level;
 
         // ---- markup ----
 
-        internal void WriteXmlDeclaration(string standalone)
+        internal void WriteXmlDeclaration(string? standalone)
         {
             Spill();
             if (_omitXmlDeclaration)
@@ -992,7 +993,7 @@ namespace System.Xml
                 WriteProcessingInstruction("xml", xmldecl);
         }
 
-        internal void WriteDocType(string name, string pubid, string sysid, string subset)
+        internal void WriteDocType(string name, string? pubid, string? sysid, string? subset)
         {
             Spill();
             if (_indent && !_mixedContent && _textPos != _bufPos)
@@ -1608,7 +1609,7 @@ namespace System.Xml
                     throw new ArgumentException("XmlWriterSettings." + propertyName + " can contain only valid XML whitespace characters when XmlWriterSettings.CheckCharacters and XmlWriterSettings.NewLineOnAttributes are true.");
                 return;
             }
-            string error = null;
+            string? error = null;
             for (int i = 0; i < chars.Length && error == null; i++)
             {
                 char c = chars[i];
@@ -1840,8 +1841,8 @@ namespace System.Xml
         private AttrName[] _attrStack = new AttrName[8];
         private int _attrCount;
         private SpecialAttribute _specAttr = SpecialAttribute.No;
-        private AttributeValueCache _attrValueCache;
-        private string _curDeclPrefix;
+        private AttributeValueCache? _attrValueCache;
+        private string? _curDeclPrefix;
         private State[] _stateTable;
         private State _currentState;
         private readonly bool _checkCharacters;
@@ -1907,7 +1908,7 @@ namespace System.Xml
                 throw Fail(new ArgumentException("Document does not have a root element."));
         }
 
-        public override void WriteDocType(string name, string pubid, string sysid, string subset)
+        public override void WriteDocType(string name, string? pubid, string? sysid, string? subset)
         {
             if (string.IsNullOrEmpty(name))
                 throw Fail(XmlChars.NullOrEmpty(name, nameof(name)));
@@ -1938,7 +1939,7 @@ namespace System.Xml
             _dtdWritten = true;
         }
 
-        public override void WriteStartElement(string prefix, string localName, string ns)
+        public override void WriteStartElement(string? prefix, string localName, string? ns)
         {
             if (string.IsNullOrEmpty(localName))
                 throw Fail(XmlChars.NullOrEmpty(localName, nameof(localName)));
@@ -2000,7 +2001,7 @@ namespace System.Xml
                 _currentState = _conformanceLevel == ConformanceLevel.Document ? State.AfterRootEle : State.TopLevel;
         }
 
-        public override void WriteStartAttribute(string prefix, string localName, string namespaceName)
+        public override void WriteStartAttribute(string? prefix, string localName, string? namespaceName)
         {
             if (string.IsNullOrEmpty(localName))
             {
@@ -2086,7 +2087,7 @@ namespace System.Xml
                     }
                     else
                     {
-                        string definedNs = LookupLocalNamespace(prefix);
+                        string? definedNs = LookupLocalNamespace(prefix);
                         if (definedNs != null && definedNs != namespaceName)
                             prefix = GeneratePrefix();
                     }
@@ -2114,32 +2115,32 @@ namespace System.Xml
             switch (_specAttr)
             {
                 case SpecialAttribute.DefaultXmlns:
-                    value = _attrValueCache.StringValue;
+                    value = _attrValueCache!.StringValue;
                     if (PushNamespaceExplicit("", value))
                     {
                         _rawWriter.WriteStartNamespaceDeclaration("");
-                        _attrValueCache.Replay(_rawWriter);
+                        _attrValueCache!.Replay(_rawWriter);
                         _rawWriter.WriteEndNamespaceDeclaration();
                     }
                     _curDeclPrefix = null;
                     break;
                 case SpecialAttribute.PrefixedXmlns:
-                    value = _attrValueCache.StringValue;
+                    value = _attrValueCache!.StringValue;
                     if (value.Length == 0)
                         throw Fail(new ArgumentException("Cannot use a prefix with an empty namespace."));
                     if (value == XmlChars.NsXmlNs || (value == XmlChars.NsXml && _curDeclPrefix != "xml"))
                         throw Fail(new ArgumentException("Cannot bind to the reserved namespace."));
-                    if (PushNamespaceExplicit(_curDeclPrefix, value))
+                    if (PushNamespaceExplicit(_curDeclPrefix!, value))
                     {
-                        _rawWriter.WriteStartNamespaceDeclaration(_curDeclPrefix);
-                        _attrValueCache.Replay(_rawWriter);
+                        _rawWriter.WriteStartNamespaceDeclaration(_curDeclPrefix!);
+                        _attrValueCache!.Replay(_rawWriter);
                         _rawWriter.WriteEndNamespaceDeclaration();
                     }
                     _curDeclPrefix = null;
                     break;
                 case SpecialAttribute.XmlSpace:
-                    _attrValueCache.Trim();
-                    value = _attrValueCache.StringValue;
+                    _attrValueCache!.Trim();
+                    value = _attrValueCache!.StringValue;
                     if (value == "default")
                         _elemScopeStack[_elemTop].XmlSpace = (int)XmlSpace.Default;
                     else if (value == "preserve")
@@ -2147,19 +2148,19 @@ namespace System.Xml
                     else
                         throw Fail(new ArgumentException("'" + value + "' is an invalid xml:space value."));
                     _rawWriter.WriteStartAttribute("xml", "space");
-                    _attrValueCache.Replay(_rawWriter);
+                    _attrValueCache!.Replay(_rawWriter);
                     _rawWriter.WriteEndAttribute();
                     break;
                 case SpecialAttribute.XmlLang:
-                    value = _attrValueCache.StringValue;
+                    value = _attrValueCache!.StringValue;
                     _elemScopeStack[_elemTop].XmlLang = value;
                     _rawWriter.WriteStartAttribute("xml", "lang");
-                    _attrValueCache.Replay(_rawWriter);
+                    _attrValueCache!.Replay(_rawWriter);
                     _rawWriter.WriteEndAttribute();
                     break;
             }
             _specAttr = SpecialAttribute.No;
-            _attrValueCache.Clear();
+            _attrValueCache!.Clear();
         }
 
         public override void WriteCData(string text)
@@ -2204,7 +2205,7 @@ namespace System.Xml
             CheckNCName(name);
             AdvanceState(Token.Text);
             if (SaveAttrValue)
-                _attrValueCache.WriteEntityRef(name);
+                _attrValueCache!.WriteEntityRef(name);
             else
                 _rawWriter.WriteEntityRef(name);
         }
@@ -2215,7 +2216,7 @@ namespace System.Xml
                 throw Fail(new ArgumentException(XmlChars.MissingLowSurrogate));
             AdvanceState(Token.Text);
             if (SaveAttrValue)
-                _attrValueCache.WriteCharEntity(ch);
+                _attrValueCache!.WriteCharEntity(ch);
             else
                 _rawWriter.WriteCharEntity(ch);
         }
@@ -2226,7 +2227,7 @@ namespace System.Xml
                 throw Fail(XmlChars.InvalidSurrogatePair(lowChar, highChar));
             AdvanceState(Token.Text);
             if (SaveAttrValue)
-                _attrValueCache.WriteSurrogateCharEntity(lowChar, highChar);
+                _attrValueCache!.WriteSurrogateCharEntity(lowChar, highChar);
             else
                 _rawWriter.WriteSurrogateCharEntity(lowChar, highChar);
         }
@@ -2238,7 +2239,7 @@ namespace System.Xml
                 throw Fail(new ArgumentException("Only whitespace characters should be used."));
             AdvanceState(Token.Whitespace);
             if (SaveAttrValue)
-                _attrValueCache.WriteWhitespace(ws);
+                _attrValueCache!.WriteWhitespace(ws);
             else
                 _rawWriter.WriteWhitespace(ws);
         }
@@ -2249,7 +2250,7 @@ namespace System.Xml
                 return;
             AdvanceState(Token.Text);
             if (SaveAttrValue)
-                _attrValueCache.WriteString(text);
+                _attrValueCache!.WriteString(text);
             else
                 _rawWriter.WriteString(text);
         }
@@ -2261,7 +2262,7 @@ namespace System.Xml
             string text = new string(buffer, index, count);
             if (SaveAttrValue)
             {
-                _attrValueCache.WriteString(text);
+                _attrValueCache!.WriteString(text);
                 return;
             }
             // .NET's raw writer takes &buffer[index]: an index at the end throws.
@@ -2277,7 +2278,7 @@ namespace System.Xml
             string data = new string(buffer, index, count);
             if (SaveAttrValue)
             {
-                _attrValueCache.WriteRaw(data);
+                _attrValueCache!.WriteRaw(data);
                 return;
             }
             if (index >= buffer.Length)
@@ -2291,7 +2292,7 @@ namespace System.Xml
                 return;
             AdvanceState(Token.RawData);
             if (SaveAttrValue)
-                _attrValueCache.WriteRaw(data);
+                _attrValueCache!.WriteRaw(data);
             else
                 _rawWriter.WriteRaw(data);
         }
@@ -2337,7 +2338,7 @@ namespace System.Xml
 
         public override void Flush() => _rawWriter.Flush();
 
-        public override string LookupPrefix(string ns)
+        public override string? LookupPrefix(string ns)
         {
             if (ns == null)
                 throw Fail(new ArgumentNullException(nameof(ns)));
@@ -2381,7 +2382,7 @@ namespace System.Xml
                 throw Fail(XmlChars.NullOrEmpty(localName, nameof(localName)));
             CheckNCName(localName);
             AdvanceState(Token.Text);
-            string prefix = "";
+            string? prefix = "";
             if (!string.IsNullOrEmpty(ns))
             {
                 prefix = LookupPrefix(ns);
@@ -2433,7 +2434,7 @@ namespace System.Xml
             if (SaveAttrValue)
             {
                 AdvanceState(Token.Text);
-                _attrValueCache.WriteValue(value);
+                _attrValueCache!.WriteValue(value);
             }
             else
             {
@@ -2458,7 +2459,7 @@ namespace System.Xml
             _attrValueCache ??= new AttributeValueCache();
         }
 
-        private void WriteStartDocumentImpl(string standalone)
+        private void WriteStartDocumentImpl(string? standalone)
         {
             AdvanceState(Token.StartDocument);
             if (_conformanceLevel == ConformanceLevel.Auto)
@@ -2675,7 +2676,7 @@ namespace System.Xml
 
         private static string StateName(State state) => (int)state >= (int)State.Error ? "Error" : StateNameAt((int)state);
 
-        internal string LookupNamespace(string prefix)
+        internal string? LookupNamespace(string prefix)
         {
             for (int i = _nsTop; i >= 0; i--)
                 if (_nsStack[i].Prefix == prefix)
@@ -2683,7 +2684,7 @@ namespace System.Xml
             return null;
         }
 
-        private string LookupLocalNamespace(string prefix)
+        private string? LookupLocalNamespace(string prefix)
         {
             for (int i = _nsTop; i > _elemScopeStack[_elemTop].PrevNSTop; i--)
                 if (_nsStack[i].Prefix == prefix)
@@ -2756,8 +2757,8 @@ namespace System.Xml
             }
 
             private StringBuilder _stringValue = new StringBuilder();
-            private string _singleStringValue;
-            private Item[] _items;
+            private string? _singleStringValue;
+            private Item[]? _items;
             private int _firstItem;
             private int _lastItem = -1;
 
@@ -2845,7 +2846,7 @@ namespace System.Xml
                 }
                 for (int i = _firstItem; i <= _lastItem; i++)
                 {
-                    Item item = _items[i];
+                    Item item = _items![i];
                     switch (item.Type)
                     {
                         case ItemType.EntityRef: writer.WriteEntityRef(item.Text); break;
@@ -2877,7 +2878,7 @@ namespace System.Xml
                 int i = _firstItem;
                 while (i == _firstItem && i <= _lastItem)
                 {
-                    ref Item item = ref _items[i];
+                    ref Item item = ref _items![i];
                     switch (item.Type)
                     {
                         case ItemType.Whitespace:
@@ -2896,7 +2897,7 @@ namespace System.Xml
                 i = _lastItem;
                 while (i == _lastItem && i >= _firstItem)
                 {
-                    ref Item item = ref _items[i];
+                    ref Item item = ref _items![i];
                     switch (item.Type)
                     {
                         case ItemType.Whitespace:
@@ -2924,8 +2925,8 @@ namespace System.Xml
 
             private void StartComplexValue()
             {
-                _stringValue.Append(_singleStringValue);
-                AddItem(new Item { Type = ItemType.String, Text = _singleStringValue });
+                _stringValue.Append(_singleStringValue!);
+                AddItem(new Item { Type = ItemType.String, Text = _singleStringValue! });
                 _singleStringValue = null;
             }
 

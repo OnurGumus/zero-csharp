@@ -17,6 +17,7 @@
 // Every check is here and none throws: Run returns null, or the reason the
 // handshake failed after sending the server the matching alert.
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.Net;
@@ -165,28 +166,28 @@ internal sealed class TlsClientHandshake
     Bytes32 _p256PrivateKey;      // P-256, after a HelloRetryRequest
     int _group = X25519Group;     // the key share's group
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _random;
+    byte[]? _random;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _sessionId;
+    byte[]? _sessionId;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _clientHello;
+    byte[]? _clientHello;
     TlsSuite _suite;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    IncrementalHash _transcript;
+    IncrementalHash? _transcript;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _handshakeSecret;
+    byte[]? _handshakeSecret;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _clientSecret;
+    byte[]? _clientSecret;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _serverSecret;
+    byte[]? _serverSecret;
     SslApplicationProtocol _alpn;
     bool _certificateRequested;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    int[] _offeredExtensions;
+    int[]? _offeredExtensions;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
-    byte[] _requestContext;
+    byte[]? _requestContext;
     [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(ReadCertificate))]
-    X509Certificate2[] _certificates;
+    X509Certificate2[]? _certificates;
 
     // The RFC 8446 4.1.3 marker of a HelloRetryRequest: SHA-256("HelloRetryRequest").
     static ReadOnlySpan<byte> HelloRetryRandom =>
@@ -216,16 +217,16 @@ internal sealed class TlsClientHandshake
         return message;
     }
 
-    byte[] Next(out string error)
+    byte[]? Next(out string? error)
     {
-        byte[] message = _stream.NextHandshakeMessage(out error, out byte alert);
+        byte[]? message = _stream.NextHandshakeMessage(out error, out byte alert);
         if (message == null && alert != 0)
             _records.SendAlert(alert);
         return message;
     }
 
     /// <summary>The handshake: null when the connection is ready, else why it failed.</summary>
-    internal string Run()
+    internal string? Run()
     {
         // ClientHello, with an X25519 key share (and P-256 among the groups offered).
         Span<byte> publicKey = stackalloc byte[65];
@@ -253,12 +254,12 @@ internal sealed class TlsClientHandshake
         _records.Flush();
 
         // ServerHello, or a HelloRetryRequest
-        byte[] serverHello = Next(out string error);
+        byte[]? serverHello = Next(out string? error);
         if (serverHello == null)
             return error;
         if (serverHello[0] != ServerHelloType)
             return Fail(TlsAlert.UnexpectedMessage, "the server's first message wasn't a ServerHello");
-        string problem = ReadServerHello(serverHello, out bool retry, out int group,
+        string? problem = ReadServerHello(serverHello, out bool retry, out int group,
             out ReadOnlySpan<byte> serverShare, out ReadOnlySpan<byte> cookie);
         if (problem != null)
             return problem;
@@ -344,7 +345,7 @@ internal sealed class TlsClientHandshake
         _records.SetReadKey(_suite, _serverSecret);
 
         // EncryptedExtensions
-        byte[] message = Next(out error);
+        byte[]? message = Next(out error);
         if (message == null)
             return error;
         if (message[0] != EncryptedExtensionsType)
@@ -456,7 +457,7 @@ internal sealed class TlsClientHandshake
 
         _records.SetWriteKey(_suite, clientApplication);
         _records.SetReadKey(_suite, serverApplication);
-        _stream.Established(_suite, serverApplication, clientApplication, _certificates[0], _alpn);
+        _stream.Established(_suite, serverApplication, clientApplication, _certificates![0], _alpn);
         return null;
     }
 
@@ -482,7 +483,7 @@ internal sealed class TlsClientHandshake
         int extensions = w.Begin(2);
 
         // server_name, unless the host is an IP address (RFC 6066 3).
-        string host = HostForSni(_options.TargetHost);
+        string? host = HostForSni(_options.TargetHost);
         if (host != null)
         {
             w.U16(0);
@@ -512,7 +513,7 @@ internal sealed class TlsClientHandshake
         w.End(schemeList);
         w.End(signatures);
         // application_layer_protocol_negotiation
-        SslApplicationProtocol[] protocols = _options.ApplicationProtocols;
+        SslApplicationProtocol[]? protocols = _options.ApplicationProtocols;
         if (protocols != null && protocols.Length > 0)
         {
             w.U16(16);
@@ -561,7 +562,7 @@ internal sealed class TlsClientHandshake
     }
 
     // The host name to send, or null for an IP address or no name. A final dot goes.
-    static string HostForSni(string host)
+    static string? HostForSni(string? host)
     {
         if (string.IsNullOrEmpty(host) || IPAddress.TryParse(host, out _))
             return null;
@@ -596,14 +597,14 @@ internal sealed class TlsClientHandshake
 
     bool Offered(int type)
     {
-        foreach (int t in _offeredExtensions)
+        foreach (int t in _offeredExtensions!)
             if (t == type)
                 return true;
         return false;
     }
 
     // A ServerHello, or a HelloRetryRequest (retry): the group, and the share or cookie.
-    string ReadServerHello(byte[] message, out bool retry, out int group,
+    string? ReadServerHello(byte[] message, out bool retry, out int group,
         out ReadOnlySpan<byte> serverShare, out ReadOnlySpan<byte> cookie)
     {
         retry = false;
@@ -689,7 +690,7 @@ internal sealed class TlsClientHandshake
         return null;
     }
 
-    string ReadEncryptedExtensions(byte[] message)
+    string? ReadEncryptedExtensions(byte[] message)
     {
         TlsReader r = new TlsReader(message.AsSpan(4));
         TlsReader e = new TlsReader(r.Vector(2));
@@ -716,7 +717,7 @@ internal sealed class TlsClientHandshake
                 if (list.Failed || names.Failed || name.IsEmpty)
                     return Fail(TlsAlert.DecodeError, "a malformed ALPN answer");
                 bool offered = false;
-                SslApplicationProtocol[] protocols = _options.ApplicationProtocols;
+                SslApplicationProtocol[]? protocols = _options.ApplicationProtocols;
                 if (protocols != null)
                     foreach (SslApplicationProtocol p in protocols)
                         if (DerReader.Same(p.Bytes, name))
@@ -735,7 +736,7 @@ internal sealed class TlsClientHandshake
         return null;
     }
 
-    string ReadCertificate(byte[] message)
+    string? ReadCertificate(byte[] message)
     {
         TlsReader r = new TlsReader(message.AsSpan(4));
         ReadOnlySpan<byte> context = r.Vector(1);
@@ -751,7 +752,7 @@ internal sealed class TlsClientHandshake
             list.Vector(2); // per-certificate extensions (OCSP, SCTs): not used
             if (list.Failed)
                 return Fail(TlsAlert.DecodeError, "a malformed Certificate message");
-            if (!X509Certificate2.TryLoad(der, out X509Certificate2 certificate))
+            if (!X509Certificate2.TryLoad(der, out X509Certificate2? certificate))
                 return Fail(TlsAlert.BadCertificate, "the server sent a certificate this can't read");
             if (count == certificates.Length)
             {
@@ -771,7 +772,7 @@ internal sealed class TlsClientHandshake
         return null;
     }
 
-    string CheckCertificateVerify(byte[] message, ReadOnlySpan<byte> transcriptHash)
+    string? CheckCertificateVerify(byte[] message, ReadOnlySpan<byte> transcriptHash)
     {
         TlsReader r = new TlsReader(message.AsSpan(4));
         int scheme = r.U16();
@@ -788,14 +789,14 @@ internal sealed class TlsClientHandshake
         content[64 + label.Length] = 0;
         transcriptHash.CopyTo(content.Slice(65 + label.Length));
 
-        X509Certificate2 leaf = _certificates[0];
+        X509Certificate2 leaf = _certificates![0];
         bool ok;
         switch (scheme)
         {
             case 0x0403:
             case 0x0503:
             {
-                ECDsa key = leaf.GetECDsaPublicKey();
+                ECDsa? key = leaf.GetECDsaPublicKey();
                 int bits = scheme == 0x0403 ? 256 : 384;
                 if (key == null || key.KeySize != bits)
                     return Fail(TlsAlert.IllegalParameter, "the server signed with a scheme that doesn't fit its key");
@@ -807,7 +808,7 @@ internal sealed class TlsClientHandshake
             case 0x0805:
             case 0x0806:
             {
-                RSA key = leaf.GetRSAPublicKey();
+                RSA? key = leaf.GetRSAPublicKey();
                 if (key == null)
                     return Fail(TlsAlert.IllegalParameter, "the server signed with a scheme that doesn't fit its key");
                 HashAlgorithmName name = scheme == 0x0804 ? HashAlgorithmName.SHA256
@@ -824,9 +825,9 @@ internal sealed class TlsClientHandshake
     }
 
     // X509Chain, the host name, then the callback if there is one (as .NET's SslStream does).
-    string CheckTrust()
+    string? CheckTrust()
     {
-        X509Certificate2 leaf = _certificates[0];
+        X509Certificate2 leaf = _certificates![0];
         X509Chain chain = new X509Chain();
         if (_options.CertificateChainPolicy != null)
             chain.ChainPolicy = _options.CertificateChainPolicy.Clone();
@@ -842,11 +843,11 @@ internal sealed class TlsClientHandshake
             errors |= SslPolicyErrors.RemoteCertificateChainErrors;
         // With no host there is nothing to check the name against: .NET reports
         // a mismatch then, rather than skipping the check.
-        string host = _options.TargetHost;
+        string? host = _options.TargetHost;
         if (string.IsNullOrEmpty(host) || !leaf.MatchesHostname(host))
             errors |= SslPolicyErrors.RemoteCertificateNameMismatch;
 
-        RemoteCertificateValidationCallback callback = _options.RemoteCertificateValidationCallback ?? _stream.Callback;
+        RemoteCertificateValidationCallback? callback = _options.RemoteCertificateValidationCallback ?? _stream.Callback;
         bool accepted = callback != null ? callback(_stream, leaf, chain, errors) : errors == SslPolicyErrors.None;
         if (accepted)
             return null;

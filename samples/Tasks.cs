@@ -397,7 +397,7 @@ public static class Program
 
     sealed class Holder
     {
-        public FileStream File;
+        public FileStream? File;
     }
 
     // Opens a file in a step that then throws: the step's Catch.Run closes it.
@@ -437,7 +437,7 @@ public static class Program
     {
         await Task.Yield();
         // A successful nested Run hands this file to the current step.
-        Exception error = Catch.Run(() => holder.File = new FileStream("TASKSX.TMP", FileMode.Create));
+        Exception? error = Catch.Run(() => holder.File = new FileStream("TASKSX.TMP", FileMode.Create));
         if (error != null)
             throw error;
         await FailLate("nested");
@@ -455,7 +455,7 @@ public static class Program
     {
         var a = new Holder();
         var b = new Holder();
-        Exception error = await Catch.RunAsync(() => UsingAcrossYield(a));
+        Exception? error = await Catch.RunAsync(() => UsingAcrossYield(a));
         Check("using across a wait", error is IOException && a.File != null && !a.File.CanWrite);
 
         var first = new TaskCompletionSource<int>();
@@ -464,16 +464,16 @@ public static class Program
         Task two = OpenAndWait(b, "TASKSY.TMP", second.Task);
         first.SetResult(1);
         error = await Catch.RunAsync(() => one);
-        Check("only the failed method closes its file", error is IOException && !a.File.CanWrite && b.File.CanWrite);
-        Catch.Keep(b.File);
+        Check("only the failed method closes its file", error is IOException && !a.File!.CanWrite && b.File!.CanWrite);
+        Catch.Keep(b.File!);
         second.SetResult(2);
         error = await Catch.RunAsync(() => two);
-        Check("Keep while suspended", error is IOException && b.File.CanWrite);
-        b.File.Dispose();
+        Check("Keep while suspended", error is IOException && b.File!.CanWrite);
+        b.File!.Dispose();
 
         var gate = new TaskCompletionSource<int>();
         Task waiting = OpenAndWait(a, "TASKSX.TMP", gate.Task);
-        a.File.Dispose();
+        a.File!.Dispose();
         using (var replacement = new FileStream("TASKSY.TMP", FileMode.Create))
         {
             gate.SetResult(3);
@@ -512,7 +512,7 @@ public static class Program
         int order = 0;
         var gate = new TaskCompletionSource<int>();
         Catch.Deferred pending = default;
-        Task<Exception> failed = Catch.RunAsync(async () =>
+        Task<Exception?> failed = Catch.RunAsync(async () =>
         {
             Catch.Defer(() => order = order * 10 + 1);
             pending = Catch.Defer(() => order += 100);
@@ -528,7 +528,7 @@ public static class Program
         Check("one cleanup list across two waits", await failed is IOException && order == 21);
 
         order = 0;
-        Exception error = await Catch.RunAsync(async () =>
+        Exception? error = await Catch.RunAsync(async () =>
         {
             pending = Catch.Defer(() => order++);
             await Task.Yield();
@@ -538,7 +538,7 @@ public static class Program
         // Completion observers run inline and may immediately release the
         // memory that held a successful method's callbacks.
         var finish = new TaskCompletionSource();
-        Task<Exception> factory = Catch.RunAsync(() =>
+        Task<Exception?> factory = Catch.RunAsync(() =>
         {
             pending = Catch.Defer(() => order++);
             return finish.Task;
@@ -1105,7 +1105,7 @@ public static class Program
         Check("stream forwards failure", await Catch.RunAsync(async () => { await next; }) == failure);
         await stream.DisposeAsync();
         Check("completion forwards failure", await Catch.RunAsync(async () => await faults.Reader.Completion) == failure);
-        Exception closed = await Catch.RunAsync(async () => { await faults.Reader.ReadAsync(); });
+        Exception? closed = await Catch.RunAsync(async () => { await faults.Reader.ReadAsync(); });
         Check("read wraps failure", closed is ChannelClosedException && closed.InnerException == failure);
     }
 
@@ -1150,7 +1150,7 @@ public static class Program
     static void LocalInScope()
     {
         Arena.DebugChecks = true;
-        var local = new AsyncLocal<object>();
+        var local = new AsyncLocal<object?>();
         var source = new TaskCompletionSource<string>();
         Arena frame = Arena.Create(1024, "suspended local");
         Arena.ObjectScope objects;
@@ -1253,12 +1253,12 @@ public static class Program
             // Faults that Task.Run of an async lambda and WaitAsync pass on
             // from a task the program can't reach: awaiting the outer task
             // observes them, so nothing is reported when Main returns.
-            Exception e1 = await Catch.RunAsync(() => Task.Run(async () =>
+            Exception? e1 = await Catch.RunAsync(() => Task.Run(async () =>
             {
                 await Task.Yield();
                 throw new InvalidOperationException("from Task.Run");
             }));
-            Exception e2 = await Catch.RunAsync(() => Task.Run<int>(async () =>
+            Exception? e2 = await Catch.RunAsync(() => Task.Run<int>(async () =>
             {
                 await Task.Yield();
                 throw new InvalidOperationException("from Task.Run<int>");
@@ -1266,7 +1266,7 @@ public static class Program
             var forwardedSource = new TaskCompletionSource();
             Task forwardedWait = forwardedSource.Task.WaitAsync(new CancellationTokenSource().Token);
             forwardedSource.SetException(new InvalidOperationException("from WaitAsync"));
-            Exception e3 = await Catch.RunAsync(() => forwardedWait);
+            Exception? e3 = await Catch.RunAsync(() => forwardedWait);
             return e1 is InvalidOperationException && e2 is InvalidOperationException
                 && e3 is InvalidOperationException ? 0 : 1;
         }
@@ -1576,7 +1576,7 @@ public static class Program
         options.MaxDegreeOfParallelism = 1;
         options.CancellationToken = stopLoop.Token;
         int loopCalls = 0;
-        Exception stopped = Catch.Run(() =>
+        Exception? stopped = Catch.Run(() =>
         {
             Parallel.For(0, 1000, options, i =>
             {
@@ -1707,7 +1707,7 @@ public static class Program
         var cancelReceive = new CancellationTokenSource();
         ValueTask<int> canceledReceive = quiet.Reader.ReadAsync(cancelReceive.Token);
         cancelReceive.Cancel();
-        Exception readCanceled = Catch.Run(() => canceledReceive.Result, out int _);
+        Exception? readCanceled = Catch.Run(() => canceledReceive.Result, out int _);
         ValueTask<int> nextReceive = quiet.Reader.ReadAsync();
         Check("a canceled receive's task is reused", readCanceled is TaskCanceledException && !canceledReceive.IsCompleted);
         Fiber.Spawn(quiet, static ch => ch.Writer.Write(10));
@@ -1717,7 +1717,7 @@ public static class Program
         var cancelSend = new CancellationTokenSource();
         ValueTask canceledSend = fullChannel.Writer.WriteAsync(2, cancelSend.Token);
         cancelSend.Cancel();
-        Exception sendCanceled = await Catch.RunAsync(async () => await canceledSend);
+        Exception? sendCanceled = await Catch.RunAsync(async () => await canceledSend);
         ValueTask nextSend = fullChannel.Writer.WriteAsync(3);
         Check("a canceled send's task is reused", sendCanceled is TaskCanceledException && !canceledSend.IsCompleted);
         Check("and the next send works", fullChannel.Reader.Read(out int sent1) && sent1 == 1);
@@ -1806,7 +1806,7 @@ public static class Program
         Task late = FailLate("late");
         Check("a throw after an await doesn't happen at the call", !late.IsCompleted);
         // docs:run-async
-        Exception error = await Catch.RunAsync(() => FailLate("late"));
+        Exception? error = await Catch.RunAsync(() => FailLate("late"));
         // error is the IOException the method threw after its await
         // docs:end
         Check("Catch.RunAsync gets a throw from after an await", error is IOException && error.Message == "late");
@@ -1867,7 +1867,7 @@ public static class Program
         {
             var full = new FileStream("/dev/full", FileMode.Open, FileAccess.Write, FileShare.Read, 0);
             error = await Catch.RunAsync(async () => await full.WriteAsync(new byte[100]));
-            Exception disposing = Catch.Run(() => full.Dispose());
+            Exception? disposing = Catch.Run(() => full.Dispose());
             Check("a failed async write throws, and the stream can still be disposed",
                 error is IOException && disposing == null && !full.CanWrite);
         }
@@ -2056,7 +2056,7 @@ public static class Program
             Task<int> bad = Task.RunOnThread<int>(() => throw new InvalidOperationException("on the worker"));
             await ((Task)bad).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             Check("a throw faults the task", bad.IsFaulted && bad.Exception is InvalidOperationException);
-            Exception thrownThere = await Catch.RunAsync(() => Task.RunOnThread(() => { throw new FormatException("action"); }));
+            Exception? thrownThere = await Catch.RunAsync(() => Task.RunOnThread(() => { throw new FormatException("action"); }));
             Check("and an Action's", thrownThere is FormatException && thrownThere.Message == "action");
             Check("the pool still works", await Task.RunOnThread(() => 6) == 6);
 

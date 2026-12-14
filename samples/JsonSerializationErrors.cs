@@ -15,7 +15,7 @@ namespace JsonSerializationErrorsSample;
 
 public class Person
 {
-    public string Name { get; set; }
+    public string? Name { get; set; }
     public int Age { get; set; }
     public char Initial { get; set; }
     public int? Rank { get; set; }
@@ -34,10 +34,10 @@ public struct Size
 
 public class Shape
 {
-    public Point[] Corners { get; set; }
+    public Point[]? Corners { get; set; }
     public Size Bounds { get; set; }
-    public Dictionary<string, int> Counts { get; set; }
-    public List<List<byte>> Grid { get; set; }
+    public Dictionary<string, int>? Counts { get; set; }
+    public List<List<byte>>? Grid { get; set; }
     public double Area { get; set; }
 }
 
@@ -48,14 +48,14 @@ public class Order
     public int Count { get; set; }
     public required List<Shape> Shapes { get; set; }
     [JsonPropertyName("the note")]
-    public string Note { get; set; }
+    public string? Note { get; set; }
 }
 
 // Made with a constructor: .NET reads its other members after the object,
 // so their errors are at the object's end.
 public record Line(Point From, Point To)
 {
-    public string Label { get; set; }
+    public string? Label { get; set; }
     public int Width { get; init; } = 1;
 }
 
@@ -80,7 +80,7 @@ public static class Program
 
     static void Try(string what, Action action)
     {
-        Exception error = Catch.Run(action);
+        Exception? error = Catch.Run(action);
         Console.WriteLine(error == null ? $"{what}: no exception" : $"{what}: {Kind(error)}: {error.Message}");
     }
 
@@ -134,10 +134,10 @@ public static class Program
         Read("{\"Id\":\"a\",\"Count\":1,\"Shapes\":null,\"the note\":2}", ErrorsJson.Default.Order);
 
         // docs:catch
-        Exception error = Catch.Run(() => JsonSerializer.Deserialize(
+        Exception? error = Catch.Run(() => JsonSerializer.Deserialize(
             "{\"Corners\":[{\"X\":1,\"Y\":2},\n {\"X\":\"3\"}]}",
             ErrorsJson.Default.Shape));
-        Console.WriteLine(error.Message);
+        Console.WriteLine(error?.Message);
         // docs:end
 
         // Members read after their object's end.
@@ -177,9 +177,9 @@ public static class Program
         Try("infinity", () => JsonSerializer.Serialize(new Shape { Area = double.PositiveInfinity }, ErrorsJson.Default.Shape));
 
         // Arguments.
-        Try("null text", () => JsonSerializer.Deserialize((string)null, ErrorsJson.Default.Person));
-        Try("null type info", () => JsonSerializer.Serialize(new Person(), (System.Text.Json.Serialization.Metadata.JsonTypeInfo<Person>)null));
-        Try("null writer", () => JsonSerializer.Serialize((Utf8JsonWriter)null, new Person(), ErrorsJson.Default.Person));
+        Try("null text", () => JsonSerializer.Deserialize((string)null!, ErrorsJson.Default.Person));
+        Try("null type info", () => JsonSerializer.Serialize(new Person(), (System.Text.Json.Serialization.Metadata.JsonTypeInfo<Person>)null!));
+        Try("null writer", () => JsonSerializer.Serialize((Utf8JsonWriter)null!, new Person(), ErrorsJson.Default.Person));
 
         // Options that can't be.
         var options = new JsonSerializerOptions();
@@ -190,7 +190,7 @@ public static class Program
         Try("ignore always", () => options.DefaultIgnoreCondition = JsonIgnoreCondition.Always);
         Try("comments kept", () => options.ReadCommentHandling = JsonCommentHandling.Allow);
         Try("defaults", () => new JsonSerializerOptions((JsonSerializerDefaults)7));
-        Try("naming null", () => JsonNamingPolicy.SnakeCaseLower.ConvertName(null));
-        Console.WriteLine($"camel null: {JsonNamingPolicy.CamelCase.ConvertName(null) == null}");
+        Try("naming null", () => JsonNamingPolicy.SnakeCaseLower.ConvertName(null!));
+        Console.WriteLine($"camel null: {JsonNamingPolicy.CamelCase.ConvertName(null!) == null}");
     }
 }

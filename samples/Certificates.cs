@@ -39,7 +39,7 @@ public static class Program
         }
     }
 
-    static void CheckText(string name, string actual, string expected)
+    static void CheckText(string name, string? actual, string expected)
     {
         Check(name, actual == expected);
         if (actual != expected)
@@ -161,17 +161,17 @@ public static class Program
             {
                 nestedKept &= rsaRoot.Subject == "CN=Zero Test Root R1, O=Zero Test, C=US";
                 nestedKept &= rsaRoot.Issuer == rsaRoot.Subject;
-                nestedKept &= rsaRoot.GetRSAPublicKey().KeySize == 2048;
+                nestedKept &= rsaRoot.GetRSAPublicKey()!.KeySize == 2048;
                 nestedKept &= ecRoot.Subject.Length > 0 && ecRoot.Issuer == ecRoot.Subject;
-                nestedKept &= ecRoot.GetECDsaPublicKey().KeySize == 256;
+                nestedKept &= ecRoot.GetECDsaPublicKey()!.KeySize == 256;
             }
             nestedKept &= rsaRoot.Subject == "CN=Zero Test Root R1, O=Zero Test, C=US";
             nestedKept &= rsaRoot.Issuer == rsaRoot.Subject;
-            RSAParameters rsa = rsaRoot.GetRSAPublicKey().ExportParameters(false);
-            nestedKept &= rsa.Modulus.Length == 256 && rsa.Exponent.Length == 3;
+            RSAParameters rsa = rsaRoot.GetRSAPublicKey()!.ExportParameters(false);
+            nestedKept &= rsa.Modulus?.Length == 256 && rsa.Exponent?.Length == 3;
             nestedKept &= ecRoot.Subject.Length > 0 && ecRoot.Issuer == ecRoot.Subject;
-            ECParameters ec = ecRoot.GetECDsaPublicKey().ExportParameters(false);
-            nestedKept &= ec.Q.X.Length == 32 && ec.Q.Y.Length == 32;
+            ECParameters ec = ecRoot.GetECDsaPublicKey()!.ExportParameters(false);
+            nestedKept &= ec.Q.X?.Length == 32 && ec.Q.Y?.Length == 32;
         }
         nestedKept &= connections.Used == 0;
 
@@ -270,17 +270,17 @@ public static class Program
         // A certificate's signature, checked by hand with its issuer's key.
         X509Certificate2 inter = X509Certificate2.CreateFromPem(InterPem);
         X509Certificate2 leaf = X509Certificate2.CreateFromPem(LeafPem);
-        using ECDsa issuerKey = inter.GetECDsaPublicKey();
-        Check("issuer key is P-384", issuerKey != null && issuerKey.KeySize == 384 && inter.GetRSAPublicKey() == null);
+        using ECDsa issuerKey = inter.GetECDsaPublicKey()!;
+        Check("issuer key is P-384", issuerKey.KeySize == 384 && inter.GetRSAPublicKey() == null);
         ECParameters p = issuerKey.ExportParameters(false);
-        Check("P-384 point", p.Q.X.Length == 48 && p.Q.Y.Length == 48 && p.Curve.Oid.Value == "1.3.132.0.34");
+        Check("P-384 point", p.Q.X?.Length == 48 && p.Q.Y?.Length == 48 && p.Curve.Oid.Value == "1.3.132.0.34");
         using ECDsa again = ECDsa.Create(p);
-        Check("leaf key is P-256", leaf.GetECDsaPublicKey().KeySize == 256);
+        Check("leaf key is P-256", leaf.GetECDsaPublicKey()!.KeySize == 256);
         X509Certificate2 root = X509Certificate2.CreateFromPem(RootPem);
-        using RSA rootKey = root.GetRSAPublicKey();
-        Check("root key is RSA 2048", rootKey != null && rootKey.KeySize == 2048);
+        using RSA rootKey = root.GetRSAPublicKey()!;
+        Check("root key is RSA 2048", rootKey.KeySize == 2048);
         RSAParameters rp = rootKey.ExportParameters(false);
-        Check("RSA numbers", rp.Modulus.Length == 256 && rp.Exponent.Length == 3);
+        Check("RSA numbers", rp.Modulus?.Length == 256 && rp.Exponent?.Length == 3);
 
         Section("RSA and ECDSA");
     }
@@ -554,7 +554,7 @@ public static class Program
 
     // Builds leafPem's chain with these intermediates, and checks it fails with exactly these flags.
     static void Refused(string name, string leafPem, string[] extra, X509ChainStatusFlags expected,
-        DateTime at, bool serverOnly = false, string rootPem = null)
+        DateTime at, bool serverOnly = false, string? rootPem = null)
     {
         using X509Chain chain = NewChain(rootPem ?? RootPem, at);
         foreach (string pem in extra)

@@ -14,6 +14,7 @@
 // An overload with a selector is the one without over Select(selector):
 // the same checks, in the same order, and the selector runs once per item.
 
+#nullable enable annotations
 using System.Collections.Generic;
 
 namespace System.Linq
@@ -416,7 +417,7 @@ namespace System.Linq
         public static float? Min<TSource>(this IEnumerable<TSource> source, Func<TSource, float?> selector) => Min(Select(source, selector));
         public static double? Min<TSource>(this IEnumerable<TSource> source, Func<TSource, double?> selector) => Min(Select(source, selector));
         public static decimal? Min<TSource>(this IEnumerable<TSource> source, Func<TSource, decimal?> selector) => Min(Select(source, selector));
-        public static TResult Min<TSource, TResult>(this IEnumerable<TSource> source, Func<TSource, TResult> selector) => Min(Select(source, selector));
+        public static TResult? Min<TSource, TResult>(this IEnumerable<TSource> source, Func<TSource, TResult> selector) => Min(Select(source, selector));
 
         public static int Max<TSource>(this IEnumerable<TSource> source, Func<TSource, int> selector) => Max(Select(source, selector));
         public static long Max<TSource>(this IEnumerable<TSource> source, Func<TSource, long> selector) => Max(Select(source, selector));
@@ -428,23 +429,23 @@ namespace System.Linq
         public static float? Max<TSource>(this IEnumerable<TSource> source, Func<TSource, float?> selector) => Max(Select(source, selector));
         public static double? Max<TSource>(this IEnumerable<TSource> source, Func<TSource, double?> selector) => Max(Select(source, selector));
         public static decimal? Max<TSource>(this IEnumerable<TSource> source, Func<TSource, decimal?> selector) => Max(Select(source, selector));
-        public static TResult Max<TSource, TResult>(this IEnumerable<TSource> source, Func<TSource, TResult> selector) => Max(Select(source, selector));
+        public static TResult? Max<TSource, TResult>(this IEnumerable<TSource> source, Func<TSource, TResult> selector) => Max(Select(source, selector));
 
-        public static TSource Min<TSource>(this IEnumerable<TSource> source) => MinMaxBy<TSource, TSource>(source, null, null, false, false);
-        public static TSource Min<TSource>(this IEnumerable<TSource> source, IComparer<TSource> comparer) => MinMaxBy<TSource, TSource>(source, null, comparer, false, false);
-        public static TSource Max<TSource>(this IEnumerable<TSource> source) => MinMaxBy<TSource, TSource>(source, null, null, true, false);
-        public static TSource Max<TSource>(this IEnumerable<TSource> source, IComparer<TSource> comparer) => MinMaxBy<TSource, TSource>(source, null, comparer, true, false);
+        public static TSource? Min<TSource>(this IEnumerable<TSource> source) => MinMaxBy<TSource, TSource>(source, null, null, false, false);
+        public static TSource? Min<TSource>(this IEnumerable<TSource> source, IComparer<TSource> comparer) => MinMaxBy<TSource, TSource>(source, null, comparer, false, false);
+        public static TSource? Max<TSource>(this IEnumerable<TSource> source) => MinMaxBy<TSource, TSource>(source, null, null, true, false);
+        public static TSource? Max<TSource>(this IEnumerable<TSource> source, IComparer<TSource> comparer) => MinMaxBy<TSource, TSource>(source, null, comparer, true, false);
 
-        public static TSource MinBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector) => MinMaxBy(source, keySelector, null, false, true);
-        public static TSource MinBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer) => MinMaxBy(source, keySelector, comparer, false, true);
-        public static TSource MaxBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector) => MinMaxBy(source, keySelector, null, true, true);
-        public static TSource MaxBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer) => MinMaxBy(source, keySelector, comparer, true, true);
+        public static TSource? MinBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector) => MinMaxBy(source, keySelector, null, false, true);
+        public static TSource? MinBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer) => MinMaxBy(source, keySelector, comparer, false, true);
+        public static TSource? MaxBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector) => MinMaxBy(source, keySelector, null, true, true);
+        public static TSource? MaxBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer) => MinMaxBy(source, keySelector, comparer, true, true);
 
         // Min, Max (keySelector null: the item is its key), MinBy and MaxBy.
         // As on .NET: null keys are skipped, and with none left the answer is
         // null; for a type that can't be null, an empty source throws. Of
         // equal keys, the first item wins.
-        private static TSource MinMaxBy<TSource, TKey>(IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer, bool max, bool by)
+        private static TSource? MinMaxBy<TSource, TKey>(IEnumerable<TSource> source, Func<TSource, TKey>? keySelector, IComparer<TKey>? comparer, bool max, bool by)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (by && keySelector == null) throw Error.ArgumentNull("keySelector");
@@ -492,7 +493,7 @@ namespace System.Linq
             => source is T[] || source is List<T> ? new InvalidOperationException("Sequence contains no elements.") : Error.NoElements();
 
         // Without a key selector TKey is TSource: the item itself, unboxed.
-        private static TKey KeyOf<TSource, TKey>(TSource value, Func<TSource, TKey> keySelector)
+        private static TKey KeyOf<TSource, TKey>(TSource value, Func<TSource, TKey>? keySelector)
             => keySelector != null ? keySelector(value) : System.Runtime.CompilerServices.Unsafe.As<TSource, TKey>(ref value);
 
         // ---- Aggregate -----------------------------------------------------
@@ -530,14 +531,14 @@ namespace System.Linq
             return resultSelector(result);
         }
 
-        public static IEnumerable<KeyValuePair<TKey, int>> CountBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IEqualityComparer<TKey> keyComparer = null) where TKey : notnull
+        public static IEnumerable<KeyValuePair<TKey, int>> CountBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IEqualityComparer<TKey>? keyComparer = null) where TKey : notnull
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (keySelector == null) throw Error.ArgumentNull("keySelector");
             return CountByIterator(source, keySelector, keyComparer);
         }
 
-        private static IEnumerable<KeyValuePair<TKey, int>> CountByIterator<TSource, TKey>(IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IEqualityComparer<TKey> keyComparer)
+        private static IEnumerable<KeyValuePair<TKey, int>> CountByIterator<TSource, TKey>(IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IEqualityComparer<TKey>? keyComparer)
         {
             using IEnumerator<TSource> e = source.GetEnumerator();
             if (!e.MoveNext())
@@ -554,7 +555,7 @@ namespace System.Linq
                 yield return pair;
         }
 
-        public static IEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TSource, TKey, TAccumulate>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, TAccumulate seed, Func<TAccumulate, TSource, TAccumulate> func, IEqualityComparer<TKey> keyComparer = null) where TKey : notnull
+        public static IEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TSource, TKey, TAccumulate>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, TAccumulate seed, Func<TAccumulate, TSource, TAccumulate> func, IEqualityComparer<TKey>? keyComparer = null) where TKey : notnull
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (keySelector == null) throw Error.ArgumentNull("keySelector");
@@ -562,16 +563,16 @@ namespace System.Linq
             return AggregateByIterator(source, keySelector, seed, null, func, keyComparer);
         }
 
-        public static IEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TSource, TKey, TAccumulate>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, Func<TKey, TAccumulate> seedSelector, Func<TAccumulate, TSource, TAccumulate> func, IEqualityComparer<TKey> keyComparer = null) where TKey : notnull
+        public static IEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TSource, TKey, TAccumulate>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, Func<TKey, TAccumulate> seedSelector, Func<TAccumulate, TSource, TAccumulate> func, IEqualityComparer<TKey>? keyComparer = null) where TKey : notnull
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (keySelector == null) throw Error.ArgumentNull("keySelector");
             if (seedSelector == null) throw Error.ArgumentNull("seedSelector");
             if (func == null) throw Error.ArgumentNull("func");
-            return AggregateByIterator(source, keySelector, default, seedSelector, func, keyComparer);
+            return AggregateByIterator(source, keySelector, default!, seedSelector, func, keyComparer);
         }
 
-        private static IEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateByIterator<TSource, TKey, TAccumulate>(IEnumerable<TSource> source, Func<TSource, TKey> keySelector, TAccumulate seed, Func<TKey, TAccumulate> seedSelector, Func<TAccumulate, TSource, TAccumulate> func, IEqualityComparer<TKey> keyComparer)
+        private static IEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateByIterator<TSource, TKey, TAccumulate>(IEnumerable<TSource> source, Func<TSource, TKey> keySelector, TAccumulate seed, Func<TKey, TAccumulate>? seedSelector, Func<TAccumulate, TSource, TAccumulate> func, IEqualityComparer<TKey>? keyComparer)
         {
             using IEnumerator<TSource> e = source.GetEnumerator();
             if (!e.MoveNext())
@@ -581,7 +582,7 @@ namespace System.Linq
             {
                 TSource value = e.Current;
                 TKey key = keySelector(value);
-                if (!results.TryGetValue(key, out TAccumulate accumulate))
+                if (!results.TryGetValue(key, out TAccumulate? accumulate))
                     accumulate = seedSelector != null ? seedSelector(key) : seed;
                 results[key] = func(accumulate, value);
             }

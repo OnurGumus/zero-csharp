@@ -105,7 +105,7 @@ public class LouderCalc : LoudCalc
 
 public class Box<T> : IBox<T>
 {
-    public T Item;
+    public T Item = default!;
     public T Value => Item;
 }
 
@@ -158,7 +158,8 @@ public static class Program
     // Hides an object's type from the optimizer, which would otherwise answer
     // most of these checks at build time and never call the runtime's code.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    static object Opaque(object o) => o;
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(o))]
+    static object? Opaque(object? o) => o;
 
     static IEnumerable<string> Words()
     {
@@ -176,7 +177,7 @@ public static class Program
     enum UnsignedLong : ulong { }
     enum SignedByte : sbyte { }
 
-    static int TotalArea(object[] items)
+    static int TotalArea(object?[] items)
     {
         int total = 0;
         for (int i = 0; i < items.Length; i++)
@@ -194,7 +195,7 @@ public static class Program
         object rect = Opaque(new Rect { W = 3, H = 4 });
         object square = Opaque(new Square { W = 5, H = 5 });
         object plain = Opaque(new Plain());
-        object nothing = Opaque(null);
+        object? nothing = Opaque(null);
 
         Check("class implementing it directly", circle is IShape);
         Check("second interface of a class", rect is IScalable);
@@ -207,19 +208,19 @@ public static class Program
         // docs:end
         Section("is");
 
-        IShape asShape = rect as IShape;
-        Check("as gives the same object", (object)asShape == rect);
-        Check("call through the result", asShape.Area() == 12);
+        IShape? asShape = rect as IShape;
+        Check("as gives the same object", (object?)asShape == rect);
+        Check("call through the result", asShape!.Area() == 12);
         Check("as gives null when not implemented", (plain as IShape) == null);
         Check("as on null", (nothing as IShape) == null);
-        INamed named = square as INamed;
-        Check("virtual property through an inherited interface", named.Name == "square");
+        INamed? named = square as INamed;
+        Check("virtual property through an inherited interface", named!.Name == "square");
         Section("as");
 
         IScalable scalable = (IScalable)square;
         scalable.Scale(2);
         Check("(T)x, then a call that changes the object", ((IShape)square).Area() == 100);
-        Check("(T)null is null", (IShape)nothing == null);
+        Check("(T)null is null", (IShape?)nothing == null);
         Check("interface to interface", ((INamed)(IShape)circle).Name == "circle");
         Check("interface back to class", ((Rect)(IShape)rect).W == 3);
         Check("interface to a class it isn't", ((IShape)circle as Rect) == null);
@@ -252,7 +253,7 @@ public static class Program
 
         Check("static constructor ran once", Registry.Shapes.Length == 3 && Registry.Constructed == 1);
         Check("interface call per element", Registry.Shapes[0].Area() + Registry.Shapes[1].Area() + Registry.Shapes[2].Area() == 49);
-        object[] mixed = { circle, plain, rect, null, "text", point };
+        object?[] mixed = { circle, plain, rect, null, "text", point };
         Check("pattern matching over object[]", TotalArea(mixed) == 24);
         object array = Opaque(Registry.Shapes);
         Check("array is its own type", array is IShape[] shapes && shapes.Length == 3);

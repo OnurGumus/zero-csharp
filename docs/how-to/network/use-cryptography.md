@@ -100,7 +100,7 @@ the forged plaintext. `Catch.Run` gets the exception back:
 // Decrypt checks the tag before anything else: a changed byte
 // anywhere throws, and the destination gets zeros, not plaintext.
 ciphertext[40] ^= 1;
-Exception error = Catch.Run(
+Exception? error = Catch.Run(
     () => aead.Decrypt(nonce, ciphertext, tag, back, aad));
 ```
 
@@ -198,7 +198,7 @@ repeated or reordered makes `Read` throw `IOException`:
 // A changed byte anywhere in a record: Read throws IOException.
 byte[] changed = wireBytes.AsSpan().ToArray();
 changed[30] ^= 0x80;
-Exception error = ReadAll(changed, keyB, ivB, keyA, ivA);
+Exception? error = ReadAll(changed, keyB, ivB, keyA, ivA);
 ```
 
 `Dispose` (or `Shutdown`) sends a closing record, and `Read` returns 0 only after one comes. A
@@ -276,7 +276,7 @@ A certificate that is malformed throws `CryptographicException` when you load it
 ```csharp
 // Bytes that aren't a certificate throw CryptographicException.
 byte[] garbage = { 0x30, 0x82, 0x01, 0x00, 0x02, 0x01 };
-Exception error = Catch.Run(() => new X509Certificate2(garbage));
+Exception? error = Catch.Run(() => new X509Certificate2(garbage));
 ```
 
 `Build` itself never throws over what is in the certificates it is given, so checking what a server

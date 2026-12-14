@@ -182,10 +182,10 @@ knows its parent, so a change is just an assignment, and `ToJsonString` writes t
 JsonNode root = JsonNode.Parse("""
     {"name": "Ada", "born": 1815, "tags": ["math"],
      "home": {"city": "London"}}
-    """);
+    """)!;
 root["born"] = 1816;
-root["tags"].AsArray().Add("poetry");
-root["home"]["street"] = "St James's Square";
+root["tags"]!.AsArray().Add("poetry");
+root["home"]!["street"] = "St James's Square";
 root.AsObject().Remove("name");
 root["name"] = "Ada Lovelace";
 Console.WriteLine(root.ToJsonString());
@@ -200,13 +200,13 @@ A property that isn't there reads as null rather than throwing, values convert w
 
 <!-- sample: samples/JsonNodes.cs read -->
 ```csharp
-string city = (string)root["home"]["city"];
-int born = (int)root["born"];
-int tags = root["tags"].AsArray().Count;
+string? city = (string?)root["home"]!["city"];
+int born = (int)root["born"]!;
+int tags = root["tags"]!.AsArray().Count;
 Console.WriteLine($"{city} {born} {tags}");
 Console.WriteLine(root["missing"] is null);
-Console.WriteLine(root["tags"][1].GetPath());
-Console.WriteLine(root["home"]["street"].GetPath());
+Console.WriteLine(root["tags"]![1]!.GetPath());
+Console.WriteLine(root["home"]!["street"]!.GetPath());
 ```
 
 ```text
@@ -229,7 +229,7 @@ var book = new JsonObject
     ["tags"] = new JsonArray("sf", "classic"),
     ["sequel"] = null,
 };
-book["tags"].AsArray().Insert(0, "novel");
+book["tags"]!.AsArray().Insert(0, "novel");
 var indented = new JsonSerializerOptions { WriteIndented = true };
 Console.WriteLine(book.ToJsonString(indented));
 ```

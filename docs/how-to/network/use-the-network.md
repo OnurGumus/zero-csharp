@@ -62,7 +62,7 @@ Fiber.Spawn(echo, static e =>
     {
         // A failure (too many sockets open, say) waits and tries
         // again, rather than ending the program.
-        if (!e.Listener.TryAcceptTcpClient(out TcpClient client, out _))
+        if (!e.Listener.TryAcceptTcpClient(out TcpClient? client, out _))
         {
             Fiber.Sleep(10);
             continue;
@@ -80,7 +80,7 @@ for (int id = 0; id < echo.Clients; id++)
         Span<byte> message = stackalloc byte[100];
         message.Fill((byte)s.id);
         stream.Write(message);
-        client.Client.Shutdown(SocketShutdown.Send);
+        client.Client!.Shutdown(SocketShutdown.Send);
         Span<byte> back = stackalloc byte[100];
         stream.ReadExactly(back);
         if (Same(back, message) && stream.Read(back) == 0)
@@ -139,8 +139,8 @@ var rude = new TcpClient();
 rude.Connect(IPAddress.Loopback, f.Port);
 rude.GetStream().Write("x"u8);
 Span<byte> peek = stackalloc byte[1];
-rude.Client.Receive(peek, SocketFlags.Peek); // the greeting: left unread
-rude.Client.LingerState = new LingerOption(true, 0);
+rude.Client!.Receive(peek, SocketFlags.Peek); // the greeting: left unread
+rude.Client!.LingerState = new LingerOption(true, 0);
 rude.Dispose();
 ```
 
@@ -173,8 +173,8 @@ the socket the callback opened and left open is closed:
 // Connect throws a SocketException where TryConnect returns false.
 // Catch.Run gets it back, and closes the socket the callback opened
 // and left open.
-Socket attempt = null;
-Exception thrown = Catch.Run(() =>
+Socket? attempt = null;
+Exception? thrown = Catch.Run(() =>
 {
     attempt = new Socket(AddressFamily.InterNetwork,
         SocketType.Stream, ProtocolType.Tcp);
@@ -194,7 +194,7 @@ around `Fiber.Run()` would catch nothing thrown inside the fibers.
 // that starts with '!') ends this connection, not the program.
 static bool ServeGuarded(TcpClient client)
 {
-    Exception error = Catch.Run(ref client, static (ref TcpClient c) =>
+    Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
     {
         using NetworkStream stream = c.GetStream();
         Span<byte> buffer = stackalloc byte[512];
@@ -266,7 +266,7 @@ var udp = new Datagrams
     Server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)),
     Client = new UdpClient(),
 };
-udp.Port = ((IPEndPoint)udp.Server.Client.LocalEndPoint).Port;
+udp.Port = ((IPEndPoint)udp.Server.Client!.LocalEndPoint!).Port;
 Fiber.Spawn(udp, static u =>
 {
     Span<byte> datagram = stackalloc byte[64];
@@ -276,7 +276,7 @@ Fiber.Spawn(udp, static u =>
 Fiber.Spawn(udp, static u =>
 {
     u.Client.Send("ping"u8, new IPEndPoint(IPAddress.Loopback, u.Port));
-    IPEndPoint from = null;
+    IPEndPoint? from = null;
     byte[] reply = u.Client.Receive(ref from);
     u.Echoed = Same(reply, "ping"u8) && from.Port == u.Port;
 });

@@ -17,6 +17,7 @@
 // on the heap gives back the arrays it outgrows. Removing keys doesn't give
 // memory back (their entries are reused); TrimExcess does.
 
+#nullable enable annotations
 namespace System.Collections.Generic
 {
     /// <summary>A map from keys to values, by hash.</summary>
@@ -34,8 +35,13 @@ namespace System.Collections.Generic
             public TValue value;
         }
 
-        private int[] _buckets;       // 1-based index into _entries; 0 for none
-        internal Entry[] _entries;
+        private int[]? _buckets;       // 1-based index into _entries; 0 for none
+        internal Entry[]? _entries;
+
+        // Both arrays exist once capacity is positive. Use these only after
+        // allocating storage or checking that an index is in range.
+        private int[] Buckets => _buckets!;
+        private Entry[] Entries => _entries!;
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena)
@@ -45,14 +51,14 @@ namespace System.Collections.Generic
                 return;
             // The same buckets, refilled from hashes taken again.
             new Span<int>(_buckets).Clear();
-            Entry[] entries = _entries;
+            Entry[] entries = _entries!;
             for (int i = 0; i < _count; i++)
             {
                 if (entries[i].next >= -1)
                 {
                     uint hashCode = (uint)_comparer.GetHashCode(entries[i].key);
                     entries[i].hashCode = hashCode;
-                    ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    ref int bucket = ref Buckets[hashCode % (uint)Buckets.Length];
                     entries[i].next = bucket - 1;
                     bucket = i + 1;
                 }
@@ -63,8 +69,8 @@ namespace System.Collections.Generic
         private int _freeCount;
         private int _version;
         private readonly IEqualityComparer<TKey> _comparer;
-        private KeyCollection _keys;
-        private ValueCollection _values;
+        private KeyCollection? _keys;
+        private ValueCollection? _values;
 
         /// <summary>An empty dictionary, comparing keys by EqualityComparer&lt;TKey&gt;.Default.</summary>
         public Dictionary() : this(0, null) { }
@@ -73,10 +79,10 @@ namespace System.Collections.Generic
         public Dictionary(int capacity) : this(capacity, null) { }
 
         /// <summary>An empty dictionary comparing keys by comparer.</summary>
-        public Dictionary(IEqualityComparer<TKey> comparer) : this(0, comparer) { }
+        public Dictionary(IEqualityComparer<TKey>? comparer) : this(0, comparer) { }
 
         /// <summary>An empty dictionary with room for capacity keys, comparing them by comparer.</summary>
-        public Dictionary(int capacity, IEqualityComparer<TKey> comparer)
+        public Dictionary(int capacity, IEqualityComparer<TKey>? comparer)
         {
             if (capacity < 0)
                 throw new ArgumentOutOfRangeException("capacity");
@@ -89,7 +95,7 @@ namespace System.Collections.Generic
         public Dictionary(IDictionary<TKey, TValue> dictionary) : this(dictionary, null) { }
 
         /// <summary>A dictionary of dictionary's keys and values, comparing keys by comparer.</summary>
-        public Dictionary(IDictionary<TKey, TValue> dictionary, IEqualityComparer<TKey> comparer)
+        public Dictionary(IDictionary<TKey, TValue> dictionary, IEqualityComparer<TKey>? comparer)
             : this(dictionary == null ? 0 : dictionary.Count, comparer)
         {
             if (dictionary == null)
@@ -101,7 +107,7 @@ namespace System.Collections.Generic
         public Dictionary(IEnumerable<KeyValuePair<TKey, TValue>> collection) : this(collection, null) { }
 
         /// <summary>A dictionary of collection's keys and values, comparing keys by comparer.</summary>
-        public Dictionary(IEnumerable<KeyValuePair<TKey, TValue>> collection, IEqualityComparer<TKey> comparer)
+        public Dictionary(IEnumerable<KeyValuePair<TKey, TValue>> collection, IEqualityComparer<TKey>? comparer)
             : this(collection is ICollection<KeyValuePair<TKey, TValue>> c ? c.Count : 0, comparer)
         {
             if (collection == null)
@@ -161,7 +167,7 @@ namespace System.Collections.Generic
             {
                 int i = FindEntry(key);
                 if (i >= 0)
-                    return _entries[i].value;
+                    return Entries[i].value;
                 throw new KeyNotFoundException("The given key '" + Show(key) + "' was not present in the dictionary.");
             }
             set => TryInsert(key, value, InsertionBehavior.OverwriteExisting);
@@ -169,7 +175,7 @@ namespace System.Collections.Generic
 
         private static string Show(TKey key)
         {
-            object k = key;
+            object? k = key;
             return k == null ? "" : k.ToString();
         }
 
@@ -185,9 +191,9 @@ namespace System.Collections.Generic
         /// <summary>Whether some key has value (EqualityComparer&lt;TValue&gt;.Default).</summary>
         public bool ContainsValue(TValue value)
         {
-            Entry[] entries = _entries;
-            int[] buckets = _buckets;
-            Entry[] outer = Hold(entries);
+            Entry[] entries = _entries!;
+            int[] buckets = _buckets!;
+            Entry[]? outer = Hold(entries);
             EqualityComparer<TValue> comparer = EqualityComparer<TValue>.Default;
             bool found = false;
             for (int i = 0; i < _count; i++)
@@ -203,12 +209,12 @@ namespace System.Collections.Generic
         }
 
         /// <summary>The value of key, if it is there.</summary>
-        public bool TryGetValue(TKey key, out TValue value)
+        public bool TryGetValue(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
         {
             int i = FindEntry(key);
             if (i >= 0)
             {
-                value = _entries[i].value;
+                value = Entries[i].value;
                 return true;
             }
             value = default;
@@ -219,17 +225,17 @@ namespace System.Collections.Generic
         public bool Remove(TKey key) => Remove(key, out _);
 
         /// <summary>Removes key, giving its value: whether it was there.</summary>
-        public bool Remove(TKey key, out TValue value)
+        public bool Remove(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
         {
             if (key == null)
                 throw new ArgumentNullException("key");
             if (_buckets != null)
             {
                 uint hashCode = (uint)_comparer.GetHashCode(key);
-                ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
-                Entry[] entries = _entries;
-                int[] buckets = _buckets;
-                Entry[] outer = Hold(entries);
+                ref int bucket = ref Buckets[hashCode % (uint)Buckets.Length];
+                Entry[] entries = _entries!;
+                int[] buckets = _buckets!;
+                Entry[]? outer = Hold(entries);
                 int last = -1;
                 int i = bucket - 1;
                 while ((uint)i < (uint)entries.Length)
@@ -243,8 +249,8 @@ namespace System.Collections.Generic
                             entries[last].next = entry.next;
                         value = entry.value;
                         entry.next = StartOfFreeList - _freeList;
-                        entry.key = default;
-                        entry.value = default;
+                        entry.key = default!;
+                        entry.value = default!;
                         _freeList = i;
                         _freeCount++;
                         Release(entries, buckets, outer);
@@ -298,8 +304,8 @@ namespace System.Collections.Generic
             if (capacity < Count)
                 throw new ArgumentOutOfRangeException("capacity");
             int newSize = HashHelpers.GetPrime(capacity);
-            Entry[] oldEntries = _entries;
-            int[] oldBuckets = _buckets;
+            Entry[]? oldEntries = _entries;
+            int[]? oldBuckets = _buckets;
             if (newSize >= (oldEntries == null ? 0 : oldEntries.Length))
                 return;
             int oldCount = _count;
@@ -309,12 +315,12 @@ namespace System.Collections.Generic
             int newCount = 0;
             for (int i = 0; i < oldCount; i++)
             {
-                uint hashCode = oldEntries[i].hashCode;
-                if (oldEntries[i].next >= -1)
+                uint hashCode = oldEntries![i].hashCode;
+                if (oldEntries![i].next >= -1)
                 {
-                    ref Entry entry = ref _entries[newCount];
-                    entry = oldEntries[i];
-                    ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    ref Entry entry = ref Entries[newCount];
+                    entry = oldEntries![i];
+                    ref int bucket = ref Buckets[hashCode % (uint)Buckets.Length];
                     entry.next = bucket - 1;
                     bucket = newCount + 1;
                     newCount++;
@@ -345,10 +351,10 @@ namespace System.Collections.Generic
             if (_buckets == null)
                 return -1;
             uint hashCode = (uint)_comparer.GetHashCode(key);
-            int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
-            Entry[] entries = _entries;
-            int[] buckets = _buckets;
-            Entry[] outer = Hold(entries);
+            int i = Buckets[hashCode % (uint)Buckets.Length] - 1;
+            Entry[] entries = _entries!;
+            int[] buckets = _buckets!;
+            Entry[]? outer = Hold(entries);
             uint collisions = 0;
             int found = -1;
             while ((uint)i < (uint)entries.Length)
@@ -368,16 +374,16 @@ namespace System.Collections.Generic
 
         // Arrays the dictionary has moved out of while a method still reads
         // them: as HashSet's _held (HashSet.cs), which says why.
-        private Entry[] _held;
+        private Entry[]? _held;
 
-        private Entry[] Hold(Entry[] entries)
+        private Entry[]? Hold(Entry[]? entries)
         {
-            Entry[] outer = _held;
+            Entry[]? outer = _held;
             _held = entries;
             return outer;
         }
 
-        private void Release(Entry[] entries, int[] buckets, Entry[] outer)
+        private void Release(Entry[]? entries, int[]? buckets, Entry[]? outer)
         {
             _held = outer;
             if (entries != _entries)
@@ -386,7 +392,7 @@ namespace System.Collections.Generic
 
         // Gives back arrays the dictionary has moved out of, unless a method
         // still reads them: its Release does.
-        private void Retire(Entry[] entries, int[] buckets)
+        private void Retire(Entry[]? entries, int[]? buckets)
         {
             if (entries != _held)
             {
@@ -414,13 +420,13 @@ namespace System.Collections.Generic
 
             // The order of the reads is .NET's: entries before the hash code,
             // the bucket before the comparer runs (HashSet.FindItemIndex).
-            Entry[] entries = _entries;
-            Entry[] held = entries;
-            int[] heldBuckets = _buckets;
-            Entry[] outer = Hold(held);
+            Entry[] entries = _entries!;
+            Entry[]? held = entries;
+            int[]? heldBuckets = _buckets;
+            Entry[]? outer = Hold(held);
             bool holding = true;
             uint hashCode = (uint)_comparer.GetHashCode(key);
-            ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+            ref int bucket = ref Buckets[hashCode % (uint)Buckets.Length];
             int i = bucket - 1;
             while ((uint)i < (uint)entries.Length)
             {
@@ -455,11 +461,11 @@ namespace System.Collections.Generic
                     Release(held, heldBuckets, outer);
                     holding = false;
                     Resize(HashHelpers.ExpandPrime(count));
-                    bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    bucket = ref Buckets[hashCode % (uint)Buckets.Length];
                 }
                 index = count;
                 _count = count + 1;
-                entries = _entries;
+                entries = _entries!;
             }
 
             ref Entry entry = ref entries[index];
@@ -500,13 +506,13 @@ namespace System.Collections.Generic
         bool ICollection<KeyValuePair<TKey, TValue>>.Contains(KeyValuePair<TKey, TValue> keyValuePair)
         {
             int i = FindEntry(keyValuePair.Key);
-            return i >= 0 && EqualityComparer<TValue>.Default.Equals(_entries[i].value, keyValuePair.Value);
+            return i >= 0 && EqualityComparer<TValue>.Default.Equals(Entries[i].value, keyValuePair.Value);
         }
 
         bool ICollection<KeyValuePair<TKey, TValue>>.Remove(KeyValuePair<TKey, TValue> keyValuePair)
         {
             int i = FindEntry(keyValuePair.Key);
-            if (i >= 0 && EqualityComparer<TValue>.Default.Equals(_entries[i].value, keyValuePair.Value))
+            if (i >= 0 && EqualityComparer<TValue>.Default.Equals(Entries[i].value, keyValuePair.Value))
             {
                 Remove(keyValuePair.Key);
                 return true;
@@ -518,8 +524,8 @@ namespace System.Collections.Generic
         {
             CheckCopyTo(array?.Length ?? -1, index, Count);
             for (int i = 0; i < _count; i++)
-                if (_entries[i].next >= -1)
-                    array[index++] = new KeyValuePair<TKey, TValue>(_entries[i].key, _entries[i].value);
+                if (Entries[i].next >= -1)
+                    array![index++] = new KeyValuePair<TKey, TValue>(Entries[i].key, Entries[i].value);
         }
 
         private static void CheckCopyTo(int arrayLength, int index, int count)
@@ -553,7 +559,7 @@ namespace System.Collections.Generic
                 _dictionary = dictionary;
                 _version = dictionary._version;
                 _index = 0;
-                _current = default;
+                _current = default!;
             }
 
             public bool MoveNext()
@@ -562,7 +568,7 @@ namespace System.Collections.Generic
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
                 while ((uint)_index < (uint)_dictionary._count)
                 {
-                    ref Entry entry = ref _dictionary._entries[_index++];
+                    ref Entry entry = ref _dictionary.Entries[_index++];
                     if (entry.next >= -1)
                     {
                         _current = new KeyValuePair<TKey, TValue>(entry.key, entry.value);
@@ -570,13 +576,13 @@ namespace System.Collections.Generic
                     }
                 }
                 _index = _dictionary._count + 1;
-                _current = default;
+                _current = default!;
                 return false;
             }
 
             public KeyValuePair<TKey, TValue> Current => _current;
 
-            object IEnumerator.Current
+            object? IEnumerator.Current
             {
                 get
                 {
@@ -601,7 +607,7 @@ namespace System.Collections.Generic
                 if (_version != _dictionary._version)
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
                 _index = 0;
-                _current = default;
+                _current = default!;
             }
 
             public void Dispose() { }
@@ -624,10 +630,10 @@ namespace System.Collections.Generic
             public void CopyTo(TKey[] array, int index)
             {
                 CheckCopyTo(array?.Length ?? -1, index, _dictionary.Count);
-                Entry[] entries = _dictionary._entries;
+                Entry[] entries = _dictionary._entries!;
                 for (int i = 0; i < _dictionary._count; i++)
                     if (entries[i].next >= -1)
-                        array[index++] = entries[i].key;
+                        array![index++] = entries[i].key;
             }
 
             void ICollection<TKey>.Add(TKey item) => throw new NotSupportedException("Mutating a key collection derived from a dictionary is not allowed.");
@@ -646,7 +652,7 @@ namespace System.Collections.Generic
                 internal Enumerator(Dictionary<TKey, TValue> dictionary)
                 {
                     _inner = new Dictionary<TKey, TValue>.Enumerator(dictionary);
-                    _current = default;
+                    _current = default!;
                 }
 
                 public bool MoveNext()
@@ -656,13 +662,13 @@ namespace System.Collections.Generic
                         _current = _inner.Current.Key;
                         return true;
                     }
-                    _current = default;
+                    _current = default!;
                     return false;
                 }
 
                 public TKey Current => _current;
 
-                object IEnumerator.Current
+                object? IEnumerator.Current
                 {
                     get
                     {
@@ -674,7 +680,7 @@ namespace System.Collections.Generic
                 void IEnumerator.Reset()
                 {
                     _inner.Reset();
-                    _current = default;
+                    _current = default!;
                 }
                 public void Dispose() { }
             }
@@ -697,10 +703,10 @@ namespace System.Collections.Generic
             public void CopyTo(TValue[] array, int index)
             {
                 CheckCopyTo(array?.Length ?? -1, index, _dictionary.Count);
-                Entry[] entries = _dictionary._entries;
+                Entry[] entries = _dictionary._entries!;
                 for (int i = 0; i < _dictionary._count; i++)
                     if (entries[i].next >= -1)
-                        array[index++] = entries[i].value;
+                        array![index++] = entries[i].value;
             }
 
             void ICollection<TValue>.Add(TValue item) => throw new NotSupportedException("Mutating a value collection derived from a dictionary is not allowed.");
@@ -719,7 +725,7 @@ namespace System.Collections.Generic
                 internal Enumerator(Dictionary<TKey, TValue> dictionary)
                 {
                     _inner = new Dictionary<TKey, TValue>.Enumerator(dictionary);
-                    _current = default;
+                    _current = default!;
                 }
 
                 public bool MoveNext()
@@ -729,13 +735,13 @@ namespace System.Collections.Generic
                         _current = _inner.Current.Value;
                         return true;
                     }
-                    _current = default;
+                    _current = default!;
                     return false;
                 }
 
                 public TValue Current => _current;
 
-                object IEnumerator.Current
+                object? IEnumerator.Current
                 {
                     get
                     {
@@ -747,7 +753,7 @@ namespace System.Collections.Generic
                 void IEnumerator.Reset()
                 {
                     _inner.Reset();
-                    _current = default;
+                    _current = default!;
                 }
                 public void Dispose() { }
             }

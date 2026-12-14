@@ -47,6 +47,7 @@
 //   already have overwritten other memory. The Pico 2's Cortex-M33 stops the
 //   machine stack in hardware (arm/runtime.c).
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -202,11 +203,11 @@ public static partial class Fiber
         // This record is in malloc'd memory, where real .NET's GC neither
         // sees a reference nor updates it when the object moves: GC handles.
         nint _run, _body;
-        public Runner Run { get => (Runner)Held(_run); set => Hold(ref _run, value); }
-        public object Body { get => Held(_body); set => Hold(ref _body, value); }
+        public Runner? Run { get => (Runner?)Held(_run); set => Hold(ref _run, value); }
+        public object? Body { get => Held(_body); set => Hold(ref _body, value); }
 #else
-        public Runner Run;          // Runner<TState>.Instance
-        public object Body;         // the Action<TState>
+        public Runner? Run;          // Runner<TState>.Instance
+        public object? Body;         // the Action<TState>
 #endif
         public void* State;         // where the TState is
         public delegate*<void*, nuint, void*> Allocate; // its ObjectAllocator setting
@@ -757,11 +758,11 @@ public static partial class Fiber
                 // Real .NET: Body is a GC handle that keeps the operation
                 // alive while it waits; freed now (it sets Body again if
                 // it waits again).
-                IoWaiter waiter = (IoWaiter)r->Body;
+                IoWaiter waiter = (IoWaiter)r->Body!;
                 r->Body = null;
                 waiter.Ready(r->Revents);
 #else
-                ((IoWaiter)r->Body).Ready(r->Revents);
+                ((IoWaiter)r->Body!).Ready(r->Revents);
 #endif
             }
         }
@@ -1236,7 +1237,7 @@ public static partial class Fiber
             Record* f = (Record*)record;
             // Run held interrupts off for the switch: this fiber starts with Run's mask.
             StartInterrupts();
-            f->Run.Run(f);
+            f->Run!.Run(f);
             f->Done = true;
             f->Body = null;
             Scheduler* s = This;
@@ -1269,7 +1270,7 @@ public static partial class Fiber
         {
 #if ZERO_DOTNET
             Start<TState> start;
-            unsafe { start = (Start<TState>)f->Body; } // SAFETY: Spawn stored it
+            unsafe { start = (Start<TState>)f->Body!; } // SAFETY: Spawn stored it
             start.Body(start.State);
 #else
             Action<TState> body;
@@ -1277,7 +1278,7 @@ public static partial class Fiber
             unsafe
             {
                 // SAFETY: Spawn stored an Action<TState> and a TState here.
-                body = System.Runtime.CompilerServices.Unsafe.As<Action<TState>>(f->Body);
+                body = System.Runtime.CompilerServices.Unsafe.As<Action<TState>>(f->Body!);
                 state = *(TState*)f->State;
             }
             body(state);

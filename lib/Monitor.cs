@@ -27,6 +27,7 @@
 // Not here: Monitor.Wait, Pulse and PulseAll. Between fibers and async
 // methods, SemaphoreSlim and Channel do that job.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -284,7 +285,7 @@ partial struct LockOwner
     internal static void Track(nint entry)
     {
 #if !ZERO_DOTNET
-        Catch.Tracker tracker = Catch.Tracker.s_instance;
+        Catch.Tracker? tracker = Catch.Tracker.s_instance;
         if (tracker != null)
             unsafe { tracker.HoldLock(entry, &LeaveForCatch); } // SAFETY: LeaveForCatch leaves what entry names
 #endif
@@ -293,7 +294,7 @@ partial struct LockOwner
     internal static void Untrack(nint entry)
     {
 #if !ZERO_DOTNET
-        Catch.Tracker tracker = Catch.Tracker.s_instance;
+        Catch.Tracker? tracker = Catch.Tracker.s_instance;
         if (tracker != null)
             tracker.LeaveLock(entry);
 #endif

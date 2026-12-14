@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -18,7 +19,7 @@ namespace System
         public static readonly string Empty = "";
 
         /// <summary>Whether the string is null, empty, or only whitespace (char.IsWhiteSpace).</summary>
-        public static bool IsNullOrWhiteSpace(string value)
+        public static bool IsNullOrWhiteSpace([System.Diagnostics.CodeAnalysis.NotNullWhen(false)] string? value)
         {
             if (value == null)
                 return true;

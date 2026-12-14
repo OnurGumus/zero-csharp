@@ -10,6 +10,7 @@
 // The factory runs in the Lazy's home allocator. Its result or exception
 // must outlive a temporary object scope around the first read.
 
+#nullable enable annotations
 using System.Collections.Generic;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -25,9 +26,9 @@ namespace System
 
     public unsafe class Lazy<T> : ILazyFactory, IHasCollectionHome
     {
-        private Func<T> _factory;
-        private T _value;
-        private Exception _error;
+        private Func<T>? _factory;
+        private T _value = default!; // Read only in the Created state.
+        private Exception? _error;
         private CollectionHome _home;
         private int _state;
         private nint _creator; // the fiber's wait slot, or a tagged thread id
@@ -72,12 +73,12 @@ namespace System
                     // A throw jumps past finally. Restore the caller's allocator
                     // explicitly after RunInner, before publishing either outcome.
                     CollectionHome.Scope scope = _home.Enter();
-                    Exception thrown = null;
+                    Exception? thrown = null;
                     // Null in a program that hasn't called Catch.Run: a throw
                     // ends it then, and there's nothing to put back.
                     if (CatchFrames.s_throw == null)
                     {
-                        _value = _factory();
+                        _value = _factory!();
                     }
                     else
                     {
@@ -99,12 +100,12 @@ namespace System
                         Volatile.Write(ref _state, Faulted);
                         throw thrown;
                     }
-                    T value = _value;
+                    T? value = _value;
                     Volatile.Write(ref _state, Created);
                     return value;
                 }
                 if (state == Faulted)
-                    throw _error;
+                    throw _error!;
                 if (state == Created)
                     return _value;
                 // An interrupt may take a ready value or run an unclaimed
@@ -134,7 +135,7 @@ namespace System
             }
         }
 
-        void ILazyFactory.RunFactory() => _value = _factory();
+        void ILazyFactory.RunFactory() => _value = _factory!();
 
         public override string ToString() => IsValueCreated ? (_value?.ToString() ?? "") : "Value is not created.";
     }

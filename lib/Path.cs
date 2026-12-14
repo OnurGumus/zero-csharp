@@ -58,7 +58,7 @@ public static class Path
     public static string? GetDirectoryName(string? path)
         => IsEmpty(path) || path.Length == RootLength(path) ? null : Separators(GetDirectoryName(path.AsSpan()));
 
-    static bool IsEmpty(string path)
+    static bool IsEmpty([System.Diagnostics.CodeAnalysis.NotNullWhen(false)] string? path)
         => string.IsNullOrEmpty(path) || (FileSystem.Backslashes && OnlySpaces(path));
 
     static bool OnlySpaces(ReadOnlySpan<char> path)
@@ -446,7 +446,7 @@ public static class Path
     /// <summary>The temporary directory, with a trailing separator.</summary>
     public static string GetTempPath()
     {
-        string temp;
+        string? temp;
         if (FileSystem.Backslashes)
         {
             temp = Environment.GetEnvironmentVariable("TMP");

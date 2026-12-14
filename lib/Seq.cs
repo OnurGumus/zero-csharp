@@ -69,6 +69,7 @@
 // A query reads its span as it runs, so the span must stay valid until it
 // ends, and a query can't be stored in a field (it's a ref struct).
 
+#nullable enable annotations
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -258,7 +259,7 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
             item = _source.Current;
             return true;
         }
-        item = default;
+        item = default!;
         return false;
     }
 
@@ -378,17 +379,17 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     /// As .NET's: items with a null key are left out, and with no items it
     /// throws an InvalidOperationException, or gives null if T can be null.
     /// </summary>
-    public T MinBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, -1);
+    public T? MinBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, -1);
 
     /// <summary>
     /// The item whose key, from <paramref name="keySelector"/>, is largest
     /// (the first of those, on a tie); see MinBy.
     /// </summary>
-    public T MaxBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, 1);
+    public T? MaxBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, 1);
 
     // MinBy (sign -1) and MaxBy (sign 1), as .NET's: the first item with a
     // non-null key starts, and an item replaces it only if strictly better.
-    T By<TKey>(Func<T, TKey> keySelector, int sign)
+    T? By<TKey>(Func<T, TKey> keySelector, int sign)
     {
         if (!_source.MoveNext())
         {
@@ -486,6 +487,7 @@ public static partial class Seq
 
     /// <summary>A query over the pairs of <paramref name="dictionary"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
     public static Query<KeyValuePair<TKey, TValue>, CollectionSource<KeyValuePair<TKey, TValue>, Dictionary<TKey, TValue>, Dictionary<TKey, TValue>.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue> dictionary)
+        where TKey : notnull
     {
         if (dictionary == null)
             throw new ArgumentNullException("source");
@@ -494,6 +496,7 @@ public static partial class Seq
 
     /// <summary>A query over the keys in <paramref name="keys"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
     public static Query<TKey, CollectionSource<TKey, Dictionary<TKey, TValue>.KeyCollection, Dictionary<TKey, TValue>.KeyCollection.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue>.KeyCollection keys)
+        where TKey : notnull
     {
         if (keys == null)
             throw new ArgumentNullException("source");
@@ -502,6 +505,7 @@ public static partial class Seq
 
     /// <summary>A query over the values in <paramref name="values"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
     public static Query<TValue, CollectionSource<TValue, Dictionary<TKey, TValue>.ValueCollection, Dictionary<TKey, TValue>.ValueCollection.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue>.ValueCollection values)
+        where TKey : notnull
     {
         if (values == null)
             throw new ArgumentNullException("source");
@@ -2480,7 +2484,7 @@ public struct LinkedListSource<T> : ISeqSource<T> where T : unmanaged
         _nodes = list.Nodes;
         _next = list.First;
         _read = 0;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2767,7 +2771,7 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
     {
         _source = source;
         _selector = selector;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2817,7 +2821,7 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         _source = source;
         _state = state;
         _selector = selector;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2913,7 +2917,7 @@ public ref struct SelectStructSource<T, TResult, TSelector, TSource> : ISeqSourc
     {
         _source = source;
         _selector = selector;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3435,11 +3439,11 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
     readonly Func<T, TInner, TResult> _result;
     ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
     bool _started;
-    T _item;
+    T? _item;
     ArenaList<TInner> _matches;
     int _match;
     [ScopeSafe("the program's result selector's value for the current pair, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
-    TResult _current;
+    TResult _current = default!;
 
     internal JoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, TInner, TResult> result)
     {
@@ -3477,7 +3481,7 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
             _matches = _lookup[key];
             _match = 0;
         }
-        _current = _result(_item, _matches.Get(_match++));
+        _current = _result(_item!, _matches.Get(_match++));
         return true;
     }
 
@@ -3514,7 +3518,7 @@ public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResul
     ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
     bool _started;
     [ScopeSafe("the program's result selector's value for the current pair, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
-    TResult _current;
+    TResult _current = default!;
 
     internal GroupJoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, ReadOnlyArenaList<TInner>, TResult> result)
     {

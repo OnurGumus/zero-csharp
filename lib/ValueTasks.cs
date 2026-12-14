@@ -14,6 +14,7 @@
 //
 // Not on WebAssembly, which has no fibers.
 
+#nullable enable annotations
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -165,7 +166,7 @@ namespace System.Threading.Tasks
         public override int GetHashCode() => _task != null ? _task.GetHashCode() ^ _version : _result == null ? 0 : _result.GetHashCode();
         public static bool operator ==(ValueTask<TResult> left, ValueTask<TResult> right) => left.Equals(right);
         public static bool operator !=(ValueTask<TResult> left, ValueTask<TResult> right) => !left.Equals(right);
-        public override string? ToString() => IsCompletedSuccessfully ? Result?.ToString() : "";
+        public override string ToString() => IsCompletedSuccessfully ? Result?.ToString() ?? "" : "";
     }
 
     // A task that has faulted with the exception: what AsTask gives for a

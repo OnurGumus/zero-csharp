@@ -47,7 +47,7 @@ public static class Program
     static bool s_never;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string Opaque(string text) => s_never ? null : text;
+    static string? Opaque(string text) => s_never ? null : text;
 
     static bool SameBytes(ReadOnlySpan<byte> actual, ReadOnlySpan<byte> expected)
     {

@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Runtime
 {
     using System.Runtime.InteropServices;
@@ -30,7 +31,7 @@ namespace System.Runtime
         }
 
         [System.Runtime.CompilerServices.ScopeSafe("Fiber.Spawn passes lib/Fibers.cs InitializationHooks.Instance, a static readonly field its static constructor makes: never in an object scope", nameof(Install))]
-        internal static Hooks s_hooks;
+        internal static Hooks? s_hooks;
 
         // Called by every Fiber.Spawn.
         // The hooks are lib's static readonly instance, made by its static
@@ -39,7 +40,7 @@ namespace System.Runtime
         internal static void Install(Hooks hooks) => s_hooks = hooks;
 
         // Only called when Current gave a slot, so there are hooks.
-        internal static void Wait() => s_hooks.Wait();
+        internal static void Wait() => s_hooks!.Wait();
 
         // A microcontroller's interrupt mask belongs to each fiber: Fiber's
         // switches hold interrupts off and put the stack's own mask back
@@ -78,7 +79,7 @@ namespace System.Runtime
 
         internal static nint* Current(bool inInterrupt)
         {
-            Hooks hooks = s_hooks;
+            Hooks? hooks = s_hooks;
             if (hooks == null || inInterrupt)
                 return null;
 #if WASM && INTERRUPTS

@@ -29,6 +29,7 @@
 //   that's never flushed.
 // - FileStream.SetLength isn't there yet.
 
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -114,7 +115,7 @@ public class FileNotFoundException : IOException
     /// <summary>A FileNotFoundException with this message, for this file.</summary>
     public FileNotFoundException(string message, string fileName) : base(message) => FileName = fileName;
     /// <summary>The file that wasn't found, if it was given.</summary>
-    public string FileName { get; }
+    public string? FileName { get; }
 }
 
 #if ZERO_DOTNET
@@ -155,7 +156,7 @@ public class EndOfStreamException : IOException
 /// </summary>
 public abstract class Stream : IDisposable, IAsyncDisposable
 {
-    byte[] _chunk; // for the span Read and Write of a subclass that has only the byte[] ones
+    byte[]? _chunk; // for the span Read and Write of a subclass that has only the byte[] ones
 
     /// <summary>A stream that reads nothing and throws writes away.</summary>
     public static Stream Null => NullHolder.Value;
@@ -729,7 +730,7 @@ public class MemoryStream : Stream
 public partial class FileStream : Stream
 {
     global::File _file;
-    readonly byte[] _buffer; // null: unbuffered
+    readonly byte[]? _buffer; // null: unbuffered
     int _readPos, _readLen;  // bytes read ahead into _buffer, and how many are used
     int _writeLen;           // bytes in _buffer waiting to be written
     bool _read;              // the file was last read, so a write must seek first (C's rule)
@@ -804,7 +805,7 @@ public partial class FileStream : Stream
     /// AlreadyExists (FileMode.CreateNew), IsADirectory... On DOS, UEFI and
     /// microcontrollers the reason is Other.
     /// </summary>
-    public static bool TryOpen(string path, FileMode mode, FileAccess access, out FileStream stream, out FileError error, int bufferSize = 4096)
+    public static bool TryOpen(string path, FileMode mode, FileAccess access, out FileStream? stream, out FileError error, int bufferSize = 4096)
     {
         var opened = new FileStream(path, mode, access, bufferSize, out error);
         stream = error == FileError.None ? opened : null;
@@ -937,7 +938,7 @@ public partial class FileStream : Stream
     public override int ReadByte()
     {
         if (_readPos < _readLen && IsOpen && !_busy)
-            return _buffer[_readPos++];
+            return _buffer![_readPos++];
         return base.ReadByte();
     }
 

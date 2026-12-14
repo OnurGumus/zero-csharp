@@ -51,7 +51,7 @@ an arena you pass:
 <!-- sample: samples/Files.cs try -->
 ```csharp
 // In an arena, and without throwing: false if it couldn't.
-if (File.TryReadAllText(arena, Path, out string text))
+if (File.TryReadAllText(arena, Path, out string? text))
     Console.WriteLine($"{text.Length} chars in the arena");
 if (!File.TryWriteAllText("nodir.tmp/x.tmp", "x"))
     Console.WriteLine("no directory nodir.tmp to write in");

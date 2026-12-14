@@ -15,6 +15,7 @@
 // The buffer is laid out like a string object, [MethodTable*][length][chars],
 // so Str.Format(arena, $"...") turns a finished buffer into a string without copying.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 
@@ -306,7 +307,7 @@ public struct StrBuilder
     }
 
     /// <summary>Copies the text into a new string in the builder's own arena. Returns null if it is out of memory.</summary>
-    public string ToArenaString()
+    public string? ToArenaString()
     {
         if (_header == null)
             return null;
@@ -317,10 +318,10 @@ public struct StrBuilder
     /// Copies the text into a new string in <paramref name="target"/>: build in a
     /// scratch arena, keep the result in a longer-lived one.
     /// </summary>
-    public string ToArenaString(Arena target) => Str.ToArenaString(target, AsSpan());
+    public string? ToArenaString(Arena target) => Str.ToArenaString(target, AsSpan());
 
     /// <summary>Turns the buffer itself into a string. The builder must not be used afterwards.</summary>
-    internal string TakeString()
+    internal string? TakeString()
     {
         if (_header == null)
             return null;
@@ -519,11 +520,11 @@ public struct StrBuilder
 
         internal bool Ok => _ok;
 
-        internal string TakeString() => _ok ? _builder.TakeString() : null;
+        internal string? TakeString() => _ok ? _builder.TakeString() : null;
 
         public void AppendLiteral(string value) => Put(value, 0);
 
-        public void AppendFormatted(ReadOnlySpan<char> value, int alignment = 0, string format = null) => Put(value, alignment);
+        public void AppendFormatted(ReadOnlySpan<char> value, int alignment = 0, string? format = null) => Put(value, alignment);
 
         public void AppendFormatted(char value, int alignment = 0)
         {
@@ -571,7 +572,7 @@ public struct StrBuilder
 
         public void AppendFormatted<T>(T value, int alignment, string format) where T : ISpanFormattable => Formatted(value, alignment, format);
 
-        void Formatted<T>(T value, int alignment, string format) where T : ISpanFormattable
+        void Formatted<T>(T value, int alignment, string? format) where T : ISpanFormattable
         {
             Span<char> buffer = stackalloc char[Fmt.MaxChars];
             int length = Fmt.Format(value, format, buffer);

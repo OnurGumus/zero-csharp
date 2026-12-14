@@ -27,7 +27,7 @@ public class Order
     [XmlAttribute("id")]
     public int Id;
 
-    public string Customer;
+    public string? Customer;
     public Status Status;
     public decimal Total;
     public int? Discount;
@@ -36,7 +36,7 @@ public class Order
     public List<Line> Lines = new List<Line>();
 
     [XmlElement("tag")]
-    public string[] Tags;
+    public string[]? Tags;
 
     [XmlIgnore]
     public bool Dirty;
@@ -45,13 +45,13 @@ public class Order
 public class Line
 {
     [XmlAttribute]
-    public string Sku;
+    public string? Sku;
 
     [XmlAttribute]
     public int Qty;
 
     [XmlText]
-    public string Description;
+    public string? Description;
 }
 // docs:end
 
@@ -66,7 +66,7 @@ public struct Point
 public abstract class Shape
 {
     [XmlAttribute]
-    public string Color;
+    public string? Color;
 }
 
 public class Circle : Shape
@@ -87,8 +87,8 @@ public class Drawing
 
 public class Node
 {
-    public string Name;
-    public Node Next;
+    public string? Name;
+    public Node? Next;
 }
 
 public static class Program
@@ -111,8 +111,10 @@ public static class Program
         _ => "Exception",
     };
 
-    static void Report(Exception error)
+    static void Report(Exception? error)
     {
+        if (error == null)
+            throw new InvalidOperationException("Expected deserialization to fail.");
         Console.WriteLine(Name(error) + ": " + error.Message);
         if (error.InnerException != null)
             Console.WriteLine("  " + Name(error.InnerException) + ": " + error.InnerException.Message);
@@ -137,10 +139,10 @@ public static class Program
         serializer.Serialize(text, order);
         Console.WriteLine(text.ToString());
 
-        var back = (Order)serializer.Deserialize(new StringReader(text.ToString()));
+        var back = (Order)serializer.Deserialize(new StringReader(text.ToString()))!;
         Console.WriteLine($"{back.Customer}: {back.Lines.Count} lines, {back.Total}");
         // docs:end
-        Console.WriteLine($"{(int)back.Status} {back.Lines[1].Description} {back.Tags.Length} {back.Discount.HasValue}");
+        Console.WriteLine($"{(int)back.Status} {back.Lines[1].Description} {back.Tags!.Length} {back.Discount.HasValue}");
 
         // docs:namespaces
         var namespaces = new XmlSerializerNamespaces();
@@ -168,7 +170,7 @@ public static class Program
               <Discount xsi:nil="true" />
             </order>
             """;
-        var read = (Order)serializer.Deserialize(new StringReader(loose));
+        var read = (Order)serializer.Deserialize(new StringReader(loose))!;
         Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
         // docs:end
         Console.WriteLine($"{read.Lines.Count} {read.Tags == null} {read.Discount == null}");
@@ -178,7 +180,7 @@ public static class Program
         serializer.Serialize(stream, order);
         Console.WriteLine($"{stream.Length} bytes, starting {(char)stream.ToArray()[0]}{(char)stream.ToArray()[1]}");
         stream.Position = 0;
-        Console.WriteLine(((Order)serializer.Deserialize(stream)).Lines[0].Sku);
+        Console.WriteLine(((Order)serializer.Deserialize(stream)!).Lines[0].Sku);
 
         // Polymorphism through [XmlInclude]: xsi:type says which shape.
         // docs:polymorphism
@@ -188,7 +190,7 @@ public static class Program
         var shapes = new XmlSerializer(typeof(Drawing));
         string xml = Write(shapes, drawing);
         Console.WriteLine(xml);
-        var copy = (Drawing)shapes.Deserialize(new StringReader(xml));
+        var copy = (Drawing)shapes.Deserialize(new StringReader(xml))!;
         Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
         // docs:end
 
@@ -197,17 +199,17 @@ public static class Program
         Console.WriteLine(Write(new XmlSerializer(typeof(Point[])), new[] { new Point { X = 1, Y = 2 } }));
         Console.WriteLine(Write(new XmlSerializer(typeof(Line), "urn:lines"), order.Lines[0]));
         var points = (Point[])new XmlSerializer(typeof(Point[])).Deserialize(new StringReader(
-            "<ArrayOfPoint><Point><Y>9</Y></Point><Point/></ArrayOfPoint>"));
+            "<ArrayOfPoint><Point><Y>9</Y></Point><Point/></ArrayOfPoint>"))!;
         Console.WriteLine($"{points.Length} points, {points[0].X},{points[0].Y}");
         Console.WriteLine(serializer.CanDeserialize(XmlReader.Create(new StringReader("<order xmlns='urn:shop'/>"))));
         Console.WriteLine(serializer.CanDeserialize(XmlReader.Create(new StringReader("<order/>"))));
 
         // What goes wrong.
         // docs:errors
-        Exception error = Catch.Run(() => serializer.Deserialize(new StringReader(
+        Exception? error = Catch.Run(() => serializer.Deserialize(new StringReader(
             "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>")));
-        Console.WriteLine(error.Message);
-        Console.WriteLine(error.InnerException.Message);
+        Console.WriteLine(error?.Message);
+        Console.WriteLine(error?.InnerException?.Message);
         // docs:end
         Report(Catch.Run(() => serializer.Deserialize(new StringReader("<invoice/>"))));
         Report(Catch.Run(() => serializer.Deserialize(new StringReader("<order xmlns='urn:shop'><Status>Lost</Status></order>"))));

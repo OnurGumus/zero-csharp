@@ -11,13 +11,14 @@
 // each one must outlive the map's use of it, so copy a string out of a scratch
 // arena before storing it.
 
+#nullable enable annotations
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 
 public struct RefDict<TKey, TValue>
     where TKey : unmanaged
-    where TValue : class
+    where TValue : class?
 {
     Dict<TKey, nint> _map;
 #if ZERO_DOTNET
@@ -142,8 +143,8 @@ public struct RefDict<TKey, TValue>
     static TValue FromAddress(nint address)
     {
         if (address == 0)
-            return default;
-        unsafe { return (TValue)GCHandle.FromIntPtr(address).Target; } // SAFETY: every nonzero address came from ToAddress
+            return default!;
+        unsafe { return (TValue)GCHandle.FromIntPtr(address).Target!; } // SAFETY: every nonzero address came from ToAddress
     }
 #else
     static nint ToAddress(TValue value) => Unsafe.As<TValue, nint>(ref value);

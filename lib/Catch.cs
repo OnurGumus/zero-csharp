@@ -79,6 +79,7 @@
 //
 //   Exception error = Catch.Run(ref job, static (ref Job j) => j.Bytes = Fetch(j.Url));
 
+#nullable enable annotations
 using System;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -106,7 +107,7 @@ public static partial class Catch
     /// here doesn't run (no catch or finally blocks, no using disposals);
     /// files and sockets opened inside and left open are closed.
     /// </summary>
-    public static Exception Run(Action body)
+    public static Exception? Run(Action body)
     {
         if (body == null)
             throw new ArgumentNullException(nameof(body));
@@ -121,13 +122,13 @@ public static partial class Catch
     /// The same, for a function: <paramref name="result"/> is what it
     /// returned, or default if it threw.
     /// </summary>
-    public static Exception Run<TResult>(Func<TResult> body, out TResult result)
+    public static Exception? Run<TResult>(Func<TResult> body, out TResult? result)
     {
         if (body == null)
             throw new ArgumentNullException(nameof(body));
         FuncFrame<TResult> frame = default;
         frame.Body = body;
-        Exception error;
+        Exception? error;
         unsafe
         {
             // SAFETY: frame is a local of this frame, which outlives the call.
@@ -142,7 +143,7 @@ public static partial class Catch
     /// ref: with a static lambda, nothing is allocated. Changes the callback
     /// made before a throw stay.
     /// </summary>
-    public static Exception Run<TState>(ref TState state, CatchAction<TState> body)
+    public static Exception? Run<TState>(ref TState state, CatchAction<TState> body)
         where TState : allows ref struct
     {
         if (body == null)
@@ -206,7 +207,7 @@ public static partial class Catch
     /// kept or handed back on success. A throw closes the remaining ones
     /// and runs the method's <see cref="Defer"/> callbacks.
     /// </summary>
-    public static async Task<Exception> RunAsync(Func<Task> body)
+    public static async Task<Exception?> RunAsync(Func<Task> body)
     {
         if (body == null)
             throw new ArgumentNullException(nameof(body));
@@ -215,11 +216,11 @@ public static partial class Catch
 #else
         // A lambda that isn't async can throw before it has a task.
         var start = new TaskStart { Body = body };
-        Exception thrown = Run(ref start, TaskStart.Invoke);
+        Exception? thrown = Run(ref start, TaskStart.Invoke);
         if (thrown != null)
             return thrown;
         await start.Result.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        Exception error = start.Result.Failure;
+        Exception? error = start.Result.Failure;
         if (error != null)
             StepFailed();
         return error;
@@ -250,20 +251,20 @@ public static partial class Catch
     // Isolate the first synchronous part too. Invoke returns even after
     // zero mode's non-unwinding throw, so the caller always gets its share
     // back. Later steps have a captured continuation or their own fiber.
-    internal static Exception StartStep<TStateMachine>(ref TStateMachine stateMachine)
+    internal static Exception? StartStep<TStateMachine>(ref TStateMachine stateMachine)
         where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
     {
 #if ZERO_DOTNET
         return RunStep(ref stateMachine, 0, true);
 #else
         nint caller = AsyncFlow.Capture();
-        Exception error = RunStep(ref stateMachine, 0);
+        Exception? error = RunStep(ref stateMachine, 0);
         AsyncFlow.Restore(caller);
         return error;
 #endif
     }
 
-    internal static Exception RunStep<TStateMachine>(ref TStateMachine stateMachine, nint suspended, bool first = false)
+    internal static Exception? RunStep<TStateMachine>(ref TStateMachine stateMachine, nint suspended, bool first = false)
         where TStateMachine : System.Runtime.CompilerServices.IAsyncStateMachine
     {
         unsafe
@@ -370,7 +371,7 @@ public static partial class Catch
                 if (step->First)
                 {
                     StepContext.Run(static address =>
-                        Unsafe.AsRef<TStateMachine>((void*)(nint)address).MoveNext(), (nint)step->Machine);
+                        Unsafe.AsRef<TStateMachine>((void*)(nint)address!).MoveNext(), (nint)step->Machine);
                     return;
                 }
 #endif
@@ -424,7 +425,7 @@ public static partial class Catch
     // back what the code jumped over would have. To this method,
     // CatchFrames.Run is a call like any other, however it returns: the
     // registers and its own locals are as a call leaves them.
-    static unsafe Exception Invoke(Invoker invoker, void* frame)
+    static unsafe Exception? Invoke(Invoker invoker, void* frame)
     {
         unsafe
         {
@@ -448,7 +449,7 @@ public static partial class Catch
             bool guardHeap = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
 #endif
             // Null until a thread calls Arena.Scratch (Scratch.cs).
-            ScratchForCatch scratchRules = ScratchForCatch.s_instance;
+            ScratchForCatch? scratchRules = ScratchForCatch.s_instance;
             Arena.Mark scratchMark = default;
             int scratchDepth = 0;
             void* scratchBuffer = null;
@@ -456,7 +457,7 @@ public static partial class Catch
 
             CatchFrames.Run(&mark, &Trampoline, &call);
 
-            Exception error = mark.Exception;
+            Exception? error = mark.Exception;
             // Set by the first lock taken inside a Catch.Run: a program that
             // catches but never locks has none of the code. More may be
             // allocated even when every lock was left: freed there too.
@@ -689,7 +690,7 @@ public static partial class Catch
     internal abstract class Tracker
     {
         // Null until the first Catch.Run.
-        internal static Tracker s_instance;
+        internal static Tracker? s_instance;
 
         internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake);
         internal abstract bool Claim(Ticket ticket);
@@ -727,7 +728,7 @@ public static partial class Catch
     /// </summary>
     internal static unsafe Ticket Opened(nint value, delegate*<nint, void> close, delegate*<nint, void> wake = null)
     {
-        Tracker tracker = Tracker.s_instance;
+        Tracker? tracker = Tracker.s_instance;
         unsafe
         {
             // SAFETY: close closes value, as Track needs.
@@ -830,7 +831,7 @@ public static partial class Catch
         unsafe
         {
             // SAFETY: a ticket with a record came from a Tracker, so there is one.
-            return ticket.Handle == null || Tracker.s_instance.Claim(ticket);
+            return ticket.Handle == null || Tracker.s_instance!.Claim(ticket);
         }
     }
 
@@ -867,7 +868,7 @@ public static partial class Catch
         {
             // SAFETY: a ticket with a record came from a Tracker, so there is one.
             if (ticket.Handle != null)
-                Tracker.s_instance.Unlist(ticket);
+                Tracker.s_instance!.Unlist(ticket);
         }
     }
 

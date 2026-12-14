@@ -705,7 +705,7 @@ public partial struct File
     /// UTF-32 when it starts with that byte order mark. Bytes that aren't valid become U+FFFD. Returns false, and null, if the file can't be opened or
     /// read, or the arena is out of memory.
     /// </summary>
-    public static bool TryReadAllText(Arena arena, ReadOnlySpan<char> path, out string text)
+    public static bool TryReadAllText(Arena arena, ReadOnlySpan<char> path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? text)
     {
         text = null;
         File file = OpenRead(path);

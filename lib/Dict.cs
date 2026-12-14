@@ -18,6 +18,7 @@
 //
 //   var byLastDigit = Dict<int, int, Modulo>.Create(arena, comparer: new Modulo { By = 10 });
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Collections.Generic;
@@ -730,9 +731,9 @@ public readonly struct DictValues<TKey, TValue, TComparer>
 // ArenaHashSet do: what Dict<TKey, TValue> and ArenaHashSet<T> use.
 public struct DefaultEqualityComparer<T> : IEqualityComparer<T>
 {
-    public bool Equals(T x, T y) => EqualityComparer<T>.Default.Equals(x, y);
+    public bool Equals(T? x, T? y) => EqualityComparer<T>.Default.Equals(x, y);
 
-    public int GetHashCode(T value) => EqualityComparer<T>.Default.GetHashCode(value);
+    public int GetHashCode(T value) => EqualityComparer<T>.Default.GetHashCode(value!);
 }
 
 // Comparer<T>.Default as a struct, so a sort or a heap over it is compiled for
@@ -740,5 +741,5 @@ public struct DefaultEqualityComparer<T> : IEqualityComparer<T>
 // ArenaPriorityQueue<TElement, TPriority> use, as .NET's do.
 public struct DefaultComparer<T> : IComparer<T>
 {
-    public int Compare(T x, T y) => Comparer<T>.Default.Compare(x, y);
+    public int Compare(T? x, T? y) => Comparer<T>.Default.Compare(x, y);
 }

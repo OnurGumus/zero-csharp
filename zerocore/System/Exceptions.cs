@@ -14,6 +14,7 @@
 // Without reflection there's no type name to print, so each type here passes
 // its own name as the message when none is given.
 
+#nullable enable annotations
 namespace System
 {
     public class Exception
@@ -25,21 +26,21 @@ namespace System
         // no object with a reference field that isn't.
         internal static ref string MessageOf(Exception exception)
             => ref System.Runtime.CompilerServices.Unsafe.AsRef(in exception._message);
-        private readonly Exception _innerException;
+        private readonly Exception? _innerException;
 
         public Exception() : this("Exception") { }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        public Exception(string message)
+        public Exception(string? message)
         {
-            _message = message;
+            _message = message ?? "Exception";
             if (System.Runtime.ExceptionTrace.Supported)
                 System.Runtime.ExceptionTrace.Initialize(this);
         }
 
         // The exception this one wraps, as .NET's: lib's XmlSerializer, for
         // one, throws InvalidOperationException around what went wrong.
-        public Exception(string message, Exception innerException)
+        public Exception(string? message, Exception? innerException)
             : this(message)
         {
             _innerException = innerException;
@@ -47,7 +48,7 @@ namespace System
 
         public virtual string Message => _message;
 
-        public Exception InnerException => _innerException;
+        public Exception? InnerException => _innerException;
 
         /// <summary>
         /// The first caught throw's image offsets, "at +0x...", or null before
@@ -55,21 +56,21 @@ namespace System
         /// Unlike .NET, method names and source lines require an external map.
         /// Each read makes a string in the current object allocator.
         /// </summary>
-        public string StackTrace => System.Runtime.ExceptionTrace.Supported
+        public string? StackTrace => System.Runtime.ExceptionTrace.Supported
             ? System.Runtime.ExceptionTrace.Format(this) : null;
     }
 
     public class InvalidOperationException : Exception
     {
         public InvalidOperationException() : base("InvalidOperationException") { }
-        public InvalidOperationException(string message) : base(message) { }
-        public InvalidOperationException(string message, Exception innerException) : base(message, innerException) { }
+        public InvalidOperationException(string? message) : base(message) { }
+        public InvalidOperationException(string? message, Exception? innerException) : base(message, innerException) { }
     }
 
     public class NotSupportedException : Exception
     {
         public NotSupportedException() : base("NotSupportedException") { }
-        public NotSupportedException(string message) : base(message) { }
+        public NotSupportedException(string? message) : base(message) { }
     }
 
     // An atomic operation on a variable no atomic instruction can reach
@@ -77,13 +78,13 @@ namespace System
     public class DataMisalignedException : Exception
     {
         public DataMisalignedException() : base("A datatype misalignment was detected in a load or store instruction.") { }
-        public DataMisalignedException(string message) : base(message) { }
+        public DataMisalignedException(string? message) : base(message) { }
     }
 
     public class PlatformNotSupportedException : NotSupportedException
     {
         public PlatformNotSupportedException() : base("Operation is not supported on this platform.") { }
-        public PlatformNotSupportedException(string message) : base(message) { }
+        public PlatformNotSupportedException(string? message) : base(message) { }
     }
 
     // A file or directory the program may not use (File.ReadAllText on a
@@ -91,7 +92,7 @@ namespace System
     public class UnauthorizedAccessException : Exception
     {
         public UnauthorizedAccessException() : base("Attempted to perform an unauthorized operation.") { }
-        public UnauthorizedAccessException(string message) : base(message) { }
+        public UnauthorizedAccessException(string? message) : base(message) { }
     }
 
     // Thrown into a Catch.Run when memory runs out (Runtime/Catch.cs). With
@@ -101,19 +102,19 @@ namespace System
         internal const string DefaultMessage = "Insufficient memory to continue the execution of the program.";
 
         public OutOfMemoryException() : base(DefaultMessage) { }
-        public OutOfMemoryException(string message) : base(message) { }
+        public OutOfMemoryException(string? message) : base(message) { }
     }
 
     public class TimeoutException : Exception
     {
         public TimeoutException() : base("The operation has timed out.") { }
-        public TimeoutException(string message) : base(message) { }
+        public TimeoutException(string? message) : base(message) { }
     }
 
     public class NotImplementedException : Exception
     {
         public NotImplementedException() : base("NotImplementedException") { }
-        public NotImplementedException(string message) : base(message) { }
+        public NotImplementedException(string? message) : base(message) { }
     }
 
     public class ObjectDisposedException : InvalidOperationException
@@ -122,14 +123,14 @@ namespace System
         public ObjectDisposedException(string objectName)
             : base(string.IsNullOrEmpty(objectName) ? "Cannot access a disposed object."
                 : "Cannot access a disposed object." + Environment.NewLine + "Object name: '" + objectName + "'.") { }
-        public ObjectDisposedException(string objectName, string message) : base(message) { }
+        public ObjectDisposedException(string? objectName, string message) : base(message) { }
     }
 
     public class ArgumentException : Exception
     {
         public ArgumentException() : base("Value does not fall within the expected range.") { }
-        public ArgumentException(string message) : base(message) { }
-        public ArgumentException(string message, string paramName)
+        public ArgumentException(string? message) : base(message) { }
+        public ArgumentException(string message, string? paramName)
             : base(paramName == null ? message : message + " (Parameter '" + paramName + "')")
         {
         }
@@ -143,7 +144,7 @@ namespace System
         // Unlike .NET, an exception made with no name and a message that
         // ends in " (Parameter 'x')" answers x; and a message of its own
         // with that mark before the real one answers that name.
-        public virtual string ParamName => NameInMessage(Message);
+        public virtual string? ParamName => NameInMessage(Message);
 
         // Names read from messages, each made once where nothing frees it:
         // the exception can outlive the scope ParamName is read in. zerocore's
@@ -155,18 +156,18 @@ namespace System
         // every program.
         private sealed class NameRead
         {
-            internal string Name;
-            internal NameRead Next;
+            internal string Name = null!;
+            internal NameRead? Next;
         }
 
-        private static NameRead s_namesRead;
+        private static NameRead? s_namesRead;
 
         // The x of the " (Parameter 'x')" .NET puts at the end of the message,
         // or before "\nActual value was ..." (ArgumentOutOfRangeException);
         // null without one. From that end, so a name with "')" in it (an
         // expression: items["')"]) reads back whole; a name with
         // " (Parameter '" in it doesn't.
-        private static string NameInMessage(string message)
+        private static string? NameInMessage(string message)
         {
             const string Mark = " (Parameter '";
             if (message == null)
@@ -187,7 +188,7 @@ namespace System
             start += Mark.Length;
             int length = end - 2 - start;
             int count = 0;
-            for (NameRead read = s_namesRead; read != null; read = read.Next, count++)
+            for (NameRead? read = s_namesRead; read != null; read = read.Next, count++)
                 if (read.Name.Length == length && SameAt(message, start, read.Name))
                     return read.Name;
             if (count >= 32)
@@ -212,7 +213,7 @@ namespace System
             return true;
         }
 
-        public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
+        public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string? paramName = null)
         {
             if (argument == null)
                 throw new ArgumentNullException(paramName);
@@ -224,10 +225,10 @@ namespace System
     public class ArgumentNullException : ArgumentException
     {
         public ArgumentNullException() : base("Value cannot be null.") { }
-        public ArgumentNullException(string paramName) : base("Value cannot be null.", paramName) { }
-        public ArgumentNullException(string paramName, string message) : base(message, paramName) { }
+        public ArgumentNullException(string? paramName) : base("Value cannot be null.", paramName) { }
+        public ArgumentNullException(string? paramName, string message) : base(message, paramName) { }
 
-        public static void ThrowIfNull(object argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
+        public static void ThrowIfNull([System.Diagnostics.CodeAnalysis.NotNull] object? argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string? paramName = null)
         {
             if (argument == null)
                 throw new ArgumentNullException(paramName);
@@ -242,24 +243,24 @@ namespace System
     // calls a method that checks this way.
     internal static class RangeFailure
     {
-        internal static void Negative(string paramName, long value)
+        internal static void Negative(string? paramName, long value)
             => Fail(paramName, value, "') must be a non-negative value.", null);
 
-        internal static void GreaterThan(string paramName, long value, long other)
+        internal static void GreaterThan(string? paramName, long value, long other)
             => Fail(paramName, value, "') must be less than or equal to '", other.ToString());
 
         // Compared as uint, as .NET's ToCharArray does: ActualValue is a uint.
-        internal static void GreaterThan(string paramName, uint value, uint other)
+        internal static void GreaterThan(string? paramName, uint value, uint other)
             => Fail(paramName, value, "') must be less than or equal to '", other.ToString(), true);
 
-        internal static void GreaterThanOrEqual(string paramName, long value, long other)
+        internal static void GreaterThanOrEqual(string? paramName, long value, long other)
             => Fail(paramName, value, "') must be less than '", other.ToString());
 
-        internal static void LessThan(string paramName, long value, long other)
+        internal static void LessThan(string? paramName, long value, long other)
             => Fail(paramName, value, "') must be greater than or equal to '", other.ToString());
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        private static void Fail(string paramName, long value, string rule, string other, bool unsigned = false)
+        private static void Fail(string? paramName, long value, string rule, string? other, bool unsigned = false)
         {
             bool catching;
             unsafe { catching = System.Runtime.CatchFrames.s_throw != null; } // SAFETY: only compared with null
@@ -278,58 +279,58 @@ namespace System
     public class ArgumentOutOfRangeException : ArgumentException
     {
         public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
-        public ArgumentOutOfRangeException(string paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
-        public ArgumentOutOfRangeException(string paramName, string message) : base(message, paramName) { }
+        public ArgumentOutOfRangeException(string? paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
+        public ArgumentOutOfRangeException(string? paramName, string message) : base(message, paramName) { }
 
         // .NET's message with the value that was out of range on a line of its own.
-        public ArgumentOutOfRangeException(string paramName, object actualValue, string message)
+        public ArgumentOutOfRangeException(string? paramName, object actualValue, string message)
             : base((paramName == null ? message : message + " (Parameter '" + paramName + "')")
                 + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."))
         {
             _actualValue = actualValue;
         }
 
-        private readonly object _actualValue;
+        private readonly object? _actualValue;
 
-        public virtual object ActualValue => _actualValue;
+        public virtual object? ActualValue => _actualValue;
 
         // .NET's checks (generic over INumberBase there), for the integer types.
-        public static void ThrowIfNegative(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfNegative(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
 
-        public static void ThrowIfNegative(long value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfNegative(long value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
 
-        public static void ThrowIfNegative(nint value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfNegative(nint value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
 
-        public static void ThrowIfNegativeOrZero(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfNegativeOrZero(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value <= 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative and non-zero value.");
         }
 
-        public static void ThrowIfNotEqual(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfNotEqual(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value != other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be equal to '" + other.ToString() + "'.");
         }
 
-        public static void ThrowIfGreaterThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfGreaterThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value > other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be less than or equal to '" + other.ToString() + "'.");
         }
 
-        public static void ThrowIfLessThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfLessThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value < other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be greater than or equal to '" + other.ToString() + "'.");
         }
 
-        public static void ThrowIfLessThan(nint value, nint other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        public static void ThrowIfLessThan(nint value, nint other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? paramName = null)
         {
             if (value < other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be greater than or equal to '" + other.ToString() + "'.");
         }
@@ -341,19 +342,19 @@ namespace System
     public class NullReferenceException : Exception
     {
         public NullReferenceException() : base("Object reference not set to an instance of an object.") { }
-        public NullReferenceException(string message) : base(message) { }
+        public NullReferenceException(string? message) : base(message) { }
     }
 
     public class IndexOutOfRangeException : Exception
     {
         public IndexOutOfRangeException() : base("Index was outside the bounds of the array.") { }
-        public IndexOutOfRangeException(string message) : base(message) { }
+        public IndexOutOfRangeException(string? message) : base(message) { }
     }
 
     public class ArrayTypeMismatchException : Exception
     {
         public ArrayTypeMismatchException() : base("Attempted to access an element as a type incompatible with the array.") { }
-        public ArrayTypeMismatchException(string message) : base(message) { }
+        public ArrayTypeMismatchException(string? message) : base(message) { }
     }
 
     // A failed cast (Runtime/TypeCast.cs), and Convert's, for a conversion
@@ -361,32 +362,32 @@ namespace System
     public class InvalidCastException : Exception
     {
         public InvalidCastException() : base("Specified cast is not valid.") { }
-        public InvalidCastException(string message) : base(message) { }
+        public InvalidCastException(string? message) : base(message) { }
     }
 
     // decimal's (Decimal.cs).
     public class ArithmeticException : Exception
     {
         public ArithmeticException() : base("Overflow or underflow in the arithmetic operation.") { }
-        public ArithmeticException(string message) : base(message) { }
+        public ArithmeticException(string? message) : base(message) { }
     }
 
     public class OverflowException : ArithmeticException
     {
         public OverflowException() : base("Arithmetic operation resulted in an overflow.") { }
-        public OverflowException(string message) : base(message) { }
+        public OverflowException(string? message) : base(message) { }
     }
 
     public class DivideByZeroException : ArithmeticException
     {
         public DivideByZeroException() : base("Attempted to divide by zero.") { }
-        public DivideByZeroException(string message) : base(message) { }
+        public DivideByZeroException(string? message) : base(message) { }
     }
 
     public class FormatException : Exception
     {
         public FormatException() : base("One of the identified items was in an invalid format.") { }
-        public FormatException(string message) : base(message) { }
+        public FormatException(string? message) : base(message) { }
     }
 }
 
@@ -395,7 +396,7 @@ namespace System.Collections.Generic
     public class KeyNotFoundException : Exception
     {
         public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
-        public KeyNotFoundException(string message) : base(message) { }
+        public KeyNotFoundException(string? message) : base(message) { }
     }
 }
 
@@ -406,6 +407,6 @@ namespace System.Security.Cryptography
     public class CryptographicException : Exception
     {
         public CryptographicException() : base("Error occurred during a cryptographic operation.") { }
-        public CryptographicException(string message) : base(message) { }
+        public CryptographicException(string? message) : base(message) { }
     }
 }

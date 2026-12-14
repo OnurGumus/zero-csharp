@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Globalization;
 
 namespace System
@@ -23,11 +24,11 @@ namespace System
 
         public int CompareTo(char other) => (char)this - other; // as .NET: the difference, not just its sign
 
-        public int CompareTo(object obj) => obj is char other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Char.");
-        public override bool Equals(object obj) => obj is char other && (char)this == other;
+        public int CompareTo(object? obj) => obj is char other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Char.");
+        public override bool Equals(object? obj) => obj is char other && (char)this == other;
         public override int GetHashCode() => (char)this;
         public override string ToString() => ToString((char)this);
-        public string ToString(IFormatProvider provider) => ToString((char)this);
+        public string ToString(IFormatProvider? provider) => ToString((char)this);
 
         public static string ToString(char c) => Number.FromChars(&c, 1);
 
@@ -39,7 +40,7 @@ namespace System
             return s[0];
         }
 
-        public static bool TryParse(string s, out char result)
+        public static bool TryParse(string? s, out char result)
         {
             if (s == null || s.Length != 1)
             {

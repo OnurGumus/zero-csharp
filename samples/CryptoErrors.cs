@@ -76,7 +76,7 @@ public static class Program
         // Decrypt checks the tag before anything else: a changed byte
         // anywhere throws, and the destination gets zeros, not plaintext.
         ciphertext[40] ^= 1;
-        Exception error = Catch.Run(
+        Exception? error = Catch.Run(
             () => aead.Decrypt(nonce, ciphertext, tag, back, aad));
         // docs:end
         Check("changed ciphertext", error is AuthenticationTagMismatchException);
@@ -142,7 +142,7 @@ public static class Program
         // A changed byte anywhere in a record: Read throws IOException.
         byte[] changed = wireBytes.AsSpan().ToArray();
         changed[30] ^= 0x80;
-        Exception error = ReadAll(changed, keyB, ivB, keyA, ivA);
+        Exception? error = ReadAll(changed, keyB, ivB, keyA, ivA);
         // docs:end
         Check("changed record", error is IOException);
 
@@ -178,7 +178,7 @@ public static class Program
     }
 
     // Reads the records to the end; the exception, or null.
-    static Exception ReadAll(byte[] wireBytes, byte[] sendKey, byte[] sendIV, byte[] receiveKey, byte[] receiveIV)
+    static Exception? ReadAll(byte[] wireBytes, byte[] sendKey, byte[] sendIV, byte[] receiveKey, byte[] receiveIV)
         => Catch.Run(() =>
         {
             var receiver = new EncryptedStream(new MemoryStream(wireBytes, false), sendKey, sendIV, receiveKey, receiveIV, leaveOpen: true);
@@ -223,7 +223,7 @@ public static class Program
         // docs:bad-certificate
         // Bytes that aren't a certificate throw CryptographicException.
         byte[] garbage = { 0x30, 0x82, 0x01, 0x00, 0x02, 0x01 };
-        Exception error = Catch.Run(() => new X509Certificate2(garbage));
+        Exception? error = Catch.Run(() => new X509Certificate2(garbage));
         // docs:end
         Check("not a certificate", error is CryptographicException);
         Check("no PEM", Catch.Run(() => X509Certificate2.CreateFromPem("hello")) is CryptographicException);
@@ -250,7 +250,7 @@ public static class Program
             Curve = ECCurve.CreateFromFriendlyName("brainpoolP256r1"),
             Q = new ECPoint { X = new byte[32], Y = new byte[32] },
         })) is CryptographicException);
-        Check("chain of null", Catch.Run(() => new X509Chain().Build(null)) is ArgumentException and not ArgumentNullException);
+        Check("chain of null", Catch.Run(() => new X509Chain().Build(null!)) is ArgumentException and not ArgumentNullException);
         Section("Certificate refusals");
     }
 }

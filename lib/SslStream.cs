@@ -35,6 +35,7 @@
 // - Dispose doesn't send close_notify, as in .NET; ShutdownAsync does.
 // - EnabledSslProtocols may only be None (the default) or include Tls13.
 
+#nullable enable annotations
 using System;
 using System.IO;
 using System.Security.Authentication;
@@ -131,13 +132,13 @@ namespace System.Net.Security
     public class SslClientAuthenticationOptions
     {
         /// <summary>The server's name: sent to it (SNI) and checked against its certificate.</summary>
-        public string TargetHost { get; set; }
+        public string? TargetHost { get; set; }
 
         /// <summary>Decides whether to accept the certificate, instead of the default (no errors at all).</summary>
-        public RemoteCertificateValidationCallback RemoteCertificateValidationCallback { get; set; }
+        public RemoteCertificateValidationCallback? RemoteCertificateValidationCallback { get; set; }
 
         /// <summary>Protocols to offer with ALPN, most wanted first (an array here, a List in .NET).</summary>
-        public SslApplicationProtocol[] ApplicationProtocols { get; set; }
+        public SslApplicationProtocol[]? ApplicationProtocols { get; set; }
 
         /// <summary>None (the system's choice) or a set including Tls13: only TLS 1.3 is spoken here.</summary>
         public SslProtocols EnabledSslProtocols { get; set; }
@@ -146,7 +147,7 @@ namespace System.Net.Security
         public X509RevocationMode CertificateRevocationCheckMode { get; set; } = X509RevocationMode.NoCheck;
 
         /// <summary>The policy to check the server's chain with, such as a CustomTrustStore; the system's roots if null.</summary>
-        public X509ChainPolicy CertificateChainPolicy { get; set; }
+        public X509ChainPolicy? CertificateChainPolicy { get; set; }
     }
 
     /// <summary>A TLS 1.3 client connection over another stream.</summary>
@@ -154,34 +155,34 @@ namespace System.Net.Security
     {
         readonly Stream _inner;
         readonly bool _leaveOpen;
-        readonly RemoteCertificateValidationCallback _callback;
-        TlsRecordLayer _records;
+        readonly RemoteCertificateValidationCallback? _callback;
+        TlsRecordLayer? _records;
         TlsSuite _suite;
-        byte[] _readSecret, _writeSecret;   // application traffic secrets, for KeyUpdate
-        X509Certificate2 _remote;
+        byte[]? _readSecret, _writeSecret;   // application traffic secrets, for KeyUpdate
+        X509Certificate2? _remote;
         SslApplicationProtocol _alpn;
-        string _targetHost;
+        string? _targetHost;
         bool _authenticated;
-        string _failure;
+        string? _failure;
         byte _failureAlert;
         bool _receivedClose, _sentClose, _disposed;
-        byte[] _pending;                    // decrypted application data not yet read
+        byte[]? _pending;                    // decrypted application data not yet read
         int _pendingStart, _pendingEnd;
-        byte[] _handshake;                  // handshake bytes received but not yet a whole message
+        byte[]? _handshake;                  // handshake bytes received but not yet a whole message
         int _handshakeLength;
 
         // For tests (scripts/crypto-fuzz replays RFC 8448): a fixed ClientHello and X25519 key.
-        internal byte[] TestClientHello;
-        internal byte[] TestPrivateKey;
+        internal byte[]? TestClientHello;
+        internal byte[]? TestPrivateKey;
         internal bool TestNoChangeCipherSpec;
-        internal byte[] TestClientHello2;     // after a HelloRetryRequest
-        internal byte[] TestP256PrivateKey;
+        internal byte[]? TestClientHello2;     // after a HelloRetryRequest
+        internal byte[]? TestP256PrivateKey;
 
         public SslStream(Stream innerStream) : this(innerStream, false, null) { }
 
         public SslStream(Stream innerStream, bool leaveInnerStreamOpen) : this(innerStream, leaveInnerStreamOpen, null) { }
 
-        public SslStream(Stream innerStream, bool leaveInnerStreamOpen, RemoteCertificateValidationCallback userCertificateValidationCallback)
+        public SslStream(Stream innerStream, bool leaveInnerStreamOpen, RemoteCertificateValidationCallback? userCertificateValidationCallback)
         {
             _inner = innerStream ?? throw new ArgumentNullException(nameof(innerStream));
             _leaveOpen = leaveInnerStreamOpen;
@@ -200,9 +201,9 @@ namespace System.Net.Security
         public string TargetHostName => _targetHost ?? "";
 
         /// <summary>The server's certificate, once authenticated.</summary>
-        public X509Certificate RemoteCertificate => _remote;
+        public X509Certificate? RemoteCertificate => _remote;
 
-        public X509Certificate LocalCertificate => null;
+        public X509Certificate? LocalCertificate => null;
 
         /// <summary>Runs the handshake with this server name. Throws AuthenticationException if it fails.</summary>
         public void AuthenticateAsClient(string targetHost)
@@ -211,7 +212,7 @@ namespace System.Net.Security
         /// <summary>Runs the handshake. Throws AuthenticationException if it fails.</summary>
         public void AuthenticateAsClient(SslClientAuthenticationOptions sslClientAuthenticationOptions)
         {
-            if (!TryAuthenticateAsClient(sslClientAuthenticationOptions, out string error))
+            if (!TryAuthenticateAsClient(sslClientAuthenticationOptions, out string? error))
                 throw new AuthenticationException(error);
         }
 
@@ -233,7 +234,7 @@ namespace System.Net.Security
         /// (a stream of your own that throws still ends the program).
         /// After a failure the stream is of no further use.
         /// </summary>
-        public bool TryAuthenticateAsClient(SslClientAuthenticationOptions options, out string error)
+        public bool TryAuthenticateAsClient(SslClientAuthenticationOptions options, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? error)
         {
             if (options == null)
                 throw new ArgumentNullException(nameof(options));
@@ -263,8 +264,8 @@ namespace System.Net.Security
 
         // ---- what the handshake uses ----
 
-        internal TlsRecordLayer Records => _records;
-        internal RemoteCertificateValidationCallback Callback => _callback;
+        internal TlsRecordLayer Records => _records!;
+        internal RemoteCertificateValidationCallback? Callback => _callback;
 
         internal void Established(TlsSuite suite, byte[] readSecret, byte[] writeSecret, X509Certificate2 remote, SslApplicationProtocol alpn)
         {
@@ -279,7 +280,7 @@ namespace System.Net.Security
         /// The next handshake message (type, then 3-byte length, then body), reading records as
         /// needed. Null with error set if something else came or the connection ended.
         /// </summary>
-        internal byte[] NextHandshakeMessage(out string error, out byte alert)
+        internal byte[]? NextHandshakeMessage(out string? error, out byte alert)
         {
             error = null;
             alert = 0;
@@ -287,7 +288,7 @@ namespace System.Net.Security
             {
                 if (_handshakeLength >= 4)
                 {
-                    int length = _handshake[1] << 16 | _handshake[2] << 8 | _handshake[3];
+                    int length = _handshake![1] << 16 | _handshake[2] << 8 | _handshake[3];
                     if (length > 1 << 18)
                     {
                         error = "a handshake message was too long";
@@ -302,10 +303,10 @@ namespace System.Net.Security
                         return message;
                     }
                 }
-                if (!_records.Read(out byte type, out Span<byte> fragment))
+                if (!Records.Read(out byte type, out Span<byte> fragment))
                 {
-                    error = _records.Error ?? "the server closed the connection during the handshake";
-                    alert = _records.Error != null ? _records.ErrorAlert : (byte)0;
+                    error = Records.Error ?? "the server closed the connection during the handshake";
+                    alert = Records.Error != null ? Records.ErrorAlert : (byte)0;
                     return null;
                 }
                 if (type == TlsRecordLayer.ChangeCipherSpec)
@@ -405,14 +406,14 @@ namespace System.Net.Security
         // Reads one record after the handshake. False at the end of the connection.
         internal bool ReceiveRecord()
         {
-            if (!_records.Read(out byte type, out Span<byte> fragment))
+            if (!Records.Read(out byte type, out Span<byte> fragment))
             {
-                if (_records.Error == null)
+                if (Records.Error == null)
                 {
                     _receivedClose = true;
                     return false;
                 }
-                Fatal(_records.ErrorAlert, _records.Error);
+                Fatal(Records.ErrorAlert, Records.Error);
             }
             switch (type)
             {
@@ -462,7 +463,7 @@ namespace System.Net.Security
             _handshakeLength += fragment.Length;
             while (_handshakeLength >= 4)
             {
-                int length = _handshake[1] << 16 | _handshake[2] << 8 | _handshake[3];
+                int length = _handshake![1] << 16 | _handshake[2] << 8 | _handshake[3];
                 if (_handshakeLength < 4 + length)
                     return;
                 byte type = _handshake[0];
@@ -475,8 +476,8 @@ namespace System.Net.Security
                     // Set this before any operation can throw: zero mode skips
                     // catch and finally blocks on a throw caught by Catch.Run.
                     _failure = "the KeyUpdate didn't complete";
-                    NextSecret(_readSecret);
-                    _records.SetReadKey(_suite, _readSecret);
+                    NextSecret(_readSecret!);
+                    Records.SetReadKey(_suite, _readSecret);
                     if (requested && !_sentClose)
                     {
                         Span<byte> update = stackalloc byte[5];
@@ -485,10 +486,10 @@ namespace System.Net.Security
                         update[2] = 0;
                         update[3] = 1;
                         update[4] = 0; // update_not_requested
-                        if (!_records.Write(TlsRecordLayer.Handshake, update))
+                        if (!Records.Write(TlsRecordLayer.Handshake, update))
                             WriteFailed();
-                        NextSecret(_writeSecret);
-                        _records.SetWriteKey(_suite, _writeSecret);
+                        NextSecret(_writeSecret!);
+                        Records.SetWriteKey(_suite, _writeSecret);
                     }
                     _failure = null;
                     return;
@@ -514,7 +515,7 @@ namespace System.Net.Security
             if (!_sentClose && alert != 0)
             {
                 _sentClose = true;
-                _records.SendAlert(alert);
+                Records.SendAlert(alert);
             }
             throw new IOException(string.Concat("SslStream: ", message));
         }
@@ -522,7 +523,7 @@ namespace System.Net.Security
         // A record couldn't be sent: the server can't read anything after it.
         void WriteFailed()
         {
-            _failure = _records.WriteError;
+            _failure = Records.WriteError;
             _failureAlert = 0;
             throw new IOException(FailureMessage());
         }
@@ -537,7 +538,7 @@ namespace System.Net.Security
             CheckAuthenticated();
             if (_sentClose)
                 throw new IOException("SslStream: written after closing.");
-            if (!buffer.IsEmpty && !_records.Write(TlsRecordLayer.ApplicationData, buffer))
+            if (!buffer.IsEmpty && !Records.Write(TlsRecordLayer.ApplicationData, buffer))
                 WriteFailed();
         }
 
@@ -548,7 +549,7 @@ namespace System.Net.Security
             if (!_sentClose)
             {
                 _sentClose = true;
-                if (!_records.SendAlert(TlsAlert.CloseNotify))
+                if (!Records.SendAlert(TlsAlert.CloseNotify))
                     WriteFailed();
             }
             return Task.CompletedTask;

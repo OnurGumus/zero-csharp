@@ -28,6 +28,7 @@
 // SetIn, colors, the cursor and the window, Beep, and the encodings (input
 // and output are UTF-8).
 
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 
 namespace System
@@ -66,7 +67,7 @@ namespace System
         public static void Write(ref global::Out.InterpolatedHandler handler) => global::Out.Flush();
 
         public static void WriteLine() => global::Out.Line();
-        public static void WriteLine(string value) => global::Out.Line(value);
+        public static void WriteLine(string? value) => global::Out.Line(value);
         public static void WriteLine(ReadOnlySpan<char> value) => global::Out.Line(value);
 
         public static void WriteLine(char value)
@@ -123,7 +124,7 @@ namespace System
             global::Out.Line();
         }
 
-        public static void WriteLine(object value)
+        public static void WriteLine(object? value)
         {
             if (value != null)
                 global::Out.Write(value.ToString());
@@ -135,7 +136,7 @@ namespace System
         public static void WriteLine(ref global::Out.InterpolatedHandler handler) => global::Out.Line();
 
         /// <summary>The next line, without its line ending, as a new string (never freed); null at the end of input.</summary>
-        public static string ReadLine() => global::In.ReadLineString();
+        public static string? ReadLine() => global::In.ReadLineString();
 
         /// <summary>The next UTF-16 char of the input, or -1 at the end.</summary>
         public static int Read() => global::In.ReadChar();
@@ -177,7 +178,7 @@ namespace System
         public static IO.Stream OpenStandardOutput() => new StandardStream(1);
 
         [ScopeSafe("the program's own writer, passed in: the program decides where it lives, as with any value it stores", nameof(SetError))]
-        static IO.TextWriter s_error; // set by SetError
+        static IO.TextWriter? s_error; // set by SetError
 
         // Built at compile time (ILC preinitialization: TextWriter's
         // constructor does nothing), so they live outside any object scope
@@ -246,10 +247,10 @@ namespace System
             }
 
             public override void Write(ReadOnlySpan<char> buffer) => Send(buffer, false);
-            public override void Write(string value) => Send(value, false);
+            public override void Write(string? value) => Send(value, false);
             public override void Write(char[] buffer, int index, int count) => Send(new ReadOnlySpan<char>(buffer, index, count), false);
             public override void WriteLine() => Send(default, true);
-            public override void WriteLine(string value) => Send(value, true);
+            public override void WriteLine(string? value) => Send(value, true);
             public override void WriteLine(ReadOnlySpan<char> buffer) => Send(buffer, true);
 
             void Send(ReadOnlySpan<char> text, bool line)
@@ -284,10 +285,10 @@ namespace System
         {
             public override void Write(char value) { global::Out.Write(value); global::Out.Flush(); }
             public override void Write(ReadOnlySpan<char> buffer) { global::Out.Write(buffer); global::Out.Flush(); }
-            public override void Write(string value) => Write((ReadOnlySpan<char>)value);
+            public override void Write(string? value) => Write((ReadOnlySpan<char>)value);
             public override void Write(char[] buffer, int index, int count) => Write(new ReadOnlySpan<char>(buffer, index, count));
             public override void WriteLine() => WriteLine(default(ReadOnlySpan<char>));
-            public override void WriteLine(string value) => WriteLine((ReadOnlySpan<char>)value);
+            public override void WriteLine(string? value) => WriteLine((ReadOnlySpan<char>)value);
 
             public override void WriteLine(ReadOnlySpan<char> buffer)
             {
@@ -358,7 +359,7 @@ namespace System
         public ConsoleModifiers Modifiers => _modifiers;
 
         public bool Equals(ConsoleKeyInfo obj) => obj._keyChar == _keyChar && obj._key == _key && obj._modifiers == _modifiers;
-        public override bool Equals(object value) => value is ConsoleKeyInfo info && Equals(info);
+        public override bool Equals(object? value) => value is ConsoleKeyInfo info && Equals(info);
         public override int GetHashCode() => _keyChar | ((int)_key << 16) | ((int)_modifiers << 24);
         public static bool operator ==(ConsoleKeyInfo a, ConsoleKeyInfo b) => a.Equals(b);
         public static bool operator !=(ConsoleKeyInfo a, ConsoleKeyInfo b) => !a.Equals(b);

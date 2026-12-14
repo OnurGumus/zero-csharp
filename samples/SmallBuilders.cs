@@ -49,18 +49,18 @@ public static class Program
     static bool s_never;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string Opaque(string text) => s_never ? null : text;
+    static string? Opaque(string text) => s_never ? null : text;
 
     public static int Main()
     {
         s_never = false;
-        string hello = Opaque("hello");
+        string? hello = Opaque("hello");
         Arena arena = Arena.Create(1024);
-        string joined = Str.Concat(arena, hello, ", ", "world");
+        string? joined = Str.Concat(arena, hello, ", ", "world");
         Check("Concat", joined == "hello, world");
-        Check("Substring", joined.Substring(7) == "world" && joined.Substring(0, 5) == "hello");
+        Check("Substring", joined!.Substring(7) == "world" && joined.Substring(0, 5) == "hello");
         Check("+", hello + "!" == "hello!");
-        string formatted = Str.Format(arena, $"{hello}: {42} items,{-7,4}|{(byte)255}");
+        string? formatted = Str.Format(arena, $"{hello}: {42} items,{-7,4}|{(byte)255}");
         Check("Format", formatted == "hello: 42 items,  -7|255");
         StrBuilder builder = StrBuilder.Create(arena);
         for (int n = 0; n < 5; n++)
@@ -69,12 +69,12 @@ public static class Program
             builder.Append(',');
         }
         Check("StrBuilder", builder.Length == 10 && builder.AsSpan().SequenceEqual("0,1,2,3,4,"));
-        string kept = builder.ToArenaString();
+        string? kept = builder.ToArenaString();
         builder.Clear();
         Check("ToArenaString outlives Clear", kept == "0,1,2,3,4," && builder.Length == 0);
         End("building");
 
-        string big = Str.Format(arena, $"{long.MinValue}|{ulong.MaxValue}|{(short)-1}");
+        string? big = Str.Format(arena, $"{long.MinValue}|{ulong.MaxValue}|{(short)-1}");
         Check("64-bit numbers", big == "-9223372036854775808|18446744073709551615|-1");
         Check("alignment", Str.Format(arena, $"[{"ab",-4}][{"ab",4}][{7,3}]") == "[ab  ][  ab][  7]");
         Check("characters and booleans", Str.Format(arena, $"{'x'}{true}{false}") == "xTrueFalse");
@@ -82,13 +82,13 @@ public static class Program
         // Hex.Of(x, 4) prints what {x:X4} does, without .NET's
         // formatting: a negative value at its type's width, .Lower for
         // lower case, and an alignment as for any hole.
-        string hex = Str.Format(arena,
+        string? hex = Str.Format(arena,
             $"{Hex.Of(255, 4)}|{Hex.Of(-1)}|{Hex.Of((sbyte)-2)}|"
             + $"{Hex.Of(171).Lower}|{Hex.Of(10, 4),6}");
         Check("Hex.Of", hex == "00FF|FFFFFFFF|FE|ab|  000A");
         // docs:end
         nuint before = arena.Used;
-        string copy = Str.ToArenaString(arena, hello.AsSpan(1, 3));
+        string? copy = Str.ToArenaString(arena, hello.AsSpan(1, 3));
         Check("ToArenaString", copy == "ell" && arena.Used > before);
         Arena none = default;
         Check("no arena: null, not a crash", Str.Format(none, $"x={1}") == null && Str.Concat(none, "a", "b") == null);

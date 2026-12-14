@@ -24,6 +24,7 @@
 //
 // Not in .NET (its CryptoStream is for block cipher transforms); the name is ours.
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -55,8 +56,8 @@ public sealed class EncryptedStream : Stream
     ulong _sendSequence;
     ulong _receiveSequence;
 
-    byte[] _sendRecord;      // header, plaintext and content type, tag: sealed in place
-    byte[] _receiveRecord;
+    byte[]? _sendRecord;      // header, plaintext and content type, tag: sealed in place
+    byte[]? _receiveRecord;
     int _plainStart;         // the decrypted bytes not yet read
     int _plainEnd;
     bool _receivedClose;

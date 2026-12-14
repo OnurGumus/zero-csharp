@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System
 {
     // Numbers as text, for the primitives' ToString (and so for `"n=" + 5`,
@@ -13,7 +14,7 @@ namespace System
             // A current culture with symbols of its own takes the long way.
             if (s_culture != null)
             {
-                string text = s_culture.CurrentText((ulong)value, true);
+                string? text = s_culture.CurrentText((ulong)value, true);
                 if (text != null)
                     return text;
             }
@@ -26,7 +27,7 @@ namespace System
         {
             if (!negative && s_culture != null)
             {
-                string text = s_culture.CurrentText(value, false);
+                string? text = s_culture.CurrentText(value, false);
                 if (text != null)
                     return text;
             }
@@ -49,10 +50,10 @@ namespace System
         // of its exact length.
         private const int StackChars = 64;
 
-        internal static string IntegerToString(ulong raw, bool signed, int bits, string format, IFormatProvider provider)
+        internal static string IntegerToString(ulong raw, bool signed, int bits, string? format, IFormatProvider? provider)
         {
             char letter = ParseFormat(AsSpan(format), out int precision);
-            System.Globalization.NumberFormatInfo info = InfoFor(provider, letter, ref precision);
+            System.Globalization.NumberFormatInfo? info = InfoFor(provider, letter, ref precision);
             char* chars = stackalloc char[StackChars];
             var sink = new Sink(chars, StackChars) { Info = info };
             FormatInteger(raw, signed, bits, letter, precision, ref sink);
@@ -67,10 +68,10 @@ namespace System
             return result;
         }
 
-        internal static bool TryFormatInteger(ulong raw, bool signed, int bits, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        internal static bool TryFormatInteger(ulong raw, bool signed, int bits, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             char letter = ParseFormat(format, out int precision);
-            System.Globalization.NumberFormatInfo info = InfoFor(provider, letter, ref precision);
+            System.Globalization.NumberFormatInfo? info = InfoFor(provider, letter, ref precision);
             fixed (char* chars = destination)
             {
                 var sink = new Sink(chars, destination.Length) { Info = info };
@@ -80,10 +81,10 @@ namespace System
         }
 
         // double, float and Half by their bits (see FormatIeee).
-        internal static string IeeeToString(ulong bits, int fractionBits, int exponentBits, int roundTripDigits, string format, IFormatProvider provider)
+        internal static string IeeeToString(ulong bits, int fractionBits, int exponentBits, int roundTripDigits, string? format, IFormatProvider? provider)
         {
             char letter = ParseFormat(AsSpan(format), out int precision);
-            System.Globalization.NumberFormatInfo info = InfoFor(provider, letter, ref precision);
+            System.Globalization.NumberFormatInfo? info = InfoFor(provider, letter, ref precision);
             char* chars = stackalloc char[StackChars];
             var sink = new Sink(chars, StackChars) { Info = info };
             FormatIeee(bits, fractionBits, exponentBits, roundTripDigits, letter, precision, ref sink);
@@ -98,10 +99,10 @@ namespace System
             return result;
         }
 
-        internal static bool TryFormatIeee(ulong bits, int fractionBits, int exponentBits, int roundTripDigits, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        internal static bool TryFormatIeee(ulong bits, int fractionBits, int exponentBits, int roundTripDigits, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             char letter = ParseFormat(format, out int precision);
-            System.Globalization.NumberFormatInfo info = InfoFor(provider, letter, ref precision);
+            System.Globalization.NumberFormatInfo? info = InfoFor(provider, letter, ref precision);
             fixed (char* chars = destination)
             {
                 var sink = new Sink(chars, destination.Length) { Info = info };
@@ -110,10 +111,10 @@ namespace System
             }
         }
 
-        internal static string DecimalToString(ulong lo64, uint hi32, int scale, bool negative, string format, IFormatProvider provider)
+        internal static string DecimalToString(ulong lo64, uint hi32, int scale, bool negative, string? format, IFormatProvider? provider)
         {
             char letter = ParseFormat(AsSpan(format), out int precision);
-            System.Globalization.NumberFormatInfo info = InfoFor(provider, letter, ref precision);
+            System.Globalization.NumberFormatInfo? info = InfoFor(provider, letter, ref precision);
             char* chars = stackalloc char[StackChars];
             var sink = new Sink(chars, StackChars) { Info = info };
             FormatDecimal(lo64, hi32, scale, negative, letter, precision, ref sink);
@@ -128,10 +129,10 @@ namespace System
             return result;
         }
 
-        internal static bool TryFormatDecimal(ulong lo64, uint hi32, int scale, bool negative, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        internal static bool TryFormatDecimal(ulong lo64, uint hi32, int scale, bool negative, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             char letter = ParseFormat(format, out int precision);
-            System.Globalization.NumberFormatInfo info = InfoFor(provider, letter, ref precision);
+            System.Globalization.NumberFormatInfo? info = InfoFor(provider, letter, ref precision);
             fixed (char* chars = destination)
             {
                 var sink = new Sink(chars, destination.Length) { Info = info };
@@ -147,7 +148,7 @@ namespace System
             return sink.Fits;
         }
 
-        internal static ReadOnlySpan<char> AsSpan(string text) =>
+        internal static ReadOnlySpan<char> AsSpan(string? text) =>
             text == null ? default : new ReadOnlySpan<char>(ref text.FirstChar, text.Length);
 
         internal static string FromChars(char* chars, int length)

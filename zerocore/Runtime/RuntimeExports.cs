@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
@@ -198,7 +199,7 @@ namespace System.Runtime
             delegate*<object, void> toCatch = CatchFrames.s_throw;
             if (toCatch != null)
                 toCatch(exception); // returns only if no Catch.Run is waiting
-            Exception e = exception as Exception;
+            Exception? e = exception as Exception;
             if (e == null)
                 Environment.FailFast("Unhandled exception: NullReferenceException");
             string message = e.Message;

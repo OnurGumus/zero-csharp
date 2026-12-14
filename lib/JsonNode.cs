@@ -31,6 +31,7 @@
 //   only; another type is called "the requested type".
 // - No ParseAsync, no JsonDocumentOptions.AllowDuplicateProperties.
 
+#nullable enable annotations
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -51,7 +52,7 @@ namespace System.Text.Json.Nodes
     // whose interpolation takes only that; it gives ToString().
     public abstract class JsonNode : ISpanFormattable
     {
-        private JsonNode _parent;
+        private JsonNode? _parent;
         private JsonNodeOptions? _options;
 
         private protected JsonNode(JsonNodeOptions? options) { _options = options; }
@@ -75,7 +76,7 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>The object or array this node is in, or null.</summary>
-        public JsonNode Parent
+        public JsonNode? Parent
         {
             get => _parent;
             internal set => _parent = value;
@@ -110,7 +111,7 @@ namespace System.Text.Json.Nodes
             return path.ToString();
         }
 
-        internal abstract void GetPath(StringBuilder path, JsonNode child);
+        internal abstract void GetPath(StringBuilder path, JsonNode? child);
 
         /// <summary>The value as <typeparamref name="T"/>; see JsonValue for which types a value gives.</summary>
         public T GetValue<T>()
@@ -121,7 +122,7 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>Element <paramref name="index"/> of an array, or property number <paramref name="index"/> of an object.</summary>
-        public JsonNode this[int index]
+        public JsonNode? this[int index]
         {
             get
             {
@@ -143,7 +144,7 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>Property <paramref name="propertyName"/> of an object: null when it has none.</summary>
-        public JsonNode this[string propertyName]
+        public JsonNode? this[string propertyName]
         {
             get => AsObject().GetItem(propertyName);
             set => AsObject().SetItem(propertyName, value);
@@ -176,7 +177,7 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>Whether two nodes are the same JSON (JsonElement.DeepEquals's rules for values).</summary>
-        public static bool DeepEquals(JsonNode node1, JsonNode node2)
+        public static bool DeepEquals(JsonNode? node1, JsonNode? node2)
         {
             if (node1 is null)
                 return node2 is null;
@@ -205,14 +206,14 @@ namespace System.Text.Json.Nodes
         {
             if (_parent != null)
                 throw new InvalidOperationException("The node already has a parent.");
-            for (JsonNode p = parent; p != null; p = p._parent)
+            for (JsonNode? p = parent; p != null; p = p._parent)
                 if (p == this)
                     throw new InvalidOperationException("A node cycle was detected.");
             _parent = parent;
         }
 
         // A node for value: a node as it is, an element's node, or a JsonValue of a type Create takes.
-        internal static JsonNode ConvertFromValue<T>(T value, JsonNodeOptions? options = null)
+        internal static JsonNode? ConvertFromValue<T>(T value, JsonNodeOptions? options = null)
         {
             if (value is null)
                 return null;
@@ -224,7 +225,7 @@ namespace System.Text.Json.Nodes
         }
 
         // JsonNodeConverter.Create: a node for what an element is.
-        internal static JsonNode CreateNode(JsonElement element, JsonNodeOptions? options)
+        internal static JsonNode? CreateNode(JsonElement element, JsonNodeOptions? options)
         {
             switch (element.ValueKind)
             {
@@ -242,14 +243,14 @@ namespace System.Text.Json.Nodes
         // ---- reading ----
 
         /// <summary>The node the next value of <paramref name="reader"/> is; the reader is left on its last token.</summary>
-        public static JsonNode Parse(ref Utf8JsonReader reader, JsonNodeOptions? nodeOptions = null)
+        public static JsonNode? Parse(ref Utf8JsonReader reader, JsonNodeOptions? nodeOptions = null)
         {
             JsonElement element = JsonDocument.ParseValue(ref reader).RootElement;
             return CreateNode(element, nodeOptions);
         }
 
         /// <summary>The node JSON text <paramref name="json"/> is; null for null.</summary>
-        public static JsonNode Parse(string json, JsonNodeOptions? nodeOptions = null, JsonDocumentOptions documentOptions = default)
+        public static JsonNode? Parse(string json, JsonNodeOptions? nodeOptions = null, JsonDocumentOptions documentOptions = default)
         {
             if (json == null)
                 throw new ArgumentNullException(nameof(json));
@@ -257,13 +258,13 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>The node JSON text in UTF-8 <paramref name="utf8Json"/> is.</summary>
-        public static JsonNode Parse(ReadOnlySpan<byte> utf8Json, JsonNodeOptions? nodeOptions = null, JsonDocumentOptions documentOptions = default)
+        public static JsonNode? Parse(ReadOnlySpan<byte> utf8Json, JsonNodeOptions? nodeOptions = null, JsonDocumentOptions documentOptions = default)
         {
             return CreateNode(JsonDocument.Parse(new ReadOnlyMemory<byte>(utf8Json.ToArray()), documentOptions).RootElement, nodeOptions);
         }
 
         /// <summary>The node <paramref name="utf8Json"/> holds, read to its end.</summary>
-        public static JsonNode Parse(Stream utf8Json, JsonNodeOptions? nodeOptions = null, JsonDocumentOptions documentOptions = default)
+        public static JsonNode? Parse(Stream utf8Json, JsonNodeOptions? nodeOptions = null, JsonDocumentOptions documentOptions = default)
         {
             if (utf8Json == null)
                 throw new ArgumentNullException(nameof(utf8Json));
@@ -273,7 +274,7 @@ namespace System.Text.Json.Nodes
         // ---- writing ----
 
         /// <summary>The node as JSON text, laid out by <paramref name="options"/>.</summary>
-        public string ToJsonString(JsonSerializerOptions options = null)
+        public string ToJsonString(JsonSerializerOptions? options = null)
         {
             var output = new System.Buffers.ArrayBufferWriter<byte>();
             using (var writer = new Utf8JsonWriter(output, options == null ? default : options.WriterOptions))
@@ -287,16 +288,16 @@ namespace System.Text.Json.Nodes
             if (this is JsonValuePrimitive primitive && primitive.Value is string text)
                 return text;
             if (this is JsonValueOfElement element && element.Value.ValueKind == JsonValueKind.String)
-                return element.Value.GetString();
+                return element.Value.GetString()!;
             var output = new System.Buffers.ArrayBufferWriter<byte>();
             using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true }))
                 WriteTo(writer);
             return Encoding.UTF8.GetString(output.WrittenSpan);
         }
 
-        string IFormattable.ToString(string format, IFormatProvider formatProvider) => ToString();
+        string IFormattable.ToString(string? format, IFormatProvider? formatProvider) => ToString();
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             string text = ToString();
             if (text.Length > destination.Length)
@@ -310,37 +311,37 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>Writes the node with <paramref name="writer"/>.</summary>
-        public abstract void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions options = null);
+        public abstract void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions? options = null);
 
         // ---- conversions ----
 
         public static implicit operator JsonNode(bool value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(bool? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(bool? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(byte value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(byte? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(byte? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(char value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(char? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(char? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(decimal value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(decimal? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(decimal? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(double value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(double? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(double? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(short value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(short? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(short? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(int value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(int? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(int? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(long value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(long? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(long? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(sbyte value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(sbyte? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(sbyte? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(float value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(float? value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(string value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(float? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(string? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(ushort value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(ushort? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(ushort? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(uint value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(uint? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(uint? value) => JsonValue.Create(value);
         public static implicit operator JsonNode(ulong value) => JsonValue.Create(value);
-        public static implicit operator JsonNode(ulong? value) => JsonValue.Create(value);
+        public static implicit operator JsonNode?(ulong? value) => JsonValue.Create(value);
 
         public static explicit operator bool(JsonNode value) => value.GetValue<bool>();
         public static explicit operator bool?(JsonNode value) => value?.GetValue<bool>();
@@ -362,7 +363,7 @@ namespace System.Text.Json.Nodes
         public static explicit operator sbyte?(JsonNode value) => value?.GetValue<sbyte>();
         public static explicit operator float(JsonNode value) => value.GetValue<float>();
         public static explicit operator float?(JsonNode value) => value?.GetValue<float>();
-        public static explicit operator string(JsonNode value) => value?.GetValue<string>();
+        public static explicit operator string?(JsonNode? value) => value?.GetValue<string>();
         public static explicit operator ushort(JsonNode value) => value.GetValue<ushort>();
         public static explicit operator ushort?(JsonNode value) => value?.GetValue<ushort>();
         public static explicit operator uint(JsonNode value) => value.GetValue<uint>();
@@ -385,14 +386,14 @@ namespace System.Text.Json.Nodes
             if (typeof(T) == typeof(DateTime?)) return "System.Nullable`1[System.DateTime]";
             if (typeof(T) == typeof(DateTimeOffset)) return "System.DateTimeOffset";
             if (typeof(T) == typeof(DateTimeOffset?)) return "System.Nullable`1[System.DateTimeOffset]";
-            string name = PrimitiveName<T>();
+            string? name = PrimitiveName<T>();
             if (name != null)
                 return name;
             name = NullablePrimitiveName<T>();
             return name != null ? "System.Nullable`1[" + name + "]" : "the requested type";
         }
 
-        private static string PrimitiveName<T>()
+        private static string? PrimitiveName<T>()
         {
             if (typeof(T) == typeof(bool)) return "System.Boolean";
             if (typeof(T) == typeof(byte)) return "System.Byte";
@@ -410,7 +411,7 @@ namespace System.Text.Json.Nodes
             return null;
         }
 
-        private static string NullablePrimitiveName<T>()
+        private static string? NullablePrimitiveName<T>()
         {
             if (typeof(T) == typeof(bool?)) return "System.Boolean";
             if (typeof(T) == typeof(byte?)) return "System.Byte";
@@ -475,7 +476,7 @@ namespace System.Text.Json.Nodes
         private protected JsonValue(JsonNodeOptions? options) : base(options) { }
 
         /// <summary>The value as <typeparamref name="T"/>, or false if it isn't one.</summary>
-        public bool TryGetValue<T>(out T value)
+        public bool TryGetValue<T>([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
         {
             if (this is JsonValueOfElement element)
                 return element.TryGetValueCore(out value);
@@ -484,7 +485,7 @@ namespace System.Text.Json.Nodes
 
         internal T GetValueCore<T>()
         {
-            if (TryGetValue(out T value))
+            if (TryGetValue<T>(out T? value))
                 return value;
             if (this is JsonValueOfElement element)
                 throw new InvalidOperationException("An element of type '" + KindName(element.Value.ValueKind) + "' cannot be converted to a '" + TypeName<T>() + "'.");
@@ -492,37 +493,37 @@ namespace System.Text.Json.Nodes
         }
 
         public static JsonValue Create(bool value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Boolean, options);
-        public static JsonValue Create(bool? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(bool? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(byte value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Byte, options);
-        public static JsonValue Create(byte? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(byte? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(char value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Char, options);
-        public static JsonValue Create(char? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(char? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(decimal value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Decimal, options);
-        public static JsonValue Create(decimal? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(decimal? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(double value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Double, options);
-        public static JsonValue Create(double? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(double? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(short value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Int16, options);
-        public static JsonValue Create(short? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(short? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(int value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Int32, options);
-        public static JsonValue Create(int? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(int? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(long value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Int64, options);
-        public static JsonValue Create(long? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(long? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(sbyte value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.SByte, options);
-        public static JsonValue Create(sbyte? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(sbyte? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(float value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.Single, options);
-        public static JsonValue Create(float? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
-        public static JsonValue Create(string value, JsonNodeOptions? options = null) => value != null ? new JsonValuePrimitive(value, JsonValuePrimitive.Code.String, options) : null;
+        public static JsonValue? Create(float? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(string? value, JsonNodeOptions? options = null) => value != null ? new JsonValuePrimitive(value, JsonValuePrimitive.Code.String, options) : null;
         public static JsonValue Create(ushort value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.UInt16, options);
-        public static JsonValue Create(ushort? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(ushort? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(uint value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.UInt32, options);
-        public static JsonValue Create(uint? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(uint? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
         public static JsonValue Create(ulong value, JsonNodeOptions? options = null) => new JsonValuePrimitive(value, JsonValuePrimitive.Code.UInt64, options);
-        public static JsonValue Create(ulong? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
-        public static JsonValue Create(JsonElement value, JsonNodeOptions? options = null) => CreateFromElement(value, options);
-        public static JsonValue Create(JsonElement? value, JsonNodeOptions? options = null) => value.HasValue ? CreateFromElement(value.Value, options) : null;
+        public static JsonValue? Create(ulong? value, JsonNodeOptions? options = null) => value.HasValue ? Create(value.Value, options) : null;
+        public static JsonValue? Create(JsonElement value, JsonNodeOptions? options = null) => CreateFromElement(value, options);
+        public static JsonValue? Create(JsonElement? value, JsonNodeOptions? options = null) => value.HasValue ? CreateFromElement(value.Value, options) : null;
 
         /// <summary>A JsonValue of <paramref name="value"/>: the types the other overloads take.</summary>
-        public static JsonValue Create<T>(T value, JsonNodeOptions? options = null)
+        public static JsonValue? Create<T>(T value, JsonNodeOptions? options = null)
         {
             if (value is null)
                 return null;
@@ -533,7 +534,7 @@ namespace System.Text.Json.Nodes
             return CreatePrimitive(value, options);
         }
 
-        internal static JsonValue CreateFromElement(JsonElement element, JsonNodeOptions? options)
+        internal static JsonValue? CreateFromElement(JsonElement element, JsonNodeOptions? options)
         {
             switch (element.ValueKind)
             {
@@ -548,9 +549,9 @@ namespace System.Text.Json.Nodes
         }
 
         // What JsonValue<T> does for the primitive types, without reflection.
-        internal static JsonValue CreatePrimitive<T>(T value, JsonNodeOptions? options)
+        internal static JsonValue? CreatePrimitive<T>(T value, JsonNodeOptions? options)
         {
-            object boxed = value;
+            object? boxed = value;
             switch (boxed)
             {
                 case bool v: return Create(v, options);
@@ -571,7 +572,7 @@ namespace System.Text.Json.Nodes
             throw new NotSupportedException("JsonValue.Create<T> takes only the types JsonValue.Create has overloads for in zero mode: the serializer would need reflection for '" + TypeName<T>() + "'.");
         }
 
-        internal override void GetPath(StringBuilder path, JsonNode child) => Parent?.GetPath(path, this);
+        internal override void GetPath(StringBuilder path, JsonNode? child) => Parent?.GetPath(path, this);
 
         internal override bool DeepEqualsCore(JsonNode other)
         {
@@ -618,14 +619,14 @@ namespace System.Text.Json.Nodes
             return base.DeepEqualsCore(other);
         }
 
-        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions options = null)
+        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions? options = null)
         {
             if (writer == null)
                 throw new ArgumentNullException(nameof(writer));
             Value.WriteTo(writer);
         }
 
-        internal bool TryGetValueCore<T>(out T value)
+        internal bool TryGetValueCore<T>([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
         {
             if ((object)Value is T element)
             {
@@ -650,12 +651,12 @@ namespace System.Text.Json.Nodes
                 case JsonValueKind.String:
                     if (typeof(T) == typeof(string))
                     {
-                        value = (T)(object)Value.GetString();
+                        value = (T)(object)Value.GetString()!;
                         return true;
                     }
                     if (typeof(T) == typeof(char) || typeof(T) == typeof(char?))
                     {
-                        string text = Value.GetString();
+                        string text = Value.GetString()!;
                         if (text.Length == 1)
                         {
                             value = (T)(object)text[0];
@@ -718,7 +719,7 @@ namespace System.Text.Json.Nodes
             _ => JsonValueKind.Number,
         };
 
-        internal bool TryGetValueCore<T>(out T value)
+        internal bool TryGetValueCore<T>([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
         {
             if (Value is T result)
             {
@@ -748,13 +749,13 @@ namespace System.Text.Json.Nodes
                     case Code.Double: if (otherValue.TryGetValue(out double d)) return d.Equals((double)Value); break;
                     case Code.Decimal: if (otherValue.TryGetValue(out decimal m)) return m == (decimal)Value; break;
                     case Code.Char: if (otherValue.TryGetValue(out char c)) return c == (char)Value; break;
-                    case Code.String: if (otherValue.TryGetValue(out string s)) return s == (string)Value; break;
+                    case Code.String: if (otherValue.TryGetValue(out string? s)) return s == (string)Value; break;
                 }
             }
             return base.DeepEqualsCore(other);
         }
 
-        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions options = null)
+        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions? options = null)
         {
             if (writer == null)
                 throw new ArgumentNullException(nameof(writer));
@@ -786,25 +787,25 @@ namespace System.Text.Json.Nodes
     {
         internal static readonly OrdinalIgnoreCaseComparer Instance = new OrdinalIgnoreCaseComparer();
 
-        public bool Equals(string x, string y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+        public bool Equals(string? x, string? y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
 
         public int GetHashCode(string s) => s.GetHashCode(StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A JSON object that can be changed: properties in the order they were added.</summary>
-    public sealed class JsonObject : JsonNode, IDictionary<string, JsonNode>, IList<KeyValuePair<string, JsonNode>>
+    public sealed class JsonObject : JsonNode, IDictionary<string, JsonNode?>, IList<KeyValuePair<string, JsonNode?>>
     {
         private JsonElement _element;
         private bool _hasElement;
-        private List<KeyValuePair<string, JsonNode>> _items; // null until made
-        private Dictionary<string, int> _index;
+        private List<KeyValuePair<string, JsonNode?>>? _items; // null until made
+        private Dictionary<string, int>? _index;
 
         public JsonObject(JsonNodeOptions? options = null) : base(options) { }
 
-        public JsonObject(IEnumerable<KeyValuePair<string, JsonNode>> properties, JsonNodeOptions? options = null) : this(options)
+        public JsonObject(IEnumerable<KeyValuePair<string, JsonNode?>> properties, JsonNodeOptions? options = null) : this(options)
         {
             Items();
-            foreach (KeyValuePair<string, JsonNode> property in properties)
+            foreach (KeyValuePair<string, JsonNode?> property in properties)
             {
                 AddItem(property.Key, property.Value);
                 property.Value?.AssignParent(this);
@@ -818,7 +819,7 @@ namespace System.Text.Json.Nodes
         }
 
         /// <summary>A JsonObject of <paramref name="element"/>, which must be an object (or null).</summary>
-        public static JsonObject Create(JsonElement element, JsonNodeOptions? options = null) => element.ValueKind switch
+        public static JsonObject? Create(JsonElement element, JsonNodeOptions? options = null) => element.ValueKind switch
         {
             JsonValueKind.Null => null,
             JsonValueKind.Object => new JsonObject(element, options),
@@ -832,11 +833,12 @@ namespace System.Text.Json.Nodes
         }
 
         // The properties, made from the element on first use (a duplicate name throws then, as on .NET).
-        private List<KeyValuePair<string, JsonNode>> Items()
+        [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_items), nameof(_index))]
+        private List<KeyValuePair<string, JsonNode?>> Items()
         {
-            if (_items != null)
+            if (_items != null && _index != null)
                 return _items;
-            var items = new List<KeyValuePair<string, JsonNode>>();
+            var items = new List<KeyValuePair<string, JsonNode?>>();
             Dictionary<string, int> index = Options?.PropertyNameCaseInsensitive ?? false
                 ? new Dictionary<string, int>(OrdinalIgnoreCaseComparer.Instance)
                 : new Dictionary<string, int>();
@@ -844,7 +846,7 @@ namespace System.Text.Json.Nodes
             {
                 foreach (JsonProperty property in _element.EnumerateObject())
                 {
-                    JsonNode node = CreateNode(property.Value, Options);
+                    JsonNode? node = CreateNode(property.Value, Options);
                     if (node != null)
                         node.Parent = this;
                     AddItem(items, index, property.Name, node);
@@ -857,14 +859,14 @@ namespace System.Text.Json.Nodes
             return _items;
         }
 
-        private void AddItem(string name, JsonNode node) => AddItem(_items, _index, name, node);
+        private void AddItem(string name, JsonNode? node) => AddItem(_items!, _index!, name, node);
 
-        private static void AddItem(List<KeyValuePair<string, JsonNode>> items, Dictionary<string, int> index, string name, JsonNode node)
+        private static void AddItem(List<KeyValuePair<string, JsonNode?>> items, Dictionary<string, int> index, string name, JsonNode? node)
         {
             if (index.ContainsKey(name))
                 throw Duplicate(name);
             index[name] = items.Count;
-            items.Add(new KeyValuePair<string, JsonNode>(name, node));
+            items.Add(new KeyValuePair<string, JsonNode?>(name, node));
         }
 
         private static ArgumentException Duplicate(string name) =>
@@ -872,8 +874,8 @@ namespace System.Text.Json.Nodes
 
         private void Reindex()
         {
-            _index.Clear();
-            for (int i = 0; i < _items.Count; i++)
+            _index!.Clear();
+            for (int i = 0; i < _items!.Count; i++)
                 _index[_items[i].Key] = i;
         }
 
@@ -882,7 +884,7 @@ namespace System.Text.Json.Nodes
         /// <summary>How many properties it has.</summary>
         public int Count => Items().Count;
 
-        public void Add(string propertyName, JsonNode value)
+        public void Add(string propertyName, JsonNode? value)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
@@ -891,11 +893,11 @@ namespace System.Text.Json.Nodes
             value?.AssignParent(this);
         }
 
-        public void Add(KeyValuePair<string, JsonNode> property) => Add(property.Key, property.Value);
+        public void Add(KeyValuePair<string, JsonNode?> property) => Add(property.Key, property.Value);
 
-        public bool TryAdd(string propertyName, JsonNode value) => TryAdd(propertyName, value, out _);
+        public bool TryAdd(string propertyName, JsonNode? value) => TryAdd(propertyName, value, out _);
 
-        public bool TryAdd(string propertyName, JsonNode value, out int index)
+        public bool TryAdd(string propertyName, JsonNode? value, out int index)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
@@ -915,11 +917,11 @@ namespace System.Text.Json.Nodes
                 _hasElement = false;
                 return;
             }
-            foreach (KeyValuePair<string, JsonNode> item in _items)
+            foreach (KeyValuePair<string, JsonNode?> item in _items)
                 if (item.Value != null)
                     item.Value.Parent = null;
             _items.Clear();
-            _index.Clear();
+            _index!.Clear();
         }
 
         public bool ContainsKey(string propertyName)
@@ -937,7 +939,7 @@ namespace System.Text.Json.Nodes
             Items();
             if (!_index.TryGetValue(propertyName, out int i))
                 return false;
-            JsonNode node = _items[i].Value;
+            JsonNode? node = _items[i].Value;
             _items.RemoveAt(i);
             Reindex();
             if (node != null)
@@ -945,9 +947,9 @@ namespace System.Text.Json.Nodes
             return true;
         }
 
-        public bool TryGetPropertyValue(string propertyName, out JsonNode jsonNode) => TryGetPropertyValue(propertyName, out jsonNode, out _);
+        public bool TryGetPropertyValue(string propertyName, out JsonNode? jsonNode) => TryGetPropertyValue(propertyName, out jsonNode, out _);
 
-        public bool TryGetPropertyValue(string propertyName, out JsonNode jsonNode, out int index)
+        public bool TryGetPropertyValue(string propertyName, out JsonNode? jsonNode, out int index)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
@@ -962,32 +964,32 @@ namespace System.Text.Json.Nodes
             return false;
         }
 
-        public KeyValuePair<string, JsonNode> GetAt(int index)
+        public KeyValuePair<string, JsonNode?> GetAt(int index)
         {
-            List<KeyValuePair<string, JsonNode>> items = Items();
+            List<KeyValuePair<string, JsonNode?>> items = Items();
             if ((uint)index >= (uint)items.Count)
                 throw IndexOutOfRange();
             return items[index];
         }
 
-        public void SetAt(int index, string propertyName, JsonNode value)
+        public void SetAt(int index, string propertyName, JsonNode? value)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
-            KeyValuePair<string, JsonNode> existing = GetAt(index);
-            if (_index.TryGetValue(propertyName, out int other) && other != index)
+            KeyValuePair<string, JsonNode?> existing = GetAt(index);
+            if (_index!.TryGetValue(propertyName, out int other) && other != index)
                 throw Duplicate(propertyName);
-            _items[index] = new KeyValuePair<string, JsonNode>(propertyName, value);
+            _items![index] = new KeyValuePair<string, JsonNode?>(propertyName, value);
             Reindex();
             if (existing.Value != null)
                 existing.Value.Parent = null;
             value?.AssignParent(this);
         }
 
-        public void SetAt(int index, JsonNode value)
+        public void SetAt(int index, JsonNode? value)
         {
-            KeyValuePair<string, JsonNode> existing = GetAt(index);
-            _items[index] = new KeyValuePair<string, JsonNode>(existing.Key, value);
+            KeyValuePair<string, JsonNode?> existing = GetAt(index);
+            _items![index] = new KeyValuePair<string, JsonNode?>(existing.Key, value);
             if (existing.Value != null)
                 existing.Value.Parent = null;
             value?.AssignParent(this);
@@ -1001,103 +1003,103 @@ namespace System.Text.Json.Nodes
             return _index.TryGetValue(propertyName, out int i) ? i : -1;
         }
 
-        public void Insert(int index, string propertyName, JsonNode value)
+        public void Insert(int index, string propertyName, JsonNode? value)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
-            List<KeyValuePair<string, JsonNode>> items = Items();
+            List<KeyValuePair<string, JsonNode?>> items = Items();
             if ((uint)index > (uint)items.Count)
                 throw new ArgumentOutOfRangeException(nameof(index));
             if (_index.ContainsKey(propertyName))
                 throw Duplicate(propertyName);
-            items.Insert(index, new KeyValuePair<string, JsonNode>(propertyName, value));
+            items.Insert(index, new KeyValuePair<string, JsonNode?>(propertyName, value));
             Reindex();
             value?.AssignParent(this);
         }
 
         public void RemoveAt(int index)
         {
-            KeyValuePair<string, JsonNode> existing = GetAt(index);
-            _items.RemoveAt(index);
+            KeyValuePair<string, JsonNode?> existing = GetAt(index);
+            _items!.RemoveAt(index);
             Reindex();
             if (existing.Value != null)
                 existing.Value.Parent = null;
         }
 
-        public IEnumerator<KeyValuePair<string, JsonNode>> GetEnumerator() => Items().GetEnumerator();
+        public IEnumerator<KeyValuePair<string, JsonNode?>> GetEnumerator() => Items().GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => Items().GetEnumerator();
 
-        ICollection<string> IDictionary<string, JsonNode>.Keys
+        ICollection<string> IDictionary<string, JsonNode?>.Keys
         {
             get
             {
                 var keys = new List<string>();
-                foreach (KeyValuePair<string, JsonNode> item in Items())
+                foreach (KeyValuePair<string, JsonNode?> item in Items())
                     keys.Add(item.Key);
                 return keys;
             }
         }
 
-        ICollection<JsonNode> IDictionary<string, JsonNode>.Values
+        ICollection<JsonNode?> IDictionary<string, JsonNode?>.Values
         {
             get
             {
-                var values = new List<JsonNode>();
-                foreach (KeyValuePair<string, JsonNode> item in Items())
+                var values = new List<JsonNode?>();
+                foreach (KeyValuePair<string, JsonNode?> item in Items())
                     values.Add(item.Value);
                 return values;
             }
         }
 
-        JsonNode IDictionary<string, JsonNode>.this[string key]
+        JsonNode? IDictionary<string, JsonNode?>.this[string key]
         {
             get => this[key];
             set => this[key] = value;
         }
 
-        bool IDictionary<string, JsonNode>.TryGetValue(string propertyName, out JsonNode jsonNode) => TryGetPropertyValue(propertyName, out jsonNode);
-        bool ICollection<KeyValuePair<string, JsonNode>>.IsReadOnly => false;
+        bool IDictionary<string, JsonNode?>.TryGetValue(string propertyName, out JsonNode? jsonNode) => TryGetPropertyValue(propertyName, out jsonNode);
+        bool ICollection<KeyValuePair<string, JsonNode?>>.IsReadOnly => false;
 
-        bool ICollection<KeyValuePair<string, JsonNode>>.Contains(KeyValuePair<string, JsonNode> item) =>
-            TryGetPropertyValue(item.Key, out JsonNode node) && ReferenceEquals(node, item.Value);
+        bool ICollection<KeyValuePair<string, JsonNode?>>.Contains(KeyValuePair<string, JsonNode?> item) =>
+            TryGetPropertyValue(item.Key, out JsonNode? node) && ReferenceEquals(node, item.Value);
 
-        void ICollection<KeyValuePair<string, JsonNode>>.CopyTo(KeyValuePair<string, JsonNode>[] array, int index) => Items().CopyTo(array, index);
-        bool ICollection<KeyValuePair<string, JsonNode>>.Remove(KeyValuePair<string, JsonNode> item) => Remove(item.Key);
+        void ICollection<KeyValuePair<string, JsonNode?>>.CopyTo(KeyValuePair<string, JsonNode?>[] array, int index) => Items().CopyTo(array, index);
+        bool ICollection<KeyValuePair<string, JsonNode?>>.Remove(KeyValuePair<string, JsonNode?> item) => Remove(item.Key);
 
-        KeyValuePair<string, JsonNode> IList<KeyValuePair<string, JsonNode>>.this[int index]
+        KeyValuePair<string, JsonNode?> IList<KeyValuePair<string, JsonNode?>>.this[int index]
         {
             get => GetAt(index);
             set => SetAt(index, value.Key, value.Value);
         }
 
-        int IList<KeyValuePair<string, JsonNode>>.IndexOf(KeyValuePair<string, JsonNode> item)
+        int IList<KeyValuePair<string, JsonNode?>>.IndexOf(KeyValuePair<string, JsonNode?> item)
         {
             int i = IndexOf(item.Key);
-            return i >= 0 && ReferenceEquals(_items[i].Value, item.Value) ? i : -1;
+            return i >= 0 && ReferenceEquals(_items![i].Value, item.Value) ? i : -1;
         }
 
-        void IList<KeyValuePair<string, JsonNode>>.Insert(int index, KeyValuePair<string, JsonNode> item) => Insert(index, item.Key, item.Value);
+        void IList<KeyValuePair<string, JsonNode?>>.Insert(int index, KeyValuePair<string, JsonNode?> item) => Insert(index, item.Key, item.Value);
 
-        internal JsonNode GetItem(string propertyName)
+        internal JsonNode? GetItem(string propertyName)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
-            return TryGetPropertyValue(propertyName, out JsonNode value) ? value : null;
+            return TryGetPropertyValue(propertyName, out JsonNode? value) ? value : null;
         }
 
-        internal void SetItem(string propertyName, JsonNode value)
+        internal void SetItem(string propertyName, JsonNode? value)
         {
             if (propertyName == null)
                 throw new ArgumentNullException(nameof(propertyName));
             Items();
             if (_index.TryGetValue(propertyName, out int i))
             {
-                JsonNode replaced = _items[i].Value;
+                JsonNode? replaced = _items[i].Value;
                 if (ReferenceEquals(value, replaced))
                     return;
                 if (replaced != null)
                     replaced.Parent = null;
-                _items[i] = new KeyValuePair<string, JsonNode>(_items[i].Key, value);
+                _items[i] = new KeyValuePair<string, JsonNode?>(_items[i].Key, value);
             }
             else
             {
@@ -1106,15 +1108,15 @@ namespace System.Text.Json.Nodes
             value?.AssignParent(this);
         }
 
-        internal string GetPropertyName(JsonNode node)
+        internal string GetPropertyName(JsonNode? node)
         {
-            foreach (KeyValuePair<string, JsonNode> item in Items())
+            foreach (KeyValuePair<string, JsonNode?> item in Items())
                 if (ReferenceEquals(item.Value, node))
                     return item.Key;
             return "";
         }
 
-        internal override void GetPath(StringBuilder path, JsonNode child)
+        internal override void GetPath(StringBuilder path, JsonNode? child)
         {
             Parent?.GetPath(path, this);
             if (child != null)
@@ -1127,14 +1129,14 @@ namespace System.Text.Json.Nodes
                 return _hasElement ? new JsonObject(_element.Clone(), Options) : new JsonObject(Options);
             var copy = new JsonObject(Options);
             copy.Items();
-            foreach (KeyValuePair<string, JsonNode> item in _items)
+            foreach (KeyValuePair<string, JsonNode?> item in _items)
                 copy.Add(item.Key, item.Value?.DeepCloneCore());
             return copy;
         }
 
         private protected override JsonValueKind GetValueKindCore() => JsonValueKind.Object;
 
-        internal override bool DeepEqualsCore(JsonNode node)
+        internal override bool DeepEqualsCore(JsonNode? node)
         {
             switch (node)
             {
@@ -1143,19 +1145,19 @@ namespace System.Text.Json.Nodes
                 case JsonValue value:
                     return value.DeepEqualsCore(this);
                 case JsonObject other:
-                    List<KeyValuePair<string, JsonNode>> mine = Items();
+                    List<KeyValuePair<string, JsonNode?>> mine = Items();
                     other.Items();
                     if (mine.Count != other._items.Count)
                         return false;
-                    foreach (KeyValuePair<string, JsonNode> item in mine)
-                        if (!other.TryGetPropertyValue(item.Key, out JsonNode theirs) || !DeepEquals(item.Value, theirs))
+                    foreach (KeyValuePair<string, JsonNode?> item in mine)
+                        if (!other.TryGetPropertyValue(item.Key, out JsonNode? theirs) || !DeepEquals(item.Value, theirs))
                             return false;
                     return true;
             }
             return false;
         }
 
-        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions options = null)
+        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions? options = null)
         {
             if (writer == null)
                 throw new ArgumentNullException(nameof(writer));
@@ -1165,7 +1167,7 @@ namespace System.Text.Json.Nodes
                 return;
             }
             writer.WriteStartObject();
-            foreach (KeyValuePair<string, JsonNode> item in Items())
+            foreach (KeyValuePair<string, JsonNode?> item in Items())
             {
                 writer.WritePropertyName(item.Key);
                 if (item.Value == null)
@@ -1178,17 +1180,17 @@ namespace System.Text.Json.Nodes
     }
 
     /// <summary>A JSON array that can be changed.</summary>
-    public sealed class JsonArray : JsonNode, IList<JsonNode>
+    public sealed class JsonArray : JsonNode, IList<JsonNode?>
     {
         private JsonElement _element;
         private bool _hasElement;
-        private List<JsonNode> _list; // null until made
+        private List<JsonNode?>? _list; // null until made
 
         public JsonArray(JsonNodeOptions? options = null) : base(options) { }
 
-        public JsonArray(JsonNodeOptions options, params JsonNode[] items) : base(options) { InitializeFrom(items); }
+        public JsonArray(JsonNodeOptions options, params JsonNode?[] items) : base(options) { InitializeFrom(items); }
 
-        public JsonArray(params JsonNode[] items) : base(null) { InitializeFrom(items); }
+        public JsonArray(params JsonNode?[] items) : base(null) { InitializeFrom(items); }
 
         internal JsonArray(JsonElement element, JsonNodeOptions? options) : base(options)
         {
@@ -1196,16 +1198,16 @@ namespace System.Text.Json.Nodes
             _hasElement = true;
         }
 
-        private void InitializeFrom(JsonNode[] items)
+        private void InitializeFrom(JsonNode?[] items)
         {
-            var list = new List<JsonNode>(items);
+            var list = new List<JsonNode?>(items);
             for (int i = 0; i < list.Count; i++)
                 list[i]?.AssignParent(this);
             _list = list;
         }
 
         /// <summary>A JsonArray of <paramref name="element"/>, which must be an array (or null).</summary>
-        public static JsonArray Create(JsonElement element, JsonNodeOptions? options = null) => element.ValueKind switch
+        public static JsonArray? Create(JsonElement element, JsonNodeOptions? options = null) => element.ValueKind switch
         {
             JsonValueKind.Null => null,
             JsonValueKind.Array => new JsonArray(element, options),
@@ -1218,18 +1220,18 @@ namespace System.Text.Json.Nodes
             return _hasElement && _list == null;
         }
 
-        private List<JsonNode> List
+        private List<JsonNode?> List
         {
             get
             {
                 if (_list != null)
                     return _list;
-                var list = new List<JsonNode>();
+                var list = new List<JsonNode?>();
                 if (_hasElement)
                 {
                     foreach (JsonElement element in _element.EnumerateArray())
                     {
-                        JsonNode node = CreateNode(element, Options);
+                        JsonNode? node = CreateNode(element, Options);
                         node?.AssignParent(this);
                         list.Add(node);
                     }
@@ -1242,7 +1244,7 @@ namespace System.Text.Json.Nodes
 
         public int Count => List.Count;
 
-        public void Add(JsonNode item)
+        public void Add(JsonNode? item)
         {
             item?.AssignParent(this);
             List.Add(item);
@@ -1259,21 +1261,21 @@ namespace System.Text.Json.Nodes
                 return;
             }
             for (int i = 0; i < _list.Count; i++)
-                if (_list[i] != null)
-                    _list[i].Parent = null;
+                if (_list[i] is JsonNode node)
+                    node.Parent = null;
             _list.Clear();
         }
 
-        public bool Contains(JsonNode item) => List.Contains(item);
-        public int IndexOf(JsonNode item) => List.IndexOf(item);
+        public bool Contains(JsonNode? item) => List.Contains(item);
+        public int IndexOf(JsonNode? item) => List.IndexOf(item);
 
-        public void Insert(int index, JsonNode item)
+        public void Insert(int index, JsonNode? item)
         {
             item?.AssignParent(this);
             List.Insert(index, item);
         }
 
-        public bool Remove(JsonNode item)
+        public bool Remove(JsonNode? item)
         {
             if (List.Remove(item))
             {
@@ -1286,13 +1288,13 @@ namespace System.Text.Json.Nodes
 
         public void RemoveAt(int index)
         {
-            JsonNode item = List[index];
+            JsonNode? item = List[index];
             List.RemoveAt(index);
             if (item != null)
                 item.Parent = null;
         }
 
-        public int RemoveAll(Func<JsonNode, bool> match)
+        public int RemoveAll(Func<JsonNode?, bool> match)
         {
             if (match == null)
                 throw new ArgumentNullException(nameof(match));
@@ -1313,53 +1315,53 @@ namespace System.Text.Json.Nodes
                 throw new ArgumentOutOfRangeException(nameof(index), "{0} ('{1}') must be a non-negative value.");
             if (count < 0)
                 throw new ArgumentOutOfRangeException(nameof(count), "{0} ('{1}') must be a non-negative value.");
-            List<JsonNode> list = List;
+            List<JsonNode?> list = List;
             if (list.Count - index < count)
                 throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
             for (int i = 0; i < count; i++)
-                if (list[index + i] != null)
-                    list[index + i].Parent = null;
+                if (list[index + i] is JsonNode node)
+                    node.Parent = null;
             if (count > 0)
                 list.RemoveRange(index, count);
         }
 
         /// <summary>Every element as <typeparamref name="T"/> (a null one as default).</summary>
-        public IEnumerable<T> GetValues<T>()
+        public IEnumerable<T?> GetValues<T>()
         {
-            foreach (JsonNode item in List)
+            foreach (JsonNode? item in List)
             {
                 // A null element as a value type: .NET unboxes null, which throws.
-                if (item is null && (object)default(T) != null)
+                if (item is null && (object?)default(T) != null)
                     throw new NullReferenceException();
                 yield return item is null ? default : item.GetValue<T>();
             }
         }
 
-        void ICollection<JsonNode>.CopyTo(JsonNode[] array, int index) => List.CopyTo(array, index);
-        bool ICollection<JsonNode>.IsReadOnly => false;
-        public IEnumerator<JsonNode> GetEnumerator() => List.GetEnumerator();
+        void ICollection<JsonNode?>.CopyTo(JsonNode?[] array, int index) => List.CopyTo(array, index);
+        bool ICollection<JsonNode?>.IsReadOnly => false;
+        public IEnumerator<JsonNode?> GetEnumerator() => List.GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => List.GetEnumerator();
 
-        JsonNode IList<JsonNode>.this[int index]
+        JsonNode? IList<JsonNode?>.this[int index]
         {
             get => GetItem(index);
             set => SetItem(index, value);
         }
 
-        internal JsonNode GetItem(int index) => List[index];
+        internal JsonNode? GetItem(int index) => List[index];
 
-        internal void SetItem(int index, JsonNode value)
+        internal void SetItem(int index, JsonNode? value)
         {
             value?.AssignParent(this);
-            JsonNode old = List[index];
+            JsonNode? old = List[index];
             if (old != null)
                 old.Parent = null;
             List[index] = value;
         }
 
-        internal int GetElementIndex(JsonNode node) => List.IndexOf(node);
+        internal int GetElementIndex(JsonNode? node) => List.IndexOf(node);
 
-        internal override void GetPath(StringBuilder path, JsonNode child)
+        internal override void GetPath(StringBuilder path, JsonNode? child)
         {
             Parent?.GetPath(path, this);
             if (child != null)
@@ -1371,7 +1373,7 @@ namespace System.Text.Json.Nodes
             if (_list == null)
                 return _hasElement ? new JsonArray(_element.Clone(), Options) : new JsonArray(Options);
             var copy = new JsonArray(Options);
-            copy._list = new List<JsonNode>(_list.Count);
+            copy._list = new List<JsonNode?>(_list.Count);
             for (int i = 0; i < _list.Count; i++)
                 copy.Add(_list[i]?.DeepCloneCore());
             return copy;
@@ -1379,7 +1381,7 @@ namespace System.Text.Json.Nodes
 
         private protected override JsonValueKind GetValueKindCore() => JsonValueKind.Array;
 
-        internal override bool DeepEqualsCore(JsonNode node)
+        internal override bool DeepEqualsCore(JsonNode? node)
         {
             switch (node)
             {
@@ -1388,7 +1390,7 @@ namespace System.Text.Json.Nodes
                 case JsonValue value:
                     return value.DeepEqualsCore(this);
                 case JsonArray other:
-                    List<JsonNode> mine = List, theirs = other.List;
+                    List<JsonNode?> mine = List, theirs = other.List;
                     if (mine.Count != theirs.Count)
                         return false;
                     for (int i = 0; i < mine.Count; i++)
@@ -1399,7 +1401,7 @@ namespace System.Text.Json.Nodes
             return false;
         }
 
-        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions options = null)
+        public override void WriteTo(Utf8JsonWriter writer, JsonSerializerOptions? options = null)
         {
             if (writer == null)
                 throw new ArgumentNullException(nameof(writer));
@@ -1409,7 +1411,7 @@ namespace System.Text.Json.Nodes
                 return;
             }
             writer.WriteStartArray();
-            foreach (JsonNode element in List)
+            foreach (JsonNode? element in List)
             {
                 if (element == null)
                     writer.WriteNullValue();

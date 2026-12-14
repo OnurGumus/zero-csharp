@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Globalization
 {
     // The symbols numbers are written and read with, as .NET's: the invariant
@@ -11,7 +12,7 @@ namespace System.Globalization
     // symbols (Number.Culture.cs).
     public sealed class NumberFormatInfo : IFormatProvider
     {
-        private static NumberFormatInfo s_invariant;
+        private static NumberFormatInfo? s_invariant;
 
         private bool _isReadOnly;
         internal string _negativeSign = "-", _positiveSign = "+", _nanSymbol = "NaN",
@@ -24,7 +25,7 @@ namespace System.Globalization
             _percentPositivePattern, _percentNegativePattern;
         internal int[] _numberGroupSizes = { 3 }, _currencyGroupSizes = { 3 }, _percentGroupSizes = { 3 };
         private DigitShapes _digitSubstitution = DigitShapes.None;
-        private string[] _nativeDigits;
+        private string[]? _nativeDigits;
 
         // A culture's own values (CultureData), and whether they may change.
         internal void SetData(DigitShapes digitSubstitution, string[] nativeDigits, bool readOnly)
@@ -59,7 +60,7 @@ namespace System.Globalization
         // What .NET's GetInstance finds: a culture's NumberFormat, the
         // NumberFormatInfo itself, or the one GetFormat returns; else the
         // current culture's.
-        public static NumberFormatInfo GetInstance(IFormatProvider formatProvider)
+        public static NumberFormatInfo GetInstance(IFormatProvider? formatProvider)
         {
             if (formatProvider is CultureInfo culture)
                 return culture.NumberFormat;
@@ -115,7 +116,7 @@ namespace System.Globalization
             return copy;
         }
 
-        public object GetFormat(Type formatType) => formatType == typeof(NumberFormatInfo) ? this : null;
+        public object? GetFormat(Type formatType) => formatType == typeof(NumberFormatInfo) ? this : null;
 
         public bool IsReadOnly => _isReadOnly;
 

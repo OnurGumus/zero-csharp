@@ -21,6 +21,7 @@
 // Str.Format, which use the arena. Instead of s.Substring(i, n) use
 // s.AsSpan(i, n). A null string acts as an empty one everywhere here.
 
+#nullable enable annotations
 using System;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -48,7 +49,7 @@ namespace System
         // ---- string -> span ----------------------------------------------
 
         /// <summary>The string's characters, without copying. Null gives an empty span.</summary>
-        public static ReadOnlySpan<char> AsSpan(this string text)
+        public static ReadOnlySpan<char> AsSpan(this string? text)
         {
             if (text is null)
                 return default;
@@ -62,7 +63,7 @@ namespace System
             }
         }
 
-        public static ReadOnlySpan<char> AsSpan(this string text, int start)
+        public static ReadOnlySpan<char> AsSpan(this string? text, int start)
         {
             ReadOnlySpan<char> s = text.AsSpan();
             if ((uint)start > (uint)s.Length)
@@ -70,7 +71,7 @@ namespace System
             return s.Slice(start);
         }
 
-        public static ReadOnlySpan<char> AsSpan(this string text, int start, int length)
+        public static ReadOnlySpan<char> AsSpan(this string? text, int start, int length)
         {
             ReadOnlySpan<char> s = text.AsSpan();
             if ((uint)start > (uint)s.Length || (uint)length > (uint)(s.Length - start))
@@ -252,7 +253,7 @@ namespace System
 
         // A culture's casing differs from the invariant one only in the BMP
         // (Turkish i, İ and ı), so its TextInfo cases those chars.
-        static int ChangeCase(ReadOnlySpan<char> source, Span<char> destination, bool upper, TextInfo text = null)
+        static int ChangeCase(ReadOnlySpan<char> source, Span<char> destination, bool upper, TextInfo? text = null)
         {
             unsafe
             {
@@ -314,22 +315,22 @@ namespace System
         // foreach (Range r in text.AsSpan().Split(',')) uses text.AsSpan()[r].
         // "a,,b" gives three ranges and an empty source one empty range.
 
-        public static SpanSplitEnumerator<T> Split<T>(this ReadOnlySpan<T> source, T separator) where T : IEquatable<T>
+        public static SpanSplitEnumerator<T> Split<T>(this ReadOnlySpan<T> source, T separator) where T : IEquatable<T>?
             => new SpanSplitEnumerator<T>(source, separator);
 
         /// <summary>Splits on the sequence <paramref name="separator"/>; an empty one gives the whole source.</summary>
-        public static SpanSplitEnumerator<T> Split<T>(this ReadOnlySpan<T> source, ReadOnlySpan<T> separator) where T : IEquatable<T>
+        public static SpanSplitEnumerator<T> Split<T>(this ReadOnlySpan<T> source, ReadOnlySpan<T> separator) where T : IEquatable<T>?
             => new SpanSplitEnumerator<T>(source, separator, single: true);
 
         /// <summary>Splits on any of <paramref name="separators"/>; for chars, none means whitespace.</summary>
-        public static SpanSplitEnumerator<T> SplitAny<T>(this ReadOnlySpan<T> source, [System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<T> separators) where T : IEquatable<T>
+        public static SpanSplitEnumerator<T> SplitAny<T>(this ReadOnlySpan<T> source, [System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<T> separators) where T : IEquatable<T>?
             => new SpanSplitEnumerator<T>(source, separators, single: false);
 
         /// <summary>The ranges of a span's parts, for foreach (Split and SplitAny), as .NET's.</summary>
-        public ref struct SpanSplitEnumerator<T> where T : IEquatable<T>
+        public ref struct SpanSplitEnumerator<T> where T : IEquatable<T>?
         {
             readonly ReadOnlySpan<T> _source;
-            readonly T _separator;
+            readonly T? _separator;
             readonly ReadOnlySpan<T> _separators;
             // The search for the next separator, chosen by the constructor (null
             // once the last part is out). A pointer, not a switch on a mode: a
@@ -374,7 +375,7 @@ namespace System
                 if (_find == null)
                     return false;
                 int found, length;
-                unsafe { found = _find(_source.Slice(_startNext), _separator, _separators, out length); } // SAFETY: _find is one of the Find methods below
+                unsafe { found = _find(_source.Slice(_startNext), _separator!, _separators, out length); } // SAFETY: _find is one of the Find methods below
                 _startCurrent = _startNext;
                 if (found >= 0)
                 {
@@ -439,7 +440,7 @@ namespace System
         // receiver of an extension method, so "abc".StartsWith(span) needs
         // these. With a string or char argument, string's own members answer.
 
-        public static bool SequenceEqual(this string text, ReadOnlySpan<char> other) => text.AsSpan().SequenceEqual(other);
+        public static bool SequenceEqual(this string? text, ReadOnlySpan<char> other) => text.AsSpan().SequenceEqual(other);
         public static bool StartsWith(this string text, ReadOnlySpan<char> value) => text.AsSpan().StartsWith(value);
         public static bool EndsWith(this string text, ReadOnlySpan<char> value) => text.AsSpan().EndsWith(value);
         public static int IndexOf(this string text, ReadOnlySpan<char> value) => text.AsSpan().IndexOf(value);
@@ -595,16 +596,16 @@ public static class Str
     /// arena isn't created or is out of memory.
     /// </summary>
     /// <safety>The string is freed with the rest of the arena (Restore, Reset, Destroy).</safety>
-    public static string Format(Arena arena, [InterpolatedStringHandlerArgument("arena")] ref StrBuilder.InterpolatedHandler handler)
+    public static string? Format(Arena arena, [InterpolatedStringHandlerArgument("arena")] ref StrBuilder.InterpolatedHandler handler)
         => handler.TakeString();
 
     /// <summary>Copies <paramref name="text"/> into a new string in <paramref name="arena"/>, or returns null.</summary>
-    public static string ToArenaString(Arena arena, ReadOnlySpan<char> text) => Concat(arena, text, default);
+    public static string? ToArenaString(Arena arena, ReadOnlySpan<char> text) => Concat(arena, text, default);
 
-    public static string Concat(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b) => Concat(arena, a, b, default);
+    public static string? Concat(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b) => Concat(arena, a, b, default);
 
     /// <summary>The replacement for a + b + c. Returns null if the arena is out of memory.</summary>
-    public static string Concat(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b, ReadOnlySpan<char> c)
+    public static string? Concat(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b, ReadOnlySpan<char> c)
     {
         long length = (long)a.Length + b.Length + c.Length;
         if (length > StrBounds.MaxLength)
@@ -717,7 +718,7 @@ static class Fmt
     /// text needs more than dest. A format .NET doesn't know, such as a
     /// custom "0.00", throws FormatException.
     /// </summary>
-    public static int Format<T>(T value, string format, Span<char> dest) where T : ISpanFormattable
+    public static int Format<T>(T value, string? format, Span<char> dest) where T : ISpanFormattable
         => value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
 
     public static ReadOnlySpan<char> Bool(bool value) => value ? "True" : "False";

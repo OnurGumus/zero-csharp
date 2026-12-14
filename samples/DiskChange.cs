@@ -13,7 +13,7 @@ public static class Program
 {
     static int s_failures;
     static int s_checks;
-    static string s_firstFailure;
+    static string? s_firstFailure;
 
     static void Check(string name, bool ok)
     {
@@ -56,7 +56,7 @@ public static class Program
             unsafe { back.Close(); } // SAFETY: back isn't used after this.
         File.Delete("c.tmp".AsSpan());
         // (TryOpen, as an exception can't be caught on a 6502.)
-        bool opened = FileStream.TryOpen("c.tmp", FileMode.Open, FileAccess.ReadWrite, out FileStream stream, out FileError why, 1);
+        bool opened = FileStream.TryOpen("c.tmp", FileMode.Open, FileAccess.ReadWrite, out FileStream? stream, out FileError why, 1);
         Check("a file that isn't there isn't made", !opened && why == FileError.NotFound && !File.Exists("c.tmp"));
     }
 
@@ -82,11 +82,11 @@ public static class Program
         Check("the other file reads on", other.Read(one) == 1 && store[0] == 'y');
         if (other.IsOpen)
             unsafe { other.Close(); } // SAFETY: other isn't used after this.
-        bool opened = FileStream.TryOpen("a.tmp", FileMode.Append, FileAccess.Write, out FileStream stream, out FileError why, 1);
-        Check("a stream that appends", opened && stream.Position == 4 && stream.Length == 4);
+        bool opened = FileStream.TryOpen("a.tmp", FileMode.Append, FileAccess.Write, out FileStream? stream, out FileError why, 1);
+        Check("a stream that appends", opened && stream!.Position == 4 && stream!.Length == 4);
         if (opened)
         {
-            stream.WriteByte((byte)'e');
+            stream!.WriteByte((byte)'e');
             stream.Dispose();
         }
         Check("what was appended", File.GetInfo("a.tmp", out FileStatus info) == FileError.None && info.Length == 5);

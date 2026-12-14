@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Diagnostics.Contracts;
 using System.Runtime;
@@ -59,7 +60,7 @@ public static partial class Catch
     public static Deferred Defer(Action cleanup)
     {
         Contract.Requires(cleanup != null);
-        if (!TryDefer(cleanup, out Deferred ticket))
+        if (!TryDefer(cleanup!, out Deferred ticket))
             throw new InvalidOperationException("Catch.Defer needs a Catch.Run or an async method.");
         return ticket;
     }
@@ -79,7 +80,7 @@ public static partial class Catch
 #if ZERO_DOTNET_BCL
             // Only a synchronous Run entered in this execution context
             // owns the registration. An inline completer can have its own.
-            BclScope.Context context = BclScope.Current.Value;
+            BclScope.Context? context = BclScope.Current.Value;
             if (frame != null && frame->Context != context)
                 frame = null;
             if (frame == null && context != null)
@@ -125,7 +126,7 @@ public static partial class Catch
             // SAFETY: only the winner of cancellation, failure and success
             // gets here. Root the delegate before releasing its GC handle.
             GCHandle kept = GCHandle.FromIntPtr(value);
-            Action action = (Action)kept.Target;
+            Action action = (Action)kept.Target!;
             kept.Free();
             return action;
         }
@@ -150,7 +151,7 @@ public static partial class Catch
 
     static unsafe Pending* s_pending;
 
-    static nint Watch(nint action, object target)
+    static nint Watch(nint action, object? target)
     {
         unsafe
         {
@@ -159,7 +160,7 @@ public static partial class Catch
             if (item == null)
                 Environment.FailFast("Catch.Defer: out of memory tracking a callback");
             item->Action = action;
-            item->Target = Unsafe.As<object, nint>(ref target);
+            item->Target = Unsafe.As<object?, nint>(ref target);
             Lock();
             Arena.QueuedWork.s_deferred = &References;
             item->Next = s_pending;
@@ -193,7 +194,7 @@ public static partial class Catch
         }
     }
 
-    static unsafe string References(byte* start, byte* end)
+    static unsafe string? References(byte* start, byte* end)
     {
         unsafe
         {

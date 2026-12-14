@@ -36,9 +36,9 @@ public static class Program
     }
 
     // Runs body and returns the message of what it threw, or null.
-    static string Thrown(Action body)
+    static string? Thrown(Action body)
     {
-        Exception e = Catch.Run(body);
+        Exception? e = Catch.Run(body);
         return e?.Message;
     }
 
@@ -47,7 +47,7 @@ public static class Program
     // and use the invariant culture.
     sealed class MyProvider : IFormatProvider
     {
-        public object GetFormat(Type formatType) => null;
+        public object? GetFormat(Type? formatType) => null;
     }
 
     // There is no garbage collector, and an object scope (lib/Arena.cs) frees
@@ -159,13 +159,13 @@ public static class Program
         Check("ReadOnly", CultureInfo.ReadOnly(made).IsReadOnly && ReferenceEquals(CultureInfo.ReadOnly(invariant), invariant));
         Check("Clone is writable", !((CultureInfo)invariant.Clone()).IsReadOnly);
         Check("not equal to null", !invariant.Equals(null));
-        Check("GetFormat", ReferenceEquals(invariant.GetFormat(typeof(NumberFormatInfo)), invariant.NumberFormat)
+        Check("GetFormat", ReferenceEquals(invariant!.GetFormat(typeof(NumberFormatInfo)), invariant.NumberFormat)
             && invariant.GetFormat(typeof(string)) == null);
 
         CultureInfo.CurrentCulture = made;
         Check("set CurrentCulture", ReferenceEquals(CultureInfo.CurrentCulture, made));
         CultureInfo.CurrentCulture = invariant;
-        Check("set it to null", Thrown(() => CultureInfo.CurrentCulture = null) != null);
+        Check("set it to null", Thrown(() => CultureInfo.CurrentCulture = null!) != null);
 
         // StringComparer by a culture: Turkish pairs İ with i and I with ı.
         CultureInfo tr = CultureInfo.GetCultureInfo("tr-TR");
@@ -183,7 +183,7 @@ public static class Program
         CultureInfo german = new CultureInfo("de-DE");
         Check("a culture from the table", german.EnglishName == "German (Germany)"
             && 1234.5.ToString("N1", german) == "1.234,5");
-        string message = Thrown(() => new CultureInfo("@@"));
+        string? message = Thrown(() => new CultureInfo("@@"));
         Check("a name it doesn't know throws", message == "Culture is not supported."
             + " (Parameter 'name')\n@@ is an invalid culture identifier.");
         // docs:end
@@ -194,8 +194,8 @@ public static class Program
         Check("never a culture", Thrown(() => new CultureInfo(0x0400))
             == "Culture is not supported. (Parameter 'culture')\n1024 (0x0400) is an invalid culture identifier.");
         Check("negative", Thrown(() => new CultureInfo(-1)) != null && Thrown(() => CultureInfo.GetCultureInfo(0)) != null);
-        Check("null", Thrown(() => new CultureInfo((string)null)) != null);
-        Exception caught = Catch.Run(() => new CultureInfo("@@"));
+        Check("null", Thrown(() => new CultureInfo((string)null!)) != null);
+        Exception? caught = Catch.Run(() => new CultureInfo("@@"));
         Check("its type", caught is CultureNotFoundException notFound && notFound.InvalidCultureName == "@@"
             && notFound.InvalidCultureId == null && caught is ArgumentException);
         Check("its own constructors", new CultureNotFoundException().Message == "Culture is not supported."

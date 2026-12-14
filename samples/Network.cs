@@ -17,7 +17,7 @@ namespace NetworkSample;
 
 public sealed class Echo
 {
-    public TcpListener Listener;
+    public required TcpListener Listener;
     public int Port;
     public int Clients;     // how many connections the server takes
     public int Served;
@@ -26,7 +26,7 @@ public sealed class Echo
 
 public sealed class Secure
 {
-    public TcpListener Listener;
+    public required TcpListener Listener;
     public int Port;
     public int Received;
     public bool Correct;
@@ -34,7 +34,7 @@ public sealed class Secure
 
 public sealed class Bulk
 {
-    public NetworkStream Stream;
+    public NetworkStream? Stream;
     public int Size;
     public long Received;
     public bool Ordered = true;
@@ -42,17 +42,17 @@ public sealed class Bulk
 
 public sealed class Failures
 {
-    public TcpListener Listener;
+    public required TcpListener Listener;
     public int Port;
     public SocketError Reset, Closed;
-    public TcpClient Victim;    // the server's end of the connection closed from another fiber
+    public TcpClient? Victim;    // the server's end of the connection closed from another fiber
     public bool Waiting;        // its reader is about to wait
     public bool EchoedAfter;
 }
 
 public sealed class Guarded
 {
-    public TcpListener Listener;
+    public required TcpListener Listener;
     public int Port;
     public int Served;
     public int Failed;      // connections whose serving threw
@@ -62,7 +62,7 @@ public sealed class Guarded
 
 public sealed class Datagrams
 {
-    public UdpClient Server, Client;
+    public required UdpClient Server, Client;
     public int Port;
     public bool Echoed;
 }
@@ -76,7 +76,7 @@ public sealed class Lookup
 // Two async methods on one connection (see Main's "Async" section).
 public sealed class AsyncPair
 {
-    public NetworkStream Reader, Writer;
+    public required NetworkStream Reader, Writer;
     public byte[] Buffer = new byte[16];
     public int Read;
     public bool WriterRan;
@@ -85,7 +85,7 @@ public sealed class AsyncPair
 // The timeouts section: a fiber that times out while another runs.
 public sealed class Patience
 {
-    public Socket Socket;
+    public Socket? Socket;
     public SocketError Error;
     public int OthersRan;
 }
@@ -93,7 +93,7 @@ public sealed class Patience
 // An async echo server and its clients (the "Async server" section).
 public sealed class AsyncEcho
 {
-    public TcpListener Listener;
+    public required TcpListener Listener;
     public int Port;
     public int Clients;
     public int Correct;
@@ -102,7 +102,7 @@ public sealed class AsyncEcho
 // A socket used on another thread while this one closes it.
 public sealed class CrossThread
 {
-    public Socket Socket;
+    public Socket? Socket;
     public SocketError Error;
     public int Received = -1;
     public bool Done;
@@ -151,7 +151,7 @@ public static class Program
 
     // Reads until the stream ends, and says why it did: Success if the
     // other end finished, or how the connection broke.
-    static SocketError DrainUntilBroken(TcpClient client, Failures waiting)
+    static SocketError DrainUntilBroken(TcpClient client, Failures? waiting)
     {
         NetworkStream stream = client.GetStream();
         Span<byte> buffer = stackalloc byte[64];
@@ -203,7 +203,7 @@ public static class Program
     // that starts with '!') ends this connection, not the program.
     static bool ServeGuarded(TcpClient client)
     {
-        Exception error = Catch.Run(ref client, static (ref TcpClient c) =>
+        Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
         {
             using NetworkStream stream = c.GetStream();
             Span<byte> buffer = stackalloc byte[512];
@@ -264,7 +264,7 @@ public static class Program
         byte[] message = new byte[100];
         message.AsSpan().Fill((byte)id);
         await stream.WriteAsync(message);
-        client.Client.Shutdown(SocketShutdown.Send);
+        client.Client!.Shutdown(SocketShutdown.Send);
         byte[] back = new byte[100];
         await stream.ReadExactlyAsync(back);
         if (Same(back, message) && await stream.ReadAsync(back) == 0)
@@ -345,28 +345,28 @@ public static class Program
 
         // Socket's own methods cancel their task, as in .NET.
         var source = new CancellationTokenSource();
-        Task<int> receiving = near.Client.ReceiveAsync(buffer, source.Token).AsTask();
+        Task<int> receiving = near.Client!.ReceiveAsync(buffer, source.Token).AsTask();
         Task<Socket> accepting = pair.AcceptSocketAsync(source.Token).AsTask();
         source.Cancel();
         Check("receive canceled", receiving.IsCanceled);
         Check("accept canceled", accepting.IsCanceled);
         await b.WriteAsync("w"u8.ToArray());
-        Check("socket receive after", await near.Client.ReceiveAsync(buffer) == 1 && buffer[0] == 'w');
+        Check("socket receive after", await near.Client!.ReceiveAsync(buffer) == 1 && buffer[0] == 'w');
 
         // Closing the socket wakes a read waiting on it.
         ValueTask<int> orphan = b.ReadAsync(buffer);
-        far.Client.Close();
+        far.Client!.Close();
         Check("closed under a read", await orphan == 0 && b.Error == SocketError.OperationAborted);
         Check("stays closed", await b.ReadAsync(buffer) == 0 && b.Error == SocketError.OperationAborted);
 
         // UDP.
         using var udpServer = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var udpClient = new UdpClient();
-        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)udpServer.Client.LocalEndPoint).Port);
+        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)udpServer.Client!.LocalEndPoint!).Port);
         Task<UdpReceiveResult> datagram = udpServer.ReceiveAsync();
         await udpClient.SendAsync("ping"u8.ToArray(), to);
         UdpReceiveResult got = await datagram;
-        Check("datagram", Same(got.Buffer, "ping"u8) && got.RemoteEndPoint.Port == ((IPEndPoint)udpClient.Client.LocalEndPoint).Port);
+        Check("datagram", Same(got.Buffer, "ping"u8) && got.RemoteEndPoint.Port == ((IPEndPoint)udpClient.Client!.LocalEndPoint!).Port);
         echo.Listener.Stop();
 
         // docs:stop
@@ -430,7 +430,7 @@ public static class Program
         int port = ((IPEndPoint)v4.LocalEndpoint).Port;
         using (var dual = new Socket(SocketType.Stream, ProtocolType.Tcp))
         {
-            Exception error = await Catch.RunAsync(async () => await dual.ConnectAsync("localhost", port));
+            Exception? error = await Catch.RunAsync(async () => await dual.ConnectAsync("localhost", port));
             Check($"a dual-mode socket connects by name, async ({error?.Message})", error == null && dual.Connected);
             if (dual.Connected)
                 (await v4.AcceptSocketAsync()).Dispose();
@@ -450,12 +450,12 @@ public static class Program
         listener.Start();
         TcpClient near = Connected(listener, out TcpClient far);
         byte[] buffer = new byte[16];
-        Task<int> waiting = near.Client.ReceiveAsync(buffer).AsTask();
-        near.Client.Close();
+        Task<int> waiting = near.Client!.ReceiveAsync(buffer).AsTask();
+        near.Client!.Close();
         await ((Task)waiting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         Check($"closed under a receive: faulted ({waiting.Status})",
             waiting.Exception is SocketException { SocketErrorCode: SocketError.OperationAborted });
-        Exception thrown = Catch.Run(() => near.Client.ReceiveAsync(buffer));
+        Exception? thrown = Catch.Run(() => near.Client!.ReceiveAsync(buffer));
         Check($"a receive on a closed socket throws ObjectDisposedException ({thrown?.Message})",
             thrown is ObjectDisposedException);
         near.Dispose();
@@ -472,39 +472,39 @@ public static class Program
         // A reset that has already come: the receive's task faults, and
         // the call itself doesn't throw.
         near = Connected(listener, out far);
-        far.Client.LingerState = new LingerOption(true, 0);
+        far.Client!.LingerState = new LingerOption(true, 0);
         far.Dispose();
         Fiber.Sleep(50);
-        Task<int> receiving = null;
-        thrown = Catch.Run(() => { receiving = near.Client.ReceiveAsync(buffer).AsTask(); });
+        Task<int>? receiving = null;
+        thrown = Catch.Run(() => { receiving = near.Client!.ReceiveAsync(buffer).AsTask(); });
         if (receiving != null)
             await ((Task)receiving).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         // Wine closes in order (see the Errors section): the receive ends.
         bool wine = windows && receiving != null && receiving.Status == TaskStatus.RanToCompletion;
         Check($"a reset found at once faults the task ({thrown?.Message})",
-            thrown == null && (wine || receiving.Exception is SocketException { SocketErrorCode: SocketError.ConnectionReset }));
+            thrown == null && (wine || receiving?.Exception is SocketException { SocketErrorCode: SocketError.ConnectionReset }));
         near.Dispose();
 
         // Two refused connects: both tasks fault, WhenAll gets them.
         using var first = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         using var second = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         var nowhere = new IPEndPoint(IPAddress.Loopback, ClosedPort());
-        Task both = null;
+        Task? both = null;
         thrown = Catch.Run(() => { both = Task.WhenAll(first.ConnectAsync(nowhere), second.ConnectAsync(nowhere)); });
         if (both != null)
             await both.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         Check($"refused connects fault their tasks ({thrown?.Message})",
-            thrown == null && both.Exception is SocketException { SocketErrorCode: SocketError.ConnectionRefused });
+            thrown == null && both?.Exception is SocketException { SocketErrorCode: SocketError.ConnectionRefused });
 
         // The exception is made where the socket was, not in the object
         // scope that happens to be open where the operation fails.
         near = Connected(listener, out far);
-        waiting = near.Client.ReceiveAsync(buffer).AsTask();
+        waiting = near.Client!.ReceiveAsync(buffer).AsTask();
         Arena arena = Arena.Create(16 * 1024);
         Arena.ObjectScope objects;
         unsafe { objects = arena.OpenObjectScope(); } // SAFETY: nothing made inside is kept
         using (objects)
-            near.Client.Close();
+            near.Client!.Close();
         unsafe { objects = arena.OpenObjectScope(); } // SAFETY: nothing made inside is kept
         using (objects)
             new byte[8 * 1024].AsSpan().Fill(0xFF);
@@ -522,7 +522,7 @@ public static class Program
         v4.Start();
         using (var dual = new Socket(SocketType.Stream, ProtocolType.Tcp))
         {
-            Exception error = await Catch.RunAsync(async () =>
+            Exception? error = await Catch.RunAsync(async () =>
             {
                 await dual.ConnectAsync("localhost", ((IPEndPoint)v4.LocalEndpoint).Port);
                 throw new IOException("after connecting");
@@ -534,7 +534,7 @@ public static class Program
         // the oldest tracked, even while the method has no stack frame.
         Socket[] sockets = new Socket[3];
         var pause = new TaskCompletionSource<int>();
-        Task<Exception> failing = Catch.RunAsync(async () =>
+        Task<Exception?> failing = Catch.RunAsync(async () =>
         {
             for (int i = 0; i < sockets.Length; i++)
                 sockets[i] = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -567,7 +567,7 @@ public static class Program
             var sockets = new Socket[4];
             Catch.Deferred registration = default;
             bool canceled = false, ran = false;
-            Task<Exception> result = Catch.RunAsync(async () =>
+            Task<Exception?> result = Catch.RunAsync(async () =>
             {
                 for (int i = 0; i < 3; i++)
                     sockets[i] = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -588,7 +588,7 @@ public static class Program
             await ready.Task;
             await Task.RunOnThread(() => sockets[3].Dispose());
             second.SetResult(1);
-            Exception error = await result;
+            Exception? error = await result;
             bool ok = canceled && !ran && error is IOException && sockets[0].Handle == -1
                 && sockets[1].Handle == -1 && sockets[2].Handle != -1
                 && sockets[3].Handle == -1;
@@ -606,8 +606,8 @@ public static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var receive = new CrossThread();
-        Task receiving = null;
-        Exception error = Catch.Run(() =>
+        Task? receiving = null;
+        Exception? error = Catch.Run(() =>
         {
             // Only this end inside: the other, accepted after, stays open.
             var near = new TcpClient();
@@ -616,7 +616,7 @@ public static class Program
             receiving = Task.RunOnThread(() =>
             {
                 Span<byte> one = stackalloc byte[1];
-                receive.Received = receive.Socket.Receive(one, SocketFlags.None, out receive.Error);
+                receive.Received = receive.Socket!.Receive(one, SocketFlags.None, out receive.Error);
             });
             Fiber.Sleep(100); // until it waits
             throw new IOException("closes near");
@@ -626,7 +626,7 @@ public static class Program
         using (TcpClient after = Connected(listener, out TcpClient peer))
         {
             peer.GetStream().Write("X"u8);
-            receiving.Wait();
+            receiving!.Wait();
             peer.Dispose();
         }
         Check($"a receive on another thread stops ({receive.Error}, {receive.Received})",
@@ -655,10 +655,10 @@ public static class Program
     // the socket really was closed, not left open on Fiber.Closing.
     static bool SeesClose(TcpClient far)
     {
-        far.Client.ReceiveTimeout = 5000;
+        far.Client!.ReceiveTimeout = 5000;
         Span<byte> rest = stackalloc byte[16];
         int n;
-        while ((n = far.Client.Receive(rest, SocketFlags.None, out SocketError error)) > 0) { }
+        while ((n = far.Client!.Receive(rest, SocketFlags.None, out SocketError error)) > 0) { }
         return n == 0;
     }
 
@@ -684,7 +684,7 @@ public static class Program
             Task waiting = Task.RunOnThread(() =>
             {
                 Span<byte> one = stackalloc byte[1];
-                waiter.Received = waiter.Socket.Receive(one, SocketFlags.None, out waiter.Error);
+                waiter.Received = waiter.Socket!.Receive(one, SocketFlags.None, out waiter.Error);
             });
             Fiber.Sleep(pause);
             near.Dispose();
@@ -699,7 +699,7 @@ public static class Program
             var stopping = new TcpListener(IPAddress.Loopback, 0);
             stopping.Start();
             var accept = new CrossThread { Socket = stopping.Server };
-            Task accepting = Task.RunOnThread(() => accept.Socket.TryAccept(out _, out accept.Error));
+            Task accepting = Task.RunOnThread(() => accept.Socket!.TryAccept(out _, out accept.Error));
             Fiber.Sleep(pause);
             stopping.Stop();
             accepting.Wait();
@@ -708,8 +708,8 @@ public static class Program
 
             // A Catch.Run's throw, while a byte may be finishing the call.
             var caught = new CrossThread();
-            Task receiving = null;
-            Exception error = Catch.Run(() =>
+            Task? receiving = null;
+            Exception? error = Catch.Run(() =>
             {
                 var inside = new TcpClient();
                 inside.Connect(IPAddress.Loopback, port);
@@ -717,15 +717,15 @@ public static class Program
                 receiving = Task.RunOnThread(() =>
                 {
                     Span<byte> one = stackalloc byte[1];
-                    caught.Received = caught.Socket.Receive(one, SocketFlags.None, out caught.Error);
+                    caught.Received = caught.Socket!.Receive(one, SocketFlags.None, out caught.Error);
                 });
                 Fiber.Sleep(pause);
                 throw new IOException("closes inside");
             });
             far = listener.AcceptTcpClient();
             if (round % 2 == 0)
-                far.Client.Send("y"u8, SocketFlags.None, out _);
-            receiving.Wait();
+                far.Client!.Send("y"u8, SocketFlags.None, out _);
+            receiving!.Wait();
             bool ended = caught.Error == SocketError.OperationAborted || (caught.Error == SocketError.Success && caught.Received == 1);
             if (!(error is IOException) || !ended)
                 wrong++;
@@ -747,10 +747,10 @@ public static class Program
         listener.Start();
         using TcpClient near = Connected(listener, out TcpClient far);
         byte[] buffer = new byte[16];
-        Task<Exception> receiving = Catch.RunAsync(async () => await near.Client.ReceiveAsync(buffer));
-        far.Client.LingerState = new LingerOption(true, 0);
+        Task<Exception?> receiving = Catch.RunAsync(async () => await near.Client!.ReceiveAsync(buffer));
+        far.Client!.LingerState = new LingerOption(true, 0);
         far.Dispose(); // resets the connection
-        Exception reset = await receiving;
+        Exception? reset = await receiving;
         // Wine closes in order even with LingerOption(true, 0) (see the
         // Errors section): there the receive may simply end.
         bool wine = Path.Separator == '\\' && reset == null;
@@ -758,7 +758,7 @@ public static class Program
             reset is SocketException { SocketErrorCode: SocketError.ConnectionReset } || wine);
 
         using var refused = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        Exception error = await Catch.RunAsync(async () =>
+        Exception? error = await Catch.RunAsync(async () =>
             await refused.ConnectAsync(new IPEndPoint(IPAddress.Loopback, ClosedPort())));
         Check($"a refused connect ({error?.Message})",
             error is SocketException { SocketErrorCode: SocketError.ConnectionRefused });
@@ -774,7 +774,7 @@ public static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var accept = new CrossThread { Socket = listener.Server };
-        Task accepting = Task.RunOnThread(() => accept.Socket.TryAccept(out _, out accept.Error));
+        Task accepting = Task.RunOnThread(() => accept.Socket!.TryAccept(out _, out accept.Error));
         Fiber.Sleep(100); // until it waits
         listener.Stop();
         accepting.Wait();
@@ -787,11 +787,11 @@ public static class Program
         Task receiving = Task.RunOnThread(() =>
         {
             Span<byte> one = stackalloc byte[1];
-            receive.Received = receive.Socket.Receive(one, SocketFlags.None, out receive.Error);
+            receive.Received = receive.Socket!.Receive(one, SocketFlags.None, out receive.Error);
         });
         Fiber.Sleep(100);
         near.Dispose();
-        receiving.Wait();
+        receiving!.Wait();
         Check($"a receive on another thread stops ({receive.Error})", receive.Error == SocketError.OperationAborted);
         far.Dispose();
 
@@ -805,7 +805,7 @@ public static class Program
             Fiber.Spawn(fiber, static c =>
             {
                 Span<byte> one = stackalloc byte[1];
-                c.Received = c.Socket.Receive(one, SocketFlags.None, out c.Error);
+                c.Received = c.Socket!.Receive(one, SocketFlags.None, out c.Error);
                 c.Done = true;
             });
             Fiber.Spawn(fiber, static c =>
@@ -840,7 +840,7 @@ public static class Program
         using TcpClient near = Connected(listener, out TcpClient far);
         using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var sender = new UdpClient();
-        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client.LocalEndPoint).Port);
+        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client!.LocalEndPoint!).Port);
         byte[] buffer = new byte[16];
         Arena arena = Arena.Create(64 * 1024);
         Arena.ObjectScope objects;
@@ -848,8 +848,8 @@ public static class Program
         using (objects)
         {
             near.GetStream().Write("a"u8);
-            near.Client.SendAsync(new byte[] { (byte)'b' }).AsTask().Wait();
-            far.Client.ReceiveAsync(buffer).AsTask().Wait();
+            near.Client!.SendAsync(new byte[] { (byte)'b' }).AsTask().Wait();
+            far.Client!.ReceiveAsync(buffer).AsTask().Wait();
             sender.Send("c"u8, to);
             receiver.ReceiveAsync().Wait();
         }
@@ -858,10 +858,10 @@ public static class Program
         using (objects)
             new byte[16 * 1024].AsSpan().Fill(0xFF);
         near.GetStream().Write("d"u8);
-        near.Client.SendAsync(new byte[] { (byte)'e' }).AsTask().Wait();
+        near.Client!.SendAsync(new byte[] { (byte)'e' }).AsTask().Wait();
         int n = 0;
         for (int i = 0; i < 5 && (n == 0 || buffer[n - 1] != (byte)'e'); i++)
-            n = far.Client.ReceiveAsync(buffer).AsTask().Result; // "b" may come first
+            n = far.Client!.ReceiveAsync(buffer).AsTask().Result; // "b" may come first
         sender.Send("f"u8, to);
         UdpReceiveResult datagram = receiver.ReceiveAsync().Result;
         Check("a stream and async operations made inside a scope",
@@ -896,7 +896,7 @@ public static class Program
         while (total < 64 * 1024 && (n = reading.Read(buffer)) > 0)
             total += n;
         writing.Write("NEXT"u8);
-        near.Client.Shutdown(SocketShutdown.Send);
+        near.Client!.Shutdown(SocketShutdown.Send);
         while ((n = reading.Read(buffer)) > 0)
         {
             total += n;
@@ -916,7 +916,7 @@ public static class Program
     {
         using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var sender = new UdpClient();
-        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client.LocalEndPoint).Port);
+        var to = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client!.LocalEndPoint!).Port);
         for (int i = 0; i < 10; i++)
             sender.Send("d"u8, to);
         Arena arena = Arena.Create(64 * 1024);
@@ -925,7 +925,7 @@ public static class Program
         int received = 0;
         using (objects)
         {
-            IPEndPoint from = null;
+            IPEndPoint? from = null;
             for (int i = 0; i < 10; i++)
                 received += receiver.Receive(ref from).Length;
         }
@@ -967,7 +967,7 @@ public static class Program
             if (!IPAddress.TryParse(text, out _))
                 refused++;
         Check("bad addresses refused", refused == wrong.Length);
-        Check("endpoint parse", IPEndPoint.TryParse("10.0.0.1:443", out IPEndPoint parsed)
+        Check("endpoint parse", IPEndPoint.TryParse("10.0.0.1:443", out IPEndPoint? parsed)
             && parsed.Port == 443 && parsed.Address.ToString() == "10.0.0.1");
         Check("v6 endpoint parse", IPEndPoint.TryParse("[::1]:80", out parsed) && parsed.Port == 80);
         Section("Addresses");
@@ -989,7 +989,7 @@ public static class Program
             {
                 // A failure (too many sockets open, say) waits and tries
                 // again, rather than ending the program.
-                if (!e.Listener.TryAcceptTcpClient(out TcpClient client, out _))
+                if (!e.Listener.TryAcceptTcpClient(out TcpClient? client, out _))
                 {
                     Fiber.Sleep(10);
                     continue;
@@ -1007,7 +1007,7 @@ public static class Program
                 Span<byte> message = stackalloc byte[100];
                 message.Fill((byte)s.id);
                 stream.Write(message);
-                client.Client.Shutdown(SocketShutdown.Send);
+                client.Client!.Shutdown(SocketShutdown.Send);
                 Span<byte> back = stackalloc byte[100];
                 stream.ReadExactly(back);
                 if (Same(back, message) && stream.Read(back) == 0)
@@ -1038,15 +1038,15 @@ public static class Program
             {
                 for (int i = 0; i < chunk.Length; i++)
                     chunk[i] = (byte)((sent + i) % 251);
-                b.Stream.Write(chunk);
+                b.Stream!.Write(chunk);
             }
-            b.Stream.Socket.Shutdown(SocketShutdown.Send);
+            b.Stream!.Socket.Shutdown(SocketShutdown.Send);
         });
         Fiber.Spawn(bulk, static b =>
         {
             Span<byte> chunk = stackalloc byte[256];
             int n;
-            while ((n = b.Stream.Read(chunk)) > 0)
+            while ((n = b.Stream!.Read(chunk)) > 0)
             {
                 for (int i = 0; i < n; i++)
                     if (chunk[i] != (byte)((b.Received + i) % 251))
@@ -1111,7 +1111,7 @@ public static class Program
         {
             for (int i = 0; i < 3; i++)
             {
-                if (!f.Listener.TryAcceptTcpClient(out TcpClient client, out _))
+                if (!f.Listener.TryAcceptTcpClient(out TcpClient? client, out _))
                     return;
                 if (i == 0)
                     Fiber.Spawn((f, client), static s =>
@@ -1138,8 +1138,8 @@ public static class Program
             rude.Connect(IPAddress.Loopback, f.Port);
             rude.GetStream().Write("x"u8);
             Span<byte> peek = stackalloc byte[1];
-            rude.Client.Receive(peek, SocketFlags.Peek); // the greeting: left unread
-            rude.Client.LingerState = new LingerOption(true, 0);
+            rude.Client!.Receive(peek, SocketFlags.Peek); // the greeting: left unread
+            rude.Client!.LingerState = new LingerOption(true, 0);
             rude.Dispose();
             // docs:end
 
@@ -1147,14 +1147,14 @@ public static class Program
             quiet.Connect(IPAddress.Loopback, f.Port);
             while (!f.Waiting)
                 Fiber.Yield();
-            f.Victim.Dispose(); // its reader, waiting in Read, wakes
+            f.Victim!.Dispose(); // its reader, waiting in Read, wakes
             quiet.Dispose();
 
             using var polite = new TcpClient();
             polite.Connect(IPAddress.Loopback, f.Port);
             NetworkStream stream = polite.GetStream();
             stream.Write("after"u8);
-            polite.Client.Shutdown(SocketShutdown.Send);
+            polite.Client!.Shutdown(SocketShutdown.Send);
             Span<byte> back = stackalloc byte[5];
             stream.ReadExactly(back);
             f.EchoedAfter = Same(back, "after"u8);
@@ -1190,8 +1190,8 @@ public static class Program
         // Connect throws a SocketException where TryConnect returns false.
         // Catch.Run gets it back, and closes the socket the callback opened
         // and left open.
-        Socket attempt = null;
-        Exception thrown = Catch.Run(() =>
+        Socket? attempt = null;
+        Exception? thrown = Catch.Run(() =>
         {
             attempt = new Socket(AddressFamily.InterNetwork,
                 SocketType.Stream, ProtocolType.Tcp);
@@ -1201,18 +1201,18 @@ public static class Program
         // docs:end
         Check("Connect's throw comes back", thrown is SocketException refusal
             && refusal.SocketErrorCode == SocketError.ConnectionRefused);
-        Check("and the socket it left open is closed", attempt.Handle == -1);
+        Check("and the socket it left open is closed", attempt?.Handle == -1);
 
         // Kept, a socket opened inside stays open: for a pool, say.
-        Socket pooled = null;
+        Socket? pooled = null;
         thrown = Catch.Run(() =>
         {
             pooled = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             Catch.Keep(pooled);
             throw new IOException("something else failed");
         });
-        Check("a kept socket stays open after a throw", thrown is IOException && pooled.Handle != -1);
-        pooled.Dispose();
+        Check("a kept socket stays open after a throw", thrown is IOException && pooled?.Handle != -1);
+        pooled!.Dispose();
 
         // A server whose connections each have a Catch.Run: one client sends
         // a request that makes its handler throw, and the others are served.
@@ -1248,7 +1248,7 @@ public static class Program
                     return;
                 }
                 stream.ReadExactly(back);
-                client.Client.Shutdown(SocketShutdown.Send);
+                client.Client!.Shutdown(SocketShutdown.Send);
                 if (Same(back, message) && stream.Read(back) == 0)
                     s.guarded.Echoed++;
             });
@@ -1265,7 +1265,7 @@ public static class Program
             Server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)),
             Client = new UdpClient(),
         };
-        udp.Port = ((IPEndPoint)udp.Server.Client.LocalEndPoint).Port;
+        udp.Port = ((IPEndPoint)udp.Server.Client!.LocalEndPoint!).Port;
         Fiber.Spawn(udp, static u =>
         {
             Span<byte> datagram = stackalloc byte[64];
@@ -1275,7 +1275,7 @@ public static class Program
         Fiber.Spawn(udp, static u =>
         {
             u.Client.Send("ping"u8, new IPEndPoint(IPAddress.Loopback, u.Port));
-            IPEndPoint from = null;
+            IPEndPoint? from = null;
             byte[] reply = u.Client.Receive(ref from);
             u.Echoed = Same(reply, "ping"u8) && from.Port == u.Port;
         });
@@ -1291,7 +1291,7 @@ public static class Program
         var lookup = new Lookup();
         Fiber.Spawn(lookup, static l =>
         {
-            if (Dns.TryGetHostAddresses("localhost", out IPAddress[] found, out _))
+            if (Dns.TryGetHostAddresses("localhost", out IPAddress[]? found, out _))
                 foreach (IPAddress address in found)
                     l.Found |= IPAddress.IsLoopback(address);
         });
@@ -1299,7 +1299,7 @@ public static class Program
         Fiber.Run();
         Check("localhost, in a fiber", lookup.Found);
         Check("others ran", lookup.OthersRan == 2);
-        Check("localhost, outside", Dns.TryGetHostAddresses("localhost", out IPAddress[] direct, out _) && direct.Length > 0);
+        Check("localhost, outside", Dns.TryGetHostAddresses("localhost", out IPAddress[]? direct, out _) && direct.Length > 0);
         Check("an address is its own answer", Dns.GetHostAddresses("10.1.2.3")[0].ToString() == "10.1.2.3");
         Check("host name", Dns.GetHostName().Length > 0);
         Section("Names");
@@ -1343,9 +1343,9 @@ public static class Program
         other.GetStream().Write("y"u8);
         Check("read after", patient.Read(one) == 1 && one[0] == 'y' && patient.Error == SocketError.Success);
 
-        silent.Client.ReceiveTimeout = 20;
+        silent.Client!.ReceiveTimeout = 20;
         long start = Clock.Monotonic;
-        silent.Client.Receive(one, SocketFlags.None, out SocketError receiveError);
+        silent.Client!.Receive(one, SocketFlags.None, out SocketError receiveError);
         long waited = (Clock.Monotonic - start) / 1_000_000;
         Check($"socket receive timed out ({waited} ms)", receiveError == SocketError.TimedOut && waited >= 19 && silent.Connected);
 
@@ -1354,7 +1354,7 @@ public static class Program
         Fiber.Spawn(patience, static p =>
         {
             Span<byte> b = stackalloc byte[1];
-            p.Socket.Receive(b, SocketFlags.None, out p.Error);
+            p.Socket!.Receive(b, SocketFlags.None, out p.Error);
         });
         Fiber.Spawn(patience, static p =>
         {
@@ -1366,12 +1366,12 @@ public static class Program
 
         // A send into a full buffer gives up after SendTimeout, saying how
         // much went.
-        other.Client.SendTimeout = 50;
+        other.Client!.SendTimeout = 50;
         byte[] chunk = new byte[1 << 20];
         long sent = 0;
         SocketError sendError = SocketError.Success;
         for (int i = 0; i < 256 && sendError == SocketError.Success; i++)
-            sent += other.Client.Send(chunk, SocketFlags.None, out sendError);
+            sent += other.Client!.Send(chunk, SocketFlags.None, out sendError);
         Check("send timed out", sendError == SocketError.TimedOut && sent > 0 && other.Connected);
         timed.Stop();
         Section("Timeouts");

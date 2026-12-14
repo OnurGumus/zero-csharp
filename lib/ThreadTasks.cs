@@ -36,6 +36,7 @@
 // once, on this thread, and its task is done when RunOnThread returns.
 // Not on WebAssembly, which has no fibers.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -97,7 +98,7 @@ namespace System.Threading.Tasks
         [ScopeSafe("Catch.Run makes the exception on the worker thread, which never sets an object allocator, so it is calloc'd and never freed; with no worker pool, Run runs inside the RunOnThread call that made the task, so it lands in the same scope as the task", nameof(Run))]
         Exception? _thrown;
 
-        public void Run() => _thrown = Catch.Run(function, out _value);
+        public void Run() => _thrown = Catch.Run(function, out _value!);
 
         public Delegate Callee => function;
 
@@ -156,7 +157,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
         public Worker* Worker;
 #if ZERO_DOTNET
         nint _work; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
-        public IThreadWork Work { get => (IThreadWork)Fiber.Held(_work); set => Fiber.Hold(ref _work, value); }
+        public IThreadWork Work { get => (IThreadWork)Fiber.Held(_work)!; set => Fiber.Hold(ref _work, value); }
 #else
         public IThreadWork Work;
 #endif
@@ -376,7 +377,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     // Arena.QueuedWork.s_threadCalls: a call of this thread's, not finished,
     // whose task, delegate or the delegate's target is in [start, end), memory about to be freed.
     // (A lambda's closure is made with its delegate, so in the same scope.)
-    static string CallsInto(byte* start, byte* end)
+    static string? CallsInto(byte* start, byte* end)
     {
         WorkerThreads? pool = t_pool;
         if (pool == null)

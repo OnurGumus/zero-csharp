@@ -42,6 +42,7 @@
 // arm64 passes a variadic function's extra arguments on the stack, which a
 // call from C# doesn't.
 
+#nullable enable annotations
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -292,10 +293,10 @@ public partial class Socket : IDisposable
     public bool Connected => _connected && Number >= 0;
 
     /// <summary>The address and port this end has: after Bind, Connect or Accept.</summary>
-    public EndPoint LocalEndPoint => Number < 0 ? null : SocketNative.Name(_fd, peer: false);
+    public EndPoint? LocalEndPoint => Number < 0 ? null : SocketNative.Name(_fd, peer: false);
 
     /// <summary>The address and port of the other end, once connected.</summary>
-    public EndPoint RemoteEndPoint => Number < 0 || !_connected ? null : SocketNative.Name(_fd, peer: true);
+    public EndPoint? RemoteEndPoint => Number < 0 || !_connected ? null : SocketNative.Name(_fd, peer: true);
 
     /// <summary>Whether small writes go out at once (TCP_NODELAY), rather than gathered.</summary>
     public bool NoDelay
@@ -403,13 +404,13 @@ public partial class Socket : IDisposable
     /// <summary>The next connection, waiting for one (other fibers run meanwhile). Failing throws a SocketException.</summary>
     public Socket Accept()
     {
-        if (!TryAccept(out Socket socket, out SocketError error))
+        if (!TryAccept(out Socket? socket, out SocketError error))
             throw new SocketException((int)error);
         return socket;
     }
 
     /// <summary>The next connection, waiting for one, or why there isn't one.</summary>
-    public bool TryAccept(out Socket socket, out SocketError error)
+    public bool TryAccept([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Socket? socket, out SocketError error)
     {
         int number = Enter(out Catch.Ticket used);
         if (number < 0)
@@ -463,7 +464,7 @@ public partial class Socket : IDisposable
     /// <summary>Connects to a host name's port, trying each address in turn, or says why it couldn't.</summary>
     public bool TryConnect(string host, int port, out SocketError error)
     {
-        if (!Dns.TryGetHostAddresses(host, out IPAddress[] addresses, out error))
+        if (!Dns.TryGetHostAddresses(host, out IPAddress[]? addresses, out error))
             return false;
         error = SocketError.HostNotFound;
         bool tried = false;
@@ -976,7 +977,7 @@ public partial class NetworkStream : Stream
 public partial class TcpListener
 {
     readonly IPEndPoint _endpoint;
-    Socket _server;
+    Socket? _server;
 
     /// <summary>A listener for the address and port (0 lets the system choose; see LocalEndpoint after Start).</summary>
     public TcpListener(IPAddress localaddr, int port) : this(new IPEndPoint(localaddr, port)) { }
@@ -985,7 +986,7 @@ public partial class TcpListener
     public TcpListener(IPEndPoint localEP) => _endpoint = localEP ?? throw new ArgumentNullException(nameof(localEP));
 
     /// <summary>The socket that listens, once started.</summary>
-    public Socket Server => _server;
+    public Socket? Server => _server;
 
     /// <summary>The address and port listened on: the system's choice if the port was 0.</summary>
     public EndPoint LocalEndpoint => _server?.LocalEndPoint ?? _endpoint;
@@ -1024,9 +1025,9 @@ public partial class TcpListener
     /// listener was stopped (OperationAborted). A server loop retries, or
     /// stops, rather than ending the program.
     /// </summary>
-    public bool TryAcceptTcpClient(out TcpClient client, out SocketError error)
+    public bool TryAcceptTcpClient([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TcpClient? client, out SocketError error)
     {
-        client = Started.TryAccept(out Socket socket, out error) ? new TcpClient(socket) : null;
+        client = Started.TryAccept(out Socket? socket, out error) ? new TcpClient(socket) : null;
         return client != null;
     }
 
@@ -1036,8 +1037,9 @@ public partial class TcpListener
 /// <summary>A TCP connection, and a stream over it.</summary>
 public partial class TcpClient : IDisposable
 {
-    Socket _socket;
-    NetworkStream _stream;
+    Socket? _socket;
+    Socket OpenSocket => _socket ?? throw new NullReferenceException();
+    NetworkStream? _stream;
     readonly ObjectHome _home = ObjectHome.Here(); // for the stream
 
     /// <summary>An unconnected IPv4 client.</summary>
@@ -1049,7 +1051,7 @@ public partial class TcpClient : IDisposable
     /// <summary>A client connected to a host name's port. Failing throws a SocketException.</summary>
     public TcpClient(string hostname, int port)
     {
-        if (!Dns.TryGetHostAddresses(hostname, out IPAddress[] addresses, out SocketError error))
+        if (!Dns.TryGetHostAddresses(hostname, out IPAddress[]? addresses, out SocketError error))
             throw new SocketException((int)error);
         foreach (IPAddress address in addresses)
         {
@@ -1067,7 +1069,7 @@ public partial class TcpClient : IDisposable
     internal TcpClient(Socket connected) => _socket = connected;
 
     /// <summary>The socket underneath.</summary>
-    public Socket Client => _socket;
+    public Socket? Client => _socket;
 
     /// <summary>Whether it's connected.</summary>
     public bool Connected => _socket != null && _socket.Connected;
@@ -1075,32 +1077,32 @@ public partial class TcpClient : IDisposable
     /// <summary>Whether small writes go out at once (TCP_NODELAY).</summary>
     public bool NoDelay
     {
-        get => _socket.NoDelay;
-        set => _socket.NoDelay = value;
+        get => OpenSocket.NoDelay;
+        set => OpenSocket.NoDelay = value;
     }
 
     /// <summary>The socket's ReceiveTimeout, in milliseconds: 0 waits for ever.</summary>
     public int ReceiveTimeout
     {
-        get => _socket.ReceiveTimeout;
-        set => _socket.ReceiveTimeout = value;
+        get => OpenSocket.ReceiveTimeout;
+        set => OpenSocket.ReceiveTimeout = value;
     }
 
     /// <summary>The socket's SendTimeout, in milliseconds: 0 waits for ever.</summary>
     public int SendTimeout
     {
-        get => _socket.SendTimeout;
-        set => _socket.SendTimeout = value;
+        get => OpenSocket.SendTimeout;
+        set => OpenSocket.SendTimeout = value;
     }
 
     /// <summary>Connects to a host name's port. Failing throws a SocketException.</summary>
-    public void Connect(string hostname, int port) => _socket.Connect(hostname, port);
+    public void Connect(string hostname, int port) => OpenSocket.Connect(hostname, port);
 
     /// <summary>Connects to the address and port. Failing throws a SocketException.</summary>
-    public void Connect(IPAddress address, int port) => _socket.Connect(address, port);
+    public void Connect(IPAddress address, int port) => OpenSocket.Connect(address, port);
 
     /// <summary>Connects to the endpoint. Failing throws a SocketException.</summary>
-    public void Connect(IPEndPoint remoteEP) => _socket.Connect(remoteEP);
+    public void Connect(IPEndPoint remoteEP) => OpenSocket.Connect(remoteEP);
 
     /// <summary>The connection as a stream; disposing it, or this client, closes the connection.</summary>
     public NetworkStream GetStream()
@@ -1130,7 +1132,8 @@ public partial class TcpClient : IDisposable
 /// <summary>Sends and receives UDP datagrams.</summary>
 public partial class UdpClient : IDisposable
 {
-    Socket _socket;
+    Socket? _socket;
+    Socket OpenSocket => _socket ?? throw new NullReferenceException();
     readonly ObjectHome _home = ObjectHome.Here(); // for the receive buffer
 
     /// <summary>An IPv4 client on a port the system chooses.</summary>
@@ -1155,39 +1158,39 @@ public partial class UdpClient : IDisposable
     }
 
     /// <summary>The socket underneath.</summary>
-    public Socket Client => _socket;
+    public Socket? Client => _socket;
 
     /// <summary>Whether it may send to a broadcast address.</summary>
     public bool EnableBroadcast
     {
-        get => _socket.EnableBroadcast;
-        set => _socket.EnableBroadcast = value;
+        get => OpenSocket.EnableBroadcast;
+        set => OpenSocket.EnableBroadcast = value;
     }
 
     /// <summary>Sets the endpoint Send without one goes to, and the only one Receive takes datagrams from.</summary>
-    public void Connect(IPEndPoint endPoint) => _socket.Connect(endPoint);
+    public void Connect(IPEndPoint endPoint) => OpenSocket.Connect(endPoint);
 
     /// <summary>Connect to a host name's port.</summary>
-    public void Connect(string hostname, int port) => _socket.Connect(hostname, port);
+    public void Connect(string hostname, int port) => OpenSocket.Connect(hostname, port);
 
     /// <summary>Sends a datagram to the endpoint.</summary>
-    public int Send(ReadOnlySpan<byte> datagram, IPEndPoint endPoint) => _socket.SendTo(datagram, endPoint);
+    public int Send(ReadOnlySpan<byte> datagram, IPEndPoint endPoint) => OpenSocket.SendTo(datagram, endPoint);
 
     /// <summary>Sends <paramref name="bytes"/> bytes of the array as a datagram to the endpoint.</summary>
-    public int Send(byte[] dgram, int bytes, IPEndPoint endPoint) => _socket.SendTo(new ReadOnlySpan<byte>(dgram, 0, bytes), endPoint);
+    public int Send(byte[] dgram, int bytes, IPEndPoint endPoint) => OpenSocket.SendTo(new ReadOnlySpan<byte>(dgram, 0, bytes), endPoint);
 
     /// <summary>Sends a datagram to the connected endpoint.</summary>
-    public int Send(ReadOnlySpan<byte> datagram) => _socket.Send(datagram);
+    public int Send(ReadOnlySpan<byte> datagram) => OpenSocket.Send(datagram);
 
     /// <summary>
     /// The next datagram, waiting for one (other fibers run meanwhile), in a
     /// new array, and where it came from. Datagrams up to 64 KB.
     /// </summary>
-    public byte[] Receive(ref IPEndPoint remoteEP)
+    public byte[] Receive([System.Diagnostics.CodeAnalysis.NotNull] ref IPEndPoint? remoteEP)
     {
         byte[] buffer = Datagram; // the client's own, as ReceiveAsync's
         EndPoint from = remoteEP ?? new IPEndPoint(IPAddress.Any, 0);
-        int n = _socket.ReceiveFrom(buffer, ref from);
+        int n = OpenSocket.ReceiveFrom(buffer, ref from);
         remoteEP = (IPEndPoint)from;
         byte[] datagram = new byte[n];
         new ReadOnlySpan<byte>(buffer, 0, n).CopyTo(datagram);
@@ -1201,7 +1204,7 @@ public partial class UdpClient : IDisposable
     public int Receive(Span<byte> buffer, out IPEndPoint remoteEP)
     {
         EndPoint from = new IPEndPoint(IPAddress.Any, 0);
-        int n = _socket.ReceiveFrom(buffer, ref from);
+        int n = OpenSocket.ReceiveFrom(buffer, ref from);
         remoteEP = (IPEndPoint)from;
         return n;
     }
@@ -1782,7 +1785,7 @@ static class SocketNative
 
     // Sends all of it, to `to` if given (UDP), waiting while the buffer is
     // full, until the deadline (0: none).
-    internal static SocketError Send(int fd, ReadOnlySpan<byte> bytes, SocketFlags flags, IPEndPoint to, out int sent, long deadline = 0)
+    internal static SocketError Send(int fd, ReadOnlySpan<byte> bytes, SocketFlags flags, IPEndPoint? to, out int sent, long deadline = 0)
     {
         sent = 0;
         while (true)
@@ -1798,7 +1801,7 @@ static class SocketNative
     // Sends from bytes[sent..] until all of it has gone (Success), the
     // buffer is full (WouldBlock), or it fails; `sent` counts what went.
     // A datagram (to given) goes in one sendto, even an empty one.
-    internal static SocketError SendSome(int fd, ReadOnlySpan<byte> bytes, SocketFlags flags, IPEndPoint to, ref int sent)
+    internal static SocketError SendSome(int fd, ReadOnlySpan<byte> bytes, SocketFlags flags, IPEndPoint? to, ref int sent)
     {
         unsafe
         {
@@ -1824,7 +1827,7 @@ static class SocketNative
 
     // Receives what has arrived, waiting for something until the deadline
     // (0: none); fills `from` (UDP).
-    internal static SocketError Receive(int fd, Span<byte> buffer, SocketFlags flags, out int received, IPEndPoint from, long deadline = 0)
+    internal static SocketError Receive(int fd, Span<byte> buffer, SocketFlags flags, out int received, IPEndPoint? from, long deadline = 0)
     {
         SocketError error;
         while ((error = ReceiveOnce(fd, buffer, flags, out received, from)) == SocketError.WouldBlock)
@@ -1834,7 +1837,7 @@ static class SocketNative
     }
 
     // One recvfrom, without waiting: WouldBlock if nothing has arrived.
-    internal static SocketError ReceiveOnce(int fd, Span<byte> buffer, SocketFlags flags, out int received, IPEndPoint from)
+    internal static SocketError ReceiveOnce(int fd, Span<byte> buffer, SocketFlags flags, out int received, IPEndPoint? from)
     {
         unsafe
         {
@@ -1851,7 +1854,7 @@ static class SocketNative
                 received = (int)n;
                 if (from != null)
                 {
-                    IPEndPoint source = Read(address);
+                    IPEndPoint? source = Read(address);
                     if (source != null)
                     {
                         from.Address = source.Address;
@@ -1889,7 +1892,7 @@ static class SocketNative
     // Wakes every thread that waits on sockets, to look at Fiber.Closing.
     internal static void WakeAll() => Wakes.All();
 
-    internal static IPEndPoint Name(int fd, bool peer)
+    internal static IPEndPoint? Name(int fd, bool peer)
     {
         unsafe
         {
@@ -2037,7 +2040,7 @@ static class SocketNative
         }
     }
 
-    static IPEndPoint Read(byte* address)
+    static IPEndPoint? Read(byte* address)
     {
         unsafe
         {
@@ -2087,7 +2090,7 @@ static class SocketNative
     // Looks the name up with getaddrinfo. In a fiber it runs on a thread of
     // its own, while the fiber sleeps a millisecond at a time and the others
     // run: getaddrinfo can take seconds, and can't let them run itself.
-    internal static bool Resolve(string host, out IPAddress[] addresses, out SocketError error)
+    internal static bool Resolve(string host, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress[]? addresses, out SocketError error)
     {
         addresses = null;
         nint lookup = BeginLookup(host, Fiber.Id != 0, out nint thread, out error);
@@ -2107,7 +2110,7 @@ static class SocketNative
             throw new SocketException((int)error);
         while (!LookupDone(lookup))
             await System.Threading.Tasks.Task.Delay(1);
-        if (!EndLookup(lookup, thread, out IPAddress[] addresses, out error))
+        if (!EndLookup(lookup, thread, out IPAddress[]? addresses, out error))
             throw new SocketException((int)error);
         return addresses;
     }
@@ -2153,7 +2156,7 @@ static class SocketNative
     }
 
     // The answer, once LookupDone; frees the lookup and joins its thread.
-    static bool EndLookup(nint handle, nint thread, out IPAddress[] addresses, out SocketError error)
+    static bool EndLookup(nint handle, nint thread, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress[]? addresses, out SocketError error)
     {
         unsafe
         {
@@ -2214,7 +2217,7 @@ static class SocketNative
             for (byte* entry = list; entry != null; entry = *(byte**)(entry + 40))
             {
                 byte* address = *(byte**)(entry + (BsdLookup ? 32 : 24));
-                IPEndPoint endpoint = address == null ? null : Read(address);
+                IPEndPoint? endpoint = address == null ? null : Read(address);
                 if (endpoint != null)
                     addresses[n++] = endpoint.Address;
             }

@@ -4,17 +4,18 @@
 // standard format strings, ToString("X4") and TryFormat (Number.Formatting.cs),
 // which string.Format and $"{x:F2}" use.
 
+#nullable enable annotations
 namespace System
 {
     public struct Void { }
 
     public struct Boolean : IEquatable<bool>, IComparable<bool>, IComparable
     {
-        public int CompareTo(object obj) => obj is bool other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Boolean.");
+        public int CompareTo(object? obj) => obj is bool other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Boolean.");
 
         public bool Equals(bool other) => (bool)this == other;
         public int CompareTo(bool other) => (bool)this == other ? 0 : (bool)this ? 1 : -1;
-        public override bool Equals(object obj) => obj is bool other && (bool)this == other;
+        public override bool Equals(object? obj) => obj is bool other && (bool)this == other;
         public override int GetHashCode() => (bool)this ? 1 : 0;
         public override string ToString() => (bool)this ? "True" : "False";
     }
@@ -23,7 +24,7 @@ namespace System
 
     public unsafe partial struct SByte : IEquatable<sbyte>, IComparable<sbyte>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is sbyte other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type SByte.");
+        public int CompareTo(object? obj) => obj is sbyte other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type SByte.");
 
         public const sbyte MaxValue = 0x7F;
         public const sbyte MinValue = -0x80;
@@ -33,19 +34,19 @@ namespace System
         public bool Equals(sbyte other) => (sbyte)this == other;
 
         public int CompareTo(sbyte other) => (sbyte)this - other; // as .NET: the difference, not just its sign
-        public override bool Equals(object obj) => obj is sbyte other && (sbyte)this == other;
+        public override bool Equals(object? obj) => obj is sbyte other && (sbyte)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(long)(sbyte)this, true, 8, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(long)(sbyte)this, true, 8, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(long)(sbyte)this, true, 8, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct Byte : IEquatable<byte>, IComparable<byte>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is byte other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Byte.");
+        public int CompareTo(object? obj) => obj is byte other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Byte.");
 
         public const byte MaxValue = 0xFF;
         public const byte MinValue = 0;
@@ -53,19 +54,19 @@ namespace System
         public bool Equals(byte other) => (byte)this == other;
 
         public int CompareTo(byte other) => (byte)this - other; // as .NET: the difference, not just its sign
-        public override bool Equals(object obj) => obj is byte other && (byte)this == other;
+        public override bool Equals(object? obj) => obj is byte other && (byte)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(byte)this, false, 8, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(byte)this, false, 8, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(byte)this, false, 8, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct Int16 : IEquatable<short>, IComparable<short>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is short other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Int16.");
+        public int CompareTo(object? obj) => obj is short other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Int16.");
 
         public const short MaxValue = 0x7FFF;
         public const short MinValue = -0x8000;
@@ -75,19 +76,19 @@ namespace System
         public bool Equals(short other) => (short)this == other;
 
         public int CompareTo(short other) => (short)this - other; // as .NET: the difference, not just its sign
-        public override bool Equals(object obj) => obj is short other && (short)this == other;
+        public override bool Equals(object? obj) => obj is short other && (short)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(long)(short)this, true, 16, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(long)(short)this, true, 16, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(long)(short)this, true, 16, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct UInt16 : IEquatable<ushort>, IComparable<ushort>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is ushort other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UInt16.");
+        public int CompareTo(object? obj) => obj is ushort other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UInt16.");
 
         public const ushort MaxValue = 0xFFFF;
         public const ushort MinValue = 0;
@@ -95,19 +96,19 @@ namespace System
         public bool Equals(ushort other) => (ushort)this == other;
 
         public int CompareTo(ushort other) => (ushort)this - other; // as .NET: the difference, not just its sign
-        public override bool Equals(object obj) => obj is ushort other && (ushort)this == other;
+        public override bool Equals(object? obj) => obj is ushort other && (ushort)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(ushort)this, false, 16, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(ushort)this, false, 16, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(ushort)this, false, 16, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct Int32 : IEquatable<int>, IComparable<int>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is int other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Int32.");
+        public int CompareTo(object? obj) => obj is int other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Int32.");
 
         public const int MaxValue = 0x7FFFFFFF;
         public const int MinValue = -0x80000000;
@@ -117,19 +118,19 @@ namespace System
         public bool Equals(int other) => (int)this == other;
 
         public int CompareTo(int other) => (int)this < other ? -1 : (int)this > other ? 1 : 0;
-        public override bool Equals(object obj) => obj is int other && (int)this == other;
+        public override bool Equals(object? obj) => obj is int other && (int)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(long)(int)this, true, 32, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(long)(int)this, true, 32, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(long)(int)this, true, 32, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct UInt32 : IEquatable<uint>, IComparable<uint>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is uint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UInt32.");
+        public int CompareTo(object? obj) => obj is uint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UInt32.");
 
         public const uint MaxValue = 0xFFFFFFFF;
         public const uint MinValue = 0;
@@ -137,19 +138,19 @@ namespace System
         public bool Equals(uint other) => (uint)this == other;
 
         public int CompareTo(uint other) => (uint)this < other ? -1 : (uint)this > other ? 1 : 0;
-        public override bool Equals(object obj) => obj is uint other && (uint)this == other;
+        public override bool Equals(object? obj) => obj is uint other && (uint)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(uint)this, false, 32, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(uint)this, false, 32, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(uint)this, false, 32, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct Int64 : IEquatable<long>, IComparable<long>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is long other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Int64.");
+        public int CompareTo(object? obj) => obj is long other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Int64.");
 
         public const long MaxValue = 0x7FFFFFFFFFFFFFFF;
         public const long MinValue = -0x8000000000000000;
@@ -159,19 +160,19 @@ namespace System
         public bool Equals(long other) => (long)this == other;
 
         public int CompareTo(long other) => (long)this < other ? -1 : (long)this > other ? 1 : 0;
-        public override bool Equals(object obj) => obj is long other && (long)this == other;
+        public override bool Equals(object? obj) => obj is long other && (long)this == other;
         public override int GetHashCode() => unchecked((int)this ^ (int)((long)this >> 32));
         public override string ToString() => Number.FormatInt64((long)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(long)this, true, 64, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(long)this, true, 64, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(long)this, true, 64, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct UInt64 : IEquatable<ulong>, IComparable<ulong>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is ulong other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UInt64.");
+        public int CompareTo(object? obj) => obj is ulong other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UInt64.");
 
         public const ulong MaxValue = 0xFFFFFFFFFFFFFFFF;
         public const ulong MinValue = 0;
@@ -179,19 +180,19 @@ namespace System
         public bool Equals(ulong other) => (ulong)this == other;
 
         public int CompareTo(ulong other) => (ulong)this < other ? -1 : (ulong)this > other ? 1 : 0;
-        public override bool Equals(object obj) => obj is ulong other && (ulong)this == other;
+        public override bool Equals(object? obj) => obj is ulong other && (ulong)this == other;
         public override int GetHashCode() => unchecked((int)this ^ (int)((ulong)this >> 32));
         public override string ToString() => Number.FormatUInt64((ulong)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)this, false, 64, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)this, false, 64, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)this, false, 64, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct IntPtr : IEquatable<nint>, IComparable<nint>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is nint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type IntPtr.");
+        public int CompareTo(object? obj) => obj is nint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type IntPtr.");
 
         public static nint Abs(nint value) => Math.Abs(value);
 
@@ -216,19 +217,19 @@ namespace System
             return (quotient, left - quotient * right);
         }
 
-        public override bool Equals(object obj) => obj is nint other && (nint)this == other;
+        public override bool Equals(object? obj) => obj is nint other && (nint)this == other;
         public override int GetHashCode() => unchecked((int)(long)(nint)this ^ (int)((long)(nint)this >> 32));
         public override string ToString() => Number.FormatInt64((nint)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(long)(nint)this, true, sizeof(nint) * 8, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(long)(nint)this, true, sizeof(nint) * 8, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(long)(nint)this, true, sizeof(nint) * 8, destination, out charsWritten, format, provider);
     }
 
     public unsafe partial struct UIntPtr : IEquatable<nuint>, IComparable<nuint>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is nuint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UIntPtr.");
+        public int CompareTo(object? obj) => obj is nuint other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type UIntPtr.");
 
         public bool Equals(nuint other) => (nuint)this == other;
         public int CompareTo(nuint other) => (nuint)this < other ? -1 : (nuint)this > other ? 1 : 0;
@@ -239,13 +240,13 @@ namespace System
             get => sizeof(nuint);
         }
 
-        public override bool Equals(object obj) => obj is nuint other && (nuint)this == other;
+        public override bool Equals(object? obj) => obj is nuint other && (nuint)this == other;
         public override int GetHashCode() => unchecked((int)(ulong)(nuint)this ^ (int)((ulong)(nuint)this >> 32));
         public override string ToString() => Number.FormatUInt64((nuint)this);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.IntegerToString((ulong)(nuint)this, false, sizeof(nuint) * 8, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.IntegerToString((ulong)(nuint)this, false, sizeof(nuint) * 8, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatInteger((ulong)(nuint)this, false, sizeof(nuint) * 8, destination, out charsWritten, format, provider);
     }
 
@@ -257,7 +258,7 @@ namespace System
     public unsafe partial struct Single : IEquatable<float>, IComparable<float>, IComparable, ISpanFormattable,
         System.Numerics.Tensors.IFloatTensorElement
     {
-        public int CompareTo(object obj) => obj is float other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Single.");
+        public int CompareTo(object? obj) => obj is float other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Single.");
 
         public const float MinValue = -3.40282347E+38f;
         public const float MaxValue = 3.40282347E+38f;
@@ -302,7 +303,7 @@ namespace System
             return 1;
 
         }
-        public override bool Equals(object obj) => obj is float other && Equals(other);
+        public override bool Equals(object? obj) => obj is float other && Equals(other);
         // As .NET: every NaN hashes alike, and so do 0 and -0, since Equals
         // says they're equal. (bits - 1) wraps both zeros above infinity.
         public override int GetHashCode()
@@ -312,15 +313,15 @@ namespace System
                 bits &= 0x7F800000;
             return (int)bits;
         }
-        public override string ToString() => ToString((string)null);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider)
+        public override string ToString() => ToString((string?)null);
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider)
         {
             float value = (float)this;
             return Number.IeeeToString(*(uint*)&value, 23, 8, 9, format, provider);
         }
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
         {
             float value = (float)this;
             return Number.TryFormatIeee(*(uint*)&value, 23, 8, 9, destination, out charsWritten, format, provider);
@@ -329,7 +330,7 @@ namespace System
 
     public unsafe partial struct Double : IEquatable<double>, IComparable<double>, IComparable, ISpanFormattable
     {
-        public int CompareTo(object obj) => obj is double other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Double.");
+        public int CompareTo(object? obj) => obj is double other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Double.");
 
         public const double MinValue = -1.7976931348623157E+308;
         public const double MaxValue = 1.7976931348623157E+308;
@@ -374,7 +375,7 @@ namespace System
             return 1;
 
         }
-        public override bool Equals(object obj) => obj is double other && Equals(other);
+        public override bool Equals(object? obj) => obj is double other && Equals(other);
         // As .NET: every NaN hashes alike, and so do 0 and -0 (see float's).
         public override int GetHashCode()
         {
@@ -383,15 +384,15 @@ namespace System
                 bits &= 0x7FF0000000000000;
             return unchecked((int)bits ^ (int)(bits >> 32));
         }
-        public override string ToString() => ToString((string)null);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider)
+        public override string ToString() => ToString((string?)null);
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider)
         {
             double value = (double)this;
             return Number.IeeeToString(*(ulong*)&value, 52, 11, 17, format, provider);
         }
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
         {
             double value = (double)this;
             return Number.TryFormatIeee(*(ulong*)&value, 52, 11, 17, destination, out charsWritten, format, provider);

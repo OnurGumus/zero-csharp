@@ -250,7 +250,7 @@ Give the class an `int Id` and key by that: `RefDict<int, T>` to find the object
 
 <!-- sample: samples/Collections.cs refdict -->
 ```csharp
-var byId = RefDict<int, string>.Create(arena);
+var byId = RefDict<int, string?>.Create(arena);
 byId.Set(7, "seven");
 byId.Set(3, Str.Format(arena, $"three is {3}"));
 byId.Set(9, null);

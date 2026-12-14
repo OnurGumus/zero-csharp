@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics.X86;
@@ -89,7 +90,7 @@ namespace System.Runtime
 #endif
         }
 
-        internal static string Format(Exception exception)
+        internal static string? Format(Exception exception)
         {
             nint* state = (nint*)Buffer(exception);
             nuint* buffer = (nuint*)state;

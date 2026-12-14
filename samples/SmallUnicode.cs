@@ -48,7 +48,7 @@ public static class Program
     static bool s_never;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string Opaque(string text) => s_never ? null : text;
+    static string Opaque(string text) => s_never ? null! : text;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static char Opaque(char c) => s_never ? 'x' : c;

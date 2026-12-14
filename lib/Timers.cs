@@ -49,6 +49,7 @@
 // - StackSize, the size of the timer's fiber's stack, is new on both.
 // - Not on WebAssembly, which has no fibers.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -336,8 +337,8 @@ namespace System.Timers
     {
         sealed class Engine : TimerFiber
         {
-            internal Timer Owner;
-            protected override void Tick() => Owner.Fire();
+            internal Timer? Owner;
+            protected override void Tick() => Owner!.Fire();
         }
 
         readonly Engine _engine = new Engine();
@@ -345,10 +346,10 @@ namespace System.Timers
         double _interval = 100;
         bool _autoReset = true;
         bool _disposed;
-        ElapsedEventHandler[] _handlers;
+        ElapsedEventHandler[]? _handlers;
         int _handlerCount;
         [ScopeSafe("made on the timer's own fiber, which is work the program started and must end inside the scope that started it", nameof(Fire))]
-        ElapsedEventArgs _args;
+        ElapsedEventArgs? _args;
 
         /// <summary>A timer with an interval of 100 ms, stopped.</summary>
         public Timer() => _engine.Owner = this;
@@ -430,7 +431,7 @@ namespace System.Timers
                 // removes one doesn't change the list being called.
                 var handlers = new ElapsedEventHandler[_handlerCount + 1];
                 for (int i = 0; i < _handlerCount; i++)
-                    handlers[i] = _handlers[i];
+                    handlers[i] = _handlers![i];
                 handlers[_handlerCount] = value;
                 _handlers = handlers;
                 _handlerCount++;
@@ -440,7 +441,7 @@ namespace System.Timers
                 // The last one added goes first, as with .NET's delegates.
                 for (int i = _handlerCount - 1; i >= 0; i--)
                 {
-                    if ((object)_handlers[i] != value)
+                    if ((object)_handlers![i] != value)
                         continue;
                     var handlers = new ElapsedEventHandler[_handlerCount - 1];
                     for (int j = 0, k = 0; j < _handlerCount; j++)
@@ -484,10 +485,10 @@ namespace System.Timers
         {
             _args ??= new ElapsedEventArgs();
             _args._unixMilliseconds = Clock.UnixMilliseconds;
-            ElapsedEventHandler[] handlers = _handlers;
+            ElapsedEventHandler[]? handlers = _handlers;
             int count = _handlerCount;
             for (int i = 0; i < count; i++)
-                handlers[i](this, _args);
+                handlers![i](this, _args);
         }
     }
 }
@@ -495,7 +496,7 @@ namespace System.Timers
 namespace System.Threading
 {
     /// <summary>What a System.Threading.Timer calls, with the state it was given.</summary>
-    public delegate void TimerCallback(object state);
+    public delegate void TimerCallback(object? state);
 
     /// <summary>The value that means "never" for a timer's due time or period.</summary>
     public static class Timeout
@@ -515,8 +516,8 @@ namespace System.Threading
     {
         sealed class Engine : TimerFiber
         {
-            internal Timer Owner;
-            protected override void Tick() => Owner._callback(Owner._state);
+            internal Timer? Owner;
+            protected override void Tick() => Owner!._callback(Owner._state);
         }
 
         // Timer's largest due time and period, as in .NET: 2^32 - 2 ms.
@@ -524,7 +525,7 @@ namespace System.Threading
 
         readonly Engine _engine = new Engine();
         readonly TimerCallback _callback;
-        readonly object _state;
+        readonly object? _state;
         bool _disposed;
 
         /// <summary>A stopped timer, whose state is the timer itself. Change starts it.</summary>
@@ -535,16 +536,16 @@ namespace System.Threading
         /// A timer that calls <paramref name="callback"/>(<paramref name="state"/>)
         /// <paramref name="dueTime"/> ms from now, then every <paramref name="period"/> ms.
         /// </summary>
-        public Timer(TimerCallback callback, object state, int dueTime, int period)
+        public Timer(TimerCallback callback, object? state, int dueTime, int period)
             : this(callback, state, (long)dueTime, (long)period) { }
 
-        public Timer(TimerCallback callback, object state, uint dueTime, uint period)
+        public Timer(TimerCallback callback, object? state, uint dueTime, uint period)
             : this(callback, state, Unsigned(dueTime), Unsigned(period)) { }
 
-        public Timer(TimerCallback callback, object state, TimeSpan dueTime, TimeSpan period)
+        public Timer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
             : this(callback, state, Milliseconds(dueTime, nameof(dueTime)), Milliseconds(period, nameof(period))) { }
 
-        public Timer(TimerCallback callback, object state, long dueTime, long period)
+        public Timer(TimerCallback callback, object? state, long dueTime, long period)
         {
             if (callback == null)
                 throw new ArgumentNullException(nameof(callback));

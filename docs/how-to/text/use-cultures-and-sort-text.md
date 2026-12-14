@@ -64,7 +64,7 @@ Indonesian, Vietnamese and Malay, in their main countries, and their neutral cul
 CultureInfo german = new CultureInfo("de-DE");
 Check("a culture from the table", german.EnglishName == "German (Germany)"
     && 1234.5.ToString("N1", german) == "1.234,5");
-string message = Thrown(() => new CultureInfo("@@"));
+string? message = Thrown(() => new CultureInfo("@@"));
 Check("a name it doesn't know throws", message == "Culture is not supported."
     + " (Parameter 'name')\n@@ is an invalid culture identifier.");
 ```

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -202,7 +203,7 @@ namespace System
         public override int GetHashCode() =>
             _a ^ ((ushort)_b | _c << 16) ^ (_d | _e << 8 | _f << 16 | _g << 24) ^ (_h | _i << 8 | _j << 16 | _k << 24);
 
-        public override bool Equals(object o) => o is Guid g && Equals(g);
+        public override bool Equals(object? o) => o is Guid g && Equals(g);
 
         public bool Equals(Guid g) =>
             _a == g._a && _b == g._b && _c == g._c && _d == g._d && _e == g._e && _f == g._f
@@ -211,7 +212,7 @@ namespace System
         public static bool operator ==(Guid a, Guid b) => a.Equals(b);
         public static bool operator !=(Guid a, Guid b) => !a.Equals(b);
 
-        public int CompareTo(object value)
+        public int CompareTo(object? value)
         {
             if (value == null)
                 return 1;
@@ -246,10 +247,10 @@ namespace System
 
         public override string ToString() => ToString(null, null);
 
-        public string ToString(string format) => ToString(format, null);
+        public string ToString(string? format) => ToString(format, null);
 
         // The provider is ignored, as in .NET.
-        public string ToString(string format, IFormatProvider provider)
+        public string ToString(string? format, IFormatProvider? provider)
         {
             int code = format == null ? 36 : FormattedLength(Number.AsSpan(format));
             string result = string.Allocate(code & 0xFF);
@@ -270,7 +271,7 @@ namespace System
             return true;
         }
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
             => TryFormat(destination, out charsWritten, format);
 
         public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format = default)
@@ -386,11 +387,11 @@ namespace System
             return p.ToGuid();
         }
 
-        public static Guid Parse(string s, IFormatProvider provider) => Parse(s);
-        public static Guid Parse(ReadOnlySpan<char> s, IFormatProvider provider) => Parse(s);
-        public static Guid Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text);
+        public static Guid Parse(string s, IFormatProvider? provider) => Parse(s);
+        public static Guid Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s);
+        public static Guid Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider) => Parse(utf8Text);
 
-        public static bool TryParse(string input, out Guid result)
+        public static bool TryParse(string? input, out Guid result)
         {
             if (input == null)
             {
@@ -416,9 +417,9 @@ namespace System
             return ok;
         }
 
-        public static bool TryParse(string s, IFormatProvider provider, out Guid result) => TryParse(s, out result);
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out Guid result) => TryParse(s, out result);
-        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out Guid result) => TryParse(utf8Text, out result);
+        public static bool TryParse(string? s, IFormatProvider? provider, out Guid result) => TryParse(s, out result);
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out Guid result) => TryParse(s, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider, out Guid result) => TryParse(utf8Text, out result);
 
         public static Guid ParseExact(string input, string format)
         {

@@ -9,6 +9,7 @@
 // Nothing here throws over what the other end sends: a bad record sets
 // Error and an alert to send back, and SslStream decides what to do.
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -84,8 +85,8 @@ internal static class TlsKeys
 /// <summary>One direction's record protection: the AEAD, its IV and the sequence number.</summary>
 internal sealed class TlsCipher : IDisposable
 {
-    readonly AesGcm _aes;
-    readonly ChaCha20Poly1305 _chacha;
+    readonly AesGcm? _aes;
+    readonly ChaCha20Poly1305? _chacha;
     readonly ushort _suite;
     Bytes12 _iv;
     ulong _sequence;
@@ -112,7 +113,7 @@ internal sealed class TlsCipher : IDisposable
         if (_chacha != null)
             _chacha.Rekey(key);
         else
-            _aes.Rekey(key);
+            _aes!.Rekey(key);
         CryptographicOperations.ZeroMemory(key);
         TlsKeys.ExpandLabel(suite, trafficSecret, "iv"u8, ReadOnlySpan<byte>.Empty, _iv);
         _sequence = 0;
@@ -135,7 +136,7 @@ internal sealed class TlsCipher : IDisposable
         if (_chacha != null)
             _chacha.Encrypt(nonce, text, text, tag, header);
         else
-            _aes.Encrypt(nonce, text, text, tag, header);
+            _aes!.Encrypt(nonce, text, text, tag, header);
     }
 
     internal bool Open(Span<byte> text, ReadOnlySpan<byte> tag, ReadOnlySpan<byte> header)
@@ -144,7 +145,7 @@ internal sealed class TlsCipher : IDisposable
         Nonce(nonce);
         return _chacha != null
             ? _chacha.TryDecrypt(nonce, text, tag, text, header)
-            : _aes.TryDecrypt(nonce, text, tag, text, header);
+            : _aes!.TryDecrypt(nonce, text, tag, text, header);
     }
 
     public void Dispose()
@@ -218,15 +219,15 @@ internal sealed class TlsRecordLayer : IDisposable
     const int TagSize = 16;
 
     readonly Stream _inner;
-    TlsCipher _read, _write;
+    TlsCipher? _read, _write;
     readonly byte[] _in = new byte[HeaderSize + MaxPlaintext + 256];
-    byte[] _out;
+    byte[]? _out;
 
     /// <summary>The first ClientHello's record says TLS 1.0 (0x0301), as RFC 8446 suggests.</summary>
     internal bool FirstRecord = true;
 
     /// <summary>Why the last Read failed, and the alert to send for it.</summary>
-    internal string Error;
+    internal string? Error;
     internal byte ErrorAlert;
 
     /// <summary>
@@ -234,7 +235,7 @@ internal sealed class TlsRecordLayer : IDisposable
     /// failed). The other end can't read anything sealed after it, so every
     /// later write is dropped too.
     /// </summary>
-    internal string WriteError;
+    internal string? WriteError;
 
     internal TlsRecordLayer(Stream inner) { _inner = inner; }
 

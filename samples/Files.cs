@@ -63,7 +63,7 @@ public static class Program
 
         // docs:try
         // In an arena, and without throwing: false if it couldn't.
-        if (File.TryReadAllText(arena, Path, out string text))
+        if (File.TryReadAllText(arena, Path, out string? text))
             Console.WriteLine($"{text.Length} chars in the arena");
         if (!File.TryWriteAllText("nodir.tmp/x.tmp", "x"))
             Console.WriteLine("no directory nodir.tmp to write in");
@@ -82,12 +82,12 @@ public static class Program
         raw[0] = 0xFF; // never part of UTF-8
         " ok\n"u8.CopyTo(raw.Slice(1));
         Check("TryWriteAllBytes", File.TryWriteAllBytes(Path, raw));
-        Check("bytes that aren't UTF-8 read as U+FFFD", File.TryReadAllText(arena, Path, out string bad) && bad == "� ok\n");
+        Check("bytes that aren't UTF-8 read as U+FFFD", File.TryReadAllText(arena, Path, out string? bad) && bad == "� ok\n");
         Check("ReadAllText: U+FFFD too", File.ReadAllText(Path) == "� ok\n");
 
-        Check("an empty file", File.TryWriteAllText(Path, "") && File.TryReadAllText(arena, Path, out string empty) && empty.Length == 0);
+        Check("an empty file", File.TryWriteAllText(Path, "") && File.TryReadAllText(arena, Path, out string? empty) && empty.Length == 0);
         Check("an empty file: ReadAll*", File.ReadAllText(Path) == "" && File.ReadAllBytes(Path).Length == 0 && File.ReadAllLines(Path).Length == 0);
-        File.WriteAllText(Path, (string)null);
+        File.WriteAllText(Path, (string?)null);
         Check("WriteAllText of null: empty", File.ReadAllBytes(Path).Length == 0);
 
         Check("TryAppendAllText", File.TryAppendAllText(Path, "a") && File.TryAppendAllText(Path, "b") && File.ReadAllText(Path) == "ab");
@@ -109,15 +109,15 @@ public static class Program
         // UTF-32, and isn't part of the text.
         File.WriteAllBytes(Path, new byte[] { 0xEF, 0xBB, 0xBF, (byte)'h', (byte)'i' });
         Check("UTF-8 mark", File.ReadAllText(Path) == "hi" && File.ReadAllLines(Path)[0] == "hi"
-            && File.TryReadAllText(arena, Path, out string marked) && marked == "hi");
+            && File.TryReadAllText(arena, Path, out string? marked) && marked == "hi");
         File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE, (byte)'h', 0, (byte)'i', 0, 0x00, 0xD8, (byte)'x' });
         Check("UTF-16 little-endian", File.ReadAllText(Path) == "hi\uFFFD\uFFFD"
-            && File.TryReadAllText(arena, Path, out string little) && little == "hi\uFFFD\uFFFD");
+            && File.TryReadAllText(arena, Path, out string? little) && little == "hi\uFFFD\uFFFD");
         File.WriteAllBytes(Path, new byte[] { 0xFE, 0xFF, 0, (byte)'h', 0xD8, 0x3D, 0xDE, 0x00, 0xDC, 0x00 });
         Check("UTF-16 big-endian", File.ReadAllText(Path) == "h\U0001F600\uFFFD");
         File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE, 0, 0, 0x00, 0xF6, 0x01, 0, 0, 0, 0x11, 0, 0x41, 0, 0, 0, 0x41 });
         Check("UTF-32 little-endian", File.ReadAllText(Path) == "\U0001F600\uFFFDA\uFFFD"
-            && File.TryReadAllText(arena, Path, out string wide) && wide == "\U0001F600\uFFFDA\uFFFD");
+            && File.TryReadAllText(arena, Path, out string? wide) && wide == "\U0001F600\uFFFDA\uFFFD");
         File.WriteAllBytes(Path, new byte[] { 0, 0, 0xFE, 0xFF, 0, 0, 0, 0x41 });
         Check("UTF-32 big-endian", File.ReadAllText(Path) == "A");
         File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE });
@@ -171,7 +171,7 @@ public static class Program
         unsafe { input.Close(); } // SAFETY: input isn't used after this.
         // docs:end
 
-        Check("Seek and Write overwrite in place", File.TryReadAllText(arena, Path, out string text) && text == "0123--6789abcdef");
+        Check("Seek and Write overwrite in place", File.TryReadAllText(arena, Path, out string? text) && text == "0123--6789abcdef");
 
         File again = File.OpenRead(Path.AsSpan());
         Check("Position starts at 0", again.Position == 0);
@@ -194,7 +194,7 @@ public static class Program
         File missing = File.OpenRead(Path.AsSpan());
         Check("OpenRead of a missing file isn't open", !missing.IsOpen);
         Check("reading a file that isn't open", missing.Read(stackalloc byte[4]) == 0 && missing.Position == -1 && missing.Length == -1);
-        Check("TryReadAllText of a missing file", !File.TryReadAllText(arena, Path, out string none) && none == null);
+        Check("TryReadAllText of a missing file", !File.TryReadAllText(arena, Path, out string? none) && none == null);
         Check("an empty path", !File.OpenRead("".AsSpan()).IsOpen && !File.Exists(""));
         Section("missing files");
     }

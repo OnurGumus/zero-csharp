@@ -298,7 +298,7 @@ giving an exception to match. Handle only the missing file and pass other failur
 
 <!-- sample: samples/FirstPort.cs catch-run -->
 ```csharp
-Exception error = Catch.Run(static () =>
+Exception? error = Catch.Run(static () =>
     Console.Write(Report(Missing, 3)));
 if (error is FileNotFoundException)
     Console.WriteLine($"no report: {Missing} isn't there");

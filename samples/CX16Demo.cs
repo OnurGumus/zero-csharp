@@ -42,7 +42,7 @@ public static class Program
 
     // The checks look at the screen, so their report waits until the screen
     // has been cleared: a failed check's name is kept, not printed.
-    static string s_firstFailure;
+    static string? s_firstFailure;
 
     static void Check(string name, bool ok)
     {
