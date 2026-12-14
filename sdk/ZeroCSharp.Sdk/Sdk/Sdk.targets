@@ -433,6 +433,33 @@
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'));$([System.IO.Path]::GetDirectoryName('$(ZeroBflatOutput)'))" />
     <!-- The arguments as a response file: cmd.exe (Exec on Windows) stops at
          8191 characters, which a project's full source paths can pass. -->
+    <!-- ELF has already resolved local calls in the object file. Use
+         a guarded call in a private IL copy when Clang can vectorize it.
+         Keep the normal response file intact for incremental builds. -->
+    <PropertyGroup Condition="'$(_ZeroLinuxLoops)' == 'true'">
+      <_ZeroLinuxEntry>$(ZeroFSharpEntrySource)</_ZeroLinuxEntry>
+      <_ZeroLinuxAssembly>$(AssemblyName)</_ZeroLinuxAssembly>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_ZeroLinuxLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp'">
+      <_ZeroLinuxEntry>$(_ZeroLoopDir)Entry.cs</_ZeroLinuxEntry>
+      <_ZeroLinuxAssembly>$(AssemblyName).Numeric</_ZeroLinuxAssembly>
+      <_ZeroLinuxIlArgs>@(_ZeroLoopArg->'%(Prefix)%(Identity)', ' ') --stdlib:none -O -d LINUX -d $(_ZeroLoopArch.ToUpperInvariant()) -d ZERO_LINUX_LOOPS</_ZeroLinuxIlArgs>
+      <_ZeroLinuxOptions>&quot;$(ZeroBflatExe)&quot; &quot;$(_ZeroLoopDir)il.args&quot;</_ZeroLinuxOptions>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(_ZeroLinuxIlArgs)' != ''" File="$(_ZeroLoopDir)il.args" Overwrite="true" Lines="$(_ZeroLinuxIlArgs)" />
+    <Exec Condition="'$(_ZeroLinuxLoops)' == 'true'" Command="$(_ZeroBitcode) linux-loops $(_ZeroLoopArch) &quot;@(IntermediateAssembly)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroLinuxOptions)" />
+    <ItemGroup Condition="'$(_ZeroLinuxLoops)' == 'true'">
+      <_ZeroLinuxArg Include="@(_ZeroArg)" Exclude="@(_ZeroLinuxSource)" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(_ZeroLinuxLoops)' == 'true' and Exists('$(_ZeroLoopDir)loop.o')">
+      <_ZeroComptimeAssemblyName>$(_ZeroLinuxAssembly)</_ZeroComptimeAssemblyName>
+      <ZeroNativeArgs>&quot;$(_ZeroLinuxEntry)&quot; -r &quot;$(_ZeroLoopDir)$(_ZeroLinuxAssembly).dll&quot; --ldflags &quot;$(_ZeroLoopDir)loop.o&quot; @(_ZeroLinuxArg->'%(Prefix)%(Identity)', ' ')</ZeroNativeArgs>
+      <ZeroNativeArgsFile>$(_ZeroLoopDir)native.args</ZeroNativeArgsFile>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(_ZeroLinuxLoops)' == 'true' and Exists('$(_ZeroLoopDir)loop.o')" File="$(ZeroNativeArgsFile)" Overwrite="true" Lines="$(ZeroNativeArgs)" />
+    <ItemGroup Condition="'$(_ZeroLinuxLoops)' == 'true'">
+      <FileWrites Include="$(_ZeroLoopDir)**/*" />
+    </ItemGroup>
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <!-- The output is kept, to explain one failure ILC reports in its own
          terms (ZERO015) and for the [Comptime] check (ZERO017); bflat's errors
@@ -497,12 +524,12 @@
          put in a program for the simulator: zero-bitcode marks it as built for
          the simulator. -->
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) macho-platform &quot;$(ZeroNativeObject)&quot; ios-simulator $(ZeroIosMinimum)" Condition="'$(ZeroTarget)' == 'iossimulator-arm64'" />
-    <PropertyGroup Condition="'@(_ZeroLoopArg)' != ''">
+    <PropertyGroup Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''">
       <_ZeroLoopArgs>@(_ZeroLoopArg->'%(Prefix)%(Identity)', ' ') --stdlib:none -O -d MACOS -d ARM64</_ZeroLoopArgs>
     </PropertyGroup>
-    <WriteLinesToFile Condition="'@(_ZeroLoopArg)' != ''" File="$(ZeroNativeObject).args" Overwrite="true" Lines="$(_ZeroLoopArgs)" />
+    <WriteLinesToFile Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''" File="$(ZeroNativeObject).args" Overwrite="true" Lines="$(_ZeroLoopArgs)" />
     <PropertyGroup>
-      <_ZeroLoopOptions Condition="'@(_ZeroLoopArg)' != ''">&quot;$(ZeroBflatExe)&quot; &quot;$(ZeroNativeObject).args&quot;</_ZeroLoopOptions>
+      <_ZeroLoopOptions Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''">&quot;$(ZeroBflatExe)&quot; &quot;$(ZeroNativeObject).args&quot;</_ZeroLoopOptions>
     </PropertyGroup>
     <Exec Condition="'$(_ZeroMacLoops)' == 'true'" Command="$(_ZeroBitcode) mac-loops &quot;$(ZeroNativeObject)&quot; &quot;@(IntermediateAssembly)&quot; clang $(_ZeroLoopOptions)" />
     <PropertyGroup>
@@ -1403,6 +1430,7 @@
       <ZeroNativeArgsFile Condition="'$(ZeroTargetFolder)' != ''">$(IntermediateOutputPath)zero-native.$(ZeroTarget).args</ZeroNativeArgsFile>
       <!-- macOS: bflat's object, then ld64.lld's command line. -->
       <ZeroNativeObject>$(IntermediateOutputPath)zero-native.$(ZeroTarget).o</ZeroNativeObject>
+      <_ZeroLinuxLoops Condition="('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'linux-x64') and '$(ZeroOptimizeFor)' == 'Speed' and '$(ZeroNativeLibrary)' != 'true'">true</_ZeroLinuxLoops>
       <_ZeroMacLoops Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroHostRid)' == 'osx-arm64' and '$(ZeroOptimizeFor)' == 'Speed' and '$(ZeroNativeLibrary)' != 'true' and Exists('/usr/bin/clang')">true</_ZeroMacLoops>
       <!-- The name bflat gives the assembly it compiles (its output file's), for the [Comptime] check. -->
       <_ZeroComptimeAssemblyName>$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBflatOutput)'))</_ZeroComptimeAssemblyName>
@@ -1442,6 +1470,7 @@
       <!-- F#: the C# entry program, the F# IL, and zerocore under its own name. -->
       <_ZeroArg Include="&quot;$([System.IO.Path]::GetFullPath('$(ZeroFSharpEntrySource)'))&quot;" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <_ZeroArg Include="@(IntermediateAssembly->'-r &quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'FSharp'" />
+      <_ZeroLinuxSource Include="@(_ZeroArg)" Condition="'$(_ZeroLinuxLoops)' == 'true'" />
       <_ZeroArg Include="-r &quot;$(_ZeroNativeCoreLib)&quot;" />
       <_ZeroArg Include="-r &quot;%(Reference.Identity)&quot;" Condition="'%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'System.Private.CoreLib'" />
       <_ZeroArg Include="@(ZeroLibraryReference->'-r &quot;%(FullPath)&quot;')" />
@@ -1457,7 +1486,7 @@
       </_ZeroArg>
       <!-- Preserve the C# sources, references and language options for
            build-il. Native-only bflat options start below. -->
-      <_ZeroLoopArg Include="@(_ZeroArg)" Condition="'$(_ZeroMacLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '%(_ZeroArg.Identity)' != '--stdlib:none --no-reflection'" />
+      <_ZeroLoopArg Include="@(_ZeroArg)" Condition="('$(_ZeroMacLoops)' == 'true' or '$(_ZeroLinuxLoops)' == 'true') and '$(ZeroLanguage)' == 'CSharp' and '%(_ZeroArg.Identity)' != '--stdlib:none --no-reflection'" />
       <_ZeroDllImport Include="libc;libm.so.6;$(ZeroDllImports);@(ZeroResolvedLinkLibrary->'%(DllImport)')" KeepDuplicates="false" />
       <_ZeroArg Include="@(_ZeroDllImport->'-i %(Identity)', ' ')" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- C libraries (ZeroLinkLibrary), where bflat links; macOS's go to ld64.lld below. -->
@@ -1595,6 +1624,19 @@
       <ZeroLinkArgs>@(_ZeroLinkArg, ' ')</ZeroLinkArgs>
     </PropertyGroup>
     <!-- The command line is an input too: changing a flag rebuilds. -->
+    <PropertyGroup Condition="'$(_ZeroLinuxLoops)' == 'true'">
+      <_ZeroLoopDir>$(IntermediateOutputPath)$(ZeroTarget)/loops/</_ZeroLoopDir>
+      <_ZeroLoopArch>$(ZeroTarget.Substring(6))</_ZeroLoopArch>
+      <_ZeroLoopClang>$(ZeroClang)</_ZeroLoopClang>
+      <_ZeroLoopClang Condition="'$(_ZeroLoopClang)' == ''">clang</_ZeroLoopClang>
+    </PropertyGroup>
+    <MakeDir Condition="'$(_ZeroLinuxLoops)' == 'true'" Directories="$(_ZeroLoopDir)" />
+    <WriteLinesToFile Condition="'$(_ZeroLinuxLoops)' == 'true'" File="$(_ZeroLoopDir)clang.txt"
+                      Lines="$(_ZeroLoopClang)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup Condition="'$(_ZeroLinuxLoops)' == 'true'">
+      <ZeroNativeInput Include="$(_ZeroLoopDir)clang.txt" />
+      <FileWrites Include="$(_ZeroLoopDir)**/*" />
+    </ItemGroup>
     <WriteLinesToFile File="$(ZeroNativeArgsFile)" Lines="$(ZeroNativeArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(ZeroLinkArgsFile)" Lines="$([MSBuild]::Escape('$(ZeroLinkArgs)'))" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Condition="'$(_ZeroApple)' == 'true'" />

@@ -1001,22 +1001,68 @@ compile_sample() {
     fi
 }
 
+# On a Mac bflat runs in Docker, while dotnet and Clang run on the
+# host. Keep the candidate IL and the optimized files under bin/.
+build_linux_loop_il() {
+    local name dir
+    check_bflat
+    build_core "$CORE"
+    build_lib
+    for name in "$@"; do
+        dir="bin/linux-$BFLAT_ARCH/loops/$name"
+        mkdir -p "$dir"
+        # shellcheck disable=SC2046
+        "$BFLAT_DIR/bflat" build-il $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") \
+            -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" -O -d LINUX -d "$(echo "$BFLAT_ARCH" | tr a-z A-Z)" \
+            -d ZERO_LINUX_LOOPS -o "$dir/$name.Numeric.dll"
+    done
+}
+
+prepare_linux_loops() {
+    local name dir root="bin/linux-$BFLAT_ARCH/loops" candidates=() sources=()
+    for name in "$@"; do
+        rm -f "$root/$name/optimized/loop.o"
+    done
+    if [ -n "${BFLAT_EXTRA_FLAGS:-}" ] || [ ! -f bin/tools/zero-bitcode/zero-bitcode.dll ] ||
+            ! command -v clang >/dev/null; then return; fi
+    for name in "$@"; do
+        # shellcheck disable=SC2207
+        sources=($(sample_sources "$name"))
+        if grep -qF Sqrt "${sources[@]}" && grep -qw struct "${sources[@]}" && grep -qw double "${sources[@]}"; then
+            candidates+=("$name")
+        fi
+    done
+    if [ "${#candidates[@]}" -eq 0 ]; then return; fi
+    run linux-loop-il "${candidates[@]}"
+    for name in "${candidates[@]}"; do
+        dir="$root/$name"
+        zero_bitcode linux-loops "$BFLAT_ARCH" "$dir/$name.Numeric.dll" "$dir/optimized" clang
+    done
+}
+
 build_native() {
-    local name
+    local name dir sources=()
     check_bflat
     build_core "$CORE"
     build_core_native
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/$name"
+        dir="bin/linux-$BFLAT_ARCH/loops/$name/optimized"
+        if [ -s "$dir/loop.o" ]; then
+            sources=("$dir/Entry.cs" -r "$dir/$name.Numeric.dll" --ldflags "$dir/loop.o")
+        else
+            # shellcheck disable=SC2207
+            sources=($(sample_sources "$name"))
+        fi
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
-            compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
-            compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name"
         fi
@@ -2372,6 +2418,11 @@ if [ "${1:-}" = "--native-arm-bitcode" ]; then
     build_arm_bitcode "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-linux-loop-il" ]; then
+    shift
+    build_linux_loop_il "$@"
+    exit 0
+fi
 if [ "${1:-}" = "--native" ]; then
     shift
     build_native "$@"
@@ -2766,6 +2817,7 @@ case "$TARGET" in
         run wasm-link "$@" ;;
     native)
         build_trace_tool
+        prepare_linux_loops "$@"
         if [ "$(uname -s)" = Darwin ]; then in_container --native "$@"; else build_native "$@"; fi ;;
     mac)
         if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then

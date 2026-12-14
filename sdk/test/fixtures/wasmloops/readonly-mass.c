@@ -25,6 +25,10 @@ int main(void)
     fields[6] = 1.0;
     fields[13] = 2.0;
     if (mprotect(memory + page, page, PROT_READ) != 0) return 2;
+#ifdef __linux__
+    // The IL guard passes the payload directly on Linux.
+    array = (unsigned char *)fields;
+#endif
     zero_simd_wasmloops_NBodySample_Kernel__advance(array, 1);
     return fields[0] == 0.0002 && fields[7] == 0.9999 ? 0 : 3;
 }

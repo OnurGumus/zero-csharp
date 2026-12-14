@@ -4,10 +4,15 @@ This Apple Silicon experiment compiles `AdvanceScalar` from
 [`samples/NBody.cs`](../../samples/NBody.cs) or `Kernel.advance` from
 [`Kernel.fs`](Kernel.fs) into a native ARM64 function.
 
-For the standard native path, run `./build.sh --mac NBody` and then
+On Linux x64 and arm64, build with `./build.sh NBody` and run
+`bin/NBody 50000000`. With Clang available the build checks the loop
+for automatic vectorization. Use `bin/NBody 50000000 manual` for
+the explicit SIMD version.
+
+On Apple Silicon, run `./build.sh --mac NBody` and then
 `bin/mac/NBody 50000000`. Use `bin/mac/NBody 50000000 manual` for the
-explicit SIMD code. The standard macOS arm64 build and the SDK's native
-Release build on Apple Silicon lower eligible loops from managed IL and
+explicit SIMD code. The native builds and the SDK's speed-optimized
+Linux and macOS arm64 targets lower eligible loops from managed IL and
 use Clang to vectorize them. The WebAssembly build specializes loops in
 LLVM bitcode. Both retain the original method for other array lengths.
 
