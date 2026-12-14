@@ -1195,27 +1195,51 @@ internal ref struct RegexCompiler
             int min, max;
             int at = _pos;
             char c = _pattern[_pos];
-            if (c == '*') { min = 0; max = -1; _pos++; }
-            else if (c == '+') { min = 1; max = -1; _pos++; }
-            else if (c == '?') { min = 0; max = 1; _pos++; }
-            else if (c == '{' && TryParseCount(out min, out max)) { }
-            else break;
-
+            if (c != '*' && c != '+' && c != '?' && !(c == '{' && IsCount()))
+                break;
             if (quantified)
             {
                 Fail("nested quantifier", at, RegexParseError.NestedQuantifiersNotParenthesized, at + 1);
                 break;
             }
+            _pos++;
+            if (c == '{')
+            {
+                int first = _pos;
+                min = ReadCount();
+                if (_error != null)
+                    break;
+                int second = first;
+                max = min;
+                if (_pattern[_pos] == ',')
+                {
+                    second = ++_pos;
+                    max = _pattern[_pos] == '}' ? -1 : ReadCount();
+                    if (_error != null)
+                        break;
+                }
+                _pos++; // closing brace checked by IsCount
+                if (max >= 0 && min > max)
+                {
+                    int offset = !AtEnd && _pattern[_pos] == '?' ? _pos + 1 : _pos;
+                    Fail("{n,m} with n greater than m", at, RegexParseError.ReversedQuantifierRange, offset);
+                    break;
+                }
+                if (min > 100000 || max > 100000)
+                {
+                    Fail("count too large", min > 100000 ? first : second);
+                    break;
+                }
+            }
+            else
+            {
+                min = c == '+' ? 1 : 0;
+                max = c == '?' ? 1 : -1;
+            }
             Kind kind = At(atom).Kind;
             if (kind == Kind.Assert || (kind == Kind.Concat && At(atom).Child < 0))
             {
                 Fail("quantifier following nothing", at);
-                break;
-            }
-            if (max >= 0 && min > max)
-            {
-                int offset = !AtEnd && _pattern[_pos] == '?' ? _pos + 1 : _pos;
-                Fail("{n,m} with n greater than m", at, RegexParseError.ReversedQuantifierRange, offset);
                 break;
             }
             bool greedy = true;
@@ -1237,69 +1261,41 @@ internal ref struct RegexCompiler
         return atom;
     }
 
-    // {n}, {n,} or {n,m}. Anything else, as in .NET, is a literal {.
-    bool TryParseCount(out int min, out int max)
+    // Recognize {n}, {n,} or {n,m} before reading the numbers. A
+    // misplaced quantifier fails at the opening brace even for huge counts.
+    // Without a complete quantifier the opening brace is a literal.
+    bool IsCount()
     {
         int p = _pos + 1;
-        min = 0;
-        max = -1;
-        if (!ReadNumber(ref p, out min))
+        while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
+            p++;
+        if (p == _pos + 1)
             return false;
-        if (p < _pattern.Length && _pattern[p] == '}')
+        if (p < _pattern.Length && _pattern[p] == ',')
         {
-            max = min;
-            _pos = p + 1;
-            return true;
+            p++;
+            while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
+                p++;
         }
-        if (p >= _pattern.Length || _pattern[p] != ',')
-            return false;
-        p++;
-        if (p < _pattern.Length && _pattern[p] == '}')
-        {
-            _pos = p + 1;
-            return true;
-        }
-        if (!ReadNumber(ref p, out max) || p >= _pattern.Length || _pattern[p] != '}')
-            return false;
-        _pos = p + 1;
-        return true;
+        return p < _pattern.Length && _pattern[p] == '}';
     }
 
-    bool ReadNumber(ref int p, out int value)
+    // IsCount found the comma or closing brace after these digits.
+    int ReadCount()
     {
-        value = 0;
-        int start = p;
-        while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
+        int value = 0;
+        int start = _pos;
+        while (_pattern[_pos] >= '0' && _pattern[_pos] <= '9')
         {
-            int digit = _pattern[p++] - '0';
+            int digit = _pattern[_pos++] - '0';
             if (value > int.MaxValue / 10 || (value == int.MaxValue / 10 && digit > int.MaxValue % 10))
             {
-                // Only a complete quantifier can overflow in .NET. A run
-                // of digits followed by a literal is not a quantifier.
-                int end = p;
-                while (end < _pattern.Length && _pattern[end] >= '0' && _pattern[end] <= '9')
-                    end++;
-                if (start == _pos + 1 && end < _pattern.Length && _pattern[end] == ',')
-                {
-                    end++;
-                    while (end < _pattern.Length && _pattern[end] >= '0' && _pattern[end] <= '9')
-                        end++;
-                }
-                if (end < _pattern.Length && _pattern[end] == '}')
-                    Fail("count too large", start, RegexParseError.QuantifierOrCaptureGroupOutOfRange, p);
-                else
-                    Fail("count too large", start);
-                return false;
+                Fail("count too large", start, RegexParseError.QuantifierOrCaptureGroupOutOfRange, _pos);
+                return 0;
             }
             value = value * 10 + digit;
         }
-        // A limit of this engine, not a syntax error.
-        if (value > 100000)
-        {
-            Fail("count too large", start);
-            return false;
-        }
-        return p > start;
+        return value;
     }
 
     int ParseAtom()
@@ -1323,6 +1319,7 @@ internal ref struct RegexCompiler
             case '*':
             case '+':
             case '?':
+            case '{' when IsCount():
                 Fail("quantifier following nothing", _pos, RegexParseError.QuantifierAfterNothing, _pos + 1);
                 return NewNode(Kind.Empty);
             default:
@@ -1348,7 +1345,9 @@ internal ref struct RegexCompiler
             }
             if ((kind == '<' || kind == '\'') && !lookbehind)
                 return ParseGroupName(open, kind == '<' ? '>' : '\'');
-            if (kind == '=' || kind == '!' || lookbehind)
+            if (kind == ')')
+                Fail("this kind of group isn't supported", open, RegexParseError.QuantifierAfterNothing, _pos + 1);
+            else if (kind == '=' || kind == '!' || lookbehind)
                 Fail("lookaround isn't supported", open);
             else if (kind == '>' || kind == '(' || kind == '#' || kind == '-' || kind == '+'
                 || "imnsxIMNSX".AsSpan().IndexOf(kind) >= 0)
@@ -1457,6 +1456,28 @@ internal ref struct RegexCompiler
         return CharNode(literal);
     }
 
+    // Property classes are outside our subset. Diagnose a malformed
+    // escape first, even when it appears after the dash in a range.
+    void FailProperty(int at, bool rangeEnd)
+    {
+        int p = at + 2; // just past \p or \P
+        if (_pattern.Length - p < 3)
+            Fail("unrecognized escape", at, RegexParseError.InvalidUnicodePropertyEscape, p);
+        else if (_pattern[p++] != '{')
+            Fail("unrecognized escape", at, RegexParseError.MalformedUnicodePropertyEscape, p);
+        else
+        {
+            while (p < _pattern.Length && (IsNameChar(_pattern[p]) || _pattern[p] == '-'))
+                p++;
+            if (p == _pattern.Length || _pattern[p++] != '}')
+                Fail("unrecognized escape", at, RegexParseError.InvalidUnicodePropertyEscape, p);
+            else if (rangeEnd)
+                Fail("unrecognized escape", at, RegexParseError.ShorthandClassInCharacterRange, at + 2);
+            else
+                Fail("unrecognized escape", at);
+        }
+    }
+
     // After a \ (at points at it, _pos at the next character): a character
     // escape. Fails for a letter or digit that isn't one.
     char ParseCharEscape(int at)
@@ -1478,12 +1499,7 @@ internal ref struct RegexCompiler
                 Fail("unrecognized escape", at);
                 return c;
             case 'p': case 'P':
-                if (_pattern.Length - _pos < 3)
-                    Fail("unrecognized escape", at, RegexParseError.InvalidUnicodePropertyEscape, _pos);
-                else if (_pattern[_pos] != '{')
-                    Fail("unrecognized escape", at, RegexParseError.MalformedUnicodePropertyEscape, _pos + 1);
-                else
-                    Fail("unrecognized escape", at); // Unicode properties aren't supported.
+                FailProperty(at, rangeEnd: false);
                 return c;
             case 'c':
                 if (AtEnd)
@@ -1604,8 +1620,12 @@ internal ref struct RegexCompiler
                         Fail("missing ]", open, RegexParseError.UnterminatedBracket, _pos);
                         return node;
                     }
-                    if ("dDwWsS".AsSpan().IndexOf(_pattern[_pos]) >= 0
-                        || ((_pattern[_pos] == 'p' || _pattern[_pos] == 'P') && _pattern.Length - _pos > 3))
+                    if (_pattern[_pos] == 'p' || _pattern[_pos] == 'P')
+                    {
+                        FailProperty(at, rangeEnd: true);
+                        return node;
+                    }
+                    if ("dDwWsS".AsSpan().IndexOf(_pattern[_pos]) >= 0)
                     {
                         Fail("unrecognized escape", at, RegexParseError.ShorthandClassInCharacterRange, _pos + 1);
                         return node;

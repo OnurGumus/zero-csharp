@@ -171,6 +171,9 @@ ok   Regex.Create names the nested quantifier
 ok   Regex.Create reports quantifier, parenthesis and bracket offsets
 ok   Regex.Create reports escape and group offsets
 ok   Regex.Create identifies incomplete escapes, invalid ranges and overflowing counts
+ok   Regex.Create checks quantifier placement before count limits and keeps literal braces
+ok   Regex.Create identifies the misplaced question mark in (?)
+ok   Regex.Create checks the property escape before the range endpoint
 ok   valid patterns outside the regex subset are not syntax errors
 ok   an unsupported pattern leaves the arena usable
 ok   Average of no items throws

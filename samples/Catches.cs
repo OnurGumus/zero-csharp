@@ -1366,9 +1366,23 @@ public static class Program
             && SyntaxError(@"[a-\d]", RegexParseError.ShorthandClassInCharacterRange, 5)
             && SyntaxError("a{2147483648}", RegexParseError.QuantifierOrCaptureGroupOutOfRange, 12),
             "Regex.Create identifies incomplete escapes, invalid ranges and overflowing counts");
+        Check(SyntaxError("a*{2147483648}", RegexParseError.NestedQuantifiersNotParenthesized, 3)
+            && SyntaxError("a*{100001}", RegexParseError.NestedQuantifiersNotParenthesized, 3)
+            && SyntaxError("a{100001,2}", RegexParseError.ReversedQuantifierRange, 11)
+            && SyntaxError("{3,}", RegexParseError.QuantifierAfterNothing, 1)
+            && Regex.Create(s_arena, "a{2147483648x}").IsMatch("a{2147483648x}"),
+            "Regex.Create checks quantifier placement before count limits and keeps literal braces");
+        e = Catch.Run(static () => Regex.Create(s_arena, "(?)"));
+        Check(e is RegexParseException question && question.Error == RegexParseError.QuantifierAfterNothing
+            && question.Offset == 2 && question.Message == "Invalid pattern '(?)' at offset 2. Quantifier '?' following nothing.",
+            "Regex.Create identifies the misplaced question mark in (?)");
+        Check(SyntaxError(@"[a-\pXabc]", RegexParseError.MalformedUnicodePropertyEscape, 6)
+            && SyntaxError(@"[a-\p{Lu]", RegexParseError.InvalidUnicodePropertyEscape, 9)
+            && SyntaxError(@"[a-\p{Lu}]", RegexParseError.ShorthandClassInCharacterRange, 5),
+            "Regex.Create checks the property escape before the range endpoint");
         Check(UnsupportedPattern(@"(?<µ>abc)") && UnsupportedPattern(@"\p{Lu}")
             && UnsupportedPattern(@"\cX") && UnsupportedPattern("a{100001}")
-            && UnsupportedPattern("a{2147483648x}") && UnsupportedPattern("(?<a-a>)")
+            && UnsupportedPattern("(?<a-a>)")
             && UnsupportedPattern(@"\G") && UnsupportedPattern(@"[\cA]") && UnsupportedPattern(@"[\1]")
             && SyntaxError(@"[\G]", RegexParseError.UnrecognizedEscape, 3)
             && SyntaxError(@"[\8]", RegexParseError.UnrecognizedEscape, 3),
