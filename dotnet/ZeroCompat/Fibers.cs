@@ -88,7 +88,7 @@ public static partial class Fiber
         unsafe { return (Turn)GCHandle.FromIntPtr(handle).Target; } // SAFETY: a handle Mine or ZeroFiberInit made
     }
 
-    static unsafe void* ZeroFiberInit(void* top, void* bottom, delegate*<void*, void> entry, void* argument)
+    static unsafe void* ZeroFiberInit(void* top, void* bottom, delegate*<void*, void> entry, void* argument, bool inherit)
     {
         Turn turn = new Turn { Carried = Mine.Carried, IsFiber = true };
         turn.Handle = GCHandle.ToIntPtr(GCHandle.Alloc(turn));
@@ -106,7 +106,10 @@ public static partial class Fiber
         });
         thread.IsBackground = true; // a program may end with fibers still waiting
         thread.Name = "fiber";
-        thread.Start();
+        if (inherit)
+            thread.Start();
+        else
+            thread.UnsafeStart();
         return (void*)turn.Handle;
     }
 

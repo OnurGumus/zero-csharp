@@ -141,8 +141,10 @@ static class Table
         return a.Length == n;
     }
 
+    // Keep both allocation limits under test. Either counterexample alone
+    // would satisfy a single ProveFails listing the two reasons.
     [ProveFails("makes an array longer than Array.MaxLength")]
-    static bool OversizedArray(int n)
+    static bool ExcessiveLength(int n)
     {
         Prove.Assume(n >= 0);
         var a = new byte[n];

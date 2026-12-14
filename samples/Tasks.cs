@@ -1019,8 +1019,30 @@ public static class Program
         unsafe { frame.Reset(); } // SAFETY: the check under test stops it
     }
 
+    // The task and its state machine live outside the arena. Only the
+    // suspended flow still points inside it when the parent resets it.
+    static void LocalInScope()
+    {
+        Arena.DebugChecks = true;
+        var local = new AsyncLocal<object>();
+        var source = new TaskCompletionSource<string>();
+        Arena frame = Arena.Create(1024, "suspended local");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            local.Value = new object();
+        _ = Echo(source);
+        local.Value = null;
+        unsafe { frame.Reset(); } // SAFETY: the guard under test stops it
+    }
+
     static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "local-in-scope")
+        {
+            LocalInScope();
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "hog")
         {
             // Busy for 200 ms between two awaits: the dispatcher's watchdog

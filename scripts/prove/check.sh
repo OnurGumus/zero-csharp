@@ -12,14 +12,12 @@
 # Env:    PROVE_VARIANTS  only these builds ("host c64 fsharp"; default all)
 #         PROVE_TIMEOUT   seconds Z3 gets per question (default 300; out of
 #                        time counts as a failure)
-#         DOTNET_PROVE_DLL  use a prebuilt DotNetProve.dll instead of the pinned source
-# Needs:  Git, the .NET 10 SDK (or newer) and z3 on PATH, or in $Z3
-#         (pip install z3-solver, brew install z3, apt install z3).
+#         DOTNET_PROVE_DLL  use a local build instead of the NuGet tool
+#         Z3                override the bundled solver
+# Needs:  .NET SDK with C# 15 and F# support (CI uses .NET 11).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-z3=${Z3:-$(command -v z3 || true)}
-[ -n "$z3" ] || { echo "z3 not found: pip install z3-solver, or set Z3"; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -52,33 +50,26 @@ if [ -n "$spec" ]; then
     fi
 fi
 
-# Use the same revision in CI and locally, even with edits in a sibling
-# checkout. Build outside this repo to avoid its zero-mode Directory.Build.props.
-prover=${DOTNET_PROVE_DLL:-}
-if [ -z "$prover" ]; then
-    revision=f8c51b83841ee0be31587a353a30e5c75a7f664c
-    source_repo=https://github.com/OnurGumus/DotNetProve.git
-    if git -C "$repo/../DotNetProve" cat-file -e "$revision^{commit}" 2>/dev/null; then
-        source_repo="$repo/../DotNetProve"
-    fi
-    git init -q "$work/engine"
-    git -C "$work/engine" fetch -q --no-tags --depth=1 "$source_repo" "$revision" || {
-        echo "Cannot fetch DotNetProve $revision. Set DOTNET_PROVE_DLL to a local build to run offline." >&2
-        exit 2
-    }
-    git -C "$work/engine" checkout -q --detach "$revision"
-    dotnet build "$work/engine/src/DotNetProve/DotNetProve.csproj" -c Release -o "$work/out" -v quiet -nologo \
-        > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 2; }
-    prover="$work/out/DotNetProve.dll"
-elif [ ! -f "$prover" ]; then
-    echo "DOTNET_PROVE_DLL not found: $prover" >&2
-    exit 2
+# Keep the proof tool separate from the repository's documentation tools.
+# Resolve relative solver paths before changing to the manifest directory.
+if [ -n "${DOTNET_PROVE_DLL:-}" ]; then
+    [ -f "$DOTNET_PROVE_DLL" ] || { echo "DOTNET_PROVE_DLL not found: $DOTNET_PROVE_DLL" >&2; exit 2; }
+    prover=(dotnet "$DOTNET_PROVE_DLL")
+else
+    case "${Z3:-}" in
+        /*) ;;
+        */*) export Z3="$PWD/$Z3" ;;
+    esac
+    cd "$here"
+    dotnet tool restore --tool-manifest .config/dotnet-tools.json || exit 2
+    prover=(dotnet tool run dotnet-prove --)
 fi
 
 prove() {
     local widths=$1
     shift
-    PROVE_ONLY="$spec" PROVE_WIDTHS="$widths" dotnet "$prover" --raw "$z3" "$@"
+    # Supply only the target's assemblies. The CLI can then use its bundled Z3.
+    PROVE_ONLY="$spec" PROVE_WIDTHS="$widths" "${prover[@]}" --no-neighbours "$@"
 }
 while read -r variant defines widths; do
     case " ${PROVE_VARIANTS:-$variant} " in *" $variant "*) ;; *) continue ;; esac
@@ -90,7 +81,7 @@ while read -r variant defines widths; do
         || { cat "$work/specs.log"; exit 2; }
     echo "== zerocore for $variant${defines:+ ($defines)}"
     ran=$((ran + 1))
-    prove "$widths" "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
+    prove "$widths" --corelib "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
 done <<'VARIANTS'
 host - 32,64
 llp64 LLP64 64
@@ -131,7 +122,7 @@ if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "$spec" ] || in
     } > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
     echo "== F# (zerocore for host)"
     ran=$((ran + 1))
-    prove 32,64 "$fs/System.Runtime.dll" "$fs/FSharp.Core.dll" "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
+    prove 32,64 --corelib "$fs/System.Runtime.dll" --ref "$fs/FSharp.Core.dll" --ref "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
 fi
 # Leave zerocore's editor build as it was.
 dotnet build "$here/specs/Specs.csproj" -v quiet -nologo > /dev/null 2>&1 || true

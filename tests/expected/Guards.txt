@@ -24,6 +24,7 @@ Usage: Guards <case>, where the case is one of:
   cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
   culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)
   ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)
+  async-local-in-scope an AsyncLocal value in a reset arena (DebugChecks)
   scope-not-created    AllocateObjectsHere on an arena that was never created
   destroy-in-scope     an arena destroyed inside its own object scope
   copyout-after-close  CopyOut on an object scope's variable after `using` closed it
