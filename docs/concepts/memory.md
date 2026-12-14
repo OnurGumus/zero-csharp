@@ -10,6 +10,24 @@ refers to it. Zero mode has no garbage collector. `new` calls `calloc`, and noth
 result. This page explains what that means for the code you write, and the tool that replaces the
 collector where it matters: the arena, a block of memory freed all at once.
 
+**First time here?** Start with the quiz. A single answer, the list of mistakes
+and the scores need to last for different amounts of time.
+
+```text
+                     first player                  second player
+input buffer       [ 0 ] [ 5 ]                   [ 46 ] [ 5 ]
+mistakes           [ list + string ] -> reset    [ empty list ]
+scores             [             1             ,      2       ]
+```
+
+Each read overwrites the previous answer. Each report needs all the mistakes
+from one round. The scores outlive both reports, so keep them outside the arena
+you reset. [Try the two rounds yourself](../tutorial/another-round.html).
+
+For a first pass, read through [three ways to free](#three-ways-to-free) and
+[the Restore hazard](#the-restore-hazard). Come back to scratch memory and object
+scopes when you need temporary collections or code that calls `new`.
+
 ## Plain code works, and leaks
 
 Write the code as you would for .NET. Classes, virtual methods, interfaces, `List<T>`,

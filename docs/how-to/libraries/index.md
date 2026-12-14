@@ -9,6 +9,7 @@ index: 12
 - [Compression, caching and HTTP](optional-libraries.html) in C# and F# with optional NuGet packages.
 - [Create a reusable library](create-a-library.html): a folder in `libs/` that every program can use,
   how it's built, and how to design its API for zero mode.
+- [Call C directly](call-c-directly.html) to print a message with the C library's `puts`.
 - [Build a native library](build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET
   (`[DllImport]`) and C programs call, its exports, and the limits that carry over.
 - [Write C and assembly](write-c-and-assembly.html): a routine in C or assembly for the targets that

@@ -5,12 +5,40 @@ index: 0
 
 # Get started
 
-This site documents zero-mode C#: C# compiled by a fork of [bflat](https://flattened.net/) into small
-native programs that carry no .NET runtime and no garbage collector. A program here is C#'s syntax,
-type checking and generics, compiled to something the size of a C program: the hello-world sample is
-about 12 KB on Linux x64.
+You can write a native program in C# or F# that runs without .NET or a garbage collector.
+If you know how to write a loop and call a function in either language, you're ready for the quiz.
 
-The same source builds for many targets:
+## Start here
+
+1. [Run the first quiz step](../tutorial/print-questions.html). The program runs in
+   your browser. Predict what it will print, then try changing the answers in the next step.
+2. [Build your first program](first-program.html) when you want to change the code.
+   You'll need the [.NET SDK and templates](install-with-dotnet.html) on Linux, Windows
+   or an Apple Silicon Mac.
+3. [Work through the quiz](../tutorial/index.html). Start with six sums and finish with a
+   program that remembers mistakes, prints a report and can play another round.
+
+## What changes without a garbage collector?
+
+Think of a quiz with a million questions. If you read each answer into a fresh string,
+by default those million strings stay in memory. Instead you can reuse one small buffer
+and copy just the answers you want to keep. The tutorial shows both decisions in code.
+
+If you already write .NET programs, [Coming from .NET](../from-dotnet/index.html)
+maps familiar calls to their zero-mode equivalents. The
+[memory guide](../concepts/memory.html) explains when to reuse a buffer, make an object
+or group allocations in an arena.
+
+## Have a particular target in mind?
+
+[Compare the targets](../concepts/targets.html) or [pick a task guide](../how-to/platforms/index.html).
+The SDK can [build for another machine](install-with-dotnet.html#build-for-another-target).
+You can also [build for WebAssembly](webassembly.html) with the SDK. For
+[DOS](dos.html) and RISC-V, [install from the repository](install.html). To try
+other programs without installing anything, [run the samples in your browser](browser.html).
+
+<details class="lesson">
+<summary>Which machines can run a zero-mode program?</summary>
 
 - **Linux** (x64, arm64), **macOS** on Apple Silicon and **Windows** (x64, arm64).
 - **Android** (arm64) and the **iOS simulator**: command-line programs, not apps.
@@ -23,29 +51,4 @@ The same source builds for many targets:
 - **GPUs**: a program's kernels on an Apple Silicon Mac's GPU, and, experimentally, NVIDIA's.
 - **.NET** itself, as an ordinary .NET program, for .NET's debugger and profilers.
 
-[Targets](../concepts/targets.html) has the full table: what each needs and how it is tested.
-
-Without a runtime, some of .NET is missing, and memory works differently. `new`, `List<T>` and
-string concatenation work as in .NET, but nothing ever frees what they make: the program leaks. For
-a short program that's fine. When it matters, arenas free many allocations at once. The repository's
-core library (`zerocore/`) and library (`lib/`) give you strings, collections, input and output on
-those terms.
-
-## Where to go
-
-1. [Install with dotnet](install-with-dotnet.html): on Linux, Windows or an Apple Silicon Mac,
-   `dotnet new zero` and `dotnet build` make a native program, with nothing to clone, for every
-   target but DOS and RISC-V. Or [install from the repository](install.html), the bflat fork and its
-   prerequisites, which builds those too.
-2. [Build your first program](first-program.html) and run it.
-3. Run the same program [on WebAssembly](webassembly.html) and [on DOS](dos.html).
-
-Or skip the installing: [run the samples in your browser](browser.html), compiled to WebAssembly from
-this site's version of the code.
-
-If you know C# from .NET, [From .NET](../from-dotnet/index.html) maps what you use there to what
-you use here.
-
-Then the [tutorial](../tutorial/index.html) builds a small interactive program step by step, the
-[concepts](../concepts/index.html) explain how zero mode works and why, and the
-[task guides](../how-to/index.html) answer specific questions.
+</details>

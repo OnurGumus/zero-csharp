@@ -5,7 +5,24 @@ index: 4
 
 # Step 4: keep the mistakes
 
-The last step lists the wrong answers at the end. That is the first time the program has to keep
+The quiz now prints a report. Try `0`, `5` and `9` for the first three sums.
+Which two lines should appear under **Mistakes**? Change the last answer to
+`17` and run it again. Should the first mistake change?
+
+<div class="wasm-runner not-prose" data-wasm-runner="../wasm/" data-exercise="Quiz" data-stdin="0&#10;5&#10;9&#10;">Run the complete sample locally below if JavaScript is unavailable.</div>
+
+<details class="lesson">
+<summary>Check your prediction</summary>
+
+Both `38 + 8 = 46, not 0` and `12 + 5 = 17, not 9` appear in the first report.
+Correcting the third answer removes only the second line. The first line still
+contains `0`, even though the quiz has reused the input buffer twice.
+
+</details>
+
+## Choose a lifetime
+
+This step lists the wrong answers at the end. That is the first time the program has to keep
 text: each mistake is known when it's made, and printed only after the last question. The buffer
 can't hold it, since the next answer overwrites it. A string made with `new` would never be freed.
 The program needs memory that lives exactly as long as the list of mistakes.
@@ -132,7 +149,32 @@ the mistakes afterwards. In C# that's an `unsafe { }` block with a comment; in F
 rules](../concepts/safety-rules.html), [Write a program in
 F#](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
 
-## Run it
+## Follow the first mistake
+
+```text
+                   input buffer      arena called keep
+first answer       [0]               list -> "38 + 8 = 46, not 0"
+second answer      [5]               list -> "38 + 8 = 46, not 0"
+third answer       [9]               list -> "38 + 8 = 46, not 0"
+                                          -> "12 + 5 = 17, not 9"
+```
+
+The list holds references. If you put only the list in `keep`, could you make
+its strings in a temporary arena and reset that arena after each question?
+
+<details class="lesson">
+<summary>Check which memory the list owns</summary>
+
+No. Adding a reference to the list leaves the string where it was made.
+Resetting the temporary arena would invalidate that string before the report.
+Make each line in `keep` so it survives as long as the list needs it.
+
+</details>
+
+<details class="lesson" id="run-locally">
+<summary>Run locally with the complete C# or F# program</summary>
+
+Use the [Quiz project](index.html#before-you-start) for this step.
 
 Put [`samples/Quiz.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Quiz.cs) in `Program.cs`, or [`samples/Quiz.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Quiz.fs) in `Program.fs`, build, and give it step 3's answers:
 
@@ -152,7 +194,14 @@ Mistakes:
   5 + 0 = 5, not 7
 ```
 
-## Where next
+</details>
+
+## Play again
+
+[Play another round](another-round.html) in the same process. Decide what to keep,
+what to reset and how to prove the second report starts empty.
+
+## Further reading
 
 - [Memory without a garbage collector](../concepts/memory.html) explains arenas and lifetimes,
   including how to free temporary work inside a longer-lived arena.

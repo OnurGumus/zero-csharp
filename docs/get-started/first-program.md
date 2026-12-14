@@ -5,8 +5,22 @@ index: 3
 
 # Your first program
 
-The repository's programs live in `samples/`, one file each. `Hello` prints a line, and you don't
-need the repository to build it. This is all of it:
+Print a line, change it and run the program again. The .NET SDK builds the program.
+The executable runs on its own, even on a machine without .NET.
+
+## Make a project
+
+If you already made `Hello` in [Install with dotnet](install-with-dotnet.html), stay in
+that folder. Otherwise, [check your SDK version](install-with-dotnet.html#what-you-need)
+and run `dotnet new install ZeroCSharp.Templates`. Choose one command below and
+then run `cd Hello`.
+
+- C# — `dotnet new zero -o Hello`
+- F# — `dotnet new zero -lang F# -o Hello`
+
+The template program asks for a name when it runs. For this first run we'll give it a fixed message instead.
+Replace the contents of `Program.cs` or `Program.fs` with the whole example below.
+The `./build.sh` comments are for people working in the repository.
 
 <!-- sample: samples/Hello.cs file -->
 ```csharp
@@ -40,6 +54,34 @@ public static class Program
 printfn "Hello from zero-mode!"
 ```
 
+## Run it
+
+From the folder containing your project, run the following command.
+
+```bash
+dotnet run
+```
+
+After any build messages, look for this line.
+
+```text
+Hello from zero-mode!
+```
+
+**Make it yours.** Change just the words between the quotes to `Hello, Ada!` and run
+`dotnet run` again. If you still see a question asking for your name, check that you saved
+the file in the same folder as the project you ran.
+
+## Run the executable directly
+
+`dotnet run` built a native executable. Run it a second time without the SDK.
+
+- Linux or Apple Silicon Mac — `./bin/Debug/zero03/Hello`
+- Windows PowerShell — `.\bin\Debug\zero03\Hello.exe`
+
+You should see your new greeting again. The program uses the system's C library.
+The small zero-mode library linked into the executable supplies the rest.
+
 <div class="lang-text" data-lang="csharp">
 
 `Console.WriteLine` is the call you know from .NET, but no .NET runtime runs behind it. Zero mode
@@ -60,142 +102,28 @@ doesn't.
 
 </div>
 
-## Build and run it
+## What next?
 
-With the .NET 10 SDK and the templates ([Install with dotnet](install-with-dotnet.html)), make a
-project and put the program above in its `Program.cs`, in place of what's there (for F#,
-`dotnet new zero -lang F# -o Hello` and `Program.fs`):
+[Build the quiz](../tutorial/index.html). You'll change the text on every line, then read
+an answer from the keyboard and decide how long to keep it.
 
-```bash
-dotnet new zero -o Hello
-cd Hello
-# Program.cs: the program above
-dotnet build
-bin/Debug/zero03/Hello
-```
+<details class="lesson">
+<summary>Using the repository or comparing program sizes?</summary>
 
-```text
-Hello from zero-mode!
-```
-
-`dotnet build` compiles the program for the machine you're on, on Linux, Windows (where it's
-`bin\Debug\zero03\Hello.exe`) or a Mac with Apple Silicon. `-p:ZeroTarget=` builds for another
-one, such as `linux-x64`, `win-arm64`, `osx-arm64`, `android-arm64`, `wasm`, `uefi-x64` or `c64`
-([Build for another target](install-with-dotnet.html#build-for-another-target) lists them all).
-
-With the [repository](install.html) instead, `./build.sh Hello` and `./run.sh Hello` do the same.
-`build.sh` compiles the core library (`zerocore/`) and the library (`lib/`) from source first, and it
-also builds for the targets the SDK doesn't, DOS and RISC-V.
-
-## What you built
-
-```bash
-ls -l bin/Debug/zero03/Hello
-```
-
-A Debug build is unoptimized and carries debug information, for debugging. `dotnet build -c Release`
-optimizes it and leaves out the debug information and the symbol table. Either needs nothing
-installed to run: no .NET, no runtime, only the C library every system has. In the repository,
-`./build.sh Hello` builds it optimized and stripped: 12 KB on Linux x64.
+From the [repository](install.html), run `./build.sh Hello` and `./run.sh Hello` for the
+original C# sample. This build optimizes for size and produces about 12 KB on Linux x64.
+For an SDK project, `dotnet build -c Release` optimizes the program and omits debug
+information. Compare files from the same target and build configuration.
 
 <div class="lang-text" data-lang="fsharp">
 
 The F# program is bigger: built with `-c Release` for `linux-arm64`, 38 KB where the C# one is
 16 KB. Most of the difference is `printfn`'s formatter, which reads the format when the program
-runs; `Minimal` below, which has no `printfn`, is 18 KB in F# and 15 KB in C#.
+runs; [`Minimal`](../how-to/libraries/call-c-directly.html), which has no `printfn`, is 18 KB in F# and 15 KB in C#.
 
 </div>
 
-## Calling C directly
+You can also [call C directly](../how-to/libraries/call-c-directly.html),
+[build for WebAssembly](webassembly.html) or build the repository sample for [DOS](dos.html).
 
-About 1 KB of that is `Console`'s buffer and its UTF-8 encoding. A program can do without them and
-call the C library itself. `Minimal` prints the same line through `puts`:
-
-<!-- sample: samples/Minimal.cs file -->
-```csharp
-// Example: Minimal zero-mode "Hello World" (~11 KB, no .NET runtime).
-// Build: ./build.sh Minimal
-//
-// Under the updated memory safety rules, creating a pointer (stackalloc) is
-// safe; only the call that reads through it needs an unsafe block.
-
-using System.Runtime.InteropServices;
-
-namespace MinimalSample;
-
-public static class Program
-{
-    [DllImport("libc")]
-    static unsafe extern int puts(byte* s);
-
-    public static int Main()
-    {
-        byte* msg = stackalloc byte[] {
-            (byte)'H', (byte)'e', (byte)'l', (byte)'l', (byte)'o',
-            (byte)' ', (byte)'f', (byte)'r', (byte)'o', (byte)'m',
-            (byte)' ', (byte)'z', (byte)'e', (byte)'r', (byte)'o',
-            (byte)'-', (byte)'m', (byte)'o', (byte)'d', (byte)'e', (byte)'!', 0
-        };
-        unsafe { puts(msg); } // SAFETY: msg is NUL-terminated.
-        return 0;
-    }
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Minimal.fs file -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Example: Minimal zero-mode "Hello World" in F#: the C library's puts, called
-// directly. Minimal.cs is the same program in C#. The SDK's tests
-// (fsharp_doc_samples) build it as an F# zero project's Program.fs.
-#nowarn "9" // a native pointer: the call below reads through it
-
-open System.Runtime.InteropServices
-open Microsoft.FSharp.NativeInterop
-
-[<DllImport("libc")>]
-extern int puts(nativeint s)
-
-// puts reads up to the 0 that ends the text.
-let say (text: byte[]) =
-    use bytes = fixed text
-    puts (NativePtr.toNativeInt bytes) |> ignore
-
-// "..."B is the text's bytes.
-say "Hello from zero-mode!\000"B
-```
-
-<div class="lang-text" data-lang="csharp">
-
-That's possible because a zero-mode program is a native program: `[DllImport("libc")]` binds to the C
-function when the program is linked, with no marshalling layer in between. The message is a
-`stackalloc` byte array, which is safe to create; only the call that reads through the pointer needs
-an `unsafe` block, with a comment saying why it's safe. That is C# 15's
-[updated memory safety rules](../concepts/safety-rules.html) at work. `Tiny`, which prints `Hi` the
-same way, is the smallest sample: 6 KB on Linux x64.
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-That's possible because a zero-mode program is a native program: `[<DllImport("libc")>]` binds to
-the C function when the program is linked, with no marshalling layer in between. `"..."B` is the
-text's bytes, and `use bytes = fixed text` pins them and gives their address, inside a function as
-F# requires. F# has no `unsafe` block: `#nowarn "9"` at the top says the file reads through a native
-pointer on purpose, which is what the C# version's comment says.
-
-</div>
-
-Most programs use `Console` and the rest of `lib/`: arenas, strings and collections. The
-[tutorial](../tutorial/index.html) starts from there.
-
-## Adding a program of your own
-
-In a project of your own, any `.cs` file next to the `.csproj` is part of the program, as in .NET. In
-this repository, `build.sh` and `test.sh` build and test the samples they list by name: a new
-sample goes in both lists, with the output it should print in `tests/expected/<Sample>.txt`.
-[CONTRIBUTING.md](https://github.com/OnurGumus/zero-csharp/blob/master/CONTRIBUTING.md#tests) says
-how the tests check it.
-
-Next: the same program [on WebAssembly](webassembly.html).
+</details>

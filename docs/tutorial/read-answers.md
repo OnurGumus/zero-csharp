@@ -5,6 +5,23 @@ index: 2
 
 # Step 2: read the answers
 
+The first three answers should be `46`, `5` and `17`. Give the quiz `46`, `seven` and
+`5`, then stop. Does it use the last line for question 2 or question 3?
+Predict the score, then run it. Replace `seven` with `5` and try again.
+
+<div class="wasm-runner not-prose" data-wasm-runner="../wasm/" data-exercise="QuizStep2" data-stdin="46&#10;seven&#10;5&#10;">Run the complete sample locally below if JavaScript is unavailable.</div>
+
+<details class="lesson">
+<summary>Check your prediction</summary>
+
+The original input scores **1 of 3**. The word `seven` uses up question 2, so the
+last `5` answers question 3. Replacing `seven` with `5` gives **2 of 3**. Question 4
+has a prompt but no answer. End of input leaves it out of the count.
+
+</details>
+
+## Reuse one buffer
+
 Now the quiz asks each question and waits for an answer. It needs somewhere to put the answer. In
 .NET, `Console.ReadLine()` returns a new string each time. Here that string would never be freed, and
 a long-running program would grow with every line it read. Instead, the program reads into a buffer
@@ -131,7 +148,32 @@ F#'s usual tuple return can't pick one.
 </div>
 
 
-## Run it
+## What does a span remember?
+
+Suppose you keep a two-character view of the first answer. The next line contains
+`17`. Which digits will you see through the old view?
+
+<details class="lesson">
+<summary>Check the old view</summary>
+
+```text
+                       buffer[0]   buffer[1]
+after reading 46           4           6
+after reading 17           1           7
+                           ^-----------^
+                           same two slots
+```
+
+It reads `17`. A span remembers where to look and how many characters to read.
+To keep `46`, make a copy before the next read. For now, we only need to
+remember whether the answer was right.
+
+</details>
+
+<details class="lesson" id="run-locally">
+<summary>Run locally with the complete C# or F# program</summary>
+
+Use the [Quiz project](index.html#before-you-start) for this step.
 
 Put [`samples/QuizStep2.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep2.cs) in `Program.cs`, or [`samples/QuizStep2.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep2.fs) in `Program.fs`, build, and give it four answers:
 
@@ -152,5 +194,7 @@ Q5: 27 + 8 =
 
 With answers from a file, they aren't echoed, so each result follows its question on the same line.
 At a terminal, you see what you type.
+
+</details>
 
 Next: [handle bad input](handle-bad-input.html).

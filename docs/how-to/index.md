@@ -33,7 +33,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 - [Keep a string](memory/keep-a-string.html): copy a line, a scratch result or a string from an object
   scope into an arena that lives long enough, and collect such strings in a list or map.
 - [Remove items one by one](memory/remove-items-one-by-one.html): `Pool<T>` and `Handle<T>` for items that come and
-  go, handles that can't reach the wrong item, `ArenaLinkedList<T>`, and a road map example.
+  go, handles that can't reach the wrong item, and `ArenaLinkedList<T>`.
+- [Find a route on a changing map](memory/road-map.html) uses pools and handles to find a detour
+  when a town disappears.
 - [Query data without allocating](memory/query-data.html): `Where`, `Select`, `Sum` and query syntax with
   `lib/Seq.cs` in place of LINQ, as fast as a loop or on every processor, tuples instead of
   anonymous types, and checking that a loop allocates nothing.
@@ -187,6 +189,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 - [Create a reusable library](libraries/create-a-library.html): a folder in `libs/` that every program can use,
   how it's built, and how to design its API for zero mode.
+- [Call C directly](libraries/call-c-directly.html) to print a message with the C library's `puts`.
 - [Build a native library](libraries/build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET
   (`[DllImport]`) and C programs call, its exports, and the limits that carry over.
 - [Write C and assembly](libraries/write-c-and-assembly.html): a routine in C or assembly for the targets that
