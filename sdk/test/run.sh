@@ -4582,6 +4582,16 @@ test_native_array_loops() {
             [ -f "$obj/$file" ]; then
             fail "$name" "$target stale optimization without Clang"; return
         fi
+        # Clang can be installed without a backend for this target.
+        # Its diagnostic must not turn the fallback into an MSBuild error.
+        if [ "$target" = linux-arm64 ] && [ "$HOST_OS" != Windows ]; then
+            printf '%s\n' '#!/bin/sh' 'echo "clang: error: unsupported target" >&2' 'exit 1' > "$dir/reject-clang"
+            chmod +x "$dir/reject-clang"
+            if ! run_in "$dir" "$target-rejected" build -c Release -p:ZeroTarget="$target" -p:ZeroClang="$dir/reject-clang" ||
+                [ -f "$obj/$file" ] || ! grep -q 'unsupported target' "$LOG"; then
+                fail "$name" "Clang diagnostic prevented fallback"; return
+            fi
+        fi
         # An index derived from the step count can escape the array.
         # Check the generated code without running the invalid program.
         sed '/static void AdvanceScalar/,/^    }/s/ref bodies\[j\];/ref bodies[steps];/' \

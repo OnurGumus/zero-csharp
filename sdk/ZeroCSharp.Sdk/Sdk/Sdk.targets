@@ -435,7 +435,9 @@
          8191 characters, which a project's full source paths can pass. -->
     <!-- bflat can resolve local calls before linking on Linux and Windows. Use
          a guarded call in a private IL copy when Clang can vectorize it.
-         Keep the normal response file intact for incremental builds. -->
+         Keep the normal response file intact for incremental builds.
+         Both native loop commands report optional Clang failures as
+         diagnostics. Use the tool exit code to decide whether to fail. -->
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedEntry>$(ZeroFSharpEntrySource)</_ZeroGuardedEntry>
       <_ZeroGuardedAssembly>$(AssemblyName)</_ZeroGuardedAssembly>
@@ -447,7 +449,8 @@
       <_ZeroGuardedOptions>&quot;$(ZeroBflatExe)&quot; &quot;$(_ZeroLoopDir)il.args&quot;</_ZeroGuardedOptions>
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroGuardedIlArgs)' != ''" File="$(_ZeroLoopDir)il.args" Overwrite="true" Lines="$(_ZeroGuardedIlArgs)" />
-    <Exec Condition="'$(_ZeroGuardedLoops)' == 'true'" Command="$(_ZeroBitcode) native-loops $(ZeroTarget) &quot;@(IntermediateAssembly)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroGuardedOptions)" />
+    <Exec Condition="'$(_ZeroGuardedLoops)' == 'true'" IgnoreStandardErrorWarningFormat="true"
+          Command="$(_ZeroBitcode) native-loops $(ZeroTarget) &quot;@(IntermediateAssembly)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroGuardedOptions)" />
     <ItemGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedArg Include="@(_ZeroArg)" Exclude="@(_ZeroGuardedSource)" />
     </ItemGroup>
@@ -531,7 +534,8 @@
     <PropertyGroup>
       <_ZeroLoopOptions Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''">&quot;$(ZeroBflatExe)&quot; &quot;$(ZeroNativeObject).args&quot;</_ZeroLoopOptions>
     </PropertyGroup>
-    <Exec Condition="'$(_ZeroMacLoops)' == 'true'" Command="$(_ZeroBitcode) mac-loops &quot;$(ZeroNativeObject)&quot; &quot;@(IntermediateAssembly)&quot; clang $(_ZeroLoopOptions)" />
+    <Exec Condition="'$(_ZeroMacLoops)' == 'true'" IgnoreStandardErrorWarningFormat="true"
+          Command="$(_ZeroBitcode) mac-loops &quot;$(ZeroNativeObject)&quot; &quot;@(IntermediateAssembly)&quot; clang $(_ZeroLoopOptions)" />
     <PropertyGroup>
       <_ZeroLoopObject Condition="'$(_ZeroMacLoops)' == 'true' and Exists('$(ZeroNativeObject).simd.o')">&quot;$(ZeroNativeObject).simd.o&quot;</_ZeroLoopObject>
     </PropertyGroup>
