@@ -15,12 +15,24 @@ Use `PostAsync` with `StringContent` or `ByteArrayContent`, or build an
 Use `TrySend(request, out var response, out string error)` to handle a
 transport failure directly, especially on WebAssembly.
 
-Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. Each request
-opens a connection. The package brings in `ZeroCSharp.Pipelines` to write
+Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. The package
+brings in `ZeroCSharp.Pipelines` to write
 requests and parse replies, including chunked responses. The body limit
 applies to the combined payload of all chunks. The client discards trailers.
-The timeout applies to socket reads and writes. There
-is no automatic redirection, cookie jar, decompression or connection pool.
+The timeout applies to socket reads and writes. There is no automatic
+redirection, cookie jar or decompression.
+
+Reuse a client for requests to the same server. Its handler retains up to
+four idle connections across all origins. Each connection owns its buffers
+and TLS state, so individual request scopes can end between sends. Dispose
+the client when finished to release idle connections.
+
+To share a pool, pass the same `SocketsHttpHandler` to each client with
+`disposeHandler: false` and dispose the handler after the clients. Set
+`PooledConnectionIdleTimeout` (default one minute) and
+`PooledConnectionLifetime` (default infinite) before the first send.
+Zero disables reuse. Expiry is checked on pool access. A failed exchange
+is never replayed automatically.
 
 For a WebAssembly page, set ZeroTarget to wasm and ZeroWasmModule to page.
 The package copies zero-http.js beside the module. In the page script use

@@ -249,7 +249,8 @@ static class Program
         string large = new string('x', 65537);
         var echo = await client.PostAsync(url + "/copy", new StringContent(large));
         Check(echo.Content.ReadAsString() == large, "multiple pipe segments");
-        Check(await client.GetStringAsync(url + "/late") == "one", "no second response");
+        Check(Catch.Run(() => client.GetAsync(url + "/late").Wait()) is HttpRequestException,
+            "interrupted chunked response");
         var finish = await client.GetAsync(url + "/finish");
         Check((int)finish.StatusCode == 201 && finish.Content.ReadAsString() == "finished", "automatic flush");
         app.Stop();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Net.Security;
@@ -7,45 +8,185 @@ using System.Text;
 
 namespace System.Net.Http;
 
-// One request per connection. Never reuse the connection if the peer
-// supplies conflicting framing or ends the response early.
-internal static class Http11
+// The socket, TLS state and pipe segments live together. Neither the
+// request nor the returned response may refer to this arena.
+internal sealed class HttpConnection
 {
-    internal static HttpResponseMessage Send(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, int timeout)
-    {
-        using var client = new TcpClient(endpoint.Host, endpoint.Port);
-        client.SendTimeout = client.ReceiveTimeout = timeout;
-        NetworkStream network = client.GetStream();
-        if (!endpoint.Secure)
-            return Exchange(network, null, endpoint, method, headers, body, limit);
+    readonly Arena _arena;
+    readonly string _host;
+    readonly int _port;
+    readonly bool _secure;
+    TcpClient _client;
+    Transport _network;
+    PooledTls _tls;
+    PipeWriter _output;
+    PipeReader _input;
 
-        // A throw jumps past using disposals in zero mode. Catch it here
-        // so Dispose clears TLS keys and buffers before the outer socket
-        // boundary handles the failure.
-        var tls = new SslStream(network, true);
-        Exception failure = Catch.Run(() => Exchange(network, tls, endpoint, method, headers, body, limit),
-            out HttpResponseMessage response);
-        tls.Dispose();
-        if (failure != null) throw failure;
-        return response;
+    internal readonly long Created = Clock.Monotonic / 100;
+    internal long Returned;
+    internal bool Reusable { get; private set; }
+
+    HttpConnection(Arena arena, Endpoint endpoint)
+    {
+        _arena = arena;
+        _host = new string(endpoint.Host.AsSpan());
+        _port = endpoint.Port;
+        _secure = endpoint.Secure;
     }
 
-    static HttpResponseMessage Exchange(NetworkStream network, SslStream tls, Endpoint endpoint,
-        string method, string headers, byte[] body, int limit)
-    {
-        if (tls != null && !tls.TryAuthenticateAsClient(new SslClientAuthenticationOptions
-            { TargetHost = endpoint.Host, ApplicationProtocols = [SslApplicationProtocol.Http11] }, out string error))
-            throw new HttpRequestException(error);
+    internal bool Matches(Endpoint endpoint) =>
+        _secure == endpoint.Secure && _port == endpoint.Port &&
+        _host.Equals(endpoint.Host, StringComparison.OrdinalIgnoreCase);
 
-        Stream stream = (Stream)tls ?? network;
+    internal static HttpConnection Open(Endpoint endpoint, int timeout)
+    {
+        Arena arena = Arena.Create(16384);
+        HttpConnection connection;
+        Exception error;
+        unsafe
+        {
+            // SAFETY: Close destroys the arena only after its exclusive
+            // owner has detached the connection from the pool.
+            using (arena.AllocateObjectsHere())
+            {
+                connection = new HttpConnection(arena, endpoint);
+                error = Catch.Run(() => connection.Connect(timeout));
+            }
+        }
+        if (error == null) return connection;
+        var failure = new HttpRequestException(new string(error.Message.AsSpan()));
+        connection.Close();
+        throw failure;
+    }
+
+    void Connect(int timeout)
+    {
+        _client = new TcpClient(_host, _port);
+        _client.SendTimeout = _client.ReceiveTimeout = timeout;
+        _network = new Transport(_client.Client);
+        if (_secure)
+        {
+            _tls = new PooledTls(_network);
+            if (!_tls.TryAuthenticateAsClient(new SslClientAuthenticationOptions
+                { TargetHost = _host, ApplicationProtocols = [SslApplicationProtocol.Http11] }, out string error))
+                throw new HttpRequestException(error);
+        }
+        Stream stream = (Stream)_tls ?? _network;
+        _output = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+        _input = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+        // An unrelated later throw in the caller must not close a pooled socket.
+        Catch.Keep(_client.Client);
+    }
+
+    // During an idle check the socket is already held. Neither a partial
+    // record nor a KeyUpdate reply may make the next request wait.
+    sealed class Transport(Socket socket) : NetworkStream(socket)
+    {
+        internal int ProbeFd = -1;
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (ProbeFd < 0) return base.Read(buffer);
+            var status = SocketNative.ReceiveOnce(ProbeFd, buffer, SocketFlags.None, out int n, null);
+            return status == SocketError.Success ? n : 0;
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (ProbeFd < 0) { base.Write(buffer); return; }
+            int sent = 0;
+            LastWriteError = SocketNative.SendSome(ProbeFd, buffer, SocketFlags.None, null, ref sent);
+        }
+    }
+
+    // The first decrypted record and later TLS key changes can allocate
+    // retained buffers long after the handshake, inside a request scope.
+    sealed class PooledTls(NetworkStream inner) : SslStream(inner, true)
+    {
+        readonly CollectionHome _home = CollectionHome.Here();
+
+        internal bool ReadControl()
+        {
+            Func<bool> receive = ReceiveRecord;
+            using var home = _home.Enter();
+            return Catch.Run(receive, out bool read) == null && read && !HasPendingData;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            using var home = _home.Enter();
+            return base.Read(buffer);
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            using var home = _home.Enter();
+            base.Write(buffer);
+        }
+    }
+
+    internal void Close()
+    {
+        _tls?.Dispose();
+        _client?.Dispose();
+        Arena arena = _arena;
+        unsafe { arena.Destroy(); } // SAFETY: last access to this detached connection.
+    }
+
+    // A readable TLS socket may just have a ticket or a key update.
+    // Bound the probe and retire the connection on EOF, an incomplete
+    // record, unexpected plaintext or a reply that would block.
+    internal bool Quiet()
+    {
+        if (_tls?.HasPendingData == true) return false;
+        var socket = _client.Client;
+        int fd = socket.Enter(out var used);
+        if (fd < 0) return false;
+        Span<byte> probe = stackalloc byte[1];
+        bool quiet = false;
+        _network.ProbeFd = fd;
+        for (int i = 0; i <= 8; i++)
+        {
+            var status = SocketNative.ReceiveOnce(fd, probe, SocketFlags.Peek, out int n, null);
+            if (status == SocketError.WouldBlock)
+            {
+                quiet = _tls == null || _tls.HandshakeBufferEmpty;
+                break;
+            }
+            if (status != SocketError.Success || n == 0 || _tls == null || i == 8 || !_tls.ReadControl())
+                break;
+        }
+        _network.ProbeFd = -1;
+        socket.Leave(used);
+        return quiet;
+    }
+
+    void Flush()
+    {
+        _output.FlushAsync().GetAwaiter().GetResult();
+        if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
+    }
+
+    internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
+        byte[] body, int limit, int timeout)
+    {
+        Reusable = false;
+        _client.SendTimeout = _client.ReceiveTimeout = timeout;
         string length = body != null || method == "POST" || method == "PUT" || method == "PATCH"
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
         string head = method + " " + endpoint.Path + " HTTP/1.1\r\nHost: " + endpoint.Authority +
-            "\r\nConnection: close\r\n" + headers + length + "\r\n";
-        var output = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
-        output.Advance(Encoding.Latin1.GetBytes(head.AsSpan(), output.GetSpan(head.Length)));
-        // Bound the extra storage even for large, already buffered uploads.
+            "\r\n" + headers + length + "\r\n";
+        var output = _output;
+        // The writer retains free segments for the life of the connection.
+        // Never request a differently sized segment for each header length.
+        var text = head.AsSpan();
+        while (!text.IsEmpty)
+        {
+            var block = output.GetSpan();
+            int count = Math.Min(text.Length, block.Length);
+            output.Advance(Encoding.Latin1.GetBytes(text.Slice(0, count), block));
+            text = text.Slice(count);
+            if (!text.IsEmpty || (count == block.Length && body?.Length > 0)) Flush();
+        }
         int offset = 0;
         while (body != null && offset < body.Length)
         {
@@ -54,18 +195,13 @@ internal static class Http11
             body.AsSpan(offset, count).CopyTo(block);
             output.Advance(count);
             offset += count;
-            if (offset < body.Length)
-            {
-                output.FlushAsync().GetAwaiter().GetResult();
-                if (network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
-            }
+            if (offset < body.Length) Flush();
         }
-        output.Complete();
-        if (network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
-        var input = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
-        HttpResponseMessage response = new ResponseReader(input, limit).Read(method);
-        input.Complete();
-        if (network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
+        Flush();
+        var parser = new ResponseReader(_input, limit);
+        HttpResponseMessage response = parser.Read(method);
+        if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
+        Reusable = parser.CanReuse && !_input.TryRead(out _);
         return response;
     }
 }
@@ -134,6 +270,20 @@ internal sealed class Endpoint
 
 internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(input, limit)
 {
+    internal bool CanReuse { get; private set; }
+
+    static bool Persistent(string value)
+    {
+        foreach (string part in value.Split(','))
+        {
+            string option = part.Trim(' ', '\t');
+            if (!Headers.HttpHeaders.Token(option) ||
+                option.Equals("close", StringComparison.OrdinalIgnoreCase) ||
+                option.Equals("upgrade", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+
     protected override Exception Invalid() => new HttpRequestException("Invalid or incomplete HTTP response.");
     protected override Exception Incomplete() => Invalid();
     protected override Exception TooLarge() => new HttpRequestException("HTTP response exceeds the configured limit.");
@@ -154,12 +304,14 @@ internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(in
 
     internal HttpResponseMessage Read(string method)
     {
+        bool keep = method != "CONNECT";
         for (;;)
         {
             string status = HeaderLine();
             if (status.Length < 12 || (!status.StartsWith("HTTP/1.1 ", StringComparison.Ordinal) &&
                 !status.StartsWith("HTTP/1.0 ", StringComparison.Ordinal)) ||
                 (status.Length > 12 && status[12] != ' ')) throw Invalid();
+            keep &= status.StartsWith("HTTP/1.1 ", StringComparison.Ordinal);
             int code = (int)Decimal(status.Substring(9, 3));
             if (code < 100 || code == 101) throw Invalid();
             var result = new HttpResponseMessage
@@ -179,6 +331,8 @@ internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(in
                 string name = line.Substring(0, colon);
                 if (!Headers.HttpHeaders.Token(name)) throw Invalid();
                 string value = line.Substring(colon + 1).Trim(' ', '\t');
+                if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
+                    keep &= Persistent(value);
                 if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
                 {
                     if (length >= 0 || chunked) throw Invalid();
@@ -198,8 +352,10 @@ internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(in
                     result.Headers.Add(name, value);
             }
             if (code < 200) continue;
-            byte[] body = method == "HEAD" || code == 204 || code == 304
-                ? Array.Empty<byte>() : Body(length, chunked);
+            bool noBody = method == "HEAD" || code == 204 || code == 304;
+            byte[] body = noBody ? Array.Empty<byte>() : Body(length, chunked);
+            CanReuse = PoolBounds.Reusable(keep, noBody, length >= 0, chunked,
+                code != 204 || (length < 0 && !chunked));
             result.Content = new ByteArrayContent(body) { Headers = contentHeaders };
             return result;
         }

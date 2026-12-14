@@ -396,6 +396,9 @@ the runtime guards.
 | `PipeSegmentRecycling` | A recyclable segment is fully consumed and has no reader. A reserved tail stays in the pipe. |
 | `PipeOwnership` | Returning the read lease preserves the writer's reservation. Releasing both allows a fully consumed tail to be recycled. |
 | `RequestBoundary` | Two reads, the first limited by destination space, leave every buffered byte beyond Content-Length for the next request. |
+| `PoolExpiration` | Once a connection expires it stays expired at later timestamps. A zero timeout always expires and an infinite timeout never does. |
+| `PoolEligibility` | Reuse requires persistence, valid framing and a known response boundary. |
+| `PoolAccounting` | Returning a connection keeps the idle count within capacity. A full pool replaces one entry and a rejected return leaves the count unchanged. |
 | `ChunkProgress` | Reading chunk data reduces the bytes remaining or requires a separator. Neither case completes the message. |
 | `ChunkBudget` | Two chunks fit exactly when their combined length fits the body budget. Accepted lengths and remaining space sum to the original limit. |
 | `ChunkReuse` | A payload read alone cannot enable reuse. A completed upload permits reuse only if the connection is persistent and the server is running. |
