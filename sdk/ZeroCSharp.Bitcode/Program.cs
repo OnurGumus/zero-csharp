@@ -78,7 +78,7 @@ static class Program
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
-               zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [BFLAT ARGS]
+               zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]
                zero-bitcode mac-loops OBJECT ASSEMBLY CLANG
                zero-bitcode wasm-loops OBJDIR...
                zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]

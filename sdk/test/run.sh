@@ -4600,6 +4600,20 @@ test_native_array_loops() {
             [ -f "$obj/$file" ] || ! grep -q zero_unproven_access "$obj/loop.s"; then
             fail "$name" "$target unproven access was not rejected"; return
         fi
+        # bflat roots named exports in its entry assembly. Moving this
+        # program behind the generated wrapper would drop that root.
+        cp samples/NBody.cs "$dir/Program.cs"
+        cat > "$dir/Export.cs" <<'CS'
+static class Exports
+{
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(EntryPoint = "loop_export")]
+    public static int Value() => 42;
+}
+CS
+        if ! run_in "$dir" "$target-export" build -c Release -p:ZeroTarget="$target" ||
+            [ -f "$obj/$file" ]; then
+            fail "$name" "$target lost the entry assembly with a native export"; return
+        fi
         dir=$(fixture wasmloops "$target-array-fs")
         cp scripts/nbody-autovec/Kernel.fs "$dir/"
         obj="$dir/obj/Release/$TFM/$target/loops"
@@ -4612,6 +4626,15 @@ test_native_array_loops() {
             if ! clang "$dir/readonly-mass.c" "$obj/$file" -o "$dir/readonly-mass" || ! "$dir/readonly-mass"; then
                 fail "$name" "$target loop wrote an untouched field"; return
             fi
+        fi
+        # With no EntryPoint attribute, fsc emits main@ inside a
+        # <StartupCode$...> type. The normal F# SDK wrapper calls it.
+        sed '/EntryPoint/d' sdk/test/fixtures/wasmloops/Program.fs > "$dir/Program.fs"
+        printf '\ndo main () |> ignore\n' >> "$dir/Program.fs"
+        if ! run_in "$dir" "$target-top-level" "$action" -c Release -p:ZeroTarget="$target" ||
+            [ ! -s "$obj/$file" ] ||
+            { [ "$action" = run ] && ! grep -q 'array loops passed' "$LOG"; }; then
+            fail "$name" "$target F# top-level loop failed"; return
         fi
     done
     pass "$name"

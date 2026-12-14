@@ -15,8 +15,9 @@ static class GuardedLoops
 {
     public static void Build(string[] args)
     {
-        if (args.Length is not (4 or 6))
-            throw new ToolFailure("native-loops", "expected RID ASSEMBLY OUTDIR CLANG [BFLAT ARGS]");
+        bool fsharp = args.Length == 5 && args[4] == "--fsharp";
+        if (!fsharp && args.Length is not (4 or 6))
+            throw new ToolFailure("native-loops", "expected RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]");
         string rid = args[0], input = args[1], dir = args[2], clang = args[3];
         string triple = rid switch
         {
@@ -42,7 +43,7 @@ static class GuardedLoops
                 input = Path.Combine(dir, "input", Path.GetFileNameWithoutExtension(input) + ".Numeric.dll");
                 Tools.Run(args[4], ["build-il", "@" + args[5], "-o", input], "reading native C# IL");
             }
-            Compile(rid, input, dir, clang, triple, output);
+            Compile(rid, input, dir, clang, triple, output, fsharp);
         }
         catch (Exception e) when (e is ToolFailure or Win32Exception or C.AssemblyResolutionException
             or NotSupportedException or BadImageFormatException)
@@ -52,7 +53,7 @@ static class GuardedLoops
         }
     }
 
-    static void Compile(string rid, string input, string dir, string clang, string triple, string output)
+    static void Compile(string rid, string input, string dir, string clang, string triple, string output, bool fsharp)
     {
         string copy = Path.Combine(dir, Path.GetFileName(input));
         if (Path.GetFullPath(copy) == Path.GetFullPath(input))
@@ -73,47 +74,63 @@ static class GuardedLoops
 
             using var module = C.ModuleDefinition.ReadModule(input);
             if (module.Assembly.Name.HasPublicKey || module.EntryPoint == null) return;
+            // bflat roots exports only in the compiled entry assembly.
+            // Do not move a program with named exports behind a wrapper.
+            if (HasNamedExports(module)) return;
+            // F# already has an SDK wrapper, including for the implicit
+            // main@ on a <StartupCode$...> type.
+            if (!fsharp && !WriteEntry(module, dir)) return;
             var method = (C.MethodDefinition)module.LookupToken(MetadataTokens.GetToken(loop.Method));
             Guard(module, method, "zero_simd_" + loop.Symbol, count);
             module.Write(copy);
-            var entry = module.EntryPoint;
-            if (entry.DeclaringType.IsNested || entry.HasGenericParameters || entry.Parameters.Count > 1 ||
-                entry.ReturnType.FullName is not ("System.Int32" or "System.Void") ||
-                entry.Parameters.Count == 1 && entry.Parameters[0].ParameterType.FullName != "System.String[]") return;
-            string type = entry.DeclaringType.FullName + ", " + module.Assembly.Name.Name;
-            if (!Regex.IsMatch(type, @"^[\w.+<>,-]+, [\w.-]+$") || !Regex.IsMatch(entry.Name, @"^[\w<>$]+$")) return;
-            string ret = entry.ReturnType.FullName == "System.Int32" ? "int" : "void";
-            string parameters = entry.Parameters.Count == 1 ? "string[] args" : "";
-            Files.WriteText(Path.Combine(dir, "Entry.cs"), $$"""
-                using System.Runtime.CompilerServices;
-                static class ZeroLoopEntry
-                {
-                    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name="{{entry.Name}}")]
-                    static safe extern {{ret}} Run([UnsafeAccessorType("{{type}}")] object type{{(parameters == "" ? "" : ", " + parameters)}});
-                    static {{ret}} Main({{parameters}}) => Run(null{{(parameters == "" ? "" : ", args")}});
-                }
-                namespace System.Runtime.CompilerServices
-                {
-                    internal enum UnsafeAccessorKind { Constructor, Method, StaticMethod, Field, StaticField }
-                    [AttributeUsage(AttributeTargets.Method)]
-                    internal sealed class UnsafeAccessorAttribute : Attribute
-                    {
-                        public UnsafeAccessorAttribute(UnsafeAccessorKind kind) { Kind = kind; }
-                        public UnsafeAccessorKind Kind { get; }
-                        public string Name { get; set; }
-                    }
-                    [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
-                    internal sealed class UnsafeAccessorTypeAttribute : Attribute
-                    {
-                        public UnsafeAccessorTypeAttribute(string typeName) { TypeName = typeName; }
-                        public string TypeName { get; }
-                    }
-                }
-                """);
             Tools.Run(clang, ["-target", triple, "-c", basename + ".s", "-o", output], "assembling the native loop");
             Console.WriteLine($"[{rid}] vectorized {loop.Symbol} for {count} elements");
             return;
         }
+    }
+
+    static bool HasNamedExports(C.ModuleDefinition module) =>
+        module.GetTypes().SelectMany(t => t.Methods).SelectMany(m => m.CustomAttributes)
+            .Any(a => a.AttributeType.FullName == "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"
+                && a.Fields.Any(f => f.Name == "EntryPoint" && f.Argument.Value is string { Length: > 0 }));
+
+    static bool WriteEntry(C.ModuleDefinition module, string dir)
+    {
+        var entry = module.EntryPoint;
+        if (entry.DeclaringType.IsNested || entry.HasGenericParameters || entry.Parameters.Count > 1 ||
+            entry.ReturnType.FullName is not ("System.Int32" or "System.Void") ||
+            entry.Parameters.Count == 1 && entry.Parameters[0].ParameterType.FullName != "System.String[]") return false;
+        string type = entry.DeclaringType.FullName + ", " + module.Assembly.Name.Name;
+        if (!Regex.IsMatch(type, @"^[\w.+<>,-]+, [\w.-]+$") || !Regex.IsMatch(entry.Name, @"^[\w<>$]+$")) return false;
+        string ret = entry.ReturnType.FullName == "System.Int32" ? "int" : "void";
+        string parameters = entry.Parameters.Count == 1 ? "string[] args" : "";
+        Files.WriteText(Path.Combine(dir, "Entry.cs"), $$"""
+            using System.Runtime.CompilerServices;
+            static class ZeroLoopEntry
+            {
+                [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name="{{entry.Name}}")]
+                static safe extern {{ret}} Run([UnsafeAccessorType("{{type}}")] object type{{(parameters == "" ? "" : ", " + parameters)}});
+                static {{ret}} Main({{parameters}}) => Run(null{{(parameters == "" ? "" : ", args")}});
+            }
+            namespace System.Runtime.CompilerServices
+            {
+                internal enum UnsafeAccessorKind { Constructor, Method, StaticMethod, Field, StaticField }
+                [AttributeUsage(AttributeTargets.Method)]
+                internal sealed class UnsafeAccessorAttribute : Attribute
+                {
+                    public UnsafeAccessorAttribute(UnsafeAccessorKind kind) { Kind = kind; }
+                    public UnsafeAccessorKind Kind { get; }
+                    public string Name { get; set; }
+                }
+                [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
+                internal sealed class UnsafeAccessorTypeAttribute : Attribute
+                {
+                    public UnsafeAccessorTypeAttribute(string typeName) { TypeName = typeName; }
+                    public string TypeName { get; }
+                }
+            }
+            """);
+        return true;
     }
 
     static void Guard(C.ModuleDefinition module, C.MethodDefinition method, string symbol, int count)

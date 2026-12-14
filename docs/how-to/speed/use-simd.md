@@ -149,8 +149,10 @@ a private copy of the managed assembly. A matching call passes the
 address of the first element to the vectorized function. Other lengths
 and nonpositive step counts run the original method. The compiler keeps
 the ordinary build if Clang cannot prove all array accesses are in bounds
-or cannot produce packed operations. The SDK also accepts a path to Clang
-in `ZeroClang`.
+or cannot produce packed operations. Executables with named
+`UnmanagedCallersOnly` exports keep the ordinary build so native code
+can still call those exports. F# supports both top-level code and an
+explicit `[<EntryPoint>]`. Set `ZeroClang` to select a Clang executable.
 
 To inspect the first loop the Linux build vectorized, run the command
 for your target after building the sample.

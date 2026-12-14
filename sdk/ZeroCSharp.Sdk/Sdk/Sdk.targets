@@ -440,6 +440,7 @@
          diagnostics. Use the tool exit code to decide whether to fail. -->
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedEntry>$(ZeroFSharpEntrySource)</_ZeroGuardedEntry>
+      <_ZeroGuardedOptions Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroGuardedOptions>
       <_ZeroGuardedAssembly>$(AssemblyName)</_ZeroGuardedAssembly>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp'">
