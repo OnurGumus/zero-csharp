@@ -87,9 +87,10 @@ jobs:
           if not files or "all" in targets:
               targets = {"all"}
           print("targets=" + json.dumps(sorted(targets)))
-          # Include the arithmetic helpers and their callers.
+          # Include the arithmetic helpers, their callers and the row checks.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
                     r"lib/NoAlloc\.cs", r"lib/Path(Bounds)?\.cs",
+                    r"sdk/ZeroCSharp\.Data/[^/]+\.cs",
                     r"lib/List(Storage)?\.cs", r"lib/Str(Bounds|Builder)?\.cs",
                     r"lib/(Dict(Storage)?|StrDict)\.cs",
                     r"sdk/ZeroCSharp\.[^/]+/[^/]+\.Contracts\.cs",

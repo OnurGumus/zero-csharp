@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Use the real Arena and DbDataReader. The ordinary specs project
+       defines a partial Arena for testing the allocator arithmetic. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <!-- Zerocore exposes its internal collection APIs to this assembly. -->
+    <AssemblyName>ZeroCSharp.Data</AssemblyName>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Rows.cs" />
+    <Compile Include="../../../sdk/ZeroCSharp.Data/*.cs" />
+    <ProjectReference Include="../../../lib/BflatLib.csproj" />
+  </ItemGroup>
+</Project>
