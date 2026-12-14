@@ -63,6 +63,79 @@ static class MachO
         File.WriteAllBytes(path, data);
     }
 
+    // Redirect only ARM64_RELOC_BRANCH26 calls in bflat's managed code.
+    // Other references (addresses, unwind info and debug symbols) still
+    // refer to the original function, as does the new wrapper's fallback.
+    public static byte[]? RedirectCalls(byte[] data, string target, string wrapper)
+    {
+        int Read(int at) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(at));
+        if (data.Length < HeaderSize || (uint)Read(0) != Magic64 || Read(4) != 0x0100000c ||
+            Read(12) != 1) return null; // MH_OBJECT, CPU_TYPE_ARM64
+        int sym = 0, dysym = 0, section = 0, index = 0, offset = HeaderSize;
+        for (int i = 0; i < Read(16); i++)
+        {
+            int size = Read(offset + 4);
+            if (size < 8 || size > data.Length - offset) return null;
+            switch (Read(offset))
+            {
+                case 2: sym = offset; break; // LC_SYMTAB
+                case 11: dysym = offset; break; // LC_DYSYMTAB
+                case 25: // LC_SEGMENT_64
+                    for (int j = 0; j < Read(offset + 64); j++)
+                    {
+                        int entry = offset + 72 + j * 80;
+                        if (!data.AsSpan(entry).StartsWith("__managedcode\0"u8)) continue;
+                        section = entry;
+                        index = j + 1;
+                    }
+                    break;
+                case (int)LcBuildVersion: break;
+                default: return null;
+            }
+            offset += size;
+        }
+        if (sym == 0 || dysym == 0 || section == 0) return null;
+        int table = Read(sym + 8), count = Read(sym + 12), strings = Read(sym + 16), length = Read(sym + 20);
+        // Only bflat's layout with undefined symbols last and a trailing
+        // string table. Adding one nlist_64 leaves all old indices valid.
+        if (count >= 0xffffff || table + 16L * count != strings || strings + (long)length != data.Length ||
+            Read(dysym + 24) + Read(dysym + 28) != count) return null;
+        byte[] name = System.Text.Encoding.ASCII.GetBytes(target + "\0");
+        byte[] extra = System.Text.Encoding.ASCII.GetBytes(wrapper + "\0");
+        int symbol = -1;
+        for (int i = 0; i < count; i++)
+        {
+            int entry = table + 16 * i;
+            var text = data.AsSpan(strings + Read(entry));
+            if (text.StartsWith(extra)) return null;
+            if (!text.StartsWith(name)) continue;
+            if (symbol >= 0 || data[entry + 4] != 0x1f || data[entry + 5] != index) return null;
+            symbol = i;
+        }
+        if (symbol < 0) return null;
+        var result = new byte[data.Length + 16 + extra.Length];
+        void Write(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(at), value);
+        data.AsSpan(0, strings).CopyTo(result);
+        data.AsSpan(strings).CopyTo(result.AsSpan(strings + 16));
+        extra.CopyTo(result, data.Length + 16);
+        Write(strings, length);
+        result[strings + 4] = 1; // N_UNDF | N_EXT
+        Write(sym + 12, count + 1);
+        Write(sym + 16, strings + 16);
+        Write(sym + 20, length + extra.Length);
+        Write(dysym + 28, Read(dysym + 28) + 1);
+        bool changed = false;
+        for (int i = 0; i < Read(section + 60); i++)
+        {
+            int relocation = Read(section + 56) + i * 8;
+            const int branch = 0x2d000000; // external, PC-relative, four bytes
+            if (Read(relocation + 4) != (branch | symbol)) continue;
+            Write(relocation + 4, branch | count);
+            changed = true;
+        }
+        return changed ? result : null;
+    }
+
     // "17.0" or "17.0.1" as xxxx.yy.zz in nibbles, the way Mach-O stores it.
     static uint Version(string text)
     {

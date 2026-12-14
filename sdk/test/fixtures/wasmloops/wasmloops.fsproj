@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Kernel.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+</Project>

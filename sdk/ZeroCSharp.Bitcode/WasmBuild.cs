@@ -42,6 +42,7 @@ static class WasmBuild
             ? [$"--generateunmanagedentrypoints:{name}", $"--exportsfile:{Path.Combine(outDir, "exports.txt")}", "--export-unmanaged-entrypoints"]
             : [];
         C64.Bitcode(rest, "wasm-bitcode", "-O", extra: extra);
+        WasmLoops.Plan(outDir, rest.Skip(3).Where(p => !p.StartsWith("--feature:")).Prepend(rest[0]));
     }
 
     public static void Link(string[] args)
@@ -66,11 +67,35 @@ static class WasmBuild
         string output = Path.GetFullPath(positional[3]);
         string clang = Path.Combine(wasiSdk ?? Tools.WasiSdkFolder(), "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
 
+        string[] parts = Directory.GetFiles(objDir, name + ".*.bc");
+        if (File.Exists(Path.Combine(objDir, "array-loops")))
+        {
+            foreach (string part in parts)
+            {
+                var bytes = File.ReadAllBytes(part).AsSpan();
+                if (bytes.IndexOf("llvm.sqrt.f64"u8) >= 0 || bytes.IndexOf("RhpNewArrayFastAlign8"u8) >= 0)
+                    Tools.Run(clang, [part, "-target", "wasm32-unknown-wasip2", "-S", "-emit-llvm",
+                        "-o", part + ".loops.ll"], "reading numeric loops");
+            }
+            WasmLoops.Prepare(objDir);
+        }
+
         // The code, one bitcode file per part. A larger unroll budget than
         // -O2's, as build.sh gives it: the null check on every ref into an
         // array (#407) makes a loop look bigger than it is.
-        foreach (string bc in Directory.GetFiles(objDir, name + ".*.bc"))
+        foreach (string bc in parts)
         {
+            if (File.Exists(bc + ".simd.ll"))
+            {
+                string[] flags = ["-target", "wasm32-unknown-wasip2", "-O3", "-msimd128", "-ffp-contract=off",
+                    "-mllvm", "-combiner-global-alias-analysis=false", "-mllvm", "-disable-lsr",
+                    "-mllvm", "-unroll-threshold=2000"];
+                Tools.Run(clang, [.. flags, "-fno-slp-vectorize", "-fno-vectorize", "-emit-llvm", "-c",
+                    bc + ".simd.ll", "-o", bc + ".unrolled"], "unrolling numeric loops");
+                Tools.Run(clang, [.. flags, "-x", "ir", bc + ".unrolled", "-c", "-o", Path.ChangeExtension(bc, ".o")],
+                    "vectorizing numeric loops");
+                continue;
+            }
             Tools.Run(clang, [bc, "-c", "-o", Path.ChangeExtension(bc, ".o"), "-target", "wasm32-unknown-wasip2", "-O2",
                 "-mllvm", "-combiner-global-alias-analysis=false", "-mllvm", "-disable-lsr",
                 "-mllvm", "-unroll-threshold=500"], "compiling the program's code");

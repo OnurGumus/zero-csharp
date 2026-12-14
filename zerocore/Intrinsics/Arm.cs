@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 // Arm64 instructions, under the names .NET gives them.
@@ -49,6 +50,11 @@ namespace System.Runtime.Intrinsics.Arm
         public abstract class Arm64
         {
             public static bool IsSupported => false;
+
+            public static Vector128<double> ZipLow(Vector128<double> left, Vector128<double> right) => ZipLow(left, right);
+            public static Vector128<double> ZipHigh(Vector128<double> left, Vector128<double> right) => ZipHigh(left, right);
+            public static Vector128<double> DuplicateSelectedScalarToVector128(Vector128<double> value, [ConstantExpected(Max = (byte)1)] byte index)
+                => DuplicateSelectedScalarToVector128(value, index);
 
             public static Vector128<float> Divide(Vector128<float> left, Vector128<float> right) => Divide(left, right);
             public static Vector128<float> AddPairwise(Vector128<float> left, Vector128<float> right) => AddPairwise(left, right);

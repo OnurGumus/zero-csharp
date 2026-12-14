@@ -65,6 +65,118 @@ What's not yet: `Shuffle`, `Narrow`, `Widen`, the math functions (`Exp`, `Log`, 
 `FusedMultiplyAdd`, the `*Native` and saturating forms, the `IsNaN` family, `IndexOf`, and
 `Vector512<T>`.
 
+## Compute two N-body interactions at a time
+
+Five bodies attract each other in ten distinct pairs. The scalar loop in
+[`samples/NBody.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/NBody.cs)
+takes a square root and divides for each pair. A fixed upper bound of five
+still left ten scalar square roots per step in the macOS arm64 build.
+
+Put two independent interactions in a `Vector128<double>`, called `Pair` in
+the sample. For the first batch, the two lanes of `x` hold the Sun's
+x-coordinate minus Jupiter's and the Sun's minus Saturn's. Do the same
+for `y` and `z`. One vector square root and one vector division now give
+both scale factors.
+
+<!-- sample: samples/NBody.cs scale -->
+```csharp
+// Pair is Vector128<double>. Each lane holds a different interaction.
+static Pair Scale(Pair x, Pair y, Pair z)
+{
+    Pair d2 = x * x + y * y + z * z;
+    return Vector128.Create(Dt) / (d2 * Vector128.Sqrt(d2));
+}
+```
+
+The sample packs positions and velocities once, outside the time loop.
+Each step takes five batches. Number the Sun 0 and the planets 1 through 4
+in order of distance from the Sun.
+
+```text
+              Batch 1   Batch 2   Batch 3   Batch 4   Batch 5
+Low lane        0-1       0-3       1-2       1-3       2-3
+High lane       0-2       0-4       3-4       1-4       2-4
+```
+
+The scalar loop updates each velocity in a particular order. Changing
+that order can change the last bit of a sum. So the sample computes 3-4
+in batch 3 and saves its contribution until after batch 5. On arm64,
+`AdvSimd.Arm64.ZipLow`, `ZipHigh` and `DuplicateSelectedScalarToVector128`
+rearrange the lanes. The same code uses `Vector128` operations on x64.
+
+Choose the loop once before stepping. The scalar version works for any
+body count and runs on targets without hardware vectors.
+
+<!-- sample: samples/NBody.cs dispatch -->
+```csharp
+static void Advance(Body[] bodies, int steps)
+{
+    if (bodies.Length == 5 && Vector128.IsHardwareAccelerated)
+        AdvanceFive(bodies, steps);
+    else
+        AdvanceScalar(bodies, steps);
+}
+```
+
+With no arguments, the sample runs ten steps. On a machine with SIMD it
+compares the two implementations bit for bit, checking every position and
+velocity. On an Apple Silicon Mac the default runs the ordinary array
+loop. Use `manual` for the hand-written `Vector128` pairs.
+
+```bash
+./build.sh --mac NBody
+time bin/mac/NBody 50000000
+time bin/mac/NBody 50000000 manual
+```
+
+Both runs print the initial energy `-0.169075164` and the final energy
+`-0.169059907`. For Linux use `./build.sh NBody` and `bin/NBody`.
+
+### Automatic vectorization on Apple Silicon and WebAssembly
+
+In an ordinary C# or F# array loop, the length is often known at allocation
+but unknown inside the method doing the work. The compiler finds a constant
+allocation and emits a check at method entry. For five bodies LLVM can
+unroll the inner loops and pair independent square roots and divisions.
+The original method handles other lengths. The passes keep the order of
+the floating-point operations and disable contraction.
+
+On macOS arm64, `./build.sh --mac` and the SDK's speed-optimized native
+builds on a Mac use Apple Clang at link time. The build reads managed IL,
+translates eligible arithmetic and array operations to C, and redirects
+direct calls to the first loop that produces packed instructions. The
+wrapper updates the array in place. The build keeps the original method
+if Clang cannot prove every array access safe for the chosen length.
+No WebAssembly tools are needed. Debug, size-optimized and
+cross-host SDK builds keep the regular bflat code.
+
+To inspect the result of the sample build, run
+
+```bash
+grep -E 'fsqrt|fdiv' bin/mac/obj/NBody.link.o.loops.s
+```
+
+The `.2d` suffix means the instruction works on two doubles at once.
+The sample argument `scalar` selects the scalar **source**, which can still
+be vectorized. To see the original code, use the experiment below.
+
+On WebAssembly, `./build.sh --wasm` and the SDK's `ZeroTarget=wasm`
+build use NativeAOT-LLVM bitcode and emit `f64x2` instructions.
+
+This applies to a narrow set of C# and F# methods like the sample's
+`AdvanceScalar`. They take an array of structs containing only doubles
+and an iteration count, update the array in place and use division and
+`Math.Sqrt`. The compiler looks for one constant length from 3 through 8
+and limits specialization to 512 bytes of array data. Other loops keep
+the usual compilation path. On WebAssembly, look for `*.simd.ll` beside
+the bitcode to see which methods were specialized.
+
+For a controlled comparison, try the
+[C# and F# N-body experiment](https://github.com/OnurGumus/zero-csharp/tree/master/scripts/nbody-autovec)
+on Apple Silicon. It measures the same scalar loops with vectorization
+enabled and disabled, then checks the result against the scalar sample.
+The experiment uses a separate build step.
+
 ## Know what `IsSupported` means here
 
 When bflat compiles for a target, it replaces `IsSupported` with `true` or `false` according to the
@@ -209,10 +321,9 @@ Silicon, per the README). `test.sh` checks only their exit codes, since timings 
 - **zerocore doesn't mark methods `unsafe` for callers.** .NET 11 does, under the updated memory
   safety rules: `Vector128.LoadUnsafe` and `StoreUnsafe` need an `unsafe` block there and not here.
   Write the block, so the code builds on both.
-- **WebAssembly's SIMD is in C.** NativeAOT-LLVM can't compile vector instructions for WebAssembly
-  (`Vector128<T>` runs there, as its C# bodies),
-  and it can't vectorize C# loops either: it checks every memory access for null, and the loop
-  vectorizer won't touch a loop that can leave from the middle. So `wasm/simd.c` holds simd128
+- **WebAssembly also uses C kernels.** `Vector128<T>` runs its C# bodies there.
+  Outside the small array loops above, null checks can prevent LLVM from
+  vectorizing a loop by giving it an early exit. So `wasm/simd.c` holds simd128
   kernels for `TensorPrimitives` and `Kernels.cs`, and they call them when
   `System.Runtime.Intrinsics.Wasm.PackedSimd.IsSupported` (true only in the WebAssembly build).
   To vectorize your own code there, add a kernel to that file and call it with

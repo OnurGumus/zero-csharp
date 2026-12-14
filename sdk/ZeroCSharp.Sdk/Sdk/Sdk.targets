@@ -497,20 +497,34 @@
          put in a program for the simulator: zero-bitcode marks it as built for
          the simulator. -->
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) macho-platform &quot;$(ZeroNativeObject)&quot; ios-simulator $(ZeroIosMinimum)" Condition="'$(ZeroTarget)' == 'iossimulator-arm64'" />
+    <PropertyGroup Condition="'@(_ZeroLoopArg)' != ''">
+      <_ZeroLoopArgs>@(_ZeroLoopArg->'%(Prefix)%(Identity)', ' ') --stdlib:none -O -d MACOS -d ARM64</_ZeroLoopArgs>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'@(_ZeroLoopArg)' != ''" File="$(ZeroNativeObject).args" Overwrite="true" Lines="$(_ZeroLoopArgs)" />
+    <PropertyGroup>
+      <_ZeroLoopOptions Condition="'@(_ZeroLoopArg)' != ''">&quot;$(ZeroBflatExe)&quot; &quot;$(ZeroNativeObject).args&quot;</_ZeroLoopOptions>
+    </PropertyGroup>
+    <Exec Condition="'$(_ZeroMacLoops)' == 'true'" Command="$(_ZeroBitcode) mac-loops &quot;$(ZeroNativeObject)&quot; &quot;@(IntermediateAssembly)&quot; clang $(_ZeroLoopOptions)" />
+    <PropertyGroup>
+      <_ZeroLoopObject Condition="'$(_ZeroMacLoops)' == 'true' and Exists('$(ZeroNativeObject).simd.o')">&quot;$(ZeroNativeObject).simd.o&quot;</_ZeroLoopObject>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ZeroMacLoops)' == 'true'">
+      <FileWrites Include="$(ZeroNativeObject).args;$(ZeroNativeObject).loops.*;$(ZeroNativeObject).simd.o;$([System.IO.Path]::ChangeExtension('$(ZeroNativeObject)', '.dll'))" />
+    </ItemGroup>
     <Message Text="ld64 arguments: $(ZeroLinkArgs)" Condition="'$(_ZeroApple)' == 'true'" />
     <!-- lld's errors and warnings as MSBuild's, except "<dylib> has version
          27.2.0, which is newer than target minimum of 12.0": a library on the
          build machine (Homebrew's SDL, say) is built for its own macOS, and
          the program uses whichever one the machine it runs on has. That line
          stays in the log (-v:n), as a message. -->
-    <Exec Command="&quot;$(ZeroLldExe)&quot; -flavor darwin @&quot;$(ZeroLinkArgsFile)&quot;" Condition="'$(_ZeroApple)' == 'true' and '$(ZeroGpu)' != 'Metal'"
+    <Exec Command="&quot;$(ZeroLldExe)&quot; -flavor darwin @&quot;$(ZeroLinkArgsFile)&quot; $(_ZeroLoopObject)" Condition="'$(_ZeroApple)' == 'true' and '$(ZeroGpu)' != 'Metal'"
           IgnoreStandardErrorWarningFormat="true" StandardErrorImportance="normal"
           CustomErrorRegularExpression="^lld: error: "
           CustomWarningRegularExpression="^lld: warning: (?!.*, which is newer than target minimum of )" />
     <!-- ZeroGpu: Xcode's own linker, with the same arguments: the frameworks
          come from Xcode's macOS SDK, whose .tbd files name architectures
          (arm64e.x1) that the package's lld can't read. -->
-    <Exec Command="xcrun ld @&quot;$(ZeroLinkArgsFile)&quot;" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroGpu)' == 'Metal'"
+    <Exec Command="xcrun ld @&quot;$(ZeroLinkArgsFile)&quot; $(_ZeroLoopObject)" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroGpu)' == 'Metal'"
           IgnoreStandardErrorWarningFormat="true" StandardErrorImportance="normal"
           CustomErrorRegularExpression="^ld: error|^Undefined symbols" CustomWarningRegularExpression="^ld: warning: " />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
@@ -1389,6 +1403,7 @@
       <ZeroNativeArgsFile Condition="'$(ZeroTargetFolder)' != ''">$(IntermediateOutputPath)zero-native.$(ZeroTarget).args</ZeroNativeArgsFile>
       <!-- macOS: bflat's object, then ld64.lld's command line. -->
       <ZeroNativeObject>$(IntermediateOutputPath)zero-native.$(ZeroTarget).o</ZeroNativeObject>
+      <_ZeroMacLoops Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroHostRid)' == 'osx-arm64' and '$(ZeroOptimizeFor)' == 'Speed' and '$(ZeroNativeLibrary)' != 'true' and Exists('/usr/bin/clang')">true</_ZeroMacLoops>
       <!-- The name bflat gives the assembly it compiles (its output file's), for the [Comptime] check. -->
       <_ZeroComptimeAssemblyName>$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBflatOutput)'))</_ZeroComptimeAssemblyName>
       <_ZeroComptimeAssemblyName Condition="'$(_ZeroApple)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroNativeObject)'))</_ZeroComptimeAssemblyName>
@@ -1440,6 +1455,9 @@
       <_ZeroArg Include="$(DefineConstants.Split(';'))" Condition="'$(DefineConstants)' != '' and '$(ZeroLanguage)' == 'CSharp'" >
         <Prefix>-d </Prefix>
       </_ZeroArg>
+      <!-- Preserve the C# sources, references and language options for
+           build-il. Native-only bflat options start below. -->
+      <_ZeroLoopArg Include="@(_ZeroArg)" Condition="'$(_ZeroMacLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '%(_ZeroArg.Identity)' != '--stdlib:none --no-reflection'" />
       <_ZeroDllImport Include="libc;libm.so.6;$(ZeroDllImports);@(ZeroResolvedLinkLibrary->'%(DllImport)')" KeepDuplicates="false" />
       <_ZeroArg Include="@(_ZeroDllImport->'-i %(Identity)', ' ')" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- C libraries (ZeroLinkLibrary), where bflat links; macOS's go to ld64.lld below. -->

@@ -646,6 +646,34 @@ test_wasm_target() {
             if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
         *) skip "$name" "not a host for WebAssembly"; return ;;
     esac
+    # Check both the length guard and the instructions in the linked
+    # program. A successful specialization alone need not produce SIMD.
+    local loop objdump
+    loop=$(fixture native wasm-array-cs)
+    cp samples/NBody.cs "$loop/Program.cs"
+    if ! run_in "$loop" wasm-array-cs run -c Release -p:ZeroTarget=wasm ||
+        ! grep -Fq '%known = icmp eq i32 %n, 5' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q 'define internal void @.*__AdvanceScalar\.fixed' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q -- '-0.169073022' "$LOG"; then
+        fail "$name" "C# array specialization failed"; return
+    fi
+    objdump=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools wasi-sdk)/bin/llvm-objdump
+    if ! "$objdump" -d "$loop/bin/Release/$TFM/wasm/native.wasm" > "$loop/code.txt" ||
+        ! grep -Fq 'f64x2.sqrt' "$loop/code.txt" || ! grep -Fq 'f64x2.div' "$loop/code.txt"; then
+        fail "$name" "missing C# SIMD square root or division"; return
+    fi
+    loop=$(fixture wasmloops)
+    cp scripts/nbody-autovec/Kernel.fs "$loop/"
+    if ! run_in "$loop" wasm-array-fs run -c Release ||
+        ! grep -Fq '%known = icmp eq i32 %n, 4' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q 'define internal void @.*__advance\.fixed' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q 'array loops passed' "$LOG"; then
+        fail "$name" "F# array specialization or fallback failed"; return
+    fi
+    if ! "$objdump" -d "$loop/bin/Release/$TFM/wasm/wasmloops.wasm" > "$loop/code.txt" ||
+        ! grep -Fq 'f64x2.mul' "$loop/code.txt"; then
+        fail "$name" "missing F# SIMD multiply"; return
+    fi
     dir=$(fixture native wasm)
     if ! run_in "$dir" wasm build -p:ZeroTarget=wasm; then fail "$name" "dotnet build failed"; return; fi
     wasm=$dir/bin/Debug/$TFM/wasm/native.wasm
@@ -4535,6 +4563,36 @@ test_newer_sdk_library() {
 test_mac_target() {
     local name="mac target" dir
     can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ]; then
+        dir=$(fixture native mac-array-cs)
+        cp samples/NBody.cs "$dir/Program.cs"
+        if ! run_in "$dir" mac-array-cs run -c Release -p:ZeroTarget=osx-arm64 ||
+            [ ! -s "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" ] ||
+            ! grep -Fq 'fsqrt.2d' "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.loops.s" ||
+            ! grep -q -- '-0.169073022' "$LOG"; then
+            fail "$name" "C# native array loop failed"; return
+        fi
+        # A global type and a namespaced one flatten to the same name.
+        # Rebuild in place to catch a leftover optimized object as well.
+        echo 'static class NBodySample_Program { public static void AdvanceScalar() {} }' > "$dir/Collision.cs"
+        if ! run_in "$dir" mac-array-collision run -c Release -p:ZeroTarget=osx-arm64 ||
+            [ -f "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" ] ||
+            ! grep -q -- '-0.169073022' "$LOG"; then
+            fail "$name" "ambiguous native method name did not fall back"; return
+        fi
+        dir=$(fixture wasmloops mac-array-fs)
+        cp scripts/nbody-autovec/Kernel.fs "$dir/"
+        if ! run_in "$dir" mac-array-fs run -c Release -p:ZeroTarget=osx-arm64 ||
+            [ ! -s "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" ] ||
+            ! grep -Fq 'fmul.2d' "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.loops.s" ||
+            ! grep -q 'array loops passed' "$LOG"; then
+            fail "$name" "F# native array loop or fallback failed"; return
+        fi
+        if ! clang "$dir/readonly-mass.c" "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" -o "$dir/readonly-mass" ||
+            ! "$dir/readonly-mass"; then
+            fail "$name" "native loop wrote an untouched field or skipped the optimized path"; return
+        fi
+    fi
     dir=$(fixture native mactarget)
     if ! run_in "$dir" mactarget build -p:ZeroTarget=osx-arm64; then fail "$name" "dotnet build failed"; return; fi
     if ! is_macho_arm64 "$dir/bin/Debug/$TFM/osx-arm64/native"; then fail "$name" "osx-arm64/native isn't an arm64 Mach-O program"; return; fi

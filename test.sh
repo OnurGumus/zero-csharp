@@ -189,6 +189,7 @@ SAMPLES=(
     QueriesAvx
     Avx2Ops
     Vectors
+    NBody
     TensorTypes
     NetCollections
     Linq
@@ -296,6 +297,7 @@ DOS_SAMPLES=(
     Tensors
     TensorTypes
     Vectors
+    NBody
     NetCollections
     Linq
     LinqErrors
@@ -319,6 +321,7 @@ DOS_SAMPLES=(
 # (QuizStep3 fits too, but its input has bytes no C64 keyboard can type.)
 C64_SAMPLES=(
     Tiny
+    NBody
     Minimal
     Hello
     VirtualTest
@@ -332,8 +335,8 @@ C64_SAMPLES=(
     C64RomOut
 )
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
-# less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
-# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+# less than a C64. Some of these, including NBody, fit by keeping part of
+# their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
 # CX16Demo, Mouse, ClockSeed, ScreenModes, BitmapDemo, BitmapShapes, TileDemo, VeraFxDemo, SoundDemo,
 # PcmDemo and ColumnsDemo are for the X16 only (lib/CX16.cs, and CX16.Bitmap, Tiles, Affine, Fm and Pcm
 # in it); each checks itself. Those that wait for a key (CX16Demo, Mouse, BitmapDemo, TileDemo,
@@ -362,6 +365,7 @@ CX16_SAMPLES=(
     SmallFloats
     SmallFormats
     SmallDoubleFormats
+    NBody
     CX16Demo
     BanksDemo
     BanksFill
@@ -459,6 +463,7 @@ ARM_SAMPLES=(
     Tensors
     TensorTypes
     Vectors
+    NBody
     NetCollections
     Linq
     LinqErrors
@@ -496,6 +501,7 @@ NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
     Tiny
+    NBody
     Minimal
     Hello
     VirtualTest
