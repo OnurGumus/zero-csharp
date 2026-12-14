@@ -568,6 +568,37 @@ public static class Program
         e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(new int[1], 0); });
         Check(e is ArrayTypeMismatchException, "but a string[] into an int[] throws ArrayTypeMismatchException");
 
+        var strict = new UTF8Encoding(false, true);
+        byte[] truncated = [0x41, 0xE2, 0x82];
+        e = Catch.Run(() => strict.GetString(truncated));
+        truncated[1] = 0;
+        Check(e is DecoderFallbackException decoder && decoder.Index == 1
+            && decoder.BytesUnknown is [0xE2, 0x82]
+            && e.Message == "Unable to translate bytes [E2][82] at index 1 from specified code page to Unicode.",
+            "strict UTF-8 reports the truncated sequence and keeps a copy");
+        e = Catch.Run(() => strict.GetCharCount([0x41, 0xE0, 0x80]));
+        Check(e is DecoderFallbackException bad && bad.Index == 1 && bad.BytesUnknown is [0xE0],
+            "strict UTF-8 stops before an invalid continuation byte");
+        e = Catch.Run(() => strict.GetBytes("A\uD800"));
+        Check(e is EncoderFallbackException encoder && encoder.CharUnknown == '\uD800'
+            && encoder.Index == 1 && !encoder.IsUnknownSurrogate()
+            && e.Message == @"Unable to translate Unicode character \\uD800 at index 1 to specified code page.",
+            "strict UTF-8 reports a lone surrogate");
+        var utf16 = new UnicodeEncoding(true, false, true);
+        e = Catch.Run(() => utf16.GetString([0, 65, 0xD8, 0]));
+        Check(e is DecoderFallbackException pair && pair.Index == 2 && pair.BytesUnknown is [0xD8, 0],
+            "strict big-endian UTF-16 reports a lone surrogate in byte order");
+        e = Catch.Run(() => utf16.GetString([0, 65, 0xFF]));
+        Check(e is DecoderFallbackException odd && odd.Index == 2 && odd.BytesUnknown is [0xFF],
+            "strict UTF-16 reports the odd byte");
+        var utf32 = new UTF32Encoding(false, false, true);
+        e = Catch.Run(() => utf32.GetString([65, 0, 0, 0, 0, 0, 17, 0]));
+        Check(e is DecoderFallbackException scalar && scalar.Index == 4 && scalar.BytesUnknown is [0, 0, 17, 0],
+            "strict UTF-32 reports all four bytes of an invalid scalar");
+        e = Catch.Run(() => utf32.GetByteCount("a\uDC00"));
+        Check(e is EncoderFallbackException low && low.Index == 1 && low.CharUnknown == '\uDC00',
+            "strict UTF-32 counting rejects a lone low surrogate");
+
         // What .NET throws for encodings it has no data for, without an
         // encoding provider.
         e = Catch.Run(static () => { Words[0] = Encoding.GetEncoding(Words[0] + "windows-1252").WebName; });

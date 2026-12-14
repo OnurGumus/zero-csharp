@@ -7,9 +7,9 @@ namespace System.Text
     {
         private readonly bool _emitIdentifier;
 
-        public UTF8Encoding() : this(false, false) { }
+        public UTF8Encoding() : this(false) { }
 
-        public UTF8Encoding(bool encoderShouldEmitUTF8Identifier) : this(encoderShouldEmitUTF8Identifier, false) { }
+        public UTF8Encoding(bool encoderShouldEmitUTF8Identifier) => _emitIdentifier = encoderShouldEmitUTF8Identifier;
 
         public UTF8Encoding(bool encoderShouldEmitUTF8Identifier, bool throwOnInvalidBytes) : base(throwOnInvalidBytes)
             => _emitIdentifier = encoderShouldEmitUTF8Identifier;
@@ -62,7 +62,7 @@ namespace System.Text
                     }
                     else
                     {
-                        Invalid("EncoderFallbackException: a lone surrogate can't be encoded as UTF-8");
+                        InvalidChar(c, i);
                         c = 0xFFFD;
                     }
                 }
@@ -114,6 +114,7 @@ namespace System.Text
                 }
                 else
                 {
+                    int start = i;
                     int needed, low = 0x80, high = 0xBF;
                     if (b >= 0xC2 && b <= 0xDF)
                     {
@@ -156,7 +157,7 @@ namespace System.Text
                     }
                     if (needed > 0 || c < 0)
                     {
-                        Invalid("DecoderFallbackException: the bytes aren't valid UTF-8");
+                        InvalidBytes(bytes, start, i - start);
                         c = 0xFFFD;
                     }
                 }

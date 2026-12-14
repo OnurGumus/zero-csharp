@@ -4,7 +4,7 @@ namespace System.Text
     // half of a surrogate pair), and so does a byte above 0x7F, as in .NET.
     public unsafe class ASCIIEncoding : Encoding
     {
-        public ASCIIEncoding() : base(false) { }
+        public ASCIIEncoding() { }
 
         public override int CodePage => 20127;
         public override string WebName => "us-ascii";
@@ -55,7 +55,7 @@ namespace System.Text
     // becomes 'A'), or '?'.
     internal sealed unsafe class Latin1Encoding : Encoding
     {
-        public Latin1Encoding() : base(false) { }
+        public Latin1Encoding() { }
 
         public override int CodePage => 28591;
         public override string WebName => "iso-8859-1";

@@ -70,6 +70,13 @@ ok   which throws InvalidCastException for an item that isn't a string
 ok   copying a string[] into an object[] works, as in .NET
 ok   and an object[] of strings into an IComparable[]
 ok   but a string[] into an int[] throws ArrayTypeMismatchException
+ok   strict UTF-8 reports the truncated sequence and keeps a copy
+ok   strict UTF-8 stops before an invalid continuation byte
+ok   strict UTF-8 reports a lone surrogate
+ok   strict big-endian UTF-16 reports a lone surrogate in byte order
+ok   strict UTF-16 reports the odd byte
+ok   strict UTF-32 reports all four bytes of an invalid scalar
+ok   strict UTF-32 counting rejects a lone low surrogate
 ok   Encoding.GetEncoding with a name it doesn't know throws ArgumentException
 ok   with "utf-7", NotSupportedException
 ok   and with its alias "x-unicode-2-0-utf-7"
