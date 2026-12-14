@@ -419,7 +419,7 @@ namespace System.Text
         private protected void InvalidBytes(byte* bytes, int index, int count)
         {
             if (s_fallback != null && _throwOnInvalid)
-                s_fallback(bytes + index, count, index);
+                s_fallback(bytes, count, index);
         }
 
         // A null pointer denotes a lone UTF-16 code unit on the way out.

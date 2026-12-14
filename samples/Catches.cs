@@ -588,6 +588,13 @@ public static class Program
         e = Catch.Run(() => utf16.GetString([0, 65, 0xD8, 0]));
         Check(e is DecoderFallbackException pair && pair.Index == 2 && pair.BytesUnknown is [0xD8, 0],
             "strict big-endian UTF-16 reports a lone surrogate in byte order");
+        e = Catch.Run(() => utf16.GetString([0xD8, 0, 0, 65]));
+        Check(e is DecoderFallbackException high && high.Index == 2 && high.BytesUnknown is [0xD8, 0]
+            && high.Message == "Unable to translate bytes [D8][00] at index 2 from specified code page to Unicode.",
+            "strict UTF-16 keeps the high surrogate bytes after looking ahead");
+        e = Catch.Run(() => new UnicodeEncoding(false, false, true).GetCharCount([0, 0xD8, 65]));
+        Check(e is DecoderFallbackException partial && partial.Index == 1 && partial.BytesUnknown is [0, 0xD8],
+            "strict UTF-16 counts a partial code unit in the fallback index");
         e = Catch.Run(() => utf16.GetString([0, 65, 0xFF]));
         Check(e is DecoderFallbackException odd && odd.Index == 2 && odd.BytesUnknown is [0xFF],
             "strict UTF-16 reports the odd byte");

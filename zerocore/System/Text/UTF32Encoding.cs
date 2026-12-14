@@ -99,7 +99,7 @@ namespace System.Text
                 }
                 if (c < 0)
                 {
-                    InvalidBytes(bytes, i, byteCount - i < 4 ? byteCount - i : 4);
+                    InvalidBytes(bytes + i, i, byteCount - i < 4 ? byteCount - i : 4);
                     c = 0xFFFD;
                 }
                 int length = c < 0x10000 ? 1 : 2;

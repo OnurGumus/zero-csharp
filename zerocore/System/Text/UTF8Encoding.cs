@@ -157,7 +157,7 @@ namespace System.Text
                     }
                     if (needed > 0 || c < 0)
                     {
-                        InvalidBytes(bytes, start, i - start);
+                        InvalidBytes(bytes + start, start, i - start);
                         c = 0xFFFD;
                     }
                 }

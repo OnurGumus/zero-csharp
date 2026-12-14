@@ -98,7 +98,13 @@ namespace System.Text
                         i++;
                         continue;
                     }
-                    InvalidBytes(bytes, i * 2, 2);
+                    // .NET keeps the high surrogate's bytes, but reports
+                    // the index after looking ahead for its low surrogate.
+                    // At the end it may have read just one more byte.
+                    int index = i * 2;
+                    if (c <= 0xDBFF)
+                        index = i + 1 < units ? index + 2 : byteCount - 2;
+                    InvalidBytes(bytes + i * 2, index, 2);
                     c = (char)0xFFFD;
                 }
                 if (capacity >= 0)
@@ -106,7 +112,7 @@ namespace System.Text
             }
             if ((byteCount & 1) != 0)
             {
-                InvalidBytes(bytes, units * 2, 1);
+                InvalidBytes(bytes + units * 2, units * 2, 1);
                 if (capacity >= 0)
                     chars[units] = (char)0xFFFD;
             }

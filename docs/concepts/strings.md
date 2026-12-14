@@ -335,9 +335,10 @@ check "Latin-1" (Encoding.Latin1.GetString(latin1) = "Ab")
 There are no `Encoder` or `Decoder` objects, no fallback objects and no other code pages.
 With `new UTF8Encoding(false, throwOnInvalidBytes: true)`, a
 [`Catch.Run`](../how-to/errors/recover-from-errors.html) can catch `DecoderFallbackException`
-for invalid bytes or `EncoderFallbackException` for a lone surrogate. `Index` gives the start
-of the invalid sequence in the input. `BytesUnknown` or `CharUnknown` tells you what failed.
-The strict UTF-16 and UTF-32 constructors work the same way.
+for invalid bytes or `EncoderFallbackException` for a lone surrogate. `BytesUnknown` or
+`CharUnknown` tells you what failed. `Index` gives the position reported by .NET. When a
+UTF-16 decoder looks ahead for a low surrogate, that position can be one or two bytes
+past the start of the invalid sequence. UTF-32 also supports strict decoding and encoding.
 
 ## Change case and compare
 

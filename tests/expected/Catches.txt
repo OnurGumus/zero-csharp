@@ -74,6 +74,8 @@ ok   strict UTF-8 reports the truncated sequence and keeps a copy
 ok   strict UTF-8 stops before an invalid continuation byte
 ok   strict UTF-8 reports a lone surrogate
 ok   strict big-endian UTF-16 reports a lone surrogate in byte order
+ok   strict UTF-16 keeps the high surrogate bytes after looking ahead
+ok   strict UTF-16 counts a partial code unit in the fallback index
 ok   strict UTF-16 reports the odd byte
 ok   strict UTF-32 reports all four bytes of an invalid scalar
 ok   strict UTF-32 counting rejects a lone low surrogate
