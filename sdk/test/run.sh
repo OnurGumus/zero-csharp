@@ -544,7 +544,17 @@ test_c64_target() {
 
 # Restore actual packages so missing build assets and references fail here.
 test_optional_libraries() {
+    local before=$passed
     test_package_apps "compression, cache and HTTP packages" optional http optionalfs
+    if [ "$before" != "$passed" ] && [ "$HOST_OS" != Windows ] &&
+        command -v python3 >/dev/null && openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.'; then
+        LOG=$WORK/http-pool-tls.log
+        if python3 sdk/test/http-pool-tls.py "$WORK/http/bin/Debug/$TFM/http" > "$LOG" 2>&1; then
+            pass "HTTPS connection reuse"
+        else
+            fail "HTTPS connection reuse" "trusted loopback failed"
+        fi
+    fi
 }
 
 test_pipelines() {

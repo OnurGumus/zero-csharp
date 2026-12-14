@@ -17,7 +17,7 @@ internal sealed class HttpConnection
     readonly int _port;
     readonly bool _secure;
     TcpClient _client;
-    NetworkStream _network;
+    Transport _network;
     PooledTls _tls;
     PipeWriter _output;
     PipeReader _input;
@@ -63,7 +63,7 @@ internal sealed class HttpConnection
     {
         _client = new TcpClient(_host, _port);
         _client.SendTimeout = _client.ReceiveTimeout = timeout;
-        _network = _client.GetStream();
+        _network = new Transport(_client.Client);
         if (_secure)
         {
             _tls = new PooledTls(_network);
@@ -78,11 +78,40 @@ internal sealed class HttpConnection
         Catch.Keep(_client.Client);
     }
 
+    // During an idle check the socket is already held. Neither a partial
+    // record nor a KeyUpdate reply may make the next request wait.
+    sealed class Transport(Socket socket) : NetworkStream(socket)
+    {
+        internal int ProbeFd = -1;
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (ProbeFd < 0) return base.Read(buffer);
+            var status = SocketNative.ReceiveOnce(ProbeFd, buffer, SocketFlags.None, out int n, null);
+            return status == SocketError.Success ? n : 0;
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (ProbeFd < 0) { base.Write(buffer); return; }
+            int sent = 0;
+            LastWriteError = SocketNative.SendSome(ProbeFd, buffer, SocketFlags.None, null, ref sent);
+        }
+    }
+
     // The first decrypted record and later TLS key changes can allocate
     // retained buffers long after the handshake, inside a request scope.
     sealed class PooledTls(NetworkStream inner) : SslStream(inner, true)
     {
         readonly CollectionHome _home = CollectionHome.Here();
+
+        internal bool ReadControl()
+        {
+            Func<bool> receive = ReceiveRecord;
+            using var home = _home.Enter();
+            return Catch.Run(receive, out bool read) == null && read && !HasPendingData;
+        }
+
         public override int Read(Span<byte> buffer)
         {
             using var home = _home.Enter();
@@ -103,8 +132,9 @@ internal sealed class HttpConnection
         unsafe { arena.Destroy(); } // SAFETY: last access to this detached connection.
     }
 
-    // Peek once without waiting. EOF, a socket error or unsolicited bytes
-    // all disqualify an idle connection. No requests are pipelined here.
+    // A readable TLS socket may just have a ticket or a key update.
+    // Bound the probe and retire the connection on EOF, an incomplete
+    // record, unexpected plaintext or a reply that would block.
     internal bool Quiet()
     {
         if (_tls?.HasPendingData == true) return false;
@@ -112,9 +142,28 @@ internal sealed class HttpConnection
         int fd = socket.Enter(out var used);
         if (fd < 0) return false;
         Span<byte> probe = stackalloc byte[1];
-        var status = SocketNative.ReceiveOnce(fd, probe, SocketFlags.Peek, out _, null);
+        bool quiet = false;
+        _network.ProbeFd = fd;
+        for (int i = 0; i <= 8; i++)
+        {
+            var status = SocketNative.ReceiveOnce(fd, probe, SocketFlags.Peek, out int n, null);
+            if (status == SocketError.WouldBlock)
+            {
+                quiet = _tls == null || _tls.HandshakeBufferEmpty;
+                break;
+            }
+            if (status != SocketError.Success || n == 0 || _tls == null || i == 8 || !_tls.ReadControl())
+                break;
+        }
+        _network.ProbeFd = -1;
         socket.Leave(used);
-        return status == SocketError.WouldBlock;
+        return quiet;
+    }
+
+    void Flush()
+    {
+        _output.FlushAsync().GetAwaiter().GetResult();
+        if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
     }
 
     internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
@@ -127,8 +176,17 @@ internal sealed class HttpConnection
         string head = method + " " + endpoint.Path + " HTTP/1.1\r\nHost: " + endpoint.Authority +
             "\r\n" + headers + length + "\r\n";
         var output = _output;
-        output.Advance(Encoding.Latin1.GetBytes(head.AsSpan(), output.GetSpan(head.Length)));
-        // Bound the extra storage even for large, already buffered uploads.
+        // The writer retains free segments for the life of the connection.
+        // Never request a differently sized segment for each header length.
+        var text = head.AsSpan();
+        while (!text.IsEmpty)
+        {
+            var block = output.GetSpan();
+            int count = Math.Min(text.Length, block.Length);
+            output.Advance(Encoding.Latin1.GetBytes(text.Slice(0, count), block));
+            text = text.Slice(count);
+            if (!text.IsEmpty || (count == block.Length && body?.Length > 0)) Flush();
+        }
         int offset = 0;
         while (body != null && offset < body.Length)
         {
@@ -137,14 +195,9 @@ internal sealed class HttpConnection
             body.AsSpan(offset, count).CopyTo(block);
             output.Advance(count);
             offset += count;
-            if (offset < body.Length)
-            {
-                output.FlushAsync().GetAwaiter().GetResult();
-                if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
-            }
+            if (offset < body.Length) Flush();
         }
-        output.FlushAsync().GetAwaiter().GetResult();
-        if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
+        Flush();
         var parser = new ResponseReader(_input, limit);
         HttpResponseMessage response = parser.Read(method);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
