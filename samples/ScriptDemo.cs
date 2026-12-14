@@ -42,6 +42,8 @@ public static class Program
         // Enum.ToString() in zero mode prints the underlying integer.
         Console.WriteLine(vm.Status switch
         {
+            ScriptStatus.InvalidBytecode => "InvalidBytecode",
+            ScriptStatus.CallDepthExceeded => "CallDepthExceeded",
             ScriptStatus.SyntaxError => "SyntaxError",
             ScriptStatus.TypeError => "TypeError",
             ScriptStatus.CompileLimitExceeded => "CompileLimitExceeded",
@@ -150,7 +152,60 @@ public static class Program
         vm.Compile("return array(1)[-1];");
         vm.Start();
         Check("read bounds", vm.Run() == ScriptStatus.IndexOutOfRange);
+        CheckFunctions(vm);
         Console.WriteLine(s_failures == 0 ? "PASS ZeroScript" : "FAIL ZeroScript");
         return s_failures;
+    }
+
+    static void CheckFunctions(ScriptEngine vm)
+    {
+        const string factorial = """
+            fn fact(n: int) -> int {
+                let saved = n;
+                if (n <= 1) { return 1; }
+                let rest = fact(n - 1);
+                return saved * rest;
+            }
+            return 1 + fact(input);
+            """;
+        Check("function", vm.Compile(factorial) == ScriptStatus.Ready);
+        vm.Start(5, callDepth: 5);
+        Check("recursive result", vm.Run() == ScriptStatus.Completed && vm.Value == 121);
+        int remaining = vm.FuelRemaining;
+        vm.Start(5, callDepth: 5);
+        while (vm.Step(1) == ScriptStatus.Running) { }
+        Check("resume in function", vm.Status == ScriptStatus.Completed &&
+              vm.Value == 121 && vm.FuelRemaining == remaining);
+        vm.Start(5, callDepth: 4);
+        Check("depth", vm.Run() == ScriptStatus.CallDepthExceeded);
+        vm.Start(1, callDepth: 0);
+        Check("disabled calls", vm.Run() == ScriptStatus.CallDepthExceeded);
+        Check("bad depth", vm.Start(callDepth: -1) == ScriptStatus.InvalidLimits);
+        vm.Start(1);
+        Check("fresh frames", vm.Run() == ScriptStatus.Completed && vm.Value == 2);
+        vm.Compile("fn loop() -> int { return loop(); } return loop();");
+        vm.Start(fuel: 3);
+        Check("recursive fuel", vm.Run() == ScriptStatus.FuelExhausted);
+        vm.Start();
+        Check("recursive depth", vm.Run() == ScriptStatus.CallDepthExceeded);
+        const string add = "fn add(x: int, y: int) -> int { return x + y; } ";
+        vm.Compile(add + "fn twice(a: int) -> int { return add(a,a); } " +
+                   "return add(twice(10), add(20, 2));");
+        vm.Start();
+        Check("nested arguments", vm.Run() == ScriptStatus.Completed && vm.Value == 42);
+        vm.Start(stackSlots: 2);
+        Check("shared operand budget", vm.Run() == ScriptStatus.StackLimitExceeded);
+        Check("arity", vm.Compile(add + "return add(1);") == ScriptStatus.TypeError);
+        Check("argument type", vm.Compile(add + "return add(0,true);") == ScriptStatus.TypeError);
+        Check("duplicate", vm.Compile(add + add + "return 1;") == ScriptStatus.SyntaxError);
+        Check("missing return", vm.Compile("fn f() -> int {} return 1;") == ScriptStatus.SyntaxError);
+        Check("parameter scope", vm.Compile(add + "return x;") == ScriptStatus.SyntaxError);
+        Check("unresolved", vm.Compile("return fact(1);") == ScriptStatus.SyntaxError);
+        Check("tokens", vm.Compile("return 1;", maxTokens: 2) == ScriptStatus.CompileLimitExceeded);
+        Check("code budget", vm.Compile("return 1;", maxInstructions: 1) ==
+              ScriptStatus.CompileLimitExceeded);
+        Check("exact budgets", vm.Compile("return 1;", 3, 2) == ScriptStatus.Ready);
+        Check("invalid budget", vm.Compile("return 1;", -1) == ScriptStatus.InvalidLimits);
+        Check("invalidated", vm.Start() == ScriptStatus.InvalidLimits);
     }
 }

@@ -6,12 +6,12 @@ public enum ScriptStatus
 {
     Empty, Ready, Running, Completed, InvalidLimits, SyntaxError, TypeError,
     CompileLimitExceeded, StackLimitExceeded, MemoryLimitExceeded,
-    FuelExhausted, IndexOutOfRange, ArithmeticError
+    FuelExhausted, IndexOutOfRange, ArithmeticError, InvalidBytecode, CallDepthExceeded
 }
 
 internal enum Op : byte
 {
-    Constant, Input, Load, Store, Array, Read, Write, Jump, JumpFalse, Return,
+    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, Return,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
     // Parser delimiters only.
@@ -34,6 +34,18 @@ public sealed partial class ScriptEngine
     public const int MaxHeapWords = 1024;
     public const int MaxStackSlots = 64;
 
+    public const int MaxCallDepth = 16;
+    const int MaxParameters = 4;
+
+    internal struct Function
+    {
+        public int Start, Length, Entry, Arity;
+    }
+
+    readonly Function[] _functions;
+    readonly int[] _returns;
+    int _main, _functionCount, _depth, _base, _callLimit;
+
     readonly Instruction[] _code;
     readonly int[] _locals;
     readonly int[] _stack;
@@ -45,13 +57,18 @@ public sealed partial class ScriptEngine
     public ScriptEngine(bool compact = false)
     {
         _code = new Instruction[compact ? 32 : 512];
-        _locals = new int[compact ? 4 : 32];
+        _functions = new Function[compact ? 2 : 16];
+        _returns = new int[compact ? 2 : MaxCallDepth];
+        _names = new Local[compact ? 4 : 32];
+        _locals = new int[_names.Length * (_returns.Length + 1)];
         _stack = new int[compact ? 8 : MaxStackSlots];
         _heap = new int[compact ? 16 : MaxHeapWords];
-        _names = new Local[_locals.Length];
+        _incoming = new uint[_code.Length];
+        _localTypes = new Kind[_names.Length];
         _blocks = new Block[compact ? 4 : 16];
         _operators = new Op[compact ? 8 : 64];
         _types = new Kind[_stack.Length];
+        _callSites = new CallSite[_operators.Length];
     }
 
     public ScriptStatus Status { get; private set; }
@@ -62,15 +79,20 @@ public sealed partial class ScriptEngine
     /// <summary>Start a fresh execution of the last successful compilation.</summary>
     public ScriptStatus Start(int input = 0, int fuel = 100000,
                               int heapWords = MaxHeapWords,
-                              int stackSlots = MaxStackSlots)
+                              int stackSlots = MaxStackSlots,
+                              int callDepth = MaxCallDepth)
     {
         if (!_compiled)
             return Status;
-        Value = FuelRemaining = HeapWordsUsed = _clear = _ip = _sp = 0;
+        Value = FuelRemaining = HeapWordsUsed = _clear = _sp = 0;
+        _depth = _base = 0;
+        _ip = _main;
         if (fuel < 0 || heapWords < 0 || heapWords > MaxHeapWords ||
-            stackSlots < 0 || stackSlots > MaxStackSlots)
+            stackSlots < 0 || stackSlots > MaxStackSlots ||
+            callDepth < 0 || callDepth > MaxCallDepth)
             return Status = ScriptStatus.InvalidLimits;
         _input = input;
+        _callLimit = Math.Min(callDepth, _returns.Length);
         _heapLimit = Math.Min(heapWords, _heap.Length);
         _stackLimit = Math.Min(stackSlots, _stack.Length);
         FuelRemaining = fuel;
@@ -128,7 +150,31 @@ public sealed partial class ScriptEngine
         Push(start);
     }
 
-    // Stack effects and local types are checked by the compiler. Scripts
+    // A call consumes at most MaxParameters values. The verifier checks
+    // each body with an empty operand stack, so the caller's operands
+    // below the arguments stay untouched until the result is pushed.
+    void Call(int id)
+    {
+        if (!Bounds.CanCall(_depth, _callLimit, _returns.Length))
+        {
+            Status = ScriptStatus.CallDepthExceeded;
+            return;
+        }
+        Function function = _functions[id];
+        int next = Bounds.NextFrame(_base, _names.Length, _locals.Length);
+        if (next < 0)
+        {
+            Status = ScriptStatus.StackLimitExceeded;
+            return;
+        }
+        _returns[_depth++] = _ip;
+        _base = next;
+        for (int i = function.Arity - 1; i >= 0; i--)
+            _locals[_base + i] = Pop();
+        _ip = function.Entry;
+    }
+
+    // Stack effects and local types are checked by the verifier. Scripts
     // cannot supply bytecode, jump destinations or raw array addresses.
     void Execute(Instruction instruction)
     {
@@ -136,15 +182,24 @@ public sealed partial class ScriptEngine
         int arg = instruction.Arg;
         switch (op)
         {
+            case Op.Label: return;
+            case Op.Boolean:
             case Op.Constant: Push(arg); return;
             case Op.Input: Push(_input); return;
-            case Op.Load: Push(_locals[arg]); return;
-            case Op.Store: _locals[arg] = Pop(); return;
+            case Op.Load: Push(_locals[_base + arg]); return;
+            case Op.Store: _locals[_base + arg] = Pop(); return;
             case Op.Jump: _ip = arg; return;
             case Op.JumpFalse:
                 if (Pop() == 0) _ip = arg;
                 return;
+            case Op.Call: Call(arg); return;
             case Op.Return:
+                if (_depth > 0)
+                {
+                    _ip = _returns[--_depth];
+                    _base -= _names.Length;
+                    return;
+                }
                 Value = Pop();
                 Status = ScriptStatus.Completed;
                 return;

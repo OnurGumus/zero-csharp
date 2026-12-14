@@ -8,10 +8,17 @@ public sealed partial class ScriptEngine
 
     struct Local
     {
-        public int Start, Length;
+        public int Start, Length, Slot;
         public Kind Type;
         public bool Mutable;
     }
+
+    struct CallSite
+    {
+        public int Id, FirstValue, Commas;
+    }
+
+    readonly CallSite[] _callSites;
 
     struct Block
     {
@@ -29,16 +36,41 @@ public sealed partial class ScriptEngine
     public int ErrorOffset { get; private set; }
 
     /// <summary>Replace the current program. A failed compile disables execution.</summary>
-    public ScriptStatus Compile(ReadOnlySpan<char> source)
+    public ScriptStatus Compile(ReadOnlySpan<char> source, int maxTokens = 2048,
+                                int maxInstructions = 512)
+    {
+        if (!BeginCompile(source.Length, maxTokens, maxInstructions)) return Status;
+        var parser = new Parser(this, source, maxTokens, maxInstructions);
+        ScriptStatus result = parser.Compile();
+        return FinishCompile(result, result == ScriptStatus.Ready && Verify(parser.Count));
+    }
+
+    /// <summary>Compile a single integer expression without the statement parser.</summary>
+    public ScriptStatus CompileExpression(ReadOnlySpan<char> source, int maxTokens = 2048,
+                                         int maxInstructions = 512)
+    {
+        if (!BeginCompile(source.Length, maxTokens, maxInstructions)) return Status;
+        var parser = new Parser(this, source, maxTokens, maxInstructions);
+        ScriptStatus result = parser.CompileExpression();
+        return FinishCompile(result, result == ScriptStatus.Ready && VerifyExpression(parser.Count));
+    }
+
+    bool BeginCompile(int length, int tokens, int instructions)
     {
         _compiled = false;
         Value = FuelRemaining = HeapWordsUsed = ErrorOffset = 0;
-        if (source.Length > MaxSourceLength)
-            return Status = ScriptStatus.CompileLimitExceeded;
-        var parser = new Parser(this, source);
-        Status = parser.Compile();
-        _compiled = Status == ScriptStatus.Ready;
-        return Status;
+        _functionCount = _main = 0;
+        Status = tokens < 0 || instructions < 0 ? ScriptStatus.InvalidLimits :
+                 length > MaxSourceLength ? ScriptStatus.CompileLimitExceeded : ScriptStatus.Empty;
+        return Status == ScriptStatus.Empty;
+    }
+
+    ScriptStatus FinishCompile(ScriptStatus result, bool verified)
+    {
+        if (result != ScriptStatus.Ready) return Status = result;
+        if (!verified) return Status = ScriptStatus.InvalidBytecode;
+        _compiled = true;
+        return Status = ScriptStatus.Ready;
     }
 
     ref struct Parser
@@ -46,12 +78,17 @@ public sealed partial class ScriptEngine
         readonly ScriptEngine _vm;
         readonly ReadOnlySpan<char> _source;
         int _start, _end, _pc, _locals, _depth, _ops, _values;
+        int _tokens, _nextSlot, _reserved;
+        readonly int _codeLimit;
+        public int Count => _pc;
         ScriptStatus _error;
 
-        public Parser(ScriptEngine vm, ReadOnlySpan<char> source)
+        public Parser(ScriptEngine vm, ReadOnlySpan<char> source, int tokens, int instructions)
         {
             _vm = vm;
             _source = source;
+            _tokens = tokens;
+            _codeLimit = Math.Min(vm._code.Length, instructions);
         }
 
         static bool Digit(char c) => c >= '0' && c <= '9';
@@ -66,6 +103,13 @@ public sealed partial class ScriptEngine
                 _end++;
             _start = _end;
             if (_end == _source.Length) return;
+            if (_tokens == 0)
+            {
+                Limit();
+                _start = _end = _source.Length;
+                return;
+            }
+            _tokens--;
             char c = _source[_end++];
             if (Letter(c))
             {
@@ -77,6 +121,8 @@ public sealed partial class ScriptEngine
                 while (_end < _source.Length && Digit(_source[_end]))
                     _end++;
             }
+            else if (c == '-' && _end < _source.Length && _source[_end] == '>')
+                _end++;
             else if (c is '=' or '<' or '>' or '!' &&
                      _end < _source.Length && _source[_end] == '=')
                 _end++;
@@ -99,6 +145,7 @@ public sealed partial class ScriptEngine
 
         bool Fail(ScriptStatus status = ScriptStatus.SyntaxError)
         {
+            if (_error != ScriptStatus.Empty) return false;
             _vm.ErrorOffset = _start;
             _error = status;
             return false;
@@ -110,7 +157,7 @@ public sealed partial class ScriptEngine
 
         bool Emit(Op op, int arg = 0)
         {
-            if (_pc == _vm._code.Length) return Limit();
+            if (_pc == _codeLimit) return Limit();
             _vm._code[_pc++] = new Instruction { Op = op, Arg = arg };
             return true;
         }
@@ -125,18 +172,81 @@ public sealed partial class ScriptEngine
             return -1;
         }
 
+        int FindFunction()
+        {
+            for (int i = 0; i < _vm._functionCount; i++)
+            {
+                Function fn = _vm._functions[i];
+                if (Is(_source.Slice(fn.Start, fn.Length))) return i;
+            }
+            return -1;
+        }
+
+        bool Available() => Letter(Current) && Find() < 0 && FindFunction() < 0 &&
+            !Is("input") && !Is("true") && !Is("false") && !Is("array") &&
+            !Is("if") && !Is("else") && !Is("while") && !Is("return") &&
+            !Is("var") && !Is("let") && !Is("fn") && !Is("int");
+
+        public ScriptStatus CompileExpression()
+        {
+            Next();
+            if (!Expression<Formula>(out Kind type) || _error != ScriptStatus.Empty) return _error;
+            if (_start != _source.Length) { Fail(); return _error; }
+            if (type != Kind.Int) { TypeError(); return _error; }
+            return Emit(Op.Return) ? ScriptStatus.Ready : _error;
+        }
+
         public ScriptStatus Compile()
         {
             Next();
-            bool returned = false;
+            while (Take("fn"))
+                if (!Declaration()) return _error;
+            _vm._main = _pc;
+            if (!Body(false)) return _error;
+            return _error == ScriptStatus.Empty ? ScriptStatus.Ready : _error;
+        }
+
+        // Functions precede the main body. Install the signature before
+        // parsing its body so self-calls need no second parsing pass.
+        bool Declaration()
+        {
+            if (_vm._functionCount == _vm._functions.Length) return Limit();
+            if (!Available()) return Fail();
+            var fn = new Function { Start = _start, Length = _end - _start, Entry = _pc };
+            Next();
+            if (!Need("(")) return false;
+            if (!Is(")"))
+            {
+                do
+                {
+                    if (_locals == MaxParameters) return Limit();
+                    if (!Available() || Is(_source.Slice(fn.Start, fn.Length))) return Fail();
+                    _vm._names[_locals] = new Local {
+                        Start = _start, Length = _end - _start, Slot = _locals, Type = Kind.Int
+                    };
+                    _locals++;
+                    Next();
+                    if (!Need(":") || !Need("int")) return false;
+                } while (Take(","));
+            }
+            if (!Need(")") || !Need("->") || !Need("int") || !Need("{")) return false;
+            fn.Arity = _nextSlot = _locals;
+            _vm._functions[_vm._functionCount++] = fn;
+            if (!Body(true) || !Need("}")) return false;
+            _nextSlot = _locals = 0;
+            return true;
+        }
+
+        bool Body(bool function)
+        {
             while (_start < _source.Length)
             {
-                if (returned) { Fail(); return _error; }
-                if (Is("return") && _depth == 0) returned = true;
-                if (!Statement()) return _error;
+                bool last = _depth == 0 && Is("return");
+                if (!Statement()) return false;
+                if (last)
+                    return (function ? Is("}") : _start == _source.Length) || Fail();
             }
-            if (_depth != 0 || !returned) { Fail(); return _error; }
-            return ScriptStatus.Ready;
+            return Fail();
         }
 
         bool Statement()
@@ -148,6 +258,7 @@ public sealed partial class ScriptEngine
                 bool loop = Is("while");
                 Next();
                 int begin = _pc;
+                if (loop && !Emit(Op.Label)) return false;
                 if (!Need("(") || !Expression(out Kind condition) || !Need(")") ||
                     !Need("{")) return false;
                 if (condition != Kind.Bool) return TypeError();
@@ -166,32 +277,35 @@ public sealed partial class ScriptEngine
             {
                 bool mutable = Is("var");
                 Next();
-                if (_locals == _vm._names.Length) return Limit();
-                if (!Letter(Current) || Find() >= 0 || Is("input") || Is("true") ||
-                    Is("false") || Is("array") || Is("if") || Is("else") ||
-                    Is("while") || Is("return") || Is("var") || Is("let"))
-                    return Fail();
-                var local = new Local { Mutable = mutable, Start = _start, Length = _end - _start };
+                if (_nextSlot == _vm._names.Length) return Limit();
+                if (!Available()) return Fail();
+                var local = new Local {
+                    Mutable = mutable, Start = _start, Length = _end - _start, Slot = _nextSlot++
+                };
                 Next();
                 if (!Need("=") || !Expression(out local.Type) || !Need(";")) return false;
-                _vm._names[_locals] = local;
-                return Emit(Op.Store, _locals++);
+                _vm._names[_locals++] = local;
+                return Emit(Op.Store, local.Slot);
             }
 
             int slot = Find();
             if (slot < 0) return Fail();
             Local target = _vm._names[slot];
+            slot = target.Slot;
             if (!target.Mutable) return TypeError();
             Next();
             bool element = Take("[");
             if (element)
             {
                 if (target.Type != Kind.Array) return TypeError();
+                _reserved = 1; // The array reference is already on the stack.
                 if (!Emit(Op.Load, slot) || !Expression(out Kind index) || !Need("]"))
                     return false;
                 if (index != Kind.Int) return TypeError();
+                _reserved = 2; // Keep both the reference and the index.
             }
             if (!Need("=") || !Expression(out Kind value) || !Need(";")) return false;
+            _reserved = 0;
             if (value != (element ? Kind.Int : target.Type)) return TypeError();
             return element ? Emit(Op.Write) : Emit(Op.Store, slot);
         }
@@ -211,7 +325,7 @@ public sealed partial class ScriptEngine
                 _vm._blocks[_depth++] = block;
             }
             _vm._code[branch].Arg = _pc;
-            return true;
+            return Emit(Op.Label);
         }
 
         static int Precedence(Op op) => op switch
@@ -226,7 +340,7 @@ public sealed partial class ScriptEngine
 
         Op Binary() => Current switch
         {
-            '+' => Op.Add, '-' => Op.Subtract, '*' => Op.Multiply,
+            '+' => Op.Add, '-' when Is("-") => Op.Subtract, '*' => Op.Multiply,
             '/' => Op.Divide, '%' => Op.Remainder,
             '<' => Is("<=") ? Op.LessEqual : Op.Less,
             '>' => Is(">=") ? Op.GreaterEqual : Op.Greater,
@@ -244,13 +358,14 @@ public sealed partial class ScriptEngine
 
         bool Operand(Kind type, Op op, int arg = 0)
         {
-            if (_values == _vm._types.Length) return Limit();
+            if (_values == _vm._types.Length - _reserved) return Limit();
             _vm._types[_values++] = type;
             return Emit(op, arg);
         }
 
-        bool Atom()
+        bool Atom<T>(ref bool wantAtom) where T : struct, IBinding
         {
+            wantAtom = false;
             if (Digit(Current))
             {
                 int number = 0;
@@ -263,13 +378,57 @@ public sealed partial class ScriptEngine
                 Next();
                 return Operand(Kind.Int, Op.Constant, number);
             }
-            if (Take("true")) return Operand(Kind.Bool, Op.Constant, 1);
-            if (Take("false")) return Operand(Kind.Bool, Op.Constant);
+            if (Take("true")) return Operand(Kind.Bool, Op.Boolean, 1);
+            if (Take("false")) return Operand(Kind.Bool, Op.Boolean);
             if (Take("input")) return Operand(Kind.Int, Op.Input);
+            return T.Name(ref this, ref wantAtom);
+        }
+
+        bool BindName(ref bool wantAtom)
+        {
+            int id = FindFunction();
+            if (id >= 0) return BeginCall(id, out wantAtom);
             int slot = Find();
             if (slot < 0) return Fail();
             Next();
-            return Operand(_vm._names[slot].Type, Op.Load, slot);
+            return Operand(_vm._names[slot].Type, Op.Load, _vm._names[slot].Slot);
+        }
+
+        bool BeginCall(int id, out bool wantAtom)
+        {
+            wantAtom = true;
+            Next();
+            if (!Need("(")) return false;
+            if (Take(")"))
+            {
+                wantAtom = false;
+                return _vm._functions[id].Arity == 0
+                    ? Operand(Kind.Int, Op.Call, id) : TypeError();
+            }
+            if (!Operator(Op.Call)) return false;
+            _vm._callSites[_ops - 1] = new CallSite { Id = id, FirstValue = _values };
+            return true;
+        }
+
+        bool Argument(ref bool wantAtom)
+        {
+            CallSite site = _vm._callSites[_ops - 1];
+            int count = site.Commas + 1;
+            int arity = _vm._functions[site.Id].Arity;
+            if (_values != site.FirstValue + count || _vm._types[_values - 1] != Kind.Int)
+                return TypeError();
+            if (Take(","))
+            {
+                if (count >= arity) return TypeError();
+                _vm._callSites[_ops - 1].Commas++;
+                wantAtom = true;
+                return true;
+            }
+            if (!Need(")")) return false;
+            if (count != arity) return TypeError();
+            _ops--;
+            _values = site.FirstValue;
+            return Operand(Kind.Int, Op.Call, site.Id);
         }
 
         bool Reduce(Op op)
@@ -294,9 +453,33 @@ public sealed partial class ScriptEngine
             return Operand(Precedence(op) == 2 ? Kind.Bool : Kind.Int, op);
         }
 
+        // The compiler specializes the same operator loop for a formula
+        // with no bindings and a full program with locals and calls.
+        interface IBinding
+        {
+            static abstract bool Name(ref Parser parser, ref bool wantAtom);
+            static abstract bool Argument(ref Parser parser, ref bool wantAtom);
+        }
+
+        struct Formula : IBinding
+        {
+            public static bool Name(ref Parser parser, ref bool wantAtom) => parser.Fail();
+            public static bool Argument(ref Parser parser, ref bool wantAtom) => parser.Fail();
+        }
+
+        struct ProgramBody : IBinding
+        {
+            public static bool Name(ref Parser parser, ref bool wantAtom)
+                => parser.BindName(ref wantAtom);
+            public static bool Argument(ref Parser parser, ref bool wantAtom)
+                => parser.Argument(ref wantAtom);
+        }
+
+        bool Expression(out Kind type) => Expression<ProgramBody>(out type);
+
         // Shunting yard. Each operator is pushed and reduced once. A closing
         // delimiter at depth zero belongs to the enclosing statement.
-        bool Expression(out Kind type)
+        bool Expression<T>(out Kind type) where T : struct, IBinding
         {
             type = Kind.Int;
             _ops = _values = 0;
@@ -309,11 +492,7 @@ public sealed partial class ScriptEngine
                     else if (Take("array")) { if (!Need("(") || !Operator(Op.Array)) return false; }
                     else if (Take("-")) { if (!Operator(Op.Negate)) return false; }
                     else if (Take("!")) { if (!Operator(Op.Not)) return false; }
-                    else
-                    {
-                        if (!Atom()) return false;
-                        wantAtom = false;
-                    }
+                    else if (!Atom<T>(ref wantAtom)) return false;
                     continue;
                 }
                 if (Take("["))
@@ -339,6 +518,11 @@ public sealed partial class ScriptEngine
                 }
                 else if (_ops > 0)
                 {
+                    if (_vm._operators[_ops - 1] == Op.Call)
+                    {
+                        if (!T.Argument(ref this, ref wantAtom)) return false;
+                        continue;
+                    }
                     Op delimiter = _vm._operators[--_ops];
                     if (!Need(delimiter == Op.Subscript ? "]" : ")")) return false;
                     if (delimiter != Op.Group && !Reduce(delimiter)) return false;

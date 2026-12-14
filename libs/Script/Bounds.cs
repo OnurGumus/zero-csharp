@@ -12,6 +12,16 @@ internal static class Bounds
         return used + count;
     }
 
+    // Both the current and the next frame need a complete row of locals.
+    internal static int NextFrame(int current, int slots, int capacity)
+    {
+        if (slots <= 0 || slots > capacity) return -1;
+        return Reserve(current, slots, capacity - slots);
+    }
+
+    internal static bool CanCall(int depth, int limit, int capacity)
+        => depth >= 0 && depth < limit && limit <= capacity;
+
     internal static int Slice(int remaining, int requested)
     {
         if (remaining <= 0 || requested <= 0)

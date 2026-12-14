@@ -26,6 +26,26 @@ static class Checks
     }
 
     [Prove]
+    static bool FrameRoundTrip(int current, int slots, int capacity)
+    {
+        int next = Bounds.NextFrame(current, slots, capacity);
+        long end = (long)current + slots + slots;
+        if (current < 0 || slots <= 0 || end > capacity)
+            return next == -1;
+        return next == (long)current + slots && next - slots == current &&
+               (long)next + slots <= capacity;
+    }
+
+    [Prove]
+    static bool CallStackIndex(int depth, int limit, int capacity)
+    {
+        bool allowed = Bounds.CanCall(depth, limit, capacity);
+        if (depth < 0 || limit > capacity || (long)depth + 1 > limit)
+            return !allowed;
+        return allowed && depth < capacity && depth + 1 == (long)depth + 1;
+    }
+
+    [Prove]
     static bool FuelSlice(int remaining, int requested)
     {
         int steps = Bounds.Slice(remaining, requested);
