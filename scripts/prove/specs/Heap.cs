@@ -201,7 +201,7 @@ static class Heap
 
     // A field holding a Link can't hold the Sq: a comparison knows it.
     [Prove]
-    static bool NextIsNotASquare(Link a, Sq s) => a == null || s == null || (object?)a.Next != s;
+    static bool NextIsNotASquare(Link? a, Sq? s) => a == null || s == null || (object?)a.Next != s;
 
     // A contract's result can be an object the caller made and passed it.
     static Link Same(Link a)
@@ -227,14 +227,14 @@ static class Heap
 
     // The next link may be null.
     [ProveFails("uses a field of null")]
-    static bool NextUnchecked(Link a) => a == null || a.Next!.Value == a.Next.Value;
+    static bool NextUnchecked(Link? a) => a == null || a.Next!.Value == a.Next.Value;
 
     [Prove]
-    static bool NextChecked(Link a) => a == null || a.Next == null || a.Next.Value == a.Next.Value;
+    static bool NextChecked(Link? a) => a == null || a.Next == null || a.Next.Value == a.Next.Value;
 
     // a.Next may be a itself: the second write is seen through the first.
     [ProveFails("returns false")]
-    static bool WriteThroughNext(Link a)
+    static bool WriteThroughNext(Link? a)
     {
         if (a == null || a.Next == null)
             return true;
@@ -244,7 +244,7 @@ static class Heap
     }
 
     [Prove]
-    static bool WriteThroughOtherNext(Link a)
+    static bool WriteThroughOtherNext(Link? a)
     {
         if (a == null || a.Next == null || a.Next == a)
             return true;
@@ -255,7 +255,7 @@ static class Heap
 
     // Two inputs' links may be one object.
     [ProveFails("returns false")]
-    static bool LinksOfTwoInputs(Link a, Link b)
+    static bool LinksOfTwoInputs(Link? a, Link? b)
     {
         if (a == null || b == null || a.Next == null || b.Next == null)
             return true;
@@ -278,7 +278,7 @@ static class Heap
     // A list passed in may go round in a circle, or be longer than the
     // objects modelled.
     [ProveFails("a loop still runs|reaches more Link objects")]
-    static bool LengthOfAny(Link a)
+    static bool LengthOfAny(Link? a)
     {
         int n = 0;
         for (Link? p = a; p != null; p = p.Next)
@@ -288,7 +288,7 @@ static class Heap
 
     // Storing a link and reading it back gives the same object.
     [Prove]
-    static bool StoredLinkReadBack(Link a, Link b)
+    static bool StoredLinkReadBack(Link? a, Link? b)
     {
         if (a == null)
             return true;
@@ -298,7 +298,7 @@ static class Heap
 
     // A new link is none of the ones already there.
     [Prove]
-    static bool NewLinkIsNew(Link a)
+    static bool NewLinkIsNew(Link? a)
     {
         if (a == null)
             return true;
@@ -308,7 +308,7 @@ static class Heap
 
     // A type test picks the case.
     [Prove]
-    static bool SmallSquare(Figure s)
+    static bool SmallSquare(Figure? s)
     {
         if (s is Sq q && q.Side >= 0 && q.Side <= 10)
             return q.Area() <= 100;
@@ -317,7 +317,7 @@ static class Heap
 
     // A virtual call runs the override of the object's own type.
     [Prove]
-    static bool AreaOfRect(Figure s)
+    static bool AreaOfRect(Figure? s)
     {
         if (s is Rect r && r.W == 2 && r.H == 3)
             return s.Area() == 6;
@@ -325,18 +325,18 @@ static class Heap
     }
 
     [Prove]
-    static bool CornersOfAny(Figure s) => s == null || s.Corners() == (s is Dot ? 0 : 4);
+    static bool CornersOfAny(Figure? s) => s == null || s.Corners() == (s is Dot ? 0 : 4);
 
     // A Figure may be a Rect or a Dot: the cast fails.
     [ProveFails("casts")]
-    static bool CastToSquare(Figure s) => s == null || ((Sq)s).Side == ((Sq)s).Side;
+    static bool CastToSquare(Figure? s) => s == null || ((Sq)s).Side == ((Sq)s).Side;
 
     // A field of a closed type holds any of its cases.
     [ProveFails("returns false")]
-    static bool ContentIsSquare(Box b) => b == null || b.Content == null || b.Content is Sq;
+    static bool ContentIsSquare(Box? b) => b == null || b.Content == null || b.Content is Sq;
 
     [Prove]
-    static bool ContentArea(Box b)
+    static bool ContentArea(Box? b)
     {
         if (b == null || b.Content is not Sq q || q.Side != 3)
             return true;
@@ -352,7 +352,7 @@ static class Heap
     }
 
     [Prove]
-    static bool UsesEither(Link a)
+    static bool UsesEither(Link? a)
     {
         if (a == null)
             return true;
@@ -381,7 +381,7 @@ static class Heap
     }
 
     [Prove]
-    static bool CornersKeepsContent(Box b)
+    static bool CornersKeepsContent(Box? b)
     {
         if (b == null || b.Content == null)
             return true;
@@ -392,7 +392,7 @@ static class Heap
 
     // Its Ensures is all a caller learns: not which link it is.
     [ProveFails("returns false")]
-    static bool EitherIsA(Link a) => a == null || Either(a) == a;
+    static bool EitherIsA(Link? a) => a == null || Either(a) == a;
 
     // Its own proof can't tell which Bump runs.
     [ProveFails("skipped: a virtual call to IBump::Bump")]
@@ -404,7 +404,7 @@ static class Heap
 
     // Quiet doesn't write, but Noisy may be the one passed.
     [ProveFails("returns false")]
-    static bool TallyKept(Tally t)
+    static bool TallyKept(Tally? t)
     {
         if (t == null)
             return true;
@@ -421,7 +421,7 @@ static class Heap
 
     // The only IStep is a StepB, whose Step through IStep is StepA's.
     [ProveFails("returns false")]
-    static bool StepKept(Tally t)
+    static bool StepKept(Tally? t)
     {
         if (t == null)
             return true;
@@ -449,7 +449,7 @@ static class Heap
     // The fifth Chain is past the pool: read again through a ChainNode field it
     // is still one that may be none of the first four.
     [ProveFails("returns false")]
-    static bool FifthReadAsNode(Chain a)
+    static bool FifthReadAsNode(Chain? a)
     {
         if (a?.N?.N?.N?.N is not { } e || e.N is not { } f)
             return true;
@@ -475,7 +475,7 @@ static class Heap
     // a new one, of any tag. Not the caller's to prove from what the pool
     // models.
     [ProveFails("reaches more Chain objects")]
-    static bool SixthIsOneOfFive(Chain a)
+    static bool SixthIsOneOfFive(Chain? a)
     {
         if (a?.N?.N?.N?.N?.N is not { } f)
             return true;

@@ -19,12 +19,12 @@ namespace System
 {
     public class Exception
     {
-        private readonly string _message;
+        private readonly string? _message;
 
         // For Runtime/Catch.cs, which makes its one OutOfMemoryException
         // without a constructor. The field stays readonly: ILC preinitializes
         // no object with a reference field that isn't.
-        internal static ref string MessageOf(Exception exception)
+        internal static ref string? MessageOf(Exception exception)
             => ref System.Runtime.CompilerServices.Unsafe.AsRef(in exception._message);
         private readonly Exception? _innerException;
 
@@ -33,7 +33,7 @@ namespace System
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Exception(string? message)
         {
-            _message = message ?? "Exception";
+            _message = message;
             if (System.Runtime.ExceptionTrace.Supported)
                 System.Runtime.ExceptionTrace.Initialize(this);
         }
@@ -46,7 +46,7 @@ namespace System
             _innerException = innerException;
         }
 
-        public virtual string Message => _message;
+        public virtual string Message => _message ?? "Exception";
 
         public Exception? InnerException => _innerException;
 
@@ -213,7 +213,7 @@ namespace System
             return true;
         }
 
-        public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string? paramName = null)
+        public static void ThrowIfNullOrEmpty([System.Diagnostics.CodeAnalysis.NotNull] string? argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string? paramName = null)
         {
             if (argument == null)
                 throw new ArgumentNullException(paramName);

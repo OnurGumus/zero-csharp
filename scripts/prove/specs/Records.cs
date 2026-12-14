@@ -1,6 +1,8 @@
 // Business rules over records: a record class, a record struct and an
 // account whose method has a contract over its fields. A counterexample
 // names each field, and enums by name.
+// DotNetProve takes non-null annotations as input assumptions. Keep nullable
+// inputs on null tests, including deliberate dereferences in ProveFails.
 
 using System;
 using System.Diagnostics.Contracts;
@@ -90,7 +92,7 @@ static class Pricing
         return RawDiscount(o);
     }
 
-    static int DiscountCapped(Order o)
+    static int DiscountCapped(Order? o)
     {
         Contract.Requires(o != null);
         Contract.Ensures(Contract.Result<int>() >= 0 && Contract.Result<int>() <= 25);
@@ -113,10 +115,10 @@ static class Pricing
     // An order looked up somewhere may be missing (null): DiscountCapped
     // needs one, so passing it on unchecked fails at the call...
     [ProveFails("breaks the Requires of Pricing::DiscountCapped: o != null")]
-    static int DiscountOfLookedUp(Order o) => DiscountCapped(o);
+    static int DiscountOfLookedUp(Order? o) => DiscountCapped(o);
 
     // ...and checking it first is proved.
-    static int DiscountOfLookedUpChecked(Order o)
+    static int DiscountOfLookedUpChecked(Order? o)
     {
         Contract.Ensures(Contract.Result<int>() >= 0 && Contract.Result<int>() <= 25);
         return o is null ? 0 : DiscountCapped(o);
@@ -124,7 +126,7 @@ static class Pricing
 
     // Without any contract, the null is found where it is used.
     [ProveFails("calls get_Tier of null")]
-    static int RawDiscountOfAny(Order o) => RawDiscount(o);
+    static int RawDiscountOfAny(Order? o) => RawDiscount(o!);
 
     // "Every parcel has a fee": the rules leave out exactly 1000 grams.
     [ProveFails("breaks its Ensures")]
@@ -197,12 +199,12 @@ static class Bank
 // compare (object)left == right first: null against null is equal.
 static class NullChecks
 {
-    [Prove] static bool RecordNe(Order o) => o != null ? o.Total == o.Total : true;
-    [Prove] static bool RecordIsNot(Order o) => o is not null ? o.Total == o.Total : true;
-    [Prove] static bool RecordNeResult(Order o) { Prove.Assume(o == null); return !(o != null); }
+    [Prove] static bool RecordNe(Order? o) => o != null ? o.Total == o.Total : true;
+    [Prove] static bool RecordIsNot(Order? o) => o is not null ? o.Total == o.Total : true;
+    [Prove] static bool RecordNeResult(Order? o) { Prove.Assume(o == null); return !(o != null); }
 
     [ProveFails("returns false")]
-    static bool OddNeIsNullTest(Odd o) => (o != null) == (o is not null);
+    static bool OddNeIsNullTest(Odd? o) => (o != null) == (o is not null);
 
     // `o != null` in a Requires: the generated operator only reads, so
     // what the caller knows of o survives the call.
@@ -215,7 +217,7 @@ static class NullChecks
     }
 
     [Prove]
-    static bool DiscountNeverExceedsTotal(Order o)
+    static bool DiscountNeverExceedsTotal(Order? o)
     {
         if (o == null || o.Total < 0)
             return true;
@@ -231,7 +233,7 @@ static class NullChecks
 
     // Weigh writes nothing: the link keeps its value.
     [Prove]
-    static bool WeighKeepsLink(Link l)
+    static bool WeighKeepsLink(Link? l)
     {
         if (l == null)
             return true;
@@ -250,7 +252,7 @@ static class NullChecks
     }
 
     [ProveFails("returns false")]
-    static bool SameKeepsClicks(Wrap a, Wrap b)
+    static bool SameKeepsClicks(Wrap? a, Wrap? b)
     {
         if (a == null || b == null || a.X is not { } x || b.X == null)
             return true;
@@ -260,7 +262,7 @@ static class NullChecks
     }
 
     [Prove]
-    static bool NamedLikeOperator(op_EqualityRecord r) => (r != null) == (r is not null);
+    static bool NamedLikeOperator(op_EqualityRecord? r) => (r != null) == (r is not null);
 
     // `null != s`: null loaded first, still only a null test.
     static int WeighReversed(Sack s)
@@ -270,7 +272,7 @@ static class NullChecks
     }
 
     [Prove]
-    static bool WeighReversedKeepsLink(Link l)
+    static bool WeighReversedKeepsLink(Link? l)
     {
         if (l == null)
             return true;
@@ -280,10 +282,10 @@ static class NullChecks
     }
 
     [Prove]
-    static bool CountedNullTest(Counted c) => (c == null) == (c is null);
+    static bool CountedNullTest(Counted? c) => (c == null) == (c is null);
 
     [ProveFails("skipped: the static constructor of Timed")]
-    static bool TimedNullTest(Timed c) => (c == null) == (c is null);
+    static bool TimedNullTest(Timed? c) => (c == null) == (c is null);
 }
 
 // A contract block runs before the body and again after it, and each part
@@ -315,7 +317,7 @@ sealed class Square : Shape
 
 static class Objects
 {
-    [Prove] static bool HiddenFieldIsItsOwn(Square s) { if (s == null) return true; s.X = 1; ((Shape)s).X = 2; return s.X == 1; }
+    [Prove] static bool HiddenFieldIsItsOwn(Square? s) { if (s == null) return true; s.X = 1; ((Shape)s).X = 2; return s.X == 1; }
 
     // A local that is null on one path and a new object on the other may
     // still be null after they meet.
@@ -363,10 +365,10 @@ static class ContractSides
     // The Ensures reads a's field, but only after the body: on the way in
     // it is skipped, so a null a still reaches the body and fails there.
     [ProveFails("uses a field of null")]
-    static void Empty(Account a)
+    static void Empty(Account? a)
     {
-        Contract.Ensures(a.Balance == 0);
-        a.Balance = 0;
+        Contract.Ensures(a!.Balance == 0);
+        a!.Balance = 0;
     }
 
     // One of two arrays met with one of two that may be null: may be null.
@@ -402,10 +404,10 @@ static class ContractSides
 
     // Add's proof takes `this` as never null, so its caller must show it.
     [ProveFails("calls Add of null")]
-    static void AddToMaybeNull(Meter m) => m.Add(1);
+    static void AddToMaybeNull(Meter? m) => m!.Add(1);
 
     [Prove]
-    static bool AddToChecked(Meter m)
+    static bool AddToChecked(Meter? m)
     {
         if (m is null)
             return true;
@@ -519,7 +521,7 @@ static class Aliasing
 {
     // Not one array: the runtime can't see a bool[] as a byte[].
     [Prove]
-    static bool BoolsAreNotBytes(bool[] a, byte[] b)
+    static bool BoolsAreNotBytes(bool[]? a, byte[]? b)
     {
         if (a is null || b is null || a.Length == 0 || b.Length == 0)
             return true;
@@ -530,7 +532,7 @@ static class Aliasing
 
     // An int[] can be a uint[] (one array seen as the other).
     [ProveFails("when b is a")]
-    static bool IntsMayBeUInts(int[] a, uint[] b)
+    static bool IntsMayBeUInts(int[]? a, uint[]? b)
     {
         if (a is null || b is null || a.Length == 0 || b.Length == 0)
             return true;
@@ -541,11 +543,11 @@ static class Aliasing
 
     // A sealed class that doesn't implement the interface can't be it.
     [Prove]
-    static bool SealedIsNotOtherInterface(Plain a, IMarked b) => a == null || b == null || (object)a != b;
+    static bool SealedIsNotOtherInterface(Plain? a, IMarked? b) => a == null || b == null || (object)a != b;
 
     // A constructor's object is new: never one of its arguments.
     [Prove]
-    static bool NewIsNotTheArgument(Node a)
+    static bool NewIsNotTheArgument(Node? a)
     {
         if (a == null)
             return true;
@@ -562,7 +564,7 @@ static class Aliasing
 
     // Moving money keeps the total, also from an account to itself.
     [Prove]
-    static bool MoveKeepsTotal(Account a, Account b, int amount)
+    static bool MoveKeepsTotal(Account? a, Account? b, int amount)
     {
         if (a == null || b == null)
             return true;
@@ -573,7 +575,7 @@ static class Aliasing
 
     // Wrong when a is b.
     [ProveFails]
-    static bool OtherAccountUnchanged(Account a, Account b)
+    static bool OtherAccountUnchanged(Account? a, Account? b)
     {
         if (a == null || b == null)
             return true;
@@ -584,7 +586,7 @@ static class Aliasing
 
     // Wrong when a is b.
     [ProveFails]
-    static bool OtherArrayUnchanged(int[] a, int[] b)
+    static bool OtherArrayUnchanged(int[]? a, int[]? b)
     {
         if (a == null || b == null || a.Length == 0 || b.Length == 0)
             return true;

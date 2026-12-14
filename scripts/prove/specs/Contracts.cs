@@ -93,7 +93,7 @@ static class Rates
 static class Table
 {
     // rates holds levels 0..5; only 3..5 are priced.
-    static int Price(int[] rates, int level)
+    static int Price(int[]? rates, int level)
     {
         Contract.Requires(rates != null && rates.Length == 6);
         Contract.Requires(level >= 3 && level <= 5);
@@ -108,7 +108,7 @@ static class Table
 
     // Any table: null, or rates[5] not there.
     [ProveFails("breaks the Requires of Table::Price")]
-    static int PriceAnyTable(int[] rates, int input)
+    static int PriceAnyTable(int[]? rates, int input)
         => input == 5 ? Price(rates, input) : -1;
 
     // Without Price's Requires, the indexing is checked as is: out of range
@@ -242,9 +242,9 @@ struct Level
     }
 }
 
-sealed class BadLevelException(int[] tried) : Exception
+sealed class BadLevelException(int[]? tried) : Exception
 {
-    public int[] Tried { get; } = tried;
+    public int[]? Tried { get; } = tried;
 }
 
 static class NoAllocChecks
@@ -338,7 +338,7 @@ static class NoAllocBlocks
 // The runtime guard alone supplies a precondition across the call.
 static class GuardedNames
 {
-    static char Initial(string name)
+    static char Initial(string? name)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         return name[0];
@@ -346,7 +346,7 @@ static class GuardedNames
 
     // The branch establishes both conditions needed to read name[0].
     [Prove]
-    static void CheckedName(string name)
+    static void CheckedName(string? name)
     {
         if (!string.IsNullOrEmpty(name))
             Initial(name);
