@@ -403,16 +403,36 @@ The database specs cover the managed checks. The SDK tests exercise
 [transactions](../libraries/databases.html) on separate connections to
 verify the behavior of the native engines.
 
+## Check row lifetimes
+
+A reader can allocate a string for each row. With a fresh object scope per row,
+a helper can read the string's length before disposal. To keep the string, copy
+it out with the active scope's `CopyOut`. The previous allocator must outlive
+the row.
+
+The [row checks](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/rows/Rows.cs)
+compile against this repository's `Arena` and `DbDataReader`. The host proof job
+uses DotNetProve's experimental `[NoEscape]` check on both 32-bit and 64-bit
+models. It follows helper calls without running a database. A negative control
+deliberately saves a row string in a static field. The job must detect the store
+inside the helper on both widths.
+
+This checks normal execution under the [documented API assumptions](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-arena-lifetimes).
+It does not check native result buffering or exception paths. Keep the unsafe
+blocks and runtime guards. The attribute is local to the proof project.
+
 ## Run it
 
 ```bash
 scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowLengths
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowEscape
 PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 ```
 
-Use the .NET 11 SDK. The script restores [DotNetProve 0.1.1](https://www.nuget.org/packages/DotNetProve/0.1.1)
+Use the .NET 11 SDK. The script restores [DotNetProve 0.1.3](https://www.nuget.org/packages/DotNetProve/0.1.3)
 from NuGet using `scripts/prove/.config/dotnet-tools.json`. Local runs and CI use the
 same version. The Windows, macOS and Linux packages for x64 and Arm64 include Z3.
 You can run the checks without a global tool installation or a DotNetProve checkout.
