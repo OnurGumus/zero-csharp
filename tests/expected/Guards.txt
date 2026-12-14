@@ -115,6 +115,7 @@ Usage: Guards <case>, where the case is one of:
   heap-allocation            an object allocated inside GuardHeapAllocations
   format-overflow            a format buffer falling back to the heap
   arena-growth               an arena growing inside AssertNoGrowth
+  capacity-growth            capacity kept by Reset inside AssertNoGrowth
   heap-growth                the heap growing inside AssertNoGrowth
   array-too-long             an array longer than Array.MaxLength
   string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength

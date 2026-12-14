@@ -147,6 +147,7 @@ public static class Program
                   heap-allocation            an object allocated inside GuardHeapAllocations
                   format-overflow            a format buffer falling back to the heap
                   arena-growth               an arena growing inside AssertNoGrowth
+                  capacity-growth            capacity kept by Reset inside AssertNoGrowth
                   heap-growth                the heap growing inside AssertNoGrowth
                   array-too-long             an array longer than Array.MaxLength
                   string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength
@@ -333,6 +334,7 @@ public static class Program
             case "heap-allocation": HeapAllocation(); break;
             case "format-overflow": FormatOverflow(); break;
             case "arena-growth": ArenaGrowth(false); break;
+            case "capacity-growth": CapacityGrowth(); break;
             case "heap-growth": ArenaGrowth(true); break;
             case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
             case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
@@ -1571,6 +1573,17 @@ public static class Program
         {
             using var format = Arena.OpenFormatScope();
             Boxed(new byte[Opaque(8192)]);
+        }
+    }
+
+    static void CapacityGrowth()
+    {
+        Arena arena = Arena.Create(256, "loop");
+        using (arena.AssertNoGrowth())
+        {
+            // Force a second block, then return Used to zero.
+            arena.Alloc(arena.Capacity + 1);
+            unsafe { arena.Reset(keepCapacity: true); } // SAFETY: no pointers retained.
         }
     }
 

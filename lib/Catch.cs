@@ -445,7 +445,7 @@ public static partial class Catch
             mark.Locks = &locks;
             ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocate, out void* context);
 #if !ZERO_DOTNET
-            bool guardHeap = ObjectAllocator.s_checkHeap != null && ObjectAllocator.HeapGuardActive;
+            bool guardHeap = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
 #endif
             // Null until a thread calls Arena.Scratch (Scratch.cs).
             ScratchForCatch scratchRules = ScratchForCatch.s_instance;
@@ -472,8 +472,8 @@ public static partial class Catch
             if (allocateNow != allocate || contextNow != context)
                 ObjectAllocator.Set(allocate, context);
 #if !ZERO_DOTNET
-            if (ObjectAllocator.s_checkHeap != null)
-                ObjectAllocator.HeapGuardActive = guardHeap;
+            if (ObjectAllocator.HeapGuard.Enabled)
+                ObjectAllocator.HeapGuard.Active = guardHeap;
 #endif
             if (mark.Handles != null)
                 s_handlesAfter(&mark, true);

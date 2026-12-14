@@ -226,8 +226,7 @@ namespace System.Runtime
 
         internal static object AllocateCalloc(MethodTable* type)
         {
-            if (ObjectAllocator.s_checkHeap != null)
-                ObjectAllocator.s_checkHeap();
+            ObjectAllocator.HeapGuard.Check();
             System.Threading.Interlocked.Add(ref s_allocatedBytes, (long)type->BaseSize);
             nint memory = (nint)(AllocationReport.Enabled
                 ? AllocationReport.Allocate(type->BaseSize)
@@ -285,8 +284,7 @@ namespace System.Runtime
             }
             else
             {
-                if (ObjectAllocator.s_checkHeap != null)
-                    ObjectAllocator.s_checkHeap();
+                ObjectAllocator.HeapGuard.Check();
                 System.Threading.Interlocked.Add(ref s_allocatedBytes, (long)size);
                 memory = (nint)(AllocationReport.Enabled
                     ? AllocationReport.Allocate(size)

@@ -221,10 +221,10 @@ public static partial class Fiber
 #endif
         public int Id;
         public bool Done;
-#if !ZERO_DOTNET
-        public bool GuardHeap;     // this fiber's Arena.GuardHeapAllocations scope
-#endif
         public bool Woken;          // by a channel, as opposed to closed
+#if !ZERO_DOTNET
+        public bool GuardHeap;      // this fiber's Arena.GuardHeapAllocations scope
+#endif
         public void* Slot;          // while waiting on a channel: the T to send, or to receive into
         public int Fd;              // while waiting on input or output (WaitForIO): what for,
         public short Events;        // as poll(2) takes it,
@@ -524,10 +524,10 @@ public static partial class Fiber
 #if !ZERO_DOTNET
                 nint mainFlow = System.Runtime.AsyncFlow.Swap(f->Flow);
                 bool mainGuard = false;
-                if (System.Runtime.ObjectAllocator.s_checkHeap != null)
+                if (System.Runtime.ObjectAllocator.HeapGuard.Enabled)
                 {
-                    mainGuard = System.Runtime.ObjectAllocator.HeapGuardActive;
-                    System.Runtime.ObjectAllocator.HeapGuardActive = f->GuardHeap;
+                    mainGuard = System.Runtime.ObjectAllocator.HeapGuard.Active;
+                    System.Runtime.ObjectAllocator.HeapGuard.Active = f->GuardHeap;
                 }
 #endif
                 void* mainScratch = Arena.SwapScratch(f->Scratch);
@@ -562,10 +562,10 @@ public static partial class Fiber
                 if (f->Done)
                     System.Runtime.AsyncFlow.Release(f->Flow);
                 // This fiber may have installed the first heap guard.
-                if (System.Runtime.ObjectAllocator.s_checkHeap != null)
+                if (System.Runtime.ObjectAllocator.HeapGuard.Enabled)
                 {
-                    f->GuardHeap = System.Runtime.ObjectAllocator.HeapGuardActive;
-                    System.Runtime.ObjectAllocator.HeapGuardActive = mainGuard;
+                    f->GuardHeap = System.Runtime.ObjectAllocator.HeapGuard.Active;
+                    System.Runtime.ObjectAllocator.HeapGuard.Active = mainGuard;
                 }
 #endif
                 f->Scratch = Arena.SwapScratch(mainScratch);

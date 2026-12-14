@@ -154,7 +154,7 @@ public partial struct Arena
 #if ZERO_DOTNET
         return new HeapGuard { Open = true, Before = GC.GetAllocatedBytesForCurrentThread() };
 #else
-        return new HeapGuard { Open = true, Previous = ObjectAllocator.BeginHeapGuard() };
+        return new HeapGuard { Open = true, Previous = ObjectAllocator.HeapGuard.Begin() };
 #endif
     }
 
@@ -177,7 +177,7 @@ public partial struct Arena
             if (GC.GetAllocatedBytesForCurrentThread() != Before)
                 Environment.FailFast("Arena.GuardHeapAllocations: an object was allocated on the heap");
 #else
-            ObjectAllocator.HeapGuardActive = Previous;
+            ObjectAllocator.HeapGuard.Active = Previous;
 #endif
         }
     }
