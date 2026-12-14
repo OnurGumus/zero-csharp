@@ -3,7 +3,11 @@
 This Apple Silicon experiment compiles `AdvanceScalar` from
 [`samples/NBody.cs`](../../samples/NBody.cs) or `Kernel.advance` from
 [`Kernel.fs`](Kernel.fs) into a native ARM64 function.
-It leaves the usual bflat build and the sample unchanged.
+The native bflat build still uses RyuJIT. For WebAssembly, the normal
+`./build.sh --wasm NBody` and SDK `ZeroTarget=wasm` builds already specialize
+eligible C# and F# loops. They use the WebAssembly array layout directly
+and keep a fallback for other lengths. The scripts here measure the separate
+ARM64 experiment.
 
 Use the project's macOS and WebAssembly build prerequisites, including
 `./setup.sh --wasm`, plus Python 3. The tested compiler was Apple clang 21.

@@ -642,6 +642,34 @@ test_wasm_target() {
             if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
         *) skip "$name" "not a host for WebAssembly"; return ;;
     esac
+    # Check both the length guard and the instructions in the linked
+    # program. A successful specialization alone need not produce SIMD.
+    local loop objdump
+    loop=$(fixture native wasm-array-cs)
+    cp samples/NBody.cs "$loop/Program.cs"
+    if ! run_in "$loop" wasm-array-cs run -c Release -p:ZeroTarget=wasm ||
+        ! grep -Fq '%known = icmp eq i32 %n, 5' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q 'define internal void @.*__AdvanceScalar\.fixed' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q -- '-0.169073022' "$LOG"; then
+        fail "$name" "C# array specialization failed"; return
+    fi
+    objdump=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools wasi-sdk)/bin/llvm-objdump
+    if ! "$objdump" -d "$loop/bin/Release/$TFM/wasm/native.wasm" > "$loop/code.txt" ||
+        ! grep -Fq 'f64x2.sqrt' "$loop/code.txt" || ! grep -Fq 'f64x2.div' "$loop/code.txt"; then
+        fail "$name" "missing C# SIMD square root or division"; return
+    fi
+    loop=$(fixture wasmloops)
+    cp scripts/nbody-autovec/Kernel.fs "$loop/"
+    if ! run_in "$loop" wasm-array-fs run -c Release ||
+        ! grep -Fq '%known = icmp eq i32 %n, 4' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q 'define internal void @.*__advance\.fixed' "$loop/obj/Release/$TFM/wasm/bitcode/"*.simd.ll ||
+        ! grep -q 'array loops passed' "$LOG"; then
+        fail "$name" "F# array specialization or fallback failed"; return
+    fi
+    if ! "$objdump" -d "$loop/bin/Release/$TFM/wasm/wasmloops.wasm" > "$loop/code.txt" ||
+        ! grep -Fq 'f64x2.mul' "$loop/code.txt"; then
+        fail "$name" "missing F# SIMD multiply"; return
+    fi
     dir=$(fixture native wasm)
     if ! run_in "$dir" wasm build -p:ZeroTarget=wasm; then fail "$name" "dotnet build failed"; return; fi
     wasm=$dir/bin/Debug/$TFM/wasm/native.wasm

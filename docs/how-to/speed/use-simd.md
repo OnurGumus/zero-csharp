@@ -132,7 +132,24 @@ time bin/mac/NBody 50000000 scalar
 Both runs print the initial energy `-0.169075164` and the final energy
 `-0.169059907`. For Linux use `./build.sh NBody` and `bin/NBody`.
 
-To see which interactions LLVM can pair automatically, try the
+### Let LLVM pair interactions on WebAssembly
+
+Both `./build.sh --wasm NBody` and the SDK's `ZeroTarget=wasm` build
+specialize the scalar loop automatically. The compiler finds the length
+at an array allocation and checks it on entry to the loop. With five
+bodies, LLVM can unroll the inner loops and pack independent operations
+into `f64x2` instructions. A different length takes the original loop.
+The generated code keeps the order of the floating-point operations.
+
+This applies to a narrow set of C# and F# methods like the sample's
+`AdvanceScalar`. They take an array of structs containing only doubles
+and an iteration count, update the array in place and use division and
+`Math.Sqrt`. The compiler looks for one constant length from 3 through 8
+and limits the local copy to 512 bytes of array data. Other loops keep
+the usual compilation path. Look for `*.simd.ll` beside the bitcode in
+the build directory to see which methods were specialized.
+
+For native macOS, try the
 [C# and F# N-body experiment](https://github.com/OnurGumus/zero-csharp/tree/master/scripts/nbody-autovec)
 on Apple Silicon. It measures the same scalar loops with vectorization
 enabled and disabled, then checks the result against the scalar sample.
@@ -282,10 +299,9 @@ Silicon, per the README). `test.sh` checks only their exit codes, since timings 
 - **zerocore doesn't mark methods `unsafe` for callers.** .NET 11 does, under the updated memory
   safety rules: `Vector128.LoadUnsafe` and `StoreUnsafe` need an `unsafe` block there and not here.
   Write the block, so the code builds on both.
-- **WebAssembly's SIMD is in C.** NativeAOT-LLVM can't compile vector instructions for WebAssembly
-  (`Vector128<T>` runs there, as its C# bodies),
-  and it can't vectorize C# loops either: it checks every memory access for null, and the loop
-  vectorizer won't touch a loop that can leave from the middle. So `wasm/simd.c` holds simd128
+- **WebAssembly also uses C kernels.** `Vector128<T>` runs its C# bodies there.
+  Outside the small array loops above, null checks can prevent LLVM from
+  vectorizing a loop by giving it an early exit. So `wasm/simd.c` holds simd128
   kernels for `TensorPrimitives` and `Kernels.cs`, and they call them when
   `System.Runtime.Intrinsics.Wasm.PackedSimd.IsSupported` (true only in the WebAssembly build).
   To vectorize your own code there, add a kernel to that file and call it with

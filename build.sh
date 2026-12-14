@@ -235,7 +235,7 @@ ALL_SAMPLES=(
 # which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
 # the stack walk WebAssembly doesn't have. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-# Modules for web pages rather than WASI programs: see build_wasm. A program
+# Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
 NOT_WASM=" Fibers Timers Tasks AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults FirstPort "
@@ -660,7 +660,7 @@ check_sample() {
     # Web samples build only as modules for a page (--wasm). A program in a
     # folder of its own under web/ (see sample_sources, sample_refs) builds
     # natively too, to be checked there first; only build_native and
-    # build_wasm know its references.
+    # build_wasm_ir know its references.
     if [ "${TARGET:-}" = wasm ] && [[ "$WEB_SAMPLES" == *" $1 "* ]]; then
         return 0
     fi
@@ -816,7 +816,7 @@ sample_sources() {
         echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs web/Kanban/KanbanHtml.cs
         return
     fi
-    # A page's prerender (web/<Name>/prerender/, built and run by build_wasm):
+    # A page's prerender (web/<Name>/prerender/, built and run by build_wasm_link):
     # its C#, and the page's C# files that export nothing to the page.
     if [[ "$1" == *Prerender ]] && [ -d "web/${1%Prerender}/prerender" ]; then
         echo web/"${1%Prerender}"/prerender/*.cs
@@ -1066,7 +1066,7 @@ compile_bitcode() {
 # module, linked with wasm/runtime.c (zerocore's native half there),
 # wasm/simd.c (SIMD kernels for TensorPrimitives and lib/Kernels.cs) and
 # WASI's C library.
-build_wasm() {
+build_wasm_ir() {
     local name obj bc
     check_bflat
     check_wasm
@@ -1086,18 +1086,33 @@ build_wasm() {
         # methods are compiled and exported for the page to call (ILC writes
         # their names to exports.txt), and it is a WASI reactor
         # (web/reactor.c), which stays loaded after Main returns.
-        local web=() entries=() saved_refs=("${LIB_REFS[@]}")
+        local entries=() saved_refs=("${LIB_REFS[@]}")
         if [[ "$WEB_SAMPLES" == *" $name "* ]] || [ -d "web/$name" ]; then
             entries=("--generateunmanagedentrypoints:$name" "--exportsfile:$obj/exports.txt" --export-unmanaged-entrypoints)
-            web=(-mexec-model=reactor web/reactor.c)
         fi
         # shellcheck disable=SC2207
         LIB_REFS+=($(sample_refs "$name"))
         compile_bitcode "$name" "$obj" "$WASM_CORE" -O "${entries[@]}"
         LIB_REFS=("${saved_refs[@]}")
+        if LC_ALL=C grep -qaF llvm.sqrt.f64 "$obj/$name".*.bc; then
+            for bc in "$obj/$name".*.bc; do
+                if LC_ALL=C grep -qaE 'llvm[.]sqrt[.]f64|RhpNewArrayFastAlign8' "$bc"; then
+                    "$WASI_SDK/bin/clang" "$bc" -target wasm32-unknown-wasip2 -S -emit-llvm -o "$bc.loops.ll"
+                fi
+            done
+        fi
+    done
+}
+
+build_wasm_link() {
+    local name obj bc
+    for name in "$@"; do
+        obj=bin/wasm/obj/$name
+        local web=()
         # The entry points the page calls, as ILC compiled them from the
         # [UnmanagedCallersOnly(EntryPoint = ...)] attributes: one name a line.
-        if [ ${#entries[@]} -gt 0 ]; then
+        if [ -f "$obj/exports.txt" ]; then
+            web=(-mexec-model=reactor web/reactor.c)
             local export
             while read -r export; do
                 [ -n "$export" ] && web+=("-Wl,--export=$export")
@@ -1111,6 +1126,15 @@ build_wasm() {
         # 2% in all (2000: 1.86 s, 4.6%; -O3's 300 changes nothing). Only
         # here: the other bitcode targets favor size.
         for bc in "$obj/$name".*.bc; do
+            if [ -f "$bc.simd.ll" ]; then
+                local flags=(-target wasm32-unknown-wasip2 -O3 -msimd128 -ffp-contract=off
+                    -mllvm -combiner-global-alias-analysis=false -mllvm -disable-lsr
+                    -mllvm -unroll-threshold=2000)
+                "$WASI_SDK/bin/clang" "${flags[@]}" -fno-slp-vectorize -fno-vectorize -emit-llvm -c \
+                    "$bc.simd.ll" -o "$bc.unrolled"
+                "$WASI_SDK/bin/clang" "${flags[@]}" -x ir "$bc.unrolled" -c -o "${bc%.bc}.o"
+                continue
+            fi
             "$WASI_SDK/bin/clang" "$bc" -c -o "${bc%.bc}.o" -target wasm32-unknown-wasip2 -O2 \
                 -mllvm -combiner-global-alias-analysis=false -mllvm -disable-lsr \
                 -mllvm -unroll-threshold=500
@@ -2384,9 +2408,14 @@ if [ "${1:-}" = "--native-sdk-payload" ]; then
     build_sdk_payload "$@"
     exit 0
 fi
-if [ "${1:-}" = "--native-wasm" ]; then
+if [ "${1:-}" = "--native-wasm-ir" ]; then
     shift
-    build_wasm "$@"
+    build_wasm_ir "$@"
+    exit 0
+fi
+if [ "${1:-}" = "--native-wasm-link" ]; then
+    shift
+    build_wasm_link "$@"
     exit 0
 fi
 
@@ -2701,7 +2730,21 @@ case "$TARGET" in
         if [ "$(uname -s)" = Darwin ]; then in_container --native-must-not-compile || status=$?; else build_must_not_compile || status=$?; fi
         check_must_not_compile_bitcode || status=$((status + $?))
         exit "$status" ;;
-    wasm)   run wasm "$@" ;;
+    wasm)
+        # On macOS clang and ILC run in Linux. Inspect candidate loops
+        # between those steps with the same host tool as the SDK.
+        run wasm-ir "$@"
+        loops=()
+        for name in "$@"; do
+            if compgen -G "bin/wasm/obj/$name/*.loops.ll" > /dev/null; then
+                loops+=("bin/wasm/obj/$name")
+            fi
+        done
+        if [ ${#loops[@]} -gt 0 ]; then
+            build_bitcode_tool
+            zero_bitcode wasm-loops "${loops[@]}"
+        fi
+        run wasm-link "$@" ;;
     native)
         build_trace_tool
         if [ "$(uname -s)" = Darwin ]; then in_container --native "$@"; else build_native "$@"; fi ;;
