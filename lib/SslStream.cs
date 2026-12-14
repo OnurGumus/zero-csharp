@@ -403,7 +403,7 @@ namespace System.Net.Security
         }
 
         // Reads one record after the handshake. False at the end of the connection.
-        bool ReceiveRecord()
+        internal bool ReceiveRecord()
         {
             if (!_records.Read(out byte type, out Span<byte> fragment))
             {

@@ -273,6 +273,38 @@ static class Program
         await server;
     }
 
+    static async Task LargeHeaders(TcpListener listener, string url)
+    {
+        // Cross the writer's 4 KiB boundary on both sides, including
+        // a header ending exactly at the boundary before a nonempty body.
+        int[] sizes = [4095, 4096, 4097, 8192, 8193];
+        string prefix = "POST /pad HTTP/1.1\r\nHost: " + url.Substring(7) + "\r\nX-Pad: ";
+        const string suffix = "\r\nContent-Length: 3\r\n\r\n";
+        var server = Task.Run(() =>
+        {
+            using var peer = listener.AcceptTcpClient();
+            var stream = peer.GetStream();
+            stream.ReadTimeout = 3000;
+            foreach (int size in sizes)
+            {
+                byte[] wire = new byte[size + 3];
+                stream.ReadExactly(wire);
+                string pad = new string('é', size - prefix.Length - suffix.Length);
+                Check(Encoding.Latin1.GetString(wire) == prefix + pad + suffix + "end", "header split");
+                stream.Write(Encoding.ASCII.GetBytes(Ok));
+            }
+        });
+        using var client = new HttpClient();
+        foreach (int size in sizes)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url + "/pad");
+            request.Headers.Add("X-Pad", new string('é', size - prefix.Length - suffix.Length));
+            request.Content = new ByteArrayContent("end"u8.ToArray());
+            Check((await client.SendAsync(request)).IsSuccessStatusCode, "large header");
+        }
+        await server;
+    }
+
     static async Task Concurrent(TcpListener listener, string url)
     {
         using var client = new HttpClient();
@@ -335,6 +367,16 @@ static class Program
         Dom.Define("http-probe", 1);
         string url = "";
 #else
+        if (args.Length == 2 && args[0] == "pool-tls")
+        {
+            ScopedRequest(client, args[1]);
+            Console.WriteLine("first complete");
+            Console.ReadLine();
+            ScopedRequest(client, args[1]);
+            Console.WriteLine("second complete");
+            Console.ReadLine();
+            return;
+        }
         if (args.Length == 1)
         {
             Download(args[0]);
@@ -385,6 +427,7 @@ static class Program
         server.Wait();
         await Pool(listener, url);
         await Expiry(listener, url);
+        await LargeHeaders(listener, url);
         await Concurrent(listener, url);
         listener.Stop();
         using var offline = new HttpRequestMessage(HttpMethod.Get, url);
