@@ -42,7 +42,7 @@ public sealed class Cases
     static ArenaList<int> s_list = ArenaList<int>.Create(s_arena);
     [ThreadStatic] static ArenaList<int> t_list;
     ArenaList<int> _list;
-    Task _pending;
+    Task? _pending;
 
     // ---- RunOnThread: used again before the wait ----
 

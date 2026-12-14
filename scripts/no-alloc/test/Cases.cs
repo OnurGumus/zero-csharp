@@ -27,7 +27,7 @@ struct Pair
 
 public static class Cases
 {
-    static object s_gate; // (no initializer: no static constructor of Cases)
+    static object? s_gate; // (no initializer: no static constructor of Cases)
     static int s_count;
 
     // ---- Precision: what looks like an allocation and isn't ----
@@ -142,14 +142,14 @@ public static class Cases
     }
 
     // Allocates on its first use only: a cache, and a static constructor.
-    static object s_cache;
+    static object? s_cache;
     [AllocatesOnce] static object Cached() => s_cache ??= new object();
     [NoAlloc] public static int UsesCache() => Cached() != null ? 1 : 0;
 
     // Bad: the mark doesn't cover a delegate it calls, which may allocate
     // each time.
-    static Func<object> s_factory;
-    [AllocatesOnce] static object CachedThrough() => s_cache ??= s_factory();
+    static Func<object>? s_factory;
+    [AllocatesOnce] static object CachedThrough() => s_cache ??= s_factory!();
     [NoAlloc] public static int UsesCacheThrough() => CachedThrough() != null ? 1 : 0;
 
     [NoAlloc] public static object MakesObject() => new object();
@@ -159,7 +159,7 @@ public static class Cases
 
     [NoAlloc] public static object Boxes(int x) => x;
 
-    [NoLock] public static void TakesLock() { lock (s_gate) s_count++; }
+    [NoLock] public static void TakesLock() { lock (s_gate!) s_count++; }
 
     [NoAlloc] public static int CallsDelegate(Func<int> f) => f();
 
@@ -190,7 +190,7 @@ public static class Cases
     }
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly, NoAlloc]
-    static void OnMarked() { lock (s_gate) s_count++; }
+    static void OnMarked() { lock (s_gate!) s_count++; }
 
     // Catch.Run calls a delegate: what it runs can't be seen.
     [NoAlloc] public static bool CatchesThrow() => Catch.Run(Throws) is null;
@@ -210,7 +210,7 @@ public static class Cases
 
     static void FailLocked()
     {
-        lock (s_gate)
+        lock (s_gate!)
             s_count++;
         throw new InvalidOperationException();
     }

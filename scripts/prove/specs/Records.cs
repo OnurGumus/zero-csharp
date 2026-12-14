@@ -23,7 +23,7 @@ sealed record Sack(Link Item);
 sealed class Clicker
 {
     public int N;
-    public override bool Equals(object o) { N++; return false; }
+    public override bool Equals(object? o) { N++; return false; }
     public override int GetHashCode() => 0;
 }
 
@@ -46,7 +46,7 @@ sealed record Timed(int X)
 
 sealed record Odd(int X)
 {
-    public bool Equals(Odd other) => true;
+    public bool Equals(Odd? other) => true;
     public override int GetHashCode() => X;
 }
 
@@ -322,7 +322,7 @@ static class Objects
     [ProveFails]
     static bool MaybeMadeIsNotNull(bool make)
     {
-        Account a = null;
+        Account? a = null;
         if (make)
             a = new Account();
         return a != null;
@@ -374,8 +374,8 @@ static class ContractSides
     static bool OneOfFourNotNull(bool c, bool d, bool e, bool f)
     {
         int[] x = c ? new int[1] : new int[2];
-        int[] y = d ? new int[3] : (f ? new int[4] : null);
-        int[] z = e ? x : y;
+        int[]? y = d ? new int[3] : (f ? new int[4] : null);
+        int[]? z = e ? x : y;
         return z != null;
     }
 
@@ -431,12 +431,12 @@ static class ContractSides
 
     // A string met with null: its Length may be of null.
     [ProveFails("reads the Length of null")]
-    static bool LengthOfMaybeNull(bool c) => (c ? "abc" : null).Length == 3;
+    static bool LengthOfMaybeNull(bool c) => (c ? "abc" : null)!.Length == 3;
 
     [Prove]
     static bool LengthChecked(bool c)
     {
-        string s = c ? "abc" : null;
+        string? s = c ? "abc" : null;
         return s is null || s.Length == 3;
     }
 

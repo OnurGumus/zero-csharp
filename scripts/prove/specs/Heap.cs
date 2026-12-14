@@ -9,7 +9,7 @@ using System.Diagnostics.Contracts;
 sealed class Link
 {
     public int Value;
-    public Link Next;
+    public Link? Next;
 }
 
 // Closed: only this assembly can derive from it (its constructor isn't
@@ -41,7 +41,7 @@ sealed class Dot : Figure
 
 sealed class Box
 {
-    public Figure Content;
+    public Figure? Content;
     public int Count;
 }
 
@@ -149,9 +149,9 @@ abstract class VBase
     internal VBase() { }
 }
 
-sealed class VC : VBase, IOut<string>
+sealed class VC : VBase, IOut<string?>
 {
-    public string Get() => null;
+    public string? Get() => null;
 }
 
 // IM on a CM runs BM's explicit IM.M, not AM's public M: the base that
@@ -183,8 +183,8 @@ class ChainNode
 
 sealed class Chain : ChainNode
 {
-    public Chain N;
-    public ChainNode Any;
+    public Chain? N;
+    public ChainNode? Any;
 }
 
 static class Heap
@@ -201,7 +201,7 @@ static class Heap
 
     // A field holding a Link can't hold the Sq: a comparison knows it.
     [Prove]
-    static bool NextIsNotASquare(Link a, Sq s) => a == null || s == null || (object)a.Next != s;
+    static bool NextIsNotASquare(Link a, Sq s) => a == null || s == null || (object?)a.Next != s;
 
     // A contract's result can be an object the caller made and passed it.
     static Link Same(Link a)
@@ -227,7 +227,7 @@ static class Heap
 
     // The next link may be null.
     [ProveFails("uses a field of null")]
-    static bool NextUnchecked(Link a) => a == null || a.Next.Value == a.Next.Value;
+    static bool NextUnchecked(Link a) => a == null || a.Next!.Value == a.Next.Value;
 
     [Prove]
     static bool NextChecked(Link a) => a == null || a.Next == null || a.Next.Value == a.Next.Value;
@@ -270,7 +270,7 @@ static class Heap
     {
         var list = new Link { Value = 1, Next = new Link { Value = 2, Next = new Link { Value = 3 } } };
         int sum = 0;
-        for (Link p = list; p != null; p = p.Next)
+        for (Link? p = list; p != null; p = p.Next)
             sum += p.Value;
         return sum == 6;
     }
@@ -281,7 +281,7 @@ static class Heap
     static bool LengthOfAny(Link a)
     {
         int n = 0;
-        for (Link p = a; p != null; p = p.Next)
+        for (Link? p = a; p != null; p = p.Next)
             n++;
         return n >= 0;
     }
@@ -467,8 +467,8 @@ static class Heap
     static int SixthTag(Chain a)
     {
         Contract.Requires(a?.N?.N?.N?.N?.N != null);
-        Contract.Ensures(Contract.Result<int>() == a.N.N.N.N.N.Tag);
-        return a.N.N.N.N.N.Tag;
+        Contract.Ensures(Contract.Result<int>() == a.N!.N!.N!.N!.N!.Tag);
+        return a.N!.N!.N!.N!.N!.Tag;
     }
 
     // Five Chains with tags 0 to 4, so five different ones: the sixth may be

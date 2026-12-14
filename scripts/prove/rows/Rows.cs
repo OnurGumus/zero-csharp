@@ -38,7 +38,7 @@ static class Rows
     }
 
     // Negative control. The checker must identify the store inside Retain.
-    static string saved;
+    static string? saved;
     static void Retain(string value) => saved = value;
 
     [NoEscape]
