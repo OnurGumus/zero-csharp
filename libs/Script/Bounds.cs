@@ -22,6 +22,17 @@ internal static class Bounds
     internal static bool CanCall(int depth, int limit, int capacity)
         => depth >= 0 && depth < limit && limit <= capacity;
 
+    // Include the length header. Check the string cap independently of
+    // the space remaining in the shared array and string heap.
+    internal static int StringEnd(int used, int left, int right, int cap, int limit)
+    {
+        int length = Reserve(left, right, cap);
+        return Reserve(Reserve(used, 1, limit), length, limit);
+    }
+
+    // Called only after StringEnd successfully reserved the complete row.
+    internal static int StringStart(int end, int length) => end - length - 1;
+
     internal static bool Permitted(uint required, uint granted)
         => (required & granted) == required;
 

@@ -26,6 +26,29 @@ static class Checks
     }
 
     [Prove]
+    static bool StringReservation(int used, int left, int right, int cap, int limit)
+    {
+        int end = Bounds.StringEnd(used, left, right, cap, limit);
+        long length = (long)left + right;
+        long next = (long)used + 1 + length;
+        if (used < 0 || left < 0 || right < 0 || length > cap || next > limit)
+            return end == -1;
+        return end == next && left + right == length &&
+               Bounds.StringStart(end, left + right) == used;
+    }
+
+    [Prove]
+    static bool StringCopy(int end, int length, int pos)
+    {
+        // A successful reservation has one header plus length payload words.
+        if (length < 0 || length >= end || pos <= 0 || pos > length) return true;
+        int start = Bounds.StringStart(end, length);
+        int address = start + pos;
+        return start >= 0 && address > start && address < end &&
+               address == (long)end - length - 1 + pos;
+    }
+
+    [Prove]
     static bool FrameRoundTrip(int current, int slots, int capacity)
     {
         int next = Bounds.NextFrame(current, slots, capacity);

@@ -35,7 +35,8 @@ public static class Program
             vm.Start();
             if (vm.Run() == ScriptStatus.Completed)
             {
-                Console.WriteLine(vm.Value);
+                if (vm.HasTextValue) Console.WriteLine(vm.TextValue);
+                else Console.WriteLine(vm.Value);
                 return 0;
             }
         }
@@ -154,8 +155,53 @@ public static class Program
         Check("read bounds", vm.Run() == ScriptStatus.IndexOutOfRange);
         CheckFunctions(vm);
         CheckHost();
+        CheckValues(vm);
         Console.WriteLine(s_failures == 0 ? "PASS ZeroScript" : "FAIL ZeroScript");
         return s_failures;
+    }
+
+    static void CheckValues(ScriptEngine vm)
+    {
+        const string rule = """
+            let order = { tier: text, total: input, paid: input > 0 };
+            if (order.paid) {
+                if (order.tier == "gold") { return "vip:" + order.tier; }
+                return order.total;
+            }
+            return "unpaid";
+            """;
+        Check("record", vm.Compile(rule) == ScriptStatus.Ready);
+        vm.Start(42, text: "gold");
+        while (vm.Step(1) == ScriptStatus.Running) { }
+        Check("text result", vm.HasTextValue && vm.TextValue is "vip:gold");
+        vm.Start(42, text: "basic");
+        Check("integer field", vm.Run() == ScriptStatus.Completed &&
+              !vm.HasTextValue && vm.Value == 42);
+        vm.Start(0, text: "gold");
+        Check("boolean field", vm.Run() == ScriptStatus.Completed && vm.TextValue is "unpaid");
+        Check("unknown field", vm.Compile("let r={x:1}; return r.y;") == ScriptStatus.SyntaxError);
+        Check("duplicate field", vm.Compile("let r={x:1,x:2}; return 0;") == ScriptStatus.SyntaxError);
+        Check("field type", vm.Compile("let r={x:text}; return r.x+1;") == ScriptStatus.TypeError);
+        Check("string length", vm.Compile("return (text + \"!\").length;") == ScriptStatus.Ready);
+        vm.Start(text: "abc", heapWords: 10);
+        Check("shared heap", vm.Run() == ScriptStatus.MemoryLimitExceeded);
+        vm.Start(text: "abc", heapWords: 11);
+        Check("exact string heap", vm.Run() == ScriptStatus.Completed &&
+              vm.Value == 4 && vm.HeapWordsUsed == 11);
+        vm.Compile("return text[1];");
+        vm.Start(text: "ab");
+        Check("string index", vm.Run() == ScriptStatus.Completed && vm.Value == 98);
+        vm.Start(text: "a");
+        Check("string bounds", vm.Run() == ScriptStatus.IndexOutOfRange);
+        vm.Compile("return \"abc\";");
+        vm.Start(fuel: 7);
+        Check("partial result", vm.Run() == ScriptStatus.FuelExhausted && !vm.HasTextValue);
+        vm.Start(fuel: 8);
+        Check("return cost", vm.Run() == ScriptStatus.Completed &&
+              vm.TextValue is "abc" && vm.FuelRemaining == 0);
+        vm.Compile("return text + text;");
+        vm.Start(text: new string('x', 129));
+        Check("concat cap", vm.Run() == ScriptStatus.MemoryLimitExceeded);
     }
 
     static int s_calls;

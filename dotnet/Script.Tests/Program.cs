@@ -95,6 +95,8 @@ public sealed partial class ScriptEngine
     {
         CheckVerifier();
         CheckHost();
+        CheckValues();
+        CheckRandomStrings();
         CheckFrameReuse();
         var random = new Random(7319);
         var compact = new ScriptEngine(compact: true);
@@ -139,6 +141,6 @@ public sealed partial class ScriptEngine
             if (vm.Run() != ScriptStatus.CallDepthExceeded)
                 throw new Exception($"Case {i} exceeded depth");
         }
-        Console.WriteLine("PASS verifier cases, host checks, 1000 sliced calls and 10000 seeded recursive programs");
+        Console.WriteLine("PASS verifier and limit checks, 3000 string rules, 1000 sliced calls and 10000 recursive programs");
     }
 }

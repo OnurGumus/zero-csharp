@@ -4,7 +4,7 @@ namespace ZeroScript;
 
 public sealed partial class ScriptEngine
 {
-    enum Kind : byte { Int, Bool, Array }
+    enum Kind : byte { Int, Bool, Array, String, Record }
 
     struct Local
     {
@@ -41,6 +41,7 @@ public sealed partial class ScriptEngine
     {
         if (!BeginCompile(source.Length, maxTokens, maxInstructions)) return Status;
         var parser = new Parser(this, source, maxTokens, maxInstructions);
+        _strings = StringOperations.Instance;
         ScriptStatus result = parser.Compile();
         return FinishCompile(result, result == ScriptStatus.Ready && Verify(parser.Count));
     }
@@ -59,6 +60,8 @@ public sealed partial class ScriptEngine
     {
         if (Status == ScriptStatus.InHostCall) return false;
         _compiled = false;
+        _usesText = false;
+        _literalCount = 0;
         if (_calls != null) _calls.Required = 0;
         Value = FuelRemaining = HeapWordsUsed = ErrorOffset = 0;
         _functionCount = _main = 0;
@@ -92,10 +95,10 @@ public sealed partial class ScriptEngine
                                   (c >= 'A' && c <= 'Z');
 
     static bool Reserved(ReadOnlySpan<char> name) => name is
-        "input" or "true" or "false" or "array" or "if" or "else" or
+        "input" or "text" or "true" or "false" or "array" or "if" or "else" or
         "while" or "return" or "var" or "let" or "fn" or "int";
 
-    ref struct Parser
+    ref partial struct Parser
     {
         readonly ScriptEngine _vm;
         readonly ReadOnlySpan<char> _source;
@@ -186,6 +189,7 @@ public sealed partial class ScriptEngine
             {
                 Local name = _vm._names[i];
                 if (Is(_source.Slice(name.Start, name.Length))) return i;
+                if (name.Type == Kind.Record) i += name.Slot; // Skip private fields.
             }
             return -1;
         }
@@ -267,14 +271,14 @@ public sealed partial class ScriptEngine
             while (_start < _source.Length)
             {
                 bool last = _depth == 0 && Is("return");
-                if (!Statement()) return false;
+                if (!Statement(function)) return false;
                 if (last)
                     return (function ? Is("}") : _start == _source.Length) || Fail();
             }
             return Fail();
         }
 
-        bool Statement()
+        bool Statement(bool function)
         {
             if (Take("}")) return CloseBlock();
             if (Is("while") || Is("if"))
@@ -296,19 +300,23 @@ public sealed partial class ScriptEngine
             if (Take("return"))
             {
                 if (!Expression(out Kind result) || !Need(";")) return false;
+                if (!function && result == Kind.String) return Emit(Op.ReturnText);
                 return result == Kind.Int ? Emit(Op.Return) : TypeError();
             }
             if (Is("let") || Is("var"))
             {
                 bool mutable = Is("var");
                 Next();
-                if (_nextSlot == _vm._names.Length) return Limit();
+                if (_nextSlot == _vm._names.Length || _locals == _vm._names.Length) return Limit();
                 if (!Available()) return Fail();
                 var local = new Local {
-                    Mutable = mutable, Start = _start, Length = _end - _start, Slot = _nextSlot++
+                    Mutable = mutable, Start = _start, Length = _end - _start
                 };
                 Next();
-                if (!Need("=") || !Expression(out local.Type) || !Need(";")) return false;
+                if (!Need("=")) return false;
+                if (Take("{")) return Record(local);
+                if (!Expression(out local.Type) || !Need(";")) return false;
+                local.Slot = _nextSlot++;
                 _vm._names[_locals++] = local;
                 return Emit(Op.Store, local.Slot);
             }
@@ -411,6 +419,8 @@ public sealed partial class ScriptEngine
 
         bool BindName(ref bool wantAtom)
         {
+            if (Current == '"') return Literal();
+            if (Take("text")) return Operand(Kind.String, Op.TextInput);
             int id = FindFunction();
             if (id >= 0) return BeginCall(Op.Call, id, out wantAtom);
             id = FindHost();
@@ -418,7 +428,9 @@ public sealed partial class ScriptEngine
             int slot = Find();
             if (slot < 0) return Fail();
             Next();
-            return Operand(_vm._names[slot].Type, Op.Load, _vm._names[slot].Slot);
+            Local name = _vm._names[slot];
+            if (name.Type == Kind.Record) return Field(slot, name.Slot);
+            return Operand(name.Type, Op.Load, name.Slot);
         }
 
         int Arity(Op op, int id) => op == Op.Call
@@ -464,7 +476,7 @@ public sealed partial class ScriptEngine
             return EmitCall(op, site.Id);
         }
 
-        bool Reduce(Op op)
+        bool Reduce<T>(Op op) where T : struct, IBinding
         {
             Kind[] types = _vm._types;
             if (_values == 0) return Fail();
@@ -476,6 +488,7 @@ public sealed partial class ScriptEngine
                     ? Operand(right, op) : TypeError();
             if (_values == 0) return Fail();
             Kind left = types[--_values];
+            if (left == Kind.String) return T.StringOperator(ref this, op, right);
             if (op == Op.Subscript)
                 return left == Kind.Array && right == Kind.Int
                     ? Operand(Kind.Int, Op.Read) : TypeError();
@@ -490,18 +503,25 @@ public sealed partial class ScriptEngine
         // with no bindings and a full program with locals and calls.
         interface IBinding
         {
+            static abstract bool StringOperator(ref Parser parser, Op op, Kind right);
+            static abstract bool Member(ref Parser parser);
             static abstract bool Name(ref Parser parser, ref bool wantAtom);
             static abstract bool Argument(ref Parser parser, ref bool wantAtom);
         }
 
         struct Formula : IBinding
         {
+            public static bool StringOperator(ref Parser parser, Op op, Kind right) => parser.Fail();
+            public static bool Member(ref Parser parser) => parser.Fail();
             public static bool Name(ref Parser parser, ref bool wantAtom) => parser.Fail();
             public static bool Argument(ref Parser parser, ref bool wantAtom) => parser.Fail();
         }
 
         struct ProgramBody : IBinding
         {
+            public static bool StringOperator(ref Parser parser, Op op, Kind right)
+                => parser.StringOperator(op, right);
+            public static bool Member(ref Parser parser) => parser.Member();
             public static bool Name(ref Parser parser, ref bool wantAtom)
                 => parser.BindName(ref wantAtom);
             public static bool Argument(ref Parser parser, ref bool wantAtom)
@@ -528,6 +548,11 @@ public sealed partial class ScriptEngine
                     else if (!Atom<T>(ref wantAtom)) return false;
                     continue;
                 }
+                if (Current == '.')
+                {
+                    if (!T.Member(ref this)) return false;
+                    continue;
+                }
                 if (Take("["))
                 {
                     if (!Operator(Op.Subscript)) return false;
@@ -541,7 +566,7 @@ public sealed partial class ScriptEngine
                     Op top = _vm._operators[_ops - 1];
                     if (Precedence(top) == 0 || Precedence(top) < precedence) break;
                     _ops--;
-                    if (!Reduce(top)) return false;
+                    if (!Reduce<T>(top)) return false;
                 }
                 if (precedence > 0)
                 {
@@ -558,7 +583,7 @@ public sealed partial class ScriptEngine
                     }
                     Op delimiter = _vm._operators[--_ops];
                     if (!Need(delimiter == Op.Subscript ? "]" : ")")) return false;
-                    if (delimiter != Op.Group && !Reduce(delimiter)) return false;
+                    if (delimiter != Op.Group && !Reduce<T>(delimiter)) return false;
                 }
                 else
                 {

@@ -16,6 +16,7 @@ internal enum Op : byte
     Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, HostCall, Return,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
+    Literal, TextInput, Concat, TextEqual, TextNotEqual, Length, CharAt, ReturnText,
     // Parser delimiters only.
     Group, Subscript
 }
@@ -70,6 +71,8 @@ public sealed partial class ScriptEngine
     /// <summary>Compact mode reduces the fixed workspace for small machines.</summary>
     public ScriptEngine(bool compact = false)
     {
+        _literalCapacity = compact ? 32 : 1024;
+        _characters = new char[_literalCapacity + (compact ? 16 : MaxStringLength)];
         _code = new Instruction[compact ? 32 : 512];
         _functions = new Function[compact ? 2 : 16];
         _returns = new int[compact ? 2 : MaxCallDepth];
@@ -95,12 +98,13 @@ public sealed partial class ScriptEngine
                               int heapWords = MaxHeapWords,
                               int stackSlots = MaxStackSlots,
                               int callDepth = MaxCallDepth,
-                              uint permissions = 0)
+                              uint permissions = 0, string text = "")
     {
         if (!_compiled || Status == ScriptStatus.InHostCall)
             return Status;
         Value = FuelRemaining = HeapWordsUsed = _clear = _sp = 0;
-        _depth = _base = 0;
+        _depth = _base = _position = 0;
+        _resultLength = -1;
         _ip = _main;
         if (fuel < 0 || heapWords < 0 || heapWords > MaxHeapWords ||
             stackSlots < 0 || stackSlots > MaxStackSlots ||
@@ -113,9 +117,10 @@ public sealed partial class ScriptEngine
         _heapLimit = Math.Min(heapWords, _heap.Length);
         _stackLimit = Math.Min(stackSlots, _stack.Length);
         FuelRemaining = fuel;
+        if (_usesText && !_strings!.Prepare(this, text)) return Status;
         // Every local has a dominating initializer. Array storage is cleared
         // before the next instruction is allowed to observe it.
-        return Status = fuel == 0 ? ScriptStatus.FuelExhausted : ScriptStatus.Running;
+        return Status = FuelRemaining == 0 ? ScriptStatus.FuelExhausted : ScriptStatus.Running;
     }
 
     public ScriptStatus Run() => Step(int.MaxValue);
@@ -208,6 +213,11 @@ public sealed partial class ScriptEngine
         int arg = instruction.Arg;
         switch (op)
         {
+            case Op.Literal: case Op.TextInput: case Op.Concat:
+            case Op.TextEqual: case Op.TextNotEqual: case Op.Length:
+            case Op.CharAt: case Op.ReturnText:
+                _strings!.Execute(this, op, arg);
+                return;
             case Op.Label: return;
             case Op.Boolean:
             case Op.Constant: Push(arg); return;

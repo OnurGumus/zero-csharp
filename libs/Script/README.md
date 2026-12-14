@@ -1,7 +1,7 @@
 # ZeroScript
 
-Evaluate a small integer program supplied at runtime. A host can compile a rule
-once and run it with different values of the read-only integer `input`.
+Compile a rule once and run it with different values of the read-only
+integer `input` and string `text`. A rule can return an integer or a string.
 
 ```csharp
 using ZeroScript;
@@ -20,7 +20,8 @@ the engine in zero mode or construct it within a suitable object scope.
 Compilation replaces the previous program, even on failure. `ErrorOffset` is
 a zero-based UTF-16 position for compile errors. `Start` starts over, while
 `Step(n)` resumes for up to n units of the original fuel budget. A nonpositive
-step does nothing. Only read `Value` after `Completed`.
+step does nothing. After `Completed`, read `TextValue` if `HasTextValue` is
+true and `Value` otherwise.
 
 ## Language
 
@@ -36,15 +37,82 @@ if (last > 10) { return 10; }
 return last;
 ```
 
-Use ASCII identifiers, decimal integers, booleans, parentheses, comparisons,
-`!`, unary minus and `+ - * / %`. Integer arithmetic wraps at 32 bits.
+Use ASCII identifiers, decimal integers, strings, booleans, parentheses,
+comparisons, `!`, unary minus and `+ - * / %`. Integer arithmetic wraps at
+32 bits.
 Division and remainder reject a zero divisor and the minimum integer with
 divisor -1. Integer literals run from 0 through 2147483647. Conditions require
 booleans. Blocks require braces and support `else`. End with a top-level
-integer return. A `let` binding is read-only, a `var` binding allows assignment.
+return. A `let` binding is read-only, a `var` binding allows assignment.
 Arrays hold integers, start zeroed and share storage when assigned. Writes
 require a mutable binding. Scripts cannot import modules. By default there
 are no host functions or I/O operations.
+
+## Records and strings
+
+A rule can combine a customer's tier and an order total and return a label.
+Supply the tier as data through `text` so it never becomes part of the source.
+
+```csharp
+using System;
+using ZeroScript;
+
+const string rule = """
+    let order = { tier: text, total: input, paid: input > 0 };
+    if (order.paid) {
+        if (order.tier == "gold") { return "vip:" + order.tier; }
+        return order.total;
+    }
+    return "unpaid";
+    """;
+
+var vm = new ScriptEngine();
+if (vm.Compile(rule) == ScriptStatus.Ready &&
+    vm.Start(input: 42, text: "gold") == ScriptStatus.Running &&
+    vm.Run() == ScriptStatus.Completed)
+{
+    if (vm.HasTextValue) Console.WriteLine(vm.TextValue);  // vip:gold
+    else Console.WriteLine(vm.Value);
+}
+```
+
+Records use `let` and have at least one uniquely named field. Each field
+holds an integer, boolean or string. Initializers run in order and can
+refer to earlier bindings. The record becomes visible after the final
+initializer. Read fields with `order.total`. Fields are immutable. A record
+is a group of local bindings, so it cannot be passed, returned or nested.
+The record name and each field count toward the active name limit. Each
+field takes one local slot. The record itself uses no script heap space.
+
+The read-only `text` input defaults to the empty string. The name `text`
+is reserved for this input. Use double quotes for literals.
+Supported escapes are `\"`, `\\`, `\n`, `\r` and `\t`.
+Use `+` to concatenate strings and `==` or `!=` for ordinal comparison.
+`text.length` counts UTF-16 code units. `text[i]` returns the numeric value
+of the zero-based code unit or stops with `IndexOutOfRange`. There are
+no implicit conversions. Functions and host callbacks retain their existing
+signatures. Only the main program can return a string.
+
+Read `HasTextValue` after `Completed` to distinguish an empty string from
+an integer. The engine owns the `ReadOnlySpan<char>` returned by
+`TextValue`. Copy it if you need it after the next start or compilation.
+
+### String budgets
+
+- A string holds at most 256 UTF-16 code units. The compiler stores up to
+  1024 decoded literal units in total (32 in compact mode). Exceeding either
+  limit while compiling returns `CompileLimitExceeded`.
+- The input, each execution of a literal, and each concatenation consume one
+  header word plus one word per code unit from the same heap as arrays.
+  Space is reclaimed on the next start. A runtime string over the length
+  limit or an allocation over the heap budget returns `MemoryLimitExceeded`.
+- If the program references `text`, even in an untaken branch, `Start` copies
+  it once after checking permissions. It charges one fuel unit per word,
+  including the header. Further reads reuse this copy.
+- Literal creation, concatenation, comparison and text return each cost one
+  instruction plus one unit per code unit copied or compared. Comparison
+  stops on the first difference and skips the contents for unequal lengths.
+  `Step` can pause during these operations. Partial results stay private.
 
 ## Functions
 
@@ -70,6 +138,7 @@ A fresh start resets the frame and budget counters.
 For a single integer formula use `vm.CompileExpression("input * 2")`.
 Omit the return keyword and semicolon. This entry point needs no statement
 or function parser, which lets the compact formula sample fit on the C64.
+Use `Compile` for strings and records.
 
 ## Calling trusted host functions
 
@@ -132,27 +201,28 @@ scanning and code generation. The fixed instruction buffer holds at most
 disables execution of the previous program.
 
 The VM allows 16 functions and 16 active calls. Each body can declare 32
-locals including parameters. Parsing supports 16 nested blocks, 64 pending
-operators and 64 expression values. A separate verifier checks the emitted
-instructions before execution. Jumps must target statement labels in the
+local slots and 32 active names including parameters. Parsing supports 16
+nested blocks, 64 pending operators and 64 expression values. A separate
+verifier checks the emitted instructions before execution.
+Jumps must target statement labels in the
 same body, local loads require initialization on every path, and each body
-must return exactly one integer. There is no external bytecode loader.
+must return exactly one value. There is no external bytecode loader.
 
 Parsing, verification and execution are iterative. The default fuel budget is 100000
 units. Each ordinary instruction and each array element cleared costs one
 unit. Host calls cost the registered amount instead.
 Execution allows up to 64 operand slots and 1024 heap words. Arrays consume
 one 32-bit word per element plus one header word until the next run.
-The heap limit covers script arrays. Compiler buffers, the host's source
+The heap limit covers arrays and strings. Compiler buffers, the host's source
 and the engine's fixed storage are separate. The host must limit the number
 of engines, compilations and restarts.
 
 For small machines, `new ScriptEngine(compact: true)` reduces the fixed
 buffers to 32 instructions, 2 functions, 2 active calls, 4 locals per body,
-4 blocks, 8 pending operators, 8
-expression values, 8 operand slots and 16 heap words. The limits passed to
-`Start` can lower these capacities. Ensure the engine itself fits before
-using it on a memory-constrained target.
+4 blocks, 8 pending operators, 8 expression values, 8 operand slots and
+16 heap words. A string can therefore fit up to 15 code units. The limits
+passed to `Start` can lower these capacities. Ensure the engine itself fits
+before using it on a memory-constrained target.
 
 This preview runs in-process. Fuel bounds VM work and does not guarantee
 a wall-clock deadline. For untrusted sources, isolate the compiler and VM
@@ -169,8 +239,8 @@ echo 'return 6 * 7;' | scripts/zero-script.sh --sandbox
 
 The runner defaults to sandbox mode. Use `--native` for the local binary
 after building with `./build.sh ScriptDemo` on Linux or
-`./build.sh --mac ScriptDemo` on macOS. The runner uses input value zero.
-No automatic fallback occurs if the sandbox is unavailable.
+`./build.sh --mac ScriptDemo` on macOS. The runner uses zero for `input` and
+an empty `text`. No automatic fallback occurs if the sandbox is unavailable.
 
 Build the preview package for zero03 and .NET 11 with
 `dotnet pack dotnet/ZeroCSharp.Script -c Release`. See `samples/ScriptDemo.cs`

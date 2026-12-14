@@ -3,8 +3,8 @@
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
     <ZeroDotnetTypes>Net</ZeroDotnetTypes>
-    <Version>0.1.0-preview.3</Version>
-    <Description>A bounded integer scripting interpreter for Zero C# and .NET.</Description>
+    <Version>0.1.0-preview.4</Version>
+    <Description>A bounded scripting interpreter for Zero C# and .NET.</Description>
     <Nullable>enable</Nullable>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>

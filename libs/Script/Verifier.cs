@@ -58,6 +58,30 @@ public sealed partial class ScriptEngine
                 case Op.Return:
                     if (sp != 1 || !Consume(ref sp, Kind.Int)) return false;
                     break;
+                case Op.ReturnText:
+                    if (first != _main || sp != 1 || !Consume(ref sp, Kind.String)) return false;
+                    break;
+                case Op.Literal:
+                    int length = arg & 65535;
+                    if (length > MaxStringLength ||
+                        Bounds.Reserve(arg >> 16, length, _literalCount) < 0 ||
+                        !Produce(ref sp, Kind.String)) return false;
+                    break;
+                case Op.TextInput:
+                    _usesText = true;
+                    if (!Produce(ref sp, Kind.String)) return false;
+                    break;
+                case Op.Length:
+                case Op.CharAt:
+                    if (ins.Op == Op.CharAt && !Consume(ref sp, Kind.Int)) return false;
+                    if (!Consume(ref sp, Kind.String) || !Produce(ref sp, Kind.Int)) return false;
+                    break;
+                case Op.TextEqual:
+                case Op.TextNotEqual:
+                case Op.Concat:
+                    if (!Consume(ref sp, Kind.String) || !Consume(ref sp, Kind.String) ||
+                        !Produce(ref sp, ins.Op == Op.Concat ? Kind.String : Kind.Bool)) return false;
+                    break;
                 case Op.HostCall:
                     if (_calls == null || (uint)arg >= (uint)_calls.Table.Count) return false;
                     var host = _calls.Table[arg];
@@ -94,7 +118,7 @@ public sealed partial class ScriptEngine
                     break;
             }
         }
-        return _code[end - 1].Op == Op.Return;
+        return _code[end - 1].Op is Op.Return or Op.ReturnText;
     }
 
     // The expression entry point cannot branch or access locals. Its
@@ -126,7 +150,7 @@ public sealed partial class ScriptEngine
                 return Produce(ref sp, Kind.Int);
             case Op.Equal:
             case Op.NotEqual:
-                if (sp < 2 || _types[sp - 1] == Kind.Array ||
+                if (sp < 2 || _types[sp - 1] is not (Kind.Int or Kind.Bool) ||
                     _types[sp - 1] != _types[sp - 2]) return false;
                 sp -= 2;
                 return Produce(ref sp, Kind.Bool);
