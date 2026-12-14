@@ -244,6 +244,33 @@ static class OptionalLibraries
         int slot = idle == capacity ? checked(idle - 1) : idle;
         return slot >= 0 && slot < capacity && after == checked(slot + 1) && after <= capacity;
     }
+
+    // The lock serializes the two claim attempts. Whichever goes first
+    // owns delivery until the waiting thread releases the slot.
+    [Prove, NoAlloc]
+    static bool PipeSingleDelivery(int state, bool first, bool second)
+    {
+        Prove.Assume((uint)state <= PipeBounds.Canceled);
+        int winner = PipeBounds.Claim(state, first);
+        int after = PipeBounds.Claim(winner, second);
+        return after == winner && (state == PipeBounds.Waiting
+            ? winner == (first ? PipeBounds.Canceled : PipeBounds.Ready)
+            : winner == state);
+    }
+
+    [Prove, NoAlloc]
+    static bool PipeBackpressure(long published, long examined, long pause, long resume,
+        bool canceled, bool done)
+    {
+        Prove.Assume(published >= 0 && examined >= 0 && examined <= published);
+        Prove.Assume(pause >= 0 && resume >= 0 && resume <= pause);
+        bool wait = PipeBounds.Pause(published, pause, canceled, done);
+        long left = checked(published - examined);
+        bool wake = PipeBounds.Resume(left, resume);
+        return (!wait || (!canceled && !done && pause > 0 && published >= pause &&
+            !PipeBounds.Resume(published, resume))) &&
+            (left != 0 || wake) && (!wake || !PipeBounds.Pause(left, pause, false, false));
+    }
 }
 
 static class DatabaseSpecs

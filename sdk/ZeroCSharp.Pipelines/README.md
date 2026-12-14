@@ -6,7 +6,8 @@ of `System.IO.Pipelines` on the cooperative scheduler. On .NET 11 use the
 framework's types. In zero mode qualify `System.IO.Pipelines.Pipe` because
 the global `Pipe` is the fiber library's fixed-capacity ring buffer.
 
-Use one producer and one consumer on the same thread. The writer reserves
+Use one producer and one consumer. They can run on separate threads on
+Linux, macOS and Windows, or on the same thread. The writer reserves
 space with `GetMemory` or `GetSpan`, records how much it filled with
 `Advance`, then awaits `FlushAsync`. A flush pauses at 64 KiB of unexamined
 data by default. The reader must run while a flush is pending. Use
@@ -37,7 +38,28 @@ You can supply a custom `MemoryPool<byte>`. A segment stays rented while a
 reader holds it or the writer has reserved space in it. Complete both ends
 before calling `Reset` to reuse a pipe.
 
-`PipeScheduler.ThreadPool` uses cooperative fibers. Inline and custom
-schedulers must also run on the same thread. Zero mode has no synchronization
-context, so `UseSynchronizationContext` has no effect. See the C# package test
+## Using two threads
+
+Give each end of a `Pipe` one owner. For example, start a producer with
+`Task.RunOnThread` and read on the caller. Await each operation on the
+thread that started it. Finish a read or flush before completing that end.
+Wait for both owners and any completion callbacks before resetting the
+pipe or leaving its object scope. Use heap storage or an arena dedicated
+to the pipe. Other code must not allocate from that arena concurrently.
+
+To interrupt a wait from a different thread, call `CancelPendingRead` or
+`CancelPendingFlush`. Cancel a `CancellationTokenSource` on the thread
+that issued the operation. A result already queued for delivery wins over
+later token cancellation. A read canceled by `CancelPendingRead` still
+needs an `AdvanceTo`.
+
+The built-in schedulers deliver pending results on the waiting thread.
+`PipeScheduler.ThreadPool` uses cooperative fibers. A custom scheduler
+can receive `Schedule` on the signaling thread and must run the supplied
+action exactly once. The action routes the result back to the waiting
+thread. Zero mode has no synchronization context, so
+`UseSynchronizationContext` has no effect.
+
+The thread guarantee covers the two ends of a `Pipe`. Keep each stream
+adapter and its underlying stream on one thread. See the C# package test
 in `sdk/test/fixtures/pipelines` for examples.

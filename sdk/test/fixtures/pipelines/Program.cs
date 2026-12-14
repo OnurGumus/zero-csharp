@@ -273,6 +273,210 @@ static class Program
     }
 
 #if !NET11_0_OR_GREATER
+    [ThreadStatic] static bool t_caller;
+
+    static void Produce(PipeWriter writer, int count)
+    {
+        Check(!t_caller, "producer on worker");
+        for (int i = 0; i < count; i++)
+        {
+            writer.GetSpan(1)[0] = (byte)i;
+            writer.Advance(1);
+            var result = writer.FlushAsync().Result;
+            Check(!result.IsCanceled && !result.IsCompleted, "worker flush");
+        }
+        writer.Complete();
+    }
+
+    static int Consume(PipeReader reader)
+    {
+        Check(!t_caller, "consumer on worker");
+        int next = 0;
+        while (true)
+        {
+            var read = reader.ReadAsync().Result;
+            foreach (var memory in read.Buffer)
+                foreach (byte b in memory.Span) Check(b == (byte)next++, "worker bytes");
+            reader.AdvanceTo(read.Buffer.End);
+            if (read.IsCompleted) break;
+        }
+        reader.Complete();
+        return next;
+    }
+
+    static async Task CrossThread()
+    {
+        t_caller = true;
+        using var pool = new Pool();
+        var pipe = new System.IO.Pipelines.Pipe(new PipeOptions(pool: pool,
+            pauseWriterThreshold: 16, resumeWriterThreshold: 8, minimumSegmentSize: 8));
+        const int count = 4096;
+        var input = pipe.Reader;
+        var output = pipe.Writer;
+        var notified = new TaskCompletionSource();
+        input.OnWriterCompleted((error, state) =>
+        {
+            Check(t_caller && error == null, "completion on subscriber");
+            notified.SetResult();
+        }, null);
+        var pending = input.ReadAsync();
+        var worker = Task.RunOnThread(() => Produce(output, count));
+        int next = 0;
+        while (true)
+        {
+            var read = await pending;
+            Check(t_caller, "read resumed on owner");
+            var data = read.Buffer;
+            // Hold a snapshot while the worker publishes subsequent bytes.
+            if (next == 0) await Task.Yield();
+            foreach (var memory in data)
+                foreach (byte b in memory.Span) Check(b == (byte)next++, "caller bytes");
+            input.AdvanceTo(data.End);
+            if (read.IsCompleted) break;
+            pending = input.ReadAsync();
+        }
+        input.Complete();
+        await worker;
+        await notified.Task;
+        Check(next == count && pool.Rents == pool.Returns, "producer completion");
+
+        pipe.Reset();
+        var received = Task.RunOnThread(() => Consume(input));
+        for (int i = 0; i < count; i++)
+        {
+            output.GetSpan(1)[0] = (byte)i;
+            output.Advance(1);
+            var flush = await output.FlushAsync();
+            Check(t_caller && !flush.IsCompleted && !flush.IsCanceled, "flush resumed on owner");
+        }
+        output.Complete();
+        Check(await received == count && pool.Rents == pool.Returns, "consumer completion");
+        t_caller = false;
+    }
+
+    static async Task HeldSnapshot()
+    {
+        using var pool = new Pool();
+        var pipe = new System.IO.Pipelines.Pipe(new PipeOptions(pool: pool,
+            minimumSegmentSize: 256));
+        pipe.Writer.Write("a"u8);
+        await pipe.Writer.FlushAsync();
+        var first = (await pipe.Reader.ReadAsync()).Buffer;
+        await Task.RunOnThread(() => Produce(pipe.Writer, 256));
+        Check(first.FirstSpan.SequenceEqual("a"u8) && first.Length == 1, "stable snapshot");
+        Check(pool.Rents == 2 && pool.Returns == 0, "pack writes into borrowed tail");
+        pipe.Reader.AdvanceTo(first.End);
+        var rest = await pipe.Reader.ReadAsync();
+        Check(rest.IsCompleted && rest.Buffer.Length == 256, "snapshot suffix");
+        int next = 0;
+        foreach (var memory in rest.Buffer)
+            foreach (var b in memory.Span) Check(b == (byte)next++, "snapshot order");
+        pipe.Reader.AdvanceTo(rest.Buffer.End);
+        pipe.Reader.Complete();
+        Check(next == 256 && pool.Returns == 2, "return both blocks");
+    }
+
+    // The worker finishes before the owner calls Run. This puts token
+    // cancellation exactly between claiming a result and delivering it.
+    sealed class Deferred : PipeScheduler
+    {
+        Action<object> _action;
+        object _state;
+        public override void Schedule(Action<object> action, object state)
+        {
+            Check(_action == null, "one queued completion");
+            _action = action;
+            _state = state;
+        }
+        internal void Run()
+        {
+            var action = _action;
+            _action = null;
+            action(_state);
+        }
+    }
+
+    static async Task QueuedCompletion()
+    {
+        var scheduler = new Deferred();
+        var pipe = new System.IO.Pipelines.Pipe(new PipeOptions(
+            readerScheduler: scheduler, writerScheduler: scheduler,
+            pauseWriterThreshold: 1, resumeWriterThreshold: 1));
+        using var reading = new CancellationTokenSource();
+        var read = pipe.Reader.ReadAsync(reading.Token);
+        await Task.RunOnThread(() =>
+        {
+            pipe.Writer.Write("x"u8);
+            pipe.Writer.Complete();
+        });
+        reading.Cancel();
+        Check(!read.IsCompleted, "read delivery deferred");
+        scheduler.Run();
+        var result = await read;
+        Check(result.IsCompleted && result.Buffer.FirstSpan.SequenceEqual("x"u8), "read won");
+        pipe.Reader.AdvanceTo(result.Buffer.End);
+        pipe.Reader.Complete();
+
+        pipe.Reset();
+        using var writing = new CancellationTokenSource();
+        pipe.Writer.Write("y"u8);
+        var flush = pipe.Writer.FlushAsync(writing.Token);
+        await Task.RunOnThread(() => pipe.Reader.Complete());
+        writing.Cancel();
+        Check(!flush.IsCompleted, "flush delivery deferred");
+        scheduler.Run();
+        Check((await flush).IsCompleted, "flush won");
+        pipe.Writer.Complete();
+    }
+
+    static async Task RemoteCancellation()
+    {
+        var pipe = new System.IO.Pipelines.Pipe(new PipeOptions(
+            pauseWriterThreshold: 1, resumeWriterThreshold: 1));
+        var input = pipe.Reader;
+        var output = pipe.Writer;
+        var read = input.ReadAsync();
+        await Task.RunOnThread(input.CancelPendingRead);
+        var result = await read;
+        Check(result.IsCanceled, "remote read cancellation");
+        input.AdvanceTo(result.Buffer.End);
+        output.Write("a"u8);
+        var flush = output.FlushAsync();
+        await Task.RunOnThread(output.CancelPendingFlush);
+        Check((await flush).IsCanceled, "remote flush cancellation");
+        result = await input.ReadAsync();
+        Check(result.Buffer.FirstSpan.SequenceEqual("a"u8), "bytes after remote cancellation");
+        input.AdvanceTo(result.Buffer.End);
+
+        for (int i = 0; i < 64; i++)
+        {
+            using var source = new CancellationTokenSource();
+            var waiting = input.ReadAsync(source.Token).AsTask();
+            var send = Task.RunOnThread(() =>
+            {
+                output.Write("x"u8);
+                Check(!output.FlushAsync().Result.IsCompleted, "racing flush");
+            });
+            source.Cancel();
+            await ((Task)waiting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            result = waiting.IsCanceled ? await input.ReadAsync() : waiting.Result;
+            Check(result.Buffer.FirstSpan.SequenceEqual("x"u8), "cancel or publish exactly once");
+            input.AdvanceTo(result.Buffer.End);
+            await send;
+        }
+
+        output.Write("b"u8);
+        flush = output.FlushAsync();
+        await Task.RunOnThread(() => input.Complete());
+        Check((await flush).IsCompleted, "reader completion releases pressure");
+        output.Complete();
+        pipe.Reset();
+        var final = input.ReadAsync();
+        await Task.RunOnThread(() => output.Complete(new IOException("producer failed")));
+        Check(Catch.Run(() => { _ = final.Result; }) is IOException, "remote writer failure");
+        input.Complete();
+    }
+
     static void Reuse()
     {
         using var source = new CancellationTokenSource();
@@ -333,6 +537,10 @@ static class Program
 #if !NET11_0_OR_GREATER
         Reuse();
         Guards();
+        await CrossThread();
+        await HeldSnapshot();
+        await QueuedCompletion();
+        await RemoteCancellation();
 #endif
         Console.WriteLine("pipelines passed");
     }
