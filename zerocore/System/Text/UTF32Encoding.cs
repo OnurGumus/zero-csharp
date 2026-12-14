@@ -7,9 +7,13 @@ namespace System.Text
         private readonly bool _bigEndian;
         private readonly bool _byteOrderMark;
 
-        public UTF32Encoding() : this(false, true, false) { }
+        public UTF32Encoding() : this(false, true) { }
 
-        public UTF32Encoding(bool bigEndian, bool byteOrderMark) : this(bigEndian, byteOrderMark, false) { }
+        public UTF32Encoding(bool bigEndian, bool byteOrderMark)
+        {
+            _bigEndian = bigEndian;
+            _byteOrderMark = byteOrderMark;
+        }
 
         public UTF32Encoding(bool bigEndian, bool byteOrderMark, bool throwOnInvalidCharacters) : base(throwOnInvalidCharacters)
         {
@@ -57,7 +61,7 @@ namespace System.Text
                     }
                     else
                     {
-                        Invalid("EncoderFallbackException: a lone surrogate can't be encoded as UTF-32");
+                        InvalidChar(c, i);
                         c = 0xFFFD;
                     }
                 }
@@ -95,7 +99,7 @@ namespace System.Text
                 }
                 if (c < 0)
                 {
-                    Invalid("DecoderFallbackException: the bytes aren't valid UTF-32");
+                    InvalidBytes(bytes + i, i, byteCount - i < 4 ? byteCount - i : 4);
                     c = 0xFFFD;
                 }
                 int length = c < 0x10000 ? 1 : 2;

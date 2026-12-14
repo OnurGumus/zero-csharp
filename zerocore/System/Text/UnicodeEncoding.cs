@@ -8,9 +8,13 @@ namespace System.Text
         private readonly bool _bigEndian;
         private readonly bool _byteOrderMark;
 
-        public UnicodeEncoding() : this(false, true, false) { }
+        public UnicodeEncoding() : this(false, true) { }
 
-        public UnicodeEncoding(bool bigEndian, bool byteOrderMark) : this(bigEndian, byteOrderMark, false) { }
+        public UnicodeEncoding(bool bigEndian, bool byteOrderMark)
+        {
+            _bigEndian = bigEndian;
+            _byteOrderMark = byteOrderMark;
+        }
 
         public UnicodeEncoding(bool bigEndian, bool byteOrderMark, bool throwOnInvalidBytes) : base(throwOnInvalidBytes)
         {
@@ -61,7 +65,7 @@ namespace System.Text
                     }
                     else
                     {
-                        Invalid("EncoderFallbackException: a lone surrogate can't be encoded as UTF-16");
+                        InvalidChar(c, i);
                         c = (char)0xFFFD;
                     }
                 }
@@ -94,7 +98,13 @@ namespace System.Text
                         i++;
                         continue;
                     }
-                    Invalid("DecoderFallbackException: the bytes aren't valid UTF-16");
+                    // .NET keeps the high surrogate's bytes, but reports
+                    // the index after looking ahead for its low surrogate.
+                    // At the end it may have read just one more byte.
+                    int index = i * 2;
+                    if (c <= 0xDBFF)
+                        index = i + 1 < units ? index + 2 : byteCount - 2;
+                    InvalidBytes(bytes + i * 2, index, 2);
                     c = (char)0xFFFD;
                 }
                 if (capacity >= 0)
@@ -102,7 +112,7 @@ namespace System.Text
             }
             if ((byteCount & 1) != 0)
             {
-                Invalid("DecoderFallbackException: the bytes aren't valid UTF-16");
+                InvalidBytes(bytes + units * 2, units * 2, 1);
                 if (capacity >= 0)
                     chars[units] = (char)0xFFFD;
             }

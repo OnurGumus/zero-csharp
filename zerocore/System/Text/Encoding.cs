@@ -10,9 +10,9 @@ namespace System.Text
     // for each maximal invalid sequence, as .NET does; ASCII writes and reads
     // '?' for anything above 0x7F; Latin1 writes a similar Latin-1 character
     // where .NET has one (Ā as A) and '?' otherwise. An encoding made with
-    // throwOnInvalidBytes: true ends the program instead.
+    // throwOnInvalidBytes: true throws a fallback exception instead.
     //
-    // The span and pointer overloads allocate nothing. Those returning a
+    // On success the span and pointer overloads allocate nothing. Those returning a
     // byte[], char[] or string allocate it, and in zero mode it is never
     // freed: in a loop, encode into a span (stackalloc or an arena's).
     //
@@ -37,9 +37,20 @@ namespace System.Text
         private static class Utf32 { internal static readonly Encoding Value = new UTF32Encoding(bigEndian: false, byteOrderMark: true); }
         private static class Utf32BigEndian { internal static readonly Encoding Value = new UTF32Encoding(bigEndian: true, byteOrderMark: true); }
 
-        private protected readonly bool _throwOnInvalid;
+        // Only constructors that accept a strictness flag link the exception
+        // types and message formatting. The usual Encoding.UTF8 etc. use
+        // the parameterless constructor, even on the smallest targets.
+        private readonly bool _throwOnInvalid;
+        private static delegate*<byte*, int, int, void> s_fallback;
 
-        private protected Encoding(bool throwOnInvalid) => _throwOnInvalid = throwOnInvalid;
+        private protected Encoding() { }
+
+        private protected Encoding(bool throwOnInvalid)
+        {
+            _throwOnInvalid = throwOnInvalid;
+            if (throwOnInvalid)
+                s_fallback = &ThrowFallback;
+        }
 
         // UTF-8 that writes a byte order mark where a preamble is asked for
         // (GetPreamble); GetBytes never writes one.
@@ -399,11 +410,29 @@ namespace System.Text
 
         // For the encodings.
 
-        // Where a replacement is needed: U+FFFD, or the end of the program.
-        private protected void Invalid(string what)
+        private protected void InvalidChar(int value, int index)
         {
-            if (_throwOnInvalid)
-                Environment.FailFast(what);
+            if (s_fallback != null && _throwOnInvalid)
+                s_fallback(null, value, index);
+        }
+
+        private protected void InvalidBytes(byte* bytes, int index, int count)
+        {
+            if (s_fallback != null && _throwOnInvalid)
+                s_fallback(bytes, count, index);
+        }
+
+        // A null pointer denotes a lone UTF-16 code unit on the way out.
+        // On the way in, copy just the invalid sequence (one to four bytes)
+        // before the caller's buffer goes away.
+        private static void ThrowFallback(byte* bytes, int value, int index)
+        {
+            if (bytes == null)
+                throw new EncoderFallbackException((char)value, index);
+            var invalid = new byte[value];
+            for (int i = 0; i < value; i++)
+                invalid[i] = bytes[i];
+            throw new DecoderFallbackException(invalid, index);
         }
 
         private static int Written(int written, string method)
