@@ -162,6 +162,32 @@ static class ZeroExit
 
 namespace System.Runtime
 {
+    using System.Threading;
+
+    // A synchronous step sees the caller's values and suppression setting.
+    // Capture returns null during suppression. Lift it only to take the
+    // snapshot, then put it back on both sides of the Run boundary.
+    internal static class StepContext
+    {
+        internal static void Run(ContextCallback callback, object state)
+        {
+            var caller = ExecutionContext.Capture();
+            if (caller != null)
+            {
+                ExecutionContext.Run(caller, callback, state);
+                return;
+            }
+            ExecutionContext.RestoreFlow();
+            try { caller = ExecutionContext.Capture(); }
+            finally { ExecutionContext.SuppressFlow(); }
+            ExecutionContext.Run(caller, arg =>
+            {
+                ExecutionContext.SuppressFlow();
+                callback(arg);
+            }, state);
+        }
+    }
+
     // zerocore: where `new` puts objects (Arena.AllocateObjectsHere). Real
     // .NET's GC owns every object, so the setting is kept but has no effect:
     // objects made in an object scope are ordinary ones, and the scope checks

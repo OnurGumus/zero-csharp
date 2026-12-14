@@ -154,6 +154,7 @@ SAMPLES=(
     Fibers
     Timers
     Tasks
+    AsyncLocals
     Records
     Equality
     Shapes
@@ -214,7 +215,7 @@ SAMPLES=(
 # and Catches, CryptoErrors, Cultures, JsonErrors, LinqErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
 # needs a stack walk, which WebAssembly and UEFI don't have.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
+NOT_WASM=" Fibers Timers Tasks AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
@@ -272,6 +273,7 @@ DOS_SAMPLES=(
     Fibers
     Timers
     Tasks
+    AsyncLocals
     Scratch
     Links
     Llama
@@ -430,6 +432,7 @@ ARM_SAMPLES=(
     Fibers
     Timers
     Tasks
+    AsyncLocals
     Records
     Equality
     Shapes
@@ -1183,7 +1186,8 @@ run_all() {
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
-        cases+=("await-in-scope|Arena.Restore: a task observer hasn't finished"
+        cases+=("local-in-scope|Arena.Reset: AsyncLocal.Value points at an object it is about to free"
+                "await-in-scope|Arena.Restore: a task observer hasn't finished"
                 "all-in-scope|Arena.Reset: a task observer hasn't finished"
                 "any-in-scope|Arena.Destroy: a task observer hasn't finished"
                 "wait-in-scope|Arena.Reset: a task observer hasn't finished"

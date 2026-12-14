@@ -411,6 +411,11 @@ F# has no trap of this kind. fsc keeps a lambda that captures nothing in a stati
 
 </div>
 
+An [async local](../concurrency/use-async-and-await.html#keep-a-value-across-awaits)
+can point into an arena in a waiting child even after you clear the
+parent's value. Finish the child before freeing the arena. With `Arena.DebugChecks`
+on, the check includes both keys and values in running and suspended operations.
+
 Async work is the other thing that can outlive a scope without your code keeping a reference. An async
 method that awaits, a `Task.Delay`, a `Task.Run`, a `Task.RunOnThread` call, an async file read,
 write or flush: each is an object made in the scope, and the library keeps it on a queue until it runs or
