@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -8,7 +9,7 @@ namespace System.Threading
     /// value affects only the current flow. Objects themselves are shared.</summary>
     public sealed class AsyncLocal<T>
     {
-        public T Value
+        public T? Value
         {
             get => Runtime.AsyncFlow.Get<T>(Key);
             set => Runtime.AsyncFlow.Set(Key, value);
@@ -209,7 +210,7 @@ namespace System.Runtime
             return map;
         }
 
-        internal static T Get<T>(nint key)
+        internal static T? Get<T>(nint key)
         {
             Map* map = Current;
             if (map != null)
@@ -254,10 +255,10 @@ namespace System.Runtime
             Unlock();
         }
 
-        private static string ReferInto(nuint start, nuint end)
+        private static string? ReferInto(nuint start, nuint end)
         {
             Lock();
-            string result = null;
+            string? result = null;
             for (Map* map = s_maps; map != null && result == null; map = map->Next)
                 for (Slot* p = map->Head; p != null && result == null; p = p->Next)
                 {

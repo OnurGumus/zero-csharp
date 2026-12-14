@@ -42,7 +42,7 @@ public static class Program
     static string ReadAll(string text, JsonReaderOptions options = default)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(text);
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             var reader = new Utf8JsonReader(bytes, options);
             while (reader.Read()) { }
@@ -61,7 +61,7 @@ public static class Program
     static string First(string text, Action<byte[]> act)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(text);
-        Exception error = Catch.Run(() => act(bytes));
+        Exception? error = Catch.Run(() => act(bytes));
         return error == null ? "ok" : Kind(error) + ": " + error.Message;
     }
 
@@ -86,7 +86,7 @@ public static class Program
     {
         var output = new ArrayBufferWriter<byte>();
         var writer = new Utf8JsonWriter(output, options);
-        Exception error = Catch.Run(() => calls(writer));
+        Exception? error = Catch.Run(() => calls(writer));
         return error == null ? "ok" : Kind(error) + ": " + error.Message;
     }
 
@@ -104,7 +104,7 @@ public static class Program
     // What a JsonDocument throws: text it can't read, and values asked for as what they aren't.
     static string Doc(string text, Action<JsonElement> act)
     {
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             using JsonDocument document = JsonDocument.Parse(text);
             act(document.RootElement);
@@ -115,22 +115,22 @@ public static class Program
     // What JsonNode throws: values asked for as what they aren't, a node put in two places, duplicate names.
     static string Node(Action act)
     {
-        Exception error = Catch.Run(act);
+        Exception? error = Catch.Run(act);
         return error == null ? "ok" : Kind(error) + ": " + error.Message;
     }
 
     static void Nodes()
     {
         Same("parsed number as a string", "InvalidOperationException: An element of type 'Number' cannot be converted to a 'System.String'.",
-            Node(() => System.Text.Json.Nodes.JsonNode.Parse("5").GetValue<string>()));
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("5")!.GetValue<string>()));
         Same("made int as a long", "InvalidOperationException: A value of type 'System.Int32' cannot be converted to a 'System.Int64'.",
             Node(() => System.Text.Json.Nodes.JsonValue.Create(5).GetValue<long>()));
         Same("object as a value", "InvalidOperationException: The node must be of type 'JsonValue'.",
-            Node(() => System.Text.Json.Nodes.JsonNode.Parse("{}").GetValue<int>()));
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("{}")!.GetValue<int>()));
         Same("array as an object", "InvalidOperationException: The node must be of type 'JsonObject'.",
-            Node(() => System.Text.Json.Nodes.JsonNode.Parse("[]")["a"] = 1));
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("[]")!["a"] = 1));
         Same("value by index", "InvalidOperationException: The node must be of type 'JsonArray, JsonObject'.",
-            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("1")[0]; }));
+            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("1")![0]; }));
         Same("two parents", "InvalidOperationException: The node already has a parent.",
             Node(() =>
             {
@@ -143,7 +143,7 @@ public static class Program
         Same("duplicate name", "ArgumentException: An item with the same key has already been added. Key: a (Parameter 'key')",
             Node(() => new System.Text.Json.Nodes.JsonObject { ["a"] = 1 }.Add("a", 2)));
         Same("duplicate name in the text", "ArgumentException: An item with the same key has already been added. Key: a (Parameter 'key')",
-            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("{\"a\":1,\"a\":2}")["a"]; }));
+            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("{\"a\":1,\"a\":2}")!["a"]; }));
         Same("past the end", "ArgumentOutOfRangeException: Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')",
             Node(() => { var n = new System.Text.Json.Nodes.JsonArray(1)[3]; }));
         Same("no parent object", "InvalidOperationException: The node must have a parent node of type 'JsonObject'.",
@@ -186,7 +186,7 @@ public static class Program
     {
         // docs:catch
         byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             var reader = new Utf8JsonReader(broken);
             while (reader.Read()) { }
@@ -234,9 +234,9 @@ public static class Program
 
         string where = First("[\n  1,\n  x]", bytes =>
         {
-            Exception error = Catch.Run(() => { var r = new Utf8JsonReader(bytes); while (r.Read()) { } });
-            var json = (JsonException)error;
-            throw new InvalidOperationException(json.LineNumber.Value.ToString() + " " + json.BytePositionInLine.Value.ToString() + " " + (json.Path == null ? "True" : "False"));
+            Exception? error = Catch.Run(() => { var r = new Utf8JsonReader(bytes); while (r.Read()) { } });
+            var json = (JsonException)error!;
+            throw new InvalidOperationException(json.LineNumber!.Value.ToString() + " " + json.BytePositionInLine!.Value.ToString() + " " + (json.Path == null ? "True" : "False"));
         });
         Same("LineNumber and BytePositionInLine", "InvalidOperationException: 2 2 True", where);
         Section("reading text that isn't JSON");

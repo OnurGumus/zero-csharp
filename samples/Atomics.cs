@@ -78,8 +78,8 @@ public static class Program
         string held = Opaque("a"), replacement = Opaque("b");
         Check("a reference: CompareExchange<T>", Interlocked.CompareExchange(ref held, replacement, "x") == "a" && held == "a"
             && (object)Interlocked.CompareExchange(ref held, replacement, held) == (object)"a" && (object)held == (object)replacement);
-        object boxed = null;
-        Check("object, Exchange<T>", Interlocked.CompareExchange(ref boxed, held, null) == null && (object)boxed == (object)replacement
+        object? boxed = null;
+        Check("object, Exchange<T>", Interlocked.CompareExchange<object?>(ref boxed, held, null) == null && (object?)boxed == (object)replacement
             && (object)Interlocked.Exchange(ref held, "c") == (object)replacement && held == "c");
         DayOfWeek day = (DayOfWeek)Opaque((int)DayOfWeek.Monday);
         Check("an enum", Interlocked.CompareExchange(ref day, DayOfWeek.Friday, DayOfWeek.Monday) == DayOfWeek.Monday && day == DayOfWeek.Friday);
@@ -110,7 +110,7 @@ public static class Program
         // microcontrollers (32-bit Arm and RISC-V) throw
         // DataMisalignedException instead: no 64-bit exclusive to do it with.
         // (.NET has no RiscV32, and doesn't run on them.)
-        Exception straddleError = Catch.Run(static () => s_straddles = Straddles());
+        Exception? straddleError = Catch.Run(static () => s_straddles = Straddles());
         bool noDoubleword =
 #if ZERO_DOTNET
             false;

@@ -20,11 +20,11 @@ public static class Program
         e is ArgumentException ? "ArgumentException" :
         e is InvalidOperationException ? "InvalidOperationException" : "another exception";
 
-    static void Try(string what, Action<XmlWriter> calls, XmlWriterSettings settings = null)
+    static void Try(string what, Action<XmlWriter> calls, XmlWriterSettings? settings = null)
     {
         var text = new StringBuilder();
         XmlWriter xml = XmlWriter.Create(text, settings ?? new XmlWriterSettings { OmitXmlDeclaration = true });
-        Exception error = Catch.Run(() => calls(xml));
+        Exception? error = Catch.Run(() => calls(xml));
         Console.WriteLine(error == null ? $"{what}: no exception" : $"{what}: {Kind(error)}: {error.Message}");
     }
 

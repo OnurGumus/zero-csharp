@@ -15,6 +15,7 @@
 // n log n comparisons however the items start out, and not stable (items that
 // compare equal may end up in either order).
 
+#nullable enable annotations
 using System.Collections.Generic;
 
 // Real .NET (dotnet/ZeroCompat) has these MemoryExtensions already.
@@ -109,11 +110,11 @@ namespace System.Collections.Generic
 
         public FunctionPointerComparer(delegate*<T, T, int> compare) => _compare = compare;
 
-        public int Compare(T x, T y)
+        public int Compare(T? x, T? y)
         {
             // SAFETY: _compare is the caller's comparison (ArenaList.Sort and
             // RefList.Sort check it isn't null), called with two of its items.
-            unsafe { return _compare(x, y); }
+            unsafe { return _compare(x!, y!); }
         }
     }
 
@@ -123,7 +124,7 @@ namespace System.Collections.Generic
 
         public DelegateComparer(Comparison<T> comparison) => _comparison = comparison;
 
-        public int Compare(T x, T y) => _comparison(x, y);
+        public int Compare(T? x, T? y) => _comparison(x!, y!);
     }
 
     // A value and a comparer, as the IComparable<T> BinarySearch searches with.
@@ -138,7 +139,7 @@ namespace System.Collections.Generic
             _comparer = comparer;
         }
 
-        public int CompareTo(T other) => _comparer.Compare(_value, other);
+        public int CompareTo(T? other) => _comparer.Compare(_value, other);
     }
 
     internal static class Sorting

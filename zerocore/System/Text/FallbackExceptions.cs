@@ -1,8 +1,9 @@
+#nullable enable annotations
 namespace System.Text
 {
     public sealed class DecoderFallbackException : ArgumentException
     {
-        public byte[] BytesUnknown { get; }
+        public byte[]? BytesUnknown { get; }
         public int Index { get; }
 
         public DecoderFallbackException() { }

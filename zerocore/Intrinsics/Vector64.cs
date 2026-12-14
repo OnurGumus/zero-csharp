@@ -1,5 +1,6 @@
 // Written by scripts/gen-vectors.py: change that script, not this file.
 
+#nullable enable annotations
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -232,7 +233,7 @@ namespace System.Runtime.Intrinsics
             return true;
         }
 
-        public override bool Equals(object obj) => obj is Vector64<T> other && Equals(other);
+        public override bool Equals(object? obj) => obj is Vector64<T> other && Equals(other);
 
         public override int GetHashCode()
         {

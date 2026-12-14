@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -7,7 +8,7 @@ public partial struct Arena
 {
     // Only the setter links the registry. Its nodes live outside the
     // arenas, so resets don't erase the creation sites.
-    static delegate*<State*, string, int, void> s_track;
+    static delegate*<State*, string?, int, void> s_track;
     static delegate*<State*, void> s_untrack;
 
     /// <summary>
@@ -60,7 +61,7 @@ public partial struct Arena
             while (Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
         }
 
-        internal static void Add(State* state, string member, int line)
+        internal static void Add(State* state, string? member, int line)
         {
             Entry* entry = (Entry*)malloc((nuint)sizeof(Entry));
             if (entry == null)
@@ -72,7 +73,7 @@ public partial struct Arena
 #if ZERO_DOTNET
                 entry->Member = Kept.Address(member);
 #else
-                entry->Member = Unsafe.As<string, nint>(ref member);
+                entry->Member = Unsafe.As<string?, nint>(ref member);
 #endif
                 entry->Line = line;
                 Enter();
@@ -124,9 +125,9 @@ public partial struct Arena
                 {
                     State* state = entry->State;
 #if ZERO_DOTNET
-                    string member = (string)Kept.Object(entry->Member);
+                    string? member = (string?)Kept.Object(entry->Member);
 #else
-                    string member = Unsafe.As<nint, string>(ref entry->Member);
+                    string? member = Unsafe.As<nint, string?>(ref entry->Member);
 #endif
                     Out.Write("Arena \"");
                     Out.Write(NameOf(state) ?? "(unnamed)");
@@ -225,7 +226,7 @@ public partial struct Arena
         {
             if (!Arena.IsCreated)
                 return;
-            string error = null;
+            string? error = null;
             if (Arena.Used > Used)
                 error = "Arena.AssertNoGrowth: more arena bytes in use";
             else if (Arena.Capacity > Capacity)

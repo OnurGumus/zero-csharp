@@ -73,7 +73,7 @@ else
     Console.WriteLine($"no, it's {a + b}");
     // Kept until the end, so the string is built in `keep`, not in
     // the buffer the next answer overwrites.
-    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}"));
+    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}")!);
 }
 ```
 
@@ -90,7 +90,7 @@ into the arena that keeps it:
 ```csharp
 // Or build in scratch memory and copy only the result out: the
 // draft goes when the callback returns, the copy stays in s_arena.
-string kept = Arena.Scratch(ref s_arena,
+string? kept = Arena.Scratch(ref s_arena,
     static (scoped ScratchScope scratch, scoped ref Arena keep) =>
     {
         ScratchText draft = scratch.Text();
@@ -166,7 +166,7 @@ Values are stored as they are. A `StrDict<string>` holds references to its value
 ```csharp
 var labels = StrDict<string>.Create(arena); // values can be references too
 labels.Set("ok", "fine");
-labels.Set("ok", Str.Format(arena, $"fine x{2}"));
+labels.Set("ok", Str.Format(arena, $"fine x{2}")!);
 ```
 
 Here the formatted value lives in the same arena as the map, so they go together. The literal `"fine"`

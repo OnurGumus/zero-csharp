@@ -21,6 +21,7 @@
 // (X/Z², Y/Z³), so adding them needs no division, and u1·G + u2·Q is one
 // pass over the bits of both (Shamir's trick).
 
+#nullable enable annotations
 using System;
 
 namespace System.Security.Cryptography;
@@ -58,7 +59,7 @@ public struct ECCurve
 
     public static ECCurve CreateFromValue(string oidValue) => new ECCurve { Oid = new Oid(oidValue) };
 
-    public static ECCurve CreateFromFriendlyName(string oidFriendlyName)
+    public static ECCurve CreateFromFriendlyName(string? oidFriendlyName)
     {
         if (oidFriendlyName == "nistP256" || oidFriendlyName == "ECDSA_P256" || oidFriendlyName == "secp256r1" || oidFriendlyName == "prime256v1")
             return NamedCurves.nistP256;
@@ -67,7 +68,7 @@ public struct ECCurve
         return new ECCurve { Oid = new Oid(null, oidFriendlyName) };
     }
 
-    internal Curve Find()
+    internal Curve? Find()
     {
         if (Oid == null)
             return null;
@@ -89,8 +90,8 @@ public struct ECParameters
 /// <summary>ECDSA signature checking with a public key, on P-256 or P-384.</summary>
 public sealed class ECDsa : AsymmetricAlgorithm
 {
-    Curve _curve;
-    uint[] _q; // the public point, affine, Montgomery form: x then y
+    Curve? _curve;
+    uint[]? _q; // the public point, affine, Montgomery form: x then y
 
     ECDsa() { }
 
@@ -113,7 +114,7 @@ public sealed class ECDsa : AsymmetricAlgorithm
 
     public void ImportParameters(ECParameters parameters)
     {
-        Curve curve = parameters.Curve.Find();
+        Curve? curve = parameters.Curve.Find();
         if (curve == null)
             throw new CryptographicException("ECDsa: only the curves nistP256 and nistP384 are supported.");
         if (parameters.Q.X == null || parameters.Q.Y == null
@@ -164,7 +165,7 @@ public sealed class ECDsa : AsymmetricAlgorithm
         spki.End();
         if (outer.Failed || spki.Failed || algorithm.Failed || !DerReader.Same(oid, Oids.EcPublicKey))
             return false;
-        Curve curve = DerReader.Same(curveOid, Oids.P256) ? Curve.P256
+        Curve? curve = DerReader.Same(curveOid, Oids.P256) ? Curve.P256
             : DerReader.Same(curveOid, Oids.P384) ? Curve.P384 : null;
         if (curve == null || !TryImportPoint(curve, point))
             return false;
@@ -314,8 +315,8 @@ internal sealed class Curve
 
     Curve(string p, string n, string b, string gx, string gy)
     {
-        P = Modulus.Create(Hex(p));
-        N = Modulus.Create(Hex(n));
+        P = Modulus.Create(Hex(p))!;
+        N = Modulus.Create(Hex(n))!;
         Bytes = p.Length / 2;
         Bits = 8 * Bytes;
         int length = P.Length;

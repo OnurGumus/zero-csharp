@@ -30,6 +30,7 @@
 // the thread-local storage code into every program that has a `throw`,
 // 2 KB for a program of 7.)
 
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -42,7 +43,7 @@ namespace System.Runtime
     {
         public void* Saved;          // what ZeroCatchJump needs to come back
         public CatchFrame* Outer;    // the mark further up the stack, if any
-        public Exception Exception;  // what was thrown, once it was
+        public Exception? Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
         public bool Inner;           // one of zerocore's own (Lazy's): it has no Handles
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
@@ -234,7 +235,7 @@ namespace System.Runtime
             {
                 // Each throw records where it was, as .NET's `throw e`, but
                 // the shared out-of-memory exception keeps its first.
-                Exception thrown = frame->Exception;
+                Exception thrown = frame->Exception!;
                 ExceptionTrace.Capture(thrown,
                     Unsafe.As<Exception, nint>(ref thrown) == s_outOfMemoryException);
             }

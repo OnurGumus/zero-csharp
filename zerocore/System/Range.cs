@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 
@@ -51,7 +52,7 @@ namespace System
 
         public bool Equals(Index other) => _value == other._value;
 
-        public override bool Equals(object value) => value is Index other && _value == other._value;
+        public override bool Equals(object? value) => value is Index other && _value == other._value;
 
         public override int GetHashCode() => _value;
 
@@ -89,7 +90,7 @@ namespace System
 
         public bool Equals(Range other) => Start.Equals(other.Start) && End.Equals(other.End);
 
-        public override bool Equals(object value) => value is Range other && Equals(other);
+        public override bool Equals(object? value) => value is Range other && Equals(other);
 
         public override int GetHashCode() => Start.GetHashCode() * 31 + End.GetHashCode();
 

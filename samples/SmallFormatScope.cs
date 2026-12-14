@@ -54,14 +54,14 @@ public static class Program
     // What printf does with a value: formats it inside a scope, with the
     // value's ToString run outside it, and keeps a string of its own made
     // before, checked after.
-    static void Format(Yielder value, char c, int length)
+    static void Format(Yielder? value, char c, int length)
     {
         Arena.FormatScope scope;
         unsafe { scope = Arena.OpenFormatScope(); } // SAFETY: nothing made inside is kept
         using (scope)
         {
             string mine = new string(c, length);
-            string shown = value == null ? "y" : Arena.ToStringOutsideFormatScope(value);
+            string? shown = value == null ? "y" : Arena.ToStringOutsideFormatScope(value);
             if (!All(mine, c, length) || shown != "y")
                 s_fiberOk = false;
         }

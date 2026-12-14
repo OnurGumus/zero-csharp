@@ -50,7 +50,8 @@ public static class Program
     static bool s_never;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string Opaque(string text) => s_never ? null : text;
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
+    static string? Opaque(string? text) => s_never ? null! : text;
 
     static int Classify(string word)
     {
@@ -68,7 +69,7 @@ public static class Program
     public static int Main()
     {
         s_never = false;
-        string hello = Opaque("hello");
+        string? hello = Opaque("hello");
         Check("Length", hello.Length == 5);
         Check("indexer", hello[0] == 'h' && hello[4] == 'o');
         Check("== compares the text", hello == Opaque("hello") && hello != Opaque("help"));
@@ -89,7 +90,7 @@ public static class Program
         Check("Contains", text.Contains("= v") && !text.Contains('z'));
         Check("LastIndexOf", text.LastIndexOf('e') == 10);
         // string's own members (the current culture's, ordinal until set).
-        string pair = Opaque("key = value");
+        string? pair = Opaque("key = value");
         Check("string IndexOf", pair.IndexOf('=') == 4 && pair.IndexOf("value") == 6 && pair.IndexOf('z') == -1);
         Check("string StartsWith, EndsWith", pair.StartsWith("key") && pair.EndsWith("value") && !pair.StartsWith("value"));
         Check("string Contains", pair.Contains("= v") && !pair.Contains('z') && pair.LastIndexOf('e') == 10);

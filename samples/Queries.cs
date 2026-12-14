@@ -134,7 +134,7 @@ public static class Program
 
     static readonly long[] s_longs = { 1, 2, 4 };
     static readonly double[] s_doubles = { 0.1, 0.2, 0.3, 1e16, -1e16 };
-    static readonly string[] s_letters = { "b", null, "a", "c", "a" };
+    static readonly string?[] s_letters = { "b", null, "a", "c", "a" };
     static readonly Steep[] s_steep = { new() { Value = 5 }, new() { Value = 1 }, new() { Value = 3 } };
     static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
     static readonly double[] s_negativeZeros = { -0.0, -0.0 };
@@ -612,8 +612,8 @@ public static class Program
             && s_orders.AsQuery().MaxBy(static o => o.Customer).Id == 1);
         Check("MinBy, MaxBy leave out null keys", s_letters.AsQuery().MinBy(static s => s) == "a"
             && s_letters.AsQuery().MaxBy(static s => s) == "c"
-            && s_letters.AsQuery().MaxBy(static s => (string)null) == "b"
-            && s_letters.AsQuery().Take(0).MinBy(static s => s.Length) == null);
+            && s_letters.AsQuery().MaxBy(static s => (string?)null) == "b"
+            && s_letters.AsQuery().Take(0).MinBy(static s => s!.Length) == null);
         Check("Count and LongCount", numbers.AsQuery().Count(static x => x > 4) == 4
             && numbers.AsQuery().LongCount() == 8 && numbers.AsQuery().LongCount(static x => x % 2 == 0) == 3);
         Check("Aggregate without a seed, and with a result", Seq.Range(1, 5).Aggregate(static (a, b) => a * b) == 120

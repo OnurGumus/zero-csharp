@@ -62,6 +62,7 @@
 //   on the 6502 (its C64 build, which the SDK's microcontroller targets
 //   share): there a serializer has no code and throws when made.
 
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -97,7 +98,7 @@ namespace System.Xml
         public XmlQualifiedName(string name) : this(name, "") { }
 
         /// <summary>A name in a namespace.</summary>
-        public XmlQualifiedName(string name, string ns)
+        public XmlQualifiedName(string? name, string? ns)
         {
             _name = name ?? "";
             _ns = ns ?? "";
@@ -116,7 +117,7 @@ namespace System.Xml
         public override string ToString() => _ns.Length == 0 ? _name : _ns + ":" + _name;
 
         /// <summary>Whether <paramref name="other"/> has the same name and namespace.</summary>
-        public override bool Equals(object other) =>
+        public override bool Equals(object? other) =>
             other is XmlQualifiedName q && q._name == _name && q._ns == _ns;
 
         /// <summary>A hash of the name.</summary>
@@ -213,7 +214,7 @@ namespace System.Xml.Serialization
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum | AttributeTargets.Interface | AttributeTargets.ReturnValue)]
     public class XmlRootAttribute : Attribute
     {
-        private string _elementName;
+        private string? _elementName;
         private bool _isNullable = true;
 
         /// <summary>The type's name and no namespace.</summary>
@@ -226,10 +227,10 @@ namespace System.Xml.Serialization
         public string ElementName { get => _elementName ?? ""; set => _elementName = value; }
 
         /// <summary>The namespace of the root element and, unless they have their own, its type's members.</summary>
-        public string Namespace { get; set; }
+        public string? Namespace { get; set; }
 
         /// <summary>An XML Schema type name (not supported).</summary>
-        public string DataType { get; set; }
+        public string? DataType { get; set; }
 
         /// <summary>Whether a null root is written with xsi:nil.</summary>
         public bool IsNullable { get => _isNullable; set => _isNullable = value; }
@@ -239,7 +240,7 @@ namespace System.Xml.Serialization
     [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue, AllowMultiple = true)]
     public class XmlElementAttribute : Attribute
     {
-        private string _elementName;
+        private string? _elementName;
 
         /// <summary>An element named after the member.</summary>
         public XmlElementAttribute() { }
@@ -257,16 +258,16 @@ namespace System.Xml.Serialization
         public string ElementName { get => _elementName ?? ""; set => _elementName = value; }
 
         /// <summary>The element's namespace.</summary>
-        public string Namespace { get; set; }
+        public string? Namespace { get; set; }
 
         /// <summary>Whether null is written with xsi:nil rather than left out.</summary>
         public bool IsNullable { get; set; }
 
         /// <summary>The type written (not supported).</summary>
-        public Type Type { get; set; }
+        public Type? Type { get; set; }
 
         /// <summary>An XML Schema type name (not supported).</summary>
-        public string DataType { get; set; }
+        public string? DataType { get; set; }
 
         /// <summary>Qualified or not (not supported).</summary>
         public Schema.XmlSchemaForm Form { get; set; }
@@ -279,7 +280,7 @@ namespace System.Xml.Serialization
     [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
     public class XmlAttributeAttribute : Attribute
     {
-        private string _attributeName;
+        private string? _attributeName;
 
         /// <summary>An attribute named after the member.</summary>
         public XmlAttributeAttribute() { }
@@ -297,16 +298,16 @@ namespace System.Xml.Serialization
         public string AttributeName { get => _attributeName ?? ""; set => _attributeName = value; }
 
         /// <summary>The attribute's namespace: none unless given.</summary>
-        public string Namespace { get; set; }
+        public string? Namespace { get; set; }
 
         /// <summary>An XML Schema type name (not supported).</summary>
-        public string DataType { get; set; }
+        public string? DataType { get; set; }
 
         /// <summary>Qualified or not (not supported).</summary>
         public Schema.XmlSchemaForm Form { get; set; }
 
         /// <summary>The type written (not supported).</summary>
-        public Type Type { get; set; }
+        public Type? Type { get; set; }
     }
 
     /// <summary>Writes a member as the element's text.</summary>
@@ -320,10 +321,10 @@ namespace System.Xml.Serialization
         public XmlTextAttribute(Type type) { Type = type; }
 
         /// <summary>The type written (not supported).</summary>
-        public Type Type { get; set; }
+        public Type? Type { get; set; }
 
         /// <summary>An XML Schema type name (not supported).</summary>
-        public string DataType { get; set; }
+        public string? DataType { get; set; }
     }
 
     /// <summary>Leaves a member out.</summary>
@@ -338,7 +339,7 @@ namespace System.Xml.Serialization
     [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
     public class XmlArrayAttribute : Attribute
     {
-        private string _elementName;
+        private string? _elementName;
 
         /// <summary>An element named after the member.</summary>
         public XmlArrayAttribute() { }
@@ -350,7 +351,7 @@ namespace System.Xml.Serialization
         public string ElementName { get => _elementName ?? ""; set => _elementName = value; }
 
         /// <summary>The element's namespace.</summary>
-        public string Namespace { get; set; }
+        public string? Namespace { get; set; }
 
         /// <summary>Whether a null array is written with xsi:nil rather than left out.</summary>
         public bool IsNullable { get; set; }
@@ -366,7 +367,7 @@ namespace System.Xml.Serialization
     [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue, AllowMultiple = true)]
     public class XmlArrayItemAttribute : Attribute
     {
-        private string _elementName;
+        private string? _elementName;
         private bool _isNullable;
         private bool _isNullableSpecified;
 
@@ -386,7 +387,7 @@ namespace System.Xml.Serialization
         public string ElementName { get => _elementName ?? ""; set => _elementName = value; }
 
         /// <summary>The items' namespace.</summary>
-        public string Namespace { get; set; }
+        public string? Namespace { get; set; }
 
         /// <summary>Whether null items are written with xsi:nil (the default for references and nullable values) or left out.</summary>
         public bool IsNullable
@@ -401,10 +402,10 @@ namespace System.Xml.Serialization
         public int NestingLevel { get; set; }
 
         /// <summary>The type written (not supported).</summary>
-        public Type Type { get; set; }
+        public Type? Type { get; set; }
 
         /// <summary>An XML Schema type name (not supported).</summary>
-        public string DataType { get; set; }
+        public string? DataType { get; set; }
 
         /// <summary>Qualified or not (not supported).</summary>
         public Schema.XmlSchemaForm Form { get; set; }
@@ -414,7 +415,7 @@ namespace System.Xml.Serialization
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum | AttributeTargets.Interface)]
     public class XmlTypeAttribute : Attribute
     {
-        private string _typeName;
+        private string? _typeName;
 
         /// <summary>The type's own name.</summary>
         public XmlTypeAttribute() { }
@@ -426,7 +427,7 @@ namespace System.Xml.Serialization
         public string TypeName { get => _typeName ?? ""; set => _typeName = value; }
 
         /// <summary>The namespace of the type's members' elements.</summary>
-        public string Namespace { get; set; }
+        public string? Namespace { get; set; }
 
         /// <summary>Whether a schema would list the type.</summary>
         public bool IncludeInSchema { get; set; } = true;
@@ -446,7 +447,7 @@ namespace System.Xml.Serialization
         public XmlEnumAttribute(string name) { Name = name; }
 
         /// <summary>The name written.</summary>
-        public string Name { get; set; }
+        public string? Name { get; set; }
     }
 
     /// <summary>A derived type the serializer should know (not supported: no polymorphism).</summary>
@@ -465,7 +466,7 @@ namespace System.Xml.Serialization
     {
         // In the order added, a prefix added again keeping its place, as
         // .NET's Dictionary does.
-        private List<XmlQualifiedName> _namespaces;
+        private List<XmlQualifiedName>? _namespaces;
 
         /// <summary>No namespaces.</summary>
         public XmlSerializerNamespaces() { }
@@ -476,7 +477,7 @@ namespace System.Xml.Serialization
             _namespaces = new List<XmlQualifiedName>();
             if (namespaces._namespaces != null)
                 for (int i = 0; i < namespaces._namespaces.Count; i++)
-                    _namespaces.Add(namespaces._namespaces[i]);
+                    _namespaces.Add(namespaces._namespaces![i]);
         }
 
         /// <summary>The prefixes (names) and namespaces of <paramref name="namespaces"/>.</summary>
@@ -502,7 +503,7 @@ namespace System.Xml.Serialization
             AddInternal(prefix, ns);
         }
 
-        internal void AddInternal(string prefix, string ns)
+        internal void AddInternal(string? prefix, string ns)
         {
             if (prefix == null)
                 throw new ArgumentNullException("key");
@@ -510,7 +511,7 @@ namespace System.Xml.Serialization
             var name = new XmlQualifiedName(prefix, ns);
             int index = IndexOf(prefix);
             if (index >= 0)
-                _namespaces[index] = name;
+                _namespaces![index] = name;
             else
                 _namespaces.Add(name);
         }
@@ -520,29 +521,29 @@ namespace System.Xml.Serialization
         {
             var result = new XmlQualifiedName[Count];
             for (int i = 0; i < result.Length; i++)
-                result[i] = _namespaces[i];
+                result[i] = _namespaces![i];
             return result;
         }
 
-        internal XmlQualifiedName At(int index) => _namespaces[index];
+        internal XmlQualifiedName At(int index) => _namespaces![index];
 
         private int IndexOf(string prefix)
         {
             if (_namespaces != null)
-                for (int i = 0; i < _namespaces.Count; i++)
-                    if (_namespaces[i].Name == prefix)
+                for (int i = 0; i < _namespaces!.Count; i++)
+                    if (_namespaces![i].Name == prefix)
                         return i;
             return -1;
         }
 
-        internal bool TryLookupPrefix(string ns, out string prefix)
+        internal bool TryLookupPrefix(string ns, out string? prefix)
         {
             prefix = null;
             if (Count == 0 || string.IsNullOrEmpty(ns))
                 return false;
-            for (int i = 0; i < _namespaces.Count; i++)
+            for (int i = 0; i < _namespaces!.Count; i++)
             {
-                XmlQualifiedName name = _namespaces[i];
+                XmlQualifiedName name = _namespaces![i];
                 if (name.Name.Length > 0 && name.Namespace == ns)
                 {
                     prefix = name.Name;
@@ -552,7 +553,7 @@ namespace System.Xml.Serialization
             return false;
         }
 
-        internal bool TryLookupNamespace(string prefix, out string ns)
+        internal bool TryLookupNamespace(string prefix, out string? ns)
         {
             ns = null;
             if (Count == 0 || string.IsNullOrEmpty(prefix))
@@ -560,7 +561,7 @@ namespace System.Xml.Serialization
             int index = IndexOf(prefix);
             if (index < 0)
                 return false;
-            ns = _namespaces[index].Namespace;
+            ns = _namespaces![index].Namespace;
             return true;
         }
     }
@@ -573,12 +574,12 @@ namespace System.Xml.Serialization
         private const string SerializeError = "There is an error in the XML document.";
 
         // The generated serializer for the type (null in a generated one).
-        private readonly XmlSerializer _typed;
+        private readonly XmlSerializer? _typed;
 
         // A generated serializer's place in the list of them (XmlSerializerRegistry).
-        internal Type _registeredType;
-        internal string _registeredNamespace;
-        internal XmlSerializer _next;
+        internal Type? _registeredType;
+        internal string? _registeredNamespace;
+        internal XmlSerializer? _next;
 
         /// <summary>For the generated serializers, which override the protected methods.</summary>
         protected XmlSerializer() { }
@@ -587,7 +588,7 @@ namespace System.Xml.Serialization
         public XmlSerializer(Type type) : this(type, null) { }
 
         /// <summary>A serializer for <paramref name="type"/> whose elements are in <paramref name="defaultNamespace"/> unless their type says otherwise.</summary>
-        public XmlSerializer(Type type, string defaultNamespace)
+        public XmlSerializer(Type type, string? defaultNamespace)
         {
             if (type == null)
                 throw new ArgumentNullException(nameof(type));
@@ -622,7 +623,7 @@ namespace System.Xml.Serialization
         public void Serialize(TextWriter textWriter, object o) => Serialize(textWriter, o, null);
 
         /// <summary>Writes <paramref name="o"/> to <paramref name="textWriter"/>, declaring <paramref name="namespaces"/> on the root.</summary>
-        public void Serialize(TextWriter textWriter, object o, XmlSerializerNamespaces namespaces)
+        public void Serialize(TextWriter textWriter, object o, XmlSerializerNamespaces? namespaces)
         {
             XmlWriter xmlWriter = XmlWriter.Create(textWriter, WriterSettings());
             Serialize(xmlWriter, o, namespaces);
@@ -632,7 +633,7 @@ namespace System.Xml.Serialization
         public void Serialize(Stream stream, object o) => Serialize(stream, o, null);
 
         /// <summary>Writes <paramref name="o"/> to <paramref name="stream"/>, declaring <paramref name="namespaces"/> on the root.</summary>
-        public void Serialize(Stream stream, object o, XmlSerializerNamespaces namespaces)
+        public void Serialize(Stream stream, object o, XmlSerializerNamespaces? namespaces)
         {
             XmlWriter xmlWriter = XmlWriter.Create(stream, WriterSettings());
             Serialize(xmlWriter, o, namespaces);
@@ -642,39 +643,39 @@ namespace System.Xml.Serialization
         public void Serialize(XmlWriter xmlWriter, object o) => Serialize(xmlWriter, o, null);
 
         /// <summary>Writes <paramref name="o"/> with <paramref name="xmlWriter"/>, declaring <paramref name="namespaces"/> on the root.</summary>
-        public void Serialize(XmlWriter xmlWriter, object o, XmlSerializerNamespaces namespaces)
+        public void Serialize(XmlWriter xmlWriter, object o, XmlSerializerNamespaces? namespaces)
         {
             XmlSerializer typed = Typed();
             XmlSerializationWriter writer = typed.CreateWriter();
             writer.Init(xmlWriter, namespaces == null || namespaces.Count == 0 ? DefaultNamespaces() : namespaces);
-            Exception error = Catch.Run(() => typed.Serialize(o, writer));
+            Exception? error = Catch.Run(() => typed.Serialize(o, writer));
             if (error != null)
                 throw new InvalidOperationException(GenError, error);
             xmlWriter.Flush();
         }
 
         /// <summary>Reads an object from <paramref name="stream"/>.</summary>
-        public object Deserialize(Stream stream)
+        public object? Deserialize(Stream stream)
         {
             XmlReader xmlReader = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = true });
             return Deserialize(xmlReader);
         }
 
         /// <summary>Reads an object from <paramref name="textReader"/>.</summary>
-        public object Deserialize(TextReader textReader)
+        public object? Deserialize(TextReader textReader)
         {
             XmlReader xmlReader = XmlReader.Create(textReader, new XmlReaderSettings { IgnoreWhitespace = true, DtdProcessing = DtdProcessing.Ignore });
             return Deserialize(xmlReader);
         }
 
         /// <summary>Reads an object from <paramref name="xmlReader"/>, from its next element on.</summary>
-        public object Deserialize(XmlReader xmlReader)
+        public object? Deserialize(XmlReader xmlReader)
         {
             XmlSerializer typed = Typed();
             XmlSerializationReader reader = typed.CreateReader();
             reader.Init(xmlReader);
-            object result = null;
-            Exception error = Catch.Run(() =>
+            object? result = null;
+            Exception? error = Catch.Run(() =>
             {
                 // A reader left on the end of a root read before goes on to the next one.
                 if (xmlReader.NodeType == XmlNodeType.EndElement && xmlReader.Depth == 0)
@@ -716,7 +717,7 @@ namespace System.Xml.Serialization
     public static class XmlSerializerRegistry
     {
         [ScopeSafe("XmlSerializer's generated code (sdk/ZeroCSharp.Xml) registers its serializers from a [ModuleInitializer], before Main, when no object scope can be open yet: what it registers lives as long as the program", nameof(Add))]
-        private static XmlSerializer s_first;
+        private static XmlSerializer? s_first;
 
         /// <summary>Registers the generated serializer for <paramref name="type"/> and <paramref name="defaultNamespace"/>.</summary>
         public static void Add(Type type, string defaultNamespace, XmlSerializer serializer)
@@ -727,9 +728,9 @@ namespace System.Xml.Serialization
             s_first = serializer;
         }
 
-        internal static XmlSerializer Find(Type type, string defaultNamespace)
+        internal static XmlSerializer? Find(Type type, string defaultNamespace)
         {
-            for (XmlSerializer s = s_first; s != null; s = s._next)
+            for (XmlSerializer? s = s_first; s != null; s = s._next)
                 if (s._registeredType == type && s._registeredNamespace == defaultNamespace)
                     return s;
             return null;
@@ -741,13 +742,13 @@ namespace System.Xml.Serialization
     {
         internal const string XsiNamespace = "http://www.w3.org/2001/XMLSchema-instance";
 
-        private XmlWriter _w;
-        private XmlSerializerNamespaces _namespaces;
+        private XmlWriter _w = null!; // Set by Init before serialization.
+        private XmlSerializerNamespaces? _namespaces;
         [ScopeSafe("generated serialization writers are made for one Serialize call", nameof(TopLevelElement))]
-        private List<object> _objectsInUse;
+        private List<object>? _objectsInUse;
         private int _tempNamespacePrefix;
         [ScopeSafe("generated serialization writers are made for one Serialize call", nameof(WriteStartElement))]
-        private List<int> _usedPrefixes;
+        private List<int>? _usedPrefixes;
 
         internal void Init(XmlWriter w, XmlSerializerNamespaces namespaces)
         {
@@ -808,7 +809,7 @@ namespace System.Xml.Serialization
         /// Starts the element of <paramref name="o"/>, whose type <paramref name="typeName"/>
         /// names in the exception for a circular reference.
         /// </summary>
-        protected void WriteStartElement(string name, string ns, object o, string typeName)
+        protected void WriteStartElement(string name, string ns, object? o, string? typeName)
         {
             if (o != null && _objectsInUse != null)
             {
@@ -817,7 +818,7 @@ namespace System.Xml.Serialization
                         throw new InvalidOperationException(SR.Format("A circular reference was detected while serializing an object of type {0}.", typeName));
                 _objectsInUse.Add(o);
             }
-            string prefix = null;
+            string? prefix = null;
             if (_namespaces != null)
             {
                 _namespaces.TryLookupPrefix(ns, out prefix);
@@ -826,7 +827,7 @@ namespace System.Xml.Serialization
             _w.WriteStartElement(prefix, name, ns);
             if (_namespaces != null)
             {
-                for (int i = 0; i < _namespaces.Count; i++)
+                for (int i = 0; i < _namespaces!.Count; i++)
                 {
                     XmlQualifiedName declaration = _namespaces.At(i);
                     string declared = declaration.Name;
@@ -852,9 +853,9 @@ namespace System.Xml.Serialization
 
         // The numbers n of the prefixes qn the caller's namespaces use, which
         // NextPrefix then leaves alone.
-        private static List<int> ListUsedPrefixes(XmlSerializerNamespaces namespaces)
+        private static List<int>? ListUsedPrefixes(XmlSerializerNamespaces namespaces)
         {
-            List<int> used = null;
+            List<int>? used = null;
             for (int i = 0; i < namespaces.Count; i++)
             {
                 string name = namespaces.At(i).Name;
@@ -895,7 +896,7 @@ namespace System.Xml.Serialization
         {
             if (string.IsNullOrEmpty(ns))
                 return name;
-            string prefix = _w.LookupPrefix(ns);
+            string? prefix = _w.LookupPrefix(ns);
             if (prefix == null)
             {
                 if (ns == "http://www.w3.org/XML/1998/namespace")
@@ -1006,7 +1007,7 @@ namespace System.Xml.Serialization
             {
                 if (ns == "http://www.w3.org/XML/1998/namespace")
                 {
-                    string prefix = _w.LookupPrefix(ns);
+                    string? prefix = _w.LookupPrefix(ns);
                     _w.WriteAttributeString(string.IsNullOrEmpty(prefix) ? "xml" : prefix, localName, ns, value);
                 }
                 else
@@ -1048,7 +1049,7 @@ namespace System.Xml.Serialization
         private const string InstanceNamespace2000 = "http://www.w3.org/2000/10/XMLSchema-instance";
         private const string InstanceNamespace1999 = "http://www.w3.org/1999/XMLSchema-instance";
 
-        private XmlReader _r;
+        private XmlReader _r = null!; // Set by Init before deserialization.
 
         internal void Init(XmlReader r) => _r = r;
 
@@ -1056,19 +1057,19 @@ namespace System.Xml.Serialization
         protected XmlReader Reader => _r;
 
         /// <summary>The element's xsi:type, or null.</summary>
-        protected XmlQualifiedName GetXsiType()
+        protected XmlQualifiedName? GetXsiType()
         {
-            string type = _r.GetAttribute("type", InstanceNamespace)
+            string? type = _r.GetAttribute("type", InstanceNamespace)
                 ?? _r.GetAttribute("type", InstanceNamespace2000)
                 ?? _r.GetAttribute("type", InstanceNamespace1999);
             if (type == null)
                 return null;
             int colon = type.LastIndexOf(':');
-            string prefix = colon < 0 ? null : type.Substring(0, colon);
+            string? prefix = colon < 0 ? null : type.Substring(0, colon);
             string name = type.Substring(colon + 1);
             if (string.IsNullOrEmpty(prefix))
                 return new XmlQualifiedName(_r.NameTable.Add(type), _r.LookupNamespace(""));
-            string ns = _r.LookupNamespace(prefix);
+            string? ns = _r.LookupNamespace(prefix);
             if (ns == null)
                 throw new InvalidOperationException(SR.Format("Namespace prefix '{0}' is not defined.", prefix));
             return new XmlQualifiedName(_r.NameTable.Add(name), ns);
@@ -1102,7 +1103,7 @@ namespace System.Xml.Serialization
         /// <summary>Whether the element has xsi:nil="true" (or xsi:null).</summary>
         protected bool GetNullAttr()
         {
-            string value = _r.GetAttribute("nil", InstanceNamespace)
+            string? value = _r.GetAttribute("nil", InstanceNamespace)
                 ?? _r.GetAttribute("null", InstanceNamespace)
                 ?? _r.GetAttribute("null", InstanceNamespace2000)
                 ?? _r.GetAttribute("null", InstanceNamespace1999);
@@ -1123,7 +1124,7 @@ namespace System.Xml.Serialization
         }
 
         /// <summary>Reads past a node no member takes.</summary>
-        protected void UnknownNode(object o)
+        protected void UnknownNode(object? o)
         {
             XmlNodeType type = _r.NodeType;
             if (type == XmlNodeType.None || type == XmlNodeType.Whitespace)
@@ -1181,7 +1182,7 @@ namespace System.Xml.Serialization
         /// The next of the parts of <paramref name="value"/> between whitespace, empty
         /// ones too, as string.Split splits it; null after the last.
         /// </summary>
-        protected static string NextEnumName(string value, ref int index)
+        protected static string? NextEnumName(string value, ref int index)
         {
             if (index > value.Length)
                 return null;
@@ -1207,7 +1208,7 @@ namespace System.Xml.Serialization
         }
 
         /// <summary>The first <paramref name="length"/> items; null or empty when there are none.</summary>
-        protected static T[] ShrinkArray<T>(T[] a, int length, bool isNullable)
+        protected static T[]? ShrinkArray<T>(T[] a, int length, bool isNullable)
         {
             if (a == null)
                 return isNullable ? null : new T[0];

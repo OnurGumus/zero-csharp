@@ -23,6 +23,7 @@
 // zero mode can't call. An IOrderedEnumerable of a program's own isn't
 // supported (NotSupportedException).
 
+#nullable enable annotations
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -31,14 +32,14 @@ namespace System.Linq
 {
     public interface IOrderedEnumerable<out TElement> : IEnumerable<TElement>
     {
-        IOrderedEnumerable<TElement> CreateOrderedEnumerable<TKey>(Func<TElement, TKey> keySelector, IComparer<TKey> comparer, bool descending);
+        IOrderedEnumerable<TElement> CreateOrderedEnumerable<TKey>(Func<TElement, TKey> keySelector, IComparer<TKey>? comparer, bool descending);
     }
 
     public static partial class Enumerable
     {
         public static IOrderedEnumerable<TSource> Order<TSource>(this IEnumerable<TSource> source) => Order(source, null);
 
-        public static IOrderedEnumerable<TSource> Order<TSource>(this IEnumerable<TSource> source, IComparer<TSource> comparer)
+        public static IOrderedEnumerable<TSource> Order<TSource>(this IEnumerable<TSource> source, IComparer<TSource>? comparer)
         {
             if (source == null) throw Error.ArgumentNull("source");
             return new OrderedEnumerable<TSource, TSource>(source, null, comparer, false, null);
@@ -46,7 +47,7 @@ namespace System.Linq
 
         public static IOrderedEnumerable<TSource> OrderDescending<TSource>(this IEnumerable<TSource> source) => OrderDescending(source, null);
 
-        public static IOrderedEnumerable<TSource> OrderDescending<TSource>(this IEnumerable<TSource> source, IComparer<TSource> comparer)
+        public static IOrderedEnumerable<TSource> OrderDescending<TSource>(this IEnumerable<TSource> source, IComparer<TSource>? comparer)
         {
             if (source == null) throw Error.ArgumentNull("source");
             return new OrderedEnumerable<TSource, TSource>(source, null, comparer, true, null);
@@ -54,7 +55,7 @@ namespace System.Linq
 
         public static IOrderedEnumerable<TSource> OrderBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector) => OrderBy(source, keySelector, null);
 
-        public static IOrderedEnumerable<TSource> OrderBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer)
+        public static IOrderedEnumerable<TSource> OrderBy<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey>? comparer)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (keySelector == null) throw Error.ArgumentNull("keySelector");
@@ -63,7 +64,7 @@ namespace System.Linq
 
         public static IOrderedEnumerable<TSource> OrderByDescending<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector) => OrderByDescending(source, keySelector, null);
 
-        public static IOrderedEnumerable<TSource> OrderByDescending<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer)
+        public static IOrderedEnumerable<TSource> OrderByDescending<TSource, TKey>(this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey>? comparer)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (keySelector == null) throw Error.ArgumentNull("keySelector");
@@ -72,15 +73,15 @@ namespace System.Linq
 
         public static IOrderedEnumerable<TSource> ThenBy<TSource, TKey>(this IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector) => ThenBy(source, keySelector, null);
 
-        public static IOrderedEnumerable<TSource> ThenBy<TSource, TKey>(this IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer)
+        public static IOrderedEnumerable<TSource> ThenBy<TSource, TKey>(this IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey>? comparer)
             => ThenBy(source, keySelector, comparer, false);
 
         public static IOrderedEnumerable<TSource> ThenByDescending<TSource, TKey>(this IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector) => ThenByDescending(source, keySelector, null);
 
-        public static IOrderedEnumerable<TSource> ThenByDescending<TSource, TKey>(this IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer)
+        public static IOrderedEnumerable<TSource> ThenByDescending<TSource, TKey>(this IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey>? comparer)
             => ThenBy(source, keySelector, comparer, true);
 
-        private static IOrderedEnumerable<TSource> ThenBy<TSource, TKey>(IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey> comparer, bool descending)
+        private static IOrderedEnumerable<TSource> ThenBy<TSource, TKey>(IOrderedEnumerable<TSource> source, Func<TSource, TKey> keySelector, IComparer<TKey>? comparer, bool descending)
         {
             if (source == null) throw Error.ArgumentNull("source");
             if (source is not OrderedEnumerable<TSource> ordered)
@@ -97,9 +98,9 @@ namespace System.Linq
         protected OrderedEnumerable(IEnumerable<TElement> source) => Source = source;
 
         // This level's sorter, then the levels after it (next).
-        internal abstract EnumerableSorter<TElement> GetSorter(EnumerableSorter<TElement> next);
+        internal abstract EnumerableSorter<TElement> GetSorter(EnumerableSorter<TElement>? next);
 
-        internal abstract CachingComparer<TElement> GetComparer(CachingComparer<TElement> child);
+        internal abstract CachingComparer<TElement> GetComparer(CachingComparer<TElement>? child);
 
         public IEnumerator<TElement> GetEnumerator()
         {
@@ -113,7 +114,7 @@ namespace System.Linq
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-        IOrderedEnumerable<TElement> IOrderedEnumerable<TElement>.CreateOrderedEnumerable<TKey>(Func<TElement, TKey> keySelector, IComparer<TKey> comparer, bool descending)
+        IOrderedEnumerable<TElement> IOrderedEnumerable<TElement>.CreateOrderedEnumerable<TKey>(Func<TElement, TKey> keySelector, IComparer<TKey>? comparer, bool descending)
             => descending ? this.ThenByDescending(keySelector, comparer) : this.ThenBy(keySelector, comparer);
 
         // As .NET: the source's count, without running a key selector; -1 if
@@ -127,7 +128,7 @@ namespace System.Linq
             return !onlyIfCheap || Source is ICollection<TElement> || Source is ICollection ? Enumerable.Count(Source) : -1;
         }
 
-        internal TElement TryGetElementAt(int index, out bool found)
+        internal TElement? TryGetElementAt(int index, out bool found)
         {
             if (index == 0)
                 return TryGetFirst(out found);
@@ -138,7 +139,7 @@ namespace System.Linq
             return buffer[map[index]];
         }
 
-        internal TElement TryGetFirst(out bool found)
+        internal TElement? TryGetFirst(out bool found)
         {
             CachingComparer<TElement> comparer = GetComparer(null);
             using IEnumerator<TElement> e = Source.GetEnumerator();
@@ -159,7 +160,7 @@ namespace System.Linq
             return value;
         }
 
-        internal TElement TryGetLast(out bool found)
+        internal TElement? TryGetLast(out bool found)
         {
             CachingComparer<TElement> comparer = GetComparer(null);
             using IEnumerator<TElement> e = Source.GetEnumerator();
@@ -180,7 +181,7 @@ namespace System.Linq
             return value;
         }
 
-        internal TElement TryGetLast(Func<TElement, bool> predicate, out bool found)
+        internal TElement? TryGetLast(Func<TElement, bool> predicate, out bool found)
         {
             CachingComparer<TElement> comparer = GetComparer(null);
             using IEnumerator<TElement> e = Source.GetEnumerator();
@@ -222,7 +223,7 @@ namespace System.Linq
             _last = last;
         }
 
-        internal static IEnumerable<T> Slice(IEnumerable<T> source, int start, int last)
+        internal static IEnumerable<T>? Slice(IEnumerable<T> source, int start, int last)
         {
             if (source is OrderedEnumerable<T> order)
                 return new OrderedPartition<T>(order, start, last);
@@ -240,7 +241,7 @@ namespace System.Linq
             return count < 0 ? -1 : Math.Max(0, Math.Min(count - 1, _last) + 1 - _start);
         }
 
-        internal T TryGetElementAt(int index, out bool found)
+        internal T? TryGetElementAt(int index, out bool found)
         {
             if ((uint)index <= (uint)(_last - _start))
                 return _order.TryGetElementAt(_start + index, out found);
@@ -248,7 +249,7 @@ namespace System.Linq
             return default;
         }
 
-        internal T TryGetLast(out bool found)
+        internal T? TryGetLast(out bool found)
         {
             T[] buffer = Enumerable.ToArray(_order.Source);
             found = _start < buffer.Length;
@@ -288,12 +289,12 @@ namespace System.Linq
     // for Order), comparer and direction, and the level before it (parent).
     internal sealed class OrderedEnumerable<TElement, TKey> : OrderedEnumerable<TElement>
     {
-        private readonly OrderedEnumerable<TElement> _parent;
-        private readonly Func<TElement, TKey> _keySelector;
+        private readonly OrderedEnumerable<TElement>? _parent;
+        private readonly Func<TElement, TKey>? _keySelector;
         private readonly IComparer<TKey> _comparer;
         private readonly bool _descending;
 
-        internal OrderedEnumerable(IEnumerable<TElement> source, Func<TElement, TKey> keySelector, IComparer<TKey> comparer, bool descending, OrderedEnumerable<TElement> parent)
+        internal OrderedEnumerable(IEnumerable<TElement> source, Func<TElement, TKey>? keySelector, IComparer<TKey>? comparer, bool descending, OrderedEnumerable<TElement>? parent)
             : base(source)
         {
             _parent = parent;
@@ -302,13 +303,13 @@ namespace System.Linq
             _descending = descending;
         }
 
-        internal override EnumerableSorter<TElement> GetSorter(EnumerableSorter<TElement> next)
+        internal override EnumerableSorter<TElement> GetSorter(EnumerableSorter<TElement>? next)
         {
             EnumerableSorter<TElement> sorter = new EnumerableSorter<TElement, TKey>(_keySelector, _comparer, _descending, next);
             return _parent != null ? _parent.GetSorter(sorter) : sorter;
         }
 
-        internal override CachingComparer<TElement> GetComparer(CachingComparer<TElement> child)
+        internal override CachingComparer<TElement> GetComparer(CachingComparer<TElement>? child)
         {
             CachingComparer<TElement> comparer = new CachingComparer<TElement, TKey>(_keySelector, _comparer, _descending, child);
             return _parent != null ? _parent.GetComparer(comparer) : comparer;
@@ -429,7 +430,7 @@ namespace System.Linq
         {
             int[] map = ComputeMap(elements);
             // Only comparers run in the sort: the keys are made above.
-            Exception thrown = CollectionMemory.CallUnderMark(this, Unsafe.AsPointer(ref map));
+            Exception? thrown = CollectionMemory.CallUnderMark(this, Unsafe.AsPointer(ref map));
             if (thrown != null)
                 throw new InvalidOperationException("Failed to compare two elements in the array.", thrown);
             return map;
@@ -457,14 +458,14 @@ namespace System.Linq
 
     internal sealed class EnumerableSorter<TElement, TKey> : EnumerableSorter<TElement>
     {
-        private readonly Func<TElement, TKey> _keySelector;
+        private readonly Func<TElement, TKey>? _keySelector;
         private readonly IComparer<TKey> _comparer;
         private readonly bool _descending;
-        private readonly EnumerableSorter<TElement> _next;
+        private readonly EnumerableSorter<TElement>? _next;
         [ScopeSafe("a sorter is made for one read of an OrderBy and dropped with it, in the same scope", nameof(ComputeKeys))]
-        private TKey[] _keys;
+        private TKey[]? _keys;
 
-        internal EnumerableSorter(Func<TElement, TKey> keySelector, IComparer<TKey> comparer, bool descending, EnumerableSorter<TElement> next)
+        internal EnumerableSorter(Func<TElement, TKey>? keySelector, IComparer<TKey> comparer, bool descending, EnumerableSorter<TElement>? next)
         {
             _keySelector = keySelector;
             _comparer = comparer;
@@ -491,7 +492,7 @@ namespace System.Linq
         // Equal keys go to the next level, and at the last, by index: stable.
         internal override int CompareAnyKeys(int index1, int index2)
         {
-            int c = _comparer.Compare(_keys[index1], _keys[index2]);
+            int c = _comparer.Compare(_keys![index1], _keys[index2]);
             if (c == 0)
                 return _next == null ? index1 - index2 : _next.CompareAnyKeys(index1, index2);
             return _descending != (c > 0) ? 1 : -1;
@@ -509,14 +510,14 @@ namespace System.Linq
 
     internal sealed class CachingComparer<TElement, TKey> : CachingComparer<TElement>
     {
-        private readonly Func<TElement, TKey> _keySelector;
+        private readonly Func<TElement, TKey>? _keySelector;
         private readonly IComparer<TKey> _comparer;
         private readonly bool _descending;
-        private readonly CachingComparer<TElement> _child;
+        private readonly CachingComparer<TElement>? _child;
         [ScopeSafe("a comparer is made for one First or Last of an OrderBy and dropped with it, in the same scope", nameof(Compare), nameof(SetElement))]
-        private TKey _lastKey;
+        private TKey? _lastKey;
 
-        internal CachingComparer(Func<TElement, TKey> keySelector, IComparer<TKey> comparer, bool descending, CachingComparer<TElement> child)
+        internal CachingComparer(Func<TElement, TKey>? keySelector, IComparer<TKey> comparer, bool descending, CachingComparer<TElement>? child)
         {
             _keySelector = keySelector;
             _comparer = comparer;

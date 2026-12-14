@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Numerics
 {
     // The plane of points p with Dot(Normal, p) + D == 0, with .NET's members.
@@ -70,7 +71,7 @@ namespace System.Numerics
         public static bool operator !=(Plane value1, Plane value2) => !(value1 == value2);
 
         public readonly bool Equals(Plane other) => Normal.Equals(other.Normal) && D.Equals(other.D);
-        public override readonly bool Equals(object obj) => obj is Plane other && Equals(other);
+        public override readonly bool Equals(object? obj) => obj is Plane other && Equals(other);
         public override readonly int GetHashCode() => HashCode.Combine(Normal, D);
 
         // .NET's format: {Normal:<0, 1, 0> D:0}.

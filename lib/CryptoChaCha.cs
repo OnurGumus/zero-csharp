@@ -18,6 +18,7 @@
 // AuthenticationTagMismatchException as in .NET, which ends the program
 // unless a Catch.Run is waiting for it (Catch.cs).
 
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.Numerics;
@@ -302,7 +303,7 @@ public sealed class ChaCha20Poly1305 : IDisposable
     /// Encrypts plaintext into ciphertext (the same length) and writes the
     /// 16-byte tag, which covers the ciphertext and <paramref name="associatedData"/>.
     /// </summary>
-    public void Encrypt(byte[] nonce, byte[] plaintext, byte[] ciphertext, byte[] tag, byte[] associatedData = null)
+    public void Encrypt(byte[] nonce, byte[] plaintext, byte[] ciphertext, byte[] tag, byte[]? associatedData = null)
         => Encrypt(In(nonce, nameof(nonce)), In(plaintext, nameof(plaintext)),
                    Out(ciphertext, nameof(ciphertext)), Out(tag, nameof(tag)), associatedData);
 
@@ -329,7 +330,7 @@ public sealed class ChaCha20Poly1305 : IDisposable
     /// doesn't match (anything was changed, or a wrong key, nonce or
     /// associated data) it writes zeros and throws AuthenticationTagMismatchException.
     /// </summary>
-    public void Decrypt(byte[] nonce, byte[] ciphertext, byte[] tag, byte[] plaintext, byte[] associatedData = null)
+    public void Decrypt(byte[] nonce, byte[] ciphertext, byte[] tag, byte[] plaintext, byte[]? associatedData = null)
         => Decrypt(In(nonce, nameof(nonce)), In(ciphertext, nameof(ciphertext)),
                    In(tag, nameof(tag)), Out(plaintext, nameof(plaintext)), associatedData);
 

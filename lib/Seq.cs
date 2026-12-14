@@ -69,6 +69,7 @@
 // A query reads its span as it runs, so the span must stay valid until it
 // ends, and a query can't be stored in a field (it's a ref struct).
 
+#nullable enable annotations
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -251,7 +252,7 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     }
 
     /// <summary>The first item, if there is one.</summary>
-    public bool TryFirst(out T item)
+    public bool TryFirst([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T item)
     {
         if (_source.MoveNext())
         {
@@ -378,17 +379,17 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     /// As .NET's: items with a null key are left out, and with no items it
     /// throws an InvalidOperationException, or gives null if T can be null.
     /// </summary>
-    public T MinBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, -1);
+    public T? MinBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, -1);
 
     /// <summary>
     /// The item whose key, from <paramref name="keySelector"/>, is largest
     /// (the first of those, on a tie); see MinBy.
     /// </summary>
-    public T MaxBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, 1);
+    public T? MaxBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, 1);
 
     // MinBy (sign -1) and MaxBy (sign 1), as .NET's: the first item with a
     // non-null key starts, and an item replaces it only if strictly better.
-    T By<TKey>(Func<T, TKey> keySelector, int sign)
+    T? By<TKey>(Func<T, TKey> keySelector, int sign)
     {
         if (!_source.MoveNext())
         {
@@ -486,6 +487,7 @@ public static partial class Seq
 
     /// <summary>A query over the pairs of <paramref name="dictionary"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
     public static Query<KeyValuePair<TKey, TValue>, CollectionSource<KeyValuePair<TKey, TValue>, Dictionary<TKey, TValue>, Dictionary<TKey, TValue>.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue> dictionary)
+        where TKey : notnull
     {
         if (dictionary == null)
             throw new ArgumentNullException("source");
@@ -494,6 +496,7 @@ public static partial class Seq
 
     /// <summary>A query over the keys in <paramref name="keys"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
     public static Query<TKey, CollectionSource<TKey, Dictionary<TKey, TValue>.KeyCollection, Dictionary<TKey, TValue>.KeyCollection.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue>.KeyCollection keys)
+        where TKey : notnull
     {
         if (keys == null)
             throw new ArgumentNullException("source");
@@ -502,6 +505,7 @@ public static partial class Seq
 
     /// <summary>A query over the values in <paramref name="values"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
     public static Query<TValue, CollectionSource<TValue, Dictionary<TKey, TValue>.ValueCollection, Dictionary<TKey, TValue>.ValueCollection.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue>.ValueCollection values)
+        where TKey : notnull
     {
         if (values == null)
             throw new ArgumentNullException("source");
@@ -1370,52 +1374,52 @@ public static partial class Seq
         => values.AsQuery().Where(predicate);
 
     /// <summary>A query over the references in <paramref name="list"/>, in order, read with Get.</summary>
-    public static Query<T, RefListSource<T>> AsQuery<T>(this RefList<T> list) where T : class
+    public static Query<T, RefListSource<T>> AsQuery<T>(this RefList<T> list) where T : class?
         => new(new RefListSource<T>(list, 0, int.MaxValue));
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts.</summary>
-    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this RefList<T> list, Func<T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this RefList<T> list, Func<T, bool> predicate) where T : class?
         => list.AsQuery().Where(predicate);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
-    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this RefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this RefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class?
         => list.AsQuery().Where(state, predicate);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>.</summary>
-    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this RefList<T> list, Func<T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this RefList<T> list, Func<T, TResult> selector) where T : class?
         => list.AsQuery().Select(selector);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
-    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this RefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this RefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class?
         => list.AsQuery().Select(state, selector);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
-    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this RefList<T> list, TPredicate predicate) where T : class
+    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this RefList<T> list, TPredicate predicate) where T : class?
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
         => list.AsQuery().Where(predicate);
 
     /// <summary>A query over the references in <paramref name="list"/>, as over its RefList; it can't outlive the callback.</summary>
-    public static Query<T, RefListSource<T>> AsQuery<T>(this ScratchRefList<T> list) where T : class
+    public static Query<T, RefListSource<T>> AsQuery<T>(this ScratchRefList<T> list) where T : class?
         => list.List.AsQuery();
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts.</summary>
-    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this ScratchRefList<T> list, Func<T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this ScratchRefList<T> list, Func<T, bool> predicate) where T : class?
         => list.List.AsQuery().Where(predicate);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
-    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this ScratchRefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this ScratchRefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class?
         => list.List.AsQuery().Where(state, predicate);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>.</summary>
-    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this ScratchRefList<T> list, Func<T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this ScratchRefList<T> list, Func<T, TResult> selector) where T : class?
         => list.List.AsQuery().Select(selector);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
-    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this ScratchRefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this ScratchRefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class?
         => list.List.AsQuery().Select(state, selector);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
-    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this ScratchRefList<T> list, TPredicate predicate) where T : class
+    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this ScratchRefList<T> list, TPredicate predicate) where T : class?
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
         => list.List.AsQuery().Where(predicate);
 
@@ -2480,7 +2484,7 @@ public struct LinkedListSource<T> : ISeqSource<T> where T : unmanaged
         _nodes = list.Nodes;
         _next = list.First;
         _read = 0;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2529,7 +2533,7 @@ public struct LinkedListSource<T> : ISeqSource<T> where T : unmanaged
 /// The references in a RefList, in order, read with Get up to its Count
 /// then: all of them (AsQuery) or one chunk (AsParallel).
 /// </summary>
-public struct RefListSource<T> : ISeqSource<T> where T : class
+public struct RefListSource<T> : ISeqSource<T> where T : class?
 {
     readonly RefList<T> _list;
     readonly int _end; // int.MaxValue: up to the list's Count
@@ -2767,7 +2771,7 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
     {
         _source = source;
         _selector = selector;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2817,7 +2821,7 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         _source = source;
         _state = state;
         _selector = selector;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2913,7 +2917,7 @@ public ref struct SelectStructSource<T, TResult, TSelector, TSource> : ISeqSourc
     {
         _source = source;
         _selector = selector;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3435,11 +3439,11 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
     readonly Func<T, TInner, TResult> _result;
     ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
     bool _started;
-    T _item;
+    T? _item;
     ArenaList<TInner> _matches;
     int _match;
     [ScopeSafe("the program's result selector's value for the current pair, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
-    TResult _current;
+    TResult _current = default!;
 
     internal JoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, TInner, TResult> result)
     {
@@ -3477,7 +3481,7 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
             _matches = _lookup[key];
             _match = 0;
         }
-        _current = _result(_item, _matches.Get(_match++));
+        _current = _result(_item!, _matches.Get(_match++));
         return true;
     }
 
@@ -3514,7 +3518,7 @@ public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResul
     ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
     bool _started;
     [ScopeSafe("the program's result selector's value for the current pair, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
-    TResult _current;
+    TResult _current = default!;
 
     internal GroupJoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, ReadOnlyArenaList<TInner>, TResult> result)
     {

@@ -124,7 +124,7 @@ public static class Program
         Is("Convert.ToInt64", Convert.ToInt64(M(-2.5m)).ToString(), "-2");
         Is("Convert.ToByte", Convert.ToByte(M(254.5m)).ToString(), "254");
         Is("Convert.ToDecimal(string)", Convert.ToDecimal("1,234.5").ToString(), "1234.5");
-        Is("Convert.ToDecimal(null)", Convert.ToDecimal((string)null).ToString(), "0");
+        Is("Convert.ToDecimal(null)", Convert.ToDecimal((string?)null).ToString(), "0");
         Is("Convert.ToDecimal(double)", Convert.ToDecimal(D(0.5)).ToString(), "0.5");
         Check("Convert.ToBoolean", !Convert.ToBoolean(M(0.0m)) && Convert.ToBoolean(M(-0.1m)));
         Is("Convert.ToString", Convert.ToString(M(1.50m)), "1.50");

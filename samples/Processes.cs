@@ -210,7 +210,7 @@ public static class Program
         Check("PATH inherited", start.Environment.ContainsKey("PATH") || start.Environment.ContainsKey("Path"));
 
         string here = Directory.GetCurrentDirectory();
-        string parent = Path.GetDirectoryName(here).ToString();
+        string parent = Path.GetDirectoryName(here)!;
         if (parent.Length == 0)
             parent = here;
         var pwd = Self("pwd");

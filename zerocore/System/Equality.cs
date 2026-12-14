@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using Internal.Runtime;
@@ -7,20 +8,20 @@ namespace System
 {
     public interface IEquatable<T>
     {
-        bool Equals(T other);
+        bool Equals(T? other);
     }
 
     // Negative if this goes before other, positive if after, zero if either will do.
     public interface IComparable<in T>
     {
-        int CompareTo(T other);
+        int CompareTo(T? other);
     }
 
     // The same, for any object: F# takes a type that implements it as one that
     // supports comparison (the `comparison` constraint).
     public interface IComparable
     {
-        int CompareTo(object obj);
+        int CompareTo(object? obj);
     }
 
     public delegate int Comparison<in T>(T x, T y);
@@ -30,20 +31,20 @@ namespace System
     // parsing don't ask; every provider means the invariant culture.
     public interface IFormatProvider
     {
-        object GetFormat(Type formatType);
+        object? GetFormat(Type formatType);
     }
 
     // A value that takes a format string, as string.Format's "{0:F2}" and
     // $"{x:F2}" pass it.
     public interface IFormattable
     {
-        string ToString(string format, IFormatProvider formatProvider);
+        string ToString(string? format, IFormatProvider? formatProvider);
     }
 
     // The same, written into a span instead of a new string.
     public interface ISpanFormattable : IFormattable
     {
-        bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider);
+        bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider);
     }
 }
 
@@ -51,13 +52,13 @@ namespace System.Collections.Generic
 {
     public interface IEqualityComparer<in T>
     {
-        bool Equals(T x, T y);
+        bool Equals(T? x, T? y);
         int GetHashCode(T obj);
     }
 
     public interface IComparer<in T>
     {
-        int Compare(T x, T y);
+        int Compare(T? x, T? y);
     }
 
     // EqualityComparer<T>.Default and Comparer<T>.Default, without reflection.
@@ -97,14 +98,14 @@ namespace System.Collections.Generic
         [Intrinsic]
         private static EqualityComparer<T> Create() => new ObjectEqualityComparer<T>();
 
-        public abstract bool Equals(T x, T y);
+        public abstract bool Equals(T? x, T? y);
 
         public abstract int GetHashCode(T obj);
     }
 
     public sealed class GenericEqualityComparer<T> : EqualityComparer<T> where T : IEquatable<T>
     {
-        public override bool Equals(T x, T y)
+        public override bool Equals(T? x, T? y)
         {
             if (x != null)
                 return y != null && x.Equals(y);
@@ -116,7 +117,7 @@ namespace System.Collections.Generic
 
     public sealed class StringEqualityComparer : EqualityComparer<string>
     {
-        public override bool Equals(string x, string y) => string.Equals(x, y);
+        public override bool Equals(string? x, string? y) => string.Equals(x, y);
 
         public override int GetHashCode(string obj) => obj == null ? 0 : obj.GetHashCode();
     }
@@ -156,12 +157,12 @@ namespace System.Collections.Generic
     // (.NET boxes on every call here.)
     public sealed unsafe class ObjectEqualityComparer<T> : EqualityComparer<T>
     {
-        public override bool Equals(T x, T y)
+        public override bool Equals(T? x, T? y)
         {
             if (default(T) != null) // a struct: the compiler keeps one branch
             {
-                ref byte a = ref Unsafe.As<T, byte>(ref x);
-                ref byte b = ref Unsafe.As<T, byte>(ref y);
+                ref byte a = ref Unsafe.As<T?, byte>(ref x);
+                ref byte b = ref Unsafe.As<T?, byte>(ref y);
                 if (RuntimeHelpers.IsBitwiseEquatable<T>())
                     return ValueType.BytesEqual(ref a, ref b, MethodTable.Of<T>()->ValueTypeSize);
                 return Boxes.Equal(MethodTable.Of<T>(), ref a, ref b);
@@ -218,12 +219,12 @@ namespace System.Collections.Generic
             return new ComparisonComparer<T>(comparison);
         }
 
-        public abstract int Compare(T x, T y);
+        public abstract int Compare(T? x, T? y);
     }
 
     public sealed class GenericComparer<T> : Comparer<T> where T : IComparable<T>
     {
-        public override int Compare(T x, T y)
+        public override int Compare(T? x, T? y)
         {
             if (x != null)
                 return y != null ? x.CompareTo(y) : 1;
@@ -262,12 +263,12 @@ namespace System.Collections.Generic
     // side, which Comparer<object>.Default needs for boxed numbers and strings.
     public sealed unsafe class ObjectComparer<T> : Comparer<T>
     {
-        public override int Compare(T x, T y)
+        public override int Compare(T? x, T? y)
         {
             if (default(T) != null) // a struct: compared through boxes on the stack
                 return Boxes.Compare(MethodTable.Of<T>(),
-                    ref Unsafe.As<T, byte>(ref x), ref Unsafe.As<T, byte>(ref y));
-            object a = x, b = y;
+                    ref Unsafe.As<T?, byte>(ref x), ref Unsafe.As<T?, byte>(ref y));
+            object? a = x, b = y;
             if (a == b)
                 return 0;
             if (a == null)
@@ -286,7 +287,7 @@ namespace System.Collections.Generic
 
         public ComparisonComparer(Comparison<T> comparison) => _comparison = comparison;
 
-        public override int Compare(T x, T y) => _comparison(x, y);
+        public override int Compare(T? x, T? y) => _comparison(x!, y!);
     }
 
     internal static unsafe class EnumValue

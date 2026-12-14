@@ -206,7 +206,7 @@ public static class Program
         Is(string.Format("{0:X}", true), "True");
         Is(string.Format("{0,3}", 'c'), "  c");
         Is(string.Format("{2}{1}{0}", "a", "b", "c"), "cba");
-        Is(string.Format("[{0}]", (object)null), "[]");
+        Is(string.Format("[{0}]", (object?)null), "[]");
         Is(string.Format("{0,3:D2}|{1:P0}|{2:E1}", (byte)7, M(0.5m), F(1.5f)), " 07|50 %|1.5E+000");
         Is($"{(sbyte)-5} {(byte)200} {(short)-300} {(ushort)60000} {int.MinValue} {uint.MaxValue} {long.MinValue} {ulong.MaxValue}",
             "-5 200 -300 60000 -2147483648 4294967295 -9223372036854775808 18446744073709551615");
@@ -229,7 +229,7 @@ public static class Program
         IFormattable formattable = D(0.5);
         Is(formattable.ToString("P0", null), "50 %");
         Is(I(255).ToString("X", null), "FF");
-        Is(D(1.5).ToString((IFormatProvider)null), "1.5");
+        Is(D(1.5).ToString((IFormatProvider?)null), "1.5");
         Section("TryFormat and IFormattable");
 
         // StringBuilder edits, with the results .NET's gives.

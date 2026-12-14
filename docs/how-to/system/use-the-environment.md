@@ -40,7 +40,7 @@ arguments and embedded quotes. The shell's original spelling may differ.
 
 <!-- sample: samples/Env.cs variable -->
 ```csharp
-string value = Environment.GetEnvironmentVariable(args[0]);
+string? value = Environment.GetEnvironmentVariable(args[0]);
 if (value == null)
     Console.WriteLine($"{args[0]} isn't set");
 else

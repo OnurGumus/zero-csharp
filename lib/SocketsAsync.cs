@@ -46,6 +46,7 @@
 //     await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 //     if (!next.IsCompletedSuccessfully) return;
 
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -620,22 +621,22 @@ public partial class TcpListener
 public partial class TcpClient
 {
     /// <summary>Connects to the address and port. Failing faults the task (SocketException).</summary>
-    public Task ConnectAsync(IPAddress address, int port) => _socket.ConnectAsync(address, port);
+    public Task ConnectAsync(IPAddress address, int port) => OpenSocket.ConnectAsync(address, port);
 
     /// <summary>Connects to the address and port, or is canceled with the token.</summary>
-    public ValueTask ConnectAsync(IPAddress address, int port, CancellationToken cancellationToken) => _socket.ConnectAsync(address, port, cancellationToken);
+    public ValueTask ConnectAsync(IPAddress address, int port, CancellationToken cancellationToken) => OpenSocket.ConnectAsync(address, port, cancellationToken);
 
     /// <summary>Connects to the endpoint.</summary>
-    public Task ConnectAsync(IPEndPoint remoteEP) => _socket.ConnectAsync(remoteEP);
+    public Task ConnectAsync(IPEndPoint remoteEP) => OpenSocket.ConnectAsync(remoteEP);
 
     /// <summary>Connects to the endpoint, or is canceled with the token.</summary>
-    public ValueTask ConnectAsync(IPEndPoint remoteEP, CancellationToken cancellationToken) => _socket.ConnectAsync(remoteEP, cancellationToken);
+    public ValueTask ConnectAsync(IPEndPoint remoteEP, CancellationToken cancellationToken) => OpenSocket.ConnectAsync(remoteEP, cancellationToken);
 
     /// <summary>Connects to a host name's port.</summary>
-    public Task ConnectAsync(string host, int port) => _socket.ConnectAsync(host, port);
+    public Task ConnectAsync(string host, int port) => OpenSocket.ConnectAsync(host, port);
 
     /// <summary>Connects to a host name's port, or is canceled with the token.</summary>
-    public ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken) => _socket.ConnectAsync(host, port, cancellationToken);
+    public ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken) => OpenSocket.ConnectAsync(host, port, cancellationToken);
 }
 
 public partial class UdpClient
@@ -661,7 +662,7 @@ public partial class UdpClient
     {
         byte[] buffer = Datagram;
         var from = new IPEndPoint(IPAddress.Any, 0);
-        return Mapped<int, UdpReceiveResult>.Map(_socket.Receiving.Start(buffer, SocketFlags.None, from, null, 0, cancellationToken), n =>
+        return Mapped<int, UdpReceiveResult>.Map(OpenSocket.Receiving.Start(buffer, SocketFlags.None, from, null, 0, cancellationToken), n =>
         {
             byte[] datagram = new byte[n];
             new ReadOnlySpan<byte>(buffer, 0, n).CopyTo(datagram);
@@ -671,7 +672,7 @@ public partial class UdpClient
 
     /// <summary>Sends a datagram to the endpoint (null: the connected one).</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> datagram, IPEndPoint? endPoint, CancellationToken cancellationToken = default)
-        => _socket.Sending.Start(datagram, SocketFlags.None, endPoint == null ? null : _socket.ToIP(endPoint), null, 0, cancellationToken);
+        => OpenSocket.Sending.Start(datagram, SocketFlags.None, endPoint == null ? null : OpenSocket.ToIP(endPoint), null, 0, cancellationToken);
 
     /// <summary>Sends a datagram to the connected endpoint.</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> datagram, CancellationToken cancellationToken = default)

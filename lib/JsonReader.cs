@@ -15,6 +15,7 @@
 // BytePositionInLine: 1." Lines and positions count from 0, positions in
 // bytes.
 
+#nullable enable annotations
 using System;
 using System.Buffers.Text;
 using System.Globalization;
@@ -44,9 +45,9 @@ namespace System.Text.Json
 
         private int _depth;
         private ulong _kinds;      // bit d-1 set: the container at depth d is an object
-        private byte[] _deepKinds; // the same past depth 64
+        private byte[]? _deepKinds; // the same past depth 64
         private bool _inObject;
-        internal IJsonPath _path; // JsonSerializer's, while it reads
+        internal IJsonPath? _path; // JsonSerializer's, while it reads
         private int _errorAt;     // ValueReaderAt's: where its conversion errors are
 
         /// <summary>A reader of <paramref name="jsonData"/>, which must be the whole document.</summary>
@@ -632,7 +633,7 @@ namespace System.Text.Json
             else if (_depth <= 64)
                 _inObject = (_kinds & (1UL << (_depth - 1))) != 0;
             else
-                _inObject = _deepKinds[_depth - 1 - 64] != 0;
+                _inObject = _deepKinds![_depth - 1 - 64] != 0;
         }
 
         private static bool IsDigit(byte b) => b >= '0' && b <= '9';
@@ -673,7 +674,7 @@ namespace System.Text.Json
         private readonly JsonException Error(string message, int index)
         {
             Where(index, out long line, out long position);
-            string path = _path?.Path();
+            string? path = _path?.Path();
             string where = path == null ? " LineNumber: " : " Path: " + path + " | LineNumber: ";
             return new JsonException(message + where + line.ToString() + " | BytePositionInLine: " + position.ToString() + ".", path, line, position);
         }
@@ -699,7 +700,7 @@ namespace System.Text.Json
         // ---- values ----
 
         /// <summary>The string or property name, unescaped; null for a null token.</summary>
-        public readonly string GetString()
+        public readonly string? GetString()
         {
             if (_tokenType == JsonTokenType.Null)
                 return null;
@@ -714,7 +715,7 @@ namespace System.Text.Json
         // JsonSerializer reports a conversion error with a path for bad
         // UTF-8 and unpaired surrogates. Direct GetString keeps its own
         // InvalidOperationException and the order of its checks.
-        internal readonly bool TryDecodeString(out string text)
+        internal readonly bool TryDecodeString([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? text)
         {
             ReadOnlySpan<byte> value = ValueSpan;
             char[] chars = new char[value.Length];
@@ -766,7 +767,7 @@ namespace System.Text.Json
             if (!_escaped)
                 return value;
             byte[] bytes = new byte[value.Length];
-            if (!TryUnescapeUtf8(value, bytes, out int count, out string error, checkUtf8: false))
+            if (!TryUnescapeUtf8(value, bytes, out int count, out string? error, checkUtf8: false))
                 throw new InvalidOperationException(error);
             return new ReadOnlySpan<byte>(bytes, 0, count);
         }
@@ -983,13 +984,13 @@ namespace System.Text.Json
         /// <summary>The bytes of a Base64 string.</summary>
         public readonly byte[] GetBytesFromBase64()
         {
-            if (!TryGetBytesFromBase64(out byte[] value))
+            if (!TryGetBytesFromBase64(out byte[]? value))
                 throw new FormatException("Cannot decode JSON text that is not encoded as valid Base64 to bytes.");
             return value;
         }
 
         /// <summary>The bytes of a Base64 string, if it is one.</summary>
-        public readonly bool TryGetBytesFromBase64(out byte[] value)
+        public readonly bool TryGetBytesFromBase64([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out byte[]? value)
         {
             if (_tokenType != JsonTokenType.String)
                 throw new InvalidOperationException("Cannot get the value of a token type '" + JsonHelpers.TokenName(_tokenType) + "' as a string.");
@@ -999,7 +1000,7 @@ namespace System.Text.Json
                 // Surrogates are checked, as in GetString; bytes that aren't UTF-8
                 // just aren't Base64.
                 byte[] unescaped = new byte[text.Length];
-                if (!TryUnescapeUtf8(text, unescaped, out int count, out string error, checkUtf8: false))
+                if (!TryUnescapeUtf8(text, unescaped, out int count, out string? error, checkUtf8: false))
                     throw new InvalidOperationException(error);
                 text = new ReadOnlySpan<byte>(unescaped, 0, count);
             }
@@ -1040,7 +1041,7 @@ namespace System.Text.Json
             if (_escaped)
             {
                 // Surrogates are checked, as in GetString.
-                if (!TryUnescapeUtf8(text, unescaped, out int count, out string error, checkUtf8: false))
+                if (!TryUnescapeUtf8(text, unescaped, out int count, out string? error, checkUtf8: false))
                     throw new InvalidOperationException(error);
                 text = unescaped.Slice(0, count);
             }
@@ -1142,7 +1143,7 @@ namespace System.Text.Json
                 {
                     Span<byte> unescaped = stackalloc byte[6 * MaxLength];
                     // Surrogates are checked, as in GetString.
-                    if (!TryUnescapeUtf8(text, unescaped, out int count, out string error, checkUtf8: false))
+                    if (!TryUnescapeUtf8(text, unescaped, out int count, out string? error, checkUtf8: false))
                         throw new InvalidOperationException(error);
                     return count >= 10 && count <= MaxLength && date.Parse(unescaped.Slice(0, count));
                 }
@@ -1360,7 +1361,7 @@ namespace System.Text.Json
         private static int Unescape(ReadOnlySpan<byte> value, Span<char> chars)
         {
             CheckEscapedSurrogates(value);
-            if (!TryUnescape(value, chars, out int count, out string error))
+            if (!TryUnescape(value, chars, out int count, out string? error))
                 throw new InvalidOperationException(error);
             return count;
         }
@@ -1399,7 +1400,7 @@ namespace System.Text.Json
         private static bool TryUnescape(ReadOnlySpan<byte> value, Span<char> chars, out int count) =>
             TryUnescape(value, chars, out count, out _);
 
-        private static bool TryUnescape(ReadOnlySpan<byte> value, Span<char> chars, out int count, out string error)
+        private static bool TryUnescape(ReadOnlySpan<byte> value, Span<char> chars, out int count, out string? error)
         {
             int n = 0;
             error = null;
@@ -1483,12 +1484,12 @@ namespace System.Text.Json
         private static int UnescapeUtf8(ReadOnlySpan<byte> value, Span<byte> bytes)
         {
             CheckEscapedSurrogates(value);
-            if (!TryUnescapeUtf8(value, bytes, out int count, out string error))
+            if (!TryUnescapeUtf8(value, bytes, out int count, out string? error))
                 throw new InvalidOperationException(error);
             return count;
         }
 
-        private static bool TryUnescapeUtf8(ReadOnlySpan<byte> value, Span<byte> bytes, out int count, out string error, bool checkUtf8 = true)
+        private static bool TryUnescapeUtf8(ReadOnlySpan<byte> value, Span<byte> bytes, out int count, out string? error, bool checkUtf8 = true)
         {
             int n = 0;
             count = 0;

@@ -22,8 +22,8 @@ namespace HttpsSample;
 
 public static class Program
 {
-    static string s_stall;
-    static string s_step;
+    static string? s_stall;
+    static string? s_step;
 
     public static int Main(string[] args)
     {
@@ -67,7 +67,7 @@ public static class Program
             TargetHost = host,
             ApplicationProtocols = new[] { SslApplicationProtocol.Http11 },
         };
-        if (!tls.TryAuthenticateAsClient(options, out string error))
+        if (!tls.TryAuthenticateAsClient(options, out string? error))
         {
             Console.WriteLine(error);
             return 1;
@@ -80,8 +80,8 @@ public static class Program
             _ => "ChaCha20-Poly1305",
         };
         Console.WriteLine($"TLS 1.3, {suite}, ALPN '{tls.NegotiatedApplicationProtocol.ToString()}'");
-        Console.WriteLine($"certificate: {tls.RemoteCertificate.Subject}");
-        Console.WriteLine($"issued by:   {tls.RemoteCertificate.Issuer}");
+        Console.WriteLine($"certificate: {tls.RemoteCertificate!.Subject}");
+        Console.WriteLine($"issued by:   {tls.RemoteCertificate!.Issuer}");
         if (s_stall != null)
             return Stall(tcp, tls);
 
@@ -93,7 +93,7 @@ public static class Program
         tls.Write(System.Text.Encoding.ASCII.GetBytes(request));
         byte[] buffer = new byte[16384];
         long total = 0;
-        string firstLine = null;
+        string? firstLine = null;
         int n;
         while ((n = tls.Read(buffer, 0, buffer.Length)) > 0)
         {
@@ -127,7 +127,7 @@ public static class Program
         network.ReadTimeout = 2000;
         byte[] buffer = new byte[16384];
         bool keyUpdate = s_stall == "keyupdate";
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             if (!keyUpdate)
             {
@@ -141,7 +141,7 @@ public static class Program
                 int size = buffer.Length;
                 for (int i = 0; i < 1 << 16 && size > 0; i++)
                 {
-                    if (tcp.Client.Send(buffer.AsSpan(0, size), SocketFlags.None, out _) == 0)
+                    if (tcp.Client!.Send(buffer.AsSpan(0, size), SocketFlags.None, out _) == 0)
                         size /= 2;
                 }
                 s_step = "Read";

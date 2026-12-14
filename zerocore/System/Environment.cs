@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using System.Diagnostics.CodeAnalysis;
@@ -156,7 +157,7 @@ namespace System
         }
 #endif
 
-        public static void SetEnvironmentVariable(string variable, string value)
+        public static void SetEnvironmentVariable(string variable, string? value)
         {
             ArgumentNullException.ThrowIfNull(variable);
             if (variable.Length == 0)
@@ -284,7 +285,7 @@ namespace System
         /// thread's arena, if lib/'s Arena.AllocateObjectsHere chose one. The value is
         /// decoded from UTF-8; an invalid byte becomes U+FFFD.
         /// </summary>
-        public static string GetEnvironmentVariable(string variable)
+        public static string? GetEnvironmentVariable(string variable)
         {
             if (variable == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Environment.GetEnvironmentVariable: variable is null");
@@ -354,7 +355,7 @@ namespace System
         /// say. Linux and Android read /proc/self/exe; macOS's and Windows'
         /// runtime.c answer readlink for that name with the system's own call.
         /// </summary>
-        public static string ProcessPath
+        public static string? ProcessPath
         {
             get
             {
@@ -365,7 +366,7 @@ namespace System
                     return null;
                 nint length = Platform.readlink(link, buffer, Room - 1);
                 // Room - 1 bytes may be a path cut short: no answer then.
-                string result = length > 0 && length < Room - 1 ? FromCString(buffer) : null;
+                string? result = length > 0 && length < Room - 1 ? FromCString(buffer) : null;
                 Platform.free(buffer);
                 return result;
             }
@@ -553,7 +554,7 @@ namespace System
         // before that call, so no object reference is live across it, which
         // would also make FailFast take the shadow stack (see s_outBuffer).
         [DoesNotReturn]
-        public static void FailFast(string message)
+        public static void FailFast(string? message)
         {
             byte* buffer = stackalloc byte[256];
             int length = 0;

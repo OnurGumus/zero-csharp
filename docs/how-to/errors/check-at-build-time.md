@@ -73,7 +73,7 @@ There are three ways out, as the warning says:
   // A cache a static fills the first time it's needed. That first time
   // may be inside an object scope, whose arena frees what it made;
   // Lasting() makes the cache with calloc instead, for the whole program.
-  static string[] s_units;
+  static string[]? s_units;
 
   static string Unit(int power)
   {

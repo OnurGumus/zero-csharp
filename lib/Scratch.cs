@@ -56,6 +56,7 @@
 // scope, adding to a list or appending to text stops the program: that
 // memory would be freed when the inner callback returns.
 
+#nullable enable annotations
 using System;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -146,7 +147,7 @@ public ref struct ScratchScope
     /// returns. The objects it holds must outlive its use of them, as in
     /// RefList.
     /// </summary>
-    public ScratchRefList<T> RefList<T>(int initialCapacity = 16) where T : class
+    public ScratchRefList<T> RefList<T>(int initialCapacity = 16) where T : class?
         => new ScratchRefList<T>(global::RefList<T>.Create(Allocator(), initialCapacity), _thread, _depth);
 
     /// <summary>An empty dictionary whose entries live until the callback returns.</summary>
@@ -252,7 +253,7 @@ public ref struct ScratchList<T> where T : unmanaged
 /// callback's. The objects it holds stay wherever they were allocated and must
 /// outlive its use of them. Copies share the same items.
 /// </summary>
-public ref struct ScratchRefList<T> where T : class
+public ref struct ScratchRefList<T> where T : class?
 {
     readonly RefList<T> _list;
     readonly ScratchThread* _thread;
@@ -669,7 +670,7 @@ public ref struct ScratchText
     /// Copies the text into a new string in <paramref name="target"/>, to keep
     /// after the callback returns. Returns null if the target is out of memory.
     /// </summary>
-    public string ToArenaString(Arena target) => _builder.ToArenaString(target);
+    public string? ToArenaString(Arena target) => _builder.ToArenaString(target);
 
     // For StrBuilder.InterpolatedHandler: the builder to append to.
     internal StrBuilder BuilderToAppendTo()
@@ -891,7 +892,7 @@ public partial struct Arena
                 thread = arena.Alloc<ScratchThread>();
                 if (thread == null)
                 {
-                    string name = arena.Name;
+                    string? name = arena.Name;
                     bool buffer = arena._state->InBuffer;
                     bool capped = arena._state->MaxCapacity != 0;
                     arena.Destroy();
@@ -1559,7 +1560,7 @@ public partial struct Arena
     /// code, and may keep what it makes (a cache in a field, a static).
     /// Outside a format scope, the same as value.ToString().
     /// </summary>
-    public static string ToStringOutsideFormatScope(object value)
+    public static string? ToStringOutsideFormatScope(object value)
     {
         if (value == null)
             return null;
@@ -1572,7 +1573,7 @@ public partial struct Arena
             // SAFETY: inside a format scope, the context is this thread's buffer.
             SetAllocator(((FormatBuffer*)inside.Context)->Outer);
         }
-        string text = value.ToString();
+        string? text = value.ToString();
         SetAllocator(inside);
         return text;
     }
@@ -1590,7 +1591,7 @@ public partial struct Arena
         /// A copy of <paramref name="text"/> made where objects went before
         /// the scope, so it outlives it. Null stays null.
         /// </summary>
-        public readonly string CopyOut(string text)
+        public readonly string? CopyOut(string text)
         {
             if (!Open)
                 Environment.FailFast("Arena.FormatScope.CopyOut: the scope is closed");
@@ -1630,7 +1631,7 @@ public partial struct Arena
 internal abstract class ScratchForCatch
 {
     // Null until a thread calls Arena.Scratch.
-    internal static ScratchForCatch s_instance;
+    internal static ScratchForCatch? s_instance;
 
     internal abstract unsafe void* Before(out void* buffer, out Arena.Mark mark, out int depth);
     internal abstract unsafe void After(void* before, void* buffer, Arena.Mark mark, int depth);

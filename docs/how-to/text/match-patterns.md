@@ -60,7 +60,7 @@ pass:
 
 <!-- sample: samples/Patterns.cs replace -->
 ```csharp
-string swapped = date.Replace(arena,
+string? swapped = date.Replace(arena,
     "on 2026-11-25 and 2025-01-02", "$3/$2/$1");
 // "on 25/11/2026 and 02/01/2025"
 ```
@@ -94,7 +94,7 @@ static void Doubled(RegexMatch match, StrBuilder output)
 
 <!-- sample: samples/Patterns.cs evaluator-use -->
 ```csharp
-string doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
+string? doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
 ```
 
 `Split` gives the pieces of the input between matches, as slices of it, so it allocates nothing. As
@@ -117,7 +117,7 @@ A group can have a name, which `Groups[...]` and `${...}` take in place of its n
 Regex stamp = R(@"(?<year>\d{4})-(?<month>\d\d)");
 RegexMatch when = stamp.Match("since 2026-11");
 ReadOnlySpan<char> year = when.Groups["year"].Value;     // "2026"
-string swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
+string? swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
 ```
 
 Named groups are numbered as .NET numbers them: after all the unnamed ones, in the order their names
@@ -168,7 +168,7 @@ in this case the opening parenthesis at 0.
 <!-- sample: samples/Patterns.cs errors -->
 ```csharp
 bool valid = Regex.TryCreate(arena, "(abc", RegexOptions.None,
-    out Regex _, out string error, out int position);
+    out Regex _, out string? error, out int position);
 Check("TryCreate gives the reason",
     !valid && error == "missing )" && position == 0);
 ```

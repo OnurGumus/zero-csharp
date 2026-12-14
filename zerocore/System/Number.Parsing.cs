@@ -29,6 +29,7 @@
 // and FromChars, so scripts/parse-check can build it into an ordinary .NET
 // program.
 
+#nullable enable annotations
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
@@ -80,10 +81,10 @@ namespace System
         // Parse for an integer type of `bits` bits (`maxDigits` decimal digits):
         // the value's bits, which the caller truncates to its type.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static ulong ParseInteger(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        internal static ulong ParseInteger(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider? provider)
         {
             ValidateIntegerStyle(style);
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             int status;
             ulong raw;
             if (style == NumberStyles.Integer && info == null)
@@ -101,10 +102,10 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static bool TryParseInteger(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        internal static bool TryParseInteger(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, IFormatProvider? provider, out ulong raw)
         {
             ValidateIntegerStyle(style);
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             int status;
             if (style == NumberStyles.Integer && info == null)
             {
@@ -122,10 +123,10 @@ namespace System
         // The same from UTF-8. The default style reads the bytes themselves;
         // the others read them as UTF-16 (see Utf16).
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static ulong ParseInteger(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        internal static ulong ParseInteger(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider? provider)
         {
             ValidateIntegerStyle(style);
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             int status;
             ulong raw;
             if (style == NumberStyles.Integer && info == null)
@@ -143,10 +144,10 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static bool TryParseInteger(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        internal static bool TryParseInteger(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, IFormatProvider? provider, out ulong raw)
         {
             ValidateIntegerStyle(style);
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             int status;
             if (style == NumberStyles.Integer && info == null)
             {
@@ -167,7 +168,7 @@ namespace System
         // most of what int.TryParse costs). A culture's own signs go through
         // its scanner, which only a culture brings.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static ulong ParseInteger(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        internal static ulong ParseInteger(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider? provider)
         {
             int status = ParseIntegerDefault(s, signed, bits, maxDigits, provider, out ulong raw);
             if (status == NotANumber)
@@ -178,7 +179,7 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static bool TryParseInteger(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        internal static bool TryParseInteger(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, IFormatProvider? provider, out ulong raw)
         {
             if (ParseIntegerDefault(s, signed, bits, maxDigits, provider, out raw) == Parsed)
                 return true;
@@ -187,7 +188,7 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static ulong ParseInteger(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        internal static ulong ParseInteger(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider? provider)
         {
             int status = ParseIntegerDefault(utf8, signed, bits, maxDigits, provider, out ulong raw);
             if (status == NotANumber)
@@ -198,7 +199,7 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static bool TryParseInteger(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        internal static bool TryParseInteger(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, IFormatProvider? provider, out ulong raw)
         {
             if (ParseIntegerDefault(utf8, signed, bits, maxDigits, provider, out raw) == Parsed)
                 return true;
@@ -206,18 +207,18 @@ namespace System
             return false;
         }
 
-        private static int ParseIntegerDefault(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        private static int ParseIntegerDefault(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, IFormatProvider? provider, out ulong raw)
         {
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             if (info != null)
                 return ParseIntegerCulture(s, signed, bits, maxDigits, info, false, out raw);
             fixed (char* p = s)
                 return ParseIntegerStyle(p, p + s.Length, signed, bits, maxDigits, out raw);
         }
 
-        private static int ParseIntegerDefault(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        private static int ParseIntegerDefault(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, IFormatProvider? provider, out ulong raw)
         {
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             if (info != null)
                 return ParseIntegerCulture(utf8, signed, bits, maxDigits, info, out raw);
             fixed (byte* p = utf8)
@@ -246,12 +247,12 @@ namespace System
             n.Capacity = maxDigits;
             n.Integer = true;
             n.Utf8 = utf8;
-            if (!s_culture.Scan(s, NumberStyles.Integer, ref n, info))
+            if (!s_culture!.Scan(s, NumberStyles.Integer, ref n, info))
                 return NotANumber;
             return ToInteger(ref n, signed, bits, maxDigits, out raw);
         }
 
-        private static int ParseIntegerUtf16(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
+        private static int ParseIntegerUtf16(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo? info, out ulong raw)
         {
             Span<char> space = stackalloc char[Utf16Space(utf8)];
             ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
@@ -473,7 +474,7 @@ namespace System
             return space.Slice(0, count);
         }
 
-        private static int ParseIntegerCore(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, bool utf8, out ulong raw)
+        private static int ParseIntegerCore(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo? info, bool utf8, out ulong raw)
         {
             raw = 0;
             if ((style & NumberStyles.AllowHexSpecifier) != 0)
@@ -487,7 +488,7 @@ namespace System
             n.Capacity = maxDigits;
             n.Integer = true;
             n.Utf8 = utf8;
-            if (!(info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info)))
+            if (!(info == null ? Scan(s, style, ref n) : s_culture!.Scan(s, style, ref n, info)))
                 return NotANumber;
             return ToInteger(ref n, signed, bits, maxDigits, out raw);
         }
@@ -794,18 +795,18 @@ namespace System
             ValidateFloatStyle(style);
         }
 
-        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out DecimalParts value, bool utf8 = false)
+        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider? provider, out DecimalParts value, bool utf8 = false)
         {
             ValidateDecimalStyle(style);
             value = default;
-            NumberFormatInfo info = InfoFor(provider);
+            NumberFormatInfo? info = InfoFor(provider);
             byte* digits = stackalloc byte[DecimalDigits];
             NumberText n = default;
             n.Digits = digits;
             n.Capacity = DecimalDigits;
             n.Decimal = true;
             n.Utf8 = utf8;
-            if (!(info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info)))
+            if (!(info == null ? Scan(s, style, ref n) : s_culture!.Scan(s, style, ref n, info)))
                 return NotANumber;
             if (!ToDecimal(ref n, out value))
             {
@@ -941,7 +942,7 @@ namespace System
         };
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static ulong ParseFloat(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, IFormatProvider provider)
+        internal static ulong ParseFloat(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, IFormatProvider? provider)
         {
             ValidateFloatStyle(style);
             if (!ParseFloatCore(s, style, format, InfoFor(provider), false, out ulong bits))
@@ -950,7 +951,7 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static bool TryParseFloat(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, IFormatProvider provider, out ulong bits)
+        internal static bool TryParseFloat(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, IFormatProvider? provider, out ulong bits)
         {
             ValidateFloatStyle(style);
             return ParseFloatCore(s, style, format, InfoFor(provider), false, out bits);
@@ -958,7 +959,7 @@ namespace System
 
         // The same from UTF-8, read as UTF-16 (see Utf16).
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static ulong ParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider provider)
+        internal static ulong ParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider? provider)
         {
             if (!TryParseFloat(utf8, style, format, provider, out ulong bits))
                 throw BadNumber(utf8);
@@ -966,7 +967,7 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static bool TryParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider provider, out ulong bits)
+        internal static bool TryParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider? provider, out ulong bits)
         {
             ValidateFloatStyle(style);
             Span<char> space = stackalloc char[Utf16Space(utf8)];
@@ -977,19 +978,19 @@ namespace System
             return parsed;
         }
 
-        private static bool ParseFloatCore(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, NumberFormatInfo info, bool utf8, out ulong bits)
+        private static bool ParseFloatCore(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, NumberFormatInfo? info, bool utf8, out ulong bits)
         {
             byte* digits = stackalloc byte[format.MaxDigits];
             NumberText n = default;
             n.Digits = digits;
             n.Capacity = format.MaxDigits;
             n.Utf8 = utf8;
-            if (info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info))
+            if (info == null ? Scan(s, style, ref n) : s_culture!.Scan(s, style, ref n, info))
             {
                 bits = ToFloat(ref n, format);
                 return true;
             }
-            return info == null ? ParseSymbol(s, format, out bits) : s_culture.ParseSymbol(s, format, info, out bits);
+            return info == null ? ParseSymbol(s, format, out bits) : s_culture!.ParseSymbol(s, format, info, out bits);
         }
 
         // "Infinity", "-Infinity", "NaN", "+Infinity", "+NaN" and "-NaN", in

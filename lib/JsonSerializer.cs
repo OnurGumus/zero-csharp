@@ -30,6 +30,7 @@
 // - JsonSerializerOptions can't be locked: changing one after it was used
 //   is allowed here, an InvalidOperationException on .NET.
 
+#nullable enable annotations
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -54,7 +55,7 @@ namespace System.Text.Json
         private int _maxDepth;
         private char _indentCharacter = ' ';
         private int _indentSize = 2;
-        private string _newLine;
+        private string? _newLine;
         private JsonIgnoreCondition _defaultIgnoreCondition;
         private JsonCommentHandling _readCommentHandling;
 
@@ -116,10 +117,10 @@ namespace System.Text.Json
         public bool AllowTrailingCommas { get; set; }
 
         /// <summary>What the names of properties are turned into; null (the default) keeps them.</summary>
-        public JsonNamingPolicy PropertyNamingPolicy { get; set; }
+        public JsonNamingPolicy? PropertyNamingPolicy { get; set; }
 
         /// <summary>What the keys of dictionaries are turned into when written; null (the default) keeps them.</summary>
-        public JsonNamingPolicy DictionaryKeyPolicy { get; set; }
+        public JsonNamingPolicy? DictionaryKeyPolicy { get; set; }
 
         /// <summary>Whether properties are matched by name without regard to case when read.</summary>
         public bool PropertyNameCaseInsensitive { get; set; }
@@ -128,7 +129,7 @@ namespace System.Text.Json
         public bool WriteIndented { get; set; }
 
         /// <summary>How strings are escaped; null (the default) means JavaScriptEncoder.Default.</summary>
-        public System.Text.Encodings.Web.JavaScriptEncoder Encoder { get; set; }
+        public System.Text.Encodings.Web.JavaScriptEncoder? Encoder { get; set; }
 
         /// <summary>Whether public fields are written and read, as properties are.</summary>
         public bool IncludeFields { get; set; }
@@ -398,7 +399,7 @@ namespace System.Text.Json
         }
 
         /// <summary>The <typeparamref name="T"/> that JSON text <paramref name="json"/> holds.</summary>
-        public static T Deserialize<T>(string json, JsonTypeInfo<T> jsonTypeInfo)
+        public static T? Deserialize<T>(string json, JsonTypeInfo<T> jsonTypeInfo)
         {
             if (json == null)
                 throw new ArgumentNullException(nameof(json));
@@ -406,7 +407,7 @@ namespace System.Text.Json
         }
 
         /// <summary>The <typeparamref name="T"/> that JSON text <paramref name="json"/> holds.</summary>
-        public static T Deserialize<T>(ReadOnlySpan<char> json, JsonTypeInfo<T> jsonTypeInfo)
+        public static T? Deserialize<T>(ReadOnlySpan<char> json, JsonTypeInfo<T> jsonTypeInfo)
         {
             if (jsonTypeInfo == null)
                 throw new ArgumentNullException(nameof(jsonTypeInfo));
@@ -417,7 +418,7 @@ namespace System.Text.Json
         }
 
         /// <summary>The <typeparamref name="T"/> that JSON text in UTF-8 <paramref name="utf8Json"/> holds.</summary>
-        public static T Deserialize<T>(ReadOnlySpan<byte> utf8Json, JsonTypeInfo<T> jsonTypeInfo)
+        public static T? Deserialize<T>(ReadOnlySpan<byte> utf8Json, JsonTypeInfo<T> jsonTypeInfo)
         {
             if (jsonTypeInfo == null)
                 throw new ArgumentNullException(nameof(jsonTypeInfo));
@@ -432,7 +433,7 @@ namespace System.Text.Json
         }
 
         /// <summary>The <typeparamref name="T"/> that <paramref name="utf8Json"/> holds, read to its end.</summary>
-        public static T Deserialize<T>(Stream utf8Json, JsonTypeInfo<T> jsonTypeInfo)
+        public static T? Deserialize<T>(Stream utf8Json, JsonTypeInfo<T> jsonTypeInfo)
         {
             if (utf8Json == null)
                 throw new ArgumentNullException(nameof(utf8Json));
@@ -442,12 +443,12 @@ namespace System.Text.Json
         }
 
         /// <summary>The <typeparamref name="T"/> that <paramref name="reader"/>'s next value holds: the reader is left on its last token.</summary>
-        public static T Deserialize<T>(ref Utf8JsonReader reader, JsonTypeInfo<T> jsonTypeInfo)
+        public static T? Deserialize<T>(ref Utf8JsonReader reader, JsonTypeInfo<T> jsonTypeInfo)
         {
             if (jsonTypeInfo == null)
                 throw new ArgumentNullException(nameof(jsonTypeInfo));
             var state = new JsonReadState(jsonTypeInfo.Options);
-            IJsonPath outer = reader._path;
+            IJsonPath? outer = reader._path;
             reader._path = state;
             if (reader.TokenType == JsonTokenType.None || reader.TokenType == JsonTokenType.PropertyName)
                 reader.Read();
@@ -519,7 +520,7 @@ namespace System.Text.Json.Serialization
         public JsonSerializableAttribute(Type type) { }
 
         /// <summary>The name of the context's property for this type, in place of the type's own.</summary>
-        public string TypeInfoPropertyName { get; set; }
+        public string? TypeInfoPropertyName { get; set; }
 
         /// <summary>What to write for this type.</summary>
         public JsonSourceGenerationMode GenerationMode { get; set; }
@@ -548,7 +549,7 @@ namespace System.Text.Json.Serialization
         public bool WriteIndented { get; set; }
         public char IndentCharacter { get; set; }
         public int IndentSize { get; set; }
-        public string NewLine { get; set; }
+        public string? NewLine { get; set; }
         public JsonSourceGenerationMode GenerationMode { get; set; }
     }
 
@@ -667,7 +668,7 @@ namespace System.Text.Json.Serialization.Metadata
         /// <summary>For generated code: the JSON name of a member named <paramref name="name"/>, by the naming policy.</summary>
         protected string PropertyName(string name)
         {
-            JsonNamingPolicy policy = Options.PropertyNamingPolicy;
+            JsonNamingPolicy? policy = Options.PropertyNamingPolicy;
             if (policy == null)
                 return name;
             return policy.ConvertName(name);
@@ -676,7 +677,7 @@ namespace System.Text.Json.Serialization.Metadata
         /// <summary>For generated code: the JSON name of a dictionary key, by the dictionary key policy.</summary>
         protected string KeyName(string key)
         {
-            JsonNamingPolicy policy = Options.DictionaryKeyPolicy;
+            JsonNamingPolicy? policy = Options.DictionaryKeyPolicy;
             return policy == null ? key : policy.ConvertName(key);
         }
 
@@ -741,7 +742,7 @@ namespace System.Text.Json.Serialization.Metadata
         public void Push(int index)
         {
             Grow();
-            _names[_depth] = null;
+            _names[_depth] = null!;
             _indexes[_depth] = index;
             _depth++;
         }
@@ -810,9 +811,9 @@ namespace System.Text.Json.Serialization.Metadata
         }
 
         [ScopeSafe("a JsonReadState lives for one Deserialize call, which makes it", nameof(Defer))]
-        private int[] _lateMembers;
+        private int[]? _lateMembers;
         [ScopeSafe("a JsonReadState lives for one Deserialize call, which makes it", nameof(Defer))]
-        private int[] _lateStarts;
+        private int[]? _lateStarts;
         private int _lateCount;
 
         /// <summary>Where the members of the object being read that Defer keeps start.</summary>
@@ -836,7 +837,7 @@ namespace System.Text.Json.Serialization.Metadata
                 _lateStarts = starts;
             }
             _lateMembers[_lateCount] = member;
-            _lateStarts[_lateCount] = (int)reader.TokenStartIndex;
+            _lateStarts![_lateCount] = (int)reader.TokenStartIndex;
             _lateCount++;
             reader.Skip();
         }
@@ -844,8 +845,8 @@ namespace System.Text.Json.Serialization.Metadata
         /// <summary>A reader of the value Defer kept as number <paramref name="index"/>; the reader is at the object's end, where its errors are put.</summary>
         public Utf8JsonReader Deferred(ref Utf8JsonReader reader, int index, out int member)
         {
-            member = _lateMembers[index];
-            Utf8JsonReader value = reader.ValueReaderAt(_lateStarts[index]);
+            member = _lateMembers![index];
+            Utf8JsonReader value = reader.ValueReaderAt(_lateStarts![index]);
             value.Read();
             return value;
         }
@@ -912,29 +913,29 @@ namespace System.Text.Json.Serialization.Metadata
         /// <summary>Decodes the current property name or reports a JSON conversion error.</summary>
         public string ReadPropertyName(ref Utf8JsonReader reader)
         {
-            if (reader.TokenType == JsonTokenType.PropertyName && reader.TryDecodeString(out string name))
+            if (reader.TokenType == JsonTokenType.PropertyName && reader.TryDecodeString(out string? name))
                 return name;
             throw CannotConvert(ref reader, "System.String");
         }
 
-        public string ReadString(ref Utf8JsonReader reader, string typeName = null)
+        public string? ReadString(ref Utf8JsonReader reader, string? typeName = null)
         {
-            if (reader.TokenType == JsonTokenType.String && reader.TryDecodeString(out string text))
+            if (reader.TokenType == JsonTokenType.String && reader.TryDecodeString(out string? text))
                 return text;
             if (reader.TokenType == JsonTokenType.Null)
                 return null;
             throw CannotConvert(ref reader, typeName ?? "System.String");
         }
 
-        public char ReadChar(ref Utf8JsonReader reader, string typeName = null)
+        public char ReadChar(ref Utf8JsonReader reader, string? typeName = null)
         {
             if (reader.TokenType == JsonTokenType.String &&
-                reader.TryDecodeString(out string text) && text.Length == 1)
+                reader.TryDecodeString(out string? text) && text.Length == 1)
                 return text[0];
             throw CannotConvert(ref reader, typeName ?? "System.Char");
         }
 
-        public bool ReadBoolean(ref Utf8JsonReader reader, string typeName = null)
+        public bool ReadBoolean(ref Utf8JsonReader reader, string? typeName = null)
         {
             if (reader.TokenType == JsonTokenType.True)
                 return true;
@@ -943,37 +944,37 @@ namespace System.Text.Json.Serialization.Metadata
             throw CannotConvert(ref reader, typeName ?? "System.Boolean");
         }
 
-        public byte ReadByte(ref Utf8JsonReader reader, string typeName = null) =>
+        public byte ReadByte(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetByte(out byte v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Byte");
 
-        public sbyte ReadSByte(ref Utf8JsonReader reader, string typeName = null) =>
+        public sbyte ReadSByte(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetSByte(out sbyte v) ? v : throw CannotConvert(ref reader, typeName ?? "System.SByte");
 
-        public short ReadInt16(ref Utf8JsonReader reader, string typeName = null) =>
+        public short ReadInt16(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetInt16(out short v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Int16");
 
-        public ushort ReadUInt16(ref Utf8JsonReader reader, string typeName = null) =>
+        public ushort ReadUInt16(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetUInt16(out ushort v) ? v : throw CannotConvert(ref reader, typeName ?? "System.UInt16");
 
-        public int ReadInt32(ref Utf8JsonReader reader, string typeName = null) =>
+        public int ReadInt32(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Int32");
 
-        public uint ReadUInt32(ref Utf8JsonReader reader, string typeName = null) =>
+        public uint ReadUInt32(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetUInt32(out uint v) ? v : throw CannotConvert(ref reader, typeName ?? "System.UInt32");
 
-        public long ReadInt64(ref Utf8JsonReader reader, string typeName = null) =>
+        public long ReadInt64(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out long v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Int64");
 
-        public ulong ReadUInt64(ref Utf8JsonReader reader, string typeName = null) =>
+        public ulong ReadUInt64(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetUInt64(out ulong v) ? v : throw CannotConvert(ref reader, typeName ?? "System.UInt64");
 
-        public float ReadSingle(ref Utf8JsonReader reader, string typeName = null) =>
+        public float ReadSingle(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetSingle(out float v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Single");
 
-        public double ReadDouble(ref Utf8JsonReader reader, string typeName = null) =>
+        public double ReadDouble(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Double");
 
-        public decimal ReadDecimal(ref Utf8JsonReader reader, string typeName = null) =>
+        public decimal ReadDecimal(ref Utf8JsonReader reader, string? typeName = null) =>
             reader.TokenType == JsonTokenType.Number && reader.TryGetDecimal(out decimal v) ? v : throw CannotConvert(ref reader, typeName ?? "System.Decimal");
     }
 }

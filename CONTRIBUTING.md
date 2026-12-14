@@ -227,7 +227,9 @@ A change here can turn that job red without breaking anything in zero mode:
 The `.csproj` files and `BflatTest.slnx` exist only for IntelliSense; bflat ignores them.
 `Directory.Build.props` compiles every project against zerocore with the same C# 15 settings as
 `build.sh`, so completion offers only what zero mode has and the editor reports the same memory safety
-errors bflat does. `dotnet build BflatTest.slnx` type-checks everything without bflat.
+errors bflat does. `dotnet build BflatTest.slnx` also checks nullable references and treats
+nullable warnings as errors. CI runs this check with and without `-p:ZeroTestHooks=true`.
+Run it locally for nullable diagnostics, since bflat ignores the MSBuild settings.
 
 Each sample has its own namespace (`ArenaSample`, `TinySample`, ...). Avoid names like
 `Samples.Arena`: inside that namespace, `Arena` means the namespace, not the `Arena` type.

@@ -65,7 +65,7 @@ public static class Program
     static int Opaque(int value) => s_never ? 0 : value;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static object Opaque(object value) => s_never ? null : value;
+    static object Opaque(object value) => s_never ? null! : value;
 
     public static int Main()
     {

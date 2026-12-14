@@ -203,27 +203,27 @@ public static class Program
         // period of Infinite fires once, and Dispose stops it for good.
         {
             var counted = new Counted();
-            System.Threading.Timer periodic = null;
+            System.Threading.Timer? periodic = null;
             periodic = new System.Threading.Timer(state =>
             {
-                if (++((Counted)state).Count == 3)
-                    periodic.Change(Infinite, Infinite);
+                if (++((Counted)state!).Count == 3)
+                    periodic!.Change(Infinite, Infinite);
             }, counted, 0, 20);
 
             int onceTicks = 0;
             new System.Threading.Timer(_ => onceTicks++, null, 10, Infinite);
 
             // Made stopped, with itself as the state; Change starts it.
-            object seen = null;
+            object? seen = null;
             var later = new System.Threading.Timer(state => seen = state);
             later.Change(10, Infinite);
 
             int disposedTicks = 0;
-            System.Threading.Timer disposed = null;
+            System.Threading.Timer? disposed = null;
             disposed = new System.Threading.Timer(_ =>
             {
                 if (++disposedTicks == 2)
-                    disposed.Dispose();
+                    disposed!.Dispose();
             }, null, 10, 10);
 
             Fiber.Run();
@@ -473,7 +473,7 @@ public static class Program
         {
             TimerCallback nothing = static _ => { };
             var disposed = new System.Threading.Timer(nothing, null, Infinite, Infinite);
-            disposed.Dispose();
+            disposed!.Dispose();
             Check("Change after Dispose", !disposed.Change(10, Infinite));
             Check("bad arguments still throw",
                 Catch.Run(() => disposed.Change(-5, Infinite)) is ArgumentOutOfRangeException);
@@ -538,7 +538,7 @@ public sealed class ManualTime : TimeProvider
         }
     }
 
-    public override ITimer CreateTimer(TimerCallback callback, object state, TimeSpan dueTime, TimeSpan period)
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new ManualTimer(this, callback, state);
         if (_count == _timers.Length)
@@ -557,7 +557,7 @@ public sealed class ManualTime : TimeProvider
         long end = _now + by.Ticks;
         while (true)
         {
-            ManualTimer next = null;
+            ManualTimer? next = null;
             for (int i = 0; i < _count; i++)
             {
                 ManualTimer t = _timers[i];
@@ -575,7 +575,7 @@ public sealed class ManualTime : TimeProvider
     internal long Now => _now;
 }
 
-public sealed class ManualTimer(ManualTime time, TimerCallback callback, object state) : ITimer
+public sealed class ManualTimer(ManualTime time, TimerCallback callback, object? state) : ITimer
 {
     public long Due = -1;       // in the provider's ticks; -1: stopped
     long _period;               // 0: once

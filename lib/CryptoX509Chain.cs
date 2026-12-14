@@ -41,6 +41,7 @@
 // constraints are checked as .NET on Linux checks them
 // (CryptoX509NameConstraints.cs).
 
+#nullable enable annotations
 using System;
 using System.Security.Cryptography;
 
@@ -318,7 +319,7 @@ public class X509Chain : IDisposable
         bool checksExhausted = false;
         path[count++] = leaf;
         bool trusted = false;
-        X509Certificate2 trustAnchor = null;
+        X509Certificate2? trustAnchor = null;
         X509Certificate2 current = leaf;
         while (true)
         {
@@ -328,7 +329,7 @@ public class X509Chain : IDisposable
                 trusted = true; // the certificate is itself a trusted root
                 break;
             }
-            X509Certificate2 issuer = FindIssuer(anchors, current, path, count, ref checksLeft, ref checksExhausted);
+            X509Certificate2? issuer = FindIssuer(anchors, current, path, count, ref checksLeft, ref checksExhausted);
             if (issuer != null)
             {
                 path[count++] = issuer;
@@ -463,7 +464,7 @@ public class X509Chain : IDisposable
             return true;
         for (int i = 0; i < wanted.Count; i++)
         {
-            string value = wanted[i].Value;
+            string? value = wanted[i].Value;
             bool has = value == "1.3.6.1.5.5.7.3.1" ? c.ExtendedKeyUsageServer
                 : value == "1.3.6.1.5.5.7.3.2" ? c.ExtendedKeyUsageClient
                 : false;
@@ -492,7 +493,7 @@ public class X509Chain : IDisposable
     }
 
     // The trust store's copy of this certificate: same subject and same key.
-    static X509Certificate2 FindSame(X509Certificate2Collection store, X509Certificate2 c)
+    static X509Certificate2? FindSame(X509Certificate2Collection store, X509Certificate2 c)
     {
         for (int i = 0; i < store.Count; i++)
         {
@@ -504,10 +505,10 @@ public class X509Chain : IDisposable
     }
 
     // A certificate in the store named as c's issuer whose key verifies c's signature.
-    static X509Certificate2 FindIssuer(X509Certificate2Collection store, X509Certificate2 c,
+    static X509Certificate2? FindIssuer(X509Certificate2Collection store, X509Certificate2 c,
         X509Certificate2[] path, int count, ref int checksLeft, ref bool checksExhausted)
     {
-        X509Certificate2 cyclic = null;
+        X509Certificate2? cyclic = null;
         for (int i = 0; i < store.Count; i++)
         {
             X509Certificate2 candidate = store[i];
@@ -611,7 +612,7 @@ internal static class SystemRoots
     static X509Certificate2Collection Load()
     {
         X509Certificate2Collection roots = new X509Certificate2Collection();
-        string fromEnvironment = Environment.GetEnvironmentVariable("SSL_CERT_FILE");
+        string? fromEnvironment = Environment.GetEnvironmentVariable("SSL_CERT_FILE");
         if (!string.IsNullOrEmpty(fromEnvironment))
             AddFile(roots, fromEnvironment);
         if (roots.Count == 0)
@@ -638,25 +639,25 @@ internal static class SystemRoots
             // SAFETY: the runtime points data at the certificate's length bytes, which
             // stay valid until the next call; TryLoad copies them.
             while ((certificate = ZeroRootCertificate(certificate, &data, &length)) != null)
-                if (length > 0 && X509Certificate2.TryLoad(new ReadOnlySpan<byte>(data, length), out X509Certificate2 root))
+                if (length > 0 && X509Certificate2.TryLoad(new ReadOnlySpan<byte>(data, length), out X509Certificate2? root))
                     roots.Add(root);
         }
     }
 
     static void AddFile(X509Certificate2Collection roots, string path)
     {
-        byte[] data = Pem.ReadFile(path);
+        byte[]? data = Pem.ReadFile(path);
         if (data == null)
             return;
         int at = 0;
         while (true)
         {
-            byte[] der = Pem.Next(data.AsSpan(at), out int consumed);
+            byte[]? der = Pem.Next(data.AsSpan(at), out int consumed);
             if (der == null)
                 return;
             at += consumed;
             // A root this can't read is left out rather than ending the program.
-            if (X509Certificate2.TryLoad(der, out X509Certificate2 root))
+            if (X509Certificate2.TryLoad(der, out X509Certificate2? root))
                 roots.Add(root);
         }
     }

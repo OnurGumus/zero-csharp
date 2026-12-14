@@ -155,7 +155,7 @@ object circle = Opaque(new Circle { Radius = 2 });
 object rect = Opaque(new Rect { W = 3, H = 4 });
 object square = Opaque(new Square { W = 5, H = 5 });
 object plain = Opaque(new Plain());
-object nothing = Opaque(null);
+object? nothing = Opaque(null);
 
 Check("class implementing it directly", circle is IShape);
 Check("second interface of a class", rect is IScalable);
@@ -195,8 +195,8 @@ for (int i = 2; i * i < 100; i++)
         for (int j = i * i; j < 100; j += i)
             primes[j] = false;
 int count = 0;
-foreach (bool isPrime in primes)
-    if (isPrime)
+foreach (object? bit in primes)
+    if (bit is true)
         count++;
 Check("25 primes below 100", count == 25 && primes[97] && !primes[91]);
 
@@ -292,12 +292,12 @@ they cost nothing at run time:
 <!-- sample: samples/Core.cs caller-info -->
 ```csharp
 // The compiler fills in caller-info parameters with constants.
-string member = CallerMember();
+string? member = CallerMember();
 int first = CallerLine();
 int second = CallerLine();
 Check("CallerMemberName", member == "Main");
 Check("CallerLineNumber", first > 0 && second == first + 1);
-Check("CallerFilePath", CallerFile().EndsWith("Core.cs"));
+Check("CallerFilePath", CallerFile()?.EndsWith("Core.cs") == true);
 Check("CallerArgumentExpression", ArgumentText(first + 1) == "first + 1");
 ```
 

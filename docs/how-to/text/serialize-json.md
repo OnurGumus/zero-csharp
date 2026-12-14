@@ -36,9 +36,9 @@ Any class or struct with public properties will do:
 ```csharp
 public class Person
 {
-    public string Name { get; set; }
+    public string? Name { get; set; }
     public int Age { get; set; }
-    public string Email { get; set; }
+    public string? Email { get; set; }
     public bool Active { get; set; } = true;
 }
 ```
@@ -53,7 +53,7 @@ that property:
 var ada = new Person { Name = "Ada", Age = 36 };
 string json = JsonSerializer.Serialize(ada, AppJson.Default.Person);
 Show("person", json);
-Person back = JsonSerializer.Deserialize(json, AppJson.Default.Person);
+Person? back = JsonSerializer.Deserialize(json, AppJson.Default.Person);
 Show("back", Describe(back));
 ```
 
@@ -83,7 +83,7 @@ always or when it holds nothing:
 public class Book
 {
     [JsonPropertyName("book_title")]
-    public string Title { get; set; }
+    public string? Title { get; set; }
 
     [JsonPropertyOrder(-1)]
     public int Id { get; set; }
@@ -92,7 +92,7 @@ public class Book
     public string Secret { get; set; } = "hidden";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string Subtitle { get; set; }
+    public string? Subtitle { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int Pages { get; set; }
@@ -178,10 +178,10 @@ line and byte position:
 
 <!-- sample: samples/JsonSerializationErrors.cs catch -->
 ```csharp
-Exception error = Catch.Run(() => JsonSerializer.Deserialize(
+Exception? error = Catch.Run(() => JsonSerializer.Deserialize(
     "{\"Corners\":[{\"X\":1,\"Y\":2},\n {\"X\":\"3\"}]}",
     ErrorsJson.Default.Shape));
-Console.WriteLine(error.Message);
+Console.WriteLine(error?.Message);
 ```
 
 ```text

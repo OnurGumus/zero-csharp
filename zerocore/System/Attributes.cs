@@ -1,5 +1,6 @@
 // Attributes the C# compiler, or the native compiler, looks for by name.
 
+#nullable enable annotations
 namespace System
 {
     public abstract class Attribute
@@ -70,6 +71,35 @@ namespace System.Diagnostics
 
 namespace System.Diagnostics.CodeAnalysis
 {
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Property, AllowMultiple = true)]
+    public sealed class MemberNotNullAttribute : Attribute
+    {
+        public MemberNotNullAttribute(string member) { }
+        public MemberNotNullAttribute(params string[] members) { }
+    }
+
+    // Flow contracts consumed by the C# compiler at call sites.
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class MaybeNullWhenAttribute : Attribute
+    {
+        public MaybeNullWhenAttribute(bool returnValue) { }
+    }
+
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class NotNullWhenAttribute : Attribute
+    {
+        public NotNullWhenAttribute(bool returnValue) { }
+    }
+
+    [AttributeUsage(AttributeTargets.ReturnValue | AttributeTargets.Parameter | AttributeTargets.Property, AllowMultiple = true)]
+    public sealed class NotNullIfNotNullAttribute : Attribute
+    {
+        public NotNullIfNotNullAttribute(string parameterName) { }
+    }
+
+    [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.ReturnValue)]
+    public sealed class NotNullAttribute : Attribute { }
+
     public sealed class DoesNotReturnAttribute : Attribute { }
 
     // On a property, field or parameter that isn't nullable: null may still be
@@ -105,8 +135,8 @@ namespace System.Diagnostics.CodeAnalysis
     [AttributeUsage(AttributeTargets.Parameter)]
     public sealed class ConstantExpectedAttribute : Attribute
     {
-        public object Min { get; set; }
-        public object Max { get; set; }
+        public object? Min { get; set; }
+        public object? Max { get; set; }
     }
 }
 
@@ -410,7 +440,7 @@ namespace System.Runtime.InteropServices
     public sealed class DllImportAttribute : Attribute
     {
         public DllImportAttribute(string dllName) { }
-        public string EntryPoint;
+        public string? EntryPoint;
         public CharSet CharSet;
         public bool SetLastError;
         public bool ExactSpelling;
@@ -420,8 +450,8 @@ namespace System.Runtime.InteropServices
     public sealed class UnmanagedCallersOnlyAttribute : Attribute
     {
         public UnmanagedCallersOnlyAttribute() { }
-        public string EntryPoint;
-        public Type[] CallConvs;
+        public string? EntryPoint;
+        public Type[]? CallConvs;
     }
 
     public sealed class SuppressGCTransitionAttribute : Attribute { }
@@ -450,9 +480,9 @@ namespace System.Runtime.InteropServices
     {
         public LibraryImportAttribute(string libraryName) { LibraryName = libraryName; }
         public string LibraryName { get; }
-        public string EntryPoint { get; set; }
+        public string? EntryPoint { get; set; }
         public StringMarshalling StringMarshalling { get; set; }
-        public Type StringMarshallingCustomType { get; set; }
+        public Type? StringMarshallingCustomType { get; set; }
         public bool SetLastError { get; set; }
     }
 
@@ -460,7 +490,7 @@ namespace System.Runtime.InteropServices
     public sealed class UnmanagedCallConvAttribute : Attribute
     {
         public UnmanagedCallConvAttribute() { }
-        public Type[] CallConvs;
+        public Type[]? CallConvs;
     }
 
     public sealed class MarshalAsAttribute : Attribute

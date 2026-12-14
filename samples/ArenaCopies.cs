@@ -17,8 +17,8 @@ namespace ArenaCopiesSample;
 sealed class Node
 {
     public int Value;
-    public string Name;
-    public Node Next;
+    public string? Name;
+    public Node? Next;
 }
 
 struct Entry
@@ -31,11 +31,11 @@ struct Entry
 // An immutable board, as an F# record would be: every change makes a new one.
 sealed class Board
 {
-    public readonly Node Cards;      // a persistent list, newest first
-    public readonly Board Previous;  // undo, as long as Depth allows
+    public readonly Node? Cards;      // a persistent list, newest first
+    public readonly Board? Previous;  // undo, as long as Depth allows
     public readonly int Count;
 
-    public Board(Node cards, Board previous, int count)
+    public Board(Node? cards, Board? previous, int count)
     {
         Cards = cards;
         Previous = previous;
@@ -52,16 +52,16 @@ sealed class Board
         => new Board(new Node { Value = value, Name = "card " + value, Next = Truncate(Cards, MaxCards - 1) },
                      Trim(this, Depth - 1), Math.Min(Count + 1, MaxCards));
 
-    static Node Truncate(Node cards, int keep)
+    static Node? Truncate(Node? cards, int keep)
         => cards == null || keep == 0 ? null : new Node { Value = cards.Value, Name = cards.Name, Next = Truncate(cards.Next, keep - 1) };
 
-    static Board Trim(Board board, int keep)
+    static Board? Trim(Board? board, int keep)
         => board == null || keep == 0 ? null : new Board(board.Cards, Trim(board.Previous, keep - 1), board.Count);
 
     public int Sum()
     {
         int sum = 0;
-        for (Node n = Cards; n != null; n = n.Next)
+        for (Node? n = Cards; n != null; n = n.Next)
             sum += n.Value;
         return sum;
     }
@@ -75,13 +75,14 @@ public static class Program
     // docs:copy-out-move
     // The value copied out of `from` into `to`, then `from` emptied,
     // old versions and all.
-    static T Move<T>(ref Arena from, ref Arena to, T value) where T : class
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(value))]
+    static T? Move<T>(ref Arena from, ref Arena to, T? value) where T : class
     {
         Arena.ObjectScope objects;
         // SAFETY: what is made here is the copy, which is kept; `to`
         // isn't emptied while the caller keeps it.
         unsafe { objects = to.AllocateObjectsHere(); }
-        T copy;
+        T? copy;
         using (objects)
             copy = from.CopyOut(value);
         // SAFETY: nothing from `from` is used after the copy.
@@ -135,7 +136,7 @@ public static class Program
     // thousand frames; CopyOut keeps a list instead.
     static void LongList()
     {
-        Node head = null;
+        Node? head = null;
         using (Into(s_first))
             for (int i = 1; i <= 10000; i++)
                 head = new Node { Value = i, Next = head };
@@ -143,7 +144,7 @@ public static class Program
 
         int count = 0, sum = 0;
         bool allMoved = true;
-        for (Node n = head; n != null; n = n.Next)
+        for (Node? n = head; n != null; n = n.Next)
         {
             count++;
             sum += n.Value;
@@ -164,7 +165,7 @@ public static class Program
         }
         holder = Move(ref s_second, ref s_first, holder);
         Console.WriteLine($"Shared stays shared: {ReferenceEquals(holder[0], holder[1])}");
-        Console.WriteLine($"Cycle kept: {ReferenceEquals(holder[0].Next.Next, holder[0])}, {ReferenceEquals(holder[0].Next, holder[2])}");
+        Console.WriteLine($"Cycle kept: {ReferenceEquals(holder[0].Next!.Next, holder[0])}, {ReferenceEquals(holder[0].Next, holder[2])}");
     }
 
     // Only what lives in the arena is copied: a literal and an object from
@@ -177,12 +178,12 @@ public static class Program
         using (Into(s_first))
         {
             inside = new Node { Name = "literal", Next = new Node { Name = "made " + Echo(42), Next = outside } };
-            made = inside.Next.Name;
+            made = inside.Next!.Name;
         }
         bool madeIn = In(s_first, made);
         inside = Move(ref s_first, ref s_second, inside);
-        Console.WriteLine($"Literal shared: {ReferenceEquals(inside.Name, "literal")}, heap object shared: {ReferenceEquals(inside.Next.Next, outside)}");
-        Console.WriteLine($"String made in the arena copied: {madeIn && In(s_second, inside.Next.Name)}, \"{inside.Next.Name}\"");
+        Console.WriteLine($"Literal shared: {ReferenceEquals(inside.Name, "literal")}, heap object shared: {ReferenceEquals(inside.Next!.Next, outside)}");
+        Console.WriteLine($"String made in the arena copied: {madeIn && In(s_second, inside.Next!.Name!)}, \"{inside.Next!.Name}\"");
     }
 
     static void Arrays()
@@ -194,7 +195,7 @@ public static class Program
             var entries = new Entry[3];
             for (int i = 0; i < entries.Length; i++)
                 entries[i] = new Entry { Key = "key " + i, Count = i * 10, Extra = new Node { Value = i } };
-            all = new object[] { numbers, entries, 1234567890123L, 3.25, "text " + Echo(9), null };
+            all = new object[] { numbers, entries, 1234567890123L, 3.25, "text " + Echo(9), null! };
         }
         all = Move(ref s_second, ref s_first, all);
 
@@ -247,12 +248,12 @@ public static class Program
     static void IdentityKeys()
     {
         Dictionary<Node, int> byNode;
-        HashSet<Node> nodes;
+        HashSet<Node?> nodes;
         object[] both;
         using (Into(s_first))
         {
             byNode = new Dictionary<Node, int>();
-            nodes = new HashSet<Node> { null };
+            nodes = new HashSet<Node?> { null };
             for (int i = 0; i < 50; i++)
             {
                 Node node = new Node { Value = i };
@@ -263,9 +264,9 @@ public static class Program
         }
         both = Move(ref s_first, ref s_second, both);
         byNode = (Dictionary<Node, int>)both[0];
-        nodes = (HashSet<Node>)both[1];
+        nodes = (HashSet<Node?>)both[1];
         int found = 0;
-        Node any = null;
+        Node? any = null;
         foreach (KeyValuePair<Node, int> pair in byNode)
         {
             if (byNode.TryGetValue(pair.Key, out int value) && value == pair.Value && nodes.Contains(pair.Key))
@@ -315,9 +316,9 @@ public static class Program
                 peak = used;
         }
         int depth = 0;
-        for (Board b = board; b != null; b = b.Previous)
+        for (Board? b = board; b != null; b = b.Previous)
             depth++;
-        Console.WriteLine($"Model: {board.Count} cards, sum {board.Sum()}, {depth} boards of undo, undo sum {board.Previous.Sum()}");
+        Console.WriteLine($"Model: {board.Count} cards, sum {board.Sum()}, {depth} boards of undo, undo sum {board.Previous!.Sum()}");
 #if ZERO_DOTNET
         moves = int.MaxValue; // .NET's collector frees the old boards; the arenas stay empty
 #endif

@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Text
 {
     // .NET's StringBuilder: Append, AppendFormat, Insert, Remove, Replace, the
@@ -92,7 +93,7 @@ namespace System.Text
             return this;
         }
 
-        public StringBuilder Append(string value)
+        public StringBuilder Append(string? value)
         {
             if (value != null)
             {
@@ -103,7 +104,7 @@ namespace System.Text
         }
 
         // count chars of value from startIndex, with .NET's checks.
-        public StringBuilder Append(string value, int startIndex, int count)
+        public StringBuilder Append(string? value, int startIndex, int count)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
             ArgumentOutOfRangeException.ThrowIfNegative(count);
@@ -202,10 +203,10 @@ namespace System.Text
             return this;
         }
 
-        public StringBuilder Replace(string oldValue, string newValue) => Replace(oldValue, newValue, 0, _length);
+        public StringBuilder Replace(string oldValue, string? newValue) => Replace(oldValue, newValue, 0, _length);
 
         // Every oldValue that lies wholly within the range, left to right.
-        public StringBuilder Replace(string oldValue, string newValue, int startIndex, int count)
+        public StringBuilder Replace(string oldValue, string? newValue, int startIndex, int count)
         {
             if (oldValue == null)
                 throw new ArgumentNullException(nameof(oldValue));
@@ -281,7 +282,7 @@ namespace System.Text
                 throw new ArgumentOutOfRangeException(nameof(count), IndexOutOfRange);
         }
 
-        public StringBuilder Append(object value) => value == null ? this : Append(value.ToString());
+        public StringBuilder Append(object? value) => value == null ? this : Append(value.ToString());
 
         public StringBuilder Append(int value) => Append(Number.FormatInt64(value));
 
@@ -291,10 +292,10 @@ namespace System.Text
 
         public StringBuilder Append(double value) => Append(value.ToString());
 
-        public StringBuilder AppendFormat(string format, params object[] args) => AppendFormat(null, format, args);
+        public StringBuilder AppendFormat(string format, params object?[] args) => AppendFormat(null, format, args);
 
         // string.Format's work: see String.cs.
-        public StringBuilder AppendFormat(IFormatProvider provider, string format, params object[] args)
+        public StringBuilder AppendFormat(IFormatProvider? provider, string format, params object?[] args)
         {
             int i = 0;
             int n = format.Length;
@@ -365,7 +366,7 @@ namespace System.Text
             return this;
         }
 
-        private void AppendArgument(IFormatProvider provider, object arg, string format, int formatStart, int formatLength, int width, bool left)
+        private void AppendArgument(IFormatProvider? provider, object? arg, string format, int formatStart, int formatLength, int width, bool left)
         {
             ReadOnlySpan<char> text = default;
             char* chars = stackalloc char[64];

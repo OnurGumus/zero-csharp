@@ -65,9 +65,9 @@ static class ZeroCoreExtensions
 // moves objects, so it's a GC handle: the object stays alive until Free.
 static class Kept
 {
-    internal static nint Address(object value) => value == null ? 0 : GCHandle.ToIntPtr(GCHandle.Alloc(value));
+    internal static nint Address(object? value) => value == null ? 0 : GCHandle.ToIntPtr(GCHandle.Alloc(value));
 
-    internal static object Object(nint address)
+    internal static object? Object(nint address)
     {
         if (address == 0)
             return null;
@@ -137,9 +137,9 @@ static class ZeroExit
         public override void Write(char value) { WritePendingOutput(); inner.Write(value); }
         public override void Write(char[] buffer, int index, int count) { WritePendingOutput(); inner.Write(buffer, index, count); }
         public override void Write(ReadOnlySpan<char> buffer) { WritePendingOutput(); inner.Write(buffer); }
-        public override void Write(string value) { WritePendingOutput(); inner.Write(value); }
+        public override void Write(string? value) { WritePendingOutput(); inner.Write(value); }
         public override void WriteLine() { WritePendingOutput(); inner.WriteLine(); }
-        public override void WriteLine(string value) { WritePendingOutput(); inner.WriteLine(value); }
+        public override void WriteLine(string? value) { WritePendingOutput(); inner.WriteLine(value); }
         public override void Flush() { WritePendingOutput(); inner.Flush(); }
     }
 #endif
@@ -169,7 +169,7 @@ namespace System.Runtime
     // snapshot, then put it back on both sides of the Run boundary.
     internal static class StepContext
     {
-        internal static void Run(ContextCallback callback, object state)
+        internal static void Run(ContextCallback callback, object? state)
         {
             var caller = ExecutionContext.Capture();
             if (caller != null)
@@ -180,7 +180,7 @@ namespace System.Runtime
             ExecutionContext.RestoreFlow();
             try { caller = ExecutionContext.Capture(); }
             finally { ExecutionContext.SuppressFlow(); }
-            ExecutionContext.Run(caller, arg =>
+            ExecutionContext.Run(caller!, arg =>
             {
                 ExecutionContext.SuppressFlow();
                 callback(arg);
@@ -259,12 +259,12 @@ namespace System.Runtime
     {
         public unsafe void* Saved;
         public unsafe CatchFrame* Outer;
-        public Exception Exception;
+        public Exception? Exception;
         public unsafe void* Handles;
         public bool Inner;
         public bool AsyncStep;      // MoveNext reports failures through its builder
 #if ZERO_DOTNET_BCL
-        public BclScope.Context Context;
+        public BclScope.Context? Context;
 #endif
         public unsafe void* Locks;   // never filled here: a throw unwinds through lock's finally
         public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
@@ -435,8 +435,8 @@ public static class NativeResolver
         // libc import after. A list pushed with Interlocked instead.
         while (true)
         {
-            Registered head = System.Threading.Volatile.Read(ref s_registered);
-            for (Registered r = head; r != null; r = r.Next)
+            Registered? head = System.Threading.Volatile.Read(ref s_registered);
+            for (Registered? r = head; r != null; r = r.Next)
                 if (r.Assembly == assembly)
                     return;
             if (System.Threading.Interlocked.CompareExchange(ref s_registered, new Registered(assembly, head), head) == head)
@@ -445,13 +445,13 @@ public static class NativeResolver
         SetResolver(assembly);
     }
 
-    sealed class Registered(System.Reflection.Assembly assembly, Registered next)
+    sealed class Registered(System.Reflection.Assembly assembly, Registered? next)
     {
         public readonly System.Reflection.Assembly Assembly = assembly;
-        public readonly Registered Next = next;
+        public readonly Registered? Next = next;
     }
 
-    static Registered s_registered;
+    static Registered? s_registered;
 
     static void SetResolver(System.Reflection.Assembly assembly)
     {

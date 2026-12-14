@@ -51,13 +51,13 @@ namespace System.Net.Security
     public class SslClientAuthenticationOptions
     {
         /// <summary>The server's name, checked against its certificate.</summary>
-        public string TargetHost { get; set; }
+        public string? TargetHost { get; set; }
 
         /// <summary>Decides whether to accept the server's certificate, instead of the default check.</summary>
-        public RemoteCertificateValidationCallback RemoteCertificateValidationCallback { get; set; }
+        public RemoteCertificateValidationCallback? RemoteCertificateValidationCallback { get; set; }
 
         /// <summary>The protocols to offer the server (ALPN), in order of preference.</summary>
-        public SslApplicationProtocol[] ApplicationProtocols { get; set; }
+        public SslApplicationProtocol[]? ApplicationProtocols { get; set; }
 
         /// <summary>None for the platform's choice.</summary>
         public SslProtocols EnabledSslProtocols { get; set; }
@@ -65,7 +65,7 @@ namespace System.Net.Security
         public X509RevocationMode CertificateRevocationCheckMode { get; set; } = X509RevocationMode.NoCheck;
 
         /// <summary>How to check the server's certificate chain, instead of against the system's roots.</summary>
-        public X509ChainPolicy CertificateChainPolicy { get; set; }
+        public X509ChainPolicy? CertificateChainPolicy { get; set; }
     }
 
     /// <summary>TLS over another stream, as a client: .NET's SslStream, over a lib/ stream.</summary>
@@ -79,7 +79,7 @@ namespace System.Net.Security
 
         public SslStream(Stream innerStream, bool leaveInnerStreamOpen) : this(innerStream, leaveInnerStreamOpen, null) { }
 
-        public SslStream(Stream innerStream, bool leaveInnerStreamOpen, RemoteCertificateValidationCallback userCertificateValidationCallback)
+        public SslStream(Stream innerStream, bool leaveInnerStreamOpen, RemoteCertificateValidationCallback? userCertificateValidationCallback)
         {
             ArgumentNullException.ThrowIfNull(innerStream);
             _inner = innerStream;
@@ -96,8 +96,8 @@ namespace System.Net.Security
         public TlsCipherSuite NegotiatedCipherSuite => _tls.NegotiatedCipherSuite;
         public SslApplicationProtocol NegotiatedApplicationProtocol => _tls.NegotiatedApplicationProtocol;
         public string TargetHostName => _tls.TargetHostName;
-        public X509Certificate RemoteCertificate => _tls.RemoteCertificate;
-        public X509Certificate LocalCertificate => _tls.LocalCertificate;
+        public X509Certificate? RemoteCertificate => _tls.RemoteCertificate;
+        public X509Certificate? LocalCertificate => _tls.LocalCertificate;
 
         public void AuthenticateAsClient(string targetHost)
             => AuthenticateAsClient(new SslClientAuthenticationOptions { TargetHost = targetHost });
@@ -119,7 +119,7 @@ namespace System.Net.Security
         /// AuthenticateAsClient that doesn't throw for anything the server
         /// does: false, with the reason, if the handshake fails.
         /// </summary>
-        public bool TryAuthenticateAsClient(SslClientAuthenticationOptions options, out string error)
+        public bool TryAuthenticateAsClient(SslClientAuthenticationOptions options, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? error)
         {
             ArgumentNullException.ThrowIfNull(options);
             try
@@ -161,9 +161,9 @@ namespace System.Net.Security
         // SSL_CERT_FILE, as lib/'s X509Chain and OpenSSL read it: the roots to
         // trust, in place of the system's. (.NET reads it itself on Linux,
         // where its TLS is OpenSSL's, and not on macOS.)
-        static X509ChainPolicy RootsFromEnvironment()
+        static X509ChainPolicy? RootsFromEnvironment()
         {
-            string file = Environment.GetEnvironmentVariable("SSL_CERT_FILE");
+            string? file = Environment.GetEnvironmentVariable("SSL_CERT_FILE");
             if (string.IsNullOrEmpty(file) || !System.IO.File.Exists(file))
                 return null;
             var policy = new X509ChainPolicy

@@ -152,7 +152,7 @@ public sealed class DirectoryInfo : FileSystemInfo
             string path = FullName;
             if (Path.IsSeparator(path[^1]) && path.Length > Path.GetPathRoot(path.AsSpan()).Length)
                 path = path[..^1];
-            string parent = Path.GetDirectoryName(path);
+            string? parent = Path.GetDirectoryName(path);
             return parent == null ? null : new DirectoryInfo(parent);
         }
     }

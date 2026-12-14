@@ -241,7 +241,7 @@ does. Lines and positions count from 0, positions in bytes:
 <!-- sample: samples/JsonErrors.cs catch -->
 ```csharp
 byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
-Exception error = Catch.Run(() =>
+Exception? error = Catch.Run(() =>
 {
     var reader = new Utf8JsonReader(broken);
     while (reader.Read()) { }

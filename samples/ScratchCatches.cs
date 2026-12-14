@@ -26,7 +26,7 @@ public static class Program
     static int s_count = 24;
     static bool s_inStack;
     static bool s_fiber;
-    static Exception s_thrown;
+    static Exception? s_thrown;
 
     static bool AllM(string text)
     {
@@ -139,7 +139,7 @@ public static class Program
         // The program's first scratch use is inside its first Catch.Run, and
         // the throw comes from a ScratchOnStack over it: the thread's arena
         // made there stays the thread's, emptied.
-        Exception e = Catch.Run(static () => Arena.Scratch(static (scoped ScratchScope scratch) =>
+        Exception? e = Catch.Run(static () => Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             scratch.AllocSpan<int>(10).Fill(5);
             ThrowOnStack();
@@ -169,9 +169,9 @@ public static class Program
         {
             Span<int> mine = scratch.AllocSpan<int>(s_count);
             mine.Fill(9);
-            Exception thrown = Catch.Run(ThrowOnStack);
+            Exception? thrown = Catch.Run(ThrowOnStack);
             Smash();
-            Exception again = Catch.Run(ThrowInBuffer);
+            Exception? again = Catch.Run(ThrowInBuffer);
             Smash();
             bool kept = true;
             foreach (int n in mine)
@@ -186,7 +186,7 @@ public static class Program
         {
             Span<int> mine = scratch.AllocSpan<int>(8);
             mine.Fill(4);
-            Exception thrown = Catch.Run(ThrowInBuffer);
+            Exception? thrown = Catch.Run(ThrowInBuffer);
             Smash();
             bool after = Arena.Scratch(static (scoped ScratchScope inner) => inner.AllocSpan<int>(4).Length == 4);
             bool kept = true;
@@ -204,8 +204,8 @@ public static class Program
         {
             Arena.ScratchSize = 64;
             Arena.ScratchMaxCapacity = 64;
-            Exception nothing = Catch.Run(static () => { });
-            Exception thrown = Catch.Run(ThrowOnStack);
+            Exception? nothing = Catch.Run(static () => { });
+            Exception? thrown = Catch.Run(ThrowOnStack);
             Arena.ScratchSize = 0;
             Arena.ScratchMaxCapacity = 0;
             Smash();

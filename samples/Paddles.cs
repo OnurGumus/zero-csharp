@@ -122,7 +122,7 @@ readonly struct Outcome : IUnion
 
 
     // What IUnion asks for. It boxes; nothing in the game calls it.
-    public object Value => _case switch
+    public object? Value => _case switch
     {
         Case.InPlay => new InPlay(),
         Case.HitWall => new HitWall(),

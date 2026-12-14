@@ -1,5 +1,6 @@
 // Written by scripts/gen-vectors.py: change that script, not this file.
 
+#nullable enable annotations
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -118,7 +119,7 @@ namespace System.Runtime.Intrinsics
 
         public bool Equals(Vector256<T> other) => _lower.Equals(other._lower) && _upper.Equals(other._upper);
 
-        public override bool Equals(object obj) => obj is Vector256<T> other && Equals(other);
+        public override bool Equals(object? obj) => obj is Vector256<T> other && Equals(other);
 
         public override int GetHashCode()
         {

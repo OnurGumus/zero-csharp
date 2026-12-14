@@ -546,7 +546,7 @@ public static class Program
         // real copy, in any arena: here one that outlives the original's.
         // ArenaList<T> takes only unmanaged types; RefList<T> holds references.
         Console.WriteLine("--- RefList<string> ---");
-        var names = RefList<string>.Create(arena, 0);
+        var names = RefList<string?>.Create(arena, 0);
         string[] words = { "delta", "alpha", "charlie", "bravo" };
         foreach (string word in words)
             names.Add(Str.Format(arena, $"{word}:{word.Length}")); // strings built in the arena
@@ -558,7 +558,7 @@ public static class Program
         names.Set(0, "ALPHA");
         Console.Write("RemoveAt(0), Set(0): ");
         PrintNames(names);
-        var codes = RefList<string>.Create(arena, 0);
+        var codes = RefList<string?>.Create(arena, 0);
         codes.Add("b");
         codes.Add("C");
         codes.Add("a");
@@ -630,9 +630,9 @@ public static class Program
         // docs:labels
         var labels = StrDict<string>.Create(arena); // values can be references too
         labels.Set("ok", "fine");
-        labels.Set("ok", Str.Format(arena, $"fine x{2}"));
+        labels.Set("ok", Str.Format(arena, $"fine x{2}")!);
         // docs:end
-        Console.WriteLine($"StrDict<string>: ok = {(labels.TryGet("ok", out string label) ? label : "missing")}, Count {labels.Count}");
+        Console.WriteLine($"StrDict<string>: ok = {(labels.TryGet("ok", out string? label) ? label : "missing")}, Count {labels.Count}");
         // Values made with new (on .NET in the GC's heap, which moves and
         // frees what it sees nothing refer to): the map must keep them, across
         // growing, removing, cloning and collections.
@@ -662,9 +662,9 @@ public static class Program
         int boxesRight = 0;
         for (int i = 0; i < 60; i++)
         {
-            if (boxes.TryGet(Str.Format(boxArena, $"b{i}"), out Box box) && box.N == i)
+            if (boxes.TryGet(Str.Format(boxArena, $"b{i}"), out Box? box) && box.N == i)
                 boxesRight++;
-            if (texts.TryGet(Str.Format(boxArena, $"n{i}"), out string text))
+            if (texts.TryGet(Str.Format(boxArena, $"n{i}"), out string? text))
                 textSum += long.Parse(text);
         }
         foreach (var pair in boxCopy)
@@ -680,14 +680,14 @@ public static class Program
         // Unmanaged keys, reference values.
         Console.WriteLine("--- RefDict<int, string> ---");
         // docs:refdict
-        var byId = RefDict<int, string>.Create(arena);
+        var byId = RefDict<int, string?>.Create(arena);
         byId.Set(7, "seven");
         byId.Set(3, Str.Format(arena, $"three is {3}"));
         byId.Set(9, null);
         // docs:end
-        bool nineFound = byId.TryGet(9, out string nine);
-        bool fourFound = byId.TryGet(4, out string four);
-        Console.WriteLine($"3 = {(byId.TryGet(3, out string three) ? three : "missing")}, 9 found: {nineFound} and null: {nine is null}, 4 found: {fourFound} and null: {four is null}");
+        bool nineFound = byId.TryGet(9, out string? nine);
+        bool fourFound = byId.TryGet(4, out string? four);
+        Console.WriteLine($"3 = {(byId.TryGet(3, out string? three) ? three : "missing")}, 9 found: {nineFound} and null: {nine is null}, 4 found: {fourFound} and null: {four is null}");
         Console.WriteLine($"Remove(7): {byId.Remove(7)}, again: {byId.Remove(7)}, Count: {byId.Count}");
         int ids = 0;
         foreach (var pair in byId)
@@ -735,7 +735,7 @@ public static class Program
 
     static int ByLastDigit(int a, int b) => a % 10 != b % 10 ? a % 10 - b % 10 : Ascending(a, b);
 
-    static int ByName(string a, string b) => Str.Compare(a, b);
+    static int ByName(string? a, string? b) => Str.Compare(a, b);
 
     static int Sum(ArenaHashSet<int> set)
     {
@@ -747,11 +747,11 @@ public static class Program
 
     static int Count(StrDict<int> counts, string word) => counts.TryGet(word, out int n) ? n : 0;
 
-    static void PrintNames(RefList<string> names)
+    static void PrintNames(RefList<string?> names)
     {
         Console.Write("[");
         bool first = true;
-        foreach (string name in names)
+        foreach (string? name in names)
         {
             if (!first)
                 Console.Write(", ");

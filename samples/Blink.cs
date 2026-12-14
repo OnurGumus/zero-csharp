@@ -208,7 +208,7 @@ public static class Program
 
     static int ThrowInHandler(bool fail)
     {
-        Exception caught = Catch.Run(fail ? static () =>
+        Exception? caught = Catch.Run(fail ? static () =>
         {
             unsafe { Board.StartTicks(20, &OnFailingTick); }
             while (true)

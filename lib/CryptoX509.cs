@@ -20,6 +20,7 @@
 // have) but GetCertHash(HashAlgorithmName.SHA256) is; no private keys; no
 // Extensions collection.
 
+#nullable enable annotations
 using System;
 using System.Net;
 using System.Security.Cryptography;
@@ -90,10 +91,10 @@ public sealed class X509Certificate2 : X509Certificate
     // could land above a nested scope's mark on that arena and be freed with
     // it; made in the certificate's arena from another, they would pile up
     // there (or be made by another thread in this one's arena).
-    RSA _rsa;
-    ECDsa _ecdsa;
+    RSA? _rsa;
+    ECDsa? _ecdsa;
     bool _keyLoaded;
-    string _subject, _issuer;
+    string? _subject, _issuer;
     readonly System.Net.Sockets.ObjectHome _home = System.Net.Sockets.ObjectHome.Here();
 
     X509Certificate2(byte[] raw, bool parsed) { _raw = raw; }
@@ -103,13 +104,13 @@ public sealed class X509Certificate2 : X509Certificate
     {
         if (rawData == null)
             throw new ArgumentNullException(nameof(rawData));
-        _raw = Outer(rawData);
+        _raw = Outer(rawData)!;
         if (_raw == null || !ParseRaw())
             throw new CryptographicException("X509Certificate2: not a DER-encoded X.509 certificate this can read.");
     }
 
     // The certificate's SEQUENCE, copied, if that is all there is.
-    static byte[] Outer(ReadOnlySpan<byte> der)
+    static byte[]? Outer(ReadOnlySpan<byte> der)
     {
         DerReader outer = new DerReader(der);
         outer.Read(DerReader.Sequence, out ReadOnlySpan<byte> whole);
@@ -121,10 +122,10 @@ public sealed class X509Certificate2 : X509Certificate
     public static X509Certificate2 CreateFromPem(ReadOnlySpan<char> certPem)
     {
         int at = 0;
-        byte[] der = Pem.Next(certPem, ref at);
+        byte[]? der = Pem.Next(certPem, ref at);
         if (der == null)
             throw new CryptographicException("X509Certificate2.CreateFromPem: no CERTIFICATE in the text.");
-        if (!TryLoad(der, out X509Certificate2 certificate))
+        if (!TryLoad(der, out X509Certificate2? certificate))
             throw new CryptographicException("X509Certificate2.CreateFromPem: the CERTIFICATE isn't one this can read.");
         return certificate;
     }
@@ -133,10 +134,10 @@ public sealed class X509Certificate2 : X509Certificate
     /// Parses a DER certificate (the bytes are copied); false if it is malformed or uses
     /// something this doesn't read. Never throws: it reads what a server sends.
     /// </summary>
-    internal static bool TryLoad(ReadOnlySpan<byte> der, out X509Certificate2 certificate)
+    internal static bool TryLoad(ReadOnlySpan<byte> der, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out X509Certificate2? certificate)
     {
         certificate = null;
-        byte[] raw = Outer(der);
+        byte[]? raw = Outer(der);
         if (raw == null)
             return false;
         X509Certificate2 c = new X509Certificate2(raw, true);
@@ -505,8 +506,8 @@ public sealed class X509Certificate2 : X509Certificate
         {
             DerReader outer = new DerReader(_raw.AsSpan(_tbsStart + _tbsLength));
             DerReader algorithm = outer.ReadSequence();
-            string value = DerReader.OidToString(algorithm.ReadOid());
-            string name = SignatureAlgorithmKind switch
+            string? value = DerReader.OidToString(algorithm.ReadOid());
+            string? name = SignatureAlgorithmKind switch
             {
                 SignatureKind.RsaSha256 => "sha256RSA",
                 SignatureKind.RsaSha384 => "sha384RSA",
@@ -536,20 +537,20 @@ public sealed class X509Certificate2 : X509Certificate
     public string GetCertHashString(HashAlgorithmName hashAlgorithm) => Convert.ToHexString(GetCertHash(hashAlgorithm));
 
     /// <summary>The RSA public key, or null if the key isn't RSA.</summary>
-    public RSA GetRSAPublicKey()
+    public RSA? GetRSAPublicKey()
     {
-        LoadKey(out RSA rsa, out _);
+        LoadKey(out RSA? rsa, out _);
         return rsa;
     }
 
     /// <summary>The ECDSA public key, or null if the key isn't a P-256 or P-384 one.</summary>
-    public ECDsa GetECDsaPublicKey()
+    public ECDsa? GetECDsaPublicKey()
     {
-        LoadKey(out _, out ECDsa ecdsa);
+        LoadKey(out _, out ECDsa? ecdsa);
         return ecdsa;
     }
 
-    void LoadKey(out RSA rsa, out ECDsa ecdsa)
+    void LoadKey(out RSA? rsa, out ECDsa? ecdsa)
     {
         if (System.Threading.Volatile.Read(ref _keyLoaded))
         {
@@ -573,7 +574,7 @@ public sealed class X509Certificate2 : X509Certificate
 
     // The key, RSA or ECDSA as the SubjectPublicKeyInfo's algorithm says; null
     // for one this can't read.
-    void MakeKey(out RSA rsa, out ECDsa ecdsa)
+    void MakeKey(out RSA? rsa, out ECDsa? ecdsa)
     {
         rsa = null;
         ecdsa = null;
@@ -596,7 +597,7 @@ public sealed class X509Certificate2 : X509Certificate
     /// <summary>True if this certificate's key signed <paramref name="child"/>.</summary>
     internal bool Signed(X509Certificate2 child)
     {
-        LoadKey(out RSA rsa, out ECDsa ecdsa);
+        LoadKey(out RSA? rsa, out ECDsa? ecdsa);
         ReadOnlySpan<byte> tbs = child.Tbs, signature = child.SignatureBytes;
         switch (child.SignatureAlgorithmKind)
         {
@@ -630,7 +631,7 @@ public sealed class X509Certificate2 : X509Certificate
                 return DistinguishedName.Find(name, DistinguishedName.Email) ?? (forIssuer ? "" : FirstAlternativeName(1)) ?? "";
             case X509NameType.DnsName:
             case X509NameType.DnsFromAlternativeName:
-                string dns = forIssuer ? null : FirstAlternativeName(2);
+                string? dns = forIssuer ? null : FirstAlternativeName(2);
                 if (dns != null || nameType == X509NameType.DnsFromAlternativeName)
                     return dns ?? "";
                 return DistinguishedName.Find(name, DistinguishedName.CommonName) ?? "";
@@ -642,7 +643,7 @@ public sealed class X509Certificate2 : X509Certificate
     }
 
     // The first subject alternative name of this kind: 1 e-mail, 2 DNS, 6 URI.
-    string FirstAlternativeName(int kind)
+    string? FirstAlternativeName(int kind)
     {
         DerReader list = new DerReader(_raw.AsSpan(_sanStart, _sanLength));
         while (list.HasData)
@@ -681,8 +682,8 @@ public sealed class X509Certificate2 : X509Certificate
             return false;
 
         // An IP address matches only an iPAddress entry, byte for byte.
-        bool isAddress = IPAddress.TryParse(host, out IPAddress address);
-        byte[] addressBytes = isAddress ? address.GetAddressBytes() : null;
+        bool isAddress = IPAddress.TryParse(host, out IPAddress? address);
+        byte[]? addressBytes = isAddress ? address!.GetAddressBytes() : null;
 
         bool anyNames = false;
         DerReader list = new DerReader(_raw.AsSpan(_sanStart, _sanLength));
@@ -710,7 +711,7 @@ public sealed class X509Certificate2 : X509Certificate
         // look like plain DNS names, as OpenSSL does; a wildcard here would
         // let "*.google.com" under a root limited to example.com through.)
         // Only a single common name, alone in its RDN, as on .NET.
-        string commonName = DistinguishedName.FindOnly(SubjectEncoded, DistinguishedName.CommonName);
+        string? commonName = DistinguishedName.FindOnly(SubjectEncoded, DistinguishedName.CommonName);
         return commonName != null && commonName.Equals(hostname, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -794,11 +795,11 @@ public static class X509CertificateLoader
     {
         if (!data.IsEmpty && data[0] == (byte)'-')
         {
-            byte[] der = Pem.Next(data, out _);
-            if (der != null && X509Certificate2.TryLoad(der, out X509Certificate2 fromPem))
+            byte[]? der = Pem.Next(data, out _);
+            if (der != null && X509Certificate2.TryLoad(der, out X509Certificate2? fromPem))
                 return fromPem;
         }
-        else if (X509Certificate2.TryLoad(data, out X509Certificate2 certificate))
+        else if (X509Certificate2.TryLoad(data, out X509Certificate2? certificate))
             return certificate;
         throw new CryptographicException("X509CertificateLoader: not an X.509 certificate this can read.");
     }
@@ -806,7 +807,7 @@ public static class X509CertificateLoader
     /// <summary>Loads a certificate from a file, in DER or PEM.</summary>
     public static X509Certificate2 LoadCertificateFromFile(string path)
     {
-        byte[] data = Pem.ReadFile(path);
+        byte[]? data = Pem.ReadFile(path);
         if (data == null)
             throw new CryptographicException(string.Concat("X509CertificateLoader: can't read ", path));
         return LoadCertificate(data);
@@ -880,17 +881,17 @@ public class X509Certificate2Collection
     /// <summary>Adds every CERTIFICATE in the PEM file.</summary>
     public void ImportFromPemFile(string certPemFilePath)
     {
-        byte[] data = Pem.ReadFile(certPemFilePath);
+        byte[]? data = Pem.ReadFile(certPemFilePath);
         if (data == null)
             throw new CryptographicException(string.Concat("X509Certificate2Collection.ImportFromPemFile: can't read ", certPemFilePath));
         int at = 0;
         while (true)
         {
-            byte[] der = Pem.Next(data.AsSpan(at), out int consumed);
+            byte[]? der = Pem.Next(data.AsSpan(at), out int consumed);
             if (der == null)
                 break;
             at += consumed;
-            if (!X509Certificate2.TryLoad(der, out X509Certificate2 certificate))
+            if (!X509Certificate2.TryLoad(der, out X509Certificate2? certificate))
                 throw new CryptographicException("X509Certificate2Collection.ImportFromPemFile: a CERTIFICATE isn't one this can read.");
             Add(certificate);
         }
@@ -905,10 +906,10 @@ public class X509Certificate2Collection
         bool ok = true;
         while (true)
         {
-            byte[] der = Pem.Next(certPem, ref at);
+            byte[]? der = Pem.Next(certPem, ref at);
             if (der == null)
                 return ok;
-            if (X509Certificate2.TryLoad(der, out X509Certificate2 certificate))
+            if (X509Certificate2.TryLoad(der, out X509Certificate2? certificate))
                 Add(certificate);
             else
                 ok = false;
@@ -941,7 +942,7 @@ internal static class Pem
     const string End = "-----END CERTIFICATE-----";
 
     /// <summary>The next CERTIFICATE's bytes from <paramref name="at"/> on, or null if there are no more.</summary>
-    internal static byte[] Next(ReadOnlySpan<char> text, ref int at)
+    internal static byte[]? Next(ReadOnlySpan<char> text, ref int at)
     {
         while (true)
         {
@@ -959,14 +960,14 @@ internal static class Pem
                 return null;
             }
             at = start + end + End.Length;
-            byte[] der = Decode(text.Slice(start, end));
+            byte[]? der = Decode(text.Slice(start, end));
             if (der != null)
                 return der;
         }
     }
 
     /// <summary>The same, for PEM text as bytes (a file): <paramref name="consumed"/> is how far it read.</summary>
-    internal static byte[] Next(ReadOnlySpan<byte> text, out int consumed)
+    internal static byte[]? Next(ReadOnlySpan<byte> text, out int consumed)
     {
         consumed = 0;
         while (true)
@@ -989,7 +990,7 @@ internal static class Pem
             char[] chars = new char[body.Length];
             for (int i = 0; i < body.Length; i++)
                 chars[i] = (char)body[i];
-            byte[] der = Decode(chars);
+            byte[]? der = Decode(chars);
             if (der != null)
                 return der;
         }
@@ -1009,7 +1010,7 @@ internal static class Pem
     }
 
     // Base64 with line breaks and spaces; null if it isn't base64.
-    static byte[] Decode(ReadOnlySpan<char> body)
+    static byte[]? Decode(ReadOnlySpan<char> body)
     {
         char[] compact = new char[body.Length];
         int n = 0;
@@ -1023,7 +1024,7 @@ internal static class Pem
     }
 
     /// <summary>A whole file's bytes, or null if it can't be read.</summary>
-    internal static byte[] ReadFile(string path)
+    internal static byte[]? ReadFile(string path)
     {
         if (path == null || !global::File.Exists(path))
             return null;
@@ -1055,9 +1056,9 @@ internal static class DistinguishedName
     static ReadOnlySpan<byte> DomainComponent => [0x09, 0x92, 0x26, 0x89, 0x93, 0xf2, 0x2c, 0x64, 0x01, 0x19];
 
     /// <summary>The value of the last attribute of this type (the most specific), or null.</summary>
-    internal static string Find(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
+    internal static string? Find(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
     {
-        string found = null;
+        string? found = null;
         DerReader outer = new DerReader(name);
         DerReader rdns = outer.ReadSequence();
         while (rdns.HasData)
@@ -1079,9 +1080,9 @@ internal static class DistinguishedName
     /// The value of the one attribute of this type, if there is exactly one and
     /// it is alone in its RDN (not "CN=a + O=b"); else null.
     /// </summary>
-    internal static string FindOnly(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
+    internal static string? FindOnly(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
     {
-        string found = null;
+        string? found = null;
         int count = 0;
         DerReader outer = new DerReader(name);
         DerReader rdns = outer.ReadSequence();

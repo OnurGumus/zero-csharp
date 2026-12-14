@@ -8,6 +8,7 @@
 // SDK's payload/native/llp64/). The 32-bit targets' nint is already 32 bits.
 // [Intrinsic], as in .NET: the JIT passes them as the integer they hold.
 
+#nullable enable annotations
 #if LLP64
 using NativeType = System.Int32;
 using UnsignedNativeType = System.UInt32;
@@ -33,7 +34,7 @@ namespace System.Runtime.InteropServices
 
         public nint Value => _value;
 
-        public override bool Equals(object o) => o is CLong other && Equals(other);
+        public override bool Equals(object? o) => o is CLong other && Equals(other);
 
         public bool Equals(CLong other) => _value == other._value;
 
@@ -53,7 +54,7 @@ namespace System.Runtime.InteropServices
 
         public nuint Value => _value;
 
-        public override bool Equals(object o) => o is CULong other && Equals(other);
+        public override bool Equals(object? o) => o is CULong other && Equals(other);
 
         public bool Equals(CULong other) => _value == other._value;
 

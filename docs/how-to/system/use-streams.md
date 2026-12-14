@@ -168,7 +168,7 @@ using (var log = new FileStream(Log, FileMode.Append))
 using (var log = new FileStream(Log, FileMode.Append))
     log.Write("two\n"u8);
 bool opened = FileStream.TryOpen(Log, FileMode.CreateNew,
-    FileAccess.Write, out FileStream stream, out FileError error);
+    FileAccess.Write, out FileStream? stream, out FileError error);
 // opened is false, and error is FileError.AlreadyExists
 ```
 

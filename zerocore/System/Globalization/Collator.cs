@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Globalization
 {
     // How a named culture sorts text: the Unicode Collation Algorithm over
@@ -59,15 +60,15 @@ namespace System.Globalization
 
         private readonly int _culture;
         private int _tailoringStart, _tailoringLength; // the culture's entries in Tailorings
-        private int[] _tailoringFirst; // each entry's first code point
-        private int[] _tailoringAt; // and where it starts
+        private int[]? _tailoringFirst; // each entry's first code point
+        private int[]? _tailoringAt; // and where it starts
         private bool _backwards, _upperFirst, _onlyAsciiDigits, _fullWidthDigits, _loaded;
-        private int[] _laterInContraction; // code points after the first in a contraction, sorted
+        private int[]? _laterInContraction; // code points after the first in a contraction, sorted
         private int _hanOrder, _hanja; // index into HanOrders; 1 + index into KoreanHanja, or 0
-        private HanRanks _ranks, _rootRanks;
+        private HanRanks? _ranks, _rootRanks;
 
-        private static int[] s_rootFirst, s_rootAt;
-        private static HanRanks s_rootRanks;
+        private static int[]? s_rootFirst, s_rootAt;
+        private static HanRanks? s_rootRanks;
 
         // The tables are read on first use: a program that only formats with
         // a culture doesn't link them.
@@ -434,13 +435,13 @@ namespace System.Globalization
             }
             int p = -1;
             if (_tailoringFirst != null)
-                p = Exact(Table(0), _tailoringFirst, _tailoringAt, new ReadOnlySpan<int>(&cp, 1));
+                p = Exact(Table(0), _tailoringFirst!, _tailoringAt!, new ReadOnlySpan<int>(&cp, 1));
             if (p >= 0)
             {
                 AddEntry(Table(0), p, ref into);
                 return;
             }
-            p = Exact(Table(1), s_rootFirst, s_rootAt, new ReadOnlySpan<int>(&cp, 1));
+            p = Exact(Table(1), s_rootFirst!, s_rootAt!, new ReadOnlySpan<int>(&cp, 1));
             if (p >= 0)
             {
                 AddEntry(Table(1), p, ref into);
@@ -459,7 +460,7 @@ namespace System.Globalization
         {
             int cp = CollationData.HanAnchor;
             int p;
-            if (_tailoringFirst != null && (p = Exact(Table(0), _tailoringFirst, _tailoringAt, new ReadOnlySpan<int>(&cp, 1))) >= 0)
+            if (_tailoringFirst != null && (p = Exact(Table(0), _tailoringFirst!, _tailoringAt!, new ReadOnlySpan<int>(&cp, 1))) >= 0)
                 return Element(Table(0), p + 2 + Table(0)[p] * 3);
             RootUnit(cp, out ulong e);
             return e;
@@ -512,11 +513,11 @@ namespace System.Globalization
                 }
                 int first = into.Count;
                 int which = 0;
-                int n = Longest(Table(0), _tailoringFirst, _tailoringAt, cps.Items, i, cps.Count, out int where);
+                int n = Longest(Table(0), _tailoringFirst!, _tailoringAt!, cps.Items, i, cps.Count, out int where);
                 if (n == 0)
                 {
                     which = 1;
-                    n = Longest(Table(1), s_rootFirst, s_rootAt, cps.Items, i, cps.Count, out where);
+                    n = Longest(Table(1), s_rootFirst!, s_rootAt!, cps.Items, i, cps.Count, out where);
                 }
                 // Discontiguous contractions: a later mark not blocked by the
                 // marks between may extend the match (Finnish u with a
@@ -536,11 +537,11 @@ namespace System.Globalization
                         if (c > blocking)
                         {
                             key[keyLength] = cps.Items[j];
-                            int p = Exact(Table(0), _tailoringFirst, _tailoringAt, key.Slice(0, keyLength + 1));
+                            int p = Exact(Table(0), _tailoringFirst!, _tailoringAt!, key.Slice(0, keyLength + 1));
                             int from = 0;
                             if (p < 0)
                             {
-                                p = Exact(Table(1), s_rootFirst, s_rootAt, key.Slice(0, keyLength + 1));
+                                p = Exact(Table(1), s_rootFirst!, s_rootAt!, key.Slice(0, keyLength + 1));
                                 from = 1;
                             }
                             if (p >= 0)
@@ -843,7 +844,7 @@ namespace System.Globalization
                     _rootRanks ??= s_rootRanks ??= new HanRanks(CollationData.HanRootOrder);
                 }
             }
-            int skip = own ? _ranks.Count : 0;
+            int skip = own ? _ranks!.Count : 0;
             int root = _rootRanks.Rank(cp);
             return skip + (root >= 0 ? root : _rootRanks.Count + cp);
         }

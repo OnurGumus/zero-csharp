@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 namespace System.Numerics
 {
@@ -206,7 +207,7 @@ namespace System.Numerics
             M21.Equals(other.M21) && M22.Equals(other.M22) &&
             M31.Equals(other.M31) && M32.Equals(other.M32);
 
-        public override readonly bool Equals(object obj) => obj is Matrix3x2 other && Equals(other);
+        public override readonly bool Equals(object? obj) => obj is Matrix3x2 other && Equals(other);
 
         public override readonly int GetHashCode()
         {

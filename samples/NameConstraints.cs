@@ -240,7 +240,7 @@ public static class Program
     static void Case(string name, string root, string leaf, F[] expected) =>
         Case(name, root, null, leaf, expected);
 
-    static void Case(string name, string root, string intermediate, string leaf, F[] expected)
+    static void Case(string name, string root, string? intermediate, string leaf, F[] expected)
     {
         using X509Chain chain = NewChain(root);
         if (intermediate != null)

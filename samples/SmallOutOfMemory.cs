@@ -35,13 +35,13 @@ public static class Program
     }
 
     // An array of request.Length bytes, in a Catch.Run.
-    static Exception NewArray(ref Request request)
+    static Exception? NewArray(ref Request request)
         => Catch.Run(ref request, static (ref Request r) => { r.Length = new byte[r.Length].Length; });
 
     // request.Length bytes from the arena, in a Catch.Run, then a Reset.
-    static Exception FromArena(ref Request request)
+    static Exception? FromArena(ref Request request)
     {
-        Exception error = Catch.Run(ref request, static (ref Request r) =>
+        Exception? error = Catch.Run(ref request, static (ref Request r) =>
         {
             unsafe { r.Memory.Alloc((nuint)r.Length); } // SAFETY: nothing allocated is used
         });
@@ -52,14 +52,14 @@ public static class Program
     public static int Main()
     {
         var request = new Request { Length = Opaque(0x7FFFFFFA) };
-        Exception first = NewArray(ref request);
+        Exception? first = NewArray(ref request);
         Check("an array longer than any throws OutOfMemoryException", first is OutOfMemoryException);
         request.Length = Opaque(4);
         Check("and a short one doesn't", NewArray(ref request) == null);
 
         request.Memory = Arena.Create(64, throwOnOutOfMemory: true, maxCapacity: 128);
         request.Length = Opaque(200);
-        Exception over = FromArena(ref request);
+        Exception? over = FromArena(ref request);
         Check("an arena past its maxCapacity throws it too", over is OutOfMemoryException);
         Check("the same exception each time", over == first);
         request.Length = Opaque(32);

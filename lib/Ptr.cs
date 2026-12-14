@@ -32,6 +32,7 @@
 // is good for as long as the Ptr is. DebugChecks only sees uses of Value,
 // though: a ref kept in a local and used after a Reset goes unnoticed.
 
+#nullable enable annotations
 using System;
 
 /// <summary>A pointer to an item in an arena, from <see cref="Arena.New{T}(T)"/>.</summary>
@@ -71,7 +72,7 @@ public readonly struct Ptr<T> : IEquatable<Ptr<T>>, IKeepsNoArgument where T : u
     public bool Equals(Ptr<T> other) => _item == other._item;
 
     /// <summary>Whether <paramref name="obj"/> is a Ptr to the same item.</summary>
-    public override bool Equals(object obj) => obj is Ptr<T> other && Equals(other);
+    public override bool Equals(object? obj) => obj is Ptr<T> other && Equals(other);
 
     /// <summary>A hash of the address, matching Equals.</summary>
     public override int GetHashCode() => ((nint)_item).GetHashCode();

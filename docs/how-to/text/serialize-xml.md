@@ -48,7 +48,7 @@ public class Order
     [XmlAttribute("id")]
     public int Id;
 
-    public string Customer;
+    public string? Customer;
     public Status Status;
     public decimal Total;
     public int? Discount;
@@ -57,7 +57,7 @@ public class Order
     public List<Line> Lines = new List<Line>();
 
     [XmlElement("tag")]
-    public string[] Tags;
+    public string[]? Tags;
 
     [XmlIgnore]
     public bool Dirty;
@@ -66,13 +66,13 @@ public class Order
 public class Line
 {
     [XmlAttribute]
-    public string Sku;
+    public string? Sku;
 
     [XmlAttribute]
     public int Qty;
 
     [XmlText]
-    public string Description;
+    public string? Description;
 }
 ```
 
@@ -85,7 +85,7 @@ var text = new StringWriter();
 serializer.Serialize(text, order);
 Console.WriteLine(text.ToString());
 
-var back = (Order)serializer.Deserialize(new StringReader(text.ToString()));
+var back = (Order)serializer.Deserialize(new StringReader(text.ToString()))!;
 Console.WriteLine($"{back.Customer}: {back.Lines.Count} lines, {back.Total}");
 ```
 
@@ -186,7 +186,7 @@ string loose = """
       <Discount xsi:nil="true" />
     </order>
     """;
-var read = (Order)serializer.Deserialize(new StringReader(loose));
+var read = (Order)serializer.Deserialize(new StringReader(loose))!;
 Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
 ```
 
@@ -212,7 +212,7 @@ which type it is with `xsi:type`, and reading makes that type:
 public abstract class Shape
 {
     [XmlAttribute]
-    public string Color;
+    public string? Color;
 }
 
 public class Circle : Shape
@@ -239,7 +239,7 @@ drawing.Shapes.Add(new Square { Color = "blue", Side = 2 });
 var shapes = new XmlSerializer(typeof(Drawing));
 string xml = Write(shapes, drawing);
 Console.WriteLine(xml);
-var copy = (Drawing)shapes.Deserialize(new StringReader(xml));
+var copy = (Drawing)shapes.Deserialize(new StringReader(xml))!;
 Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
 ```
 
@@ -269,10 +269,10 @@ it, as .NET's does:
 
 <!-- sample: samples/XmlSerialization.cs errors -->
 ```csharp
-Exception error = Catch.Run(() => serializer.Deserialize(new StringReader(
+Exception? error = Catch.Run(() => serializer.Deserialize(new StringReader(
     "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>")));
-Console.WriteLine(error.Message);
-Console.WriteLine(error.InnerException.Message);
+Console.WriteLine(error?.Message);
+Console.WriteLine(error?.InnerException?.Message);
 ```
 
 ```text

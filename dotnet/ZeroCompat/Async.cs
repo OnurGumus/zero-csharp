@@ -45,14 +45,14 @@ public static partial class Fiber
 
         public override SynchronizationContext CreateCopy() => this;
 
-        public override void Post(SendOrPostCallback d, object state)
+        public override void Post(SendOrPostCallback d, object? state)
         {
             _group.Posted.Enqueue((d, state));
             _group.EverPosted = true;
             _group.Signal.Set();
         }
 
-        public override void Send(SendOrPostCallback d, object state) => d(state);
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
 
         // .NET calls this where a thread with this context would block
         // inside the runtime. Until what it waits for is there, the thread
@@ -62,7 +62,7 @@ public static partial class Fiber
         {
             if (t_waitingForTurn || t_plainWait)
                 return WaitHelper(waitHandles, waitAll, millisecondsTimeout);
-            Turn turn = t_turn;
+            Turn? turn = t_turn;
             bool fiber = turn != null && turn.IsFiber;
             long start = Environment.TickCount64;
             for (int tries = 0; ; tries++)
@@ -177,7 +177,7 @@ public static partial class Fiber
 
     // Called by lib/Fibers.cs's scheduler before each fiber's turn. Runs the
     // continuations queued, then says whether to go on: false ends Run.
-    static unsafe bool BeforeRound(Scheduler* s, Task until)
+    static unsafe bool BeforeRound(Scheduler* s, Task? until)
     {
         Carried group = Mine.Carried;
         while (true)
@@ -320,7 +320,7 @@ namespace System.Runtime.CompilerServices
     // method awaits, then calls it again.
     sealed class OwnFiberRun
     {
-        public IAsyncStateMachine Machine;
+        public IAsyncStateMachine Machine = null!; // Set on the first suspension.
         public readonly ManualResetEventSlim Ready = new ManualResetEventSlim(false);
         public bool Started, Waiting;
         public readonly Action Signal;

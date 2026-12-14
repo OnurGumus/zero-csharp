@@ -1748,9 +1748,9 @@ namespace System.Xml.Linq
     {
         // ISpanFormattable (not on .NET's) so that $"{x}" builds in zero mode,
         // whose interpolation takes only that; it gives ToString().
-        string IFormattable.ToString(string format, IFormatProvider formatProvider) => ToString();
+        string IFormattable.ToString(string? format, IFormatProvider? formatProvider) => ToString();
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             string text = ToString();
             if (text.Length > destination.Length)
@@ -2013,7 +2013,7 @@ namespace System.Xml.Linq
                 // keeps the default, as .NET's swallowed ArgumentException does.
                 // UTF-7 throws NotSupportedException there, which .NET lets
                 // through: GetEncoding throws it here too.
-                Encoding declared = Encoding.Find(_declaration.Encoding);
+                Encoding? declared = Encoding.Find(_declaration.Encoding);
                 if (declared == null && Encoding.IsUtf7Name(_declaration.Encoding))
                     declared = Encoding.GetEncoding(_declaration.Encoding);
                 if (declared != null)
@@ -3583,9 +3583,9 @@ namespace System.Xml.Linq
     {
         // ISpanFormattable (not on .NET's) so that $"{x}" builds in zero mode,
         // whose interpolation takes only that; it gives ToString().
-        string IFormattable.ToString(string format, IFormatProvider formatProvider) => ToString();
+        string IFormattable.ToString(string? format, IFormatProvider? formatProvider) => ToString();
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             string text = ToString();
             if (text.Length > destination.Length)
@@ -3650,6 +3650,7 @@ namespace System.Xml.Linq
             return XNamespace.Get(namespaceName).GetName(localName);
         }
 
+        [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(expandedName))]
         public static implicit operator XName?(string? expandedName)
         {
             return expandedName != null ? Get(expandedName) : null;
@@ -3696,9 +3697,9 @@ namespace System.Xml.Linq
     {
         // ISpanFormattable (not on .NET's) so that $"{x}" builds in zero mode,
         // whose interpolation takes only that; it gives ToString().
-        string IFormattable.ToString(string format, IFormatProvider formatProvider) => ToString();
+        string IFormattable.ToString(string? format, IFormatProvider? formatProvider) => ToString();
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             string text = ToString();
             if (text.Length > destination.Length)
@@ -3714,7 +3715,7 @@ namespace System.Xml.Linq
         internal const string xmlPrefixNamespace = "http://www.w3.org/XML/1998/namespace";
         internal const string xmlnsPrefixNamespace = "http://www.w3.org/2000/xmlns/";
         private static readonly object s_lock = new object();
-        private static Dictionary<string, XNamespace> s_namespaces;
+        private static Dictionary<string, XNamespace>? s_namespaces;
         private readonly string _namespaceName;
         private readonly int _hashCode;
         private readonly Dictionary<string, XName> _names = new Dictionary<string, XName>();
@@ -3745,7 +3746,8 @@ namespace System.Xml.Linq
             return Get(namespaceName, 0, namespaceName.Length);
         }
 
-        public static implicit operator XNamespace(string namespaceName) =>
+        [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(namespaceName))]
+        public static implicit operator XNamespace?(string? namespaceName) =>
             namespaceName != null ? Get(namespaceName) : null;
 
         public static XName operator +(XNamespace ns, string localName)
@@ -3754,7 +3756,7 @@ namespace System.Xml.Linq
             return ns.GetName(localName);
         }
 
-        public override bool Equals(object obj) => (object)this == obj;
+        public override bool Equals(object? obj) => (object)this == obj;
         public override int GetHashCode() => _hashCode;
         public static bool operator ==(XNamespace left, XNamespace right) => (object)left == (object)right;
         public static bool operator !=(XNamespace left, XNamespace right) => (object)left != (object)right;
@@ -3764,7 +3766,7 @@ namespace System.Xml.Linq
             string name = index == 0 && count == localName.Length ? localName : localName.Substring(index, count);
             lock (s_lock)
             {
-                if (_names.TryGetValue(name, out XName found))
+                if (_names.TryGetValue(name, out XName? found))
                     return found;
                 // Out of memory here throws into a Catch.Run, which leaves
                 // s_lock (Catch.cs, "locks"); the table keeps the names it had.
@@ -3783,7 +3785,7 @@ namespace System.Xml.Linq
             string name = index == 0 && count == namespaceName.Length ? namespaceName : namespaceName.Substring(index, count);
             lock (s_lock)
             {
-                if (s_namespaces != null && s_namespaces.TryGetValue(name, out XNamespace found))
+                if (s_namespaces != null && s_namespaces.TryGetValue(name, out XNamespace? found))
                     return found;
                 // As in GetName.
                 XNamespace created;
@@ -4184,11 +4186,11 @@ namespace System.Xml.Linq
     {
         // ISpanFormattable (not on .NET's) so that $"{x}" builds in zero mode,
         // whose interpolation takes only that; it gives ToString().
-        string IFormattable.ToString(string format, IFormatProvider formatProvider) => ToString();
+        string IFormattable.ToString(string? format, IFormatProvider? formatProvider) => ToString() ?? "";
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
-            string text = ToString();
+            string text = ToString() ?? "";
             if (text.Length > destination.Length)
             {
                 charsWritten = 0;
@@ -4265,7 +4267,7 @@ namespace System.Xml.Linq
                     while (i < a.Length && a[i] != null) i++;
                     if (i == a.Length)
                     {
-                        var more = new object[i * 2];
+                        var more = new object?[i * 2];
                         a.AsSpan().CopyTo(more);
                         a = more;
                         annotations = a;
@@ -4451,9 +4453,9 @@ namespace System.Xml.Linq
         }
 
         // A SaveOptions annotation, boxed, or null (.NET: AnnotationForSealedType).
-        internal object FindSaveOptions()
+        internal object? FindSaveOptions()
         {
-            object[] a = annotations as object[];
+            object[]? a = annotations as object[];
             if (a == null)
                 return annotations is SaveOptions ? annotations : null;
             for (int i = 0; i < a.Length; i++)
@@ -4724,7 +4726,7 @@ namespace System.Xml.Linq
         internal const string InvalidOperation_MissingRoot = "The root element is missing.";
         internal const string InvalidOperation_UnexpectedNodeType = "The XmlReader should not be on a node of type {0}.";
         internal const string InvalidOperation_UnresolvedEntityReference = "The XmlReader cannot resolve entity references.";
-        internal static string Format(string format, params object[] args) => XmlChars.Format(format, ToStrings(args));
+        internal static string Format(string format, params object?[] args) => XmlChars.Format(format, ToStrings(args));
         // Enum names: zero mode's enum ToString gives the number.
         internal static string NodeTypeName(XmlNodeType type) => type switch
         {
@@ -4749,9 +4751,9 @@ namespace System.Xml.Linq
             _ => ((int)type).ToString(),
         };
 
-        private static string[] ToStrings(object[] args)
+        private static string?[] ToStrings(object?[] args)
         {
-            var strings = new string[args.Length];
+            var strings = new string?[args.Length];
             for (int i = 0; i < args.Length; i++)
                 strings[i] = args[i] is XmlNodeType type ? NodeTypeName(type) : args[i]?.ToString();
             return strings;

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime;
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
@@ -11,7 +12,7 @@ namespace System
         internal readonly ref T _reference;
         private readonly int _length;
 
-        public Span(T[] array)
+        public Span(T[]? array)
         {
             if (array == null)
             {
@@ -23,7 +24,7 @@ namespace System
             _length = array.Length;
         }
 
-        public Span(T[] array, int start, int length)
+        public Span(T[]? array, int start, int length)
         {
             if (array == null)
             {
@@ -87,7 +88,7 @@ namespace System
         // so that F#'s span.Equals(x) and span.GetHashCode() are calls, not a
         // boxed span (invalid code the compiler can't compile).
         [Obsolete("Equals() on Span will always throw an exception.")]
-        public override bool Equals(object obj) =>
+        public override bool Equals(object? obj) =>
             throw new NotSupportedException("Equals() on Span isn't supported.");
 
         [Obsolete("GetHashCode() on Span will always throw an exception.")]
@@ -127,7 +128,7 @@ namespace System
 
         public Enumerator GetEnumerator() => new Enumerator(this);
 
-        public static implicit operator Span<T>(T[] array) => new Span<T>(array);
+        public static implicit operator Span<T>(T[]? array) => new Span<T>(array);
 
         public static implicit operator ReadOnlySpan<T>(Span<T> span) => new ReadOnlySpan<T>(ref span._reference, span._length);
 
@@ -153,7 +154,7 @@ namespace System
         internal readonly ref T _reference;
         private readonly int _length;
 
-        public ReadOnlySpan(T[] array)
+        public ReadOnlySpan(T[]? array)
         {
             if (array == null)
             {
@@ -164,7 +165,7 @@ namespace System
             _length = array.Length;
         }
 
-        public ReadOnlySpan(T[] array, int start, int length)
+        public ReadOnlySpan(T[]? array, int start, int length)
         {
             if (array == null)
             {
@@ -227,7 +228,7 @@ namespace System
         // so that F#'s span.Equals(x) and span.GetHashCode() are calls, not a
         // boxed span (invalid code the compiler can't compile).
         [Obsolete("Equals() on ReadOnlySpan will always throw an exception.")]
-        public override bool Equals(object obj) =>
+        public override bool Equals(object? obj) =>
             throw new NotSupportedException("Equals() on ReadOnlySpan isn't supported.");
 
         [Obsolete("GetHashCode() on ReadOnlySpan will always throw an exception.")]
@@ -278,7 +279,7 @@ namespace System
 
         public Enumerator GetEnumerator() => new Enumerator(this);
 
-        public static implicit operator ReadOnlySpan<T>(T[] array) => new ReadOnlySpan<T>(array);
+        public static implicit operator ReadOnlySpan<T>(T[]? array) => new ReadOnlySpan<T>(array);
 
         public ref struct Enumerator
         {
@@ -316,7 +317,7 @@ namespace System
         // A span over part of an array the collection made itself, so exactly
         // a T[] (or null, as an empty list's): the range is checked, the type
         // needn't be.
-        internal static Span<T> Own<T>(T[] array, int start, int length)
+        internal static Span<T> Own<T>(T[]? array, int start, int length)
         {
             if (array == null)
             {

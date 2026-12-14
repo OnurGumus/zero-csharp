@@ -46,7 +46,7 @@ In zero mode the `try` block becomes a lambda, and `Catch.Run` returns the excep
 <!-- sample: samples/Catches.cs copy -->
 ```csharp
 // Copies a file. A failure is one to report and go on from.
-static Exception Copy(string from, string to) => Catch.Run(() =>
+static Exception? Copy(string from, string to) => Catch.Run(() =>
 {
     using var source = new FileStream(from, FileMode.Open, FileAccess.Read);
     using var target = new FileStream(to, FileMode.Create);
@@ -76,7 +76,7 @@ result. An exception the caller doesn't expect, it can throw again: that goes to
 
 <!-- sample: samples/Catches.cs report -->
 ```csharp
-Exception error = Copy("no-such-file", "copy.tmp");
+Exception? error = Copy("no-such-file", "copy.tmp");
 if (error is IOException)
     failedCopies++;  // count it, report it, and go on
 else if (error != null)
@@ -124,7 +124,7 @@ that with each connection, in the connection's own fiber:
 // that starts with '!') ends this connection, not the program.
 static bool ServeGuarded(TcpClient client)
 {
-    Exception error = Catch.Run(ref client, static (ref TcpClient c) =>
+    Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
     {
         using NetworkStream stream = c.GetStream();
         Span<byte> buffer = stackalloc byte[512];
@@ -231,7 +231,7 @@ immediately after the wait succeeds. If the work throws, the slot goes back befo
 
 <!-- sample: samples/Catches.cs defer -->
 ```csharp
-static Exception WithSlot(SemaphoreSlim slots, Action work) =>
+static Exception? WithSlot(SemaphoreSlim slots, Action work) =>
     Catch.Run(() =>
     {
         slots.Wait();
@@ -279,7 +279,7 @@ A throw caught later leaves it open, and closing it is the program's job again:
 ```csharp
 // A log opened at its first line, wherever that is written from:
 // kept, it stays open when the work around it fails.
-FileStream log = null;
+FileStream? log = null;
 e = Catch.Run(() =>
 {
     log = new FileStream("catches.log", FileMode.Create);
@@ -287,7 +287,7 @@ e = Catch.Run(() =>
     log.WriteByte((byte)'1');
     throw new IOException("the work failed");
 });
-log.WriteByte((byte)'2'); // still open
+log!.WriteByte((byte)'2'); // still open
 log.Dispose();
 ```
 
@@ -328,7 +328,7 @@ Arena work = Arena.Create();
 int failures = 0;
 for (int attempt = 0; attempt < 3; attempt++)
 {
-    Exception failure = Catch.Run(ref work, static (ref Arena a) =>
+    Exception? failure = Catch.Run(ref work, static (ref Arena a) =>
     {
         Span<int> numbers;
         // SAFETY: not used after the Reset below
@@ -392,7 +392,7 @@ static int Retry(Arena attempts, int limit)
     int failed = 0;
     while (failed < limit)
     {
-        Exception error = Catch.Run(ref attempts, static (ref Arena a) =>
+        Exception? error = Catch.Run(ref attempts, static (ref Arena a) =>
         {
             // SAFETY: nothing made in the scope is used after the Reset
             unsafe
@@ -465,7 +465,7 @@ request arena, maxCapacity 4 KB
 <!-- sample: samples/Catches.cs budget -->
 ```csharp
 Arena request = Arena.Create(1024, maxCapacity: 4096);
-Exception tooBig = Catch.Run(ref request, static (ref Arena a) =>
+Exception? tooBig = Catch.Run(ref request, static (ref Arena a) =>
 {
     // SAFETY: nothing made in the scope is used after the Reset
     unsafe
@@ -594,7 +594,7 @@ async method, where an `await` can't sit in a `Catch.Run` callback, use `Catch.R
 
 <!-- sample: samples/Tasks.cs run-async -->
 ```csharp
-Exception error = await Catch.RunAsync(() => FailLate("late"));
+Exception? error = await Catch.RunAsync(() => FailLate("late"));
 // error is the IOException the method threw after its await
 ```
 
@@ -670,7 +670,7 @@ zero as a `DivideByZeroException`. Here `Catch.Run` gets them back the same way:
 
 <!-- sample: samples/Faults.cs catch-null -->
 ```csharp
-Exception e = Catch.Run(static () => { s_sink = NoText().Length; });
+Exception? e = Catch.Run(static () => { s_sink = NoText()!.Length; });
 // e is a NullReferenceException: the fault came back as one
 ```
 

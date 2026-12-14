@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
@@ -18,7 +19,7 @@ namespace System.Runtime
     // itself, with an exact comparison: those say no, with no stop.
     internal static unsafe class TypeCast
     {
-        private static object IsInstanceOfClass(MethodTable* target, object obj)
+        private static object? IsInstanceOfClass(MethodTable* target, object? obj)
         {
             if (obj == null || IsDerivedFrom(obj.m_pEEType, target))
                 return obj;
@@ -32,14 +33,14 @@ namespace System.Runtime
             return null;
         }
 
-        private static object IsInstanceOfInterface(MethodTable* target, object obj)
+        private static object? IsInstanceOfInterface(MethodTable* target, object? obj)
         {
             if (obj == null || ImplementsOrFails(obj.m_pEEType, target))
                 return obj;
             return null;
         }
 
-        private static object IsInstanceOfAny(MethodTable* target, object obj)
+        private static object? IsInstanceOfAny(MethodTable* target, object? obj)
         {
             if (obj == null)
                 return null;
@@ -106,22 +107,22 @@ namespace System.Runtime
                 ImplementsOrFails(from, to);
         }
 
-        private static bool IsInstanceOfException(MethodTable* target, object obj)
+        private static bool IsInstanceOfException(MethodTable* target, object? obj)
             => IsInstanceOfClass(target, obj) != null;
 
-        private static object CheckCastClass(MethodTable* target, object obj)
+        private static object? CheckCastClass(MethodTable* target, object? obj)
             => Checked(IsInstanceOfClass(target, obj), obj);
 
-        private static object CheckCastClassSpecial(MethodTable* target, object obj)
+        private static object? CheckCastClassSpecial(MethodTable* target, object? obj)
             => Checked(IsInstanceOfClass(target, obj), obj);
 
-        private static object CheckCastInterface(MethodTable* target, object obj)
+        private static object? CheckCastInterface(MethodTable* target, object? obj)
             => Checked(IsInstanceOfInterface(target, obj), obj);
 
-        private static object CheckCastAny(MethodTable* target, object obj)
+        private static object? CheckCastAny(MethodTable* target, object? obj)
             => Checked(IsInstanceOfAny(target, obj), obj);
 
-        private static object Checked(object result, object obj)
+        private static object? Checked(object? result, object? obj)
         {
             if (result == null && obj != null)
                 ThrowInvalidCast();
@@ -212,9 +213,9 @@ namespace System.Runtime
         // Array interface arguments are already objects, so boxed values can
         // implement the element interface. Generic arguments still have to be
         // references. Neither path uses the fail-fast runtime cast helpers.
-        internal static void StoreInterfaceElement(object[] array, int index, object value)
+        internal static void StoreInterfaceElement(object[] array, int index, object? value)
         {
-            ref object element = ref ElementAt(array, index);
+            ref object? element = ref ElementAt(array, index);
             if (value != null && !Assignable(value.m_pEEType, array.m_pEEType->ElementType, null))
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
             element = value;
@@ -351,7 +352,7 @@ namespace System.Runtime
 
         // array[index] = obj, for arrays of reference types. The element type
         // check is what lets a string[] be passed as an object[] safely.
-        private static void StelemRef(object[] array, nint index, object obj)
+        private static void StelemRef(object[] array, nint index, object? obj)
         {
             if (!TryStore(array, index, obj))
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
@@ -362,7 +363,7 @@ namespace System.Runtime
         // InvalidCastException. Not through the virtual Array.SetItem, which
         // would be compiled for every array type in the program.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void StoreCast(object[] array, int index, object obj)
+        internal static void StoreCast(object[] array, int index, object? obj)
         {
             if (!TryStore(array, index, obj))
                 ThrowInvalidCast();
@@ -372,9 +373,9 @@ namespace System.Runtime
         // from it, or implementing it; into an array of arrays (object[][])
         // an array that is one by covariance too (a string[]), as in .NET.
         // Not by generic variance.
-        private static bool TryStore(object[] array, nint index, object obj)
+        private static bool TryStore(object[] array, nint index, object? obj)
         {
-            ref object element = ref ElementAt(array, index);
+            ref object? element = ref ElementAt(array, index);
             if (obj != null)
             {
                 MethodTable* elementType = array.m_pEEType->ElementType;
@@ -390,19 +391,19 @@ namespace System.Runtime
         }
 
         // ref array[index], for arrays of reference types.
-        private static ref object LdelemaRef(object[] array, nint index, MethodTable* elementType)
+        private static ref object? LdelemaRef(object[] array, nint index, MethodTable* elementType)
         {
             if (array.m_pEEType->ElementType != elementType)
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
             return ref ElementAt(array, index);
         }
 
-        private static ref object ElementAt(object[] array, nint index)
+        private static ref object? ElementAt(object[] array, nint index)
         {
             if ((nuint)index >= (nuint)(uint)array.Length)
                 ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
             ref byte first = ref Unsafe.AddByteOffset(ref Unsafe.As<RawData>(array).Data, (nint)sizeof(nint));
-            return ref Unsafe.Add(ref Unsafe.As<byte, object>(ref first), index);
+            return ref Unsafe.Add(ref Unsafe.As<byte, object?>(ref first), index);
         }
     }
 }

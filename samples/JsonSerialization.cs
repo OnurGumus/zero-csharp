@@ -20,16 +20,16 @@ namespace JsonSerializationSample;
 // docs:person
 public class Person
 {
-    public string Name { get; set; }
+    public string? Name { get; set; }
     public int Age { get; set; }
-    public string Email { get; set; }
+    public string? Email { get; set; }
     public bool Active { get; set; } = true;
 }
 // docs:end
 
 public class Employee : Person
 {
-    public string Company { get; set; }
+    public string? Company { get; set; }
 }
 
 public record Point(int X, int Y);
@@ -40,20 +40,20 @@ public enum Color { Red, Green, Blue = 10 }
 
 public class Shape
 {
-    public string Kind { get; set; }
-    public Point[] Corners { get; set; }
+    public string? Kind { get; set; }
+    public Point[]? Corners { get; set; }
     public Color Fill { get; set; }
     public Color? Stroke { get; set; }
     public Size Bounds { get; set; }
-    public List<string> Tags { get; set; }
-    public Dictionary<string, int> Counts { get; set; }
+    public List<string>? Tags { get; set; }
+    public Dictionary<string, int>? Counts { get; set; }
 }
 
 // docs:book
 public class Book
 {
     [JsonPropertyName("book_title")]
-    public string Title { get; set; }
+    public string? Title { get; set; }
 
     [JsonPropertyOrder(-1)]
     public int Id { get; set; }
@@ -62,7 +62,7 @@ public class Book
     public string Secret { get; set; } = "hidden";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string Subtitle { get; set; }
+    public string? Subtitle { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int Pages { get; set; }
@@ -93,15 +93,15 @@ public class Numbers
     public char C { get; set; }
     public int? Maybe { get; set; }
     public int? Nothing { get; set; }
-    public long[] Values { get; set; }
+    public long[]? Values { get; set; }
 }
 
 public class Inventory
 {
-    public string Owner { get; init; }
+    public string? Owner { get; init; }
     public required int Version { get; set; }
     public List<Shape> Shapes { get; set; } = new List<Shape>();
-    public Dictionary<string, Person> People { get; set; }
+    public Dictionary<string, Person>? People { get; set; }
 }
 
 public class Settings
@@ -145,9 +145,9 @@ internal partial class SnakeJson : JsonSerializerContext
 
 public static class Program
 {
-    static void Show(string what, string json) => Console.WriteLine($"{what}: {json}");
+    static void Show(string what, string? json) => Console.WriteLine($"{what}: {json}");
 
-    static string Describe(Person p) =>
+    static string Describe(Person? p) =>
         p == null ? "null" : $"Person {p.Name ?? "(null)"}, {p.Age}, {p.Email ?? "(null)"}, {p.Active}";
 
     public static void Main()
@@ -157,7 +157,7 @@ public static class Program
         var ada = new Person { Name = "Ada", Age = 36 };
         string json = JsonSerializer.Serialize(ada, AppJson.Default.Person);
         Show("person", json);
-        Person back = JsonSerializer.Deserialize(json, AppJson.Default.Person);
+        Person? back = JsonSerializer.Deserialize(json, AppJson.Default.Person);
         Show("back", Describe(back));
         // docs:end
 
@@ -187,9 +187,9 @@ public static class Program
         };
         json = JsonSerializer.Serialize(shape, AppJson.Default.Shape);
         Show("shape", json);
-        Shape shape2 = JsonSerializer.Deserialize(json, AppJson.Default.Shape);
+        Shape shape2 = JsonSerializer.Deserialize(json, AppJson.Default.Shape)!;
         Show("shape again", JsonSerializer.Serialize(shape2, AppJson.Default.Shape));
-        Show("corner", $"{shape2.Corners[2]}, {shape2.Corners.Length} corners, {JsonSerializer.Serialize(shape2.Bounds, AppJson.Default.Size)}");
+        Show("corner", $"{shape2.Corners![2]}, {shape2.Corners.Length} corners, {JsonSerializer.Serialize(shape2.Bounds, AppJson.Default.Size)}");
         Show("record", JsonSerializer.Serialize(
             JsonSerializer.Deserialize("{\"Y\":5,\"x\":9,\"X\":3}", AppJson.Default.Point), AppJson.Default.Point));
 
@@ -203,7 +203,7 @@ public static class Program
         Show("book 2", JsonSerializer.Serialize(book, AppJson.Default.Book));
         Book book3 = JsonSerializer.Deserialize(
             "{\"book_title\":\"It\",\"Title\":\"no\",\"Secret\":\"s\",\"Price\":1.25,\"Ignored\":5,\"Isbn\":\"x\",\"Length\":99,\"Id\":3}",
-            AppJson.Default.Book);
+            AppJson.Default.Book)!;
         Show("book 3", $"{book3.Title} {book3.Id} {book3.Secret} {book3.Price * 100} {book3.Ignored} {book3.Isbn} {book3.Length}");
 
         // Every number type, char, nullable.
@@ -223,12 +223,12 @@ public static class Program
         {
             Owner = "Lin",
             Version = 2,
-            People = new Dictionary<string, Person> { ["ada"] = ada, ["none"] = null },
+            People = new Dictionary<string, Person> { ["ada"] = ada, ["none"] = null! },
         };
         inventory.Shapes.Add(new Shape { Kind = "dot", Bounds = new Size(0, 0) });
         json = JsonSerializer.Serialize(inventory, AppJson.Default.Inventory);
         Show("inventory", json);
-        Inventory inventory2 = JsonSerializer.Deserialize(json, AppJson.Default.Inventory);
+        Inventory inventory2 = JsonSerializer.Deserialize(json, AppJson.Default.Inventory)!;
         Show("inventory again", JsonSerializer.Serialize(inventory2, AppJson.Default.Inventory));
 
         // init properties the JSON lacks keep what the class gives them.
@@ -237,10 +237,10 @@ public static class Program
             JsonSerializer.Deserialize("{\"Mode\":\"fast\",\"Verbose\":false}", AppJson.Default.Settings), AppJson.Default.Settings));
 
         // Top-level lists, numbers and strings.
-        var people = new List<Person> { ada, null, new Person() };
+        var people = new List<Person> { ada, null!, new Person() };
         json = JsonSerializer.Serialize(people, AppJson.Default.ListPerson);
         Show("list", json);
-        Show("list count", JsonSerializer.Deserialize(json, AppJson.Default.ListPerson).Count.ToString());
+        Show("list count", JsonSerializer.Deserialize(json, AppJson.Default.ListPerson)!.Count.ToString());
         Show("int", JsonSerializer.Serialize(-17, AppJson.Default.Int32));
         Show("int back", (JsonSerializer.Deserialize("  12 ", AppJson.Default.Int32) + 1).ToString());
         Show("string", JsonSerializer.Serialize("tab\there <b>", AppJson.Default.String));
@@ -274,7 +274,7 @@ public static class Program
         // Bytes, and inside a writer or a reader of a larger document.
         byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(new Point(4, 5), AppJson.Default.Point);
         Show("bytes", $"{utf8.Length} {Encoding.UTF8.GetString(utf8)}");
-        Show("from bytes", JsonSerializer.Deserialize(utf8, AppJson.Default.Point).ToString());
+        Show("from bytes", JsonSerializer.Deserialize(utf8, AppJson.Default.Point)!.ToString());
 
         var output = new System.Buffers.ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(output))
@@ -292,10 +292,10 @@ public static class Program
         reader.Read();
         reader.Read();
         reader.Read();
-        Person first = JsonSerializer.Deserialize(ref reader, AppJson.Default.Person);
+        Person? first = JsonSerializer.Deserialize(ref reader, AppJson.Default.Person);
         Show("reader", $"{Describe(first)}, at its end: {reader.TokenType == JsonTokenType.EndObject}");
         reader.Read();
         reader.Read();
-        Show("reader 2", JsonSerializer.Deserialize(ref reader, AppJson.Default.Point).ToString());
+        Show("reader 2", JsonSerializer.Deserialize(ref reader, AppJson.Default.Point)!.ToString());
     }
 }

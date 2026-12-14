@@ -22,6 +22,7 @@
 //   objects go, an arena perhaps); a disposed document still throws
 //   ObjectDisposedException when used, as on .NET.
 
+#nullable enable annotations
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -204,7 +205,7 @@ namespace System.Text.Json
                 reader.Read();
             int depth = 0;
             Span<int> openSmall = stackalloc int[64];
-            int[] openLarge = null;
+            int[]? openLarge = null;
             Span<int> open = openSmall; // rows of the objects and arrays not yet ended
             do
             {
@@ -577,7 +578,7 @@ namespace System.Text.Json
         // ---- values ----
 
         /// <summary>The string, unescaped; null for null.</summary>
-        public string GetString()
+        public string? GetString()
         {
             JsonTokenType type = TokenType;
             if (type == JsonTokenType.Null)
@@ -601,13 +602,13 @@ namespace System.Text.Json
         /// <summary>The bytes a Base64 string holds.</summary>
         public byte[] GetBytesFromBase64()
         {
-            if (!TryGetBytesFromBase64(out byte[] value))
+            if (!TryGetBytesFromBase64(out byte[]? value))
                 throw new FormatException("The input is not a valid Base-64 string as it contains a non-base 64 character, more than two padding characters, or an illegal character among the padding characters.");
             return value;
         }
 
         /// <summary>The bytes a Base64 string holds, or false if it isn't Base64.</summary>
-        public bool TryGetBytesFromBase64(out byte[] value)
+        public bool TryGetBytesFromBase64([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out byte[]? value)
         {
             Expect(JsonTokenType.String, "String");
             return _parent.ReaderAt(_index).TryGetBytesFromBase64(out value);
@@ -756,15 +757,15 @@ namespace System.Text.Json
                 case JsonValueKind.False:
                     return "False";
                 case JsonValueKind.String:
-                    return GetString();
+                    return GetString()!;
                 default:
                     return GetRawText();
             }
         }
 
-        string IFormattable.ToString(string format, IFormatProvider formatProvider) => ToString();
+        string IFormattable.ToString(string? format, IFormatProvider? formatProvider) => ToString();
 
-        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+        bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
         {
             string text = ToString();
             if (text.Length > destination.Length)
@@ -804,7 +805,7 @@ namespace System.Text.Json
                     int i = index + 1;
                     while (i < row.End)
                     {
-                        writer.WritePropertyName(document.NameReaderAt(i).GetString());
+                        writer.WritePropertyName(document.NameReaderAt(i).GetString()!);
                         i = WriteRow(writer, document, i + 1);
                     }
                     writer.WriteEndObject();
@@ -820,7 +821,7 @@ namespace System.Text.Json
                     return row.End + 1;
                 }
                 case JsonTokenType.String:
-                    writer.WriteStringValue(document.ReaderAt(index).GetString());
+                    writer.WriteStringValue(document.ReaderAt(index).GetString()!);
                     return index + 1;
                 case JsonTokenType.Number:
                     writer.WriteNumberValue(document.RawText(index));
@@ -918,7 +919,7 @@ namespace System.Text.Json
             {
                 JsonProperty b = right.Current;
                 string name = b.Name;
-                if (!values.TryGetValue(name, out Queue<JsonElement> queue))
+                if (!values.TryGetValue(name, out Queue<JsonElement>? queue))
                 {
                     queue = new Queue<JsonElement>();
                     values[name] = queue;
@@ -929,7 +930,7 @@ namespace System.Text.Json
             do
             {
                 JsonProperty a = left.Current;
-                if (!values.TryGetValue(a.Name, out Queue<JsonElement> queue) || queue.Count == 0)
+                if (!values.TryGetValue(a.Name, out Queue<JsonElement>? queue) || queue.Count == 0)
                     return false;
                 if (!DeepEquals(a.Value, queue.Dequeue()))
                     return false;
@@ -1049,7 +1050,7 @@ namespace System.Text.Json
             }
 
             public JsonElement Current => _current < 0 ? default : new JsonElement(_target._parent, _current);
-            object IEnumerator.Current => Current;
+            object? IEnumerator.Current => Current;
 
             public ArrayEnumerator GetEnumerator()
             {
@@ -1089,7 +1090,7 @@ namespace System.Text.Json
             }
 
             public JsonProperty Current => _current < 0 ? default : new JsonProperty(new JsonElement(_target._parent, _current + 1));
-            object IEnumerator.Current => Current;
+            object? IEnumerator.Current => Current;
 
             public ObjectEnumerator GetEnumerator()
             {
@@ -1126,7 +1127,7 @@ namespace System.Text.Json
         public JsonElement Value => _value;
 
         /// <summary>The name, unescaped.</summary>
-        public string Name => _value.Parent.NameReaderAt(_value.Index - 1).GetString();
+        public string Name => _value.Parent.NameReaderAt(_value.Index - 1).GetString()!;
 
         /// <summary>Whether the name is <paramref name="text"/>, unescaped.</summary>
         public bool NameEquals(string text) => NameEquals(text.AsSpan());

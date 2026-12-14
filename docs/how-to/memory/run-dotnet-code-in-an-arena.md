@@ -255,13 +255,14 @@ live.Reset(): v1..v9 freed at once; the two arenas swap roles
 ```csharp
 // The value copied out of `from` into `to`, then `from` emptied,
 // old versions and all.
-static T Move<T>(ref Arena from, ref Arena to, T value) where T : class
+[return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(value))]
+static T? Move<T>(ref Arena from, ref Arena to, T? value) where T : class
 {
     Arena.ObjectScope objects;
     // SAFETY: what is made here is the copy, which is kept; `to`
     // isn't emptied while the caller keeps it.
     unsafe { objects = to.AllocateObjectsHere(); }
-    T copy;
+    T? copy;
     using (objects)
         copy = from.CopyOut(value);
     // SAFETY: nothing from `from` is used after the copy.
@@ -466,7 +467,7 @@ program wherever its first use comes from. Outside every object scope it changes
 // A cache a static fills the first time it's needed. That first time
 // may be inside an object scope, whose arena frees what it made;
 // Lasting() makes the cache with calloc instead, for the whole program.
-static string[] s_units;
+static string[]? s_units;
 
 static string Unit(int power)
 {

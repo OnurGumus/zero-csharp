@@ -231,7 +231,7 @@ Fiber.Spawn(streamed, static t =>
     for (int i = 0; i < 10; i++)
         output.Write("0123456789"u8);
 });
-Fiber.Spawn(streamed, static t => t.Pipe.AsStream().CopyTo(t.Copy));
+Fiber.Spawn(streamed, static t => t.Pipe.AsStream().CopyTo(t.Copy!));
 Fiber.Run();
 ```
 

@@ -95,7 +95,7 @@ public static class Program
     }
 
     // What a StreamWriter writes of "hé" in an encoding (null: its default), in hex.
-    static string Written(System.Text.Encoding encoding)
+    static string Written(System.Text.Encoding? encoding)
     {
         var stream = new MemoryStream();
         using (var writer = encoding == null ? new StreamWriter(stream) : new StreamWriter(stream, encoding))
@@ -239,7 +239,7 @@ public static class Program
         using (var log = new FileStream(Log, FileMode.Append))
             log.Write("two\n"u8);
         bool opened = FileStream.TryOpen(Log, FileMode.CreateNew,
-            FileAccess.Write, out FileStream stream, out FileError error);
+            FileAccess.Write, out FileStream? stream, out FileError error);
         // opened is false, and error is FileError.AlreadyExists
         // docs:end
         Check("appended", FileHolds(Log, "one\ntwo\n"u8));

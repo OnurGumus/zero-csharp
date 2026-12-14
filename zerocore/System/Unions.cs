@@ -4,11 +4,12 @@
 // IUnion and keeps its case in a field of type object. A struct case is
 // boxed, and in zero mode the box is never freed.
 
+#nullable enable annotations
 namespace System.Runtime.CompilerServices
 {
     public interface IUnion
     {
-        object Value { get; }
+        object? Value { get; }
     }
 
     public sealed class UnionAttribute : Attribute { }

@@ -49,7 +49,7 @@ public static class Program
     static bool Holds(string path, string expected)
     {
         Arena arena = Arena.Create(4096);
-        bool same = File.TryReadAllText(arena, path, out string text) && text == expected;
+        bool same = File.TryReadAllText(arena, path, out string? text) && text == expected;
         unsafe { arena.Destroy(); } // SAFETY: text isn't used after this
         return same;
     }
@@ -112,7 +112,7 @@ public static class Program
         // Missing parent directories are created too.
         DirectoryInfo logs = Directory.CreateDirectory("dirs.tmp/logs/2026");
         // docs:end
-        Check("create", logs.Exists && logs.Name == "2026" && logs.Parent.Name == "logs"
+        Check("create", logs.Exists && logs.Name == "2026" && logs.Parent?.Name == "logs"
             && logs.FullName == Path.GetFullPath("dirs.tmp/logs/2026"));
         Check("each exists", Directory.Exists("dirs.tmp") && Directory.Exists("dirs.tmp/logs")
             && Directory.Exists("dirs.tmp/logs/2026"));
@@ -133,7 +133,7 @@ public static class Program
         DateTime written = info.LastWriteTimeUtc;
         // docs:end
         Check("length", bytes == 5 && info.Exists && info.Name == "notes.txt" && info.Extension == ".txt"
-            && info.DirectoryName == Path.GetFullPath("dirs.tmp") && info.Directory.Exists);
+            && info.DirectoryName == Path.GetFullPath("dirs.tmp") && info.Directory?.Exists == true);
         long age = Clock.UnixMilliseconds - new DateTimeOffset(written).ToUnixTimeMilliseconds();
         Check("written just now", age > -86_400_000 && age < 86_400_000);
         Is("a directory", File.GetInfo("dirs.tmp/logs", out FileStatus folder), FileError.None);
@@ -250,9 +250,9 @@ public static class Program
             && Holds("dirs.tmp/notes.txt", "x"));
         Check("missing cwd", Throws<DirectoryNotFoundException>(() => Directory.SetCurrentDirectory("dirs.tmp/none")));
         Check("invalid path", Throws<ArgumentException>(() => File.Delete("")));
-        Check("null path", Throws<ArgumentNullException>(() => Directory.CreateDirectory(null)));
-        Check("null file name", Throws<ArgumentNullException>(() => new FileInfo(null)));
-        Check("null path part", Throws<ArgumentNullException>(() => Path.Combine("a", null)));
+        Check("null path", Throws<ArgumentNullException>(() => Directory.CreateDirectory(null!)));
+        Check("null file name", Throws<ArgumentNullException>(() => new FileInfo(null!)));
+        Check("null path part", Throws<ArgumentNullException>(() => Path.Combine("a", null!)));
         Check("empty source", Throws<ArgumentException>(() => File.Move("", "target")));
         Check("empty destination", Throws<ArgumentException>(() => Directory.Move("source", "")));
         Check("embedded null", Throws<ArgumentException>(() => Path.GetFullPath("a\0b")));

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime;
 
 namespace System
@@ -392,7 +393,7 @@ namespace System
         public static int Compare(DateTime t1, DateTime t2) => t1.InternalTicks.CompareTo(t2.InternalTicks);
         public int CompareTo(DateTime value) => InternalTicks.CompareTo(value.InternalTicks);
 
-        public int CompareTo(object value)
+        public int CompareTo(object? value)
         {
             if (value == null)
                 return 1;
@@ -403,7 +404,7 @@ namespace System
 
         public static bool Equals(DateTime t1, DateTime t2) => t1.InternalTicks == t2.InternalTicks;
         public bool Equals(DateTime value) => InternalTicks == value.InternalTicks;
-        public override bool Equals(object value) => value is DateTime other && InternalTicks == other.InternalTicks;
+        public override bool Equals(object? value) => value is DateTime other && InternalTicks == other.InternalTicks;
 
         public override int GetHashCode()
         {
@@ -554,11 +555,11 @@ namespace System
         // ---- text ----
 
         public override string ToString() => DateTimeFormat.Format(this, null, DateTimeFormat.NullOffset);
-        public string ToString(string format) => DateTimeFormat.Format(this, format, DateTimeFormat.NullOffset);
-        public string ToString(IFormatProvider provider) => DateTimeFormat.Format(this, null, DateTimeFormat.NullOffset, provider);
-        public string ToString(string format, IFormatProvider provider) => DateTimeFormat.Format(this, format, DateTimeFormat.NullOffset, provider);
+        public string ToString(string? format) => DateTimeFormat.Format(this, format, DateTimeFormat.NullOffset);
+        public string ToString(IFormatProvider? provider) => DateTimeFormat.Format(this, null, DateTimeFormat.NullOffset, provider);
+        public string ToString(string? format, IFormatProvider? provider) => DateTimeFormat.Format(this, format, DateTimeFormat.NullOffset, provider);
 
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
             => DateTimeFormat.TryFormat(this, destination, out charsWritten, format, DateTimeFormat.NullOffset, provider);
 
         public string ToLongDateString() => DateTimeFormat.Format(this, "D", DateTimeFormat.NullOffset);
@@ -569,8 +570,8 @@ namespace System
         // The value in every standard format, as .NET lists them for the
         // invariant culture.
         public string[] GetDateTimeFormats() => DateTimeFormat.AllFormats(this, '\0');
-        public string[] GetDateTimeFormats(IFormatProvider provider) => DateTimeFormat.AllFormats(this, '\0', provider);
+        public string[] GetDateTimeFormats(IFormatProvider? provider) => DateTimeFormat.AllFormats(this, '\0', provider);
         public string[] GetDateTimeFormats(char format) => DateTimeFormat.AllFormats(this, format);
-        public string[] GetDateTimeFormats(char format, IFormatProvider provider) => DateTimeFormat.AllFormats(this, format, provider);
+        public string[] GetDateTimeFormats(char format, IFormatProvider? provider) => DateTimeFormat.AllFormats(this, format, provider);
     }
 }

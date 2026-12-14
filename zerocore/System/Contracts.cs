@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -47,10 +48,10 @@ namespace System.Diagnostics.Contracts
         [Conditional("CONTRACTS_FULL")]
         public static void Requires(
             [DoesNotReturnIf(false)] bool condition,
-            string userMessage = null,
-            [CallerArgumentExpression(nameof(condition))] string expression = null,
-            [CallerMemberName] string member = null,
-            [CallerFilePath] string file = null,
+            string? userMessage = null,
+            [CallerArgumentExpression(nameof(condition))] string? expression = null,
+            [CallerMemberName] string? member = null,
+            [CallerFilePath] string? file = null,
             [CallerLineNumber] int line = 0)
         {
             if (!condition)
@@ -60,10 +61,10 @@ namespace System.Diagnostics.Contracts
         [Obsolete("Contract.Requires<TException> ends the process on .NET in every build (it needs the old Code Contracts rewriter). Use Contract.Requires, or check and throw.", error: true)]
         public static void Requires<TException>(
             [DoesNotReturnIf(false)] bool condition,
-            string userMessage = null,
-            [CallerArgumentExpression(nameof(condition))] string expression = null,
-            [CallerMemberName] string member = null,
-            [CallerFilePath] string file = null,
+            string? userMessage = null,
+            [CallerArgumentExpression(nameof(condition))] string? expression = null,
+            [CallerMemberName] string? member = null,
+            [CallerFilePath] string? file = null,
             [CallerLineNumber] int line = 0)
             where TException : Exception
         {
@@ -72,23 +73,23 @@ namespace System.Diagnostics.Contracts
         }
 
         [Conditional("CONTRACTS_FULL")]
-        public static void Ensures(bool condition, string userMessage = null) { }
+        public static void Ensures(bool condition, string? userMessage = null) { }
 
         [Conditional("CONTRACTS_FULL")]
-        public static void EnsuresOnThrow<TException>(bool condition, string userMessage = null)
+        public static void EnsuresOnThrow<TException>(bool condition, string? userMessage = null)
             where TException : Exception { }
 
         [Conditional("CONTRACTS_FULL")]
-        public static void Invariant(bool condition, string userMessage = null) { }
+        public static void Invariant(bool condition, string? userMessage = null) { }
 
         [Conditional("DEBUG")]
         [Conditional("CONTRACTS_FULL")]
         public static void Assert(
             [DoesNotReturnIf(false)] bool condition,
-            string userMessage = null,
-            [CallerArgumentExpression(nameof(condition))] string expression = null,
-            [CallerMemberName] string member = null,
-            [CallerFilePath] string file = null,
+            string? userMessage = null,
+            [CallerArgumentExpression(nameof(condition))] string? expression = null,
+            [CallerMemberName] string? member = null,
+            [CallerFilePath] string? file = null,
             [CallerLineNumber] int line = 0)
         {
             if (!condition)
@@ -99,10 +100,10 @@ namespace System.Diagnostics.Contracts
         [Conditional("CONTRACTS_FULL")]
         public static void Assume(
             [DoesNotReturnIf(false)] bool condition,
-            string userMessage = null,
-            [CallerArgumentExpression(nameof(condition))] string expression = null,
-            [CallerMemberName] string member = null,
-            [CallerFilePath] string file = null,
+            string? userMessage = null,
+            [CallerArgumentExpression(nameof(condition))] string? expression = null,
+            [CallerMemberName] string? member = null,
+            [CallerFilePath] string? file = null,
             [CallerLineNumber] int line = 0)
         {
             if (!condition)
@@ -112,14 +113,14 @@ namespace System.Diagnostics.Contracts
         [Conditional("CONTRACTS_FULL")]
         public static void EndContractBlock() { }
 
-        public static T Result<T>() => default;
+        public static T Result<T>() => default!;
 
-        public static T OldValue<T>(T value) => default;
+        public static T OldValue<T>(T value) => default!;
 
         public static T ValueAtReturn<T>(out T value)
         {
-            value = default;
-            return default;
+            value = default!;
+            return default!;
         }
 
         public static bool ForAll(int fromInclusive, int toExclusive, Predicate<int> predicate)
@@ -258,7 +259,7 @@ namespace System.Diagnostics.Contracts
         public string Category { get; }
         public string Setting { get; }
         public bool Enabled { get; }
-        public string Value { get; }
+        public string? Value { get; }
     }
 
     [AttributeUsage(AttributeTargets.Assembly)]

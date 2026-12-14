@@ -4,20 +4,21 @@
 //
 //   RefDict<int, string> names = RefDict<int, string>.Create(keep);
 //   names.Set(42, Str.ToArenaString(keep, line));
-//   if (names.TryGet(42, out string name)) Console.WriteLine(name);
+//   if (names.TryGet(42, out string? name)) Console.WriteLine(name);
 //
 // Each value is stored as its address in a Dict<TKey, nint>, as RefList does;
 // see RefList for why that works. The map holds references, not the objects:
 // each one must outlive the map's use of it, so copy a string out of a scratch
 // arena before storing it.
 
+#nullable enable annotations
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 
 public struct RefDict<TKey, TValue>
     where TKey : unmanaged
-    where TValue : class
+    where TValue : class?
 {
     Dict<TKey, nint> _map;
 #if ZERO_DOTNET
@@ -63,7 +64,7 @@ public struct RefDict<TKey, TValue>
     public bool Set(TKey key, TValue value) => _map.Set(key, ToAddress(value));
 #endif
 
-    public bool TryGet(TKey key, out TValue value)
+    public bool TryGet(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
     {
         bool found = _map.TryGet(key, out nint address);
         value = FromAddress(address); // null when not found: address is 0
@@ -142,8 +143,8 @@ public struct RefDict<TKey, TValue>
     static TValue FromAddress(nint address)
     {
         if (address == 0)
-            return default;
-        unsafe { return (TValue)GCHandle.FromIntPtr(address).Target; } // SAFETY: every nonzero address came from ToAddress
+            return default!;
+        unsafe { return (TValue)GCHandle.FromIntPtr(address).Target!; } // SAFETY: every nonzero address came from ToAddress
     }
 #else
     static nint ToAddress(TValue value) => Unsafe.As<TValue, nint>(ref value);

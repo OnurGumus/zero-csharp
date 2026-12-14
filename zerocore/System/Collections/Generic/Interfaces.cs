@@ -4,6 +4,7 @@
 // and Set, which implement ICollection<T> (fsharp/shim used to declare these
 // for it).
 
+#nullable enable annotations
 namespace System
 {
     /// <summary>Whether obj meets a condition: List.Find, RemoveAll, HashSet.RemoveWhere...</summary>
@@ -50,7 +51,7 @@ namespace System.Collections.Generic
         IEnumerable<TKey> Keys { get; }
         IEnumerable<TValue> Values { get; }
         bool ContainsKey(TKey key);
-        bool TryGetValue(TKey key, out TValue value);
+        bool TryGetValue(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value);
     }
 
     public interface IDictionary<TKey, TValue> : ICollection<KeyValuePair<TKey, TValue>>
@@ -61,7 +62,7 @@ namespace System.Collections.Generic
         void Add(TKey key, TValue value);
         bool ContainsKey(TKey key);
         bool Remove(TKey key);
-        bool TryGetValue(TKey key, out TValue value);
+        bool TryGetValue(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value);
     }
 
     public interface IReadOnlySet<T> : IReadOnlyCollection<T>
@@ -111,7 +112,7 @@ namespace System.Collections.Generic
         /// <summary>"[key, value]", as .NET writes it.</summary>
         public override string ToString()
         {
-            object key = Key, value = Value;
+            object? key = Key, value = Value;
             return "[" + (key == null ? "" : key.ToString()) + ", " + (value == null ? "" : value.ToString()) + "]";
         }
     }

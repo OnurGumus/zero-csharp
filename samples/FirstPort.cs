@@ -130,7 +130,7 @@ public static class Program
 
         // Step 3: the missing file, with Catch.Run instead of try/catch.
         // docs:catch-run
-        Exception error = Catch.Run(static () =>
+        Exception? error = Catch.Run(static () =>
             Console.Write(Report(Missing, 3)));
         if (error is FileNotFoundException)
             Console.WriteLine($"no report: {Missing} isn't there");

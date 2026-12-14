@@ -34,7 +34,7 @@ The first `Catch.Run` sets a fault handler that does what .NET's runtime does:
 
 <!-- sample: samples/Faults.cs catch-null -->
 ```csharp
-Exception e = Catch.Run(static () => { s_sink = NoText().Length; });
+Exception? e = Catch.Run(static () => { s_sink = NoText()!.Length; });
 // e is a NullReferenceException: the fault came back as one
 ```
 

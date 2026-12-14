@@ -36,7 +36,7 @@ public static partial class Fiber
             _go.Reset();
         }
         public nint Handle;
-        public Carried Carried;
+        public required Carried Carried;
         public bool IsFiber;
     }
 
@@ -49,27 +49,27 @@ public static partial class Fiber
     {
         public readonly int OwnerId = Environment.CurrentManagedThreadId;
         public readonly nint[] Values = new nint[Platform.MaxKeys + 2];
-        public object[] Objects; // lib/'s [ThreadStatic] fields (ThreadStatics)
-        public long[] Numbers;
+        public object[]? Objects; // lib/'s [ThreadStatic] fields (ThreadStatics)
+        public long[]? Numbers;
 
 #if ZERO_DOTNET_BCL
         // Async methods' continuations waiting to run on these threads, and
         // the context that brings them here (Async.cs).
-        public readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback, object)> Posted = new();
+        public readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback, object?)> Posted = new();
         public readonly AutoResetEvent Signal = new AutoResetEvent(false);
         public volatile bool EverPosted;
-        public ZeroContext Context;
+        public ZeroContext? Context;
 #endif
     }
 
-    [ThreadStatic] static Turn t_turn;
+    [ThreadStatic] static Turn? t_turn;
     [ThreadStatic] static bool t_waitingForTurn;
 
     static Turn Mine
     {
         get
         {
-            Turn turn = t_turn;
+            Turn? turn = t_turn;
             if (turn == null)
             {
                 turn = new Turn { Carried = new Carried() };
@@ -85,7 +85,7 @@ public static partial class Fiber
 
     static Turn TurnOf(nint handle)
     {
-        unsafe { return (Turn)GCHandle.FromIntPtr(handle).Target; } // SAFETY: a handle Mine or ZeroFiberInit made
+        unsafe { return (Turn)GCHandle.FromIntPtr(handle).Target!; } // SAFETY: a handle Mine or ZeroFiberInit made
     }
 
     static unsafe void* ZeroFiberInit(void* top, void* bottom, delegate*<void*, void> entry, void* argument, bool inherit)
@@ -177,7 +177,7 @@ public static partial class Fiber
 
     static void TakeCarried(Carried carried)
     {
-        ThreadStatics.Restore(carried.Objects, carried.Numbers);
+        ThreadStatics.Restore(carried.Objects!, carried.Numbers!);
         nint[] values = carried.Values;
         int keys = Platform.KeyCount;
         unsafe
@@ -217,14 +217,14 @@ public static partial class Fiber
         }
     }
 
-    internal static object Held(nint handle)
+    internal static object? Held(nint handle)
     {
         if (handle == 0)
             return null;
         unsafe { return GCHandle.FromIntPtr(handle).Target; } // SAFETY: a handle Hold made
     }
 
-    internal static void Hold(ref nint handle, object value)
+    internal static void Hold(ref nint handle, object? value)
     {
         if (handle != 0)
         {

@@ -9,6 +9,7 @@
 // straight into the buffer: no string is built. See Fmt (lib/Str.cs) for the
 // format strings.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -65,7 +66,7 @@ public static class Out
         }
     }
 
-    public static void Write(string text) => Write(text.AsSpan());
+    public static void Write(string? text) => Write(text.AsSpan());
 
     /// <summary>Writes bytes that are already UTF-8 (or any bytes), as they are.</summary>
     public static void WriteUtf8(ReadOnlySpan<byte> bytes)
@@ -91,7 +92,7 @@ public static class Out
     /// As .NET's ToString(format): by default the shortest text that reads
     /// back as the same double ("0.1", "1E+20"); "F2" etc. as in .NET.
     /// </summary>
-    public static void Write(double value, string format = null)
+    public static void Write(double value, string? format = null)
     {
         Span<char> buffer = stackalloc char[Fmt.MaxChars];
         int length = Fmt.Format(value, format, buffer);
@@ -120,7 +121,7 @@ public static class Out
         Line();
     }
 
-    public static void Line(string text)
+    public static void Line(string? text)
     {
         Write(text);
         Line();
@@ -224,7 +225,7 @@ public static class Out
 
         public void AppendLiteral(string value) => Write(value);
 
-        public void AppendFormatted(ReadOnlySpan<char> value, int alignment = 0, string format = null) => Aligned(value, alignment);
+        public void AppendFormatted(ReadOnlySpan<char> value, int alignment = 0, string? format = null) => Aligned(value, alignment);
 
         public void AppendFormatted(char value, int alignment = 0)
         {
@@ -272,7 +273,7 @@ public static class Out
 
         public void AppendFormatted<T>(T value, int alignment, string format) where T : ISpanFormattable => Formatted(value, alignment, format);
 
-        static void Formatted<T>(T value, int alignment, string format) where T : ISpanFormattable
+        static void Formatted<T>(T value, int alignment, string? format) where T : ISpanFormattable
         {
             Span<char> buffer = stackalloc char[Fmt.MaxChars];
             int length = Fmt.Format(value, format, buffer);

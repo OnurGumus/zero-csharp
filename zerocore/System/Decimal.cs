@@ -4,6 +4,7 @@
 // 32-bit targets need no 128-bit support. Results round half to even, as
 // .NET's do; scales, signs of zero and trailing zeros follow .NET's rules,
 // checked against .NET by fuzzing every operation (scripts/decimal-fuzz).
+#nullable enable annotations
 using System.Globalization;
 using System.Runtime.InteropServices;
 
@@ -774,11 +775,11 @@ namespace System
 
         // All the digits, trailing zeros too: 1.50m is "1.50". Formats round
         // half away from zero: 2.675m.ToString("F2") is "2.68".
-        public override string ToString() => ToString((string)null);
-        public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.DecimalToString(_lo64, _hi32, Scale, Negative, format, provider);
-        public string ToString(IFormatProvider provider) => ToString(null, provider);
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
+        public override string ToString() => ToString((string?)null);
+        public string ToString(string? format) => ToString(format, null);
+        public string ToString(string? format, IFormatProvider? provider) => Number.DecimalToString(_lo64, _hi32, Scale, Negative, format, provider);
+        public string ToString(IFormatProvider? provider) => ToString(null, provider);
+        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
             Number.TryFormatDecimal(_lo64, _hi32, Scale, Negative, destination, out charsWritten, format, provider);
 
         // Text in the provider's symbols (the current culture's by default),
@@ -787,11 +788,11 @@ namespace System
         // NumberStyles.Float). Digits past the 29th round half to even.
         public static Decimal Parse(string s) => Parse(Number.NotNull(s), NumberStyles.Number, null);
         public static Decimal Parse(string s, NumberStyles style) => Parse(Number.NotNull(s), style, null);
-        public static Decimal Parse(string s, IFormatProvider provider) => Parse(Number.NotNull(s), NumberStyles.Number, provider);
-        public static Decimal Parse(string s, NumberStyles style, IFormatProvider provider) => Parse(Number.NotNull(s), style, provider);
-        public static Decimal Parse(ReadOnlySpan<char> s, IFormatProvider provider) => Parse(s, NumberStyles.Number, provider);
+        public static Decimal Parse(string s, IFormatProvider? provider) => Parse(Number.NotNull(s), NumberStyles.Number, provider);
+        public static Decimal Parse(string s, NumberStyles style, IFormatProvider? provider) => Parse(Number.NotNull(s), style, provider);
+        public static Decimal Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s, NumberStyles.Number, provider);
 
-        public static Decimal Parse(ReadOnlySpan<char> s, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
+        public static Decimal Parse(ReadOnlySpan<char> s, NumberStyles style = NumberStyles.Number, IFormatProvider? provider = null)
         {
             int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts);
             if (status == Number.NotANumber)
@@ -801,13 +802,13 @@ namespace System
             return new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
         }
 
-        public static bool TryParse(string s, out Decimal result) => TryParse(Number.AsSpan(s), NumberStyles.Number, null, out result);
+        public static bool TryParse(string? s, out Decimal result) => TryParse(Number.AsSpan(s), NumberStyles.Number, null, out result);
         public static bool TryParse(ReadOnlySpan<char> s, out Decimal result) => TryParse(s, NumberStyles.Number, null, out result);
-        public static bool TryParse(string s, IFormatProvider provider, out Decimal result) => TryParse(Number.AsSpan(s), NumberStyles.Number, provider, out result);
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out Decimal result) => TryParse(s, NumberStyles.Number, provider, out result);
-        public static bool TryParse(string s, NumberStyles style, IFormatProvider provider, out Decimal result) => TryParse(Number.AsSpan(s), style, provider, out result);
+        public static bool TryParse(string? s, IFormatProvider? provider, out Decimal result) => TryParse(Number.AsSpan(s), NumberStyles.Number, provider, out result);
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out Decimal result) => TryParse(s, NumberStyles.Number, provider, out result);
+        public static bool TryParse(string? s, NumberStyles style, IFormatProvider? provider, out Decimal result) => TryParse(Number.AsSpan(s), style, provider, out result);
 
-        public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out Decimal result)
+        public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider? provider, out Decimal result)
         {
             bool parsed = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts) == Number.Parsed;
             result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
@@ -817,9 +818,9 @@ namespace System
         // UTF-8 text, read as the same text in UTF-16, except that (as in
         // .NET) a space doesn't stand for a no-break space in the culture's
         // symbols.
-        public static Decimal Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Number, provider);
+        public static Decimal Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider) => Parse(utf8Text, NumberStyles.Number, provider);
 
-        public static Decimal Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
+        public static Decimal Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Number, IFormatProvider? provider = null)
         {
             Number.ValidateDecimalStyle(style);
             Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
@@ -835,9 +836,9 @@ namespace System
         }
 
         public static bool TryParse(ReadOnlySpan<byte> utf8Text, out Decimal result) => TryParse(utf8Text, NumberStyles.Number, null, out result);
-        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out Decimal result) => TryParse(utf8Text, NumberStyles.Number, provider, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider, out Decimal result) => TryParse(utf8Text, NumberStyles.Number, provider, out result);
 
-        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out Decimal result)
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider? provider, out Decimal result)
         {
             Number.ValidateDecimalStyle(style);
             Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
@@ -851,7 +852,7 @@ namespace System
 
         // As TryFormat to chars, in UTF-8: false, and nothing written, if the
         // bytes don't fit.
-        public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
         {
             Span<char> chars = stackalloc char[128];
             int written;
@@ -864,7 +865,7 @@ namespace System
 
         public bool Equals(Decimal other) => Compare(this, other) == 0;
 
-        public override bool Equals(object obj) => obj is Decimal other && Compare(this, other) == 0;
+        public override bool Equals(object? obj) => obj is Decimal other && Compare(this, other) == 0;
 
         // Equal values hash alike: 1.0 and 1.00 drop their trailing zeros first.
         public override int GetHashCode()
@@ -889,7 +890,7 @@ namespace System
 
         public int CompareTo(Decimal other) => Compare(this, other);
 
-        public int CompareTo(object obj)
+        public int CompareTo(object? obj)
             => obj is Decimal other ? Compare(this, other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Decimal.");
 
         // ---- operators -----------------------------------------------------

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Collections.Generic;
 using System.Globalization;
@@ -195,7 +196,7 @@ namespace System
         }
 
         /// <summary>A new string with every <paramref name="oldValue"/> replaced, comparing ordinally; a null newValue removes them.</summary>
-        public string Replace(string oldValue, string newValue)
+        public string Replace(string oldValue, string? newValue)
         {
             CheckOldValue(oldValue);
             return ReplaceOrdinal(oldValue.All, newValue == null ? default : newValue.All);
@@ -226,7 +227,7 @@ namespace System
             return result;
         }
 
-        public string Replace(string oldValue, string newValue, StringComparison comparisonType)
+        public string Replace(string oldValue, string? newValue, StringComparison comparisonType)
         {
             if (comparisonType == StringComparison.Ordinal)
                 return Replace(oldValue, newValue);
@@ -254,7 +255,7 @@ namespace System
             return text.ToStringAndFree();
         }
 
-        public string Replace(string oldValue, string newValue, bool ignoreCase, CultureInfo culture)
+        public string Replace(string oldValue, string? newValue, bool ignoreCase, CultureInfo culture)
         {
             if (culture == null)
                 return Replace(oldValue, newValue, ignoreCase ? StringComparison.CurrentCultureIgnoreCase : StringComparison.CurrentCulture);
@@ -399,9 +400,9 @@ namespace System
 
         public string[] Split(string separator, int count, StringSplitOptions options = StringSplitOptions.None) => SplitString(separator ?? Empty, null, count, options);
 
-        public string[] Split(string[] separator, StringSplitOptions options) => SplitString(null, separator, int.MaxValue, options);
+        public string[] Split(string?[] separator, StringSplitOptions options) => SplitString(null, separator, int.MaxValue, options);
 
-        public string[] Split(string[] separator, int count, StringSplitOptions options) => SplitString(null, separator, count, options);
+        public string[] Split(string?[] separator, int count, StringSplitOptions options) => SplitString(null, separator, count, options);
 
         private string[] SplitAny(ReadOnlySpan<char> separators, int count, StringSplitOptions options)
         {
@@ -419,7 +420,7 @@ namespace System
             return SplitCore(ref any, count, options);
         }
 
-        private string[] SplitString(string separator, string[] separators, int count, StringSplitOptions options)
+        private string[] SplitString(string? separator, string?[]? separators, int count, StringSplitOptions options)
         {
             if (count < 0)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
@@ -458,10 +459,10 @@ namespace System
         private readonly ref struct Separators
         {
             private readonly ReadOnlySpan<char> _chars;
-            private readonly string[] _strings;
+            private readonly string?[]? _strings;
             private readonly bool _any;
 
-            internal Separators(ReadOnlySpan<char> chars, string[] strings, bool any)
+            internal Separators(ReadOnlySpan<char> chars, string?[]? strings, bool any)
             {
                 _chars = chars;
                 _strings = strings;
@@ -479,7 +480,7 @@ namespace System
                     {
                         for (int j = 0; j < _strings.Length; j++)
                         {
-                            string separator = _strings[j];
+                            string? separator = _strings[j];
                             if (IsNullOrEmpty(separator) || separator._stringLength > rest.Length - i || rest[i] != separator[0])
                                 continue;
                             if (separator._stringLength == 1 || SameChars(rest.Slice(i, separator._stringLength), separator.All))
@@ -537,7 +538,7 @@ namespace System
 
         // .NET's SplitWithPostProcessing: fills parts (or, when it is null,
         // only counts them) and returns how many there are.
-        private int SplitWithOptions(ref Separators separators, int count, StringSplitOptions options, string[] parts)
+        private int SplitWithOptions(ref Separators separators, int count, StringSplitOptions options, string[]? parts)
         {
             bool trim = (options & StringSplitOptions.TrimEntries) != 0;
             bool removeEmpty = (options & StringSplitOptions.RemoveEmptyEntries) != 0;
@@ -600,40 +601,40 @@ namespace System
         // ---- Join ----
 
         /// <summary>The strings with <paramref name="separator"/> between them; a null one counts as empty.</summary>
-        public static unsafe string Join(char separator, params string[] value)
+        public static unsafe string Join(char separator, params string?[] value)
         {
             if (value == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'value')");
             return JoinStrings(new ReadOnlySpan<char>(&separator, 1), value);
         }
 
-        public static unsafe string Join(char separator, params ReadOnlySpan<string> value) => JoinStrings(new ReadOnlySpan<char>(&separator, 1), value);
+        public static unsafe string Join(char separator, params ReadOnlySpan<string?> value) => JoinStrings(new ReadOnlySpan<char>(&separator, 1), value);
 
-        public static string Join(string separator, params string[] value)
+        public static string Join(string? separator, params string?[] value)
         {
             if (value == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'value')");
             return JoinStrings(TextOf(separator), value);
         }
 
-        public static string Join(string separator, params ReadOnlySpan<string> value) => JoinStrings(TextOf(separator), value);
+        public static string Join(string? separator, params ReadOnlySpan<string?> value) => JoinStrings(TextOf(separator), value);
 
-        public static unsafe string Join(char separator, string[] value, int startIndex, int count)
+        public static unsafe string Join(char separator, string?[] value, int startIndex, int count)
             => JoinStrings(new ReadOnlySpan<char>(&separator, 1), value, startIndex, count);
 
-        public static string Join(string separator, string[] value, int startIndex, int count)
+        public static string Join(string? separator, string?[] value, int startIndex, int count)
             => JoinStrings(TextOf(separator), value, startIndex, count);
 
-        public static string Join(string separator, IEnumerable<string> values)
+        public static string Join(string? separator, IEnumerable<string?> values)
         {
             if (values == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'values')");
             if (values is string[] array)
                 return JoinStrings(TextOf(separator), array);
-            using IEnumerator<string> e = values.GetEnumerator();
+            using IEnumerator<string?> e = values.GetEnumerator();
             if (!e.MoveNext())
                 return Empty;
-            string first = e.Current;
+            string? first = e.Current;
             if (!e.MoveNext())
                 return first ?? Empty;
             Span<char> start = stackalloc char[128];
@@ -648,29 +649,29 @@ namespace System
             return text.ToStringAndFree();
         }
 
-        public static unsafe string Join(char separator, params object[] values)
+        public static unsafe string Join(char separator, params object?[] values)
         {
             if (values == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'values')");
             return JoinObjects(new ReadOnlySpan<char>(&separator, 1), values);
         }
 
-        public static unsafe string Join(char separator, params ReadOnlySpan<object> values) => JoinObjects(new ReadOnlySpan<char>(&separator, 1), values);
+        public static unsafe string Join(char separator, params ReadOnlySpan<object?> values) => JoinObjects(new ReadOnlySpan<char>(&separator, 1), values);
 
-        public static string Join(string separator, params object[] values)
+        public static string Join(string? separator, params object?[] values)
         {
             if (values == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'values')");
             return JoinObjects(TextOf(separator), values);
         }
 
-        public static string Join(string separator, params ReadOnlySpan<object> values) => JoinObjects(TextOf(separator), values);
+        public static string Join(string? separator, params ReadOnlySpan<object?> values) => JoinObjects(TextOf(separator), values);
 
         public static unsafe string Join<T>(char separator, IEnumerable<T> values) => JoinEnumerable(new ReadOnlySpan<char>(&separator, 1), values);
 
-        public static string Join<T>(string separator, IEnumerable<T> values) => JoinEnumerable(TextOf(separator), values);
+        public static string Join<T>(string? separator, IEnumerable<T> values) => JoinEnumerable(TextOf(separator), values);
 
-        private static string JoinStrings(ReadOnlySpan<char> separator, string[] value, int startIndex, int count)
+        private static string JoinStrings(ReadOnlySpan<char> separator, string?[] value, int startIndex, int count)
         {
             if (value == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'value')");
@@ -680,16 +681,16 @@ namespace System
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'count')");
             if (startIndex > value.Length - count)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'startIndex')");
-            return JoinStrings(separator, new ReadOnlySpan<string>(value, startIndex, count));
+            return JoinStrings(separator, new ReadOnlySpan<string?>(value, startIndex, count));
         }
 
-        private static string JoinStrings(ReadOnlySpan<char> separator, ReadOnlySpan<string> values)
+        private static string JoinStrings(ReadOnlySpan<char> separator, ReadOnlySpan<string?> values)
         {
             if (values.Length <= 1)
                 return values.IsEmpty ? Empty : values[0] ?? Empty;
             long total = (long)separator.Length * (values.Length - 1);
             for (int i = 0; i < values.Length; i++)
-                total += values[i] == null ? 0 : values[i]._stringLength;
+                total += LengthOf(values[i]);
             int length = ResultLength(total);
             if (length == 0)
                 return Empty;
@@ -710,11 +711,11 @@ namespace System
             return result;
         }
 
-        private static string JoinObjects(ReadOnlySpan<char> separator, ReadOnlySpan<object> values)
+        private static string JoinObjects(ReadOnlySpan<char> separator, ReadOnlySpan<object?> values)
         {
             if (values.IsEmpty)
                 return Empty;
-            string first = values[0]?.ToString();
+            string? first = values[0]?.ToString();
             if (values.Length == 1)
                 return first ?? Empty;
             Span<char> start = stackalloc char[128];
@@ -735,7 +736,7 @@ namespace System
             using IEnumerator<T> e = values.GetEnumerator();
             if (!e.MoveNext())
                 return Empty;
-            string first = e.Current?.ToString();
+            string? first = e.Current?.ToString();
             if (!e.MoveNext())
                 return first ?? Empty;
             Span<char> start = stackalloc char[128];
@@ -752,22 +753,22 @@ namespace System
 
         // ---- Concat (the overloads String.cs doesn't have) ----
 
-        public static string Concat(object arg0) => arg0?.ToString() ?? Empty;
+        public static string Concat(object? arg0) => arg0?.ToString() ?? Empty;
 
-        public static string Concat(object arg0, object arg1) => Concat(arg0?.ToString(), arg1?.ToString());
+        public static string Concat(object? arg0, object? arg1) => Concat(arg0?.ToString(), arg1?.ToString());
 
-        public static string Concat(object arg0, object arg1, object arg2) => Concat(arg0?.ToString(), arg1?.ToString(), arg2?.ToString());
+        public static string Concat(object? arg0, object? arg1, object? arg2) => Concat(arg0?.ToString(), arg1?.ToString(), arg2?.ToString());
 
         public static string Concat(params object[] args)
         {
             if (args == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'args')");
-            return Concat(new ReadOnlySpan<object>(args));
+            return Concat(new ReadOnlySpan<object?>(args));
         }
 
-        public static string Concat(params ReadOnlySpan<object> args) => JoinObjects(default, args);
+        public static string Concat(params ReadOnlySpan<object?> args) => JoinObjects(default, args);
 
-        public static string Concat(IEnumerable<string> values)
+        public static string Concat(IEnumerable<string?> values)
         {
             if (values == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'values')");
@@ -776,7 +777,7 @@ namespace System
 
         public static string Concat<T>(IEnumerable<T> values) => JoinEnumerable(default, values);
 
-        public static string Concat(params ReadOnlySpan<string> values) => JoinStrings(default, values);
+        public static string Concat(params ReadOnlySpan<string?> values) => JoinStrings(default, values);
 
         public static string Concat(ReadOnlySpan<char> str0, ReadOnlySpan<char> str1) => Concat(str0, str1, default, default);
 
@@ -811,7 +812,7 @@ namespace System
             return index + chars.Length;
         }
 
-        private static ReadOnlySpan<char> TextOf(string text) => text == null ? default : text.All;
+        private static ReadOnlySpan<char> TextOf(string? text) => text == null ? default : text.All;
 
         // A new string's length, checked: past int.MaxValue chars no string
         // can be made: .NET throws OutOfMemoryException, which a Catch.Run

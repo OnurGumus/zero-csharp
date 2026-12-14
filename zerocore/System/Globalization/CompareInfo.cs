@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 namespace System
 {
@@ -41,7 +42,7 @@ namespace System.Globalization
             | CompareOptions.IgnoreSymbols | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth;
         private const CompareOptions CompareOnlyOptions = CompareOptions.NumericOrdering | CompareOptions.StringSort;
 
-        private static CompareInfo s_invariant;
+        private static CompareInfo? s_invariant;
 
         private readonly string _name = "";
         private readonly int _lcid = CultureInfo.LocaleInvariant;
@@ -50,7 +51,7 @@ namespace System.Globalization
 
         // How a named culture sorts (Collator), or null: the invariant
         // culture compares ordinally.
-        private readonly Linguistic _linguistic;
+        private readonly Linguistic? _linguistic;
 
         internal CompareInfo(string name, int lcid, Linguistic linguistic)
         {
@@ -81,7 +82,7 @@ namespace System.Globalization
         public string Name => _name;
         public int LCID => _lcid;
         public override string ToString() => "CompareInfo - " + _name;
-        public override bool Equals(object value) => value is CompareInfo other && other._name == _name;
+        public override bool Equals(object? value) => value is CompareInfo other && other._name == _name;
         public override int GetHashCode() => _name.GetHashCode();
 
         // In invariant mode every non-empty text sorts.
@@ -113,10 +114,10 @@ namespace System.Globalization
 
         // ---- Compare ----
 
-        public int Compare(string string1, string string2) => Compare(string1, string2, CompareOptions.None);
+        public int Compare(string? string1, string? string2) => Compare(string1, string2, CompareOptions.None);
 
         // A null string comes first (after the options are checked).
-        public int Compare(string string1, string string2, CompareOptions options)
+        public int Compare(string? string1, string? string2, CompareOptions options)
         {
             bool ignoreCase = IgnoreCase(options, Use.Compare);
             if (string1 == null)
@@ -132,21 +133,21 @@ namespace System.Globalization
         private int Compare(ReadOnlySpan<char> a, ReadOnlySpan<char> b, CompareOptions options, bool ignoreCase)
         {
             if (Linguistic(options))
-                return _linguistic.Compare(a, b, options);
+                return _linguistic!.Compare(a, b, options);
             return ignoreCase ? TextCasing.CompareIgnoreCase(a, b) : TextCasing.CompareOrdinal(a, b);
         }
 
-        public int Compare(string string1, int offset1, string string2, int offset2)
+        public int Compare(string? string1, int offset1, string? string2, int offset2)
             => Compare(string1, offset1, string2, offset2, CompareOptions.None);
 
-        public int Compare(string string1, int offset1, string string2, int offset2, CompareOptions options)
+        public int Compare(string? string1, int offset1, string? string2, int offset2, CompareOptions options)
             => Compare(string1, offset1, string1 == null ? 0 : string1.Length - offset1,
                 string2, offset2, string2 == null ? 0 : string2.Length - offset2, options);
 
-        public int Compare(string string1, int offset1, int length1, string string2, int offset2, int length2)
+        public int Compare(string? string1, int offset1, int length1, string? string2, int offset2, int length2)
             => Compare(string1, offset1, length1, string2, offset2, length2, CompareOptions.None);
 
-        public int Compare(string string1, int offset1, int length1, string string2, int offset2, int length2, CompareOptions options)
+        public int Compare(string? string1, int offset1, int length1, string? string2, int offset2, int length2, CompareOptions options)
         {
             if (!Fits(string1, offset1, length1) || !Fits(string2, offset2, length2))
                 ThrowRange(string1, offset1, length1, offset2, length2);
@@ -158,10 +159,10 @@ namespace System.Globalization
             return Compare(Number.AsSpan(string1).Slice(offset1, length1), Number.AsSpan(string2).Slice(offset2, length2), options, ignoreCase);
         }
 
-        private static bool Fits(string s, int offset, int length)
+        private static bool Fits(string? s, int offset, int length)
             => s == null ? offset == 0 && length == 0 : (uint)offset <= (uint)s.Length && (uint)length <= (uint)(s.Length - offset);
 
-        private static void ThrowRange(string string1, int offset1, int length1, int offset2, int length2)
+        private static void ThrowRange(string? string1, int offset1, int length1, int offset2, int length2)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(length1, "length1");
             ArgumentOutOfRangeException.ThrowIfNegative(length2, "length2");
@@ -192,7 +193,7 @@ namespace System.Globalization
                 return true;
             bool ignoreCase = IgnoreCase(options, Use.Affix);
             if (Linguistic(options))
-                return _linguistic.Find(source, prefix, options, Search.Prefix, out _) >= 0;
+                return _linguistic!.Find(source, prefix, options, Search.Prefix, out _) >= 0;
             return TextCasing.StartsWith(source, prefix, ignoreCase);
         }
 
@@ -213,7 +214,7 @@ namespace System.Globalization
                 return true;
             bool ignoreCase = IgnoreCase(options, Use.Affix);
             if (Linguistic(options))
-                return _linguistic.Find(source, suffix, options, Search.Suffix, out _) >= 0;
+                return _linguistic!.Find(source, suffix, options, Search.Suffix, out _) >= 0;
             return TextCasing.EndsWith(source, suffix, ignoreCase);
         }
 
@@ -257,7 +258,7 @@ namespace System.Globalization
         {
             bool ignoreCase = IgnoreCase(options, Use.Search);
             if (Linguistic(options) && value.Length != 0)
-                return _linguistic.Find(source, value, options, Search.First, out matchLength);
+                return _linguistic!.Find(source, value, options, Search.First, out matchLength);
             int found = TextCasing.IndexOf(source, value, ignoreCase);
             matchLength = found < 0 ? 0 : value.Length;
             return found;
@@ -360,7 +361,7 @@ namespace System.Globalization
         {
             bool ignoreCase = IgnoreCase(options, Use.Search);
             if (Linguistic(options) && value.Length != 0)
-                return _linguistic.Find(source, value, options, Search.Last, out matchLength);
+                return _linguistic!.Find(source, value, options, Search.Last, out matchLength);
             int found = TextCasing.LastIndexOf(source, value, ignoreCase);
             matchLength = found < 0 ? 0 : value.Length;
             return found;
@@ -385,7 +386,7 @@ namespace System.Globalization
         {
             bool ignoreCase = IgnoreCase(options, Use.Compare);
             if (Linguistic(options))
-                return _linguistic.GetHashCode(source, options);
+                return _linguistic!.GetHashCode(source, options);
             return TextCasing.GetHashCode(source, ignoreCase);
         }
     }

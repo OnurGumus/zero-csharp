@@ -42,7 +42,7 @@ public static class Program
         }
     }
 
-    static void Same(string name, string expected, string actual) =>
+    static void Same(string name, string expected, string? actual) =>
         Check($"{name}: expected {expected}, got {actual}", expected == actual);
 
     // What a writer wrote, as text.

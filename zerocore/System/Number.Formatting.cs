@@ -20,6 +20,7 @@
 // This file uses nothing but Span and FormatException, so scripts/
 // format-check compiles it against real .NET as well.
 
+#nullable enable annotations
 using System.Globalization;
 
 namespace System
@@ -36,7 +37,7 @@ namespace System
             private readonly int _capacity;
             public int Length;
             // Symbols of your own, or null for the invariant culture's.
-            public NumberFormatInfo Info;
+            public NumberFormatInfo? Info;
 
             public Sink(char* chars, int capacity)
             {
@@ -672,7 +673,7 @@ namespace System
         {
             if (s.Info != null)
             {
-                s_culture.NonFinite(nan, negative, ref s);
+                s_culture!.NonFinite(nan, negative, ref s);
                 return;
             }
             if (nan)

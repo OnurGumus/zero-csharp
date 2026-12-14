@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Numerics
 {
     // A vector of 2 floats with .NET's members. A plain struct: .NET
@@ -134,7 +135,7 @@ namespace System.Numerics
 
         // NaN equals NaN here, unlike with ==, as in .NET.
         public readonly bool Equals(Vector2 other) => X.Equals(other.X) && Y.Equals(other.Y);
-        public override readonly bool Equals(object obj) => obj is Vector2 other && Equals(other);
+        public override readonly bool Equals(object? obj) => obj is Vector2 other && Equals(other);
         public override readonly int GetHashCode() => HashCode.Combine(X, Y);
 
         // .NET's format: <1, 2>.

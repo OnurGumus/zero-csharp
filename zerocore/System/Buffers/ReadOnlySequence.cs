@@ -1,12 +1,13 @@
+#nullable enable annotations
 namespace System
 {
-    public readonly struct SequencePosition(object value, int integer) : IEquatable<SequencePosition>
+    public readonly struct SequencePosition(object? value, int integer) : IEquatable<SequencePosition>
     {
-        public object GetObject() => value;
+        public object? GetObject() => value;
         public int GetInteger() => integer;
         public bool Equals(SequencePosition other) =>
             value == other.GetObject() && integer == other.GetInteger();
-        public override bool Equals(object obj) => obj is SequencePosition p && Equals(p);
+        public override bool Equals(object? obj) => obj is SequencePosition p && Equals(p);
         public override int GetHashCode() => (value?.GetHashCode() ?? 0) ^ integer;
     }
 }
@@ -16,7 +17,7 @@ namespace System.Buffers
     public abstract class ReadOnlySequenceSegment<T>
     {
         public ReadOnlyMemory<T> Memory { get; protected set; }
-        public ReadOnlySequenceSegment<T> Next { get; protected set; }
+        public ReadOnlySequenceSegment<T>? Next { get; protected set; }
         public long RunningIndex { get; protected set; }
     }
 
@@ -35,7 +36,7 @@ namespace System.Buffers
         public ReadOnlySequence(ReadOnlyMemory<T> memory)
         {
             _memory = memory;
-            object owner = (object)memory._array ?? memory._text;
+            object? owner = (object?)memory._array ?? memory._text;
             Start = new SequencePosition(owner, memory._index);
             End = new SequencePosition(owner, memory._index + memory.Length);
         }
@@ -80,7 +81,7 @@ namespace System.Buffers
 
         public bool TryGet(ref SequencePosition position, out ReadOnlyMemory<T> memory, bool advance = true)
         {
-            object owner = position.GetObject();
+            object? owner = position.GetObject();
             if (owner == null) { memory = default; return false; }
             int at = position.GetInteger();
             SequencePosition next = default;
@@ -105,7 +106,7 @@ namespace System.Buffers
                 throw new ArgumentOutOfRangeException(nameof(offset));
             while (origin.GetObject() != End.GetObject())
             {
-                var segment = (ReadOnlySequenceSegment<T>)origin.GetObject();
+                var segment = (ReadOnlySequenceSegment<T>)origin.GetObject()!;
                 int available = segment.Memory.Length - origin.GetInteger();
                 if (offset < available) break;
                 offset -= available;
@@ -124,7 +125,7 @@ namespace System.Buffers
             if (GetOffset(start) > GetOffset(end)) throw new ArgumentOutOfRangeException(nameof(start));
             if (start.GetObject() is ReadOnlySequenceSegment<T> segment)
                 return new ReadOnlySequence<T>(segment, start.GetInteger(),
-                    (ReadOnlySequenceSegment<T>)end.GetObject(), end.GetInteger());
+                    (ReadOnlySequenceSegment<T>)end.GetObject()!, end.GetInteger());
             return new ReadOnlySequence<T>(_memory.Slice(start.GetInteger() - Start.GetInteger(),
                 end.GetInteger() - start.GetInteger()));
         }

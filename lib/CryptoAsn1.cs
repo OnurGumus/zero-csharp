@@ -7,6 +7,7 @@
 // the end. Only what certificates use is accepted: definite lengths,
 // minimal encodings, tag numbers below 31 and lengths below 16 MB.
 
+#nullable enable annotations
 using System;
 
 namespace System.Security.Cryptography;
@@ -256,7 +257,7 @@ internal ref struct DerReader
     /// An encoded OBJECT IDENTIFIER's dotted form ("1.2.840.10045.2.1"), or null
     /// if the encoding is malformed.
     /// </summary>
-    internal static string OidToString(ReadOnlySpan<byte> encoded)
+    internal static string? OidToString(ReadOnlySpan<byte> encoded)
     {
         if (encoded.IsEmpty || (encoded[encoded.Length - 1] & 0x80) != 0)
             return null;
@@ -312,7 +313,7 @@ internal ref struct DerReader
     /// <summary>
     /// A dotted OID's DER contents, or null if <paramref name="dotted"/> isn't one.
     /// </summary>
-    internal static byte[] OidFromString(string dotted)
+    internal static byte[]? OidFromString(string dotted)
     {
         if (dotted == null)
             return null;
@@ -367,16 +368,16 @@ internal ref struct DerReader
 public sealed class Oid
 {
     /// <summary>The dotted form, such as "1.3.6.1.5.5.7.3.1".</summary>
-    public string Value { get; set; }
+    public string? Value { get; set; }
 
     /// <summary>A name for it, such as "Server Authentication", or null.</summary>
-    public string FriendlyName { get; set; }
+    public string? FriendlyName { get; set; }
 
     public Oid() { }
 
     public Oid(string oid) { Value = oid; }
 
-    public Oid(string value, string friendlyName)
+    public Oid(string? value, string? friendlyName)
     {
         Value = value;
         FriendlyName = friendlyName;

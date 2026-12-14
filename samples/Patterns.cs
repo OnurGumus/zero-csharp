@@ -53,7 +53,7 @@ public static class Program
             out Regex deep, out _, out _)
             && deep.IsMatch("a") && deep.IsMatch("b") && !deep.IsMatch("c");
         bool refused = !Regex.TryCreate(s_arena, pattern.AsSpan().Slice(0, unclosed),
-            RegexOptions.None, out _, out string error, out int at)
+            RegexOptions.None, out _, out string? error, out int at)
             && error == "missing )" && at == 5 * (s_depth - 1);
         return (ok ? 1 : 0) + (refused ? 2 : 0);
     });
@@ -66,7 +66,7 @@ public static class Program
     // R(pattern).Replace, checked against what .NET gives.
     static bool Replaced(string pattern, string input, string replacement, string expected, int count = -1)
     {
-        string actual = R(pattern).Replace(s_arena, input, replacement, count);
+        string? actual = R(pattern).Replace(s_arena, input, replacement, count);
         if (actual != expected)
             Console.WriteLine($"  {pattern} on {input} with {replacement}: {actual}, not {expected}");
         return actual == expected;
@@ -103,7 +103,7 @@ public static class Program
 
     static bool Refused(string pattern, string reason, int position)
     {
-        bool ok = !Regex.TryCreate(s_arena, pattern, RegexOptions.None, out _, out string error, out int at);
+        bool ok = !Regex.TryCreate(s_arena, pattern, RegexOptions.None, out _, out string? error, out int at);
         if (ok && (error != reason || at != position))
             Console.WriteLine($"  {pattern}: \"{error}\" at {at}");
         return ok && error == reason && at == position;
@@ -195,7 +195,7 @@ public static class Program
 
         // docs:errors
         bool valid = Regex.TryCreate(arena, "(abc", RegexOptions.None,
-            out Regex _, out string error, out int position);
+            out Regex _, out string? error, out int position);
         Check("TryCreate gives the reason",
             !valid && error == "missing )" && position == 0);
         // docs:end
@@ -232,7 +232,7 @@ public static class Program
         Section("cost");
 
         // docs:replace
-        string swapped = date.Replace(arena,
+        string? swapped = date.Replace(arena,
             "on 2026-11-25 and 2025-01-02", "$3/$2/$1");
         // "on 25/11/2026 and 02/01/2025"
         // docs:end
@@ -249,7 +249,7 @@ public static class Program
         Check("empty matches", Replaced("x*", "abc", "-", "-a-b-c-") && Replaced("a*", "baaa", "<$&>", "<>b<aaa><>"));
         Check("a count", Replaced(@"\d", "1 2 3 4", "#", "# # 3 4", 2) && Replaced(@"\d", "1 2", "#", "1 2", 0));
         // docs:evaluator-use
-        string doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
+        string? doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
         // docs:end
         Check("an evaluator", doubled == "6 apples, 24 pears");
         int scratchLength = Arena.Scratch(static (scoped ScratchScope scratch) =>
@@ -278,7 +278,7 @@ public static class Program
         Regex stamp = R(@"(?<year>\d{4})-(?<month>\d\d)");
         RegexMatch when = stamp.Match("since 2026-11");
         ReadOnlySpan<char> year = when.Groups["year"].Value;     // "2026"
-        string swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
+        string? swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
         // docs:end
         Check("by name", Is(year, "2026") && Is(when.Groups["month"].Value, "11") && !when.Groups["day"].Success);
         Check("${name}", swappedNamed == "11/2026"

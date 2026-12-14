@@ -27,8 +27,8 @@ public sealed class Failure : Exception
 
 public sealed class Turn
 {
-    public Failure Thrown;
-    public Exception Caught;
+    public Failure? Thrown;
+    public Exception? Caught;
 }
 
 public static class Program
@@ -60,9 +60,11 @@ public static class Program
         exception.Value = -1;
     }
 
-    static bool ValidTrace(Exception exception)
+    static bool ValidTrace(Exception? exception)
     {
-        string trace = exception.StackTrace;
+        if (exception == null)
+            return false;
+        string? trace = exception.StackTrace;
 #if ZERO_DOTNET
         return trace != null && trace.Contains(nameof(ThrowDeep));
 #else
@@ -118,7 +120,7 @@ public static class Program
         Arena arena = Arena.Create(4096);
         Failure other = new Failure(7);
         var state = (Exception: other, Memory: arena);
-        Exception caught = Catch.Run(ref state,
+        Exception? caught = Catch.Run(ref state,
             static (ref (Failure Exception, Arena Memory) s) =>
             {
                 unsafe
@@ -140,7 +142,7 @@ public static class Program
             using (arena.AllocateObjectsHere())
                 other = new Failure(9);
         }
-        Exception caught = Catch.Run(ref other,
+        Exception? caught = Catch.Run(ref other,
             static (ref Failure e) => ThrowDeep(e, 1));
         bool ok = caught == other && other.Value == 9 && ValidTrace(caught);
         unsafe { arena.Destroy(); }
@@ -150,7 +152,7 @@ public static class Program
     static bool DeepTrace()
     {
         Failure other = new Failure(10);
-        Exception caught = Catch.Run(ref other,
+        Exception? caught = Catch.Run(ref other,
             static (ref Failure e) => ThrowDeep(e, 40));
         return ValidTrace(caught);
     }
@@ -167,7 +169,7 @@ public static class Program
                 turn.Caught = Catch.Run(ref turn, static (ref Turn t) =>
                 {
                     Fiber.Yield();
-                    ThrowDeep(t.Thrown, 2);
+                    ThrowDeep(t.Thrown!, 2);
                 });
             }, stackSize: Fiber.MinStackSize);
         Fiber.Run();
@@ -190,7 +192,7 @@ public static class Program
 #else
         unsafe { *__errno_location() = 1234; }
         Failure e = new Failure(11);
-        Exception caught = Catch.Run(ref e,
+        Exception? caught = Catch.Run(ref e,
             static (ref Failure inner) => ThrowDeep(inner, 2));
         unsafe { return caught == e && *__errno_location() == 1234; }
 #endif
@@ -221,7 +223,7 @@ public static class Program
         CatchAction<Failure> body = static (ref Failure e) => ThrowDeep(e, 3);
         Catch.Run(ref failure, static (ref Failure e) => { });
         long before = GC.GetTotalAllocatedBytes();
-        Exception caught = Catch.Run(ref failure, body);
+        Exception? caught = Catch.Run(ref failure, body);
 #if ZERO_DOTNET
         Check("capture does not allocate", caught == failure);
 #else
@@ -230,7 +232,7 @@ public static class Program
 #endif
         Check("the throw's trace and subclass fields",
             caught == failure && failure.Value == 42 && ValidTrace(caught));
-        string first = caught.StackTrace;
+        string? first = caught!.StackTrace;
         Check("repeated reads keep the trace", caught.StackTrace == first);
         if (args.Length != 0 && args[0] == "trace" && first != null)
             Console.WriteLine(first);
@@ -245,15 +247,15 @@ public static class Program
         caught = Catch.Run(ref failure, static (ref Failure e) =>
         {
             throw Catch.Run(ref e,
-                static (ref Failure inner) => ThrowDeep(inner, 1));
+                static (ref Failure inner) => ThrowDeep(inner, 1))!;
         });
         // As .NET's throw e: the trace is the new throw's, not the first.
-        string again = caught.StackTrace;
+        string? again = caught!.StackTrace;
         Check("throwing again records the new throw", caught == failure
             && (TraceSupported ? again != null && again != first
                 : again == null));
 
-        Exception nullThrown = Catch.Run(static () => throw null);
+        Exception? nullThrown = Catch.Run(static () => throw null!);
         Check("throw null records a trace",
             nullThrown is NullReferenceException
             && (nullThrown.StackTrace != null) == TraceSupported);

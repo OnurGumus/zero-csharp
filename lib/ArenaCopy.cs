@@ -31,6 +31,7 @@
 // objects aren't in arenas, the collector frees what nothing reaches, and
 // CopyOut returns the value itself.
 
+#nullable enable annotations
 #if !ZERO_DOTNET
 using System;
 using Internal.Runtime;
@@ -68,7 +69,8 @@ public partial struct Arena
     /// On .NET, where objects aren't in arenas, it returns
     /// <paramref name="root"/>.
     /// </summary>
-    public T CopyOut<T>(T root) where T : class
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(root))]
+    public T? CopyOut<T>(T? root) where T : class
     {
 #if ZERO_DOTNET
         return root;

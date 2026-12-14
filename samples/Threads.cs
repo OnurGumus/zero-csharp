@@ -18,7 +18,7 @@ namespace ThreadsSample;
 public static class PerThread
 {
     [ThreadStatic] public static int Index;
-    [ThreadStatic] public static string Name;
+    [ThreadStatic] public static string? Name;
 }
 // docs:end
 
@@ -69,8 +69,8 @@ public static class Program
 
     sealed class Reads
     {
-        public string Long, Short; // two variables' values, read before
-        public string LongName, ShortName;
+        public string? Long, Short; // two variables' values, read before
+        public string? LongName, ShortName;
         public int Rounds, Wrong;
     }
 
@@ -94,8 +94,8 @@ public static class Program
         });
         Parallel.For(0, 8, reads, static (r, part) =>
         {
-            string name = part % 2 == 0 ? r.LongName : r.ShortName;
-            string expected = part % 2 == 0 ? r.Long : r.Short;
+            string? name = part % 2 == 0 ? r.LongName : r.ShortName;
+            string? expected = part % 2 == 0 ? r.Long : r.Short;
             // The values go into an arena, emptied after each read.
             Arena arena = Arena.Create(4096);
             Arena.ObjectScope objects;
@@ -106,7 +106,7 @@ public static class Program
                 Arena.Mark mark = arena.Save();
                 for (int i = 0; i < r.Rounds; i++)
                 {
-                    if (Environment.GetEnvironmentVariable(name) != expected)
+                    if (Environment.GetEnvironmentVariable(name!) != expected)
                         Interlocked.Increment(ref r.Wrong);
                     unsafe { arena.Restore(mark); } // SAFETY: see above.
                 }

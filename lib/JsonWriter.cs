@@ -12,6 +12,7 @@
 // when it wouldn't (a value in an object with no property name before it, an
 // end with no matching start, a second value at the top level).
 
+#nullable enable annotations
 using System;
 using System.Buffers;
 using System.Buffers.Text;
@@ -25,24 +26,24 @@ namespace System.Text.Json
     /// <summary>Writes JSON text as UTF-8 to a Stream or an IBufferWriter&lt;byte&gt;.</summary>
     public sealed class Utf8JsonWriter : IDisposable
     {
-        private IBufferWriter<byte> _output;
-        private Stream _stream;
+        private IBufferWriter<byte>? _output;
+        private Stream? _stream;
         private JsonWriterOptions _options;
-        private JavaScriptEncoder _encoder;
+        private JavaScriptEncoder? _encoder;
         private int _maxDepth;
         private bool _indented;
         private bool _validate;
-        private byte[] _newLine;
+        private byte[]? _newLine;
         private byte _indentByte;
         private int _indentSize;
 
-        private byte[] _buffer;
+        private byte[]? _buffer;
         private int _pending;
         private long _committed;
 
         private int _depth;
         private ulong _kinds;     // bit d-1 set: the container at depth d is an object
-        private byte[] _deepKinds; // the same past depth 64
+        private byte[]? _deepKinds; // the same past depth 64
         private bool _inObject;
         private bool _commaNeeded;
         private JsonTokenType _tokenType;
@@ -102,7 +103,7 @@ namespace System.Text.Json
                 }
                 else
                 {
-                    Span<byte> space = _output.GetSpan(_pending);
+                    Span<byte> space = _output!.GetSpan(_pending);
                     new ReadOnlySpan<byte>(_buffer, 0, _pending).CopyTo(space);
                     _output.Advance(_pending);
                 }
@@ -282,7 +283,7 @@ namespace System.Text.Json
             else if (_depth <= 64)
                 _inObject = (_kinds & (1UL << (_depth - 1))) != 0;
             else
-                _inObject = _deepKinds[_depth - 1 - 64] != 0;
+                _inObject = _deepKinds![_depth - 1 - 64] != 0;
         }
 
         // Throws, with .NET's message, if a value (or the start of an object or
@@ -823,7 +824,7 @@ namespace System.Text.Json
         // One BMP character, escaped as the encoder wants it.
         private void WriteChar(char c)
         {
-            if (!_encoder.MustEscape(c))
+            if (!_encoder!.MustEscape(c))
             {
                 WriteCodePoint(c);
                 return;

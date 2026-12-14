@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime;
@@ -15,7 +16,7 @@ namespace System
     // IEnumerable<char>, as in .NET (F# passes strings to Seq functions this
     // way); C#'s foreach over a string stays an indexed loop.
 #pragma warning disable CS0660, CS0661
-    public sealed unsafe partial class String : IEquatable<string>, IComparable<string>, IComparable, IEnumerable<char>
+    public sealed unsafe partial class String : IEquatable<string?>, IComparable<string?>, IComparable, IEnumerable<char>
 #pragma warning restore CS0660, CS0661
     {
         // The compiler finds these two fields by name, to lay out string literals.
@@ -39,13 +40,13 @@ namespace System
         // For `fixed (char* p = text)`.
         public ref readonly char GetPinnableReference() => ref _firstChar;
 
-        public static bool IsNullOrEmpty(string value) => value == null || value._stringLength == 0;
+        public static bool IsNullOrEmpty([System.Diagnostics.CodeAnalysis.NotNullWhen(false)] string? value) => value == null || value._stringLength == 0;
 
-        public static bool Equals(string a, string b)
+        public static bool Equals(string? a, string? b)
         {
-            if ((object)a == (object)b)
+            if ((object?)a == (object?)b)
                 return true;
-            if ((object)a == null || (object)b == null || a._stringLength != b._stringLength)
+            if ((object?)a == null || (object?)b == null || a._stringLength != b._stringLength)
                 return false;
             ref char x = ref a._firstChar;
             ref char y = ref b._firstChar;
@@ -57,21 +58,21 @@ namespace System
             return true;
         }
 
-        public bool Equals(string other) => Equals(this, other);
+        public bool Equals(string? other) => Equals(this, other);
 
         // With the current culture's rules, as in .NET. Until a program sets
         // CurrentCulture that's the invariant culture's, which here is
         // ordinal (.NET's invariant mode): "B" goes before "a" ('B' is 66,
         // 'a' is 97). With a named culture, its collation: "a" before "B".
-        public int CompareTo(string other) => StringOps.Compare(this, other, StringComparison.CurrentCulture);
+        public int CompareTo(string? other) => StringOps.Compare(this, other, StringComparison.CurrentCulture);
 
-        public int CompareTo(object obj) => obj is string other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type String.");
+        public int CompareTo(object? obj) => obj is string other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type String.");
 
         // Null goes before every string, and the result is .NET's to the
         // number (see StringOps.CompareOrdinal).
-        public static int CompareOrdinal(string a, string b) => StringOps.CompareOrdinal(a, b);
+        public static int CompareOrdinal(string? a, string? b) => StringOps.CompareOrdinal(a, b);
 
-        public override bool Equals(object obj) => obj is string other && Equals(this, other);
+        public override bool Equals(object? obj) => obj is string other && Equals(this, other);
 
 #if MOS6502
         // FNV-1a over the characters. A 6502 machine has no entropy to key a
@@ -173,24 +174,24 @@ namespace System
         // "{1,8:X4}"; see Number.Formatting.cs), anything else its ToString();
         // null is empty. $"{x:F2}" compiles to this. A malformed format string
         // throws FormatException.
-        public static string Format(string format, params object[] args) => Format(null, format, args);
+        public static string Format(string format, params object?[] args) => Format(null, format, args);
 
-        public static string Format(IFormatProvider provider, string format, params object[] args)
+        public static string Format(IFormatProvider? provider, string format, params object?[] args)
         {
             if (format == null)
                 throw new ArgumentNullException(nameof(format));
             return new System.Text.StringBuilder().AppendFormat(provider, format, args).ToString();
         }
 
-        public static bool operator ==(string a, string b) => Equals(a, b);
+        public static bool operator ==(string? a, string? b) => Equals(a, b);
 
-        public static bool operator !=(string a, string b) => !Equals(a, b);
+        public static bool operator !=(string? a, string? b) => !Equals(a, b);
 
         // As .NET's: the string's characters, without a copy (null: an empty
         // span). C# converts a string to a span by itself; F# calls this, so
         // that a string can be passed where a ReadOnlySpan<char> is taken.
-        public static implicit operator ReadOnlySpan<char>(string value)
-            => value is null ? default : new ReadOnlySpan<char>(ref value._firstChar, value._stringLength);
+        public static implicit operator ReadOnlySpan<char>(string? value)
+            => value is null ? default : new ReadOnlySpan<char>(ref value!._firstChar, value._stringLength);
 
         // A new string holding a copy of these characters; text[a..b] calls it.
         // text.AsSpan(start, length) gives the same characters without a copy.
@@ -211,7 +212,7 @@ namespace System
         }
 
         // Null counts as the empty string, as in .NET.
-        public static string Concat(string a, string b)
+        public static string Concat(string? a, string? b)
         {
             string result = Allocate(LengthOf(a) + LengthOf(b));
             int at = result.Put(a, 0);
@@ -219,7 +220,7 @@ namespace System
             return result;
         }
 
-        public static string Concat(string a, string b, string c)
+        public static string Concat(string? a, string? b, string? c)
         {
             string result = Allocate(LengthOf(a) + LengthOf(b) + LengthOf(c));
             int at = result.Put(a, 0);
@@ -228,7 +229,7 @@ namespace System
             return result;
         }
 
-        public static string Concat(string a, string b, string c, string d)
+        public static string Concat(string? a, string? b, string? c, string? d)
         {
             string result = Allocate(LengthOf(a) + LengthOf(b) + LengthOf(c) + LengthOf(d));
             int at = result.Put(a, 0);
@@ -242,7 +243,7 @@ namespace System
         // the loop stops there, before more parts wrap it round to a length
         // that fits. Up to four parts (at most MaxLength each) can't wrap
         // that far.
-        public static string Concat(params string[] values)
+        public static string Concat(params string?[] values)
         {
             int length = 0;
             for (int i = 0; i < values.Length && length >= 0; i++)
@@ -254,14 +255,14 @@ namespace System
             return result;
         }
 
-        private static int LengthOf(string value) => value == null ? 0 : value._stringLength;
+        private static int LengthOf(string? value) => value == null ? 0 : value._stringLength;
 
         // Copies `value` in at `index` and returns the index after it.
-        private int Put(string value, int index)
+        private int Put(string? value, int index)
         {
             int length = LengthOf(value);
             for (int i = 0; i < length; i++)
-                Unsafe.Add(ref _firstChar, index + i) = Unsafe.Add(ref value._firstChar, i);
+                Unsafe.Add(ref _firstChar, index + i) = Unsafe.Add(ref value!._firstChar, i);
             return index + length;
         }
 
@@ -305,7 +306,7 @@ namespace System
         public extern String(ReadOnlySpan<char> value);
 
         [MethodImpl(MethodImplOptions.InternalCall)]
-        public extern String(char[] value);
+        public extern String(char[]? value);
 
         [MethodImpl(MethodImplOptions.InternalCall)]
         public extern String(char[] value, int startIndex, int length);
@@ -352,7 +353,7 @@ namespace System
 
         public char Current => _text[_index];
 
-        object IEnumerator.Current => Current;
+        object? IEnumerator.Current => Current;
 
         public bool MoveNext()
         {

@@ -41,6 +41,7 @@
 // memory (Arena.Scratch), which ends the program
 // if it runs out: TryCreate's "the arena is full" is about the arena you pass.
 
+#nullable enable annotations
 using System;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -162,7 +163,7 @@ public struct Regex
     /// found at (-1 for the pattern as a whole, or for a full arena).
     /// </summary>
     public static bool TryCreate(Arena arena, ReadOnlySpan<char> pattern, RegexOptions options,
-        out Regex regex, out string error, out int errorPosition)
+        out Regex regex, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? error, out int errorPosition)
     {
         CreateState state = Compile(arena, pattern, options);
         regex = state.Regex;
@@ -186,7 +187,7 @@ public struct Regex
         public ReadOnlySpan<char> Pattern;
         public RegexOptions Options;
         public Regex Regex;
-        public string Error;
+        public string? Error;
         public int ErrorPosition;
         public bool ArenaFull;
         public RegexParseError ParseError;
@@ -214,7 +215,7 @@ public struct Regex
             return default;
         for (int i = 0; i < compiler.NameCount; i++)
         {
-            string name = Str.ToArenaString(arena, compiler.NameAt(i));
+            string? name = Str.ToArenaString(arena, compiler.NameAt(i));
             if (name == null)
                 return default;
             unsafe { names[compiler.FirstNamed + i] = Unsafe.As<string, nint>(ref name); } // SAFETY: groups slots.
@@ -278,7 +279,7 @@ public struct Regex
     /// The name of group <paramref name="number"/>, or null if it has none (or
     /// doesn't exist). .NET gives an unnamed group's number as text instead.
     /// </summary>
-    public string GroupNameFromNumber(int number)
+    public string? GroupNameFromNumber(int number)
     {
         if (_header == null)
             return null;
@@ -336,7 +337,7 @@ public struct Regex
     /// new string in <paramref name="arena"/>; the first <paramref name="count"/>
     /// matches only, if it isn't -1. Null if the arena is out of memory.
     /// </summary>
-    public string Replace(Arena arena, ReadOnlySpan<char> input, ReadOnlySpan<char> replacement, int count = -1)
+    public string? Replace(Arena arena, ReadOnlySpan<char> input, ReadOnlySpan<char> replacement, int count = -1)
     {
         StrBuilder output = StrBuilder.Create(arena, input.Length + 16);
         return Replace(output, input, replacement, count) ? output.TakeString() : null;
@@ -385,7 +386,7 @@ public struct Regex
     /// </code>
     /// Null if the arena is out of memory.
     /// </summary>
-    public string Replace(Arena arena, ReadOnlySpan<char> input, delegate*<RegexMatch, StrBuilder, void> evaluator, int count = -1)
+    public string? Replace(Arena arena, ReadOnlySpan<char> input, delegate*<RegexMatch, StrBuilder, void> evaluator, int count = -1)
     {
         StrBuilder output = StrBuilder.Create(arena, input.Length + 16);
         return Replace(output, input, evaluator, count) ? output.TakeString() : null;
@@ -1000,7 +1001,7 @@ internal ref struct RegexCompiler
     public ScratchList<Regex.CharRange> Ranges;
     public int Groups;
     public RegexOptions Options;
-    string _error;
+    string? _error;
     int _errorPosition;
 
     // Named groups: while parsing, a named group's Group is NamedBase + the
@@ -1029,7 +1030,7 @@ internal ref struct RegexCompiler
         _errorPosition = -1;
     }
 
-    public bool Run(out string error, out int position)
+    public bool Run(out string? error, out int position)
     {
         int root = Parse();
         if (_error == null && _pos < _pattern.Length)

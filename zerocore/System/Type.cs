@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime;
 using Internal.Runtime;
 
@@ -59,12 +60,12 @@ namespace System
             return result;
         }
 
-        public static bool operator ==(Type a, Type b)
-            => (object)a == (object)b || ((object)a != null && (object)b != null && a._type == b._type);
+        public static bool operator ==(Type? a, Type? b)
+            => (object?)a == (object?)b || ((object?)a != null && (object?)b != null && a._type == b._type);
 
-        public static bool operator !=(Type a, Type b) => !(a == b);
+        public static bool operator !=(Type? a, Type? b) => !(a == b);
 
-        public override bool Equals(object obj) => obj is Type other && this == other;
+        public override bool Equals(object? obj) => obj is Type other && this == other;
 
         public override int GetHashCode() => unchecked((int)(nint)_type ^ (int)((long)(nint)_type >> 32));
 

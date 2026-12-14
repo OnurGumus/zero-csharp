@@ -24,24 +24,24 @@ public static class Program
               <book id="2" year="1949"><title>1984</title></book>
             </library>
             """);
-        foreach (XElement book in doc.Root.Elements("book"))
+        foreach (XElement book in doc.Root!.Elements("book"))
         {
-            string title = book.Element("title").Value;
-            int year = (int)book.Attribute("year");
+            string title = book.Element("title")!.Value;
+            int year = (int)book.Attribute("year")!;
             Console.WriteLine($"{title}: {year}");
         }
         // docs:end
 
         // docs:change
-        XElement first = doc.Root.Element("book");
-        first.SetAttributeValue("year", 1966);
+        XElement? first = doc.Root!.Element("book");
+        first!.SetAttributeValue("year", 1966);
         first.Add(new XElement("author", "Frank Herbert"));
-        XElement second = null;
-        foreach (XElement book in doc.Root.Elements("book"))
-            if ((string)book.Attribute("id") == "2")
+        XElement? second = null;
+        foreach (XElement book in doc.Root!.Elements("book"))
+            if ((string?)book.Attribute("id") == "2")
                 second = book;
-        second.Remove();
-        doc.Root.Add(new XElement("book",
+        second!.Remove();
+        doc.Root!.Add(new XElement("book",
             new XAttribute("id", 3),
             new XElement("title", "Emma")));
         Console.WriteLine(doc);
@@ -59,21 +59,21 @@ public static class Program
 
         // Walking: descendants, ancestors, siblings, document order.
         foreach (XElement title in doc.Descendants("title"))
-            Console.WriteLine($"  {title.Value} in book {(string)title.Parent.Attribute("id")}");
-        XElement emma = null;
+            Console.WriteLine($"  {title.Value} in book {(string?)title.Parent!.Attribute("id")}");
+        XElement? emma = null;
         foreach (XElement t in doc.Descendants("title"))
             if (t.Value == "Emma")
                 emma = t;
         int ancestors = 0;
-        foreach (XElement a in emma.Ancestors())
+        foreach (XElement a in emma!.Ancestors())
             ancestors++;
-        Console.WriteLine($"ancestors {ancestors}, previous {((XElement)emma.Parent.PreviousNode)?.Attribute("id")}");
-        Console.WriteLine(XNode.CompareDocumentOrder(doc.Root.FirstNode, emma));
+        Console.WriteLine($"ancestors {ancestors}, previous {((XElement?)emma.Parent!.PreviousNode)?.Attribute("id")?.ToString()}");
+        Console.WriteLine(XNode.CompareDocumentOrder(doc.Root!.FirstNode, emma));
 
         // Values and conversions; missing ones as null.
         var data = XElement.Parse("<d n=\"42\" f=\"1.5\" b=\"true\"><m>79228162514264337593543950335</m></d>");
-        Console.WriteLine($"{(int)data.Attribute("n") + 1} {(double)data.Attribute("f") * 2} {(bool)data.Attribute("b")} {(decimal)data.Element("m")}");
-        Console.WriteLine($"{(int?)data.Attribute("missing") == null} {(string)data.Element("missing") == null}");
+        Console.WriteLine($"{(int)data.Attribute("n")! + 1} {(double)data.Attribute("f")! * 2} {(bool)data.Attribute("b")!} {(decimal)data.Element("m")!}");
+        Console.WriteLine($"{(int?)data.Attribute("missing") == null} {(string?)data.Element("missing") == null}");
 
         // Namespaces: prefixes in the document, and looking them up.
         XElement ns = XElement.Parse("<p:a xmlns:p=\"urn:p\" xmlns=\"urn:d\"><b/><p:c/></p:a>");
@@ -83,7 +83,7 @@ public static class Program
 
         // Whitespace and line info, when asked for.
         XDocument lines = XDocument.Parse("<a>\n  <b> x </b>\n</a>", LoadOptions.PreserveWhitespace | LoadOptions.SetLineInfo);
-        var info = (IXmlLineInfo)lines.Root.Element("b");
+        var info = (IXmlLineInfo)lines.Root!.Element("b")!;
         Console.WriteLine($"line {info.LineNumber}, position {info.LinePosition}, nodes {Count(lines.Root.Nodes())}");
 
         // Comments, CDATA, processing instructions, the declaration.
@@ -119,9 +119,9 @@ public static class Program
         var copy = new XElement(first);
         Console.WriteLine($"{XNode.DeepEquals(copy, first)} {copy.Parent == null}");
         var other = new XElement("holder", first);
-        Console.WriteLine($"{other.Element("book").Parent == other} {first.Parent == doc.Root}");
-        copy.Element("title").Value = "Dune Messiah";
-        Console.WriteLine($"{XNode.DeepEquals(copy, first)} {copy.Element("title").Value}");
+        Console.WriteLine($"{other.Element("book")!.Parent == other} {first.Parent == doc.Root}");
+        copy.Element("title")!.Value = "Dune Messiah";
+        Console.WriteLine($"{XNode.DeepEquals(copy, first)} {copy.Element("title")!.Value}");
     }
 
     static int Count(System.Collections.Generic.IEnumerable<XNode> nodes)

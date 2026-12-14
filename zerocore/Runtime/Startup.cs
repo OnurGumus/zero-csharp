@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime;
 using System;
 using System.Runtime;
@@ -501,7 +502,7 @@ namespace System.Runtime.CompilerServices
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
-            FiberExecution.Hooks fibers = FiberExecution.s_hooks;
+            FiberExecution.Hooks? fibers = FiberExecution.s_hooks;
             if (fibers != null)
             {
                 fibers.RunConstructor(context);
@@ -585,7 +586,7 @@ namespace System.Runtime.CompilerServices
 #if !WASI
             // The WASI host has one stack. Even an unreachable fiber hook
             // here would require a stack switch at link time.
-            FiberExecution.Hooks fibers = FiberExecution.s_hooks;
+            FiberExecution.Hooks? fibers = FiberExecution.s_hooks;
             if (fibers != null)
             {
                 fibers.RunConstructor(context);

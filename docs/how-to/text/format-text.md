@@ -133,7 +133,7 @@ else
     Console.WriteLine($"no, it's {a + b}");
     // Kept until the end, so the string is built in `keep`, not in
     // the buffer the next answer overwrites.
-    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}"));
+    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}")!);
 }
 ```
 
@@ -228,7 +228,7 @@ and 14 KB more for doubles. For hex, `Hex.Of` prints the same digits with a loop
 // Hex.Of(x, 4) prints what {x:X4} does, without .NET's
 // formatting: a negative value at its type's width, .Lower for
 // lower case, and an alignment as for any hole.
-string hex = Str.Format(arena,
+string? hex = Str.Format(arena,
     $"{Hex.Of(255, 4)}|{Hex.Of(-1)}|{Hex.Of((sbyte)-2)}|"
     + $"{Hex.Of(171).Lower}|{Hex.Of(10, 4),6}");
 Check("Hex.Of", hex == "00FF|FFFFFFFF|FE|ab|  000A");

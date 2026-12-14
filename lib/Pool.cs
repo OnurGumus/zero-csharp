@@ -28,6 +28,7 @@
 // A handle used with another pool than its own is always refused: each pool
 // gets an id of its own when it is created, and its handles carry it.
 
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -53,7 +54,7 @@ public readonly struct Handle<T> : IEquatable<Handle<T>>, IKeepsNoArgument where
     public bool Equals(Handle<T> other) => Pool == other.Pool && Index == other.Index && Generation == other.Generation;
 
     /// <summary>Whether <paramref name="obj"/> is the same handle.</summary>
-    public override bool Equals(object obj) => obj is Handle<T> other && Equals(other);
+    public override bool Equals(object? obj) => obj is Handle<T> other && Equals(other);
 
     /// <summary>A hash of the pool, slot and generation, matching Equals.</summary>
     public override int GetHashCode() => HashCode.Combine(Pool, Index, Generation);

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 
 namespace System.Text
@@ -110,7 +111,7 @@ namespace System.Text
         {
             if (name == null)
                 throw new ArgumentNullException(nameof(name));
-            Encoding found = Find(name);
+            Encoding? found = Find(name);
             if (found == null && IsUtf7Name(name))
                 throw new NotSupportedException(NoUtf7);
             if (found == null)
@@ -120,7 +121,7 @@ namespace System.Text
 
         // GetEncoding(name) without the throw: null for a name zerocore
         // doesn't have (lib/XDocument.cs keeps its default encoding then).
-        internal static Encoding Find(string name)
+        internal static Encoding? Find(string name)
         {
             if (NameIs(name, "utf-8") || NameIs(name, "unicode-1-1-utf-8") || NameIs(name, "unicode-2-0-utf-8")
                 || NameIs(name, "x-unicode-1-1-utf-8") || NameIs(name, "x-unicode-2-0-utf-8"))
@@ -400,7 +401,7 @@ namespace System.Text
 
         // Equal when they write and read the same: the same code page, byte
         // order mark and handling of invalid input.
-        public override bool Equals(object value)
+        public override bool Equals(object? value)
             => value is Encoding other && other.CodePage == CodePage && other.Preamble.Length == Preamble.Length
                 && other._throwOnInvalid == _throwOnInvalid;
 

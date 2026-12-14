@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -122,7 +123,7 @@ namespace System.Runtime
         // from several places is one place. (A loop the compiler unrolled
         // in that frame, calling the library itself, is several.)
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool Add(void* key, int kind, nuint size, string name, int libraryFrames)
+        internal static bool Add(void* key, int kind, nuint size, string? name, int libraryFrames)
         {
 #if !WASM
             if (key == null)

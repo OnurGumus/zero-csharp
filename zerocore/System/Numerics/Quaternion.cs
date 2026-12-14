@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Numerics
 {
     // A rotation in 3D, as x i + y j + z k + w, with .NET's members.
@@ -228,7 +229,7 @@ namespace System.Numerics
         public readonly bool Equals(Quaternion other) =>
             X.Equals(other.X) && Y.Equals(other.Y) && Z.Equals(other.Z) && W.Equals(other.W);
 
-        public override readonly bool Equals(object obj) => obj is Quaternion other && Equals(other);
+        public override readonly bool Equals(object? obj) => obj is Quaternion other && Equals(other);
         public override readonly int GetHashCode() => HashCode.Combine(X, Y, Z, W);
 
         // .NET's format: {X:0 Y:0 Z:0 W:1}.

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -21,25 +22,25 @@ namespace System
         bool IList.IsFixedSize => true;
         bool IList.IsReadOnly => false;
 
-        object IList.this[int index]
+        object? IList.this[int index]
         {
             get => GetItem(index);
             set => SetItem(index, value);
         }
 
-        int IList.Add(object value) => throw new NotSupportedException("Collection was of a fixed size.");
+        int IList.Add(object? value) => throw new NotSupportedException("Collection was of a fixed size.");
         void IList.Clear() => ClearItems();
-        bool IList.Contains(object value) => IndexOfItem(value) >= 0;
-        int IList.IndexOf(object value) => IndexOfItem(value);
-        void IList.Insert(int index, object value) => throw new NotSupportedException("Collection was of a fixed size.");
-        void IList.Remove(object value) => throw new NotSupportedException("Collection was of a fixed size.");
+        bool IList.Contains(object? value) => IndexOfItem(value) >= 0;
+        int IList.IndexOf(object? value) => IndexOfItem(value);
+        void IList.Insert(int index, object? value) => throw new NotSupportedException("Collection was of a fixed size.");
+        void IList.Remove(object? value) => throw new NotSupportedException("Collection was of a fixed size.");
         void IList.RemoveAt(int index) => throw new NotSupportedException("Collection was of a fixed size.");
 
         // Each element type's own (Array<T>).
         internal abstract IEnumerator GetItemEnumerator();
-        internal abstract object GetItem(int index);
-        internal abstract void SetItem(int index, object value);
-        internal abstract int IndexOfItem(object value);
+        internal abstract object? GetItem(int index);
+        internal abstract void SetItem(int index, object? value);
+        internal abstract int IndexOfItem(object? value);
         internal abstract void ClearItems();
         internal abstract void CopyItemsTo(Array destination, int index);
 
@@ -106,13 +107,13 @@ namespace System
 
         internal override IEnumerator GetItemEnumerator() => GetEnumerator();
 
-        internal override object GetItem(int index) => Items[index];
+        internal override object? GetItem(int index) => Items[index];
 
-        internal override void SetItem(int index, object value) => Items[index] = (T)value;
+        internal override void SetItem(int index, object? value) => Items[index] = (T)value!;
 
         // As .NET's Array.IndexOf(Array, object): equal by T's equality, without
         // boxing each element.
-        internal override int IndexOfItem(object value)
+        internal override int IndexOfItem(object? value)
         {
             T[] items = Items;
             if (value == null)
@@ -238,7 +239,7 @@ namespace System
 
         public T Current => _array[_index];
 
-        object IEnumerator.Current => Current;
+        object? IEnumerator.Current => Current;
 
         public bool MoveNext()
         {

@@ -15,9 +15,9 @@ public static class Program
 {
     static readonly int[] s_numbers = [1, 2, 3];
     static readonly int[] s_none = [];
-    static readonly IEnumerable<int> s_nullSource = null;
-    static readonly Func<int, bool> s_nullPredicate = null;
-    static readonly Func<int, int> s_nullSelector = null;
+    static readonly IEnumerable<int>? s_nullSource = null;
+    static readonly Func<int, bool>? s_nullPredicate = null;
+    static readonly Func<int, int>? s_nullSelector = null;
 
     static IEnumerable<int> Numbers(int count)
     {
@@ -58,34 +58,34 @@ public static class Program
 
     static void Try(string name, Action body)
     {
-        Exception e = Catch.Run(body);
+        Exception? e = Catch.Run(body);
         Console.WriteLine(e == null ? $"{name}: no exception"
             : $"{name}: {Kind(e)}: {e.Message}{(e.InnerException != null ? " <- " + Kind(e.InnerException) : "")}");
     }
 
     public static int Main()
     {
-        Try("Where, null source", () => s_nullSource.Where(x => x > 0));
-        Try("Where, null predicate", () => s_numbers.Where(s_nullPredicate));
-        Try("Select, null selector", () => s_numbers.Select(s_nullSelector));
-        Try("SelectMany, null selector", () => s_numbers.SelectMany((Func<int, IEnumerable<int>>)null));
-        Try("OrderBy, null key selector", () => s_numbers.OrderBy((Func<int, int>)null));
-        Try("ThenBy, null key selector", () => s_numbers.Order().ThenBy((Func<int, int>)null));
-        Try("GroupBy, null element selector", () => s_numbers.GroupBy(x => x, (Func<int, int>)null));
-        Try("Join, null inner", () => s_numbers.Join((int[])null, x => x, y => y, (x, y) => x));
-        Try("Join, null result selector", () => s_numbers.Join(s_numbers, x => x, y => y, (Func<int, int, int>)null));
-        Try("Zip, null second", () => s_numbers.Zip((int[])null));
-        Try("Concat, null first", () => s_nullSource.Concat(s_numbers));
-        Try("Aggregate, null func", () => s_numbers.Aggregate((Func<int, int, int>)null));
-        Try("ToDictionary, null key selector", () => s_numbers.ToDictionary((Func<int, int>)null));
-        Try("Sum, null source", () => s_nullSource.Sum());
-        Try("Count, null source", () => s_nullSource.Count());
-        Try("First, null source", () => s_nullSource.First());
-        Try("Contains, null source", () => s_nullSource.Contains(1));
+        Try("Where, null source", () => s_nullSource!.Where(x => x > 0));
+        Try("Where, null predicate", () => s_numbers.Where(s_nullPredicate!));
+        Try("Select, null selector", () => s_numbers.Select(s_nullSelector!));
+        Try("SelectMany, null selector", () => s_numbers.SelectMany((Func<int, IEnumerable<int>>)null!));
+        Try("OrderBy, null key selector", () => s_numbers.OrderBy((Func<int, int>)null!));
+        Try("ThenBy, null key selector", () => s_numbers.Order().ThenBy((Func<int, int>)null!));
+        Try("GroupBy, null element selector", () => s_numbers.GroupBy(x => x, (Func<int, int>)null!));
+        Try("Join, null inner", () => s_numbers.Join((int[])null!, x => x, y => y, (x, y) => x));
+        Try("Join, null result selector", () => s_numbers.Join(s_numbers, x => x, y => y, (Func<int, int, int>)null!));
+        Try("Zip, null second", () => s_numbers.Zip((int[])null!));
+        Try("Concat, null first", () => s_nullSource!.Concat(s_numbers));
+        Try("Aggregate, null func", () => s_numbers.Aggregate((Func<int, int, int>)null!));
+        Try("ToDictionary, null key selector", () => s_numbers.ToDictionary((Func<int, int>)null!));
+        Try("Sum, null source", () => s_nullSource!.Sum());
+        Try("Count, null source", () => s_nullSource!.Count());
+        Try("First, null source", () => s_nullSource!.First());
+        Try("Contains, null source", () => s_nullSource!.Contains(1));
         Try("SequenceEqual, null second", () => s_numbers.SequenceEqual(null));
-        Try("Cast, null source", () => ((System.Collections.IEnumerable)null).Cast<int>());
-        Try("MinBy, null key selector", () => s_numbers.MinBy((Func<int, int>)null));
-        Try("Reverse, null array", () => ((int[])null).Reverse());
+        Try("Cast, null source", () => ((System.Collections.IEnumerable)null!).Cast<int>());
+        Try("MinBy, null key selector", () => s_numbers.MinBy((Func<int, int>)null!));
+        Try("Reverse, null array", () => ((int[])null!).Reverse());
 
         Try("First of nothing", () => s_none.First());
         Try("First of an empty iterator", () => Numbers(0).First());
@@ -126,21 +126,21 @@ public static class Program
         Try("Range past int.MaxValue", () => Enumerable.Range(int.MaxValue, 2));
         Try("Repeat, negative count", () => Enumerable.Repeat("x", -1));
         Try("ToDictionary, a key twice", () => new[] { "a", "b", "a" }.ToDictionary(s => s));
-        Try("ToDictionary, a null key", () => new[] { "a", null }.ToDictionary(s => s));
-        Try("CountBy, a null key", () => new[] { "a", null }.CountBy(s => s).ToList());
+        Try("ToDictionary, a null key", () => new[] { "a", null! }.ToDictionary(s => s));
+        Try("CountBy, a null key", () => new[] { "a", null! }.CountBy(s => s).ToList());
         Try("a group can't change", () => ((IList<int>)s_numbers.GroupBy(x => x).First()).Add(4));
         Try("a group's item past its end", () => Console.WriteLine(((IList<int>)s_numbers.GroupBy(x => 0).First())[3]));
         Try("a group copied to a short array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(new int[4], 2));
         Try("a group copied before an array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(new int[4], -1));
-        Try("a group copied to no array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(null, 0));
+        Try("a group copied to no array", () => ((IList<int>)s_numbers.GroupBy(x => 0).First()).CopyTo(null!, 0));
 
         // Arguments are checked when the query is made; the items only when
         // it is read.
-        IEnumerable<int> divided = null;
+        IEnumerable<int>? divided = null;
         Try("making a query that will throw for 0", () => divided = new[] { 1, 0 }.Select(x => x == 0 ? throw new ArgumentException("zero") : 10 / x));
-        Try("reading it", () => divided.ToList());
-        Try("reading it again", () => divided.Count());
-        IEnumerable<int> first = null;
+        Try("reading it", () => divided!.ToList());
+        Try("reading it again", () => divided!.Count());
+        IEnumerable<int>? first = null;
         Try("Min stops at NaN", () => Console.WriteLine(NaNThenThrow().Min()));
         Try("Min of double? stops at NaN", () => Console.WriteLine(NullableNaNThenThrow().Min().GetValueOrDefault()));
         Try("Min with selector stops at NaN", () => Console.WriteLine(NaNThenThrow().Min(x => (double)x)));
@@ -173,7 +173,7 @@ public static class Program
         Try("its First", () => Numbers(3).OrderBy<int, int>(x => throw new FormatException("no key")).First());
 
         Try("making a First that has nothing", () => first = s_none.Where(x => x > 0));
-        Try("asking for it", () => first.First());
+        Try("asking for it", () => first!.First());
         return 0;
     }
 }

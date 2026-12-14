@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Globalization;
 
@@ -26,14 +27,14 @@ namespace System
             internal abstract bool IsSuffix(ReadOnlySpan<char> source, ReadOnlySpan<char> suffix, CompareOptions options);
         }
 
-        internal static CultureComparisons s_current;
+        internal static CultureComparisons? s_current;
 
         private static CompareInfo Culture(StringComparison comparisonType)
-            => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null ? s_current.Current : CompareInfo.Invariant;
+            => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null ? s_current!.Current : CompareInfo.Invariant;
 
         // The current culture's, when set and the comparison is one of its.
-        private static CompareInfo CurrentCulture(StringComparison comparisonType)
-            => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null ? s_current.Current : null;
+        private static CompareInfo? CurrentCulture(StringComparison comparisonType)
+            => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null ? s_current!.Current : null;
 
         internal static void CheckComparison(StringComparison comparisonType)
         {
@@ -53,7 +54,7 @@ namespace System
 
         // ---- Equals and Compare ----
 
-        internal static bool Equals(string a, string b, StringComparison comparisonType)
+        internal static bool Equals(string? a, string? b, StringComparison comparisonType)
         {
             bool ignoreCase = IgnoreCase(comparisonType);
             if (ReferenceEquals(a, b))
@@ -65,7 +66,7 @@ namespace System
             return ignoreCase ? TextCasing.EqualsIgnoreCase(Number.AsSpan(a), Number.AsSpan(b)) : TextCasing.CompareOrdinal(Number.AsSpan(a), Number.AsSpan(b)) == 0;
         }
 
-        internal static int Compare(string a, string b, StringComparison comparisonType)
+        internal static int Compare(string? a, string? b, StringComparison comparisonType)
         {
             bool ignoreCase = IgnoreCase(comparisonType);
             if (ReferenceEquals(a, b))
@@ -86,7 +87,7 @@ namespace System
         // "b" is -98), then two chars at a time, so when the shorter length
         // is odd the char after it counts too ("abc" against "a" is 'b' -
         // '\0'), else the difference of the lengths.
-        internal static int CompareOrdinal(string a, string b)
+        internal static int CompareOrdinal(string? a, string? b)
         {
             if (ReferenceEquals(a, b))
                 return 0;
@@ -112,14 +113,14 @@ namespace System
             return a.Length - b.Length;
         }
 
-        internal static int Compare(string a, string b, CultureInfo culture, CompareOptions options)
+        internal static int Compare(string? a, string? b, CultureInfo? culture, CompareOptions options)
         {
             if (culture == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'culture\')");
             return culture.CompareInfo.Compare(a, b, options);
         }
 
-        internal static int Compare(string a, int indexA, string b, int indexB, int length, StringComparison comparisonType)
+        internal static int Compare(string? a, int indexA, string? b, int indexB, int length, StringComparison comparisonType)
         {
             bool ignoreCase = IgnoreCase(comparisonType);
             if (a == null || b == null)
@@ -139,7 +140,7 @@ namespace System
             return ignoreCase ? TextCasing.CompareIgnoreCase(x, y) : TextCasing.CompareOrdinal(x, y);
         }
 
-        internal static int Compare(string a, int indexA, string b, int indexB, int length, CultureInfo culture, CompareOptions options)
+        internal static int Compare(string? a, int indexA, string? b, int indexB, int length, CultureInfo? culture, CompareOptions options)
         {
             if (culture == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'culture\')");
@@ -169,7 +170,7 @@ namespace System
             return StartsWith(Number.AsSpan(s), Number.AsSpan(value), comparisonType, options);
         }
 
-        internal static bool StartsWith(string s, string value, bool ignoreCase, CultureInfo culture)
+        internal static bool StartsWith(string s, string value, bool ignoreCase, CultureInfo? culture)
         {
             if (value == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
@@ -189,7 +190,7 @@ namespace System
             return EndsWith(Number.AsSpan(s), Number.AsSpan(value), comparisonType, options);
         }
 
-        internal static bool EndsWith(string s, string value, bool ignoreCase, CultureInfo culture)
+        internal static bool EndsWith(string s, string value, bool ignoreCase, CultureInfo? culture)
         {
             if (value == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
@@ -255,7 +256,7 @@ namespace System
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
             CompareInfo.CheckStartCount(s, startIndex, count);
             ReadOnlySpan<char> chars = Number.AsSpan(s).Slice(startIndex, count);
-            int found = s_current != null ? s_current.IndexOf(chars, Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalIndexOf(chars, Number.AsSpan(value));
+            int found = s_current != null ? s_current!.IndexOf(chars, Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalIndexOf(chars, Number.AsSpan(value));
             return found < 0 ? found : found + startIndex;
         }
 
@@ -267,7 +268,7 @@ namespace System
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
             int start = CompareInfo.LastSearchStart(s, ref startIndex, ref count);
             ReadOnlySpan<char> chars = Number.AsSpan(s).Slice(start, count);
-            int found = s_current != null ? s_current.LastIndexOf(chars, Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalLastIndexOf(chars, Number.AsSpan(value));
+            int found = s_current != null ? s_current!.LastIndexOf(chars, Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalLastIndexOf(chars, Number.AsSpan(value));
             return found < 0 ? found : found + start;
         }
 
@@ -279,7 +280,7 @@ namespace System
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
             if (ReferenceEquals(s, value) || value.Length == 0)
                 return true;
-            return s_current != null ? s_current.IsPrefix(Number.AsSpan(s), Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalStartsWith(Number.AsSpan(s), Number.AsSpan(value));
+            return s_current != null ? s_current!.IsPrefix(Number.AsSpan(s), Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalStartsWith(Number.AsSpan(s), Number.AsSpan(value));
         }
 
         // Not inlined: the checks would be copied into every call.
@@ -290,7 +291,7 @@ namespace System
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter \'value\')");
             if (ReferenceEquals(s, value) || value.Length == 0)
                 return true;
-            return s_current != null ? s_current.IsSuffix(Number.AsSpan(s), Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalEndsWith(Number.AsSpan(s), Number.AsSpan(value));
+            return s_current != null ? s_current!.IsSuffix(Number.AsSpan(s), Number.AsSpan(value), CompareOptions.None) : TextCasing.OrdinalEndsWith(Number.AsSpan(s), Number.AsSpan(value));
         }
 
         // On spans, for the char and Rune overloads that search for a few chars.
@@ -306,7 +307,7 @@ namespace System
         {
             CompareOptions options = Options(comparisonType);
             if (UsesCulture(comparisonType))
-                return s_current.IndexOf(s, value, options, out matchLength);
+                return s_current!.IndexOf(s, value, options, out matchLength);
             int found = IgnoresCase(options) ? TextCasing.IndexOf(s, value, true) : TextCasing.OrdinalIndexOf(s, value);
             matchLength = found < 0 ? 0 : value.Length;
             return found;
@@ -316,19 +317,19 @@ namespace System
             => comparisonType <= StringComparison.CurrentCultureIgnoreCase && s_current != null;
 
         private static int IndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
-            => UsesCulture(comparisonType) ? s_current.IndexOf(s, value, options)
+            => UsesCulture(comparisonType) ? s_current!.IndexOf(s, value, options)
                 : IgnoresCase(options) ? TextCasing.IndexOf(s, value, true) : TextCasing.OrdinalIndexOf(s, value);
 
         private static int LastIndexOf(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
-            => UsesCulture(comparisonType) ? s_current.LastIndexOf(s, value, options)
+            => UsesCulture(comparisonType) ? s_current!.LastIndexOf(s, value, options)
                 : IgnoresCase(options) ? TextCasing.LastIndexOf(s, value, true) : TextCasing.OrdinalLastIndexOf(s, value);
 
         private static bool StartsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
-            => UsesCulture(comparisonType) ? s_current.IsPrefix(s, value, options)
+            => UsesCulture(comparisonType) ? s_current!.IsPrefix(s, value, options)
                 : IgnoresCase(options) ? TextCasing.StartsWith(s, value, true) : TextCasing.OrdinalStartsWith(s, value);
 
         private static bool EndsWith(ReadOnlySpan<char> s, ReadOnlySpan<char> value, StringComparison comparisonType, CompareOptions options)
-            => UsesCulture(comparisonType) ? s_current.IsSuffix(s, value, options)
+            => UsesCulture(comparisonType) ? s_current!.IsSuffix(s, value, options)
                 : IgnoresCase(options) ? TextCasing.EndsWith(s, value, true) : TextCasing.OrdinalEndsWith(s, value);
 
         private static bool IgnoresCase(CompareOptions options) => options == CompareOptions.IgnoreCase || options == CompareOptions.OrdinalIgnoreCase;

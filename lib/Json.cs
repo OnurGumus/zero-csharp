@@ -48,6 +48,7 @@
 // - JsonDocument is in lib/JsonDocument.cs, JsonNode in lib/JsonNode.cs,
 //   JsonSerializer in lib/JsonSerializer.cs.
 
+#nullable enable annotations
 using System;
 using System.Globalization;
 
@@ -132,7 +133,7 @@ namespace System.Text.Json
         private string _newLine;
 
         /// <summary>How strings are escaped; null (the default) means JavaScriptEncoder.Default.</summary>
-        public System.Text.Encodings.Web.JavaScriptEncoder Encoder { readonly get; set; }
+        public System.Text.Encodings.Web.JavaScriptEncoder? Encoder { readonly get; set; }
 
         /// <summary>Whether to put each item on a line of its own, indented by its depth.</summary>
         public bool Indented
@@ -216,7 +217,7 @@ namespace System.Text.Json
         public JsonException(string message) : base(message ?? "The JSON value could not be converted.") { }
 
         /// <summary>A JsonException with <paramref name="message"/> and where in the text it happened.</summary>
-        public JsonException(string message, string path, long? lineNumber, long? bytePositionInLine)
+        public JsonException(string message, string? path, long? lineNumber, long? bytePositionInLine)
             : base(message ?? "The JSON value could not be converted.")
         {
             Path = path;
@@ -231,7 +232,7 @@ namespace System.Text.Json
         public long? BytePositionInLine { get; }
 
         /// <summary>Where in the document the error was found ($.a.b[2]), when known.</summary>
-        public string Path { get; }
+        public string? Path { get; }
     }
 }
 

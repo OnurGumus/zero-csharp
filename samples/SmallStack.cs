@@ -19,7 +19,7 @@ public static class Program
 
     public static int Main()
     {
-        string line = Console.ReadLine();
+        string? line = Console.ReadLine();
         int bytes = 0;
         for (int i = 0; line != null && i < line.Length && line[i] >= '0' && line[i] <= '9'; i++)
             bytes = bytes * 10 + (line[i] - '0');

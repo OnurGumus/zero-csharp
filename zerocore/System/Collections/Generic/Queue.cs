@@ -11,6 +11,7 @@
 // compares them with .NET's over random operations. Memory as List's
 // (CollectionMemory.cs).
 
+#nullable enable annotations
 namespace System.Collections.Generic
 {
     /// <summary>A first-in, first-out queue, in a circular array that grows as needed.</summary>
@@ -21,7 +22,9 @@ namespace System.Collections.Generic
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
-        private T[] _array; // null until the first item, or capacity 0
+        private T[]? _array; // null until the first item, or capacity 0
+        // A valid index or a successful grow guarantees storage.
+        private T[] Items => _array!;
         private int _head;  // the first item
         private int _tail;  // where the next item goes
         private int _size;
@@ -59,7 +62,7 @@ namespace System.Collections.Generic
                 {
                     if (_size == Capacity)
                         SetCapacity(_size == 0 ? 4 : _size * 2);
-                    _array[_size++] = item;
+                    Items[_size++] = item;
                 }
             }
             _tail = _size == Capacity ? 0 : _size;
@@ -76,7 +79,7 @@ namespace System.Collections.Generic
         {
             if (_size == Capacity)
                 Grow(_size + 1);
-            _array[_tail] = item;
+            Items[_tail] = item;
             MoveNext(ref _tail);
             _size++;
             _version++;
@@ -87,8 +90,8 @@ namespace System.Collections.Generic
         {
             if (_size == 0)
                 throw new InvalidOperationException("Queue empty.");
-            T removed = _array[_head];
-            _array[_head] = default;
+            T removed = Items[_head];
+            Items[_head] = default!;
             MoveNext(ref _head);
             _size--;
             _version++;
@@ -96,7 +99,7 @@ namespace System.Collections.Generic
         }
 
         /// <summary>Removes the item at the front, if there is one.</summary>
-        public bool TryDequeue(out T result)
+        public bool TryDequeue([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result)
         {
             if (_size == 0)
             {
@@ -112,18 +115,18 @@ namespace System.Collections.Generic
         {
             if (_size == 0)
                 throw new InvalidOperationException("Queue empty.");
-            return _array[_head];
+            return Items[_head];
         }
 
         /// <summary>The item at the front, if there is one.</summary>
-        public bool TryPeek(out T result)
+        public bool TryPeek([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result)
         {
             if (_size == 0)
             {
                 result = default;
                 return false;
             }
-            result = _array[_head];
+            result = Items[_head];
             return true;
         }
 
@@ -133,7 +136,7 @@ namespace System.Collections.Generic
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = 0, index = _head; i < _size; i++)
             {
-                if (comparer.Equals(_array[index], item))
+                if (comparer.Equals(Items[index], item))
                     return true;
                 MoveNext(ref index);
             }
@@ -151,7 +154,7 @@ namespace System.Collections.Generic
                 }
                 else
                 {
-                    ArrayTypeCheck.Own(_array, _head, _array.Length - _head).Clear();
+                    ArrayTypeCheck.Own(_array, _head, Items.Length - _head).Clear();
                     ArrayTypeCheck.Own(_array, 0, _tail).Clear();
                 }
                 _size = 0;
@@ -165,7 +168,7 @@ namespace System.Collections.Generic
         public T[] ToArray()
         {
             var array = new T[_size];
-            CopyItems(array, 0);
+            CopyItems(array!, 0);
             return array;
         }
 
@@ -185,7 +188,7 @@ namespace System.Collections.Generic
         {
             if (_size == 0)
                 return;
-            int first = Math.Min(_array.Length - _head, _size);
+            int first = Math.Min(Items.Length - _head, _size);
             ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_array, _head, first), array, arrayIndex);
             if (first < _size)
                 ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_array, 0, _size - first), array, arrayIndex + first);
@@ -232,10 +235,10 @@ namespace System.Collections.Generic
 
         private void SetCapacity(int capacity)
         {
-            T[] old = _array;
-            T[] array = capacity > 0 ? CollectionMemory.NewArray<T>(capacity, _home) : null;
+            T[]? old = _array;
+            T[]? array = capacity > 0 ? CollectionMemory.NewArray<T>(capacity, _home) : null;
             if (_size > 0)
-                CopyItems(array, 0);
+                CopyItems(array!, 0);
             _array = array;
             _head = 0;
             _tail = _size == capacity ? 0 : _size;
@@ -246,7 +249,7 @@ namespace System.Collections.Generic
         private void MoveNext(ref int index)
         {
             int next = index + 1;
-            if (next == _array.Length)
+            if (next == Items.Length)
                 next = 0;
             index = next;
         }
@@ -271,13 +274,13 @@ namespace System.Collections.Generic
                 _queue = queue;
                 _version = queue._version;
                 _index = -1;
-                _current = default;
+                _current = default!;
             }
 
             public void Dispose()
             {
                 _index = -2;
-                _current = default;
+                _current = default!;
             }
 
             public bool MoveNext()
@@ -290,27 +293,27 @@ namespace System.Collections.Generic
                 if (_index == _queue._size)
                 {
                     _index = -2;
-                    _current = default;
+                    _current = default!;
                     return false;
                 }
                 int arrayIndex = _queue._head + _index;
-                if (arrayIndex >= _queue._array.Length)
-                    arrayIndex -= _queue._array.Length;
-                _current = _queue._array[arrayIndex];
+                if (arrayIndex >= _queue.Items.Length)
+                    arrayIndex -= _queue.Items.Length;
+                _current = _queue.Items[arrayIndex];
                 return true;
             }
 
             // As in .NET 11, no check: default before the first item and after the last.
             public T Current => _current;
 
-            object IEnumerator.Current => _current;
+            object? IEnumerator.Current => _current;
 
             void IEnumerator.Reset()
             {
                 if (_version != _queue._version)
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
                 _index = -1;
-                _current = default;
+                _current = default!;
             }
         }
     }
@@ -324,7 +327,9 @@ namespace System.Collections.Generic
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
-        private T[] _array; // null until the first item, or capacity 0
+        private T[]? _array; // null until the first item, or capacity 0
+        // A valid index or a successful grow guarantees storage.
+        private T[] Items => _array!;
         private int _size;
         private int _version;
 
@@ -360,7 +365,7 @@ namespace System.Collections.Generic
                 {
                     if (_size == Capacity)
                         SetCapacity(_size == 0 ? 4 : _size * 2);
-                    _array[_size++] = item;
+                    Items[_size++] = item;
                 }
             }
         }
@@ -376,7 +381,7 @@ namespace System.Collections.Generic
         {
             if (_size == Capacity)
                 Grow(_size + 1);
-            _array[_size] = item;
+            Items[_size] = item;
             _version++;
             _size++;
         }
@@ -388,13 +393,13 @@ namespace System.Collections.Generic
                 throw new InvalidOperationException("Stack empty.");
             _version++;
             _size--;
-            T item = _array[_size];
-            _array[_size] = default;
+            T item = Items[_size];
+            Items[_size] = default!;
             return item;
         }
 
         /// <summary>Removes the top item, if there is one.</summary>
-        public bool TryPop(out T result)
+        public bool TryPop([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result)
         {
             if (_size == 0)
             {
@@ -410,18 +415,18 @@ namespace System.Collections.Generic
         {
             if (_size == 0)
                 throw new InvalidOperationException("Stack empty.");
-            return _array[_size - 1];
+            return Items[_size - 1];
         }
 
         /// <summary>The top item, if there is one.</summary>
-        public bool TryPeek(out T result)
+        public bool TryPeek([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T result)
         {
             if (_size == 0)
             {
                 result = default;
                 return false;
             }
-            result = _array[_size - 1];
+            result = Items[_size - 1];
             return true;
         }
 
@@ -430,7 +435,7 @@ namespace System.Collections.Generic
         {
             EqualityComparer<T> comparer = EqualityComparer<T>.Default;
             for (int i = _size - 1; i >= 0; i--)
-                if (comparer.Equals(_array[i], item))
+                if (comparer.Equals(Items[i], item))
                     return true;
             return false;
         }
@@ -449,7 +454,7 @@ namespace System.Collections.Generic
         {
             var array = new T[_size];
             for (int i = 0; i < _size; i++)
-                array[i] = _array[_size - i - 1];
+                array[i] = Items[_size - i - 1];
             return array;
         }
 
@@ -463,7 +468,7 @@ namespace System.Collections.Generic
             if (array.Length - arrayIndex < _size)
                 throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
             for (int i = 0; i < _size; i++)
-                array[arrayIndex + i] = _array[_size - i - 1];
+                array[arrayIndex + i] = Items[_size - i - 1];
         }
 
         /// <summary>Makes room for at least capacity items: the capacity.</summary>
@@ -506,8 +511,8 @@ namespace System.Collections.Generic
 
         private void SetCapacity(int capacity)
         {
-            T[] old = _array;
-            T[] array = capacity > 0 ? CollectionMemory.NewArray<T>(capacity, _home) : null;
+            T[]? old = _array;
+            T[]? array = capacity > 0 ? CollectionMemory.NewArray<T>(capacity, _home) : null;
             if (_size > 0)
                 new ReadOnlySpan<T>(old, 0, _size).CopyTo(array);
             _array = array;
@@ -534,7 +539,7 @@ namespace System.Collections.Generic
                 _stack = stack;
                 _version = stack._version;
                 _index = stack._size;
-                _current = default;
+                _current = default!;
             }
 
             public void Dispose() => _index = -1;
@@ -546,11 +551,11 @@ namespace System.Collections.Generic
                 int index = _index - 1;
                 if ((uint)index < (uint)_stack.Capacity)
                 {
-                    _current = _stack._array[index];
+                    _current = _stack.Items[index];
                     _index = index;
                     return true;
                 }
-                _current = default;
+                _current = default!;
                 _index = -1;
                 return false;
             }
@@ -558,14 +563,14 @@ namespace System.Collections.Generic
             // As in .NET, no check: default before the first item and after the last.
             public T Current => _current;
 
-            object IEnumerator.Current => _current;
+            object? IEnumerator.Current => _current;
 
             void IEnumerator.Reset()
             {
                 if (_version != _stack._version)
                     throw new InvalidOperationException("Collection was modified after the enumerator was instantiated.");
                 _index = _stack._size;
-                _current = default;
+                _current = default!;
             }
         }
     }

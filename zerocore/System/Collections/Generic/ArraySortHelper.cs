@@ -10,6 +10,7 @@
 // since zerocore has no try/catch; a comparer whose answers contradict
 // themselves gives some order instead of an exception.
 
+#nullable enable annotations
 namespace System.Collections.Generic
 {
     internal interface ISortComparer<T>
@@ -37,7 +38,7 @@ namespace System.Collections.Generic
 
         // Sorts keys with comparer (null: Comparer<T>.Default, which puts the
         // NaNs of float and double first, as .NET does).
-        internal static void Sort<T>(Span<T> keys, IComparer<T> comparer)
+        internal static void Sort<T>(Span<T> keys, IComparer<T>? comparer)
         {
             if (comparer == null || ReferenceEquals(comparer, Comparer<T>.Default))
             {

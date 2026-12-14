@@ -20,8 +20,8 @@ public struct Count
 // copy of Fiber.Spawn's code.
 public sealed class Turn
 {
-    public Exception Thrown;    // what its fiber throws
-    public Exception Caught;    // what its Catch.Run gave back
+    public Exception? Thrown;    // what its fiber throws
+    public Exception? Caught;    // what its Catch.Run gave back
 }
 
 public static class Program
@@ -54,31 +54,31 @@ public static class Program
             t.Caught = Catch.Run(ref t, static (ref Turn turn) =>
             {
                 Fiber.Yield();
-                throw turn.Thrown;
+                throw turn.Thrown!;
             }), stackSize: Fiber.MinStackSize);
     }
 
     public static int Main()
     {
         var count = new Count();
-        Exception e = Catch.Run(ref count, static (ref Count c) => Deep(ref c, 3));
+        Exception? e = Catch.Run(ref count, static (ref Count c) => Deep(ref c, 3));
         Check("a throw comes back", e != null && e.Message == "deep");
         Check("and nothing after it ran", count.Before == 3 && count.After == 0);
 
         e = Catch.Run(ref count, static (ref Count c) =>
         {
-            Exception inner = Catch.Run(ref c, static (ref Count d) => throw new FormatException("inner"));
+            Exception? inner = Catch.Run(ref c, static (ref Count d) => throw new FormatException("inner"));
             c.Before = inner is FormatException ? 100 : 0;
         });
         Check("an inner one keeps its exception", e == null && count.Before == 100);
 
         e = Catch.Run(ref count, static (ref Count c) =>
         {
-            throw Catch.Run(ref c, static (ref Count d) => throw new ArgumentException("again"));
+            throw Catch.Run(ref c, static (ref Count d) => throw new ArgumentException("again"))!;
         });
         Check("thrown again, it goes out", e is ArgumentException);
 
-        e = Catch.Run(ref count, static (ref Count c) => throw null);
+        e = Catch.Run(ref count, static (ref Count c) => throw null!);
         Check("throw null", e is NullReferenceException);
 
         // An index past an array's end throws, as in .NET. (Spans, slices

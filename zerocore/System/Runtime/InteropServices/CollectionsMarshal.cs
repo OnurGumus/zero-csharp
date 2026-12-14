@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace System.Runtime.InteropServices
 {
     using System.Collections.Generic;
@@ -30,7 +31,7 @@ namespace System.Runtime.InteropServices
             int i = dictionary.FindEntry(key);
             if (i < 0)
                 return ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
-            return ref dictionary._entries[i].value;
+            return ref dictionary._entries![i].value;
         }
 
         /// <summary>
@@ -44,10 +45,10 @@ namespace System.Runtime.InteropServices
         [System.Runtime.CompilerServices.StorageView]
         public static ref TValue GetValueRefOrAddDefault<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key, out bool exists)
         {
-            exists = !dictionary.TryInsert(key, default, Dictionary<TKey, TValue>.InsertionBehavior.None, out int at);
+            exists = !dictionary.TryInsert(key, default!, Dictionary<TKey, TValue>.InsertionBehavior.None, out int at);
             // The entry in the dictionary's entries now: a comparer that grew
             // the dictionary meanwhile left at's entry where it was, in new ones.
-            return ref dictionary._entries[at].value;
+            return ref dictionary._entries![at].value;
         }
     }
 }

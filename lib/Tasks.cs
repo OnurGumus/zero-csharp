@@ -58,6 +58,7 @@
 // On WebAssembly only completed tasks work. A host import can suspend
 // the WASM stack and return a completed task without a fiber scheduler.
 
+#nullable enable annotations
 using System;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -651,11 +652,11 @@ namespace System.Threading.Tasks
                     r.Task.Complete(true);
                     return;
                 }
-                Exception? thrown = Catch.Run(r.Body, out TResult result);
+                Exception? thrown = Catch.Run(r.Body, out TResult? result);
                 if (thrown != null)
                     r.Task.Fail(thrown);
                 else
-                    r.Task.TrySetResult(result);
+                    r.Task.TrySetResult(result!);
             };
         }
 
@@ -679,13 +680,13 @@ namespace System.Threading.Tasks
                 return;
             }
             // A lambda that isn't async can throw here, before it has a task.
-            Exception? thrown = Catch.Run(r.Body, out Task inner);
+            Exception? thrown = Catch.Run(r.Body, out Task? inner);
             if (thrown != null)
             {
                 r.Task.Fail(thrown);
                 return;
             }
-            inner.WaitDone();
+            inner!.WaitDone();
             r.Task.CompleteAs(inner);
         };
 
@@ -710,13 +711,13 @@ namespace System.Threading.Tasks
                     r.Task.Complete(true);
                     return;
                 }
-                Exception? thrown = Catch.Run(r.Body, out Task<TResult> inner);
+                Exception? thrown = Catch.Run(r.Body, out Task<TResult>? inner);
                 if (thrown != null)
                 {
                     r.Task.Fail(thrown);
                     return;
                 }
-                inner.WaitDone();
+                inner!.WaitDone();
                 if (inner.IsCompletedSuccessfully)
                     r.Task.TrySetResult(inner._result);
                 else
@@ -1973,7 +1974,7 @@ namespace System.Runtime.CompilerServices
 
         // Arena.QueuedWork.s_into: what of this thread's queued work lies in
         // [start, end), memory an object scope's arena is about to free.
-        internal static string QueuedWorkInto(byte* start, byte* end)
+        internal static string? QueuedWorkInto(byte* start, byte* end)
         {
             for (Continuation? box = t_readyHead; box != null; box = box.NextReady)
                 if (Inside(box, start, end))
@@ -1985,7 +1986,7 @@ namespace System.Runtime.CompilerServices
         }
 
         // Whether the object is in [start, end): addresses only.
-        internal static bool Inside(object o, byte* start, byte* end)
+        internal static bool Inside(object? o, byte* start, byte* end)
         {
             byte* p;
             unsafe { p = *(byte**)Unsafe.AsPointer(ref o); } // SAFETY: reads the reference itself, nothing through it

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using Internal.Runtime.CompilerHelpers;
 using System.Buffers;
 using System.Buffers.Text;
@@ -205,7 +206,7 @@ namespace System
         public static char ToChar(decimal value) => throw InvalidCast("Decimal", "Char");
         public static DateTime ToDateTime(decimal value) => throw InvalidCast("Decimal", "DateTime");
         public static string ToString(decimal value) => value.ToString();
-        public static string ToString(decimal value, IFormatProvider provider) => value.ToString(provider);
+        public static string ToString(decimal value, IFormatProvider? provider) => value.ToString(provider);
 
         public static decimal ToDecimal(bool value) => value ? 1 : 0;
         public static decimal ToDecimal(sbyte value) => value;
@@ -224,8 +225,8 @@ namespace System
 
         // NumberStyles.Number in the current culture (or the provider's); null
         // is 0.
-        public static decimal ToDecimal(string value) => value == null ? 0 : decimal.Parse(value, System.Globalization.NumberStyles.Number, null);
-        public static decimal ToDecimal(string value, IFormatProvider provider) => value == null ? 0 : decimal.Parse(value, System.Globalization.NumberStyles.Number, provider);
+        public static decimal ToDecimal(string? value) => value == null ? 0 : decimal.Parse(value, System.Globalization.NumberStyles.Number, null);
+        public static decimal ToDecimal(string? value, IFormatProvider? provider) => value == null ? 0 : decimal.Parse(value, System.Globalization.NumberStyles.Number, provider);
 
         private static InvalidCastException InvalidCast(string from, string to) =>
             new InvalidCastException("Invalid cast from '" + from + "' to '" + to + "'.");

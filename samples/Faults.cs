@@ -56,11 +56,11 @@ public static class Program
     }
 
     // Opaque to the compiler, so the faults happen when the program runs.
-    [MethodImpl(MethodImplOptions.NoInlining)] static string NoText() => null;
-    [MethodImpl(MethodImplOptions.NoInlining)] static Box NoBox() => null;
-    [MethodImpl(MethodImplOptions.NoInlining)] static IThing NoThing() => null;
-    [MethodImpl(MethodImplOptions.NoInlining)] static int[] NoNumbers() => null;
-    [MethodImpl(MethodImplOptions.NoInlining)] static Action NoAction() => null;
+    [MethodImpl(MethodImplOptions.NoInlining)] static string? NoText() => null;
+    [MethodImpl(MethodImplOptions.NoInlining)] static Box? NoBox() => null;
+    [MethodImpl(MethodImplOptions.NoInlining)] static IThing? NoThing() => null;
+    [MethodImpl(MethodImplOptions.NoInlining)] static int[]? NoNumbers() => null;
+    [MethodImpl(MethodImplOptions.NoInlining)] static Action? NoAction() => null;
     [MethodImpl(MethodImplOptions.NoInlining)] static int Opaque(int value) => value;
     [MethodImpl(MethodImplOptions.NoInlining)] static long OpaqueLong(long value) => value;
 
@@ -69,31 +69,31 @@ public static class Program
     static int Deep(int level)
     {
         if (level == 0)
-            return NoText().Length;
+            return NoText()!.Length;
         int result = Deep(level - 1);
         s_after++;
         return result;
     }
 
-    static bool IsNull(Exception e) => e is NullReferenceException;
+    static bool IsNull(Exception? e) => e is NullReferenceException;
 
     static int Main()
     {
         // docs:catch-null
-        Exception e = Catch.Run(static () => { s_sink = NoText().Length; });
+        Exception? e = Catch.Run(static () => { s_sink = NoText()!.Length; });
         // e is a NullReferenceException: the fault came back as one
         // docs:end
         Check(e is NullReferenceException, "string.Length of null throws NullReferenceException");
 
-        Check(IsNull(Catch.Run(static () => { s_sink = NoNumbers()[0]; })), "and so does an element of a null array");
-        Check(IsNull(Catch.Run(static () => { NoNumbers()[3] = 1; })), "and a store into one");
-        Check(IsNull(Catch.Run(static () => { s_sink = NoNumbers().Length; })), "and its Length");
-        Check(IsNull(Catch.Run(static () => { s_sink = NoBox().Value; })), "and a field of a null object");
-        Check(IsNull(Catch.Run(static () => { s_sink = NoBox().Far; })), "and a field more than 64 KB into it");
-        Check(IsNull(Catch.Run(static () => { s_big = NoBox().Big; })), "and a 72 KB struct copied out of it");
-        Check(IsNull(Catch.Run(static () => { s_sink = NoBox().Get(); })), "and a virtual call on it");
-        Check(IsNull(Catch.Run(static () => { s_sink = NoThing().Get(); })), "and an interface call");
-        Check(IsNull(Catch.Run(static () => { NoAction()(); })), "and a call of a null delegate");
+        Check(IsNull(Catch.Run(static () => { s_sink = NoNumbers()![0]; })), "and so does an element of a null array");
+        Check(IsNull(Catch.Run(static () => { NoNumbers()![3] = 1; })), "and a store into one");
+        Check(IsNull(Catch.Run(static () => { s_sink = NoNumbers()!.Length; })), "and its Length");
+        Check(IsNull(Catch.Run(static () => { s_sink = NoBox()!.Value; })), "and a field of a null object");
+        Check(IsNull(Catch.Run(static () => { s_sink = NoBox()!.Far; })), "and a field more than 64 KB into it");
+        Check(IsNull(Catch.Run(static () => { s_big = NoBox()!.Big; })), "and a 72 KB struct copied out of it");
+        Check(IsNull(Catch.Run(static () => { s_sink = NoBox()!.Get(); })), "and a virtual call on it");
+        Check(IsNull(Catch.Run(static () => { s_sink = NoThing()!.Get(); })), "and an interface call");
+        Check(IsNull(Catch.Run(static () => { NoAction()!(); })), "and a call of a null delegate");
 
         s_after = 0;
         e = Catch.Run(static () => { s_sink = Deep(3); });
@@ -118,7 +118,7 @@ public static class Program
         int caught = 0;
         for (int i = 0; i < 200; i++)
         {
-            if (IsNull(Catch.Run(static () => { s_sink = NoText().Length; })))
+            if (IsNull(Catch.Run(static () => { s_sink = NoText()!.Length; })))
                 caught++;
             if (Catch.Run(static () => { s_sink = Opaque(1) / Opaque(0); }) is DivideByZeroException)
                 caught++;
@@ -131,11 +131,11 @@ public static class Program
 
         // On another thread, that thread's Catch.Run catches it.
         bool there = System.Threading.Tasks.Task.RunOnThread(
-            static () => IsNull(Catch.Run(static () => { s_sink = NoText().Length; }))).Result;
+            static () => IsNull(Catch.Run(static () => { s_sink = NoText()!.Length; }))).Result;
         Check(there, "a fault on another thread comes back to that thread's Catch.Run");
 
-        Exception inner = null;
-        e = Catch.Run(() => { inner = Catch.Run(static () => { s_sink = NoBox().Value; }); });
+        Exception? inner = null;
+        e = Catch.Run(() => { inner = Catch.Run(static () => { s_sink = NoBox()!.Value; }); });
         Check(IsNull(inner) && e == null, "an inner Catch.Run keeps its fault from the outer");
 
         return s_failed;

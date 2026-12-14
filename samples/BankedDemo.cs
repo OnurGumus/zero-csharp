@@ -17,7 +17,7 @@ public static class Program
 {
     static int s_failures;
     static int s_checks;
-    static string s_firstFailure;
+    static string? s_firstFailure;
 
     static void Check(string name, bool ok)
     {

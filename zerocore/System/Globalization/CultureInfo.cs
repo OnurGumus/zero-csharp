@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -19,11 +20,11 @@ namespace System.Globalization
         private const string InvariantName = "Invariant Language (Invariant Country)";
         private const string NotSupported = "Culture is not supported.";
 
-        private static CultureInfo s_invariant;
+        private static CultureInfo? s_invariant;
         [System.Runtime.CompilerServices.ScopeSafe("the program's own culture object, passed in: the program decides where it lives, as with any value it stores", nameof(DefaultThreadCurrentCulture))]
-        private static CultureInfo s_defaultThread;
+        private static CultureInfo? s_defaultThread;
         [System.Runtime.CompilerServices.ScopeSafe("the program's own culture object, passed in: the program decides where it lives, as with any value it stores", nameof(DefaultThreadCurrentUICulture))]
-        private static CultureInfo s_defaultThreadUI;
+        private static CultureInfo? s_defaultThreadUI;
 
 #if ZERO_HARNESS
         // scripts/cultures-check, on .NET: its GC moves objects, so the
@@ -40,7 +41,7 @@ namespace System.Globalization
                 s_threadCurrent.Value = culture;
         }
 #else
-        private static CultureInfo ThreadCulture(bool ui)
+        private static CultureInfo? ThreadCulture(bool ui)
             => AsyncFlow.Get<CultureInfo>(ui ? AsyncFlow.UICulture : AsyncFlow.Culture);
 
         private static void SetThreadCulture(CultureInfo culture, bool ui)
@@ -51,15 +52,15 @@ namespace System.Globalization
         private readonly bool _useUserOverride;
         // A named culture's (null for the invariant one), read from the table
         // when it is made, so these getters don't need the table.
-        private readonly string _name, _englishName, _nativeName, _twoLetter, _threeLetter, _threeLetterWindows, _ietf, _parentName;
+        private readonly string? _name, _englishName, _nativeName, _twoLetter, _threeLetter, _threeLetterWindows, _ietf, _parentName;
         private readonly int _lcid = LocaleInvariant, _keyboardLayoutId = LocaleInvariant;
         private readonly bool _isNeutral;
-        private NumberFormatInfo _numberFormat;
-        private DateTimeFormatInfo _dateTimeFormat;
-        private TextInfo _textInfo;
-        private CompareInfo _compareInfo;
+        private NumberFormatInfo? _numberFormat;
+        private DateTimeFormatInfo? _dateTimeFormat;
+        private TextInfo? _textInfo;
+        private CompareInfo? _compareInfo;
 
-        private static CultureInfo[] s_cultures; // GetCultureInfo's, by table row
+        private static CultureInfo[]? s_cultures; // GetCultureInfo's, by table row
 
         private CultureInfo(bool isReadOnly) => _isReadOnly = isReadOnly;
 
@@ -131,7 +132,7 @@ namespace System.Globalization
         public CultureInfo(int culture, bool useUserOverride) : this(Row(culture), false, useUserOverride) { }
 
         // The table's row, or -1 for the invariant culture; anything else throws.
-        private static int Row(string name, string reported)
+        private static int Row(string name, string? reported)
         {
             if (name == null)
                 throw new ArgumentNullException("name");
@@ -211,7 +212,7 @@ namespace System.Globalization
         }
 
         // Null until set, as in .NET.
-        public static CultureInfo DefaultThreadCurrentCulture
+        public static CultureInfo? DefaultThreadCurrentCulture
         {
             get => s_defaultThread;
             set
@@ -221,7 +222,7 @@ namespace System.Globalization
             }
         }
 
-        public static CultureInfo DefaultThreadCurrentUICulture
+        public static CultureInfo? DefaultThreadCurrentUICulture
         {
             get => s_defaultThreadUI;
             set => s_defaultThreadUI = value;
@@ -246,7 +247,7 @@ namespace System.Globalization
 
         private static CultureInfo Cached(int row)
         {
-            CultureInfo[] cultures = s_cultures;
+            CultureInfo[]? cultures = s_cultures;
             if (cultures == null || cultures[row] == null)
             {
                 using (System.Runtime.ObjectAllocator.Lasting())
@@ -340,7 +341,7 @@ namespace System.Globalization
         public TextInfo TextInfo => _textInfo ?? TextInfo.Invariant;
         public CompareInfo CompareInfo => _compareInfo ?? CompareInfo.Invariant;
 
-        public object GetFormat(Type formatType)
+        public object? GetFormat(Type formatType)
             => formatType == typeof(NumberFormatInfo) ? NumberFormat
             : formatType == typeof(DateTimeFormatInfo) ? DateTimeFormat : null;
 
@@ -350,7 +351,7 @@ namespace System.Globalization
         public void ClearCachedData() { }
 
         // Cultures with the same name are equal.
-        public override bool Equals(object value) => value is CultureInfo other && other.Name == Name;
+        public override bool Equals(object? value) => value is CultureInfo other && other.Name == Name;
         public override int GetHashCode() => _name == null ? LocaleInvariant : _name.GetHashCode();
         public override string ToString() => Name;
 
@@ -389,7 +390,7 @@ namespace System.Globalization
         public CultureNotFoundException(string message) : base(message) { }
         public CultureNotFoundException(string paramName, string message) : base(message, paramName) { }
 
-        public CultureNotFoundException(string paramName, string invalidCultureName, string message)
+        public CultureNotFoundException(string paramName, string? invalidCultureName, string message)
             : base(WithName(message, paramName, invalidCultureName == null ? null : invalidCultureName + " is an invalid culture identifier."))
         {
             InvalidCultureName = invalidCultureName;
@@ -405,14 +406,14 @@ namespace System.Globalization
 
         // Its own field, as the message is already made (and the culture
         // harness builds this file against .NET's ArgumentException).
-        private readonly string _paramName;
+        private readonly string? _paramName;
 
-        public override string ParamName => _paramName ?? base.ParamName;
+        public override string? ParamName => _paramName ?? base.ParamName;
 
-        public string InvalidCultureName { get; }
+        public string? InvalidCultureName { get; }
         public int? InvalidCultureId { get; }
 
-        private static string WithName(string message, string paramName, string invalid)
+        private static string WithName(string message, string paramName, string? invalid)
         {
             message ??= NotSupported;
             if (paramName != null)

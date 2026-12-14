@@ -304,10 +304,10 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string Opaque(string value) => value;
 
-    static string CallerMember([CallerMemberName] string member = null) => member;
+    static string? CallerMember([CallerMemberName] string? member = null) => member;
     static int CallerLine([CallerLineNumber] int line = 0) => line;
-    static string CallerFile([CallerFilePath] string file = null) => file;
-    static string ArgumentText(int value, [CallerArgumentExpression(nameof(value))] string text = null) => text;
+    static string? CallerFile([CallerFilePath] string? file = null) => file;
+    static string? ArgumentText(int value, [CallerArgumentExpression(nameof(value))] string? text = null) => text;
 
     static bool Near(double actual, double expected) => Math.Abs(actual - expected) < 1e-12;
 
@@ -820,12 +820,12 @@ public static class Program
 
         // docs:caller-info
         // The compiler fills in caller-info parameters with constants.
-        string member = CallerMember();
+        string? member = CallerMember();
         int first = CallerLine();
         int second = CallerLine();
         Check("CallerMemberName", member == "Main");
         Check("CallerLineNumber", first > 0 && second == first + 1);
-        Check("CallerFilePath", CallerFile().EndsWith("Core.cs"));
+        Check("CallerFilePath", CallerFile()?.EndsWith("Core.cs") == true);
         Check("CallerArgumentExpression", ArgumentText(first + 1) == "first + 1");
         // docs:end
         // This file doesn't define DEBUG, so the call and its arguments are gone.
@@ -912,7 +912,7 @@ public static class Program
         Check("four or more values, likewise",
             HashCode.Combine(1, 2, 3, 4) == builder.ToHashCode());
         Check("order matters", HashCode.Combine(1, 2) != HashCode.Combine(2, 1));
-        Check("null hashes as zero", HashCode.Combine<string>(null) == HashCode.Combine(0));
+        Check("null hashes as zero", HashCode.Combine<string?>(null) == HashCode.Combine(0));
         before = GC.GetTotalAllocatedBytes();
         int pointHash = HashCode.Combine(new Point(1, 2), Opaque(3));
         Check("a struct's hash code without allocating",

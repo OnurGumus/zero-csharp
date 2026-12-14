@@ -46,6 +46,7 @@
 // live on the caller's stack, which outlives the workers, as Parallel.For's
 // job does. A program that never calls AsParallel gets none of this.
 
+#nullable enable annotations
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -214,7 +215,7 @@ public struct SlotSource<T, TSlots> : ISeqSource<T> where TSlots : struct, ISeqS
         _end = end;
         _whole = start == 0 && end == slots.Length;
         _read = 0;
-        _current = default;
+        _current = default!;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -549,7 +550,7 @@ public readonly struct LinkedListSlots<T> : ISeqSlots<T> where T : unmanaged
     }
 }
 
-internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> where T : class
+internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> where T : class?
 {
     readonly RefList<T> _list;
 
@@ -561,7 +562,7 @@ internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> wher
 }
 
 /// <summary>The references in a RefList, in chunks by index, combined in order.</summary>
-public readonly struct RefListItems<T> : IParallelItems<T> where T : class
+public readonly struct RefListItems<T> : IParallelItems<T> where T : class?
 {
     readonly RefList<T> _list;
 
@@ -627,11 +628,11 @@ public readonly struct ListItems<T> : IParallelItems<T>
         // SAFETY: .NET's GC keeps the array while the span is in use.
         unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
 #else
-        T[] items = _list._items;
-        T[] outer = _list.StartRead(items);
+        T[]? items = _list._items;
+        T[]? outer = _list.StartRead(items!);
         // SAFETY: the span is the array StartRead keeps until EndRead.
         unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
-        _list.EndRead(items, outer);
+        _list.EndRead(items!, outer);
 #endif
         if (_list.Count != count || _list.Capacity != capacity)
             throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
@@ -1475,7 +1476,7 @@ public static partial class Seq
         => text.AsSpan().AsQuery().AsParallel();
 
     /// <summary>The references in a ScratchRefList, in parallel as AsParallel over its RefList.</summary>
-    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this ScratchRefList<T> list) where T : class
+    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this ScratchRefList<T> list) where T : class?
         => list.List.AsParallel();
 
     /// <summary>The items of a ScratchPool, in parallel as AsParallel over a Pool.</summary>
@@ -1491,7 +1492,7 @@ public static partial class Seq
     /// Count, Min or Max runs on every processor, a range of indexes each,
     /// combined in order.
     /// </summary>
-    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this RefList<T> list) where T : class
+    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this RefList<T> list) where T : class?
         => new(new RefListItems<T>(list), default);
 
     // .NET's PLINQ has AsParallel() on every IEnumerable<T>, and a span's

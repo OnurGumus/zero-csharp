@@ -19,10 +19,10 @@ sealed class ProveAttribute : Attribute;
 
 /// <summary>Expects a counterexample. To expect a skip, prefix the reason with <c>skipped:</c> and a space.</summary>
 [AttributeUsage(AttributeTargets.Method)]
-sealed class ProveFailsAttribute(string reason = null) : Attribute
+sealed class ProveFailsAttribute(string? reason = null) : Attribute
 {
     /// <summary>Text the expected diagnostic must contain, or null to accept any counterexample.</summary>
-    public string Reason { get; } = reason;
+    public string? Reason { get; } = reason;
 }
 
 // Its span and array inputs are in separate memory: what it calls requires
@@ -41,7 +41,7 @@ static class Prove
     /// The prover takes this condition as true when checking the current method.
     /// If it appears in the method's contract block, checked callers must establish it.
     /// </remarks>
-    public static void Assume(bool c) { }
+    public static void Assume([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool c) { }
 
     /// <summary>States a condition that must hold before each loop test, including the final test.</summary>
     /// <remarks>

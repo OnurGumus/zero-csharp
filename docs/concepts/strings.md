@@ -181,8 +181,8 @@ The result works anywhere a string does:
 
 <!-- sample: samples/Strings.cs real-string -->
 ```csharp
-string s = Str.Format(s_arena, $"n={5}");
-Check("Length", s.Length == 3);
+string? s = Str.Format(s_arena, $"n={5}");
+Check("Length", s!.Length == 3);
 Check("indexer", s[0] == 'n' && s[2] == '5');
 unsafe
 {

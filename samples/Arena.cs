@@ -362,7 +362,7 @@ public static class Program
     }
 
 #if ZERO_DOTNET
-    static WeakReference s_weak;
+    static WeakReference? s_weak;
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static void Hold(scoped ScratchScope scratch, bool fail)
@@ -406,7 +406,7 @@ public static class Program
             }
             catch (InvalidOperationException) when (fail) { }
             GC.Collect();
-            if (s_weak.IsAlive || name.IsAlive)
+            if (s_weak == null || s_weak.IsAlive || name.IsAlive)
                 Environment.FailFast("an arena kept a GC handle after cleanup");
         }
 
@@ -429,7 +429,7 @@ public static class Program
         unsafe { tiny.Destroy(); }
 
         Arena bounded = Arena.Create(1024, maxCapacity: 1024);
-        var map = RefDict<int, string>.Create(bounded, 4);
+        var map = RefDict<int, string?>.Create(bounded, 4);
         // Warm up the same updates, including releasing and reusing a handle.
         for (int round = 0; round < 2; round++)
         {
@@ -564,7 +564,7 @@ public static class Program
         Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, loop kept small: {keptSmall}, scratch {scratchSum}, grows after off: {grewAfterOff}");
     }
 
-    static int[] s_kept;
+    static int[]? s_kept;
 
     // What object scopes must allow: keeping an object in a static from an
     // arena that is never freed, and disposing a scope twice.
@@ -740,7 +740,7 @@ public static class Program
     // A cache a static fills the first time it's needed. That first time
     // may be inside an object scope, whose arena frees what it made;
     // Lasting() makes the cache with calloc instead, for the whole program.
-    static string[] s_units;
+    static string[]? s_units;
 
     static string Unit(int power)
     {

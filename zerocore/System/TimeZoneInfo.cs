@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System.Runtime;
 using System.Runtime.InteropServices;
 
@@ -28,16 +29,16 @@ namespace System
 
         private enum ZoneKind { Fixed, Local }
 
-        private static TimeZoneInfo s_utc, s_local;
+        private static TimeZoneInfo? s_utc, s_local;
 
         private readonly ZoneKind _kind;
         private readonly string _id;
         private readonly long _baseOffset;     // ticks
         private readonly string _standardName;
-        private string _displayName, _daylightName;
+        private string? _displayName, _daylightName;
         private int _supportsDst;              // 0: not computed, 1: no, 2: yes
 
-        private TimeZoneInfo(ZoneKind kind, string id, long baseOffset, string displayName, string standardName, string daylightName)
+        private TimeZoneInfo(ZoneKind kind, string id, long baseOffset, string? displayName, string standardName, string? daylightName)
         {
             _kind = kind;
             _id = id;
@@ -84,7 +85,7 @@ namespace System
             string id = LocalId();
             if (!HasZone())
                 return new TimeZoneInfo(ZoneKind.Fixed, id, 0, "(UTC) " + UtcName, UtcName, UtcName) { _supportsDst = 1 };
-            long baseOffset = GetLocalStandardInfo(NowSeconds(), out string standardName);
+            long baseOffset = GetLocalStandardInfo(NowSeconds(), out string? standardName);
             if (IsUtcId(id) && baseOffset == 0)
                 return new TimeZoneInfo(ZoneKind.Local, id, 0, "(UTC) " + UtcName, UtcName, UtcName);
             return new TimeZoneInfo(ZoneKind.Local, id, baseOffset, null, standardName ?? id, null);
@@ -109,14 +110,14 @@ namespace System
 
         public static TimeZoneInfo FindSystemTimeZoneById(string id)
         {
-            if (TryFindSystemTimeZoneById(id, out TimeZoneInfo zone))
+            if (TryFindSystemTimeZoneById(id, out TimeZoneInfo? zone))
                 return zone;
             if (id == null)
                 throw new ArgumentNullException("id");
             throw new TimeZoneNotFoundException("The time zone ID '" + id + "' was not found on the local computer.");
         }
 
-        public static bool TryFindSystemTimeZoneById(string id, out TimeZoneInfo timeZoneInfo)
+        public static bool TryFindSystemTimeZoneById(string id, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TimeZoneInfo? timeZoneInfo)
         {
             timeZoneInfo = null;
             if (id == null || id.Length == 0)
@@ -147,7 +148,7 @@ namespace System
 
         public string StandardName => _standardName;
 
-        public string DaylightName
+        public string? DaylightName
         {
             get
             {
@@ -170,8 +171,8 @@ namespace System
         }
 
         public override string ToString() => DisplayName;
-        public bool Equals(TimeZoneInfo other) => other != null && EqualsIgnoreCase(_id, other._id) && HasSameRules(other);
-        public override bool Equals(object obj) => obj is TimeZoneInfo other && Equals(other);
+        public bool Equals(TimeZoneInfo? other) => other != null && EqualsIgnoreCase(_id, other._id) && HasSameRules(other);
+        public override bool Equals(object? obj) => obj is TimeZoneInfo other && Equals(other);
         public override int GetHashCode() => _id.Length ^ (int)_baseOffset;
         public bool HasSameRules(TimeZoneInfo other)
         {
@@ -593,7 +594,7 @@ namespace System
 
         // Use the same standard-time sample for both the offset and name.
         // A zone like Havana can have daylight time both now and six months ago.
-        internal static long GetLocalStandardInfo(long unixSeconds, out string name)
+        internal static long GetLocalStandardInfo(long unixSeconds, out string? name)
         {
             long offset = RawOffset(unixSeconds, out bool isDst, out byte* zone);
             if (isDst)
@@ -634,7 +635,7 @@ namespace System
             const long Week = 7 * 86_400;
             const long Year1900 = -2_208_988_800;
             bool changes = false;
-            string daylight = null;
+            string? daylight = null;
             for (long t = now + 366 * 86_400; t > Year1900; t -= Week)
             {
                 long offset = RawOffset(t, out bool isDst, out byte* zone);
@@ -668,7 +669,7 @@ namespace System
         // else where /etc/localtime points, else "Local".
         private static string LocalId()
         {
-            string tz = Environment.GetEnvironmentVariable("TZ");
+            string? tz = Environment.GetEnvironmentVariable("TZ");
             if (tz != null && tz.Length > 0)
                 return AfterZoneInfo(tz[0] == ':' ? Substring(tz, 1) : tz);
 #if !WASM

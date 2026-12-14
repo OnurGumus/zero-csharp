@@ -2,6 +2,7 @@
 // compiles any foreach, even one over an array (which it turns into an
 // indexed loop). Arrays implement IEnumerable<T> through Array<T> (Array.cs).
 
+#nullable enable annotations
 namespace System.Collections
 {
     public interface IEnumerable
@@ -11,7 +12,7 @@ namespace System.Collections
 
     public interface IEnumerator
     {
-        object Current { get; }
+        object? Current { get; }
         bool MoveNext();
         void Reset();
     }
@@ -31,26 +32,26 @@ namespace System.Collections
     // The non-generic comparers (StringComparer implements both, as in .NET).
     public interface IComparer
     {
-        int Compare(object x, object y);
+        int Compare(object? x, object? y);
     }
 
     public interface IEqualityComparer
     {
-        bool Equals(object x, object y);
+        bool Equals(object? x, object? y);
         int GetHashCode(object obj);
     }
 
     public interface IList : ICollection
     {
-        object this[int index] { get; set; }
+        object? this[int index] { get; set; }
         bool IsFixedSize { get; }
         bool IsReadOnly { get; }
-        int Add(object value);
+        int Add(object? value);
         void Clear();
-        bool Contains(object value);
-        int IndexOf(object value);
-        void Insert(int index, object value);
-        void Remove(object value);
+        bool Contains(object? value);
+        int IndexOf(object? value);
+        void Insert(int index, object? value);
+        void Remove(object? value);
         void RemoveAt(int index);
     }
 }

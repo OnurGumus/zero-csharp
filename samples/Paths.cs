@@ -101,10 +101,10 @@ public static class Program
         Check("/a is rooted", Path.IsPathRooted("/a"));
         Check("a isn't rooted", !Path.IsPathRooted("a") && !Path.IsPathRooted(""));
         Same("root of /a", Path.GetPathRoot("/a"), S("/"));
-        string file = Path.GetFileName("a/b.txt");
-        string ext = Path.GetExtension(file);
-        string stemText = Path.GetFileNameWithoutExtension(file);
-        string parent = Path.GetDirectoryName("a//b/c.txt");
+        string? file = Path.GetFileName("a/b.txt");
+        string? ext = Path.GetExtension(file);
+        string? stemText = Path.GetFileNameWithoutExtension(file);
+        string? parent = Path.GetDirectoryName("a//b/c.txt");
         Check("string parts", file == "b.txt" && ext == ".txt" && stemText == "b" && parent == S("a/b"));
         Check("null parts", Path.GetFileName(null) == null && Path.GetExtension(null) == null
             && Path.GetPathRoot("") == null && Path.GetDirectoryName("") == null);

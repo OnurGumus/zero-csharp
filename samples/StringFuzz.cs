@@ -19,7 +19,7 @@ public static class Program
 
     static ulong s_random = 0x9E3779B97F4A7C15;
     static ulong s_digest;
-    static string s_verbose; // the section to print, or null
+    static string? s_verbose; // the section to print, or null
 
     // xorshift64*: the same numbers on every target.
     static uint Next()
@@ -232,7 +232,7 @@ public static class Program
             Mix(s.Split(c)); Mix(s.Split(c, options)); Mix(s.Split(c, count, options));
             Mix(s.Split(Chars(), count, options)); Mix(s.Split());
             Mix(s.Split(Text(2), options)); Mix(s.Split(Text(2), count, options));
-            Mix(s.Split(new[] { Text(2), Chance(20) ? null : Text(1), Text(2) }, count, options));
+            Mix(s.Split(new[] { Text(2), Chance(20) ? null! : Text(1), Text(2) }, count, options));
             Mix(s.Split(Smile, options));
         });
 
@@ -287,18 +287,18 @@ public static class Program
 
         Section("join", i =>
         {
-            string[] parts = new string[Below(5)];
+            string?[] parts = new string?[Below(5)];
             for (int k = 0; k < parts.Length; k++)
                 parts[k] = Chance(15) ? null : Piece();
-            string separator = Chance(15) ? null : Text(2);
+            string? separator = Chance(15) ? null : Text(2);
             Case(i, separator ?? "(null)");
             Mix(string.Join(separator, parts)); Mix(string.Join(Char(), parts));
             int start = Below(parts.Length + 1);
             Mix(string.Join(separator, parts, start, Below(parts.Length - start + 1)));
-            Mix(string.Join(separator, new List<string>(parts)));
-            Mix(string.Join(separator, new object[] { Below(100), null, Piece(), 'z' }));
+            Mix(string.Join(separator, new List<string?>(parts)));
+            Mix(string.Join(separator, new object?[] { Below(100), null, Piece(), 'z' }));
             Mix(string.Join(separator, new List<int> { Below(9), Below(9) }));
-            Mix(string.Concat(parts)); Mix(string.Concat(new List<string>(parts)));
+            Mix(string.Concat(parts)); Mix(string.Concat(new List<string?>(parts)));
             Mix(string.Concat(Piece().AsSpan(), Piece().AsSpan(), Piece().AsSpan()));
             Mix(string.Concat(Below(50), Piece()));
         });
