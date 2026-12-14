@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("ZeroCSharp.Compression")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Http")]
 [assembly: InternalsVisibleTo("ZeroCSharp.HttpServer")]
+[assembly: InternalsVisibleTo("ZeroCSharp.Pipelines")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Data")]
 
 namespace System

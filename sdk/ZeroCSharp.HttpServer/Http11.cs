@@ -1,13 +1,14 @@
 using System;
+using System.Buffers;
 using System.IO;
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
 namespace Microsoft.AspNetCore.Http;
 
-// One origin-form request per connection. Read in blocks and preserve any
-// body bytes returned by the same read as the header terminator.
+// One reader per connection. Each parse consumes exactly one message.
 internal static class Http11
 {
     const int MaxHeaders = 16 * 1024;
@@ -119,49 +120,104 @@ internal static class Http11
         return true;
     }
 
-    // Headers and body share one deadline, even across partial reads.
-    readonly struct RequestReader(NetworkStream stream, int timeout)
+    // NetworkStream's synchronous Read yields the worker fiber. The pipe
+    // owns the blocks across requests, including any bytes read ahead.
+    internal sealed class Connection(NetworkStream stream, int timeout) : BodyStream
     {
-        readonly long _started = Clock.Monotonic;
+        long _started;
+        public override bool CanRead => true;
+        internal PipeReader Input { get; private set; }
 
+        internal void Open() => Input = PipeReader.Create(this);
+        internal void BeginRequest() => _started = Clock.Monotonic;
         int Remaining() => RequestLimits.RemainingMilliseconds(
             timeout, (Clock.Monotonic - _started) / 1_000_000);
 
-        internal int Read(byte[] buffer, int offset)
+        public override int Read(Span<byte> buffer)
         {
             int remaining = Remaining();
             if (remaining == 0) throw new BadRequest(408);
             stream.ReadTimeout = remaining;
-            int n = stream.Read(buffer, offset, buffer.Length - offset);
-            if (Remaining() == 0) throw new BadRequest(408);
-            if (n == 0) throw new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
+            int n = stream.Read(buffer);
+            if (n != 0 && Remaining() == 0) throw new BadRequest(408);
             return n;
         }
+
+        internal BadRequest Incomplete() =>
+            new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
     }
 
-    [NoAlloc, NoLock]
-    static int HeaderEnd(byte[] buffer, int previous, int used)
+    internal sealed class RequestBody(Connection connection, int length) : BodyStream
     {
-        // The terminator can straddle two reads.
-        for (int i = Math.Max(previous, 3); i < used; i++)
-            if (buffer[i - 3] == 13 && buffer[i - 2] == 10 && buffer[i - 1] == 13 && buffer[i] == 10)
-                return i + 1;
-        return 0;
-    }
+        public override bool CanRead => true;
+        internal int Remaining { get; private set; } = length;
 
-    internal static HttpRequest ReadRequest(NetworkStream stream, int limit, int timeout)
-    {
-        var reader = new RequestReader(stream, timeout);
-        byte[] buffer = new byte[MaxHeaders];
-        int used = 0, start = 0;
-        while (start == 0)
+        public override int Read(Span<byte> destination)
         {
-            if (used == buffer.Length) throw new BadRequest(431);
-            int previous = used;
-            used += reader.Read(buffer, used);
-            start = HeaderEnd(buffer, previous, used);
+            if (Remaining == 0 || destination.IsEmpty) return 0;
+            var input = connection.Input;
+            var data = input.ReadAsync().Result.Buffer;
+            if (data.IsEmpty) throw connection.Incomplete();
+            // Never consume or mark examined any byte of the next request.
+            int take = RequestLimits.BufferedBody(checked((int)data.Length), 0,
+                Math.Min(Remaining, destination.Length));
+            var body = data.Slice(0, take);
+            body.CopyTo(destination);
+            input.AdvanceTo(body.End);
+            Remaining -= take;
+            return take;
         }
-        string[] lines = Encoding.Latin1.GetString(buffer, 0, start - 4).Split("\r\n", 102);
+    }
+
+    static string[] ReadHeaders(Connection connection, bool reused)
+    {
+        var input = connection.Input;
+        int scanned = 0;
+        while (true)
+        {
+            var read = input.ReadAsync().Result;
+            var data = read.Buffer;
+            if (read.IsCompleted && data.IsEmpty && reused)
+            {
+                input.AdvanceTo(data.End);
+                return null; // peer closed or idle timeout between requests
+            }
+            var scan = new SequenceReader<byte>(data);
+            scan.Advance(scanned);
+            if (scan.TryReadTo(out ReadOnlySequence<byte> _, "\r\n\r\n"u8))
+            {
+                if (scan.Consumed > MaxHeaders) throw new BadRequest(431);
+                var header = data.Slice(0, scan.Consumed - 4);
+                string text = header.IsSingleSegment ? Encoding.Latin1.GetString(header.FirstSpan)
+                    : Encoding.Latin1.GetString(header.ToArray());
+                input.AdvanceTo(scan.Position);
+                return text.Split("\r\n", 102);
+            }
+            if (data.Length >= MaxHeaders) throw new BadRequest(431);
+            if (read.IsCompleted) throw connection.Incomplete();
+            // Only the last three examined bytes could start a split CRLFCRLF.
+            scanned = Math.Max(0, (int)data.Length - 3);
+            input.AdvanceTo(data.Start, data.End);
+        }
+    }
+
+    static bool Persistent(bool http11, HttpRequest request)
+    {
+        if (!http11) return false;
+        if (!request.Headers.TryGetValue("Connection", out string value)) return true;
+        foreach (string option in value.Split(','))
+        {
+            string name = option.Trim(' ', '\t');
+            if (!Token(name) || name.Equals("close", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+
+    internal static HttpRequest ReadRequest(Connection connection, int limit, bool streaming, bool reused)
+    {
+        connection.BeginRequest();
+        string[] lines = ReadHeaders(connection, reused);
+        if (lines == null) return null;
         if (lines.Length > 101) throw new BadRequest(431);
         var request = RequestLine(lines[0], out bool requireHost);
         var fields = request.Headers;
@@ -191,12 +247,21 @@ internal static class Http11
             }
         }
 
-        byte[] bytes = length == 0 ? Array.Empty<byte>() : new byte[length];
-        int buffered = RequestLimits.BufferedBody(used, start, length);
-        buffer.AsSpan(start, buffered).CopyTo(bytes);
-        while (buffered < length) buffered += reader.Read(bytes, buffered);
-        request.Bytes = bytes;
-        request.Body = new MemoryStream(bytes, false);
+        request.KeepAlive = Persistent(requireHost, request);
+        request.ContentLength = length;
+        if (length != 0)
+        {
+            var body = new RequestBody(connection, length);
+            if (streaming)
+            {
+                request.Body = body;
+                return request;
+            }
+            request.Bytes = new byte[length];
+            body.ReadExactly(request.Bytes);
+        }
+        else request.Bytes = Array.Empty<byte>();
+        request.Body = new MemoryStream(request.Bytes, false);
         return request;
     }
 
@@ -218,16 +283,21 @@ internal static class Http11
 
     internal static void Write(NetworkStream stream, HttpContext context, IResult result)
     {
-        // Validate everything before writing the status line, so a bad
-        // handler result can be replaced by one complete 500 response.
-        int code = result.StatusCode;
-        string type = result.ContentType;
-        byte[] body = result.Content;
-        if (code < 200 || code > 599 || body == null || (type != null && !FieldValue(type)))
+        byte[] body = result.Content ?? throw new InvalidOperationException("Invalid HTTP response.");
+        if (WriteHeaders(stream, context, result.StatusCode, result.ContentType, body.Length))
+            stream.Write(body);
+    }
+
+    // A persistent response needs its own boundary. Fixed replies have
+    // Content-Length, and streaming replies end with a zero chunk.
+    internal static bool WriteHeaders(NetworkStream stream, HttpContext context, int code, string type, int length)
+    {
+        if (code < 200 || code > 599 || (type != null && !FieldValue(type)))
             throw new InvalidOperationException("Invalid HTTP response.");
         var head = new StringBuilder();
+        bool keep = context?.Request.KeepAlive == true;
         head.Append("HTTP/1.1 ").Append(code).Append(' ').Append(Reason(code))
-            .Append("\r\nConnection: close\r\n");
+            .Append(keep ? "\r\nConnection: keep-alive\r\n" : "\r\nConnection: close\r\n");
         if (context != null)
             foreach (var field in context.Response.Headers)
             {
@@ -239,10 +309,17 @@ internal static class Http11
         if (content)
         {
             if (type != null) head.Append("Content-Type: ").Append(type).Append("\r\n");
-            head.Append("Content-Length: ").Append(body.Length).Append("\r\n");
+            if (length >= 0) head.Append("Content-Length: ").Append(length).Append("\r\n");
+            else if (keep && context.Request.Method != "HEAD")
+            {
+                head.Append("Transfer-Encoding: chunked\r\n");
+                context.Response.Chunked = true;
+            }
         }
-        stream.Write(Encoding.Latin1.GetBytes(head.Append("\r\n").ToString()));
-        if (content && context?.Request.Method != "HEAD" && stream.Error == SocketError.Success)
-            stream.Write(body);
+        else if (code == 205) head.Append("Content-Length: 0\r\n");
+        byte[] headers = Encoding.Latin1.GetBytes(head.Append("\r\n").ToString());
+        if (context != null) context.Response.HasStarted = true;
+        stream.Write(headers);
+        return content && context?.Request.Method != "HEAD" && stream.Error == SocketError.Success;
     }
 }

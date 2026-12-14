@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
+using System.IO.Pipelines;
 using System.Net.Http;
 
 static class OptionalLibraries
@@ -93,6 +94,74 @@ static class OptionalLibraries
         Prove.Assume(prefix >= 0 && (uint)digit < 10 && limit >= 0);
         int length = unchecked(prefix * 10 + digit);
         return length < 0 || length > limit || (long)prefix * 10 + digit <= limit;
+    }
+
+    [Prove, NoAlloc]
+    static bool PipePublicationFits(int used, int count, int capacity)
+    {
+        Prove.Assume(used >= 0 && used <= capacity);
+        int end = PipeBounds.WrittenEnd(used, count, capacity);
+        if (end < 0) return count < 0 || (long)used + count > capacity;
+        return end == checked(used + count) && end >= used && end <= capacity;
+    }
+
+    [Prove, NoAlloc]
+    static bool PipeRetainedBytes(long consumed, long examined, long previous, long snapshot, long published)
+    {
+        Prove.Assume(previous >= 0 && previous <= snapshot && snapshot <= published);
+        if (!PipeBounds.ValidAdvance(consumed, examined, previous, snapshot)) return true;
+        long retained = checked(published - consumed);
+        long seen = checked(examined - consumed);
+        return retained >= seen && seen >= 0 && retained <= published &&
+            checked(retained - seen) <= checked(published - previous) &&
+            checked(retained - seen) >= checked(published - snapshot);
+    }
+
+    [Prove, NoAlloc]
+    static bool PipeSegmentRecycling(int owners, bool tail, int start, int end, long take)
+    {
+        Prove.Assume((uint)owners <= 3 && start >= 0 && start <= end && take >= 0);
+        if (!PipeBounds.CanRecycle(owners, tail, start, end, take)) return true;
+        long left = checked(take - (end - start));
+        return left >= 0 && left <= take && (owners & PipeBounds.Reader) == 0 &&
+            (!tail || (owners & PipeBounds.Writer) == 0);
+    }
+
+    [Prove, NoAlloc]
+    static bool PipeOwnership(int owners, int length)
+    {
+        Prove.Assume((uint)owners <= 3 && length >= 0);
+        int writing = PipeBounds.Lease(owners, PipeBounds.Writer, true);
+        int both = PipeBounds.Lease(writing, PipeBounds.Reader, true);
+        int tail = PipeBounds.Lease(both, PipeBounds.Reader, false);
+        int free = PipeBounds.Lease(tail, PipeBounds.Writer, false);
+        return !PipeBounds.CanRecycle(both, false, 0, length, length) &&
+            !PipeBounds.CanRecycle(tail, true, 0, length, length) &&
+            PipeBounds.CanRecycle(free, true, 0, length, length);
+    }
+
+    // A small destination may split the body again. The unread suffix
+    // beyond Content-Length must survive both advances in its entirety.
+    [Prove, NoAlloc]
+    static bool RequestBoundary(int available, int remaining, int capacity)
+    {
+        Prove.Assume(available >= 0 && remaining >= 0 && capacity >= 0);
+        int first = RequestLimits.BufferedBody(available, 0, remaining < capacity ? remaining : capacity);
+        int rest = RequestLimits.BufferedBody(checked(available - first), 0, checked(remaining - first));
+        int consumed = checked(first + rest);
+        return first <= capacity && consumed == (available < remaining ? available : remaining) &&
+            checked(available - consumed) == (available > remaining ? available - remaining : 0);
+    }
+
+    // The server emits low nibbles. The client's checked decoder can
+    // reconstruct each step exactly, including the zero terminator.
+    [Prove, NoAlloc]
+    static bool ChunkRoundTrip(int size, int room)
+    {
+        Prove.Assume(size >= 0 && room >= 0);
+        int digit = RequestLimits.ChunkDigit(size);
+        int decoded = ChunkSize.AppendChunkDigit(size >> 4, digit, room);
+        return decoded == (size <= room ? size : -1) && (size == 0 || (size >> 4) < size);
     }
 }
 

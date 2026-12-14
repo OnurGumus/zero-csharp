@@ -67,6 +67,7 @@ using System.Threading;
 
 // F#'s arena { } builder (fsharp/control/Arena.fs) uses OpenedObjects.
 [assembly: InternalsVisibleTo("FSharp.Control")]
+[assembly: InternalsVisibleTo("ZeroCSharp.Pipelines")]
 
 public partial struct Arena
 {

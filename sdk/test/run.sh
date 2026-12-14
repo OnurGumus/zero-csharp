@@ -547,6 +547,10 @@ test_optional_libraries() {
     test_package_apps "compression, cache and HTTP packages" optional http optionalfs
 }
 
+test_pipelines() {
+    test_package_apps "Pipelines package" pipelines
+}
+
 test_http_server() {
     test_package_apps "HTTP server packages" httpserver httpserverfs
 }
@@ -4321,7 +4325,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm
-    http_server
+    pipelines http_server
     database
     fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
