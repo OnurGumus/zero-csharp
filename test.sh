@@ -99,6 +99,7 @@ SMALL_SAMPLES=(
     SmallFormatScope
     SmallDot
     SmallStack
+    SmallScript
     SmallConsoleError
     SmallBarriers
     SmallLayouts
@@ -158,6 +159,7 @@ SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
     Refs
     Patterns
     Scratch
@@ -269,6 +271,7 @@ DOS_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
     Refs
     Patterns
     Fibers
@@ -440,6 +443,7 @@ ARM_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
     Refs
     Patterns
     Scratch

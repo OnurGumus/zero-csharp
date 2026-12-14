@@ -1,0 +1,195 @@
+using System;
+
+namespace ZeroScript;
+
+public enum ScriptStatus
+{
+    Empty, Ready, Running, Completed, InvalidLimits, SyntaxError, TypeError,
+    CompileLimitExceeded, StackLimitExceeded, MemoryLimitExceeded,
+    FuelExhausted, IndexOutOfRange, ArithmeticError
+}
+
+internal enum Op : byte
+{
+    Constant, Input, Load, Store, Array, Read, Write, Jump, JumpFalse, Return,
+    Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
+    Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
+    // Parser delimiters only.
+    Group, Subscript
+}
+
+internal struct Instruction
+{
+    public Op Op;
+    public int Arg;
+}
+
+/// <summary>
+/// One reusable compiler and VM per host execution context. Single owner.
+/// Only Compile can write the private instruction stream.
+/// </summary>
+public sealed partial class ScriptEngine
+{
+    public const int MaxSourceLength = 4096;
+    public const int MaxHeapWords = 1024;
+    public const int MaxStackSlots = 64;
+
+    readonly Instruction[] _code;
+    readonly int[] _locals;
+    readonly int[] _stack;
+    readonly int[] _heap;
+    int _ip, _sp, _input, _heapLimit, _stackLimit, _clear;
+    bool _compiled;
+
+    /// <summary>Compact mode reduces the fixed workspace for small machines.</summary>
+    public ScriptEngine(bool compact = false)
+    {
+        _code = new Instruction[compact ? 32 : 512];
+        _locals = new int[compact ? 4 : 32];
+        _stack = new int[compact ? 8 : MaxStackSlots];
+        _heap = new int[compact ? 16 : MaxHeapWords];
+        _names = new Local[_locals.Length];
+        _blocks = new Block[compact ? 4 : 16];
+        _operators = new Op[compact ? 8 : 64];
+        _types = new Kind[_stack.Length];
+    }
+
+    public ScriptStatus Status { get; private set; }
+    public int Value { get; private set; }
+    public int FuelRemaining { get; private set; }
+    public int HeapWordsUsed { get; private set; }
+
+    /// <summary>Start a fresh execution of the last successful compilation.</summary>
+    public ScriptStatus Start(int input = 0, int fuel = 100000,
+                              int heapWords = MaxHeapWords,
+                              int stackSlots = MaxStackSlots)
+    {
+        if (!_compiled)
+            return Status;
+        Value = FuelRemaining = HeapWordsUsed = _clear = _ip = _sp = 0;
+        if (fuel < 0 || heapWords < 0 || heapWords > MaxHeapWords ||
+            stackSlots < 0 || stackSlots > MaxStackSlots)
+            return Status = ScriptStatus.InvalidLimits;
+        _input = input;
+        _heapLimit = Math.Min(heapWords, _heap.Length);
+        _stackLimit = Math.Min(stackSlots, _stack.Length);
+        FuelRemaining = fuel;
+        // Every local has a dominating initializer. Array storage is cleared
+        // before the next instruction is allowed to observe it.
+        return Status = fuel == 0 ? ScriptStatus.FuelExhausted : ScriptStatus.Running;
+    }
+
+    public ScriptStatus Run() => Step(int.MaxValue);
+
+    /// <summary>Run at most this many units. Pausing preserves the total budget.</summary>
+    public ScriptStatus Step(int units)
+    {
+        if (Status != ScriptStatus.Running)
+            return Status;
+        int slice = Bounds.Slice(FuelRemaining, units);
+        for (int i = 0; i < slice; i++)
+        {
+            FuelRemaining--;
+            if (_clear < HeapWordsUsed)
+                _heap[_clear++] = 0;
+            else
+                Execute(_code[_ip++]);
+            if (Status != ScriptStatus.Running)
+                return Status;
+        }
+        if (FuelRemaining == 0)
+            Status = ScriptStatus.FuelExhausted;
+        return Status;
+    }
+
+    void Push(int value)
+    {
+        if (_sp >= _stackLimit)
+            Status = ScriptStatus.StackLimitExceeded;
+        else
+            _stack[_sp++] = value;
+    }
+
+    int Pop() => _stack[--_sp];
+
+    void Allocate(int count)
+    {
+        int start = HeapWordsUsed;
+        int first = Bounds.Reserve(start, 1, _heapLimit);
+        int end = Bounds.Reserve(first, count, _heapLimit);
+        if (end < 0)
+        {
+            Status = ScriptStatus.MemoryLimitExceeded;
+            return;
+        }
+        _heap[start] = count;
+        _clear = first;
+        HeapWordsUsed = end;
+        Push(start);
+    }
+
+    // Stack effects and local types are checked by the compiler. Scripts
+    // cannot supply bytecode, jump destinations or raw array addresses.
+    void Execute(Instruction instruction)
+    {
+        Op op = instruction.Op;
+        int arg = instruction.Arg;
+        switch (op)
+        {
+            case Op.Constant: Push(arg); return;
+            case Op.Input: Push(_input); return;
+            case Op.Load: Push(_locals[arg]); return;
+            case Op.Store: _locals[arg] = Pop(); return;
+            case Op.Jump: _ip = arg; return;
+            case Op.JumpFalse:
+                if (Pop() == 0) _ip = arg;
+                return;
+            case Op.Return:
+                Value = Pop();
+                Status = ScriptStatus.Completed;
+                return;
+            case Op.Negate: Push(unchecked(-Pop())); return;
+            case Op.Not: Push(Pop() == 0 ? 1 : 0); return;
+            case Op.Array: Allocate(Pop()); return;
+            case Op.Read:
+            case Op.Write:
+                int value = op == Op.Write ? Pop() : 0;
+                int index = Pop();
+                int start = Pop();
+                int address = Bounds.Element(start, _heap[start], index, HeapWordsUsed);
+                if (address < 0)
+                    Status = ScriptStatus.IndexOutOfRange;
+                else if (op == Op.Write)
+                    _heap[address] = value;
+                else
+                    Push(_heap[address]);
+                return;
+        }
+
+        int b = Pop();
+        int a = Pop();
+        if ((op == Op.Divide || op == Op.Remainder) &&
+            (b == 0 || (a == int.MinValue && b == -1)))
+        {
+            Status = ScriptStatus.ArithmeticError;
+            return;
+        }
+        unchecked
+        {
+            switch (op)
+            {
+                case Op.Add: Push(a + b); break;
+                case Op.Subtract: Push(a - b); break;
+                case Op.Multiply: Push(a * b); break;
+                case Op.Divide: Push(a / b); break;
+                case Op.Remainder: Push(a % b); break;
+                case Op.Equal: Push(a == b ? 1 : 0); break;
+                case Op.NotEqual: Push(a != b ? 1 : 0); break;
+                case Op.Less: Push(a < b ? 1 : 0); break;
+                case Op.LessEqual: Push(a <= b ? 1 : 0); break;
+                case Op.Greater: Push(a > b ? 1 : 0); break;
+                case Op.GreaterEqual: Push(a >= b ? 1 : 0); break;
+            }
+        }
+    }
+}

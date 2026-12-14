@@ -1,0 +1,156 @@
+// ./build.sh ScriptDemo && ./run.sh ScriptDemo
+// With --eval, read one program from stdin. No arguments runs the checks.
+using System;
+using ZeroScript;
+
+namespace ScriptSample;
+
+public static class Program
+{
+    static int s_failures;
+
+    static void Check(string name, bool ok)
+    {
+        if (ok) return;
+        Console.WriteLine($"FAIL {name}");
+        s_failures++;
+    }
+
+    static int Evaluate(ScriptEngine vm)
+    {
+        var source = new char[ScriptEngine.MaxSourceLength];
+        int length = 0;
+        int c;
+        while ((c = Console.Read()) >= 0)
+        {
+            if (length == source.Length)
+            {
+                Console.WriteLine("CompileLimitExceeded");
+                return 1;
+            }
+            source[length++] = (char)c;
+        }
+        if (vm.Compile(new ReadOnlySpan<char>(source, 0, length)) == ScriptStatus.Ready)
+        {
+            vm.Start();
+            if (vm.Run() == ScriptStatus.Completed)
+            {
+                Console.WriteLine(vm.Value);
+                return 0;
+            }
+        }
+        // Enum.ToString() in zero mode prints the underlying integer.
+        Console.WriteLine(vm.Status switch
+        {
+            ScriptStatus.SyntaxError => "SyntaxError",
+            ScriptStatus.TypeError => "TypeError",
+            ScriptStatus.CompileLimitExceeded => "CompileLimitExceeded",
+            ScriptStatus.StackLimitExceeded => "StackLimitExceeded",
+            ScriptStatus.MemoryLimitExceeded => "MemoryLimitExceeded",
+            ScriptStatus.FuelExhausted => "FuelExhausted",
+            ScriptStatus.IndexOutOfRange => "IndexOutOfRange",
+            ScriptStatus.ArithmeticError => "ArithmeticError",
+            _ => "InvalidLimits"
+        });
+        return 1;
+    }
+
+    public static int Main(string[] args)
+    {
+        var vm = new ScriptEngine();
+        if (args.Length == 1 && args[0] == "--eval") return Evaluate(vm);
+
+        const string sum = """
+            var i = 0;
+            var total = 0;
+            while (i < input) {
+                i = i + 1;
+                total = total + i;
+            }
+            if (total > 10) { total = total * 2; }
+            else { total = -1; }
+            return total;
+            """;
+        Check("compile", vm.Compile(sum) == ScriptStatus.Ready);
+        vm.Start(input: 5);
+        Check("loop", vm.Run() == ScriptStatus.Completed && vm.Value == 30);
+        vm.Start(input: 3);
+        Check("reuse", vm.Run() == ScriptStatus.Completed && vm.Value == -1);
+        vm.Compile("let b = !(2 + 3 * 4 != 14); if (b) { return 7; } return 0;");
+        vm.Start();
+        Check("precedence", vm.Run() == ScriptStatus.Completed && vm.Value == 7);
+        Check("types", vm.Compile("return true + 1;") == ScriptStatus.TypeError);
+        Check("failed compile invalidates", vm.Run() == ScriptStatus.TypeError);
+        Check("immutable", vm.Compile("let a = 1; a = 2; return a;") == ScriptStatus.TypeError);
+        Check("scope", vm.Compile("if (true) { let i = 7; } return i;") == ScriptStatus.SyntaxError);
+        Check("unknown call", vm.Compile("return print(1);") == ScriptStatus.SyntaxError);
+        Check("number", vm.Compile("return 2147483648;") == ScriptStatus.SyntaxError);
+        Check("unclosed", vm.Compile("return (1 + 2;") == ScriptStatus.SyntaxError);
+        Check("nesting", vm.Compile("return " + new string('(', 65) + "1;") ==
+            ScriptStatus.CompileLimitExceeded);
+        Check("source", vm.Compile(new string(' ', ScriptEngine.MaxSourceLength + 1)) ==
+            ScriptStatus.CompileLimitExceeded);
+
+        const string nested = "if(true){if(true){if(true){if(true){if(true){if(true){";
+        Check("blocks", vm.Compile(nested + nested + nested) ==
+            ScriptStatus.CompileLimitExceeded);
+        const string adds = "1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+";
+        const string many = adds + adds + adds + adds;
+        Check("code", vm.Compile("return " + many + many + many + many + "1;") ==
+            ScriptStatus.CompileLimitExceeded);
+        Check("no stale code", vm.Start() == ScriptStatus.CompileLimitExceeded);
+        vm.Compile("while (true) {} return 1;");
+        vm.Start(fuel: 7);
+        Check("pause", vm.Step(3) == ScriptStatus.Running && vm.FuelRemaining == 4);
+        Check("zero slice", vm.Step(0) == ScriptStatus.Running && vm.FuelRemaining == 4);
+        Check("exhaust", vm.Step(int.MaxValue) == ScriptStatus.FuelExhausted &&
+              vm.FuelRemaining == 0 && vm.Step(1) == ScriptStatus.FuelExhausted);
+        vm.Compile("return 42;");
+        vm.Start(fuel: 2);
+        Check("last unit", vm.Run() == ScriptStatus.Completed && vm.Value == 42);
+        Check("no fuel", vm.Start(fuel: 0) == ScriptStatus.FuelExhausted);
+        Check("invalid", vm.Start(heapWords: -1) == ScriptStatus.InvalidLimits);
+        vm.Compile("return 1 + (2 * 3);");
+        vm.Start(stackSlots: 2);
+        Check("operand stack", vm.Run() == ScriptStatus.StackLimitExceeded);
+        vm.Start(stackSlots: 3);
+        Check("exact stack", vm.Run() == ScriptStatus.Completed && vm.Value == 7);
+        vm.Compile("return input / -1;");
+        vm.Start(int.MinValue);
+        Check("division overflow", vm.Run() == ScriptStatus.ArithmeticError);
+        vm.Compile("return 1 % input;");
+        vm.Start();
+        Check("zero divisor", vm.Run() == ScriptStatus.ArithmeticError);
+
+        vm.Compile("var a = array(3); if (input > 0) { a[2] = 9; } return a[2];");
+        vm.Start(1, heapWords: 4);
+        Check("array", vm.Run() == ScriptStatus.Completed && vm.Value == 9 &&
+              vm.HeapWordsUsed == 4);
+        vm.Start(heapWords: 4);
+        Check("clear costs fuel", vm.Step(3) == ScriptStatus.Running &&
+              vm.FuelRemaining == 99997 && vm.HeapWordsUsed == 4);
+        Check("fresh array", vm.Run() == ScriptStatus.Completed && vm.Value == 0);
+        vm.Compile("let a = array(3); return a[1];");
+        vm.Start(fuel: 5);
+        Check("pause during clear", vm.Step(4) == ScriptStatus.Running &&
+              vm.Run() == ScriptStatus.FuelExhausted && vm.FuelRemaining == 0);
+        vm.Start(heapWords: 3);
+        Check("short heap", vm.Run() == ScriptStatus.MemoryLimitExceeded);
+        vm.Compile("let a = array(input); return 0;");
+        vm.Start(int.MaxValue);
+        Check("huge", vm.Run() == ScriptStatus.MemoryLimitExceeded);
+        vm.Start(-1);
+        Check("negative", vm.Run() == ScriptStatus.MemoryLimitExceeded);
+        vm.Compile("while (true) { let a = array(0); } return 1;");
+        vm.Start(heapWords: 2);
+        Check("cumulative", vm.Run() == ScriptStatus.MemoryLimitExceeded);
+        vm.Compile("var a = array(2); a[input] = 5; return a[0];");
+        vm.Start(2);
+        Check("write bounds", vm.Run() == ScriptStatus.IndexOutOfRange);
+        vm.Compile("return array(1)[-1];");
+        vm.Start();
+        Check("read bounds", vm.Run() == ScriptStatus.IndexOutOfRange);
+        Console.WriteLine(s_failures == 0 ? "PASS ZeroScript" : "FAIL ZeroScript");
+        return s_failures;
+    }
+}
