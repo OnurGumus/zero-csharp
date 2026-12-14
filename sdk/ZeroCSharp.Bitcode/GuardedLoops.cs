@@ -91,8 +91,9 @@ static class GuardedLoops
 
     static bool HasNamedExports(C.ModuleDefinition module) =>
         module.GetTypes().SelectMany(t => t.Methods).SelectMany(m => m.CustomAttributes)
-            .Any(a => a.AttributeType.FullName == "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"
-                && a.Fields.Any(f => f.Name == "EntryPoint" && f.Argument.Value is string { Length: > 0 }));
+            .Any(a => a.AttributeType.FullName == "System.Runtime.RuntimeExportAttribute"
+                || (a.AttributeType.FullName == "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"
+                    && a.Fields.Any(f => f.Name == "EntryPoint" && f.Argument.Value is string { Length: > 0 })));
 
     static bool WriteEntry(C.ModuleDefinition module, string dir)
     {
@@ -109,8 +110,14 @@ static class GuardedLoops
             static class ZeroLoopEntry
             {
                 [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name="{{entry.Name}}")]
-                static safe extern {{ret}} Run([UnsafeAccessorType("{{type}}")] object type{{(parameters == "" ? "" : ", " + parameters)}});
-                static {{ret}} Main({{parameters}}) => Run(null{{(parameters == "" ? "" : ", args")}});
+                static unsafe extern {{ret}} Run([UnsafeAccessorType("{{type}}")] object type{{(parameters == "" ? "" : ", " + parameters)}});
+                static {{ret}} Main({{parameters}})
+                {
+                    unsafe
+                    {
+                        {{(ret == "int" ? "return " : "")}}Run(null{{(parameters == "" ? "" : ", args")}});
+                    }
+                }
             }
             namespace System.Runtime.CompilerServices
             {

@@ -4577,6 +4577,13 @@ test_native_array_loops() {
             { [ "$action" = run ] && ! grep -q -- '-0.169073022' "$LOG"; }; then
             fail "$name" "$target C# loop failed"; return
         fi
+        # The wrapper is compiled with the project's language version.
+        if [ "$target" = linux-arm64 ]; then
+            if ! run_in "$dir" "$target-csharp14" build -c Release -p:ZeroTarget="$target" -p:LangVersion=14 -p:Features=strict ||
+                [ ! -s "$obj/$file" ]; then
+                fail "$name" "C# 14 could not compile the optimized entry point"; return
+            fi
+        fi
         # A missing compiler on a rebuild must leave no previous object.
         if ! run_in "$dir" "$target-no-clang" build -c Release -p:ZeroTarget="$target" -p:ZeroClang=missing-zero-clang ||
             [ -f "$obj/$file" ]; then
@@ -4613,6 +4620,17 @@ CS
         if ! run_in "$dir" "$target-export" build -c Release -p:ZeroTarget="$target" ||
             [ -f "$obj/$file" ]; then
             fail "$name" "$target lost the entry assembly with a native export"; return
+        fi
+        cat > "$dir/Export.cs" <<'CS'
+static class Exports
+{
+    [System.Runtime.RuntimeExport("loop_export")]
+    public static int Value() => 42;
+}
+CS
+        if ! run_in "$dir" "$target-runtime-export" build -c Release -p:ZeroTarget="$target" ||
+            [ -f "$obj/$file" ]; then
+            fail "$name" "$target lost the entry assembly with a runtime export"; return
         fi
         dir=$(fixture wasmloops "$target-array-fs")
         cp scripts/nbody-autovec/Kernel.fs "$dir/"
