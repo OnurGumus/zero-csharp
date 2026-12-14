@@ -441,11 +441,14 @@
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedEntry>$(ZeroFSharpEntrySource)</_ZeroGuardedEntry>
       <_ZeroGuardedOptions Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroGuardedOptions>
-      <_ZeroGuardedAssembly>$(AssemblyName)</_ZeroGuardedAssembly>
+      <!-- Match the tool's input path, which can use a custom TargetName. -->
+      <_ZeroGuardedAssembly>@(IntermediateAssembly->'%(Filename)')</_ZeroGuardedAssembly>
+      <_ZeroGuardedFile>@(IntermediateAssembly->'%(Filename)%(Extension)')</_ZeroGuardedFile>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp'">
       <_ZeroGuardedEntry>$(_ZeroLoopDir)Entry.cs</_ZeroGuardedEntry>
-      <_ZeroGuardedAssembly>$(AssemblyName).Numeric</_ZeroGuardedAssembly>
+      <_ZeroGuardedAssembly>$(_ZeroGuardedAssembly).Numeric</_ZeroGuardedAssembly>
+      <_ZeroGuardedFile>$(_ZeroGuardedAssembly).dll</_ZeroGuardedFile>
       <_ZeroGuardedIlArgs>@(_ZeroLoopArg->'%(Prefix)%(Identity)', ' ') --stdlib:none -O -d $(_ZeroLoopOS) -d $(_ZeroLoopArch) -d ZERO_NATIVE_LOOPS</_ZeroGuardedIlArgs>
       <_ZeroGuardedOptions>&quot;$(ZeroBflatExe)&quot; &quot;$(_ZeroLoopDir)il.args&quot;</_ZeroGuardedOptions>
     </PropertyGroup>
@@ -457,7 +460,7 @@
     </ItemGroup>
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true' and Exists('$(_ZeroGuardedObject)')">
       <_ZeroComptimeAssemblyName>$(_ZeroGuardedAssembly)</_ZeroComptimeAssemblyName>
-      <ZeroNativeArgs>&quot;$(_ZeroGuardedEntry)&quot; -r &quot;$(_ZeroLoopDir)$(_ZeroGuardedAssembly).dll&quot; --ldflags &quot;$(_ZeroGuardedObject)&quot; @(_ZeroGuardedArg->'%(Prefix)%(Identity)', ' ')</ZeroNativeArgs>
+      <ZeroNativeArgs>&quot;$(_ZeroGuardedEntry)&quot; -r &quot;$(_ZeroLoopDir)$(_ZeroGuardedFile)&quot; --ldflags &quot;$(_ZeroGuardedObject)&quot; @(_ZeroGuardedArg->'%(Prefix)%(Identity)', ' ')</ZeroNativeArgs>
       <ZeroNativeArgsFile>$(_ZeroLoopDir)native.args</ZeroNativeArgsFile>
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroGuardedLoops)' == 'true' and Exists('$(_ZeroGuardedObject)')" File="$(ZeroNativeArgsFile)" Overwrite="true" Lines="$(ZeroNativeArgs)" />

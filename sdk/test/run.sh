@@ -4577,9 +4577,10 @@ test_native_array_loops() {
             { [ "$action" = run ] && ! grep -q -- '-0.169073022' "$LOG"; }; then
             fail "$name" "$target C# loop failed"; return
         fi
-        # The wrapper is compiled with the project's language version.
+        # The wrapper uses the project's language version. A custom
+        # TargetName changes the file the tool receives in both languages.
         if [ "$target" = linux-arm64 ]; then
-            if ! run_in "$dir" "$target-csharp14" build -c Release -p:ZeroTarget="$target" -p:LangVersion=14 -p:Features=strict ||
+            if ! run_in "$dir" "$target-csharp14" build -c Release -p:ZeroTarget="$target" -p:TargetName=CustomCS -p:LangVersion=14 -p:Features=strict ||
                 [ ! -s "$obj/$file" ]; then
                 fail "$name" "C# 14 could not compile the optimized entry point"; return
             fi
@@ -4649,7 +4650,7 @@ CS
         # <StartupCode$...> type. The normal F# SDK wrapper calls it.
         sed '/EntryPoint/d' sdk/test/fixtures/wasmloops/Program.fs > "$dir/Program.fs"
         printf '\ndo main () |> ignore\n' >> "$dir/Program.fs"
-        if ! run_in "$dir" "$target-top-level" "$action" -c Release -p:ZeroTarget="$target" ||
+        if ! run_in "$dir" "$target-top-level" "$action" -c Release -p:ZeroTarget="$target" -p:TargetName=CustomFS ||
             [ ! -s "$obj/$file" ] ||
             { [ "$action" = run ] && ! grep -q 'array loops passed' "$LOG"; }; then
             fail "$name" "$target F# top-level loop failed"; return
