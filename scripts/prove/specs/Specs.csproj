@@ -23,6 +23,8 @@
     <Compile Include="StrBuilder.cs" />
     <Compile Include="../../../lib/StrBounds.cs" Link="StrBounds.cs" />
     <Compile Include="Dict.cs" />
+    <Compile Include="Concurrency.cs" />
+    <Compile Include="../../../lib/WorkBounds.cs" Link="WorkBounds.cs" />
     <Compile Include="../../../lib/DictStorage.cs" Link="DictStorage.cs" />
     <Compile Include="OptionalLibraries.cs" />
     <Compile Include="Layouts.cs" />

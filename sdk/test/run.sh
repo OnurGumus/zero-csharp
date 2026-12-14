@@ -1378,7 +1378,7 @@ public static class Doubler
     public static async Task<int> TwiceAsync(int x)
     {
         await Task.Delay(1);
-        var work = new Work { Channel = new Channel<int>(1), Input = x };
+        var work = new Work { Channel = new FiberChannel<int>(1), Input = x };
         Fiber.Spawn(work, static w => { w.Channel.Send(w.Input * 2); w.Channel.Close(); });
         Fiber.Spawn(work, static w => { while (w.Channel.Receive(out int v)) w.Result = v; });
         Fiber.Run();
@@ -1387,7 +1387,7 @@ public static class Doubler
 
     sealed class Work
     {
-        public Channel<int> Channel;
+        public FiberChannel<int> Channel;
         public int Input, Result;
     }
 }

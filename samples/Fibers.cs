@@ -24,8 +24,8 @@ public sealed class Log
 
 public sealed class Stages
 {
-    public Channel<int> Numbers = new Channel<int>(4);
-    public Channel<int> Squares = new Channel<int>();
+    public FiberChannel<int> Numbers = new FiberChannel<int>(4);
+    public FiberChannel<int> Squares = new FiberChannel<int>();
     public long Total;
 }
 
@@ -39,8 +39,8 @@ public sealed class Transfer
 
 public sealed class PingPong
 {
-    public Channel<int> Ping = new Channel<int>();
-    public Channel<int> Pong = new Channel<int>();
+    public FiberChannel<int> Ping = new FiberChannel<int>();
+    public FiberChannel<int> Pong = new FiberChannel<int>();
     public int Rounds;
 }
 

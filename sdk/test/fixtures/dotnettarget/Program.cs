@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 
 static class Program
 {
@@ -31,15 +32,15 @@ static class Program
         await Task.WhenAll(tasks);
         Console.WriteLine($"counter {s_counter}");
 
-        var channel = new Channel<int>(2);
+        var channel = Channel.CreateBounded<int>(2);
         Fiber.Spawn(channel, static ch =>
         {
             for (int i = 1; i <= 5; i++)
-                ch.Send(i * i);
-            ch.Close();
+                ch.Writer.Write(i * i);
+            ch.Writer.Complete();
         });
         int sum = 0;
-        await foreach (int square in channel.ReceiveAllAsync())
+        await foreach (int square in channel.Reader.ReadAllAsync())
             sum += square;
         Console.WriteLine($"sum of squares {sum}");
 
@@ -47,7 +48,7 @@ static class Program
         // a thread share them, and on .NET, where each fiber is a thread, they
         // travel with the turn (Counters isn't partial, Boxes is; the rest
         // are kinds of owner the generated code has to handle).
-        var seen = new Channel<int>(1);
+        var seen = Channel.CreateBounded<int>(1);
         Fiber.Spawn(seen, static ch =>
         {
             Counters.Shared = 41;
@@ -59,9 +60,9 @@ static class Program
             Counters.Current = 5;
             Boxes.numbers = 6;
             Fiber.Yield();
-            ch.Send(Counters.Shared * 100 + Boxes.Get());
-            ch.Send(Counters.t_context * 1000 + Marks.Get() * 100 + Local.t_x * 10 + Locked.Seen);
-            ch.Send(Counters.Current * 10 + Boxes.numbers);
+            ch.Writer.Write(Counters.Shared * 100 + Boxes.Get());
+            ch.Writer.Write(Counters.t_context * 1000 + Marks.Get() * 100 + Local.t_x * 10 + Locked.Seen);
+            ch.Writer.Write(Counters.Current * 10 + Boxes.numbers);
         });
         Fiber.Spawn(0, static _ =>
         {
@@ -74,9 +75,9 @@ static class Program
             Counters.Current++;
             Boxes.numbers++;
         });
-        int shared = await seen.ReceiveAsync();
-        int more = await seen.ReceiveAsync();
-        int last = await seen.ReceiveAsync();
+        int shared = await seen.Reader.ReadAsync();
+        int more = await seen.Reader.ReadAsync();
+        int last = await seen.Reader.ReadAsync();
         Console.WriteLine($"thread statics the fibers share: {shared} {more} {last}");
 
         await Task.Delay(20);

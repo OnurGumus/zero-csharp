@@ -1,0 +1,34 @@
+using System;
+
+static class ConcurrencySpecs
+{
+    [Prove, NoAlloc]
+    static bool ChannelSlot(int head, int count, int capacity)
+    {
+        Prove.Assume(head >= 0 && head < capacity && count >= 0 && count < capacity);
+        int slot = WorkBounds.Slot(head, count, capacity);
+        long exact = (long)head + count;
+        return slot >= 0 && slot < capacity
+            && slot == (exact < capacity ? exact : exact - capacity)
+            && (slot == head) == (count == 0);
+    }
+
+    // Popping the oldest value preserves the physical slot of every survivor.
+    [Prove, NoAlloc]
+    static bool ChannelPop(int head, int offset, int capacity)
+    {
+        Prove.Assume(head >= 0 && head < capacity && offset > 0 && offset < capacity);
+        int next = WorkBounds.Next(head, capacity);
+        return next >= 0 && next < capacity &&
+            WorkBounds.Slot(next, offset - 1, capacity) == WorkBounds.Slot(head, offset, capacity);
+    }
+
+    [Prove, NoAlloc]
+    static bool ParallelClaim(int start, int chunk, int end)
+    {
+        Prove.Assume(start < end && chunk > 0);
+        int stop = WorkBounds.Stop(start, chunk, end);
+        long length = (long)stop - start;
+        return start < stop && stop <= end && length <= chunk && (stop == end || length == chunk);
+    }
+}
