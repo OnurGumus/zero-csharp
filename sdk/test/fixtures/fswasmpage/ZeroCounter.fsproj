@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ZeroCounter.fs" />
+  </ItemGroup>
+</Project>

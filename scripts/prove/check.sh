@@ -42,9 +42,11 @@ in_fs() {
 }
 spec=${1:-}
 csharp=1
+rows=1
 if [ -n "$spec" ]; then
     in_cs "$spec" || csharp=
-    if [ -z "$csharp" ] && ! in_fs "$spec"; then
+    case "$spec" in ArenaRowLengths|ArenaRowCopy|ArenaRowEscape) ;; *) rows= ;; esac
+    if [ -z "$csharp$rows" ] && ! in_fs "$spec"; then
         echo "FAIL no spec named $spec" >&2
         exit 1
     fi
@@ -71,6 +73,38 @@ prove() {
     # Supply only the target's assemblies. The CLI can then use its bundled Z3.
     PROVE_ONLY="$spec" PROVE_WIDTHS="$widths" "${prover[@]}" --no-neighbours "$@"
 }
+# Compile the SDK reader against the full library, separate from the
+# partial Arena definition used to prove allocation bounds. Select each
+# method explicitly so a missing [NoEscape] cannot silently drop a check.
+if [[ " ${PROVE_VARIANTS:-host} " == *" host "* ]] && [ -n "$rows" ]; then
+    out=$work/rows
+    dotnet build "$here/rows/Rows.csproj" -o "$out" -v quiet -nologo -m:1 \
+        > "$work/rows.log" 2>&1 || { cat "$work/rows.log"; exit 2; }
+    echo "== object scopes with ZeroCSharp.Data"
+    ran=$((ran + 1))
+    for row in ArenaRowLengths ArenaRowCopy ArenaRowEscape; do
+        [ -z "$spec" ] || [ "$spec" = "$row" ] || continue
+        rc=0
+        prove 32,64 --corelib "$out/System.Private.CoreLib.dll" --ref "$out/BflatLib.dll" \
+            --only "$row" --report text "$out/ZeroCSharp.Data.dll" > "$work/row.txt" 2>&1 || rc=$?
+        if [ "$row" = ArenaRowEscape ]; then
+            # A skip or a different failure must not satisfy the negative control.
+            reason='[NoEscape] possible arena escape through a static field at Rows::Retain'
+            if [ "$rc" = 1 ] && grep -Fq "FAIL $row (nint 32): $reason" "$work/row.txt" \
+                && grep -Fq "FAIL $row (nint 64): $reason" "$work/row.txt"; then
+                echo "ok   $row: caught the retained row on both widths"
+            else
+                cat "$work/row.txt"
+                echo "FAIL $row: expected a static field escape"
+                status=1
+            fi
+        else
+            cat "$work/row.txt"
+            [ "$rc" = 0 ] || status=1
+        fi
+    done
+fi
+
 while read -r variant defines widths; do
     case " ${PROVE_VARIANTS:-$variant} " in *" $variant "*) ;; *) continue ;; esac
     [ -n "$csharp" ] || continue

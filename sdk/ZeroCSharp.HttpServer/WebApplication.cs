@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Microsoft.AspNetCore.Builder;
 
-/// <summary>Registers routes and serves one HTTP request per connection.
+/// <summary>Registers routes and serves HTTP requests in order per connection.
 /// Handlers share one thread. Finish all work with request data before returning.</summary>
 public sealed class WebApplication : IDisposable, IHasCollectionHome
 {
@@ -16,10 +16,19 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
 
     readonly List<Route> _routes = new();
     Socket _server;
+    Socket[] _idle;
     bool _stopped;
     int _limit = 1024 * 1024;
     int _workers = 4;
     int _timeout = 15000;
+    bool _streamRequestBodies;
+
+    /// <summary>Dispatch after headers. The handler must finish reading the body before committing work.</summary>
+    public bool StreamRequestBodies
+    {
+        get => _streamRequestBodies;
+        set { Configuring(); _streamRequestBodies = value; }
+    }
 
     WebApplication() { }
     public static WebApplication Create() => new WebApplication();
@@ -154,7 +163,12 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         _server = listener.Server;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var workers = new Task[_workers];
-        for (int i = 0; i < workers.Length; i++) workers[i] = Task.Run(Serve);
+        _idle = new Socket[_workers];
+        for (int i = 0; i < workers.Length; i++)
+        {
+            int slot = i;
+            workers[i] = Task.Run(() => Serve(slot));
+        }
         return Task.WhenAll(workers);
     }
 
@@ -166,19 +180,25 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         _stopped = true;
         _server?.Close();
         _server = null;
+        // Wake workers waiting for another request. Active handlers finish.
+        if (_idle != null)
+            foreach (var peer in _idle) peer?.Close();
     }
 
     public void Dispose() => Stop();
 
-    void Serve()
+    void Serve(int slot)
     {
         // A fixed number of fibers and arenas, independent of request count.
         // A throw skips using disposals in zero mode. Keep both the scope
         // and the socket cleanup boundary outside the handler.
         // Construct the delegate here. A captured lambda cached on its
         // first invocation inside a scope would be freed with that request.
-        Func<SocketError> accept = Accept;
-        Arena arena = Arena.Create(32768);
+        // Separate allocators let a connection's pipe grow during a
+        // request without losing new segments at request scope disposal.
+        Arena requests = Arena.Create(32768);
+        Func<SocketError> accept = () => Accept(slot, requests);
+        Arena arena = Arena.Create(16384);
         SocketError failure = SocketError.Success;
         while (!_stopped)
         {
@@ -187,13 +207,14 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             using (scope)
             {
                 Exception error = Catch.Run(accept, out failure);
+                _idle[slot] = null;
                 // A peer can disappear while its stream is being set up.
                 if (error != null && error is not SocketException)
                     failure = SocketError.SocketError;
             }
             if (failure != SocketError.Success) break;
         }
-        unsafe { arena.Destroy(); } // SAFETY: all request scopes are closed.
+        unsafe { requests.Destroy(); arena.Destroy(); } // SAFETY: all request scopes are closed.
         if (!_stopped && failure != SocketError.Success)
         {
             Stop();
@@ -201,28 +222,71 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         }
     }
 
-    SocketError Accept()
+    SocketError Accept(int slot, Arena requests)
     {
         if (!_server.TryAccept(out var peer, out var failure))
             return failure is SocketError.ConnectionAborted or SocketError.ConnectionReset
                 ? SocketError.Success : failure;
         using var stream = new NetworkStream(peer, true);
         stream.WriteTimeout = _timeout;
-        Handle(stream);
+        var connection = new Http11.Connection(stream, _timeout);
+        connection.Open();
+        bool reused = false;
+        while (!_stopped)
+        {
+            Arena.ObjectScope request;
+            unsafe { request = requests.OpenObjectScope(); } // SAFETY: only the connection retains bytes.
+            using (request)
+            {
+                if (!Handle(slot, stream, connection, reused)) break;
+            }
+            reused = true;
+        }
+        connection.Input.Complete();
         return SocketError.Success;
     }
 
-    void Handle(NetworkStream stream)
+    bool Handle(int slot, NetworkStream stream, Http11.Connection connection, bool reused)
     {
+        HttpContext context = null;
         Exception error = Catch.Run(() =>
         {
-            var context = new HttpContext(Http11.ReadRequest(stream, _limit, _timeout));
+            if (reused) _idle[slot] = stream.Socket;
+            var request = Http11.ReadRequest(connection, _limit, _streamRequestBodies, reused);
+            _idle[slot] = null;
+            if (request == null || _stopped) return;
+            context = new HttpContext(request, stream);
             IResult result = Dispatch(context);
             if (result == null) throw new InvalidOperationException("Handler returned no result.");
-            Http11.Write(stream, context, result);
+            // Never interpret an unread upload as a new request.
+            request.KeepAlive = RequestLimits.CanReuse(request.KeepAlive, _stopped,
+                request.Body is not Http11.RequestBody { Finished: false });
+            context.Response.Finish();
+            if (!context.Response.HasStarted) Http11.Write(stream, context, result);
         });
-        if (error != null)
-            Http11.Write(stream, null, Results.StatusCode(error is BadRequest bad ? bad.Status : 500));
+        _idle[slot] = null;
+        // Once a streaming response has started, only close the connection.
+        if (error != null && context?.Response.HasStarted != true)
+        {
+            int status = error is BadRequest bad ? bad.Status : 500;
+            Http11.Write(stream, null, Results.StatusCode(status));
+            if (status == 431 && stream.Error == SocketError.Success)
+                FinishHeaderRejection(stream);
+        }
+        return error == null && context?.Request.KeepAlive == true && stream.Error == SocketError.Success;
+    }
+
+    // The header limit can fall in the middle of a send. Closing with
+    // bytes still in the socket can reset TCP before the peer sees the 431.
+    // Send EOF first, then discard a bounded amount of pending input. Never
+    // wait for a header terminator or for the client to finish its upload.
+    static void FinishHeaderRejection(NetworkStream stream)
+    {
+        stream.Socket.Shutdown(SocketShutdown.Send);
+        stream.ReadTimeout = 1;
+        Span<byte> discard = stackalloc byte[4096];
+        for (int i = 0; i < 4; i++)
+            if (stream.Read(discard) == 0) break;
     }
 
     IResult Dispatch(HttpContext context)

@@ -49,12 +49,12 @@ public static class Program
             Check("past the end", file.Length == 14);
         }
         Span<byte> all = store;
-        File back = File.OpenRead("c.tmp");
+        File back = File.OpenRead("c.tmp".AsSpan());
         int n = back.Read(all);
         Check("what was written", n == 14 && store[4] == 'x' && store[5] == '5' && store[10] == '+' && store[11] == 0 && store[13] == '!');
         if (back.IsOpen)
             unsafe { back.Close(); } // SAFETY: back isn't used after this.
-        File.Delete("c.tmp");
+        File.Delete("c.tmp".AsSpan());
         // (TryOpen, as an exception can't be caught on a 6502.)
         bool opened = FileStream.TryOpen("c.tmp", FileMode.Open, FileAccess.ReadWrite, out FileStream stream, out FileError why, 1);
         Check("a file that isn't there isn't made", !opened && why == FileError.NotFound && !File.Exists("c.tmp"));
@@ -66,14 +66,14 @@ public static class Program
     {
         File.WriteAllText("a.tmp", "abc");
         File.WriteAllText("r.tmp", "xyz");
-        File other = File.OpenRead("r.tmp");        // open all the while
+        File other = File.OpenRead("r.tmp".AsSpan());        // open all the while
         byte[] store = new byte[8];
         Span<byte> one = new Span<byte>(store, 0, 1);
         other.Read(one);
         // (The error number is written and read as an int: nothing next to it may change.)
         Check("why, with a file open", !File.OpenRead("no.tmp", out FileError missing).IsOpen && missing == FileError.NotFound
             && other.Position == 1);
-        File end = File.OpenAppend("a.tmp");
+        File end = File.OpenAppend("a.tmp".AsSpan());
         Check("at the end", end.Position == 3 && end.Length == 3);
         end.Write("d"u8);
         Check("one longer", end.Position == 4 && end.Length == 4);
@@ -89,14 +89,14 @@ public static class Program
             stream.WriteByte((byte)'e');
             stream.Dispose();
         }
-        Check("what was appended", File.GetInfo("a.tmp", out FileInfo info) == FileError.None && info.Length == 5);
-        File.Delete("a.tmp");
-        File fresh = File.OpenAppend("a.tmp");
+        Check("what was appended", File.GetInfo("a.tmp", out FileStatus info) == FileError.None && info.Length == 5);
+        File.Delete("a.tmp".AsSpan());
+        File fresh = File.OpenAppend("a.tmp".AsSpan());
         Check("a new file", fresh.Position == 0 && fresh.Length == 0);
         if (fresh.IsOpen)
             unsafe { fresh.Close(); } // SAFETY: fresh isn't used after this.
-        File.Delete("a.tmp");
-        File.Delete("r.tmp");
+        File.Delete("a.tmp".AsSpan());
+        File.Delete("r.tmp".AsSpan());
     }
 
     public static int Main()

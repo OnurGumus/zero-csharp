@@ -34,12 +34,13 @@ PAGES = [
     ('RefDict.cs', ['RefDict'], 'refdict', 'Hash map with unmanaged keys and reference values.'),
     ('Regex.cs', ['Regex', 'RegexMatch', 'RegexGroups', 'RegexGroup', 'RegexMatches', 'RegexSplit', 'RegexOptions'], 'regex', 'Regular expressions compiled into an arena, matched in linear time.'),
     ('Seq.cs', ['Seq', 'Query'], 'seq', 'Allocation-free query operators over spans: Where, Select, Sum, ...'),
-    ('Threads.cs', ['Parallel'], 'parallel', 'Loops whose iterations run on every processor.'),
+    ('ChannelAsync.cs', ['Channel', 'ChannelReader', 'ChannelWriter', 'ChannelClosedException'], 'channels', 'Bounded and unbounded channels for one fiber scheduler.'),
+    ('Threads.cs', ['Parallel', 'ParallelOptions', 'ParallelLoopResult'], 'parallel', 'Loops whose iterations run on every processor.'),
     ('Str.cs', ['Str', 'MemoryExtensions'], 'str', 'Parsing, comparing and arena strings; span and string operations.'),
     ('StrBuilder.cs', ['StrBuilder'], 'strbuilder', 'Growable string buffer in an arena.'),
     ('Out.cs', ['Out'], 'out', 'Buffered, UTF-8 standard output with $"..." formatting.'),
     ('In.cs', ['In'], 'in', 'Reading lines from standard input.'),
-    (('File.cs', 'FileAsync.cs'), ['File', 'FileInfo'], 'file', 'Reading and writing files, whole or piece by piece; copying, moving and looking at them.'),
+    (('File.cs', 'FileAsync.cs', 'FileSystemInfo.cs'), ['File', 'FileStatus', 'FileSystemInfo', 'FileInfo'], 'file', 'Reading and writing files, whole or piece by piece; copying, moving and looking at them.'),
     ('FileSystem.cs', ['FileError'], 'file-error', 'Why a file or directory operation failed.'),
     (('Streams.cs', 'FileAsync.cs'), ['Stream', 'MemoryStream', 'FileStream', 'SeekOrigin', 'FileMode', 'FileAccess', 'FileShare', 'IOException', 'EndOfStreamException'], 'stream', 'System.IO streams: Stream, MemoryStream and FileStream.'),
     (('Process.cs', 'PosixSignal.cs', 'Win32Exception.cs'), ['Process', 'ProcessStartInfo', 'ProcessEnvironment', 'ProcessExitStatus', 'ProcessTextOutput', 'ProcessOutputLine', 'PosixSignal', 'Win32Exception'], 'process', 'Starting programs, their standard streams, timeouts and signals (System.Diagnostics.Process, as in .NET 11).'),
@@ -60,7 +61,7 @@ PAGES = [
     ('SslStream.cs', ['SslStream', 'SslClientAuthenticationOptions', 'SslPolicyErrors', 'SslApplicationProtocol', 'TlsCipherSuite', 'AuthenticationException', 'SslProtocols'], 'sslstream', 'TLS 1.3 client connections: SslStream, as in .NET.'),
     ('EncryptedStream.cs', ['EncryptedStream'], 'encrypted-stream', 'A stream that encrypts what goes through it, in TLS 1.3 records.'),
     ('Path.cs', ['Path'], 'path', 'The parts of a path, joining paths, and tidying them up.'),
-    ('Directory.cs', ['Directory', 'DirectoryEntries', 'DirectoryEntry'], 'directory', 'Creating, listing, moving and deleting directories; the current directory.'),
+    (('Directory.cs', 'FileSystemInfo.cs'), ['Directory', 'DirectoryInfo', 'DirectoryEntries', 'DirectoryEntry'], 'directory', 'Creating, listing, moving and deleting directories; the current directory.'),
     ('Clock.cs', ['Clock', 'CalendarTime'], 'clock', 'The monotonic clock for durations, and the date and time of day.'),
     ('TimeProvider.cs', ['TimeProvider', 'ITimer'], 'time-provider', 'Where time comes from: the system clock, or a fake one in tests.'),
     ('Random.cs', ['Random'], 'random', 'Random.Shared, fresh streams and .NET-compatible signed seeds.'),
@@ -282,7 +283,8 @@ def collect(path, wanted):
             public[indent] = documented
             for deeper in [k for k in owners if k > indent]:
                 del owners[deeper], public[deeper]
-            if documented:
+            if documented and key not in found:
+                # A factory and its generic type share a page and a name.
                 found[key] = (decl[3] or '').strip() + decl[4], doc_markdown(comment, f'{path.name}:{index + 1}'), []
             comment = []
             continue

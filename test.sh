@@ -743,6 +743,13 @@ run_all() {
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && { [ "$name" = list-after-reset ] || [ "$name" = order-after-reset ] || [ "$name" = top-after-reset ]; } && continue
+        # Per-allocation guards discard every block on Reset, even with
+        # keepCapacity. The single-threaded targets ignore guard pages.
+        if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ "$name" = capacity-growth ]; then
+            case "$target" in
+                native|mac|win|win-arm64|ios|android) continue ;;
+            esac
+        fi
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then
@@ -1185,7 +1192,7 @@ run_all() {
     fi
 
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a
-    # canceled token, ReceiveAsync on a closed channel, a timer's reused
+    # canceled token, ReadAsync on a closed channel, a timer's reused
     # ValueTask a second time, a throw in an async void method, and one in
     # async Main after an await, releasing a full semaphore, and an async
     # method busy past Fiber.WatchdogMilliseconds must end the program with a

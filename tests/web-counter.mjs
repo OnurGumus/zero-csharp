@@ -1,4 +1,4 @@
-// Test: <zero-counter> (samples/ZeroCounter.cs through web/zero-dom.js) under
+// Test: <zero-counter> (samples/ZeroCounter.cs or .fs through web/zero-dom.js) under
 // Node, with the little of the DOM zero-dom.js uses faked here. ./test.sh
 // --wasm runs it: node tests/web-counter.mjs bin/wasm/ZeroCounter.wasm.
 // Prints what it checks; exit code = number of failed checks.

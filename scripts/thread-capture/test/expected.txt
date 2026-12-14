@@ -15,14 +15,19 @@ Cases::ForAppliesAfterFunctionPointer: the body given to Parallel.For changes st
 Cases::ForArrayElement: the body given to Parallel.For changes state.[] (ArenaList`1::Add), on every thread at once
 Cases::ForCallsA: the body given to Parallel.For changes state (Cases::A -> ArenaList`1::Add), on every thread at once
 Cases::ForCallsB: the body given to Parallel.For changes state (Cases::B -> Cases::A -> ArenaList`1::Add), on every thread at once
+Cases::ForCapturesList: the body given to Parallel.For changes list (ArenaList`1::Add), on every thread at once
 Cases::ForCastsState: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
 Cases::ForCopiesIntoState: the body given to Parallel.For changes state.Item2 (ArenaList`1::Clone), on every thread at once
 Cases::ForCreatesInState: the body given to Parallel.For changes state (ArenaList`1::Create), on every thread at once
+Cases::ForEachCapturesList: the body given to Parallel.ForEach changes list (ArenaList`1::Add), on every thread at once
 Cases::ForFillsAfterMatrix: the body given to Parallel.For changes state (Cases::Fill -> ArenaList`1::Add), on every thread at once
 Cases::ForSemaphoreIsNoLock: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
 Cases::ForSetsDict: the body given to Parallel.For changes state (Dict`2::Set), on every thread at once
 Cases::ForTryEnterMisses: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
 Cases::InLoop: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::InvokeCapturesList: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
+Cases::InvokeConditional: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
+Cases::InvokeStoredActions: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
 Cases::LockedOnOneSide: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::OnlyLooks: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::PendingReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread

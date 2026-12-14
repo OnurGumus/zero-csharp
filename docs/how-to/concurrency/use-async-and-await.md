@@ -20,7 +20,7 @@ would write for .NET. What changes is what runs where, and a few things .NET cod
 | `ContinueWith`, `SynchronizationContext` | Not there; `ConfigureAwait(bool)` changes nothing |
 | `async` iterators (`yield return` in an `async` method) | Not there; `await foreach` over an `IAsyncEnumerable<T>` works |
 | A timer fires on a pool thread while `Main` waits in `Console.ReadLine` | Timers fire only while the thread is in `Fiber.Run` or awaits ([Fire on a timer](#fire-on-a-timer)) |
-| `System.Threading.Channels` | lib's `Channel<T>`, with other names ([Await a channel](#await-a-channel)) |
+| `System.Threading.Channels` | [Bounded and unbounded channels](#await-a-channel) on one scheduler |
 | `TaskCompletionSource` completed from any thread | Only from its own thread; `ThreadCompletionSource` from any ([Complete a task from another thread](run-in-parallel.html#complete-a-task-from-another-thread)) |
 
 All of it works where fibers do, so not on WebAssembly. `samples/Tasks.cs` runs every C# example
@@ -195,23 +195,24 @@ heap guards keep their own lifetimes.
 
 ## Await a channel
 
-A [channel](use-fibers.html#pass-values-through-channels) can be awaited too. Its async methods do
-what .NET's `ChannelReader` and `ChannelWriter` do, but the names differ, and there is no `Reader` or
-`Writer` to go through: the channel has them all.
+Use a channel when a producer and a consumer run at different speeds. Import
+`System.Threading.Channels` and choose how far the producer can get ahead.
 
-| .NET (`System.Threading.Channels`) | lib's `Channel<T>` |
+| Factory | What happens when the consumer falls behind |
 |---|---|
-| `Channel.CreateBounded<int>(10)`, `Channel.CreateUnbounded<int>()` | `new Channel<int>(10)`; `new Channel<int>()` hands each value straight over (there's no unbounded one) |
-| `await channel.Writer.WriteAsync(x)` | `await channel.SendAsync(x)` |
-| `channel.Writer.TryWrite(x)` | Not there: `Send(x)` in a fiber waits while the channel is full |
-| `channel.Writer.Complete()` | `channel.Close()` |
-| `await channel.Reader.ReadAsync()` | `await channel.ReceiveAsync()` |
-| `await channel.Reader.WaitToReadAsync()`, `TryRead(out x)` | `await channel.WaitToReceiveAsync()`, `TryReceive(out x)` |
-| `channel.Reader.ReadAllAsync()` | `channel.ReceiveAllAsync()` |
+| `Channel.CreateBounded<int>(10)` | Ten items fit. The next `WriteAsync` waits for room. |
+| `Channel.CreateBounded<int>(0)` | Each write waits for a reader, as in .NET 11. |
+| `Channel.CreateUnbounded<int>()` | The buffer grows as needed. The writer never waits for room. |
 
- An async method
-waiting on a channel costs no fiber, and fibers and async methods can share a channel. When both
-wait, the fibers are served first:
+`Writer.TryWrite` and `Reader.TryRead` return immediately. Both return false if the
+operation cannot succeed now. `WaitToWriteAsync` and `WaitToReadAsync` signal when to
+retry. Another caller can take the slot or item first.
+
+Run both ends on one thread. An async wait uses a reusable task and costs no
+fiber. A [fiber](use-fibers.html#pass-values-through-channels) can use the same
+channel with `Writer.Write` and `Reader.Read(out item)`. Parked fibers have priority.
+Those two blocking methods are specific to zero. The .NET build with
+`ZeroDotnetTypes=Net` uses the BCL's own channels.
 
 <!-- sample: samples/Tasks.cs channel-async -->
 ```csharp
@@ -219,14 +220,14 @@ wait, the fibers are served first:
 static async Task Produce(Channel<int> channel)
 {
     for (int i = 1; i <= 10; i++)
-        await channel.SendAsync(i);
-    channel.Close();
+        await channel.Writer.WriteAsync(i);
+    channel.Writer.Complete();
 }
 
 static async Task<int> Consume(Channel<int> channel)
 {
     int sum = 0;
-    await foreach (int value in channel.ReceiveAllAsync())
+    await foreach (int value in channel.Reader.ReadAllAsync())
         sum += value;
     return sum;
 }
@@ -240,8 +241,8 @@ static async Task<int> Consume(Channel<int> channel)
 let produce (channel: Channel<int>) =
     task {
         for i in 1 .. 10 do
-            do! channel.SendAsync(i)
-        channel.Close()
+            do! channel.Writer.WriteAsync(i)
+        channel.Writer.Complete()
     }
 
 let consume (channel: Channel<int>) =
@@ -249,18 +250,21 @@ let consume (channel: Channel<int>) =
         let mutable sum = 0
         let mutable more = true
         while more do
-            let! waiting = channel.WaitToReceiveAsync()
+            let! waiting = channel.Reader.WaitToReadAsync()
             let mutable value = 0
-            if waiting && channel.TryReceive(&value) then sum <- sum + value
+            if waiting && channel.Reader.TryRead(&value) then sum <- sum + value
             else more <- waiting
         return sum
     }
 ```
 
-`ReceiveAllAsync` and `WaitToReceiveAsync` stop when the channel is closed and empty. Awaiting
-`ReceiveAsync` then ends the program, as .NET's `ReadAsync` throws. The channel reuses the tasks
-behind these waits, so a loop over them allocates nothing, and a program that never calls them
-doesn't link their code.
+`Writer.Complete()` stops new writes. `TryComplete()` returns false on a second call.
+After the last item, `Reader.Completion` finishes, `ReadAllAsync` ends and
+`WaitToReadAsync` returns false. A single `ReadAsync` past the end or a write after
+completion fails with `ChannelClosedException`, including a pending operation.
+Pass an exception to `Complete(error)` to propagate a producer failure to the
+consumer after it drains the buffer. Channel options and drop modes are not
+implemented.
 
 ## Guard state across an await
 

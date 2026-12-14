@@ -94,13 +94,21 @@ public static class Program
         Same("dot in a directory", Path.GetExtension("a.d/file"), "");
         Check("HasExtension", Path.HasExtension("a.txt") && !Path.HasExtension("a.d/b"));
         Same("directory of a name", Path.GetDirectoryName("c.txt"), "");
-        Same("directory of /a", Path.GetDirectoryName("/a"), "/");
-        Same("directory of /", Path.GetDirectoryName("/"), "");
+        Same("directory of /a", Path.GetDirectoryName("/a"), S("/"));
+        Check("directory of /", Path.GetDirectoryName("/") == null);
         Same("doubled separator", Path.GetDirectoryName("a//b"), "a");
-        Same("trailing separator", Path.GetDirectoryName("a/b/"), "a/b");
-        Check("/a is rooted", Path.IsRooted("/a"));
-        Check("a isn't rooted", !Path.IsRooted("a") && !Path.IsRooted(""));
-        Same("root of /a", Path.GetRoot("/a"), "/");
+        Same("trailing separator", Path.GetDirectoryName("a/b/"), S("a/b"));
+        Check("/a is rooted", Path.IsPathRooted("/a"));
+        Check("a isn't rooted", !Path.IsPathRooted("a") && !Path.IsPathRooted(""));
+        Same("root of /a", Path.GetPathRoot("/a"), S("/"));
+        string file = Path.GetFileName("a/b.txt");
+        string ext = Path.GetExtension(file);
+        string stemText = Path.GetFileNameWithoutExtension(file);
+        string parent = Path.GetDirectoryName("a//b/c.txt");
+        Check("string parts", file == "b.txt" && ext == ".txt" && stemText == "b" && parent == S("a/b"));
+        Check("null parts", Path.GetFileName(null) == null && Path.GetExtension(null) == null
+            && Path.GetPathRoot("") == null && Path.GetDirectoryName("") == null);
+        Check("span root", Path.GetPathRoot("/a".AsSpan()).SequenceEqual("/".AsSpan()));
         Section("Parts");
 
         // docs:combine
@@ -122,7 +130,12 @@ public static class Program
         Same("change extension", Path.ChangeExtension("a/b.txt", ".md"), "a/b.md");
         Same("extension without dot", Path.ChangeExtension("a/b.txt", "md"), "a/b.md");
         Same("add an extension", Path.ChangeExtension("a.d/b", "x"), "a.d/b.x");
-        Same("remove the extension", Path.ChangeExtension("a/b.txt", ""), "a/b");
+        Same("remove the extension", Path.ChangeExtension("a/b.txt", null), "a/b");
+        Same("empty extension", Path.ChangeExtension("a/b.txt", ""), "a/b.");
+        Same("rooted join", Path.Join("a", "/b"), "a/b");
+        Same("two separators", Path.Join("a/", "/b"), "a//b");
+        Same("empty middle", Path.Join("a", null, "b"), S("a/b"));
+        Same("span join", Path.Join("a".AsSpan(), "b".AsSpan(), "/c".AsSpan()), S("a/b") + "/c");
         Section("Combine");
 
         // docs:normalize
@@ -149,19 +162,19 @@ public static class Program
             Same("drive directory", Path.GetDirectoryName("C:\\x\\y.txt"), "C:\\x");
             Same("drive root's directory", Path.GetDirectoryName("C:\\"), "");
             Same("drive-relative name", Path.GetFileName("C:y.txt"), "y.txt");
-            Check("drive is rooted", Path.IsRooted("C:x") && Path.IsRooted("\\x"));
-            Same("drive root", Path.GetRoot("C:\\x"), "C:\\");
-            Same("share root", Path.GetRoot("\\\\server\\share\\a"), "\\\\server\\share\\");
+            Check("drive is rooted", Path.IsPathRooted("C:x") && Path.IsPathRooted("\\x"));
+            Same("drive root", Path.GetPathRoot("C:\\x"), "C:\\");
+            Same("share root", Path.GetPathRoot("\\\\server\\share\\a"), "\\\\server\\share");
             Same("drive normalize", Path.Normalize("C:/a/../b"), "C:\\b");
             Same("share normalize", Path.Normalize("\\\\server\\share\\a\\..\\..\\b"), "\\\\server\\share\\b");
-            Same("drive combine", Path.Combine("C:", "x"), "C:x");
+            Same("drive combine", Path.Combine("C:", "x"), "C:\\x");
             Same("mixed separators", Path.Normalize("a\\b/c"), "a\\b\\c");
             Section("Separators", count: false);
         }
         else
         {
             Same("'\\' is part of a name", Path.GetFileName("a\\b"), "a\\b");
-            Check("'\\' doesn't root", !Path.IsRooted("\\a") && !Path.IsRooted("C:a"));
+            Check("'\\' doesn't root", !Path.IsPathRooted("\\a") && !Path.IsPathRooted("C:a"));
             Section("Separators", count: false);
         }
 

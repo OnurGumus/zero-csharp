@@ -111,7 +111,7 @@ the process environment. Pass `null` to remove a variable. An empty string keeps
 | `Environment.GetEnvironmentVariables` | read individual variables with `GetEnvironmentVariable`. A child gets its own with `ProcessStartInfo.Environment` ([Start programs](start-programs.html#environment-and-working-directory)) |
 | `Environment.OSVersion`, `RuntimeInformation.OSDescription` | `OperatingSystem.IsLinux()`, `IsWindows()`, `IsMacOS()` and the rest, with .NET's answers (all false on DOS, UEFI, the C64 and microcontrollers); no versions |
 | `Environment.UserName` | `GetEnvironmentVariable("USER")` or `("USERNAME")` on Windows, where the shell sets it |
-| `Environment.GetFolderPath`, `Path.GetTempPath` | `GetEnvironmentVariable("HOME")`, `("TMPDIR")` and the like |
+| `Environment.GetFolderPath` | `GetEnvironmentVariable("HOME")` for the home directory. Use [`Path.GetTempPath()`](work-with-paths-and-directories.html#join-and-tidy-paths) for temporary files |
 | `Environment.ExitCode` | return the code from `Main`, or call `Environment.Exit` |
 | `Environment.StackTrace` | not here |
 

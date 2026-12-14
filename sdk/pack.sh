@@ -7,7 +7,7 @@
 #                                Windows sdk/trim-windows-layout.sh from the linux-x64 one)
 #   ZeroCSharp.Stories260K       the Llama sample's model, as a zero library
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
-#   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http and ZeroCSharp.HttpServer
+#   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines and ZeroCSharp.HttpServer
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu
 #
@@ -92,13 +92,16 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
-# Pack Data before its providers. Reuse the fresh SDK and compiler cache above.
-for library in Compression MemoryCache Http HttpServer Data Data.Sqlite Data.PostgreSql; do
+# Pack Pipelines before both HTTP packages and Data before its providers.
+for library in Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"
     sed "s/@ZERO_SDK_VERSION@/$version/g" "sdk/$id/$id.csproj" > "$dest/$id.csproj"
     cp sdk/"$id"/*.cs "sdk/$id/README.md" "$stage/nuget.config" "$dest/"
+    if [ "$library" = Http ] || [ "$library" = HttpServer ]; then
+        cp sdk/ZeroCSharp.Http.Shared/*.cs "$dest/"
+    fi
     if [ "$library" = Http ]; then
         cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
     fi

@@ -298,6 +298,35 @@ public sealed class SqliteDataReader : DbDataReader
         return _db.Statement;
     }
 
+    public override bool TryCopyUtf8(int ordinal, Span<byte> destination, out int byteCount) =>
+        CopyColumn(ordinal, destination, true, out byteCount);
+
+    public override bool TryCopyBytes(int ordinal, Span<byte> destination, out int byteCount) =>
+        CopyColumn(ordinal, destination, false, out byteCount);
+
+    bool CopyColumn(int ordinal, Span<byte> destination, bool text, out int byteCount)
+    {
+        if (IsDBNull(ordinal)) throw new InvalidCastException();
+        nint stmt = _db.Statement;
+        if (sqlite3_column_type(stmt, ordinal) != (text ? 3 : 4)) throw new InvalidCastException();
+        nint data = text ? sqlite3_column_text(stmt, ordinal) : sqlite3_column_blob(stmt, ordinal);
+        if (data == 0)
+        {
+            // Check before any other SQLite call. A failed conversion also
+            // returns null, just like a valid zero-length blob.
+            const int SqliteNoMem = 7;
+            if (sqlite3_errcode(_db.Db) == SqliteNoMem) throw _db.Failure(SqliteNoMem);
+            byteCount = 0;
+            return true;
+        }
+        int size = sqlite3_column_bytes(stmt, ordinal);
+        unsafe
+        {
+            // SAFETY: copy immediately, before another conversion or step.
+            return CopyField(new ReadOnlySpan<byte>((void*)data, size), destination, out byteCount);
+        }
+    }
+
     public override long GetInt64(int ordinal) =>
         sqlite3_column_int64(NonNullStatement(ordinal), ordinal);
     public override double GetDouble(int ordinal) =>
@@ -335,6 +364,7 @@ internal static class Native
     const string Lib = "sqlite3";
     [DllImport(Lib)] internal static unsafe extern int sqlite3_open_v2(byte* path, nint* db, int flags, byte* vfs);
     [DllImport(Lib)] internal static safe extern int sqlite3_close_v2(nint db);
+    [DllImport(Lib)] internal static safe extern int sqlite3_errcode(nint db);
     [DllImport(Lib)] internal static safe extern nint sqlite3_errmsg(nint db);
     [DllImport(Lib)] internal static unsafe extern int sqlite3_prepare_v2(nint db, byte* sql, int n, nint* stmt, byte** tail);
     [DllImport(Lib)] internal static safe extern int sqlite3_finalize(nint stmt);

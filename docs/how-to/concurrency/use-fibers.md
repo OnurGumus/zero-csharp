@@ -12,7 +12,7 @@ of its own. They take turns: a fiber runs until it yields, sleeps, waits on a ch
 ends, and then the next one in line runs. Switching is cooperative, so fibers need no locks among
 themselves, and waiting costs a stack instead of a thread.
 
-`Channel<T>` passes values between fibers, and `Pipe` streams bytes. `Task`, `async`/`await` and
+`FiberChannel<T>` passes values between fibers, and `Pipe` streams bytes. `Task`, `async`/`await` and
 the timers run on fibers too ([Use async and await](use-async-and-await.html)); for work on other
 processors, see [Choose threads, fibers or tasks](run-in-parallel.html). `samples/Fibers.cs` runs
 every example below, and `SmallFibers`, `SmallChannels` and `SmallScratch` test the same on machines
@@ -68,8 +68,12 @@ fiber can spawn more fibers. They join the end of the line.
 
 ## Pass values through channels
 
+For a pipeline made entirely of fibers, `FiberChannel<T>` keeps the task machinery
+out of the program. To mix fibers with async methods, use
+[`System.Threading.Channels`](use-async-and-await.html#await-a-channel).
+
 `Send` waits while a channel is full and `Receive` while it's empty. A channel made with a capacity
-holds that many values before `Send` waits. One made without (`new Channel<int>()`) hands each value
+holds that many values before `Send` waits. One made without (`new FiberChannel<int>()`) hands each value
 straight from a sender to a receiver. `Close` ends the stream: `Receive` drains what's left and then
 returns false.
 
@@ -106,8 +110,8 @@ Fiber.Run();
 // A pipeline: one fiber produces numbers, one squares them, and one adds
 // them up. Receive returns false once its channel is closed and drained,
 // which ends each loop.
-let numbers = Channel<int>()
-let squares = Channel<int>()
+let numbers = FiberChannel<int>()
+let squares = FiberChannel<int>()
 let total = ref 0
 Fiber.Spawn((), fun () ->
     for i in 1 .. 100 do

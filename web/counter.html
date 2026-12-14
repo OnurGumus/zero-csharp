@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>zero-counter: a web component in zero-mode C#</title>
+<link rel="icon" href="data:,">
+<title>zero-counter: a WebAssembly custom element</title>
 <style>
   body { font: 16px system-ui; margin: 2rem; line-height: 1.5; }
   zero-counter { margin-right: 1.5rem; }
@@ -11,8 +12,8 @@
 </head>
 <body>
 <h1>&lt;zero-counter&gt;</h1>
-<p>Each counter is a custom element. Its state and click handling are C# in
-WebAssembly (<span id="size"></span>); the page has no framework.</p>
+<p>Each counter is a custom element. A single WebAssembly module
+(<span id="size"></span>) stores their values and handles clicks.</p>
 
 <p>
   <zero-counter id="a"></zero-counter>

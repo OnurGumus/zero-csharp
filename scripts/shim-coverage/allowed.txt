@@ -7,6 +7,8 @@
 # after the import; there are none.
 
 # APIs for one kind of target, whose functions only that target has.
+linux,mac,android,wasm,dos,uefi,arm,c64: Path::GetFullPathNameW # OperatingSystem.IsWindows gates drive-relative resolution
+win,wasm,dos,uefi,arm,c64: File/UnixCopy::* # File.Copy uses descriptors only on Linux, macOS and Android
 linux,mac,win,android,wasm,dos,arm,c64: Uefi::* # lib/Uefi.cs is for UEFI programs; efi/machine.c has these
 linux,mac,win,android,wasm,uefi,arm,c64: Dos::* # lib/Dos.cs is for DOS programs (UEFI's Vga uses lib/Uefi.cs's own); dos/runtime.c has these
 linux,mac,win,android,wasm,dos,uefi,arm: C64::* # lib/C64.cs is for the C64; c64/runtime.c has these
@@ -35,7 +37,7 @@ wasm,dos,uefi,arm,c64: System.Net.Sockets.SocketNative::* # no network stack her
 c64: System.Net.Sockets.Wakes::* # no network stack here (the other targets without one have a pipe that fails)
 wasm,dos,uefi,arm,c64: ProcessNative::* # no processes to start here: lib/Process.cs is for Linux, macOS, Windows and Android
 wasm: Fiber::* # no fibers on WebAssembly: its stack can't be switched (lib/Fibers.cs)
-c64: Parallel::* # no threads on the C64
+c64: System.Threading.Tasks.Parallel::pthread_join # no threads on the C64
 c64: WorkerThreads::* # no threads on the C64
 c64: NativeThread::* # no threads on the C64
 c64: ThreadInbox::* # no threads on the C64

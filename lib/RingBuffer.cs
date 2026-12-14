@@ -9,7 +9,7 @@
 //
 // Plain C#, so it runs on every target, but its point is the
 // microcontrollers. One writer, one reader: two of either at once lose
-// items (use a CriticalSection around them, or Channel<T> between fibers).
+// items (use a CriticalSection around them, or FiberChannel<T> between fibers).
 // The capacity is a power of two; the storage is one array, allocated when
 // it is made (make it in a static field's initializer, so it lasts).
 //

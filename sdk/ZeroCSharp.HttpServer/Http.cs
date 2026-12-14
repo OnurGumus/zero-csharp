@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Pipelines;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -10,13 +12,20 @@ namespace Microsoft.AspNetCore.Http;
 /// <summary>Request data is valid until the handler returns.</summary>
 public sealed class HttpContext
 {
-    internal HttpContext(HttpRequest request) => Request = request;
+    internal HttpContext(HttpRequest request, NetworkStream stream)
+    {
+        Request = request;
+        Response = new HttpResponse(this, stream);
+    }
     public HttpRequest Request { get; }
-    public HttpResponse Response { get; } = new();
+    public HttpResponse Response { get; }
 }
 
-public sealed class HttpRequest
+public sealed class HttpRequest : IHasCollectionHome
 {
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
     internal HttpRequest(string method, string target, string path)
     {
         Method = method;
@@ -30,23 +39,129 @@ public sealed class HttpRequest
     public Dictionary<string, string> RouteValues { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Query { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal bool KeepAlive;
     internal byte[] Bytes;
-    public int ContentLength => Bytes.Length;
+    /// <summary>The declared byte length, or null when the field is absent.</summary>
+    public long? ContentLength { get; internal set; }
     public Stream Body { get; internal set; }
-    public string ReadAsString() => Encoding.UTF8.GetString(Bytes);
+    PipeReader _reader;
+    // A handler may first ask for an adapter inside a temporary scope.
+    // Keep it and its reusable segments in the request's own scope.
+    public PipeReader BodyReader
+    {
+        get
+        {
+            if (_reader != null) return _reader;
+            using var home = _home.Enter();
+            return _reader = PipeReader.Create(Body, new StreamPipeReaderOptions(leaveOpen: true));
+        }
+    }
+
+    internal byte[] Buffered()
+    {
+        if (Bytes != null) return Bytes;
+        if (_reader != null) throw new InvalidOperationException("Already reading the request through BodyReader.");
+        if (ContentLength is long length)
+        {
+            byte[] bytes;
+            using (_home.Enter()) bytes = new byte[(int)length];
+            Body.ReadExactly(bytes);
+            return Bytes = bytes;
+        }
+        using var buffer = new MemoryStream();
+        Body.CopyTo(buffer, 4096);
+        using (_home.Enter()) return Bytes = buffer.ToArray();
+    }
+
+    public string ReadAsString() => Encoding.UTF8.GetString(Buffered());
 
     public T ReadFromJson<T>(JsonTypeInfo<T> typeInfo)
     {
-        Exception error = Catch.Run(() => JsonSerializer.Deserialize(Bytes.AsSpan(), typeInfo), out T value);
+        Exception error = Catch.Run(() => JsonSerializer.Deserialize(Buffered().AsSpan(), typeInfo), out T value);
         if (error is JsonException) throw new BadRequest(400);
         if (error != null) throw error;
         return value;
     }
 }
 
-public sealed class HttpResponse
+// HTTP request and response bodies are one-way, non-seekable streams.
+internal abstract class BodyStream : Stream
 {
+    public override bool CanRead => false;
+    public override bool CanWrite => false;
+    public override bool CanSeek => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+    public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+    public override int Read(Span<byte> buffer) => throw new NotSupportedException();
+    public override void Write(ReadOnlySpan<byte> buffer) => throw new NotSupportedException();
+}
+
+public sealed class HttpResponse : IHasCollectionHome
+{
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
+    readonly HttpContext _context;
+    readonly NetworkStream _stream;
+    PipeWriter _writer;
+    internal HttpResponse(HttpContext context, NetworkStream stream)
+    {
+        _context = context;
+        _stream = stream;
+    }
+
     public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool HasStarted { get; internal set; }
+    public int StatusCode { get; set; } = 200;
+    public string ContentType { get; set; }
+    public PipeWriter BodyWriter
+    {
+        get
+        {
+            if (_writer != null) return _writer;
+            using var home = _home.Enter();
+            return _writer = PipeWriter.Create(new ResponseBody(_context, _stream));
+        }
+    }
+    internal bool Chunked;
+    internal void Finish()
+    {
+        _writer?.Complete();
+        if (Chunked) _stream.Write("0\r\n\r\n"u8);
+    }
+
+    sealed class ResponseBody(HttpContext context, NetworkStream stream) : BodyStream
+    {
+        bool _send;
+        public override bool CanWrite => true;
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            var response = context.Response;
+            if (!response.HasStarted)
+                _send = Http11.WriteHeaders(stream, context, response.StatusCode, response.ContentType, -1);
+            if (_send && stream.Error == SocketError.Success && !buffer.IsEmpty)
+            {
+                if (response.Chunked)
+                {
+                    Span<byte> header = stackalloc byte[10]; // eight hex digits and CRLF
+                    header[8] = 13;
+                    header[9] = 10;
+                    int start = 8;
+                    for (int n = buffer.Length; n != 0; n >>= 4)
+                        header[--start] = "0123456789abcdef"u8[RequestLimits.ChunkDigit(n)];
+                    stream.Write(header.Slice(start));
+                }
+                if (stream.Error == SocketError.Success) stream.Write(buffer);
+                if (response.Chunked && stream.Error == SocketError.Success) stream.Write("\r\n"u8);
+            }
+            if (stream.Error != SocketError.Success) throw new IOException("HTTP response write failed.");
+        }
+    }
 }
 
 public interface IResult

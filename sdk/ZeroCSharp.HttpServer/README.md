@@ -32,11 +32,41 @@ before returning. To save a value, copy it into storage that outlives the
 request. Never keep a request object or its strings in a field or background task.
 
 This is a subset of ASP.NET Core Minimal APIs for native TCP targets. It
-serves plain HTTP/1.0 and HTTP/1.1 with one request per connection. It
-buffers bodies, requires Content-Length for uploads and rejects duplicate
-headers, transfer encodings and Expect. The request line and up to 100 fields
+serves plain HTTP/1.0 and HTTP/1.1. The server buffers bodies by default.
+Supply `Content-Length` or, on HTTP/1.1, `Transfer-Encoding: chunked`.
+The server rejects both fields together, duplicate headers, other transfer
+codings and `Expect`. The request line and up to 100 fields
 must fit in 16 KiB. Defaults are four cooperative workers, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
 Each response write has its own timeout. Configure `MaxConcurrentRequests`,
 `MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS,
 authentication, middleware and browser WebAssembly hosting are unsupported.
+
+## Keep-alive
+
+HTTP/1.1 connections stay open by default. Send `Connection: close` for a
+single exchange. HTTP/1.0 always closes. One worker handles each connection,
+including the wait for the next request. A connection-level pipe retains any
+bytes read ahead. Each request runs in a fresh scope and replies go out in
+order. The deadline resets for each request and includes the idle wait.
+`Stop()` releases idle keep-alive connections.
+
+## Streaming
+
+The server depends on `ZeroCSharp.Pipelines`. Set
+`app.StreamRequestBodies = true` before starting to dispatch as soon as
+the headers are valid. Read one of `Request.BodyReader`, `Body`, or the
+buffering helpers. Finish reading before committing changes that require a
+complete upload. The whole-request deadline includes the last chunk and
+trailers. The body limit applies to the sum of decoded chunks. Read through
+EOF to complete the upload. `Request.ContentLength` is null when the header
+is absent. The server consumes and discards trailers.
+If the handler leaves upload bytes on the connection, the server closes it
+after the response.
+
+Set `Response.StatusCode` and `ContentType` before flushing
+`Response.BodyWriter`. The first nonempty flush sends headers. Return
+`Results.Ok()` after writing. On a persistent connection the server uses
+chunked encoding and sends the final zero chunk on success. Otherwise
+closing the connection ends the body. Once streaming starts, the returned
+result cannot change the response and a later error closes the connection.

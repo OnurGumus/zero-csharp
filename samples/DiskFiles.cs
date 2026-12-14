@@ -42,14 +42,14 @@ public static class Program
 
     public static int Main()
     {
-        File.Delete(Path);
-        Check("a file that isn't there", !File.Exists(Path) && !File.OpenRead(Path).IsOpen);
+        File.Delete(Path.AsSpan());
+        Check("a file that isn't there", !File.Exists(Path) && !File.OpenRead(Path.AsSpan()).IsOpen);
 
         // Bytes come back as they went in, newlines and carriage returns too.
         byte[] raw = { 10, 13, 0xE9, 0, 65, 13, 10 };
         Check("WriteAllBytes", File.TryWriteAllBytes(Path, raw));
         Check("it exists now", File.Exists(Path));
-        File input = File.OpenRead(Path);
+        File input = File.OpenRead(Path.AsSpan());
         byte[] store = new byte[16];
         Span<byte> back = store;
         int n = input.Read(back);
@@ -69,29 +69,29 @@ public static class Program
         // Writing and appending.
         Check("WriteAllText", File.TryWriteAllText(Path, "first\n"));
         Check("AppendAllText", File.TryAppendAllText(Path, "second\n"));
-        input = File.OpenRead(Path);
+        input = File.OpenRead(Path.AsSpan());
         Check("both lines are there", input.Length == 13);
         unsafe { input.Close(); }
-        File output = File.Create(Path);
+        File output = File.Create(Path.AsSpan());
         Check("Create writes over what was there", output.IsOpen && output.Write(new byte[] { 1, 2, 3 }) == 3);
         unsafe { output.Close(); }
-        input = File.OpenRead(Path);
+        input = File.OpenRead(Path.AsSpan());
         Check("and nothing of it is left", input.Length == 3);
         unsafe { input.Close(); }
 
         // The device in the path.
         // (The RAM bank is where this program's code may be: no disk call may change it.)
         int bank = CX16.Peek(0);
-        input = File.OpenRead("#8:" + Path);
+        input = File.OpenRead(("#8:" + Path).AsSpan());
         Check("an explicit device 8", input.IsOpen);
         unsafe { input.Close(); }
-        Check("a device that isn't there", !File.OpenRead("#9:" + Path).IsOpen);
-        Check("a device that isn't a number", !File.OpenRead("#x:" + Path).IsOpen);
+        Check("a device that isn't there", !File.OpenRead(("#9:" + Path).AsSpan()).IsOpen);
+        Check("a device that isn't a number", !File.OpenRead(("#x:" + Path).AsSpan()).IsOpen);
         Check("and the disk still works", File.Exists(Path));
         Check("the RAM bank is as before", CX16.Peek(0) == bank);
 
-        Check("Delete", File.Delete(Path) && !File.Exists(Path));
-        Check("Delete again", !File.Delete(Path));
+        Check("Delete", File.Delete(Path.AsSpan()) && !File.Exists(Path));
+        Check("Delete again", !File.Delete(Path.AsSpan()));
 
         if (s_failures == 0)
             Out.Line("All " + s_checks.ToString() + " checks passed.");

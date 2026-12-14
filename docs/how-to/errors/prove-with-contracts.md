@@ -353,6 +353,20 @@ taken as not null, since F# can't make them null (but with `Unchecked.defaultof`
 - **The rest of the program.** Only what a spec or a contract reaches is proved, and only against
   what it says. A contract that says too little proves too little.
 
+## Check the size of a joined path
+
+`Path.Join` allocates one string for up to three parts. The length calculation
+must include the separators it inserts and reject lengths that would overflow.
+`PathBounds.JoinedLength` requires nonnegative lengths and promises the exact
+length or `-1` if the string would be too long. `PathJoinFits` checks two
+successive calls against a 64-bit sum for every nonnegative combination of
+three `int` lengths and both separator decisions. It also verifies that the
+calculation allocates nothing.
+
+```bash
+scripts/prove/check.sh PathJoinFits
+```
+
 ## Prove the optional libraries' size checks
 
 A ZIP writer can start at a position supplied by a stream. Adding the next
@@ -377,7 +391,20 @@ the runtime guards.
 | `RequestLengthFits` | Appending a decimal digit to a request's Content-Length gives the exact value or rejects it above the configured limit. |
 | `HostPortFits` | Each port digit keeps the result in 0–65535 or rejects the input. A non-digit is always rejected. |
 | `RequestDeadlineShrinks` | Later reads have no more time left than earlier ones. Once the timeout elapses the remaining time stays at zero. |
+| `PipePublicationFits` | A writer advance fits in its segment or is rejected before the addition can wrap. |
+| `PipeRetainedBytes` | Advancing a reader retains all bytes published since the read and keeps the examined position within the remaining buffer. |
+| `PipeSegmentRecycling` | A recyclable segment is fully consumed and has no reader. A reserved tail stays in the pipe. |
+| `PipeOwnership` | Returning the read lease preserves the writer's reservation. Releasing both allows a fully consumed tail to be recycled. |
+| `RequestBoundary` | Two reads, the first limited by destination space, leave every buffered byte beyond Content-Length for the next request. |
+| `ChunkProgress` | Reading chunk data reduces the bytes remaining or requires a separator. Neither case completes the message. |
+| `ChunkBudget` | Two chunks fit exactly when their combined length fits the body budget. Accepted lengths and remaining space sum to the original limit. |
+| `ChunkReuse` | A payload read alone cannot enable reuse. A completed upload permits reuse only if the connection is persistent and the server is running. |
+| `ChunkRoundTrip` | Decoding one emitted hexadecimal digit recovers the chunk size or rejects it above the remaining budget. Each nonzero size shrinks as digits are emitted. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
+
+These proofs check arithmetic and ownership flags in the runtime helpers.
+The SDK tests exercise actual buffer lifetimes, pool returns and request
+boundaries on a TCP connection.
 
 The [HTTP server](../network/serve-http.html) marks its numeric checks
 `[Pure, NoAlloc, NoLock]`. DotNetProve verifies purity and allocation freedom
@@ -389,16 +416,37 @@ The database specs cover the managed checks. The SDK tests exercise
 [transactions](../libraries/databases.html) on separate connections to
 verify the behavior of the native engines.
 
+## Check row lifetimes
+
+A reader can allocate a string for each row. With a fresh object scope per row,
+a helper can read the string's length before disposal. To keep the string, copy
+it out with the active scope's `CopyOut`. The previous allocator must outlive
+the row.
+
+The [row checks](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/rows/Rows.cs)
+compile against this repository's `Arena` and `DbDataReader`. The host proof job
+uses DotNetProve's experimental `[NoEscape]` check on both 32-bit and 64-bit
+models. It follows helper calls without running a database. A negative control
+deliberately saves a row string in a static field. The job must detect the store
+inside the helper on both widths.
+
+This checks normal execution under the [documented API assumptions](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-arena-lifetimes).
+It does not check native result buffering or exception paths. Keep the unsafe
+blocks and runtime guards. The attribute is local to the proof project.
+
 ## Run it
 
 ```bash
 scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowLengths
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowEscape
 PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
+PROVE_VARIANTS=host scripts/prove/check.sh PipeRetainedBytes
 ```
 
-Use the .NET 11 SDK. The script restores [DotNetProve 0.1.0](https://www.nuget.org/packages/DotNetProve/0.1.0)
+Use the .NET 11 SDK. The script restores [DotNetProve 0.1.3](https://www.nuget.org/packages/DotNetProve/0.1.3)
 from NuGet using `scripts/prove/.config/dotnet-tools.json`. Local runs and CI use the
 same version. The Windows, macOS and Linux packages for x64 and Arm64 include Z3.
 You can run the checks without a global tool installation or a DotNetProve checkout.

@@ -72,6 +72,7 @@ jobs:
             sdk/test/fixtures/optional
             sdk/test/fixtures/optionalfs
             sdk/test/fixtures/http
+            sdk/test/fixtures/pipelines
             sdk/test/fixtures/httpserver
             sdk/test/fixtures/httpserverfs
           persist-credentials: false
@@ -83,6 +84,7 @@ jobs:
           # Releases before 0.23.0 have no optional packages.
           if [ "$(printf '%s\n' 0.23.0 "$VERSION" | sort -V | head -1)" = 0.23.0 ]; then
             apps=(optional http optionalfs)
+            if [ -d "$fixtures/pipelines" ]; then apps+=(pipelines); fi
             if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
             for app in "${apps[@]}"; do
               cp -R "$fixtures/$app" "$app"

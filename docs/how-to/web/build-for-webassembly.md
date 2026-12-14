@@ -43,7 +43,37 @@ public static int Main(string[] args)
 }
 ```
 
-From SDK 0.22.0 on, a project builds it for WebAssembly with `ZeroTarget=wasm`:
+<div class="fs-alt"></div>
+
+<!-- sample: samples/WordCount.fs count -->
+```fsharp no-check reason="the SDK tests run this sample natively and with wasmtime"
+open System
+
+[<EntryPoint>]
+let main _ =
+    let mutable lines = 0
+    let mutable words = 0
+    let mutable chars = 0
+    let mutable inWord = false
+    let mutable c = Console.Read()
+    while c >= 0 do
+        chars <- chars + 1
+        if char c = '\n' then lines <- lines + 1
+        if Char.IsWhiteSpace(char c) then
+            inWord <- false
+        elif not inWord then
+            inWord <- true
+            words <- words + 1
+        c <- Console.Read()
+    printfn "%d lines, %d words, %d chars" lines words chars
+    if chars = 0 then 1 else 0
+```
+
+From SDK 0.22.0 on, a project builds for WebAssembly with `ZeroTarget=wasm`.
+Use [`samples/WordCount.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.cs)
+with `WordCount.csproj`, or [`samples/WordCount.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.fs)
+with `WordCount.fsproj`. Copy the source next to the project file. For F#, keep the
+`Compile` item so the compiler sees the file.
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.24.0">
@@ -51,6 +81,9 @@ From SDK 0.22.0 on, a project builds it for WebAssembly with `ZeroTarget=wasm`:
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
   </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.fsproj'">
+    <Compile Include="WordCount.fs" />
+  </ItemGroup>
 </Project>
 ```
 
@@ -70,9 +103,13 @@ program, so another WASI 0.1 runtime can run it too, though wasmtime is the one 
 wasmtime run bin/Debug/zero03/wasm/WordCount.wasm < notes.txt
 ```
 
+In [F#](../fsharp/write-fsharp.html), both top-level code and an `[<EntryPoint>]` function
+work. A program run with `dotnet run -p:ZeroTarget=wasm -- one two` receives
+`[| "one"; "two" |]` as its argument array.
+
 The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime; on a Mac it needs Docker
 ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
-Optimized and stripped, as `./build.sh --wasm WordCount` makes it, the module is 22 KB.
+The optimized C# module built by `./build.sh --wasm WordCount` is 22 KB.
 
 A WASI module sees only the folders its runtime grants it. `File.ReadAllText("notes.txt")` works
 under `wasmtime run --dir=. ...`, and fails with the file not found without it.
@@ -108,10 +145,11 @@ under `wasmtime run --dir=. ...`, and fails with the file not found without it.
   running a fiber, and using the timers and channels that depend on fibers are unsupported.
 - **`Catch.Run` can't catch.** Nothing can jump back up the stack, so a `throw` ends the program as
   if there were no [`Catch.Run`](../errors/recover-from-errors.html).
-- **Calls from C into C#.** The host can call a module's `[UnmanagedCallersOnly]` exports once
-  `Main` has returned, which is how a page module works. A C function the program calls can't call
-  back into C# while the program runs: the module has one shadow stack, and the callback would
-  overwrite its caller's frames.
+- **Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
+  the entry point returns. A callback into a running module would overwrite the caller's frames
+  on the one shadow stack. The page loader queues custom element lifecycle callbacks and
+  handlers registered with `Dom.Listen`. With the default loader, [defer direct calls
+  from event listeners](make-web-components.html#what-to-watch-out-for) yourself.
 - **Network.** Pages can use [HttpClient with Fetch](../libraries/optional-libraries.html#webassembly-pages).
   WASI commands have no Fetch host. Sockets and [starting programs](../system/start-programs.html) are unsupported.
   `build.sh` and `test.sh` list the samples they leave out in `NOT_WASM`.

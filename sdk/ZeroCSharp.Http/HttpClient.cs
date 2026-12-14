@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Buffers;
+using System.IO.Pipelines;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -147,6 +149,9 @@ internal static class Browser
             reply = new byte[length];
             fixed (byte* p = reply) Copy(p);
         }
-        return new ResponseReader(new MemoryStream(reply, false), limit).Read(method);
+        var input = PipeReader.Create(new ReadOnlySequence<byte>(reply));
+        var response = new ResponseReader(input, limit).Read(method);
+        input.Complete();
+        return response;
     }
 }

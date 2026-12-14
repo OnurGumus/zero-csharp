@@ -334,3 +334,25 @@ static class NoAllocBlocks
         return value;
     }
 }
+
+// The runtime guard alone supplies a precondition across the call.
+static class GuardedNames
+{
+    static char Initial(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        return name[0];
+    }
+
+    // The branch establishes both conditions needed to read name[0].
+    [Prove]
+    static void CheckedName(string name)
+    {
+        if (!string.IsNullOrEmpty(name))
+            Initial(name);
+    }
+
+    // An empty string must fail at the call even without an explicit Contract.Requires.
+    [ProveFails("breaks the Requires of GuardedNames::Initial")]
+    static void EmptyName() => Initial("");
+}

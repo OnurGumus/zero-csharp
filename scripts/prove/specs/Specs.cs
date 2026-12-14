@@ -13,15 +13,15 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
+/// <summary>Checks a specification for every allowed input. A Boolean result must be true.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 sealed class ProveAttribute : Attribute;
 
-// The check must find a counterexample: these test the check itself.
-// With a reason, the counterexample must be for that reason ("calls
-// FailFast"), not another.
+/// <summary>Expects a counterexample. To expect a skip, prefix the reason with <c>skipped:</c> and a space.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 sealed class ProveFailsAttribute(string reason = null) : Attribute
 {
+    /// <summary>Text the expected diagnostic must contain, or null to accept any counterexample.</summary>
     public string Reason { get; } = reason;
 }
 
@@ -29,21 +29,36 @@ sealed class ProveFailsAttribute(string reason = null) : Attribute
 // that (Base64's source and destination may not overlap). Without it, a
 // spec that writes memory can't take two, as they could be one. A call to
 // a method with a contract and this mark must pass it separate spans.
+/// <summary>Requires separate storage for span and array inputs.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 sealed class SeparateInputsAttribute : Attribute;
 
+/// <summary>Marks assumptions and proof obligations for DotNetProve. These methods perform no runtime checks.</summary>
 static class Prove
 {
-    // A precondition: the proof covers only inputs where c holds.
+    /// <summary>Restricts the proof to paths where <paramref name="c"/> holds.</summary>
+    /// <remarks>
+    /// The prover takes this condition as true when checking the current method.
+    /// If it appears in the method's contract block, checked callers must establish it.
+    /// </remarks>
     public static void Assume(bool c) { }
 
-    // Loop invariants hold before the test. Every iteration must lower
-    // the nonnegative measure supplied by Decreases.
+    /// <summary>States a condition that must hold before each loop test, including the final test.</summary>
+    /// <remarks>
+    /// Put invariants first in the loop body, followed by <c>Prove.Decreases</c>.
+    /// </remarks>
     public static void Invariant(bool condition) { }
+
+    /// <summary>Gives a termination measure for recursion or a loop.</summary>
+    /// <remarks>
+    /// Use a nonnegative value that strictly decreases on each recursive call or return to the loop test.
+    /// </remarks>
     public static void Decreases(long measure) { }
 
-    // A bound on a span's length, which a loop over it needs to unroll. The
-    // result says "proved for spans up to max items": nothing longer is.
+    /// <summary>Limits the proof to inputs where <paramref name="length"/> is at most <paramref name="max"/>.</summary>
+    /// <remarks>
+    /// Use this bound to unroll a loop. The result says nothing about longer inputs.
+    /// </remarks>
     public static void UpTo(int length, int max) { }
 }
 

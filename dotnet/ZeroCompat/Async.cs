@@ -250,91 +250,21 @@ public static class ZeroTaskExtensions
     public static bool WaitForNextTick(this PeriodicTimer timer) => timer.WaitForNextTickAsync().AsTask().GetAwaiter().GetResult();
 }
 
-// lib/ChannelAsync.cs: a channel's async operations. There they wait without
-// a fiber, as continuations; here each one that has to wait is a fiber that
-// makes lib/Fibers.cs's own blocking call and completes a task.
-public sealed partial class Channel<T>
+public static partial class Parallel
 {
-    public ValueTask<T> ReceiveAsync(CancellationToken cancellationToken = default)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return ValueTask.FromCanceled<T>(cancellationToken);
-        if (TryReceive(out T value))
-            return new ValueTask<T>(value);
-        if (_closed)
-            throw new InvalidOperationException("The channel has been closed.");
-        var source = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Fiber.Spawn((this, source, cancellationToken), static s =>
-        {
-            if (s.Item1.Receive(out T received, s.cancellationToken))
-                s.source.SetResult(received);
-            else if (s.cancellationToken.IsCancellationRequested)
-                s.source.SetCanceled(s.cancellationToken);
-            else
-                s.source.SetException(new InvalidOperationException("The channel has been closed."));
-        });
-        return new ValueTask<T>(source.Task);
-    }
-
-    public ValueTask SendAsync(T value, CancellationToken cancellationToken = default)
-    {
-        if (_closed)
-            Environment.FailFast("Channel.SendAsync: the channel is closed");
-        if (cancellationToken.IsCancellationRequested)
-            return ValueTask.FromCanceled(cancellationToken);
-        bool receiverWaits;
-        unsafe { receiverWaits = _receivers != null; } // SAFETY: a plain read
-        if (receiverWaits || _count < Capacity)
-        {
-            Send(value); // doesn't wait
-            return default;
-        }
-        var source = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Fiber.Spawn((this, source, value), static s =>
-        {
-            s.Item1.Send(s.value);
-            s.source.SetResult();
-        });
-        return new ValueTask(source.Task);
-    }
-
-    public ValueTask<bool> WaitToReceiveAsync(CancellationToken cancellationToken = default)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return ValueTask.FromCanceled<bool>(cancellationToken);
-        if (CanReceiveNow)
-            return new ValueTask<bool>(true);
-        if (_closed)
-            return new ValueTask<bool>(false);
-        var source = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Fiber.Spawn((this, source, cancellationToken), static s =>
-        {
-            // No call of lib/Fibers.cs's waits for a value without taking it: look, and let the others run.
-            for (int looks = 0; ; looks++)
-            {
-                if (s.cancellationToken.IsCancellationRequested) { s.source.SetCanceled(s.cancellationToken); return; }
-                if (s.Item1.CanReceiveNow) { s.source.SetResult(true); return; }
-                if (s.Item1._closed) { s.source.SetResult(false); return; }
-                if (looks < 100) Fiber.Yield(); else Fiber.Sleep(1);
-            }
-        });
-        return new ValueTask<bool>(source.Task);
-    }
-
-    bool CanReceiveNow
-    {
-        get
-        {
-            unsafe { return _count > 0 || _senders != null; } // SAFETY: plain reads
-        }
-    }
-
-    public async IAsyncEnumerable<T> ReceiveAllAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        while (await WaitToReceiveAsync(cancellationToken))
-            while (TryReceive(out T value))
-                yield return value;
-    }
+    // The global type still provides the explicit-state loop in this build.
+    // Use the BCL's implementation and result types for its own overloads.
+    public static ParallelLoopResult For(int fromInclusive, int toExclusive, Action<int> body) =>
+        System.Threading.Tasks.Parallel.For(fromInclusive, toExclusive, body);
+    public static ParallelLoopResult For(int fromInclusive, int toExclusive, ParallelOptions parallelOptions, Action<int> body) =>
+        System.Threading.Tasks.Parallel.For(fromInclusive, toExclusive, parallelOptions, body);
+    public static ParallelLoopResult ForEach<TSource>(IEnumerable<TSource> source, Action<TSource> body) =>
+        System.Threading.Tasks.Parallel.ForEach(source, body);
+    public static ParallelLoopResult ForEach<TSource>(IEnumerable<TSource> source, ParallelOptions parallelOptions, Action<TSource> body) =>
+        System.Threading.Tasks.Parallel.ForEach(source, parallelOptions, body);
+    public static void Invoke(params Action[] actions) => System.Threading.Tasks.Parallel.Invoke(actions);
+    public static void Invoke(ParallelOptions parallelOptions, params Action[] actions) =>
+        System.Threading.Tasks.Parallel.Invoke(parallelOptions, actions);
 }
 
 // lib/FileAsync.cs: whole files, read and written off the program's thread.

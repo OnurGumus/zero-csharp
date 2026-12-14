@@ -12,9 +12,8 @@ takes one. `lib/Streams.cs` has .NET's `System.IO.Stream`, and the two streams m
 stream's memory is bounded, and it comes from wherever objects come from, which can be an arena.
 `samples/Streams.cs` runs every example below.
 
-Coming from .NET: `File.OpenRead` returns lib's `File` handle here, not a `FileStream`; write
-`new FileStream(path, FileMode.Open)` for a stream (see
-[Read and write files](read-and-write-files.html)). `StreamReader` and `StreamWriter` speak UTF-8
+`File.OpenRead(path)` opens a read-only `FileStream` for a string path
+(see [Read and write files](read-and-write-files.html)). `StreamReader` and `StreamWriter` speak UTF-8
 only, and there is no `BufferedStream`.
 
 ## Any stream

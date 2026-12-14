@@ -8,6 +8,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace ThreadsSample;
 
@@ -187,7 +188,7 @@ public static class Program
         }
         s_key = key;
         var use = TestData(static () => new KeyUse());
-        Parallel.For(0, 2000, use, static (u, i) =>
+        Action<KeyUse, int> run = static (u, i) =>
         {
             SlowSquare(i);
             unsafe
@@ -196,13 +197,18 @@ public static class Program
                 if (pthread_getspecific(s_key) == null)
                 {
                     pthread_setspecific(s_key, (void*)1);
+                    // First access allocates this worker's thread-static
+                    // storage. The main thread's guard must let it through.
+                    PerThread.Index = i;
                     // Each short-lived worker also acquires the allocator
                     // record and printf buffer, both released at thread exit.
                     using var format = Arena.OpenFormatScope();
                     Interlocked.Increment(ref u.Set);
                 }
             }
-        });
+        };
+        using (Arena.GuardHeapAllocations())
+            Parallel.For(0, 2000, use, run);
         return Volatile.Read(ref s_keyDestroyed) == use.Set;
     }
 #else
@@ -281,6 +287,30 @@ public static class Program
             valid &= ReferenceEquals(generator, Random.Shared);
         Check("Random.Shared across workers", valid);
         Section("Parallel.For");
+
+        // docs:parallel
+        int[] values = new int[100];
+        ParallelLoopResult loop = Parallel.For(0, values.Length, i => values[i] = i);
+        int total = 0;
+        Parallel.ForEach(values, n => Interlocked.Add(ref total, n));
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 1 };
+        Parallel.Invoke(options, () => total++, () => total += 2);
+        // docs:end
+        Check("For, ForEach and Invoke", loop.IsCompleted && loop.LowestBreakIteration == null && total == 4953);
+        int count = 0;
+        var queue = new System.Collections.Generic.Queue<int>();
+        for (int i = 0; i < 513; i++)
+            queue.Enqueue(i);
+        var each = Parallel.ForEach(queue, options, n => count += n);
+        Check("non-indexed sequence", each.IsCompleted && count == 512 * 513 / 2);
+        int[] visits = new int[queue.Count];
+        Parallel.ForEach(queue, n => Interlocked.Increment(ref visits[n]));
+        bool once = true;
+        foreach (int visit in visits)
+            once &= visit == 1;
+        Check("each stream element visited once", once);
+        Check("empty range", Parallel.For(7, -2, options, i => count = 0).IsCompleted && count != 0);
+        Section("Parallel overloads");
 
         // docs:arena-per-part
         // Arenas aren't thread-safe, so split the work into one part per

@@ -148,9 +148,9 @@ NativeAOT-LLVM compiles the program to bitcode, and the WASI SDK's clang links i
   (`wasm/simd.c`) instead, behind `PackedSimd.IsSupported`, which is true in this build.
 - **One thread, no fibers, and `Catch.Run` can't catch**: nothing can switch stacks or jump back up
   one.
-- **Calls into C#:** the page can call a module's `[UnmanagedCallersOnly]` exports, once `Main` has
-  returned. A C function the program calls can't call back into C# while the program runs, because
-  the module has one shadow stack.
+- **Callbacks into C# or F#.** A page can call the module's `UnmanagedCallersOnly` exports
+  once its entry point has returned. The module has one shadow stack, so a C function it
+  calls can't call back into the module while it runs.
 
 [Build for WebAssembly](../how-to/web/build-for-webassembly.html) has the commands and the full list.
 

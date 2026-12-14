@@ -547,6 +547,10 @@ test_optional_libraries() {
     test_package_apps "compression, cache and HTTP packages" optional http optionalfs
 }
 
+test_pipelines() {
+    test_package_apps "Pipelines package" pipelines
+}
+
 test_http_server() {
     test_package_apps "HTTP server packages" httpserver httpserverfs
 }
@@ -698,15 +702,72 @@ test_wasm_target() {
     if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
     if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
     if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
+    check_counter_page "$name" "$page" "$wasm"
+}
+
+check_counter_page() {
+    local name=$1 page=$2 wasm=$3
     if command -v node > /dev/null 2>&1; then
         sed "s|'../web/zero-dom.js'|'./bin/Debug/$TFM/wasm/zero-dom.js'|" "$ROOT/tests/web-counter.mjs" > "$page/web-counter.mjs"
-        if ! (cd "$page" && node web-counter.mjs "$wasm") > "$WORK/wasm-page-node.log" 2>&1; then
-            fail "$name" "tests/web-counter.mjs failed on the page module (see $WORK/wasm-page-node.log)"; return
+        LOG=$page/web-counter.log
+        if ! (cd "$page" && node web-counter.mjs "$wasm") > "$LOG" 2>&1; then
+            fail "$name" "tests/web-counter.mjs failed on the page module"; return
         fi
         pass "$name"
     else
         pass "$name (page module not run: no node)"
     fi
+}
+
+# The output from fixtures/fsapp with two arguments, native and WASI.
+FSAPP_OUTPUT=$'args: 2\nsum: 100\nrecords equal\narea: 7\nF# zero'
+
+# Both F# entry point forms under wasmtime, then the F# implementation of
+# <zero-counter> through the same page loader and DOM tests as the C# one.
+test_fsharp_wasm() {
+    local name="F# WebAssembly" dir page out code
+    can_build "$name" || return
+    if [ "$HOST_OS" = Darwin ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "WebAssembly needs Docker on macOS"; return
+    fi
+    dir=$(fixture fsapp fsapp-wasm)
+    run_in "$dir" fsapp-wasm run -p:ZeroTarget=wasm -- a b
+    code=$?
+    if [ "$code" != 7 ] || [ "$(tr -d '\r' < "$LOG" | tail -5)" != "$FSAPP_OUTPUT" ]; then
+        fail "$name" "unexpected output or exit code ($code) from the WASI program"; return
+    fi
+    # The same project can switch from a page to a command without cleaning.
+    # A stale page module has no _start to run under wasmtime.
+    dir=$(fixture fstoplevel fstoplevel-wasm)
+    if ! run_in "$dir" fstoplevel-page build -p:ZeroTarget=wasm -p:ZeroWasmModule=page; then
+        fail "$name" "the top-level page build failed"; return
+    fi
+    if ! run_in "$dir" fstoplevel-wasm run -p:ZeroTarget=wasm || [ "$(tr -d '\r' < "$LOG" | tail -1)" != "Hello, top-level F#!" ]; then
+        fail "$name" "the top-level WASI program failed"; return
+    fi
+    dir=$(fixture fstoplevel fs-wordcount-wasm)
+    cp "$ROOT/samples/WordCount.fs" "$dir/Program.fs"
+    if ! run_in "$dir" fs-wordcount-wasm run -p:ZeroTarget=wasm < "$ROOT/tests/input/WordCount.txt" ||
+       [ "$(tr -d '\r' < "$LOG" | tail -1)" != "$(tr -d '\r' < "$ROOT/tests/expected/WordCount.txt")" ]; then
+        fail "$name" "WordCount didn't match the native sample"; return
+    fi
+    page=$(fixture fswasmpage)
+    cp "$ROOT/samples/ZeroCounter.fs" "$page/"
+    mkdir -p "$page/wwwroot"
+    cp "$ROOT/web/counter.html" "$page/wwwroot/"
+    if ! run_in "$page" fswasmpage build; then fail "$name" "the page module's build failed"; return; fi
+    out=$page/bin/Debug/$TFM/wasm
+    if [ ! -s "$out/ZeroCounter.wasm" ] || [ ! -s "$out/zero-dom.js" ] || [ ! -s "$out/counter.html" ]; then
+        fail "$name" "missing counter page files"; return
+    fi
+    # Even on hosts without Node, check the names the linker exports.
+    local callback
+    for callback in zero_connected zero_disconnected zero_event; do
+        if ! tr -d '\r' < "$page/obj/Debug/$TFM/wasm/bitcode/exports.txt" | grep -x "$callback" > /dev/null; then
+            fail "$name" "no export for $callback"; return
+        fi
+    done
+    check_counter_page "$name" "$page" "$out/ZeroCounter.wasm"
 }
 
 # The tutorial's project (docs/how-to/web/make-web-components.md): web/Kanban
@@ -1349,7 +1410,7 @@ public static class Doubler
     public static async Task<int> TwiceAsync(int x)
     {
         await Task.Delay(1);
-        var work = new Work { Channel = new Channel<int>(1), Input = x };
+        var work = new Work { Channel = new FiberChannel<int>(1), Input = x };
         Fiber.Spawn(work, static w => { w.Channel.Send(w.Input * 2); w.Channel.Close(); });
         Fiber.Spawn(work, static w => { while (w.Channel.Receive(out int v)) w.Result = v; });
         Fiber.Run();
@@ -1358,7 +1419,7 @@ public static class Doubler
 
     sealed class Work
     {
-        public Channel<int> Channel;
+        public FiberChannel<int> Channel;
         public int Input, Result;
     }
 }
@@ -3391,8 +3452,7 @@ test_fsharp_program() {
     exe=$(exe "$dir/bin/Debug/$TFM/fsapp")
     if ! is_host_program "$exe"; then fail "$name" "no program for $HOST_RID at $exe"; return; fi
     out=$("$exe" a b | tr -d '\r'); code=$?
-    local want=$'args: 2\nsum: 100\nrecords equal\narea: 7\nF# zero'
-    if [ "$out" != "$want" ]; then fail "$name" "printed: $out"; return; fi
+    if [ "$out" != "$FSAPP_OUTPUT" ]; then fail "$name" "printed: $out"; return; fi
     "$exe" > /dev/null; code=$?
     if [ "$code" != 7 ]; then fail "$name" "exit code $code, not 7"; return; fi
     pass "$name"
@@ -4293,8 +4353,9 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm
-    http_server
+    pipelines http_server
     database
+    fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
@@ -4952,6 +5013,7 @@ test_first_port() {
 # what the docs show, tests/expected/<Name>.fs.txt. It must exit with 0.
 FSHARP_DOC_SAMPLES=(
     Hello
+    WordCount
     Minimal
     QuizStep1
     QuizStep2

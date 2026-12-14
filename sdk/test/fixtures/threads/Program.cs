@@ -2,6 +2,7 @@
 // Parallel.For (pthreads), Kernels.Softmax (libm.so.6's expf) and MathF.Exp
 // (zerocore's "*" import). Prints 499500, then 1.
 using System;
+using System.Threading.Tasks;
 
 public sealed class Box
 {
