@@ -17,7 +17,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SharpCompress" Version="0.50.11" />
-    <!-- Its license travels with the tool (the SDK package's payload). -->
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <!-- Each license travels with the tool (the SDK package's payload). -->
     <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

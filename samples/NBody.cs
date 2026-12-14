@@ -2,8 +2,8 @@
 // against the other implementation. For the full benchmark, run both with
 //   ./run.sh NBody 50000000
 //   ./run.sh NBody 50000000 scalar
-// On macOS arm64 the default is the auto-vectorized scalar source.
-// Use "manual" to time the explicit Vector128 version.
+// macOS arm64 and optimized Linux and Windows builds default to the
+// auto-vectorized source. Use "manual" for the explicit Vector128 version.
 
 using System;
 using System.Runtime.Intrinsics;
@@ -328,7 +328,7 @@ public static class Program
             check = args.Length <= 1;
             if (args.Length == 3)
                 scalar = args[2] == "scalar";
-#if MACOS && ARM64
+#if (MACOS && ARM64) || ZERO_NATIVE_LOOPS
             else
                 scalar = true;
 #endif

@@ -332,7 +332,7 @@ test_payload_complete() {
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
-             tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
+             tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/Mono.Cecil.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
              analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll tools/zero-fsshapes/zero-fsshapes.dll tools/zero-fsshapes/FSharp.Compiler.Service.dll tools/zero-fsshapes/THIRD-PARTY-NOTICES.txt analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
@@ -4375,7 +4375,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     long_command_line windows_builds_linux unusual_packages_folder crlf_input
     artifacts_path_with_spaces trim_windows_layout trim_stamp llama_template sdl_template pico_template
     framework_from_property newer_sdk_library
-    mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
+    native_array_loops mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
     port_check first_port
@@ -4562,6 +4562,108 @@ test_newer_sdk_library() {
             if ! grep -q ZERO002 "$LOG" || ! grep -q "99.0.0" "$LOG" || ! grep -q "$VERSION" "$LOG"; then fail "$name" "no ZERO002 naming 99.0.0 and $VERSION"; return; fi
         elif ! run_in "$app" "newersdk-$v" build; then
             fail "$name" "a library from SDK $v was refused"; return
+        fi
+    done
+    pass "$name"
+}
+
+# Compile for ELF and COFF. Run on a matching Linux or Windows host.
+test_native_array_loops() {
+    local name="native array loops" dir target action obj pattern file
+    can_build "$name" || return
+    if ! command -v clang >/dev/null; then skip "$name" "needs clang"; return; fi
+    for target in linux-arm64 linux-x64 win-arm64 win-x64; do
+        action=build
+        [ "$HOST_RID" != "$target" ] || action=run
+        pattern='(sqrt|mul)pd'
+        file=loop.o
+        [[ "$target" != win-* ]] || file=loop.obj
+        [[ "$target" != *-arm64 ]] || pattern='f(sqrt|mul).*\.2d'
+        dir=$(fixture native "$target-array-cs")
+        cp samples/NBody.cs "$dir/Program.cs"
+        obj="$dir/obj/Release/$TFM/$target/loops"
+        if ! run_in "$dir" "$target-array-cs" "$action" -c Release -p:ZeroTarget="$target" ||
+            [ ! -s "$obj/$file" ] || ! grep -Eq "$pattern" "$obj/loop.s" ||
+            { [ "$action" = run ] && ! grep -q -- '-0.169073022' "$LOG"; }; then
+            fail "$name" "$target C# loop failed"; return
+        fi
+        # The wrapper uses the project's language version. A custom
+        # TargetName changes the file the tool receives in both languages.
+        if [ "$target" = linux-arm64 ]; then
+            if ! run_in "$dir" "$target-csharp14" build -c Release -p:ZeroTarget="$target" -p:TargetName=CustomCS -p:LangVersion=14 -p:Features=strict ||
+                [ ! -s "$obj/$file" ]; then
+                fail "$name" "C# 14 could not compile the optimized entry point"; return
+            fi
+        fi
+        # A missing compiler on a rebuild must leave no previous object.
+        if ! run_in "$dir" "$target-no-clang" build -c Release -p:ZeroTarget="$target" -p:ZeroClang=missing-zero-clang ||
+            [ -f "$obj/$file" ]; then
+            fail "$name" "$target stale optimization without Clang"; return
+        fi
+        # Clang can be installed without a backend for this target.
+        # Its diagnostic must not turn the fallback into an MSBuild error.
+        if [ "$target" = linux-arm64 ] && [ "$HOST_OS" != Windows ]; then
+            printf '%s\n' '#!/bin/sh' 'echo "clang: error: unsupported target" >&2' 'exit 1' > "$dir/reject-clang"
+            chmod +x "$dir/reject-clang"
+            if ! run_in "$dir" "$target-rejected" build -c Release -p:ZeroTarget="$target" -p:ZeroClang="$dir/reject-clang" ||
+                [ -f "$obj/$file" ] || ! grep -q 'unsupported target' "$LOG"; then
+                fail "$name" "Clang diagnostic prevented fallback"; return
+            fi
+        fi
+        # An index derived from the step count can escape the array.
+        # Check the generated code without running the invalid program.
+        sed '/static void AdvanceScalar/,/^    }/s/ref bodies\[j\];/ref bodies[steps];/' \
+            samples/NBody.cs > "$dir/Program.cs"
+        if ! run_in "$dir" "$target-unproven" build -c Release -p:ZeroTarget="$target" ||
+            [ -f "$obj/$file" ] || ! grep -q zero_unproven_access "$obj/loop.s"; then
+            fail "$name" "$target unproven access was not rejected"; return
+        fi
+        # bflat roots named exports in its entry assembly. Moving this
+        # program behind the generated wrapper would drop that root.
+        cp samples/NBody.cs "$dir/Program.cs"
+        cat > "$dir/Export.cs" <<'CS'
+static class Exports
+{
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(EntryPoint = "loop_export")]
+    public static int Value() => 42;
+}
+CS
+        if ! run_in "$dir" "$target-export" build -c Release -p:ZeroTarget="$target" ||
+            [ -f "$obj/$file" ]; then
+            fail "$name" "$target lost the entry assembly with a native export"; return
+        fi
+        cat > "$dir/Export.cs" <<'CS'
+static class Exports
+{
+    [System.Runtime.RuntimeExport("loop_export")]
+    public static int Value() => 42;
+}
+CS
+        if ! run_in "$dir" "$target-runtime-export" build -c Release -p:ZeroTarget="$target" ||
+            [ -f "$obj/$file" ]; then
+            fail "$name" "$target lost the entry assembly with a runtime export"; return
+        fi
+        dir=$(fixture wasmloops "$target-array-fs")
+        cp scripts/nbody-autovec/Kernel.fs "$dir/"
+        obj="$dir/obj/Release/$TFM/$target/loops"
+        if ! run_in "$dir" "$target-array-fs" "$action" -c Release -p:ZeroTarget="$target" ||
+            [ ! -s "$obj/$file" ] || ! grep -Eq "$pattern" "$obj/loop.s" ||
+            { [ "$action" = run ] && ! grep -q 'array loops passed' "$LOG"; }; then
+            fail "$name" "$target F# loop or length fallback failed"; return
+        fi
+        if [ "$action" = run ] && [ "$HOST_OS" = Linux ]; then
+            if ! clang "$dir/readonly-mass.c" "$obj/$file" -o "$dir/readonly-mass" || ! "$dir/readonly-mass"; then
+                fail "$name" "$target loop wrote an untouched field"; return
+            fi
+        fi
+        # With no EntryPoint attribute, fsc emits main@ inside a
+        # <StartupCode$...> type. The normal F# SDK wrapper calls it.
+        sed '/EntryPoint/d' sdk/test/fixtures/wasmloops/Program.fs > "$dir/Program.fs"
+        printf '\ndo main () |> ignore\n' >> "$dir/Program.fs"
+        if ! run_in "$dir" "$target-top-level" "$action" -c Release -p:ZeroTarget="$target" -p:TargetName=CustomFS ||
+            [ ! -s "$obj/$file" ] ||
+            { [ "$action" = run ] && ! grep -q 'array loops passed' "$LOG"; }; then
+            fail "$name" "$target F# top-level loop failed"; return
         fi
     done
     pass "$name"
