@@ -6,6 +6,7 @@
 //   cycle ok                  two constructors that need each other, started
 //                             on two threads at once, don't deadlock
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 public static class Native
 {

@@ -267,6 +267,64 @@ public sealed class Cases
         Parallel.For(0, 100, 0, (_, i) => list.Add(i));
     }
 
+    public static void ForCapturesList()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, i => list.Add(i));
+    }
+
+    public static void ForEachCapturesList()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.ForEach(new[] { 1, 2 }, i => list.Add(i));
+    }
+
+    public static void InvokeCapturesList()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.Invoke(() => list.Add(1), () => list.Add(2));
+    }
+
+    public static void InvokeStoredActions()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Action[] actions = { () => _ = list.Count, () => list.Add(2) };
+        Parallel.Invoke(new ParallelOptions(), actions);
+    }
+
+    public static void InvokeSeparateLists()
+    {
+        ArenaList<int> left = ArenaList<int>.Create(s_arena);
+        ArenaList<int> right = ArenaList<int>.Create(s_arena);
+        Parallel.Invoke(() => left.Add(1));
+        Parallel.Invoke(() => left.Add(1), () => right.Add(2));
+    }
+
+    public static void InvokeReplaced()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Action[] actions = { () => list.Add(1), () => _ = list.Count };
+        actions[0] = () => _ = list.Count;
+        Parallel.Invoke(actions);
+    }
+
+    public static void InvokeConditional(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Action[] actions = { () => list.Add(1), () => _ = list.Count };
+        if (replace)
+            actions[0] = () => _ = list.Count;
+        Parallel.Invoke(actions);
+    }
+
+    public static void InvokeReadsOnly()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Action[] writes = { () => list.Add(1) };
+        Parallel.Invoke(() => _ = list.Count, () => _ = list.Count);
+        writes[0]();
+    }
+
     public static void ForAddsToTupleItem()
     {
         ArenaList<int> list = ArenaList<int>.Create(s_arena);

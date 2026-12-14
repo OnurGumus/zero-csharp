@@ -37,7 +37,7 @@ wasm,dos,uefi,arm,c64: System.Net.Sockets.SocketNative::* # no network stack her
 c64: System.Net.Sockets.Wakes::* # no network stack here (the other targets without one have a pipe that fails)
 wasm,dos,uefi,arm,c64: ProcessNative::* # no processes to start here: lib/Process.cs is for Linux, macOS, Windows and Android
 wasm: Fiber::* # no fibers on WebAssembly: its stack can't be switched (lib/Fibers.cs)
-c64: Parallel::* # no threads on the C64
+c64: System.Threading.Tasks.Parallel::pthread_join # no threads on the C64
 c64: WorkerThreads::* # no threads on the C64
 c64: NativeThread::* # no threads on the C64
 c64: ThreadInbox::* # no threads on the C64

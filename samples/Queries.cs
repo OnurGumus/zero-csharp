@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using System.Linq; // .NET's LINQ beside this library's: see DotNetLinqStillWorks
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using System.Threading.Tasks;
 
 namespace QueriesSample;
 
