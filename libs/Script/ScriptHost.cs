@@ -14,81 +14,50 @@ public sealed partial class ScriptHost
     internal void Freeze() => _frozen = true;
     bool _frozen;
 
-    internal abstract class Entry(string name, uint required, int cost, int arity, bool predicate)
+    // Entries live inline in the table allocated with the host. Registering
+    // a callback must not retain a wrapper made in the caller's object scope.
+    internal readonly struct Entry(string name, uint required, int cost, int arity,
+                                   Delegate callback, bool predicate, bool isAsync)
     {
         internal readonly string Name = name;
         internal readonly uint Required = required;
         internal readonly int Cost = cost;
         internal readonly int Arity = arity;
+        internal readonly Delegate Callback = callback;
         internal readonly bool Predicate = predicate;
+        internal readonly bool IsAsync = isAsync;
+
+        internal int Invoke(int a, int b)
+        {
+            if (Predicate) return ((Func<int, bool>)Callback)(a) ? 1 : 0;
+            if (Arity == 0) return ((Func<int>)Callback)();
+            if (Arity == 1) return ((Func<int, int>)Callback)(a);
+            return ((Func<int, int, int>)Callback)(a, b);
+        }
     }
 
-    internal abstract class SyncEntry(string name, uint required, int cost, int arity, bool predicate)
-        : Entry(name, required, cost, arity, predicate)
-    {
-        internal abstract int Invoke(int a, int b);
-    }
-
-    sealed class Source(string name, uint required, int cost, Func<int> call)
-        : SyncEntry(name, required, cost, 0, false)
-    {
-        internal override int Invoke(int a, int b) => call();
-    }
-
-    sealed class Unary(string name, uint required, int cost, Func<int, int> call)
-        : SyncEntry(name, required, cost, 1, false)
-    {
-        internal override int Invoke(int a, int b) => call(a);
-    }
-
-    sealed class Binary(string name, uint required, int cost, Func<int, int, int> call)
-        : SyncEntry(name, required, cost, 2, false)
-    {
-        internal override int Invoke(int a, int b) => call(a, b);
-    }
-
-    sealed class Predicate(string name, uint required, int cost, Func<int, bool> call)
-        : SyncEntry(name, required, cost, 1, true)
-    {
-        internal override int Invoke(int a, int b) => call(a) ? 1 : 0;
-    }
-
-    bool CanAdd(string name, uint required, int cost)
+    bool Register(string name, uint required, int cost, int arity, Delegate callback,
+                  bool predicate = false, bool isAsync = false)
     {
         if (_frozen || Count == MaxFunctions || required == 0 || cost <= 0 ||
-            name is null || !ScriptEngine.ValidHostName(name)) return false;
+            callback is null || name is null || !ScriptEngine.ValidHostName(name)) return false;
         for (int i = 0; i < Count; i++)
             if (_entries[i].Name == name) return false;
+        _entries[Count++] = new Entry(name, required, cost, arity, callback, predicate, isAsync);
         return true;
     }
 
     public bool TryAdd(string name, uint required, int cost, Func<int> call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new Source(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 0, call);
 
     public bool TryAdd(string name, uint required, int cost, Func<int, int> call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new Unary(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 1, call);
 
     public bool TryAdd(string name, uint required, int cost, Func<int, int, int> call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new Binary(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 2, call);
 
     public bool TryAddPredicate(string name, uint required, int cost, Func<int, bool> call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new Predicate(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 1, call, predicate: true);
 }
 
 public sealed partial class ScriptEngine
@@ -160,8 +129,7 @@ public sealed partial class ScriptEngine
             vm.Status = ScriptStatus.InHostCall;
             try
             {
-                var sync = (ScriptHost.SyncEntry)fn;
-                int result = sync.Invoke(fn.Arity > 0 ? vm._stack[first] : 0,
+                int result = fn.Invoke(fn.Arity > 0 ? vm._stack[first] : 0,
                                        fn.Arity > 1 ? vm._stack[first + 1] : 0);
                 vm._stack[first] = result;
                 vm._sp = first + 1;

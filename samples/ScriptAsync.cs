@@ -48,9 +48,63 @@ public static class Program
     }
     // docs:end
 
+    static ScriptEngine RegisterInScope()
+    {
+        var host = new ScriptHost();
+        var fields = new ScriptInput<int>("row");
+        Func<int, int> number = static x => x;
+        Func<int, bool> enabled = static x => x > 0;
+        Func<int, string> label = static x => "ok";
+        Func<int> one = static () => 1;
+        Func<int, int, int> sum = static (a, b) => a + b;
+        Func<CancellationToken, Task<int>> two = static _ => Task.FromResult(2);
+        Func<int, CancellationToken, Task<int>> twice =
+            static (x, _) => Task.FromResult(x * 2);
+        ScriptHost.BinaryAsync add = static (x, y, _) => Task.FromResult(x + y);
+
+        var temporary = Arena.Create(4096);
+        Arena.ObjectScope scope;
+        // SAFETY: names are literals and all delegates and tables predate the scope.
+        unsafe { scope = temporary.OpenObjectScope(); }
+        using (scope)
+        {
+            nuint before = temporary.Used;
+            Check("scope fields", fields.TryAddInt("id", 1, number) &&
+                  fields.TryAddBool("enabled", 1, enabled) &&
+                  fields.TryAddString("label", 1, label));
+            Check("scope sync", host.TryAdd("one", 1, 1, one) &&
+                  host.TryAdd("number", 1, 1, number) &&
+                  host.TryAdd("sum", 1, 1, sum) &&
+                  host.TryAddPredicate("valid", 1, 1, enabled));
+            Check("scope async", host.TryAddAsync("two", 1, 1, two) &&
+                  host.TryAddAsync("twice", 1, 1, twice) &&
+                  host.TryAddAsync("add", 1, 1, add));
+            Check("registration storage", temporary.Used == before);
+        }
+        unsafe { temporary.Destroy(); } // SAFETY: no temporary data was retained.
+        return new ScriptEngine(fields, host);
+    }
+
     public static async Task<int> Main()
     {
         Check("quote", await Quote(21) == 42);
+        var scoped = RegisterInScope();
+        const string lookup = """
+            if (row.enabled) {
+                if (valid(row.id)) {
+                    if (row.label == "ok") {
+                        let n = sum(number(row.id), one());
+                        return await add(await twice(n), await two());
+                    }
+                }
+            }
+            return 0;
+            """;
+        Check("scope compile", scoped.Compile(lookup) == ScriptStatus.Ready);
+        Check("scope snapshot", scoped.StartWith(19, permissions: 1) == ScriptStatus.Running);
+        Check("scope dispatch", await scoped.RunAsync() == ScriptStatus.Completed &&
+              scoped.Value == 42);
+
         const uint ReadPrice = 1;
         var host = new ScriptHost();
         var gate = new TaskCompletionSource<int>();

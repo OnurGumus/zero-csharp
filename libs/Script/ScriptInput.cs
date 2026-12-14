@@ -14,61 +14,44 @@ public abstract class ScriptInput
 
     internal ScriptInput(string name) => Name = name;
 
-    internal abstract class Field(string name, uint required, int cost, ScriptEngine.Kind type)
+    // Allocate the storage for every field with the schema, before any
+    // short-lived object scope in which the caller may register a reader.
+    internal readonly struct Field(string name, uint required, int cost,
+                                   ScriptEngine.Kind type, Delegate read)
     {
         internal readonly string Name = name;
         internal readonly uint Required = required;
         internal readonly int Cost = cost;
         internal readonly ScriptEngine.Kind Type = type;
+        internal readonly Delegate Read = read;
     }
 
     internal Field this[int index] => _fields[index];
     internal void Freeze() => _frozen = true;
 
-    internal bool CanAdd(string name, uint required, int cost)
+    internal bool Register(string name, uint required, int cost, ScriptEngine.Kind type, Delegate read)
     {
-        if (_frozen || Count == MaxFields || required == 0 || cost <= 0 ||
+        if (_frozen || read is null || Count == MaxFields || required == 0 || cost <= 0 ||
             !ScriptEngine.ValidHostName(Name) || !ScriptEngine.ValidHostName(name))
             return false;
         for (int i = 0; i < Count; i++)
             if (_fields[i].Name == name) return false;
+        _fields[Count++] = new Field(name, required, cost, type, read);
         return true;
     }
-
-    internal void Add(Field field) => _fields[Count++] = field;
 }
 
 /// <summary>Declare trusted field readers before attaching the schema to an engine.</summary>
 public sealed class ScriptInput<T>(string name) : ScriptInput(name)
 {
-    internal sealed class Reader(string field, uint required, int cost, ScriptEngine.Kind type)
-        : Field(field, required, cost, type)
-    {
-        internal Func<T, int>? Integer;
-        internal Func<T, bool>? Boolean;
-        internal Func<T, string>? Text;
-    }
-
     public bool TryAddInt(string field, uint required, Func<T, int> read, int cost = 1)
-    {
-        if (read is null || !CanAdd(field, required, cost)) return false;
-        Add(new Reader(field, required, cost, ScriptEngine.Kind.Int) { Integer = read });
-        return true;
-    }
+        => Register(field, required, cost, ScriptEngine.Kind.Int, read);
 
     public bool TryAddBool(string field, uint required, Func<T, bool> read, int cost = 1)
-    {
-        if (read is null || !CanAdd(field, required, cost)) return false;
-        Add(new Reader(field, required, cost, ScriptEngine.Kind.Bool) { Boolean = read });
-        return true;
-    }
+        => Register(field, required, cost, ScriptEngine.Kind.Bool, read);
 
     public bool TryAddString(string field, uint required, Func<T, string> read, int cost = 1)
-    {
-        if (read is null || !CanAdd(field, required, cost)) return false;
-        Add(new Reader(field, required, cost, ScriptEngine.Kind.String) { Text = read });
-        return true;
-    }
+        => Register(field, required, cost, ScriptEngine.Kind.String, read);
 }
 
 public sealed partial class ScriptEngine
@@ -97,7 +80,7 @@ public sealed partial class ScriptEngine
         for (int i = 0; i < schema.Count; i++)
         {
             if ((_calls.UsedFields & (1u << i)) == 0) continue;
-            var reader = (ScriptInput<T>.Reader)schema[i];
+            var reader = schema[i];
             if (!ChargeInput(reader.Cost)) return Status;
             Status = ScriptStatus.InHostCall;
             try
@@ -105,15 +88,15 @@ public sealed partial class ScriptEngine
                 int value;
                 if (reader.Type == Kind.String)
                 {
-                    string field = reader.Text!(source);
+                    string field = ((Func<T, string>)reader.Read)(source);
                     if (field is null) return Status = ScriptStatus.InvalidInput;
                     value = SnapshotString(field);
                     if (value < 0) return Status;
                 }
                 else if (reader.Type == Kind.Bool)
-                    value = reader.Boolean!(source) ? 1 : 0;
+                    value = ((Func<T, bool>)reader.Read)(source) ? 1 : 0;
                 else
-                    value = reader.Integer!(source);
+                    value = ((Func<T, int>)reader.Read)(source);
                 _calls.Values![i] = value;
                 Status = ScriptStatus.Running;
             }

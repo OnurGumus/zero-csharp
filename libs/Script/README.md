@@ -247,8 +247,11 @@ argument counts, types and results. `CompileExpression` stays host-free.
 Registration returns false for duplicate, invalid or reserved names, a null
 callback, zero permissions, nonpositive cost or a full table (16 entries).
 Attaching the table to an engine freezes it. Engines can share the frozen
-table. In zero mode keep the table, callbacks and captured data alive for
-all those engines.
+table. Hosts and input schemas allocate their registration slots when
+constructed. Registering a function or field fills a slot without allocating
+a wrapper. In zero mode keep the host, schema, names, delegates and their
+captured data alive for all attached engines. If registering inside a
+temporary object scope, create the names and delegates before opening it.
 
 Each `Start` or `StartWith` defaults to zero permissions. The verifier collects
 `RequiredPermissions` from every call in the program, including calls in

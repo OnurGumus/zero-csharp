@@ -9,50 +9,14 @@ public sealed partial class ScriptHost
 {
     public delegate Task<int> BinaryAsync(int a, int b, CancellationToken cancellationToken);
 
-    internal abstract class AsyncEntry(string name, uint required, int cost, int arity)
-        : Entry(name, required, cost, arity, false)
-    {
-        internal abstract Task<int> Invoke(int a, int b, CancellationToken token);
-    }
-
-    sealed class AsyncSource(string name, uint required, int cost, Func<CancellationToken, Task<int>> call)
-        : AsyncEntry(name, required, cost, 0)
-    {
-        internal override Task<int> Invoke(int a, int b, CancellationToken token) => call(token);
-    }
-
-    sealed class AsyncUnary(string name, uint required, int cost, Func<int, CancellationToken, Task<int>> call)
-        : AsyncEntry(name, required, cost, 1)
-    {
-        internal override Task<int> Invoke(int a, int b, CancellationToken token) => call(a, token);
-    }
-
-    sealed class AsyncBinary(string name, uint required, int cost, BinaryAsync call)
-        : AsyncEntry(name, required, cost, 2)
-    {
-        internal override Task<int> Invoke(int a, int b, CancellationToken token) => call(a, b, token);
-    }
-
     public bool TryAddAsync(string name, uint required, int cost, Func<CancellationToken, Task<int>> call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new AsyncSource(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 0, call, isAsync: true);
 
     public bool TryAddAsync(string name, uint required, int cost, Func<int, CancellationToken, Task<int>> call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new AsyncUnary(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 1, call, isAsync: true);
 
     public bool TryAddAsync(string name, uint required, int cost, BinaryAsync call)
-    {
-        if (call is null || !CanAdd(name, required, cost)) return false;
-        _entries[Count++] = new AsyncBinary(name, required, cost, call);
-        return true;
-    }
+        => Register(name, required, cost, 2, call, isAsync: true);
 }
 
 public sealed partial class ScriptEngine
@@ -66,10 +30,15 @@ public sealed partial class ScriptEngine
     // Observe faults even if cancellation ends the driver's wait first.
     // This continuation holds no VM state, so a late result cannot reach
     // the operand stack of a subsequent execution.
-    static async Task<Completion> InvokeAsync(ScriptHost.AsyncEntry fn, int a, int b,
+    static async Task<Completion> InvokeAsync(ScriptHost.Entry fn, int a, int b,
                                                CancellationToken token)
     {
-        var task = fn.Invoke(a, b, token);
+        var task = fn.Arity switch
+        {
+            0 => ((Func<CancellationToken, Task<int>>)fn.Callback)(token),
+            1 => ((Func<int, CancellationToken, Task<int>>)fn.Callback)(a, token),
+            _ => ((ScriptHost.BinaryAsync)fn.Callback)(a, b, token)
+        };
         if (task == null) return new Completion(ScriptStatus.HostError);
         await ((Task)task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         if (task.IsFaulted) return new Completion(ScriptStatus.HostError);
@@ -131,7 +100,7 @@ public sealed partial class ScriptEngine
 
                 if (maxAsyncCalls == 0) return Status = ScriptStatus.AsyncCallLimitExceeded;
                 maxAsyncCalls--;
-                var fn = (ScriptHost.AsyncEntry)Host![_code[_ip].Arg];
+                var fn = Host![_code[_ip].Arg];
                 int first = Bounds.CallResultSlot(_sp, fn.Arity, _stackLimit);
                 if (first < 0) return Status = ScriptStatus.StackLimitExceeded;
                 int a = fn.Arity > 0 ? _stack[first] : 0;

@@ -94,7 +94,7 @@ public sealed partial class ScriptEngine
                 case Op.HostCall:
                     if (_calls?.Table == null || (uint)arg >= (uint)_calls.Table.Count) return false;
                     var host = _calls.Table[arg];
-                    if ((ins.Op == Op.Await) != (host is ScriptHost.AsyncEntry)) return false;
+                    if ((ins.Op == Op.Await) != host.IsAsync) return false;
                     for (int i = 0; i < host.Arity; i++)
                         if (!Consume(ref sp, Kind.Int)) return false;
                     if (!Produce(ref sp, host.Predicate ? Kind.Bool : Kind.Int)) return false;

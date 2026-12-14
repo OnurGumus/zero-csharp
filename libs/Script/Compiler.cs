@@ -448,7 +448,7 @@ public sealed partial class ScriptEngine
             {
                 int target = FindHost();
                 if (target < 0) return Fail();
-                if (_vm.Host![target] is not ScriptHost.AsyncEntry) return TypeError();
+                if (!_vm.Host![target].IsAsync) return TypeError();
                 return BeginCall(Op.Await, target, out wantAtom);
             }
             if (IsInputRecord()) return InputField();
@@ -457,7 +457,7 @@ public sealed partial class ScriptEngine
             id = FindHost();
             if (id >= 0)
             {
-                if (_vm.Host![id] is ScriptHost.AsyncEntry) return TypeError();
+                if (_vm.Host![id].IsAsync) return TypeError();
                 return BeginCall(Op.HostCall, id, out wantAtom);
             }
             int slot = Find();
