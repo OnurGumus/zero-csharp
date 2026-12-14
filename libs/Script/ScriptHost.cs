@@ -5,7 +5,7 @@ namespace ZeroScript;
 
 /// <summary>Trusted functions visible to a script. Attaching to an engine
 /// freezes the table so verified calls keep their original bindings.</summary>
-public sealed class ScriptHost
+public sealed partial class ScriptHost
 {
     public const int MaxFunctions = 16;
     readonly Entry[] _entries = new Entry[MaxFunctions];
@@ -21,29 +21,34 @@ public sealed class ScriptHost
         internal readonly int Cost = cost;
         internal readonly int Arity = arity;
         internal readonly bool Predicate = predicate;
+    }
+
+    internal abstract class SyncEntry(string name, uint required, int cost, int arity, bool predicate)
+        : Entry(name, required, cost, arity, predicate)
+    {
         internal abstract int Invoke(int a, int b);
     }
 
     sealed class Source(string name, uint required, int cost, Func<int> call)
-        : Entry(name, required, cost, 0, false)
+        : SyncEntry(name, required, cost, 0, false)
     {
         internal override int Invoke(int a, int b) => call();
     }
 
     sealed class Unary(string name, uint required, int cost, Func<int, int> call)
-        : Entry(name, required, cost, 1, false)
+        : SyncEntry(name, required, cost, 1, false)
     {
         internal override int Invoke(int a, int b) => call(a);
     }
 
     sealed class Binary(string name, uint required, int cost, Func<int, int, int> call)
-        : Entry(name, required, cost, 2, false)
+        : SyncEntry(name, required, cost, 2, false)
     {
         internal override int Invoke(int a, int b) => call(a, b);
     }
 
     sealed class Predicate(string name, uint required, int cost, Func<int, bool> call)
-        : Entry(name, required, cost, 1, true)
+        : SyncEntry(name, required, cost, 1, true)
     {
         internal override int Invoke(int a, int b) => call(a) ? 1 : 0;
     }
@@ -139,16 +144,24 @@ public sealed partial class ScriptEngine
             vm.FuelRemaining -= paid;
             if (_debt != 0) return;
 
-            int first = vm._sp - fn.Arity;
-            if (first >= vm._stackLimit)
+            int first = Bounds.CallResultSlot(vm._sp, fn.Arity, vm._stackLimit);
+            if (first < 0)
             {
                 vm.Status = ScriptStatus.StackLimitExceeded;
+                return;
+            }
+            if (instruction.Op == Op.Await)
+            {
+                // Paid exactly once. Keep the arguments and instruction in
+                // place until RunAsync supplies the result.
+                vm.Status = ScriptStatus.AwaitingHost;
                 return;
             }
             vm.Status = ScriptStatus.InHostCall;
             try
             {
-                int result = fn.Invoke(fn.Arity > 0 ? vm._stack[first] : 0,
+                var sync = (ScriptHost.SyncEntry)fn;
+                int result = sync.Invoke(fn.Arity > 0 ? vm._stack[first] : 0,
                                        fn.Arity > 1 ? vm._stack[first + 1] : 0);
                 vm._stack[first] = result;
                 vm._sp = first + 1;

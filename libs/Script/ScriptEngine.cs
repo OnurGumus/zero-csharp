@@ -8,12 +8,13 @@ public enum ScriptStatus
     Empty, Ready, Running, Completed, InvalidLimits, SyntaxError, TypeError,
     CompileLimitExceeded, StackLimitExceeded, MemoryLimitExceeded,
     FuelExhausted, IndexOutOfRange, ArithmeticError, InvalidBytecode, CallDepthExceeded,
-    PermissionDenied, InHostCall, HostError, InvalidInput
+    PermissionDenied, InHostCall, HostError, InvalidInput,
+    AwaitingHost, Canceled, TimedOut, AsyncCallLimitExceeded
 }
 
 internal enum Op : byte
 {
-    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, HostCall, InputField, Return,
+    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, HostCall, InputField, Await, Return,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
     Literal, TextInput, Concat, TextEqual, TextNotEqual, Length, CharAt, ReturnText,
@@ -146,7 +147,7 @@ public sealed partial class ScriptEngine
                 slice--;
                 FuelRemaining--;
             }
-            else if (_code[_ip].Op is Op.HostCall or Op.InputField)
+            else if (_code[_ip].Op is Op.HostCall or Op.InputField or Op.Await)
                 _calls!.Step(this, ref slice);
             else
             {

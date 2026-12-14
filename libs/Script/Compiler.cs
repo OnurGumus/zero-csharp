@@ -103,7 +103,7 @@ public sealed partial class ScriptEngine
 
     static bool Reserved(ReadOnlySpan<char> name) => name is
         "input" or "text" or "true" or "false" or "array" or "if" or "else" or
-        "while" or "return" or "var" or "let" or "fn" or "int";
+        "while" or "return" or "var" or "let" or "fn" or "int" or "await";
 
     ref partial struct Parser
     {
@@ -444,11 +444,22 @@ public sealed partial class ScriptEngine
         {
             if (Current == '"') return Literal();
             if (Take("text")) return Operand(Kind.String, Op.TextInput);
+            if (Take("await"))
+            {
+                int target = FindHost();
+                if (target < 0) return Fail();
+                if (_vm.Host![target] is not ScriptHost.AsyncEntry) return TypeError();
+                return BeginCall(Op.Await, target, out wantAtom);
+            }
             if (IsInputRecord()) return InputField();
             int id = FindFunction();
             if (id >= 0) return BeginCall(Op.Call, id, out wantAtom);
             id = FindHost();
-            if (id >= 0) return BeginCall(Op.HostCall, id, out wantAtom);
+            if (id >= 0)
+            {
+                if (_vm.Host![id] is ScriptHost.AsyncEntry) return TypeError();
+                return BeginCall(Op.HostCall, id, out wantAtom);
+            }
             int slot = Find();
             if (slot < 0) return Fail();
             Next();
@@ -600,7 +611,7 @@ public sealed partial class ScriptEngine
                 }
                 else if (_ops > 0)
                 {
-                    if (_vm._operators[_ops - 1] is Op.Call or Op.HostCall)
+                    if (_vm._operators[_ops - 1] is Op.Call or Op.HostCall or Op.Await)
                     {
                         if (!T.Argument(ref this, ref wantAtom)) return false;
                         continue;

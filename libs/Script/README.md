@@ -250,7 +250,7 @@ Attaching the table to an engine freezes it. Engines can share the frozen
 table. In zero mode keep the table, callbacks and captured data alive for
 all those engines.
 
-Each `Start` defaults to zero permissions. The verifier collects
+Each `Start` or `StartWith` defaults to zero permissions. The verifier collects
 `RequiredPermissions` from every call in the program, including calls in
 unused functions and untaken branches. Compare this mask with your own
 policy. Passing it straight back as a grant would let the script choose its
@@ -263,12 +263,92 @@ partway through payment. The callback runs once the full cost is paid and
 its result fits on the operand stack. Later failures do not undo side effects.
 Starting over discards partial payment and can repeat completed calls.
 
-Callbacks run synchronously and are trusted code. Keep them bounded and
+Callbacks registered with `TryAdd` and `TryAddPredicate` run synchronously
+and are trusted code. Keep them bounded and
 validate their inputs. VM fuel, heap and depth limits do not constrain work
 inside a callback. Calls back into the same engine return `InHostCall`.
 On .NET a callback exception propagates and leaves the engine in `HostError`
 until restarted or recompiled. In zero mode callbacks must avoid throwing.
 The command-line runner registers no host functions or object fields.
+
+## Waiting for host work
+
+A pricing rule can wait for a lookup without occupying a dedicated thread.
+Register the operation with `TryAddAsync`, grant its permission at startup
+and drive the program with `RunAsync`.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ZeroScript;
+
+static async Task<int> Price(int id, CancellationToken token)
+{
+    await Task.Delay(10, token);
+    return id * 2;
+}
+
+const uint ReadPrices = 1;
+var host = new ScriptHost();
+if (!host.TryAddAsync("price", ReadPrices, 5, Price)) return;
+
+var vm = new ScriptEngine(host);
+if (vm.Compile("return await price(input);") != ScriptStatus.Ready) return;
+if (vm.Start(input: 21, fuel: 7, permissions: ReadPrices)
+    != ScriptStatus.Running) return;
+
+var status = await vm.RunAsync(timeoutMilliseconds: 1000, maxAsyncCalls: 1);
+if (status == ScriptStatus.Completed)
+    Console.WriteLine(vm.Value);  // 42
+```
+
+An async function accepts zero, one or two integer arguments followed by
+a `CancellationToken` and returns `Task<int>`. Use `await` directly before
+each async host call. The compiler rejects `await` on synchronous functions
+and calls to async functions without `await`. The keyword is reserved.
+A script function can wait inside its body without any special declaration.
+
+```text
+fn quote(id: int) -> int {
+    let basePrice = await price(id);
+    return basePrice + 1;
+}
+return quote(input);
+```
+
+### Scheduling and limits
+
+- `RunAsync` resumes a program started with `Start` or `StartWith`. It
+  preserves the operand stack, frames, heap, field snapshots and remaining
+  fuel. The example spends one unit on input, five on the call and one on
+  return. A call is charged before dispatch. Waiting consumes no VM fuel.
+- `Run` and `Step` pause at a fully paid async call with `AwaitingHost`.
+  At this point no async callback has started. Invoke `RunAsync` to dispatch
+  it once and continue. Calling `Start` instead abandons the paused run.
+- Pass a caller token via `RunAsync(cancellationToken: token)`. The default
+  timeout is 5000 ms for the entire invocation, including all waits. The
+  default call limit is 16 async dispatches. Zero timeout expires immediately,
+  zero calls disables dispatch, and negative limits return `InvalidLimits`.
+  Cancellation and timeout return `Canceled` and `TimedOut`. An exhausted
+  call allowance returns `AsyncCallLimitExceeded`. A faulted async operation
+  returns `HostError`. Start over before reusing a stopped engine.
+- One engine waits for at most one operation at a time. CPU work yields at
+  1024-unit intervals. While suspended, the driver owns the engine and
+  re-entry returns `InHostCall`. Await its completion before starting another
+  run. For parallelism use a bounded number of independent engines with
+  thread-safe readers and callbacks. Scripts cannot create threads or tasks.
+- The timeout stops the VM from waiting. A late result cannot change a new
+  run. Host code must return promptly, honor cancellation and enforce its
+  own resource limits. The VM cannot interrupt a blocking callback, recall
+  side effects or stop an operation that ignores its token. Compilation and
+  the input snapshot happen before the timeout starts.
+
+Async work allocates host tasks and timers outside the script heap. In zero
+mode, keep their allocator alive until all outstanding work has finished,
+including any canceled work still running. This repository's WebAssembly
+runtime supports completed tasks only. Use the synchronous runner there.
+See `samples/ScriptAsync.cs` for pause, cancellation and restart checks.
 
 ## Limits and isolation
 

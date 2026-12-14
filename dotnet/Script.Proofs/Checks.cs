@@ -89,6 +89,17 @@ static class Checks
     }
 
     [Prove]
+    static bool HostResumeSlot(int height, int arity, int limit)
+    {
+        int first = Bounds.CallResultSlot(height, arity, limit);
+        long retained = (long)height - arity;
+        if (arity < 0 || retained < 0 || height > limit || retained + 1 > limit)
+            return first == -1;
+        return first == retained && first >= 0 && first + 1 == retained + 1 &&
+               first + 1 <= limit && (long)first + arity == height;
+    }
+
+    [Prove]
     static bool HostPermissions(uint required, uint granted)
     {
         // Denial is equivalent to at least one missing permission bit.

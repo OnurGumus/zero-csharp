@@ -4,7 +4,7 @@ The specs link the VM's bounds helpers and compare their arithmetic with wider
 calculations over signed 32-bit inputs and their permissions over unsigned
 32-bit masks. They cover these helpers only.
 
-The eleven properties cover single and header-plus-payload reservations, array
+The twelve properties cover single and header-plus-payload reservations, array
 indices, execution slices, local-frame placement, call-stack indices,
 permission masks, host-call payments, input charges, string reservation and copy
 addresses. The string checks cover the combined length, header, shared
@@ -16,4 +16,7 @@ absence of missing bits. The payment check bounds the charge by the fuel,
 step size and outstanding cost and checks when the balance reaches zero.
 The input check verifies that a positive reader or copy cost is fully paid
 or rejected without overflow for all signed fuel and cost values.
-The verifier, compiler and VM as a whole are outside these proofs.
+The host-call slot check covers argument removal, preserving the caller's
+operands and making room for one result even for zero-argument calls.
+The verifier, compiler, async scheduling and VM as a whole are outside these
+proofs.

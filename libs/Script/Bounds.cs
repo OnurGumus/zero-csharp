@@ -37,6 +37,15 @@ internal static class Bounds
     internal static int AfterCharge(int remaining, int cost)
         => cost > 0 && cost <= remaining ? remaining - cost : -1;
 
+    // Replace the arguments with one result. A zero-argument call needs
+    // a free slot even though it does not consume an operand.
+    internal static int CallResultSlot(int height, int arity, int limit)
+    {
+        if (arity < 0 || height < arity || height > limit) return -1;
+        int first = height - arity;
+        return first < limit ? first : -1;
+    }
+
     internal static bool Permitted(uint required, uint granted)
         => (required & granted) == required;
 
