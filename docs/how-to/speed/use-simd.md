@@ -145,9 +145,9 @@ On macOS arm64, `./build.sh --mac` and the SDK's speed-optimized native
 builds on a Mac use Apple Clang at link time. The build reads managed IL,
 translates eligible arithmetic and array operations to C, and redirects
 direct calls to the first loop that produces packed instructions. The
-wrapper works on a local copy and commits its changes on completion.
-If an index check fails, it calls the original bflat method on the original
-array. No WebAssembly tools are needed. Debug, size-optimized and
+wrapper updates the array in place. The build keeps the original method
+if Clang cannot prove every array access safe for the chosen length.
+No WebAssembly tools are needed. Debug, size-optimized and
 cross-host SDK builds keep the regular bflat code.
 
 To inspect the result of the sample build, run
@@ -167,7 +167,7 @@ This applies to a narrow set of C# and F# methods like the sample's
 `AdvanceScalar`. They take an array of structs containing only doubles
 and an iteration count, update the array in place and use division and
 `Math.Sqrt`. The compiler looks for one constant length from 3 through 8
-and limits the local copy to 512 bytes of array data. Other loops keep
+and limits specialization to 512 bytes of array data. Other loops keep
 the usual compilation path. On WebAssembly, look for `*.simd.ll` beside
 the bitcode to see which methods were specialized.
 

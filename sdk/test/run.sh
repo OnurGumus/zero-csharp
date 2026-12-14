@@ -4588,6 +4588,10 @@ test_mac_target() {
             ! grep -q 'array loops passed' "$LOG"; then
             fail "$name" "F# native array loop or fallback failed"; return
         fi
+        if ! clang "$dir/readonly-mass.c" "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" -o "$dir/readonly-mass" ||
+            ! "$dir/readonly-mass"; then
+            fail "$name" "native loop wrote an untouched field or skipped the optimized path"; return
+        fi
     fi
     dir=$(fixture native mactarget)
     if ! run_in "$dir" mactarget build -p:ZeroTarget=osx-arm64; then fail "$name" "dotnet build failed"; return; fi

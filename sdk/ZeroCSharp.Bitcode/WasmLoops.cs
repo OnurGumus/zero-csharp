@@ -86,6 +86,24 @@ static class WasmLoops
         if (length.Count != 1) return null;
         int size = stride * count;
         string fast = body.Replace(length[0].Groups[2].Value, "add i32 0, " + count);
+        // A bulk copy back can overwrite unrelated fields. Mirror only
+        // the stores the managed loop executes, at their actual offsets.
+        // Keep the local array for alias analysis and register promotion.
+        const string store = @"^  store double (%\d+), ptr (%\d+), align 8$";
+        int stores = 0;
+        fast = Regex.Replace(fast, store, m =>
+        {
+            int id = stores++;
+            return $$"""
+                {{m.Value}}
+                  %addr{{id}} = ptrtoint ptr {{m.Groups[2].Value}} to i32
+                  %offset{{id}} = sub i32 %addr{{id}}, %base
+                  %out{{id}} = getelementptr i8, ptr %original, i32 %offset{{id}}
+                  store double {{m.Groups[1].Value}}, ptr %out{{id}}, align 8
+                """;
+        }, RegexOptions.Multiline);
+        if (stores != Regex.Matches(body, @"\bstore\b").Count || !fast.StartsWith("BB01:\n")) return null;
+        fast = fast.Replace("BB01:\n", "BB01:\n  %base = ptrtoint ptr %1 to i32\n");
         return $$"""
             define void @{{symbol}}{{Signature}} {
               %valid = icmp uge ptr %1, inttoptr (i32 1024 to ptr)
@@ -102,14 +120,13 @@ static class WasmLoops
               %fields = getelementptr inbounds i8, ptr %local, i32 8
               %data = getelementptr inbounds i8, ptr %1, i32 8
               call void @llvm.memcpy.p0.p0.i32(ptr %fields, ptr %data, i32 {{size}}, i1 false)
-              call void @{{symbol}}.fixed(ptr %0, ptr %local, i32 %2)
-              call void @llvm.memcpy.p0.p0.i32(ptr %data, ptr %fields, i32 {{size}}, i1 false)
+              call void @{{symbol}}.fixed(ptr %0, ptr %local, i32 %2, ptr %1)
               ret void
             fallback:
               call void @{{symbol}}.generic(ptr %0, ptr %1, i32 %2)
               ret void
             }
-            define internal void @{{symbol}}.fixed{{Signature}} alwaysinline {
+            define internal void @{{symbol}}.fixed(ptr %0, ptr %1, i32 %2, ptr %original) alwaysinline {
             {{fast}}}
             define internal void @{{symbol}}.generic{{Signature}} noinline {
             {{body}}}

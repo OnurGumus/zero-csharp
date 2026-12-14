@@ -77,7 +77,8 @@ static class MacLoops
             Tools.Run(clang, [.. flags, "-fwrapv", "-fno-math-errno", "-fno-slp-vectorize",
                 "-fno-vectorize", "-S", "-emit-llvm", input, "-o", ir], "unrolling the array loop");
             Tools.Run(clang, [.. flags, "-S", ir, "-o", asm], "vectorizing the array loop");
-            if (!Regex.IsMatch(Files.ReadText(asm), @"(?m)^\s*f(?:mul|div|sqrt)\.2d\s")) continue;
+            string instructions = Files.ReadText(asm);
+            if (instructions.Contains("zero_unproven_access") || !Regex.IsMatch(instructions, @"(?m)^\s*f(?:mul|div|sqrt)\.2d\s")) continue;
             Tools.Run(clang, ["-arch", "arm64", "-mmacosx-version-min=12.0", "-c", asm, "-o", output],
                 "assembling the vectorized loop");
             File.WriteAllBytes(obj, redirected);
@@ -111,7 +112,9 @@ static class MacLoops
     }
 
     // Lower just the verified IL subset. All branches have an empty stack.
-    // A failed index check replays the original method on untouched input.
+    // The wrapper operates in place. Once a store runs it is too late
+    // to restart the method. Emit a marker on every unsafe path and
+    // reject the entire specialization unless clang eliminates them all.
     static string? Lower(PEReader pe, MetadataReader md, ArrayLoops.Candidate loop, int count)
     {
         var method = md.GetMethodDefinition(loop.Method);
@@ -127,8 +130,8 @@ static class MacLoops
                 if (!array || steps <= 0) goto fallback;
                 __builtin_memcpy(&n, array + 8, sizeof(n));
                 if (n != {{count}}) goto fallback;
-                double data[{{count}}][{{width}}];
-                __builtin_memcpy(data, array + 16, sizeof(data));
+                double (*data)[{{width}}] = (void *)(array + 16);
+                extern void zero_unproven_access(void);
 
             """);
         int locals = sig.ReadCompressedInteger();
@@ -207,12 +210,12 @@ static class MacLoops
                     if (!Top("int")) return null;
                     string index = Pop();
                     if (!Top("array") || Pop() != "data") return null;
-                    code.AppendLine($"    if ((unsigned){index} >= {count}) goto fallback;");
+                    code.AppendLine($"    if ((unsigned){index} >= {count}) {{ zero_unproven_access(); return; }}");
                     Push($"&data[{index}][0]", "double *"); break;
                 case Ldfld or Ldflda:
                     if (!Top("double *")) return null;
                     string address = Pop();
-                    code.AppendLine($"    if (!{address}) goto fallback;");
+                    code.AppendLine($"    if (!{address}) {{ zero_unproven_access(); return; }}");
                     if (op == Ldflda) Push($"&{address}[{field}]", "field");
                     else Push($"{address}[{field}]"); break;
                 case Stfld:
@@ -220,7 +223,7 @@ static class MacLoops
                     string value = Pop();
                     if (!Top("double *")) return null;
                     string ptr = Pop();
-                    code.AppendLine($"    if (!{ptr}) goto fallback;");
+                    code.AppendLine($"    if (!{ptr}) {{ zero_unproven_access(); return; }}");
                     code.AppendLine($"    {ptr}[{field}] = {value};"); break;
                 case Dup:
                     if (!Top("field")) return null;
@@ -251,7 +254,7 @@ static class MacLoops
                     code.AppendLine($"    if ({Pop()} {cmp} {right}) goto L{i.Operand};"); break;
                 case Ret:
                     if (stack.Count != 0) return null;
-                    code.AppendLine("    __builtin_memcpy(array + 16, data, sizeof(data)); return;"); break;
+                    code.AppendLine("    return;"); break;
                 default: return null;
             }
         }
