@@ -24,8 +24,33 @@ public static class Program
         return token.IsCancellationRequested ? 0 : id * 2;
     }
 
+    // docs:quote
+    static async Task<int> Quote(int item)
+    {
+        static async Task<int> Lookup(int id, CancellationToken token)
+        {
+            await Task.Delay(10, token);
+            return id * 2;
+        }
+
+        const uint readPrices = 1;
+        var host = new ScriptHost();
+        if (!host.TryAddAsync("price", readPrices, 5, Lookup)) return -1;
+        var vm = new ScriptEngine(host);
+        if (vm.Compile("return await price(input);") != ScriptStatus.Ready)
+            return -1;
+        if (vm.Start(input: item, fuel: 7, permissions: readPrices)
+            != ScriptStatus.Running) return -1;
+
+        var status = await vm.RunAsync(timeoutMilliseconds: 1000,
+                                       maxAsyncCalls: 1);
+        return status == ScriptStatus.Completed ? vm.Value : -1;
+    }
+    // docs:end
+
     public static async Task<int> Main()
     {
+        Check("quote", await Quote(21) == 42);
         const uint ReadPrice = 1;
         var host = new ScriptHost();
         var gate = new TaskCompletionSource<int>();

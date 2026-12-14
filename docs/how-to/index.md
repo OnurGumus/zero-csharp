@@ -185,6 +185,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Libraries and interop](libraries/index.html)
 
+- [Run rules with ZeroScript](libraries/run-zeroscript.html) with a fuel budget,
+  explicit permissions and asynchronous host functions.
 - [Create a reusable library](libraries/create-a-library.html): a folder in `libs/` that every program can use,
   how it's built, and how to design its API for zero mode.
 - [Build a native library](libraries/build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET
