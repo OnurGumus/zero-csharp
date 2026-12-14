@@ -74,6 +74,8 @@ public sealed partial class ScriptEngine
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         stop.CancelAfter(timeoutMilliseconds);
         var token = stop.Token;
+        const int quantum = 1024;
+        int remaining = quantum;
         try
         {
             while (true)
@@ -81,17 +83,23 @@ public sealed partial class ScriptEngine
                 var reason = CheckStop(cancellationToken, token, started, timeoutMilliseconds);
                 if (reason != ScriptStatus.Running) return Status = reason;
 
+                // A completed host task can resume inline. Keep counting
+                // across calls, including a call paid on the last unit.
+                if (remaining == 0)
+                {
+                    var resume = Status;
+                    Status = ScriptStatus.InHostCall;
+                    await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                    Status = resume;
+                    remaining = quantum;
+                    continue;
+                }
+
                 if (Status == ScriptStatus.Running)
                 {
-                    Step(1024);
-                    if (Status == ScriptStatus.Running)
-                    {
-                        // Unlock only on resumption. A callback or a second
-                        // driver cannot replace a suspended execution.
-                        Status = ScriptStatus.InHostCall;
-                        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-                        Status = ScriptStatus.Running;
-                    }
+                    int before = FuelRemaining;
+                    Step(remaining);
+                    remaining -= before - FuelRemaining;
                     if (Status is ScriptStatus.Running or ScriptStatus.AwaitingHost) continue;
                     reason = CheckStop(cancellationToken, token, started, timeoutMilliseconds);
                     if (reason != ScriptStatus.Running) Status = reason;

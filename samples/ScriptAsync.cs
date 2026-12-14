@@ -105,6 +105,23 @@ public static class Program
         Check("scope dispatch", await scoped.RunAsync() == ScriptStatus.Completed &&
               scoped.Value == 42);
 
+        // Two immediately completed calls share one 1024-unit slice.
+        var cached = new ScriptHost();
+        Check("cached lookup", cached.TryAddAsync("cached", 1, 512,
+              static _ => Task.FromResult(21)));
+        var fast = new ScriptEngine(cached);
+        Check("cached compile", fast.Compile("return await cached() + await cached();")
+              == ScriptStatus.Ready);
+        fast.Start(fuel: 1026, permissions: 1);
+        var pending = fast.RunAsync(maxAsyncCalls: 2);
+#if !ZERO_DOTNET
+        // Cooperative fibers cannot resume before this method yields.
+        Check("yield across calls", !pending.IsCompleted && fast.FuelRemaining == 2 &&
+              fast.Status == ScriptStatus.InHostCall);
+#endif
+        Check("resume after yield", await pending == ScriptStatus.Completed &&
+              fast.Value == 42 && fast.FuelRemaining == 0);
+
         const uint ReadPrice = 1;
         var host = new ScriptHost();
         var gate = new TaskCompletionSource<int>();
