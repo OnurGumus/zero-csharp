@@ -164,6 +164,13 @@ ok   six locks held at the throw are all left
 ok   and six taken and left in a Catch.Run that returns, 100 times
 ok   each fiber's throw comes back to its own Catch.Run
 ok   a fiber's throw leaves its own locks, not another fiber's
+ok   Regex.Create reports the end of an unclosed group
+ok   Regex.Create reports a reversed range
+ok   Regex.Create names the invalid escape
+ok   Regex.Create names the nested quantifier
+ok   Regex.Create reports quantifier, parenthesis and bracket offsets
+ok   Regex.Create reports escape and group offsets
+ok   an unsupported pattern leaves the arena usable
 ok   Average of no items throws
 ok   Average of a selector over no items throws
 ok   MinBy of no ints throws

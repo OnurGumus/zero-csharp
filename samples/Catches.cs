@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Numerics.Tensors;
@@ -121,6 +122,10 @@ public static class Program
     static readonly Arena s_arena = Arena.Create();
 
     static bool IsNoElements(Exception e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
+
+    static bool SyntaxError(string pattern, RegexParseError error, int offset)
+        => Catch.Run(() => Regex.Create(s_arena, pattern)) is RegexParseException ex
+            && ex.Error == error && ex.Offset == offset;
 
     static int s_after;
 
@@ -1322,6 +1327,37 @@ public static class Program
         }) is IOException && !fiberGate.IsHeldByCurrentThread);
         Fiber.Run();
         Check(heldAcross && sharedFree, "a fiber's throw leaves its own locks, not another fiber's");
+
+        e = Catch.Run(static () => Regex.Create(s_arena, "(abc"));
+        Check(e is RegexParseException parens && parens.Error == RegexParseError.InsufficientClosingParentheses
+            && parens.Offset == 4 && e.Message == "Invalid pattern '(abc' at offset 4. Not enough )'s.",
+            "Regex.Create reports the end of an unclosed group");
+        e = Catch.Run(static () => Regex.Create(s_arena, "[z-a]"));
+        Check(e is RegexParseException reversed && reversed.Error == RegexParseError.ReversedCharacterRange
+            && reversed.Offset == 4 && e.Message == "Invalid pattern '[z-a]' at offset 4. [x-y] range in reverse order.",
+            "Regex.Create reports a reversed range");
+        e = Catch.Run(static () => Regex.Create(s_arena, @"\q"));
+        Check(e is RegexParseException escape && escape.Error == RegexParseError.UnrecognizedEscape
+            && e.Message == @"Invalid pattern '\q' at offset 2. Unrecognized escape sequence \q.",
+            "Regex.Create names the invalid escape");
+        e = Catch.Run(static () => Regex.Create(s_arena, "a**"));
+        Check(e is RegexParseException nested && nested.Error == RegexParseError.NestedQuantifiersNotParenthesized
+            && e.Message == "Invalid pattern 'a**' at offset 3. Nested quantifier '*'.",
+            "Regex.Create names the nested quantifier");
+        Check(SyntaxError("*a", RegexParseError.QuantifierAfterNothing, 1)
+            && SyntaxError("a{2,1}?", RegexParseError.ReversedQuantifierRange, 7)
+            && SyntaxError("a)", RegexParseError.InsufficientOpeningParentheses, 2)
+            && SyntaxError("a[", RegexParseError.UnterminatedBracket, 2),
+            "Regex.Create reports quantifier, parenthesis and bracket offsets");
+        Check(SyntaxError(@"\xF", RegexParseError.InsufficientOrInvalidHexDigits, 2)
+            && SyntaxError(@"\u1zzz", RegexParseError.InsufficientOrInvalidHexDigits, 4)
+            && SyntaxError(@"\", RegexParseError.UnescapedEndingBackslash, 1)
+            && SyntaxError("(?<>a)", RegexParseError.CaptureGroupNameInvalid, 3)
+            && SyntaxError("(?P<n>a)", RegexParseError.InvalidGroupingConstruct, 3),
+            "Regex.Create reports escape and group offsets");
+        e = Catch.Run(static () => Regex.Create(s_arena, "(?=a)"));
+        Check(e is ArgumentException && !(e is RegexParseException) && Regex.Create(s_arena, "a").IsMatch("a"),
+            "an unsupported pattern leaves the arena usable");
 
         // Seq's aggregates throw what .NET 11's LINQ throws.
         Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Average())), "Average of no items throws");

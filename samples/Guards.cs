@@ -105,7 +105,6 @@ public static class Program
                   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
                   bad-base64           Convert.FromBase64String on text that isn't Base64
                   string-builder-range a StringBuilder.Remove past the end
-                  bad-pattern          Regex.Create with a pattern that isn't valid
                   scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one
                   scratch-outer-list   a ScratchList added to inside a nested Arena.Scratch
                   scratch-outer-refs   a ScratchRefList added to inside a nested Arena.Scratch
@@ -298,11 +297,6 @@ public static class Program
                 break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
-            // The case never needs the arena: the pattern is refused while it
-            // is parsed, before anything goes in it. So it is a small one; it
-            // passes on the Uno R4 with 4 KB too (not with 5 KB), this leaves
-            // the heap room.
-            case "bad-pattern": Regex.Create(Arena.Create(1024), "(abc"); break;
             case "scratch-outer-scope": ScratchOuterScope(); break;
             case "scratch-outer-list": ScratchOuterList(); break;
             case "scratch-outer-refs": ScratchOuterRefs(); break;

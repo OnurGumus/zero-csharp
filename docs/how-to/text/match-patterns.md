@@ -19,7 +19,7 @@ Coming from `System.Text.RegularExpressions`, these differ:
 | `\d`, `\w`, `\s` and `IgnoreCase` know every script | ASCII only: `\d` is `[0-9]` |
 | backreferences, lookaround, atomic groups, `(?i)` | refused with a reason ([below](#what-they-cant)) |
 | backtracking, `matchTimeout` | linear time, so no timeout is needed ([why](#why-it-cant-hang)) |
-| an invalid pattern throws `RegexParseException` | `Regex.Create` ends the program; `TryCreate` returns the reason |
+| an invalid pattern throws `RegexParseException` | `Regex.Create` throws it too. `TryCreate` returns the reason |
 | a `Regex` used from many threads | one thread at a time: give each thread its own |
 
 ## Compile once, match often
@@ -156,9 +156,14 @@ When several matches start at the same place, the one you get is the one .NET's 
 ## What they can't
 
 Backreferences (`\1`), lookahead and lookbehind (`(?=...)`, `(?<=...)` and their negations), groups
-named by a number (`(?<2>...)`), atomic groups and inline options (`(?i)`). Each is refused with a reason
-rather than matched differently. `Regex.Create` ends the program for an invalid pattern, as .NET
-throws; for a pattern from a user, `TryCreate` returns the reason and where it is:
+named by a number (`(?<2>...)`), atomic groups and inline options (`(?i)`). For these unsupported
+features `Regex.Create` throws `ArgumentException`. For syntax errors it throws
+`System.Text.RegularExpressions.RegexParseException`, which a
+[`Catch.Run`](../errors/recover-from-errors.html) can catch. Its `Offset` is where the parser
+detected the error. For `(abc` that's 4, the end of the pattern.
+
+For a pattern from a user, `TryCreate` returns the reason and points back to the problem,
+in this case the opening parenthesis at 0.
 
 <!-- sample: samples/Patterns.cs errors -->
 ```csharp
