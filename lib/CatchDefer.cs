@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.Contracts;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -57,6 +58,17 @@ public static partial class Catch
     /// </remarks>
     public static Deferred Defer(Action cleanup)
     {
+        Contract.Requires(cleanup != null);
+        if (!TryDefer(cleanup, out Deferred ticket))
+            throw new InvalidOperationException("Catch.Defer needs a Catch.Run or an async method.");
+        return ticket;
+    }
+
+    /// <summary>Registers failure cleanup when a recovery scope exists.
+    /// Returns false and a default ticket outside such a scope.</summary>
+    public static bool TryDefer(Action cleanup, out Deferred ticket)
+    {
+        Contract.Requires(cleanup != null);
         if (cleanup == null)
             throw new ArgumentNullException(nameof(cleanup));
         unsafe
@@ -71,10 +83,16 @@ public static partial class Catch
             if (frame != null && frame->Context != context)
                 frame = null;
             if (frame == null && context != null)
-                return context.Scope.Add(cleanup);
+            {
+                ticket = context.Scope.Add(cleanup);
+                return true;
+            }
 #endif
             if (frame == null)
-                throw new InvalidOperationException("Catch.Defer needs a Catch.Run or an async method.");
+            {
+                ticket = default;
+                return false;
+            }
 #if ZERO_DOTNET
             nint value = GCHandle.ToIntPtr(GCHandle.Alloc(cleanup));
 #else
@@ -83,7 +101,8 @@ public static partial class Catch
                 value = Watch(value, cleanup.Target);
 #endif
             s_discard = &DiscardCallbacks;
-            return new Deferred(Track(value, &RunDeferred, null, deferred: true));
+            ticket = new Deferred(Track(value, &RunDeferred, null, deferred: true));
+            return true;
         }
     }
 

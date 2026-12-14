@@ -220,12 +220,15 @@ public static class Program
             "a semaphore slot comes back once after failure or success");
         slots.Dispose();
 
+        if (Catch.TryDefer(static () => { }, out var outside) || outside.Cancel())
+            throw new Exception("registration outside a recovery scope");
         int order = 0;
         var original = new IOException("original");
         Catch.Deferred expired = default;
         Exception error = Catch.Run(() =>
         {
-            expired = Catch.Defer(() => order = order * 10 + 1);
+            if (!Catch.TryDefer(() => order = order * 10 + 1, out expired))
+                throw new Exception("missing recovery scope");
             Catch.Defer(() =>
             {
                 order = order * 10 + 2;
@@ -265,7 +268,9 @@ public static class Program
         });
         Check(error == original && order == 101 && !expired.Cancel(),
             "nested calls forget successful registrations and unwind only their own");
-        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException,
+        Check(Catch.Run(() => Catch.Defer(null)) is ArgumentNullException
+            && Catch.Run(() => Catch.TryDefer(null, out _))
+                is ArgumentNullException { ParamName: "cleanup" },
             "Defer rejects a null callback");
 
         // A checked arena may be reset as soon as the last registration

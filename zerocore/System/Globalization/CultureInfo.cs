@@ -11,10 +11,8 @@ namespace System.Globalization
     // culture rather than the system's. Only programs that look a culture up
     // by name or number link the table.
     //
-    // CurrentCulture and CurrentUICulture belong to each thread, as in .NET:
-    // a thread that hasn't set them gets DefaultThreadCurrentCulture, else
-    // the invariant culture. Fibers on one thread share its setting (.NET's
-    // follows each async flow).
+    // Each async flow inherits the current cultures. With neither set,
+    // use the thread defaults, then the invariant culture.
     public class CultureInfo : IFormatProvider
     {
         internal const int LocaleInvariant = 0x007F;
@@ -42,143 +40,11 @@ namespace System.Globalization
                 s_threadCurrent.Value = culture;
         }
 #else
-        // Each thread's current cultures, behind a pthread key of their own
-        // (made when a thread first sets one) rather than [ThreadStatic],
-        // which the Windows build can't compile inside the core library.
-        private unsafe struct ThreadCultures
-        {
-            public nint Current, CurrentUI;
-#if !WASM
-            public ThreadCultures* Next;
-#endif
-        }
+        private static CultureInfo ThreadCulture(bool ui)
+            => AsyncFlow.Get<CultureInfo>(ui ? AsyncFlow.UICulture : AsyncFlow.Culture);
 
-#if !WASM
-        // Arena debug checks visit live TLS records, including other threads'.
-        // A pthread-key destructor unlinks a record before freeing it.
-        // On Windows these destructors run for threads created by zerocore's
-        // pthread_create, not arbitrary native host threads.
-        private static unsafe ThreadCultures* s_threads;
-        private static int s_threadsLock;
-
-        private static void LockThreads()
-        {
-            while (Interlocked.CompareExchange(ref s_threadsLock, 1, 0) != 0) { }
-        }
-
-        private static void UnlockThreads() => Volatile.Write(ref s_threadsLock, 0);
-
-        [UnmanagedCallersOnly]
-        private static unsafe void FreeThreadCultures(void* data)
-        {
-            LockThreads();
-            fixed (ThreadCultures** head = &s_threads)
-            {
-                ThreadCultures** link = head;
-                while (*link != data)
-                    link = &(*link)->Next;
-                *link = (*link)->Next;
-            }
-            UnlockThreads();
-            Platform.free(data);
-        }
-#endif
-
-        private static nuint s_key;
-        private static int s_keyState; // 0 none, 1 being made, 2 ready
-
-        private static unsafe ThreadCultures* Mine(bool create)
-        {
-            if (System.Threading.Volatile.Read(ref s_keyState) != 2)
-            {
-                if (!create)
-                    return null;
-                if (System.Threading.Interlocked.CompareExchange(ref s_keyState, 1, 0) == 0)
-                {
-                    nuint key = 0;
-#if WASM
-                    // The bitcode targets run without a TLS destructor.
-                    void* destructor = null;
-#else
-                    void* destructor = (void*)(delegate* unmanaged<void*, void>)&FreeThreadCultures;
-#endif
-                    if (Platform.pthread_key_create(&key, destructor) != 0)
-                        Environment.FailFast("CultureInfo: no thread key");
-                    s_key = key;
-                    ObjectAllocator.s_threadCultureReferInto = &ThreadCulturesReferInto;
-                    System.Threading.Volatile.Write(ref s_keyState, 2);
-                }
-                while (System.Threading.Volatile.Read(ref s_keyState) != 2)
-                {
-                    // another thread is making it
-                }
-            }
-            ThreadCultures* mine = (ThreadCultures*)Platform.pthread_getspecific(s_key);
-            if (mine == null && create)
-            {
-                mine = (ThreadCultures*)Platform.calloc(1, (nuint)sizeof(ThreadCultures));
-                if (mine == null || Platform.pthread_setspecific(s_key, mine) != 0)
-                    Environment.FailFast("CultureInfo: can't keep the thread's cultures");
-#if !WASM
-                LockThreads();
-                mine->Next = s_threads;
-                s_threads = mine;
-                UnlockThreads();
-#endif
-            }
-            return mine;
-        }
-
-        private static unsafe CultureInfo ThreadCulture(bool ui)
-        {
-            ThreadCultures* mine = Mine(false);
-            if (mine == null)
-                return null;
-            nint value = ui ? mine->CurrentUI : mine->Current;
-            return System.Runtime.CompilerServices.Unsafe.As<nint, CultureInfo>(ref value);
-        }
-
-        private static unsafe void SetThreadCulture(CultureInfo culture, bool ui)
-        {
-            ThreadCultures* mine = Mine(true);
-            nint value = System.Runtime.CompilerServices.Unsafe.As<CultureInfo, nint>(ref culture);
-#if !WASM
-            LockThreads();
-#endif
-            if (ui)
-                mine->CurrentUI = value;
-            else
-                mine->Current = value;
-#if !WASM
-            UnlockThreads();
-#endif
-        }
-
-        private static unsafe string ThreadCulturesReferInto(nuint start, nuint end)
-        {
-#if WASM
-            return ReferInto(Mine(false), start, end);
-#else
-            LockThreads();
-            string result = null;
-            for (ThreadCultures* mine = s_threads; mine != null && result == null; mine = mine->Next)
-                result = ReferInto(mine, start, end);
-            UnlockThreads();
-            return result;
-#endif
-        }
-
-        private static unsafe string ReferInto(ThreadCultures* mine, nuint start, nuint end)
-        {
-            if (mine == null)
-                return null;
-            nuint current = (nuint)mine->Current, ui = (nuint)mine->CurrentUI;
-            if (current >= start && current < end)
-                return "CultureInfo.CurrentCulture";
-            if (ui >= start && ui < end)
-                return "CultureInfo.CurrentUICulture";
-            return null;
-        }
+        private static void SetThreadCulture(CultureInfo culture, bool ui)
+            => AsyncFlow.Set(ui ? AsyncFlow.UICulture : AsyncFlow.Culture, culture);
 #endif
 
         private readonly bool _isReadOnly;

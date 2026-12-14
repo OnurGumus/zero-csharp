@@ -63,7 +63,10 @@ static class Program
             n += read;
         }
         string response = Encoding.UTF8.GetString(bytes, 0, n);
-        Check(response.StartsWith("HTTP/1.1 " + status + " ", StringComparison.Ordinal), status);
+        if (status == "431")
+            Check(stream.Error == SocketError.Success, "431 socket error " + (int)stream.Error);
+        Check(response.StartsWith("HTTP/1.1 " + status + " ", StringComparison.Ordinal),
+            "expected " + status + " got " + response);
         Check(response.Contains("Connection: close\r\n"), "close");
         if (request.EndsWith("abcde", StringComparison.Ordinal))
             Check(response.EndsWith("\r\n\r\nabc", StringComparison.Ordinal), "body limited to declared length");
@@ -93,6 +96,8 @@ static class Program
         Raw(port, post + "Content-Length: 65\r\n\r\n", "413");
         Raw(port, post + "Content-Length: 3\r\n\r\nab", "400");
         Raw(port, post + "Expect: 100-continue\r\n\r\n", "417");
+        // Raw adds Connection: close, leaving 19 bytes beyond the limit.
+        // The server must deliver the 431 without resetting the connection.
         Raw(port, post + "X: " + new string('x', 16384 - post.Length - 3), "431");
         Raw(port, "POST /hello/me HTTP/1.0\r\n\r\n", "405");
         Raw(port, post + "Content-Length: 3\r\n\r\nabcde", "200");
@@ -371,6 +376,19 @@ static class Program
                 s.Write(Encoding.ASCII.GetBytes("POST /ignore HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc" + get));
                 Expect(s, header + "close\r\nContent-Length: 0\r\n\r\n");
                 Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "unread body closes");
+            }
+            using (var peer = new TcpClient("127.0.0.1", app.Port))
+            {
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                // A complete header one byte over the limit on a reused
+                // connection. Do not half-close or send another byte.
+                s.Write(Encoding.ASCII.GetBytes(get));
+                Expect(s, ok);
+                const string start = "GET / HTTP/1.1\r\nHost: a\r\nX: ";
+                s.Write(Encoding.ASCII.GetBytes(start + new string('a', 16385 - start.Length - 4) + "\r\n\r\n"));
+                Expect(s, "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "431 closes cleanly");
             }
             using (var peer = new TcpClient("127.0.0.1", app.Port))
             {

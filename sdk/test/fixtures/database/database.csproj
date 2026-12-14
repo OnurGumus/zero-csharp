@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <DefineConstants Condition="'$(TestPostgres)' == 'true'">$(DefineConstants);POSTGRES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Condition="'$(TestPostgres)' != 'true'" Include="ZeroCSharp.Data.Sqlite" Version="@ZERO_SDK_VERSION@" />
+    <PackageReference Condition="'$(TestPostgres)' == 'true'" Include="ZeroCSharp.Data.PostgreSql" Version="@ZERO_SDK_VERSION@" />
+  </ItemGroup>
+</Project>
