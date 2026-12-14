@@ -79,6 +79,12 @@ static class ArrayLoops
         if (!pe.HasMetadata) yield break;
         var md = pe.GetMetadataReader();
         string assembly = md.GetString(md.GetAssemblyDefinition().Name).Replace('.', '_').Replace('-', '_');
+        // The same symbol can come from A.B.C and A_B.C. Check every
+        // definition, including methods with a different signature. The
+        // native linker only sees the flattened name.
+        string Symbol(MethodDefinition method) =>
+            assembly + "_" + Name(md, md.GetTypeDefinition(method.GetDeclaringType())) + "__" + md.GetString(method.Name);
+        ILookup<string, MethodDefinitionHandle>? definitions = null;
         foreach (var handle in md.MethodDefinitions)
         {
             var method = md.GetMethodDefinition(handle);
@@ -103,11 +109,11 @@ static class ArrayLoops
                 fields.Any(f => !md.GetBlobBytes(f.Signature).AsSpan().SequenceEqual(new byte[] { 6, 13 })))
                 continue;
             var owner = md.GetTypeDefinition(method.GetDeclaringType());
-            if (owner.GetGenericParameters().Count != 0 ||
-                owner.GetMethods().Count(h => md.GetMethodDefinition(h).Name == method.Name) != 1 ||
-                !IsNumericLoop(pe, md, method, element))
+            if (owner.GetGenericParameters().Count != 0 || !IsNumericLoop(pe, md, method, element))
                 continue;
-            string symbol = assembly + "_" + Name(md, owner) + "__" + md.GetString(method.Name);
+            string symbol = Symbol(method);
+            definitions ??= md.MethodDefinitions.ToLookup(h => Symbol(md.GetMethodDefinition(h)));
+            if (definitions[symbol].Count() != 1) continue;
             string array = assembly + "_" + Name(md, type);
             if (Regex.IsMatch(symbol, @"^[A-Za-z_][A-Za-z0-9_]*$") && Regex.IsMatch(array, @"^[A-Za-z_][A-Za-z0-9_]*$"))
                 yield return new(symbol, array, fields.Length * 8, handle, (TypeDefinitionHandle)element);

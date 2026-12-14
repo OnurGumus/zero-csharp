@@ -20,6 +20,9 @@ static class MacLoops
         string obj = args[0], assembly = args[1], clang = args[2];
         string output = obj + ".simd.o";
         File.Delete(output);
+        File.Delete(obj + ".loops.s");
+        File.Delete(obj + ".loops.ll");
+        File.Delete(obj + ".loops.c");
         try
         {
             Compile(args, obj, assembly, clang, output);
@@ -56,8 +59,7 @@ static class MacLoops
         {
             var method = md.GetMethodDefinition(loop.Method);
             var owner = md.GetTypeDefinition(method.GetDeclaringType());
-            if (candidates.Count(c => c.Symbol == loop.Symbol) != 1 ||
-                owner.GetMethods().Any(h => md.StringComparer.Equals(md.GetMethodDefinition(h).Name, ".cctor")))
+            if (owner.GetMethods().Any(h => md.StringComparer.Equals(md.GetMethodDefinition(h).Name, ".cctor")))
                 continue;
             int count = ConstantLength(pe, md, loop.Element);
             if (count == 0 || count * loop.Stride > 512) continue;

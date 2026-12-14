@@ -4567,13 +4567,23 @@ test_mac_target() {
         dir=$(fixture native mac-array-cs)
         cp samples/NBody.cs "$dir/Program.cs"
         if ! run_in "$dir" mac-array-cs run -c Release -p:ZeroTarget=osx-arm64 ||
+            [ ! -s "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" ] ||
             ! grep -Fq 'fsqrt.2d' "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.loops.s" ||
             ! grep -q -- '-0.169073022' "$LOG"; then
             fail "$name" "C# native array loop failed"; return
         fi
+        # A global type and a namespaced one flatten to the same name.
+        # Rebuild in place to catch a leftover optimized object as well.
+        echo 'static class NBodySample_Program { public static void AdvanceScalar() {} }' > "$dir/Collision.cs"
+        if ! run_in "$dir" mac-array-collision run -c Release -p:ZeroTarget=osx-arm64 ||
+            [ -f "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" ] ||
+            ! grep -q -- '-0.169073022' "$LOG"; then
+            fail "$name" "ambiguous native method name did not fall back"; return
+        fi
         dir=$(fixture wasmloops mac-array-fs)
         cp scripts/nbody-autovec/Kernel.fs "$dir/"
         if ! run_in "$dir" mac-array-fs run -c Release -p:ZeroTarget=osx-arm64 ||
+            [ ! -s "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.simd.o" ] ||
             ! grep -Fq 'fmul.2d' "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.loops.s" ||
             ! grep -q 'array loops passed' "$LOG"; then
             fail "$name" "F# native array loop or fallback failed"; return
