@@ -1,0 +1,51 @@
+<!--
+  Sharp files in an F# project. Sharp is the notation of Prose
+  (docs/how-to/sharp/write-sharp.md): .holo, .logic and .scale files are
+  projected to F# before fsc compiles them, by zero-sharp
+  (sdk/ZeroCSharp.SharpProjector). A file it cannot project is refused by name
+  with its file and line, never dropped, and the build fails.
+-->
+<Project>
+  <Target Name="ZeroSharpProject" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
+          Condition="'$(ZeroSharpProject)' != 'false'">
+    <ItemGroup>
+      <_ZeroSharpSource Include="@(Compile)" Condition="'%(Extension)' == '.holo'" />
+      <_ZeroSharpSource Include="@(Compile)" Condition="'%(Extension)' == '.logic'" />
+      <_ZeroSharpSource Include="@(Compile)" Condition="'%(Extension)' == '.scale'" />
+    </ItemGroup>
+    <PropertyGroup Condition="'@(_ZeroSharpSource)' != ''">
+      <_ZeroSharpDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'zero-sharp'))</_ZeroSharpDir>
+      <_ZeroSharpHost>$(DOTNET_HOST_PATH)</_ZeroSharpHost>
+      <_ZeroSharpHost Condition="'$(_ZeroSharpHost)' == ''">dotnet</_ZeroSharpHost>
+      <ZeroSharpTool Condition="'$(ZeroSharpTool)' == ''">$(ZeroSdkRoot)payload/tools/zero-sharp/zero-sharp.dll</ZeroSharpTool>
+    </PropertyGroup>
+    <ItemGroup Condition="'@(_ZeroSharpSource)' != ''">
+      <_ZeroSharpArg Include="--out:$(_ZeroSharpDir)" />
+      <_ZeroSharpArg Include="--order:$(_ZeroSharpDir)order.txt" />
+      <_ZeroSharpArg Include="@(Compile->'%(FullPath)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(_ZeroSharpDir)" Condition="'@(_ZeroSharpSource)' != ''" />
+    <WriteLinesToFile File="$(_ZeroSharpDir)args.rsp" Lines="@(_ZeroSharpArg)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Condition="'@(_ZeroSharpSource)' != ''" />
+    <!-- The tool's errors are lines MSBuild reads as errors
+         (file(line,col): error ZEROSHARP001: ...), which fail the build by
+         themselves; a failure without one gets an error of its own. -->
+    <Exec Command="&quot;$(_ZeroSharpHost)&quot; &quot;$(ZeroSharpTool)&quot; @$(_ZeroSharpDir)args.rsp"
+          IgnoreExitCode="true" Condition="'@(_ZeroSharpSource)' != ''">
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroSharpExit" />
+    </Exec>
+    <Error Code="ZEROSHARP002" Text="zero-sharp, which projects Sharp to F#, failed (exit code $(_ZeroSharpExit))"
+           Condition="'$(_ZeroSharpExit)' != '' and '$(_ZeroSharpExit)' != '0'" />
+    <ReadLinesFromFile File="$(_ZeroSharpDir)order.txt" Condition="'@(_ZeroSharpSource)' != ''">
+      <Output TaskParameter="Lines" ItemName="_ZeroSharpOrder" />
+    </ReadLinesFromFile>
+    <!-- fsc compiles CompileBefore, Compile, CompileAfter in that order: all of
+         them, in the order zero-sharp gave, go into Compile. -->
+    <ItemGroup Condition="'@(_ZeroSharpOrder)' != ''">
+      <CompileBefore Remove="@(CompileBefore)" />
+      <CompileAfter Remove="@(CompileAfter)" />
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(_ZeroSharpOrder)" />
+    </ItemGroup>
+  </Target>
+</Project>

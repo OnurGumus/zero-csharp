@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <IntermediateOutputPath>obj/</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.logic" />
+    <Compile Include="Main.fs" />
+  </ItemGroup>
+  <Target Name="ResolveAssemblyReferences" />
+  <Import Project="../../../ZeroCSharp.Sdk/Sdk/ZeroSharp.targets" />
+</Project>

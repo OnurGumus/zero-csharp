@@ -1,0 +1,13 @@
+logic double x = multiply x 2.
+
+logic pick n =
+      match n, when 0 then 1, otherwise n close.
+
+cycle total n =
+      match n, when 0 then 0, otherwise add n (total (subtract n 1)) close.
+
+logic main =
+      local a = double 3 in
+      local start = pick a in
+      local sum = total start in
+      print sum.

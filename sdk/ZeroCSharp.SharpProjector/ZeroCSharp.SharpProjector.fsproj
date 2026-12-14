@@ -1,0 +1,20 @@
+<!-- zero-sharp: projects a project's Sharp files to F# before fsc compiles
+     them (Sdk.targets, ZeroSharpProject). Sharp is the notation of Prose:
+     definitions, application, match and the arithmetic words. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>zero-sharp</AssemblyName>
+    <!-- Runs on whichever .NET is installed, 10 or newer. -->
+    <RollForward>Major</RollForward>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Run as "dotnet zero-sharp.dll" on every host: no native launcher. -->
+    <UseAppHost>false</UseAppHost>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+</Project>

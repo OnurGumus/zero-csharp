@@ -2692,6 +2692,11 @@ case "$TARGET" in
         echo "[dotnet] sdk/ZeroCSharp.FSharpShapes -> $PAYLOAD_DIR/tools/zero-fsshapes"
         dotnet publish sdk/ZeroCSharp.FSharpShapes -c Release -o "$PAYLOAD_DIR/tools/zero-fsshapes" -v q -nologo
         rm -f "$PAYLOAD_DIR/tools/zero-fsshapes/"*.pdb
+        # zero-sharp, which projects a project's Sharp files to F# before
+        # fsc compiles them (sdk/ZeroCSharp.SharpProjector).
+        echo "[dotnet] sdk/ZeroCSharp.SharpProjector -> $PAYLOAD_DIR/tools/zero-sharp"
+        dotnet publish sdk/ZeroCSharp.SharpProjector -c Release -o "$PAYLOAD_DIR/tools/zero-sharp" -v q -nologo
+        rm -f "$PAYLOAD_DIR/tools/zero-sharp/"*.pdb
         # The [LibraryImport] generator, which the C# compiler loads.
         echo "[dotnet] sdk/ZeroCSharp.Layouts -> $PAYLOAD_DIR/tools/zero-layouts"
         dotnet publish sdk/ZeroCSharp.Layouts -c Release -o "$PAYLOAD_DIR/tools/zero-layouts" -v q -nologo
