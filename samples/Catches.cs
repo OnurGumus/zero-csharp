@@ -127,6 +127,9 @@ public static class Program
         => Catch.Run(() => Regex.Create(s_arena, pattern)) is RegexParseException ex
             && ex.Error == error && ex.Offset == offset;
 
+    static bool UnsupportedPattern(string pattern)
+        => Catch.Run(() => Regex.Create(s_arena, pattern)) is ArgumentException and not RegexParseException;
+
     static int s_after;
 
     // A request that runs over its arena's budget: what it threw.
@@ -1355,6 +1358,21 @@ public static class Program
             && SyntaxError("(?<>a)", RegexParseError.CaptureGroupNameInvalid, 3)
             && SyntaxError("(?P<n>a)", RegexParseError.InvalidGroupingConstruct, 3),
             "Regex.Create reports escape and group offsets");
+        Check(SyntaxError(@"\k", RegexParseError.MalformedNamedReference, 1)
+            && SyntaxError(@"\p", RegexParseError.InvalidUnicodePropertyEscape, 2)
+            && SyntaxError(@"\Pabc", RegexParseError.MalformedUnicodePropertyEscape, 3)
+            && SyntaxError(@"\c", RegexParseError.MissingControlCharacter, 2)
+            && SyntaxError(@"\c1", RegexParseError.UnrecognizedControlCharacter, 3)
+            && SyntaxError(@"[a-\d]", RegexParseError.ShorthandClassInCharacterRange, 5)
+            && SyntaxError("a{2147483648}", RegexParseError.QuantifierOrCaptureGroupOutOfRange, 12),
+            "Regex.Create identifies incomplete escapes, invalid ranges and overflowing counts");
+        Check(UnsupportedPattern(@"(?<µ>abc)") && UnsupportedPattern(@"\p{Lu}")
+            && UnsupportedPattern(@"\cX") && UnsupportedPattern("a{100001}")
+            && UnsupportedPattern("a{2147483648x}") && UnsupportedPattern("(?<a-a>)")
+            && UnsupportedPattern(@"\G") && UnsupportedPattern(@"[\cA]") && UnsupportedPattern(@"[\1]")
+            && SyntaxError(@"[\G]", RegexParseError.UnrecognizedEscape, 3)
+            && SyntaxError(@"[\8]", RegexParseError.UnrecognizedEscape, 3),
+            "valid patterns outside the regex subset are not syntax errors");
         e = Catch.Run(static () => Regex.Create(s_arena, "(?=a)"));
         Check(e is ArgumentException && !(e is RegexParseException) && Regex.Create(s_arena, "a").IsMatch("a"),
             "an unsupported pattern leaves the arena usable");

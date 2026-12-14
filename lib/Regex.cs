@@ -37,8 +37,8 @@
 // Create allocates the program and the memory matching works in, in the arena
 // you pass; matching and Split allocate nothing. That working memory is shared, so use
 // a Regex from one thread at a time. Create throws for an invalid pattern,
-// and TryCreate returns the reason instead. The
-// compiler works in temporary memory (Arena.Scratch), which ends the program
+// and TryCreate returns the reason instead. The compiler works in temporary
+// memory (Arena.Scratch), which ends the program
 // if it runs out: TryCreate's "the arena is full" is about the arena you pass.
 
 using System;
@@ -1214,7 +1214,8 @@ internal ref struct RegexCompiler
             }
             if (max >= 0 && min > max)
             {
-                Fail("{n,m} with n greater than m", at, RegexParseError.ReversedQuantifierRange, _pos + (!AtEnd && _pattern[_pos] == '?' ? 1 : 0));
+                int offset = !AtEnd && _pattern[_pos] == '?' ? _pos + 1 : _pos;
+                Fail("{n,m} with n greater than m", at, RegexParseError.ReversedQuantifierRange, offset);
                 break;
             }
             bool greedy = true;
@@ -1270,13 +1271,33 @@ internal ref struct RegexCompiler
         int start = p;
         while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
         {
-            value = value * 10 + (_pattern[p] - '0');
-            if (value > 100000)
+            int digit = _pattern[p++] - '0';
+            if (value > int.MaxValue / 10 || (value == int.MaxValue / 10 && digit > int.MaxValue % 10))
             {
-                Fail("count too large", start);
+                // Only a complete quantifier can overflow in .NET. A run
+                // of digits followed by a literal is not a quantifier.
+                int end = p;
+                while (end < _pattern.Length && _pattern[end] >= '0' && _pattern[end] <= '9')
+                    end++;
+                if (start == _pos + 1 && end < _pattern.Length && _pattern[end] == ',')
+                {
+                    end++;
+                    while (end < _pattern.Length && _pattern[end] >= '0' && _pattern[end] <= '9')
+                        end++;
+                }
+                if (end < _pattern.Length && _pattern[end] == '}')
+                    Fail("count too large", start, RegexParseError.QuantifierOrCaptureGroupOutOfRange, p);
+                else
+                    Fail("count too large", start);
                 return false;
             }
-            p++;
+            value = value * 10 + digit;
+        }
+        // A limit of this engine, not a syntax error.
+        if (value > 100000)
+        {
+            Fail("count too large", start);
+            return false;
         }
         return p > start;
     }
@@ -1355,8 +1376,11 @@ internal ref struct RegexCompiler
             end++;
         if (end == start || end == _pattern.Length || _pattern[end] != close)
         {
-            Fail("invalid group name: letters, digits and _ only, starting with a letter or _", start,
-                end == _pattern.Length ? RegexParseError.InvalidGroupingConstruct : RegexParseError.CaptureGroupNameInvalid, end);
+            // Non-ASCII names and balancing groups are outside our subset.
+            RegexParseError error = end == _pattern.Length ? RegexParseError.InvalidGroupingConstruct
+                : _pattern[end] > 127 || _pattern[end] == '-' ? RegexParseError.Unknown
+                : RegexParseError.CaptureGroupNameInvalid;
+            Fail("invalid group name: letters, digits and _ only, starting with a letter or _", start, error, end);
             return -1;
         }
         if (_pattern[start] >= '0' && _pattern[start] <= '9')
@@ -1410,6 +1434,19 @@ internal ref struct RegexCompiler
             case 'z': return AssertNode(Regex.Op.InputEnd);
             case 'Z': return AssertNode(Regex.Op.InputEndOrFinalNewline);
         }
+        if (c == 'G')
+        {
+            Fail("unrecognized escape", at); // The contiguous match anchor isn't supported.
+            return NewNode(Kind.Empty);
+        }
+        if (c == 'k')
+        {
+            if (AtEnd || _pos + 1 == _pattern.Length || (_pattern[_pos] != '<' && _pattern[_pos] != '\''))
+                Fail("unrecognized escape", at, RegexParseError.MalformedNamedReference, AtEnd ? at + 1 : _pos + 1);
+            else
+                Fail("unrecognized escape", at);
+            return NewNode(Kind.Empty);
+        }
         if (c >= '1' && c <= '9')
         {
             Fail("backreferences aren't supported", at);
@@ -1435,6 +1472,28 @@ internal ref struct RegexCompiler
             case 'a': return '\a';
             case 'e': return '\u001B';
             case '0': return '\0';
+            // Outside a class ParseEscape already handled digits as
+            // backreferences. Inside one, octal escapes are valid in .NET.
+            case >= '1' and <= '7':
+                Fail("unrecognized escape", at);
+                return c;
+            case 'p': case 'P':
+                if (_pattern.Length - _pos < 3)
+                    Fail("unrecognized escape", at, RegexParseError.InvalidUnicodePropertyEscape, _pos);
+                else if (_pattern[_pos] != '{')
+                    Fail("unrecognized escape", at, RegexParseError.MalformedUnicodePropertyEscape, _pos + 1);
+                else
+                    Fail("unrecognized escape", at); // Unicode properties aren't supported.
+                return c;
+            case 'c':
+                if (AtEnd)
+                    Fail("unrecognized escape", at, RegexParseError.MissingControlCharacter, _pos);
+                else if ((_pattern[_pos] < '@' || _pattern[_pos] > '_')
+                    && (_pattern[_pos] < 'a' || _pattern[_pos] > 'z'))
+                    Fail("unrecognized escape", at, RegexParseError.UnrecognizedControlCharacter, _pos + 1);
+                else
+                    Fail("unrecognized escape", at); // Control escapes aren't supported.
+                return c;
             case 'x': return (char)ReadHex(2, at);
             case 'u': return (char)ReadHex(4, at);
         }
@@ -1451,7 +1510,8 @@ internal ref struct RegexCompiler
             int d = AtEnd ? -1 : HexDigit(_pattern[_pos]);
             if (d < 0)
             {
-                Fail("not enough hex digits", at, RegexParseError.InsufficientOrInvalidHexDigits, _pattern.Length - (at + 2) < digits ? at + 2 : _pos + 1);
+                int offset = _pattern.Length - (at + 2) < digits ? at + 2 : _pos + 1;
+                Fail("not enough hex digits", at, RegexParseError.InsufficientOrInvalidHexDigits, offset);
                 return 0;
             }
             value = value * 16 + d;
@@ -1542,6 +1602,12 @@ internal ref struct RegexCompiler
                     if (AtEnd)
                     {
                         Fail("missing ]", open, RegexParseError.UnterminatedBracket, _pos);
+                        return node;
+                    }
+                    if ("dDwWsS".AsSpan().IndexOf(_pattern[_pos]) >= 0
+                        || ((_pattern[_pos] == 'p' || _pattern[_pos] == 'P') && _pattern.Length - _pos > 3))
+                    {
+                        Fail("unrecognized escape", at, RegexParseError.ShorthandClassInCharacterRange, _pos + 1);
                         return node;
                     }
                     high = ParseCharEscape(at);
