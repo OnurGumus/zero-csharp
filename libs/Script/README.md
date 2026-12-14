@@ -43,8 +43,8 @@ divisor -1. Integer literals run from 0 through 2147483647. Conditions require
 booleans. Blocks require braces and support `else`. End with a top-level
 integer return. A `let` binding is read-only, a `var` binding allows assignment.
 Arrays hold integers, start zeroed and share storage when assigned. Writes
-require a mutable binding. Scripts cannot import modules, call the host or
-perform I/O.
+require a mutable binding. Scripts cannot import modules. By default there
+are no host functions or I/O operations.
 
 ## Functions
 
@@ -71,6 +71,58 @@ For a single integer formula use `vm.CompileExpression("input * 2")`.
 Omit the return keyword and semicolon. This entry point needs no statement
 or function parser, which lets the compact formula sample fit on the C64.
 
+## Calling trusted host functions
+
+A pricing rule can ask for a price without receiving a catalog object.
+Give each operation a name, a permission mask and a positive fuel cost.
+Register functions before constructing the engine.
+
+```csharp
+using ZeroScript;
+
+const uint ReadPrices = 1;
+var host = new ScriptHost();
+if (!host.TryAdd("price", ReadPrices, 5, static id => id == 7 ? 14 : 0))
+    return;
+
+var vm = new ScriptEngine(host);
+if (vm.Compile("return price(input) * 3;") == ScriptStatus.Ready &&
+    vm.Start(input: 7, fuel: 9, permissions: ReadPrices) == ScriptStatus.Running &&
+    vm.Run() == ScriptStatus.Completed)
+    Console.WriteLine(vm.Value);  // 42
+```
+
+`TryAdd` takes a function with zero, one or two integer arguments and an
+integer result. `TryAddPredicate` takes one integer and returns a boolean.
+Only scalar values cross the boundary. The compiler and verifier check
+argument counts, types and results. `CompileExpression` stays host-free.
+
+Registration returns false for duplicate, invalid or reserved names, a null
+callback, zero permissions, nonpositive cost or a full table (16 entries).
+Attaching the table to an engine freezes it. Engines can share the frozen
+table. In zero mode keep the table, callbacks and captured data alive for
+all those engines.
+
+Each `Start` defaults to zero permissions. The verifier collects
+`RequiredPermissions` from every call in the program, including calls in
+unused functions and untaken branches. Compare this mask with your own
+policy. Passing it straight back as a grant would let the script choose its
+own permissions. If any required bit is missing, `Start` returns
+`PermissionDenied` before any code runs.
+
+The example spends one unit loading the input, five calling `price`, and
+one each for the constant, multiplication and return. `Step` can pause
+partway through payment. The callback runs once the full cost is paid and
+its result fits on the operand stack. Later failures do not undo side effects.
+Starting over discards partial payment and can repeat completed calls.
+
+Callbacks run synchronously and are trusted code. Keep them bounded and
+validate their inputs. VM fuel, heap and depth limits do not constrain work
+inside a callback. Calls back into the same engine return `InHostCall`.
+On .NET a callback exception propagates and leaves the engine in `HostError`
+until restarted or recompiled. In zero mode callbacks must avoid throwing.
+The command-line runner registers no host functions.
+
 ## Limits and isolation
 
 Both compilation methods accept up to 4096 UTF-16 code units. Set
@@ -87,7 +139,8 @@ same body, local loads require initialization on every path, and each body
 must return exactly one integer. There is no external bytecode loader.
 
 Parsing, verification and execution are iterative. The default fuel budget is 100000
-units. Each instruction and each array element cleared costs one unit.
+units. Each ordinary instruction and each array element cleared costs one
+unit. Host calls cost the registered amount instead.
 Execution allows up to 64 operand slots and 1024 heap words. Arrays consume
 one 32-bit word per element plus one header word until the next run.
 The heap limit covers script arrays. Compiler buffers, the host's source

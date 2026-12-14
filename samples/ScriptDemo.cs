@@ -153,8 +153,54 @@ public static class Program
         vm.Start();
         Check("read bounds", vm.Run() == ScriptStatus.IndexOutOfRange);
         CheckFunctions(vm);
+        CheckHost();
         Console.WriteLine(s_failures == 0 ? "PASS ZeroScript" : "FAIL ZeroScript");
         return s_failures;
+    }
+
+    static int s_calls;
+    static int Price(int item, int count)
+    {
+        s_calls++;
+        return item * count;
+    }
+
+    static void CheckHost()
+    {
+        const uint ReadPrice = 1, CheckStock = 2;
+        var host = new ScriptHost();
+        Check("register price", host.TryAdd("price", ReadPrice, 5, Price));
+        Check("register stock", host.TryAddPredicate("inStock", CheckStock, 2,
+              static item => item > 0));
+        var vm = new ScriptEngine(host: host);
+        const string rule = """
+            fn total(item: int) -> int {
+                if (inStock(item)) { return price(item, 3); }
+                return 0;
+            }
+            return total(input);
+            """;
+        const uint both = ReadPrice | CheckStock;
+        Check("host compile", vm.Compile(rule) == ScriptStatus.Ready &&
+              vm.RequiredPermissions == both);
+        Check("default deny", vm.Start(14) == ScriptStatus.PermissionDenied);
+        Check("partial grant", vm.Start(14, permissions: CheckStock) ==
+              ScriptStatus.PermissionDenied && s_calls == 0);
+        vm.Start(14, permissions: both);
+        Check("host result", vm.Run() == ScriptStatus.Completed &&
+              vm.Value == 42 && s_calls == 1);
+        Check("grant reset", vm.Start(14) == ScriptStatus.PermissionDenied);
+        Check("host arity", vm.Compile("return price(1);") == ScriptStatus.TypeError);
+        Check("host type", vm.Compile("return price(1, true);") == ScriptStatus.TypeError);
+        Check("host predicate", vm.Compile("return inStock(1);") == ScriptStatus.TypeError);
+        Check("host budget", vm.Compile("return price(14, 3);") == ScriptStatus.Ready);
+        vm.Start(fuel: 6, permissions: ReadPrice);
+        Check("unpaid", vm.Run() == ScriptStatus.FuelExhausted && s_calls == 1);
+        vm.Start(fuel: 8, permissions: ReadPrice);
+        Check("partial payment", vm.Step(6) == ScriptStatus.Running && s_calls == 1);
+        Check("paid", vm.Step(1) == ScriptStatus.Running && s_calls == 2);
+        Check("return", vm.Step(1) == ScriptStatus.Completed && vm.Value == 42 &&
+              vm.FuelRemaining == 0 && s_calls == 2);
     }
 
     static void CheckFunctions(ScriptEngine vm)

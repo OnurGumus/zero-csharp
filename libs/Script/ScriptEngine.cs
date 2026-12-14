@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 
 namespace ZeroScript;
@@ -6,12 +7,13 @@ public enum ScriptStatus
 {
     Empty, Ready, Running, Completed, InvalidLimits, SyntaxError, TypeError,
     CompileLimitExceeded, StackLimitExceeded, MemoryLimitExceeded,
-    FuelExhausted, IndexOutOfRange, ArithmeticError, InvalidBytecode, CallDepthExceeded
+    FuelExhausted, IndexOutOfRange, ArithmeticError, InvalidBytecode, CallDepthExceeded,
+    PermissionDenied, InHostCall, HostError
 }
 
 internal enum Op : byte
 {
-    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, Return,
+    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, HostCall, Return,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
     // Parser delimiters only.
@@ -52,6 +54,18 @@ public sealed partial class ScriptEngine
     readonly int[] _heap;
     int _ip, _sp, _input, _heapLimit, _stackLimit, _clear;
     bool _compiled;
+    readonly HostState? _calls;
+    ScriptHost? Host => _calls?.Table;
+
+    /// <summary>Union of permissions used by the verified program.</summary>
+    public uint RequiredPermissions => _calls?.Required ?? 0;
+
+    /// <summary>Bind trusted functions to this engine and freeze their signatures.</summary>
+    public ScriptEngine(ScriptHost host, bool compact = false) : this(compact)
+    {
+        host.Freeze();
+        _calls = new BoundHost(host);
+    }
 
     /// <summary>Compact mode reduces the fixed workspace for small machines.</summary>
     public ScriptEngine(bool compact = false)
@@ -80,9 +94,10 @@ public sealed partial class ScriptEngine
     public ScriptStatus Start(int input = 0, int fuel = 100000,
                               int heapWords = MaxHeapWords,
                               int stackSlots = MaxStackSlots,
-                              int callDepth = MaxCallDepth)
+                              int callDepth = MaxCallDepth,
+                              uint permissions = 0)
     {
-        if (!_compiled)
+        if (!_compiled || Status == ScriptStatus.InHostCall)
             return Status;
         Value = FuelRemaining = HeapWordsUsed = _clear = _sp = 0;
         _depth = _base = 0;
@@ -91,6 +106,8 @@ public sealed partial class ScriptEngine
             stackSlots < 0 || stackSlots > MaxStackSlots ||
             callDepth < 0 || callDepth > MaxCallDepth)
             return Status = ScriptStatus.InvalidLimits;
+        if (_calls != null && !_calls.Start(permissions))
+            return Status = ScriptStatus.PermissionDenied;
         _input = input;
         _callLimit = Math.Min(callDepth, _returns.Length);
         _heapLimit = Math.Min(heapWords, _heap.Length);
@@ -109,13 +126,22 @@ public sealed partial class ScriptEngine
         if (Status != ScriptStatus.Running)
             return Status;
         int slice = Bounds.Slice(FuelRemaining, units);
-        for (int i = 0; i < slice; i++)
+        while (slice > 0)
         {
-            FuelRemaining--;
             if (_clear < HeapWordsUsed)
+            {
                 _heap[_clear++] = 0;
+                slice--;
+                FuelRemaining--;
+            }
+            else if (_code[_ip].Op == Op.HostCall)
+                _calls!.Step(this, ref slice);
             else
+            {
+                slice--;
+                FuelRemaining--;
                 Execute(_code[_ip++]);
+            }
             if (Status != ScriptStatus.Running)
                 return Status;
         }

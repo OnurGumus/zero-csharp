@@ -57,6 +57,27 @@ static class Checks
     }
 
     [Prove]
+    static bool HostPermissions(uint required, uint granted)
+    {
+        // Denial is equivalent to at least one missing permission bit.
+        return Bounds.Permitted(required, granted) == ((required & ~granted) == 0);
+    }
+
+    [Prove]
+    static bool HostCharge(int remaining, int requested, int debt)
+    {
+        int slice = Bounds.Slice(remaining, requested);
+        int paid = Bounds.Slice(debt, slice);
+        if (debt <= 0 || remaining <= 0 || requested <= 0) return paid == 0;
+        long available = remaining < requested ? remaining : requested;
+        long cost = debt < available ? debt : available;
+        return paid == cost && debt - paid == (long)debt - cost &&
+               slice - paid == available - cost &&
+               remaining - paid == (long)remaining - cost &&
+               (debt - paid == 0) == (debt <= remaining && debt <= requested);
+    }
+
+    [Prove]
     static bool ElementAddress(int start, int length, int index, int used)
     {
         long first = (long)start + 1;

@@ -58,6 +58,14 @@ public sealed partial class ScriptEngine
                 case Op.Return:
                     if (sp != 1 || !Consume(ref sp, Kind.Int)) return false;
                     break;
+                case Op.HostCall:
+                    if (_calls == null || (uint)arg >= (uint)_calls.Table.Count) return false;
+                    var host = _calls.Table[arg];
+                    for (int i = 0; i < host.Arity; i++)
+                        if (!Consume(ref sp, Kind.Int)) return false;
+                    if (!Produce(ref sp, host.Predicate ? Kind.Bool : Kind.Int)) return false;
+                    _calls.Required |= host.Required;
+                    break;
                 case Op.Call:
                     if ((uint)arg >= (uint)visible) return false;
                     for (int i = 0; i < _functions[arg].Arity; i++)

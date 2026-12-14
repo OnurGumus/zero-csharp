@@ -22,6 +22,9 @@ internal static class Bounds
     internal static bool CanCall(int depth, int limit, int capacity)
         => depth >= 0 && depth < limit && limit <= capacity;
 
+    internal static bool Permitted(uint required, uint granted)
+        => (required & granted) == required;
+
     internal static int Slice(int remaining, int requested)
     {
         if (remaining <= 0 || requested <= 0)

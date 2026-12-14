@@ -57,7 +57,9 @@ public sealed partial class ScriptEngine
 
     bool BeginCompile(int length, int tokens, int instructions)
     {
+        if (Status == ScriptStatus.InHostCall) return false;
         _compiled = false;
+        if (_calls != null) _calls.Required = 0;
         Value = FuelRemaining = HeapWordsUsed = ErrorOffset = 0;
         _functionCount = _main = 0;
         Status = tokens < 0 || instructions < 0 ? ScriptStatus.InvalidLimits :
@@ -68,10 +70,30 @@ public sealed partial class ScriptEngine
     ScriptStatus FinishCompile(ScriptStatus result, bool verified)
     {
         if (result != ScriptStatus.Ready) return Status = result;
-        if (!verified) return Status = ScriptStatus.InvalidBytecode;
+        if (!verified)
+        {
+            if (_calls != null) _calls.Required = 0;
+            return Status = ScriptStatus.InvalidBytecode;
+        }
         _compiled = true;
         return Status = ScriptStatus.Ready;
     }
+
+    internal static bool ValidHostName(ReadOnlySpan<char> name)
+    {
+        if (name.Length == 0 || name.Length > MaxSourceLength) return false;
+        for (int i = 0; i < name.Length; i++)
+            if (!Letter(name[i]) && (i == 0 || !Digit(name[i]))) return false;
+        return !Reserved(name);
+    }
+
+    static bool Digit(char c) => c >= '0' && c <= '9';
+    static bool Letter(char c) => c == '_' || (c >= 'a' && c <= 'z') ||
+                                  (c >= 'A' && c <= 'Z');
+
+    static bool Reserved(ReadOnlySpan<char> name) => name is
+        "input" or "true" or "false" or "array" or "if" or "else" or
+        "while" or "return" or "var" or "let" or "fn" or "int";
 
     ref struct Parser
     {
@@ -90,10 +112,6 @@ public sealed partial class ScriptEngine
             _tokens = tokens;
             _codeLimit = Math.Min(vm._code.Length, instructions);
         }
-
-        static bool Digit(char c) => c >= '0' && c <= '9';
-        static bool Letter(char c) => c == '_' || (c >= 'a' && c <= 'z') ||
-                                      (c >= 'A' && c <= 'Z');
 
         char Current => _start < _source.Length ? _source[_start] : '\0';
 
@@ -182,10 +200,17 @@ public sealed partial class ScriptEngine
             return -1;
         }
 
+        int FindHost()
+        {
+            var host = _vm.Host;
+            if (host != null)
+                for (int i = 0; i < host.Count; i++)
+                    if (Is(host[i].Name)) return i;
+            return -1;
+        }
+
         bool Available() => Letter(Current) && Find() < 0 && FindFunction() < 0 &&
-            !Is("input") && !Is("true") && !Is("false") && !Is("array") &&
-            !Is("if") && !Is("else") && !Is("while") && !Is("return") &&
-            !Is("var") && !Is("let") && !Is("fn") && !Is("int");
+            FindHost() < 0 && !Reserved(_source.Slice(_start, _end - _start));
 
         public ScriptStatus CompileExpression()
         {
@@ -387,14 +412,22 @@ public sealed partial class ScriptEngine
         bool BindName(ref bool wantAtom)
         {
             int id = FindFunction();
-            if (id >= 0) return BeginCall(id, out wantAtom);
+            if (id >= 0) return BeginCall(Op.Call, id, out wantAtom);
+            id = FindHost();
+            if (id >= 0) return BeginCall(Op.HostCall, id, out wantAtom);
             int slot = Find();
             if (slot < 0) return Fail();
             Next();
             return Operand(_vm._names[slot].Type, Op.Load, _vm._names[slot].Slot);
         }
 
-        bool BeginCall(int id, out bool wantAtom)
+        int Arity(Op op, int id) => op == Op.Call
+            ? _vm._functions[id].Arity : _vm.Host![id].Arity;
+
+        bool EmitCall(Op op, int id) =>
+            Operand(op == Op.HostCall && _vm.Host![id].Predicate ? Kind.Bool : Kind.Int, op, id);
+
+        bool BeginCall(Op op, int id, out bool wantAtom)
         {
             wantAtom = true;
             Next();
@@ -402,10 +435,9 @@ public sealed partial class ScriptEngine
             if (Take(")"))
             {
                 wantAtom = false;
-                return _vm._functions[id].Arity == 0
-                    ? Operand(Kind.Int, Op.Call, id) : TypeError();
+                return Arity(op, id) == 0 ? EmitCall(op, id) : TypeError();
             }
-            if (!Operator(Op.Call)) return false;
+            if (!Operator(op)) return false;
             _vm._callSites[_ops - 1] = new CallSite { Id = id, FirstValue = _values };
             return true;
         }
@@ -414,7 +446,8 @@ public sealed partial class ScriptEngine
         {
             CallSite site = _vm._callSites[_ops - 1];
             int count = site.Commas + 1;
-            int arity = _vm._functions[site.Id].Arity;
+            Op op = _vm._operators[_ops - 1];
+            int arity = Arity(op, site.Id);
             if (_values != site.FirstValue + count || _vm._types[_values - 1] != Kind.Int)
                 return TypeError();
             if (Take(","))
@@ -428,7 +461,7 @@ public sealed partial class ScriptEngine
             if (count != arity) return TypeError();
             _ops--;
             _values = site.FirstValue;
-            return Operand(Kind.Int, Op.Call, site.Id);
+            return EmitCall(op, site.Id);
         }
 
         bool Reduce(Op op)
@@ -518,7 +551,7 @@ public sealed partial class ScriptEngine
                 }
                 else if (_ops > 0)
                 {
-                    if (_vm._operators[_ops - 1] == Op.Call)
+                    if (_vm._operators[_ops - 1] is Op.Call or Op.HostCall)
                     {
                         if (!T.Argument(ref this, ref wantAtom)) return false;
                         continue;
