@@ -1,0 +1,16 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <Version>@ZERO_SDK_VERSION@</Version>
+    <Authors>Zero C# contributors</Authors>
+    <Description>SQLite for zero03 using sqlite3.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <PackageReference Include="ZeroCSharp.Data" Version="@ZERO_SDK_VERSION@" />
+    <ZeroLinkLibrary Include="sqlite3" />
+  </ItemGroup>
+</Project>
