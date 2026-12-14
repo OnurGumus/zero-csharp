@@ -3,6 +3,7 @@ using System.Buffers;
 using System.IO;
 using System.IO.Pipelines;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 
@@ -147,24 +148,33 @@ internal static class Http11
             new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
     }
 
-    internal sealed class RequestBody(Connection connection, int length) : BodyStream
+    internal sealed class Upload(Connection connection, int limit) : HttpInput(connection.Input, limit)
+    {
+        protected override Exception Invalid() => new BadRequest(400);
+        protected override Exception Incomplete() => connection.Incomplete();
+        protected override Exception TooLarge() => new BadRequest(413);
+    }
+
+    internal sealed class RequestBody(Connection connection, int length, Upload chunks) : BodyStream
     {
         public override bool CanRead => true;
-        internal int Remaining { get; private set; } = length;
+        int _remaining = length;
+        internal bool Finished => chunks?.Finished ?? _remaining == 0;
 
         public override int Read(Span<byte> destination)
         {
-            if (Remaining == 0 || destination.IsEmpty) return 0;
+            if (chunks != null) return chunks.ReadChunk(destination);
+            if (_remaining == 0 || destination.IsEmpty) return 0;
             var input = connection.Input;
             var data = input.ReadAsync().Result.Buffer;
             if (data.IsEmpty) throw connection.Incomplete();
             // Never consume or mark examined any byte of the next request.
             int take = RequestLimits.BufferedBody(checked((int)data.Length), 0,
-                Math.Min(Remaining, destination.Length));
+                Math.Min(_remaining, destination.Length));
             var body = data.Slice(0, take);
             body.CopyTo(destination);
             input.AdvanceTo(body.End);
-            Remaining -= take;
+            _remaining -= take;
             return take;
         }
     }
@@ -232,7 +242,9 @@ internal static class Http11
         }
         if (fields.TryGetValue("Host", out string host) ? !ValidHost(host) : requireHost)
             throw new BadRequest(400);
-        if (fields.ContainsKey("Transfer-Encoding")) throw new BadRequest(400);
+        bool chunked = fields.TryGetValue("Transfer-Encoding", out string coding);
+        if (chunked && (!requireHost || fields.ContainsKey("Content-Length") ||
+            !coding.Equals("chunked", StringComparison.OrdinalIgnoreCase))) throw new BadRequest(400);
         if (fields.ContainsKey("Expect")) throw new BadRequest(417);
 
         int length = 0;
@@ -248,17 +260,12 @@ internal static class Http11
         }
 
         request.KeepAlive = Persistent(requireHost, request);
-        request.ContentLength = length;
-        if (length != 0)
+        if (size != null) request.ContentLength = length;
+        if (chunked || length != 0)
         {
-            var body = new RequestBody(connection, length);
-            if (streaming)
-            {
-                request.Body = body;
-                return request;
-            }
-            request.Bytes = new byte[length];
-            body.ReadExactly(request.Bytes);
+            request.Body = new RequestBody(connection, length, chunked ? new Upload(connection, limit) : null);
+            if (streaming) return request;
+            request.Buffered();
         }
         else request.Bytes = Array.Empty<byte>();
         request.Body = new MemoryStream(request.Bytes, false);

@@ -90,6 +90,8 @@ static class Program
         Raw(port, post + "Content-Length: -1\r\n\r\n", "400");
         Raw(port, post + "Content-Length: 2\r\ncontent-length: 0\r\n\r\n", "400");
         Raw(port, post + "Transfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n", "400");
+        Raw(port, post + "Transfer-Encoding: gzip, chunked\r\n\r\n", "400");
+        Raw(port, "POST /echo HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", "400");
         Raw(port, post + "Content-Length: 99999999999999999\r\n\r\n", "413");
         Raw(port, post + "Content-Length: 65\r\n\r\n", "413");
         Raw(port, post + "Content-Length: 3\r\n\r\nab", "400");
@@ -147,6 +149,7 @@ static class Program
         await Task.Run(() =>
         {
             Raw(app.Port, "GET / HTTP/1.1\r\nHost: ", "408");
+            Raw(app.Port, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nb\r\n", "408");
             Raw(app.Port, "POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\na", "408");
             Raw(app.Port, "GET / HTTP/1.1\r\n", "408", "Host: localhost\r\n");
             Raw(app.Port, "POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\na", "408", "b");
@@ -206,6 +209,22 @@ static class Program
             Raw(app.Port, head, "400");
             Raw(app.Port, head, "408");
             Raw(app.Port, "POST /text HTTP/1.0\r\nContent-Length: 3\r\n\r\nabcde", "200");
+            // A size larger than one pipe segment forces multiple reads
+            // of a single chunk. A late handler error must not finish it.
+            using (var client = new TcpClient("127.0.0.1", app.Port))
+            {
+                client.ReceiveTimeout = 2000;
+                var wire = client.GetStream();
+                string content = new string('x', 8193);
+                wire.Write(Encoding.ASCII.GetBytes("POST /text HTTP/1.1\r\nHost: a\r\n" +
+                    "Transfer-Encoding: chunked\r\n\r\n2001\r\n" + content + "\r\n0\r\n\r\n" +
+                    "GET /late HTTP/1.1\r\nHost: a\r\n\r\n"));
+                const string status = "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n";
+                Expect(wire, status + "Content-Type: text/plain; charset=utf-8\r\n" +
+                    "Content-Length: 8193\r\n\r\n" + content);
+                Expect(wire, status + "Transfer-Encoding: chunked\r\n\r\n3\r\none\r\n");
+                Check(wire.ReadByte() == -1 && wire.Error == SocketError.Success, "no false terminator");
+            }
             // A response must reach the peer before the upload has finished.
             using var peer = new TcpClient("127.0.0.1", app.Port);
             peer.ReceiveTimeout = 2000;
@@ -250,6 +269,22 @@ static class Program
         using var app = WebApplication.Create();
         app.MaxConcurrentRequests = 1;
         app.StreamRequestBodies = streaming;
+        app.MaxRequestBodySize = 10;
+        app.MapPost("/chunks", async ctx =>
+        {
+            Check(ctx.Request.ContentLength == null, "chunked length");
+            var reader = ctx.Request.BodyReader;
+            var writer = ctx.Response.BodyWriter;
+            while (true)
+            {
+                var read = await reader.ReadAsync();
+                foreach (var block in read.Buffer) writer.Write(block.Span);
+                reader.AdvanceTo(read.Buffer.End);
+                if (read.IsCompleted) break;
+                await writer.FlushAsync();
+            }
+            return Results.Ok();
+        });
         app.IoTimeoutMilliseconds = 1000;
         app.MapGet("/", () => "ok");
         app.MapPost("/echo", ctx => Results.Text(ctx.Request.ReadAsString()));
@@ -263,6 +298,8 @@ static class Program
         app.Map("HEAD", "/", _ => Results.Text("ok"));
         Task running = app.RunAsync(0);
         const string get = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+        const string chunked = " HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: ChUnKeD\r\n\r\n";
+        const string upload = "POST /echo" + chunked;
         const string close = "GET / HTTP/1.1\r\nHost: a\r\nConnection: foo, ClOsE\r\n\r\n";
         const string header = "HTTP/1.1 200 OK\r\nConnection: ";
         const string type = "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ";
@@ -282,6 +319,23 @@ static class Program
                     "HEAD / HTTP/1.1\r\nHost: a\r\n\r\nGET /parts HTTP/1.1\r\nHost: a\r\n\r\n" + get));
                 Expect(s, alive + type + "3\r\n\r\nabc" + alive + type + "2\r\n\r\n");
                 Expect(s, alive + "\r\nTransfer-Encoding: chunked\r\n\r\na\r\n0123456789\r\n1\r\nz\r\n0\r\n\r\n" + ok);
+                // Split the size line's CRLF across pipe segments. The trailer
+                // and the next request arrive alongside the last data chunk.
+                string first = upload + "3;name=";
+                s.Write(Encoding.ASCII.GetBytes(first + new string('a', 4095 - first.Length) +
+                    "\r\nabc\r\n7 ; t=\"a;b\"\r\ndefghij\r\n0\r\nX-End: ok\r\n\r\n" + get));
+                Expect(s, alive + type + "10\r\n\r\nabcdefghij" + ok);
+                s.Write(Encoding.ASCII.GetBytes(upload + "0\r\n\r\n" + get));
+                Expect(s, alive + type + "0\r\n\r\n" + ok);
+                if (streaming)
+                {
+                    // The handler must see the first bytes without waiting
+                    // for the rest of the chunk or the zero terminator.
+                    s.Write(Encoding.ASCII.GetBytes("POST /chunks" + chunked + "3\r\na"));
+                    Expect(s, alive + "\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n");
+                    s.Write(Encoding.ASCII.GetBytes("bc\r\n0\r\n\r\n" + get));
+                    Expect(s, "2\r\nbc\r\n0\r\n\r\n" + ok);
+                }
                 // Split the delimiter across 4 KiB blocks, then grow the
                 // connection's buffer inside a different request scope.
                 const string start = "GET / HTTP/1.1\r\nHost: a\r\nX: ";
@@ -298,6 +352,20 @@ static class Program
                 s.Write(Encoding.ASCII.GetBytes(close + get));
                 Expect(s, last);
                 Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "close wins");
+            }
+            foreach (string bad in new[] { "\r\n", ";\r\n", "g\r\n", "2\r\na", "1\r\nx!\r\n0\r\n\r\n",
+                "1;bad=\"\r\nx\r\n0\r\n\r\n", "0\r\nBad Trailer\r\n\r\n", "0\r\nX: t\r\n" })
+                Raw(app.Port, upload + bad, "400");
+            Raw(app.Port, upload + "100000000\r\n", "413");
+            Raw(app.Port, upload + "8\r\nabcdefgh\r\n3\r\n", "413");
+            if (streaming)
+            {
+                using var peer = new TcpClient("127.0.0.1", app.Port);
+                peer.ReceiveTimeout = 2500;
+                var s = peer.GetStream();
+                s.Write(Encoding.ASCII.GetBytes("POST /ignore" + chunked + "1\r\na\r\n0\r\n\r\n" + get));
+                Expect(s, header + "close\r\nContent-Length: 0\r\n\r\n");
+                Check(s.ReadByte() == -1 && s.Error == SocketError.Success, "unread chunks close");
             }
             if (streaming)
             {

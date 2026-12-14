@@ -95,8 +95,10 @@ or `Results.StatusCode(code)`.
 
 To start processing an upload before it has all arrived, enable
 `StreamRequestBodies` before starting the server. It applies to every route.
-The server checks the headers and declared length before dispatch. A short
-upload or timeout can now surface while the handler is reading. Finish
+The server checks the headers and any declared length before dispatch.
+For chunked uploads it checks each size against the remaining body limit
+as the handler reads. A short upload, oversized chunk or timeout can
+surface while the handler is reading. Finish
 reading before committing changes that depend on the complete upload.
 
 The server package brings in `ZeroCSharp.Pipelines`. Import `System.Buffers`
@@ -127,6 +129,13 @@ app.MapPost("/copy", async ctx =>
 and its slices at that point. Use one way to read a streaming request.
 `BodyReader` and `Body` share a cursor. The string and JSON helpers buffer
 the entire body on demand.
+
+For a chunked upload, read until the stream ends or the reader reports
+`IsCompleted`. A block can contain part of a chunk. The server consumes the
+final zero chunk and trailers before reusing the connection. It discards
+trailers and extensions. Each framing line is limited to 8 KiB and the
+combined extensions and trailers to 64 KiB. `Request.ContentLength` is
+nullable and reports only the declared length.
 
 Set response headers, `StatusCode` and `ContentType` before the first
 nonempty flush. The server sends pending bytes when the handler returns.
@@ -170,15 +179,15 @@ Set these properties before starting the listener.
 |---|---|---|
 | `StreamRequestBodies` | false | Dispatch after headers and read the body on demand |
 | `MaxConcurrentRequests` | 4 | Number of workers, from 1 to 64 |
-| `MaxRequestBodySize` | 1 MiB | Maximum declared body size in bytes, from 0 to 16 MiB |
+| `MaxRequestBodySize` | 1 MiB | Maximum decoded body size in bytes, from 0 to 16 MiB |
 | `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 
 The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
-with `/`. Send a `Content-Length`
-for uploads. HTTP/1.1 requires a single `Host` field with an ASCII name or
+with `/`. For uploads send either `Content-Length` or, on HTTP/1.1,
+`Transfer-Encoding: chunked`. HTTP/1.1 requires a single `Host` field with an ASCII name or
 bracketed IPv6 address and an optional decimal port from 0 to 65535.
-The server rejects duplicate headers, `Transfer-Encoding` and
-`Expect`. The request line and up to 100 header fields must fit in 16 KiB.
+The server rejects duplicate headers, conflicting framing, transfer
+codings other than chunked and `Expect`. The request line and up to 100 header fields must fit in 16 KiB.
 An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.

@@ -150,6 +150,9 @@ request, using [TLS 1.3](../network/use-https.html) for HTTPS. The timeout
 applies to socket reads and writes. There is no native redirect handling,
 cookie jar, connection pooling or automatic decompression. The client
 accepts HTTP/1.1 responses framed by length, chunks or connection close.
+The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
+share a chunk decoder that counts the total payload against the body limit
+and discards trailers.
 
 Both transports buffer the response, including `ReadAsStream`. Use
 `MaxResponseContentBufferSize` to change the default body limit of 16 MiB.

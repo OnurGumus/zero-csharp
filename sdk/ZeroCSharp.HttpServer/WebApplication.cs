@@ -259,8 +259,8 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             IResult result = Dispatch(context);
             if (result == null) throw new InvalidOperationException("Handler returned no result.");
             // Never interpret an unread upload as a new request.
-            if (_stopped || request.Body is Http11.RequestBody { Remaining: > 0 })
-                request.KeepAlive = false;
+            request.KeepAlive = RequestLimits.CanReuse(request.KeepAlive, _stopped,
+                request.Body is not Http11.RequestBody { Finished: false });
             context.Response.Finish();
             if (!context.Response.HasStarted) Http11.Write(stream, context, result);
         });

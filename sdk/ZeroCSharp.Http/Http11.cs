@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Pipelines;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
@@ -42,11 +43,28 @@ internal static class Http11
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
         string head = method + " " + endpoint.Path + " HTTP/1.1\r\nHost: " + endpoint.Authority +
             "\r\nConnection: close\r\n" + headers + length + "\r\n";
-        stream.Write(Encoding.Latin1.GetBytes(head));
-        if (body != null) stream.Write(body);
-        stream.Flush();
+        var output = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+        output.Advance(Encoding.Latin1.GetBytes(head.AsSpan(), output.GetSpan(head.Length)));
+        // Bound the extra storage even for large, already buffered uploads.
+        int offset = 0;
+        while (body != null && offset < body.Length)
+        {
+            var block = output.GetSpan();
+            int count = Math.Min(body.Length - offset, block.Length);
+            body.AsSpan(offset, count).CopyTo(block);
+            output.Advance(count);
+            offset += count;
+            if (offset < body.Length)
+            {
+                output.FlushAsync().GetAwaiter().GetResult();
+                if (network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
+            }
+        }
+        output.Complete();
         if (network.Error != SocketError.Success) throw new HttpRequestException("HTTP write failed.");
-        HttpResponseMessage response = new ResponseReader(stream, limit).Read(method);
+        var input = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+        HttpResponseMessage response = new ResponseReader(input, limit).Read(method);
+        input.Complete();
         if (network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
         return response;
     }
@@ -114,49 +132,15 @@ internal sealed class Endpoint
     static ArgumentException Invalid() => new ArgumentException("Expected an absolute, escaped HTTP or HTTPS URL.");
 }
 
-internal sealed class ResponseReader(Stream stream, int limit)
+internal sealed class ResponseReader(PipeReader input, int limit) : HttpInput(input, limit)
 {
-    readonly byte[] _input = new byte[8192], _line = new byte[8192];
-    int _at, _end, _metadata = 65536;
+    protected override Exception Invalid() => new HttpRequestException("Invalid or incomplete HTTP response.");
+    protected override Exception Incomplete() => Invalid();
+    protected override Exception TooLarge() => new HttpRequestException("HTTP response exceeds the configured limit.");
 
-    static HttpRequestException Invalid() => new HttpRequestException("Invalid or incomplete HTTP response.");
-    static HttpRequestException TooLarge() => new HttpRequestException("HTTP response exceeds the configured limit.");
+    string HeaderLine() => Encoding.Latin1.GetString(Line());
 
-    bool More()
-    {
-        if (_at < _end) return true;
-        _at = 0;
-        _end = stream.Read(_input, 0, _input.Length);
-        return _end != 0;
-    }
-
-    byte Next() => More() ? _input[_at++] : throw Invalid();
-
-    int Line()
-    {
-        int count = 0;
-        for (;;)
-        {
-            byte c = Next();
-            if (c == 13)
-            {
-                if (Next() != 10) throw Invalid();
-                return count;
-            }
-            if ((c < 32 && c != 9) || c == 127 || count == _line.Length) throw Invalid();
-            _line[count++] = c;
-        }
-    }
-
-    string HeaderLine()
-    {
-        int length = Line();
-        _metadata -= length + 2;
-        if (_metadata < 0) throw Invalid();
-        return Encoding.Latin1.GetString(_line, 0, length);
-    }
-
-    static long Decimal(string value)
+    long Decimal(string value)
     {
         if (value.Length == 0) throw Invalid();
         long n = 0;
@@ -221,58 +205,25 @@ internal sealed class ResponseReader(Stream stream, int limit)
         }
     }
 
-    int ChunkLength(int remaining)
-    {
-        int size = Line(), i = 0, n = 0;
-        while (i < size && _line[i] != ';')
-        {
-            int c = _line[i++];
-            int digit = c >= '0' && c <= '9' ? c - '0'
-                : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : throw Invalid();
-            n = ChunkSize.AppendChunkDigit(n, digit, remaining);
-            if (n < 0) throw TooLarge();
-        }
-        if (i == 0) throw Invalid();
-        return n;
-    }
-
     byte[] Body(long length, bool chunked)
     {
-        if (length > limit) throw TooLarge();
+        if (length > Budget) throw TooLarge();
         if (length >= 0)
         {
             byte[] bytes = new byte[(int)length];
-            int n = Math.Min(bytes.Length, _end - _at);
-            _input.AsSpan(_at, n).CopyTo(bytes);
-            while (n < bytes.Length)
-            {
-                int read = stream.Read(bytes, n, bytes.Length - n);
-                if (read == 0) throw Invalid();
-                n += read;
-            }
+            int n = 0;
+            while (n < bytes.Length) n += Data(bytes.AsSpan(n));
             return bytes;
         }
 
         using var body = new MemoryStream();
-        while (chunked || More())
+        var buffer = new byte[4096];
+        while (true)
         {
-            int room = limit - (int)body.Length;
-            int size = chunked ? ChunkLength(room) : _end - _at;
-            if (size > room) throw TooLarge();
-            if (size == 0)
-            {
-                while (HeaderLine().Length != 0) { }
-                break;
-            }
-            while (size != 0)
-            {
-                if (!More()) throw Invalid();
-                int n = Math.Min(size, _end - _at);
-                body.Write(_input, _at, n);
-                _at += n;
-                size -= n;
-            }
-            if (chunked && (Next() != 13 || Next() != 10)) throw Invalid();
+            int n = chunked ? ReadChunk(buffer) : Data(buffer, allowEof: true);
+            if (n == 0) break;
+            if (!chunked && n > Budget - body.Length) throw TooLarge();
+            body.Write(buffer, 0, n);
         }
         return body.ToArray();
     }

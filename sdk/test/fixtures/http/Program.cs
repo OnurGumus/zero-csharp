@@ -128,6 +128,11 @@ static class Program
         Reply(listener, "GET /chunk", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n@\r\n123456789\r\n0\r\n\r\n");
         Reply(listener, "GET /overflow", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100000000\r\n\r\n");
         Reply(listener, "GET /exact", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\nA\r\n0123456789\r\n0\r\n\r\n");
+        const string chunks = "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        Reply(listener, "GET /sum", chunks + "8\r\nabcdefgh\r\n3\r\nijk\r\n0\r\n\r\n");
+        Reply(listener, "GET /short", chunks + "3\r\nabc\r\n0\r\nX: missing end\r\n");
+        Reply(listener, "GET /separator", chunks + "1\r\nx!\r\n0\r\n\r\n");
+        Reply(listener, "GET /split", chunks + "3;key=" + new string('a', 4100) + "\r\nxyz\r\n0\r\n\r\n");
         Reply(listener, "GET /large", "200 OK\r\nContent-Length: 10000\r\n\r\n");
         // Drop a TLS connection during the handshake, then serve another request.
         using (var peer = listener.AcceptTcpClient())
@@ -181,6 +186,9 @@ static class Program
         Check(Catch.Run(() => client.GetAsync(url + "/overflow").Wait()) is HttpRequestException, "chunk overflow");
         client.MaxResponseContentBufferSize = 10;
         Check(await client.GetStringAsync(url + "/exact") == "0123456789", "chunk at limit");
+        foreach (string path in new[] { "/sum", "/short", "/separator" })
+            Check(Catch.Run(() => client.GetAsync(url + path).Wait()) is HttpRequestException, path);
+        Check(await client.GetStringAsync(url + "/split") == "xyz", "segmented chunk header");
         Check(Catch.Run(() => client.GetAsync(url + "/large").Wait()) is HttpRequestException, "limit");
         Check(Catch.Run(() => client.Get(url + "/\r\nInjected: 1")) is ArgumentException, "request injection");
         Check(Catch.Run(() => client.DefaultRequestHeaders.Add("Bad", "x\r\ny")) is FormatException, "header injection");
