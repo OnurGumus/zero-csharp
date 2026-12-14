@@ -33,6 +33,10 @@ internal static class Bounds
     // Called only after StringEnd successfully reserved the complete row.
     internal static int StringStart(int end, int length) => end - length - 1;
 
+    // Field readers and input copies cannot be split across Step calls.
+    internal static int AfterCharge(int remaining, int cost)
+        => cost > 0 && cost <= remaining ? remaining - cost : -1;
+
     internal static bool Permitted(uint required, uint granted)
         => (required & granted) == required;
 

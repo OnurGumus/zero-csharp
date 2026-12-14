@@ -90,29 +90,48 @@ public sealed partial class ScriptEngine
 {
     // The formula-only build never constructs a BoundHost. Virtual dispatch
     // keeps the callback machinery out of the small-machine binary.
-    abstract class HostState(ScriptHost table)
+    abstract class HostState(ScriptHost? table, ScriptInput? input)
     {
-        internal readonly ScriptHost Table = table;
+        internal readonly ScriptHost? Table = table;
+        internal readonly ScriptInput? Input = input;
+        internal readonly int[]? Values = input == null ? null : new int[input.Count];
+        internal uint UsedFields;
         internal uint Required;
-        internal abstract bool Start(uint permissions);
+        internal abstract void Reset();
+        internal abstract ScriptStatus Start(uint permissions, bool supplied);
         internal abstract void Step(ScriptEngine vm, ref int slice);
     }
 
-    sealed class BoundHost(ScriptHost host) : HostState(host)
+    sealed class BoundHost(ScriptHost? host, ScriptInput? input = null) : HostState(host, input)
     {
         int _debt;
 
-        internal override bool Start(uint permissions)
+        internal override void Reset() => Required = UsedFields = 0;
+
+        internal override ScriptStatus Start(uint permissions, bool supplied)
         {
             _debt = 0;
-            return Bounds.Permitted(Required, permissions);
+            if (!Bounds.Permitted(Required, permissions)) return ScriptStatus.PermissionDenied;
+            if (!supplied && UsedFields != 0) return ScriptStatus.InvalidInput;
+            return ScriptStatus.Running;
         }
 
         // Keep the instruction pointer and arguments fixed across partial
         // charges. No host side effect until the full cost has been paid.
         internal override void Step(ScriptEngine vm, ref int slice)
         {
-            ScriptHost.Entry fn = Table[vm._code[vm._ip].Arg];
+            var instruction = vm._code[vm._ip];
+            if (instruction.Op == Op.InputField)
+            {
+                // The reader was paid at StartWith. Loading its saved value
+                // has the same cost as a local and never calls host code.
+                vm.FuelRemaining--;
+                slice--;
+                vm.Push(Values![instruction.Arg]);
+                vm._ip++;
+                return;
+            }
+            ScriptHost.Entry fn = Table![instruction.Arg];
             if (_debt == 0) _debt = fn.Cost;
             int paid = Bounds.Slice(_debt, slice);
             _debt -= paid;

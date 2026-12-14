@@ -1,7 +1,8 @@
 # ZeroScript
 
 Compile a rule once and run it with different values of the read-only
-integer `input` and string `text`. A rule can return an integer or a string.
+integer `input`, string `text` and selected fields of a typed object. A rule
+can return an integer or a string.
 
 ```csharp
 using ZeroScript;
@@ -140,6 +141,83 @@ Omit the return keyword and semicolon. This entry point needs no statement
 or function parser, which lets the compact formula sample fit on the C64.
 Use `Compile` for strings and records.
 
+## Passing a typed object
+
+Use `ScriptInput<T>` to make selected values from a C# or F# object visible
+to a rule. The example exposes two fields. The script cannot read `Note`
+or call methods on the order. No reflection or source interpolation is used.
+
+```csharp
+using System;
+using ZeroScript;
+
+const uint Billing = 1, Loyalty = 2;
+var fields = new ScriptInput<Order>("order");
+if (!fields.TryAddInt("total", Billing, static o => o.Total) ||
+    !fields.TryAddString("tier", Loyalty, static o => o.Tier))
+    return;
+
+var vm = new ScriptEngine(fields);
+const string rule = """
+    if (order.tier == "gold") { return order.total * 2; }
+    return order.total;
+    """;
+var order = new Order(21, "gold", "private");
+if (vm.Compile(rule) == ScriptStatus.Ready &&
+    vm.StartWith(order, permissions: Billing | Loyalty) == ScriptStatus.Running &&
+    vm.Run() == ScriptStatus.Completed)
+    Console.WriteLine(vm.Value);  // 42
+
+public sealed record Order(int Total, string Tier, string Note);
+```
+
+The same API accepts an F# record.
+
+```fsharp
+open System
+open ZeroScript
+
+type Order = { Total: int; Tier: string; Note: string }
+
+let fields = ScriptInput<Order>("order")
+let billing, loyalty = 1u, 2u
+let registered =
+    fields.TryAddInt("total", billing, Func<Order,int>(fun o -> o.Total)) &&
+    fields.TryAddString("tier", loyalty, Func<Order,string>(fun o -> o.Tier))
+let vm = ScriptEngine(fields)
+let rule = """if (order.tier == "gold") { return order.total * 2; } return order.total;"""
+let order = { Total = 21; Tier = "gold"; Note = "private" }
+if registered && vm.Compile(rule.AsSpan()) = ScriptStatus.Ready &&
+   vm.StartWith(order, permissions = (billing ||| loyalty)) = ScriptStatus.Running &&
+   vm.Run() = ScriptStatus.Completed then
+    printfn "%d" vm.Value
+```
+
+- Register up to 16 fields with `TryAddInt`, `TryAddBool` or `TryAddString`.
+  Each takes a nonzero permission mask and a trusted reader. Its optional
+  `cost` must be positive and defaults to one fuel unit. Check each return
+  value. Names must be valid, nonreserved identifiers and fields must be
+  unique. Attaching a schema freezes it. Multiple engines can share it.
+- One engine accepts one named record. To include functions, use
+  `new ScriptEngine(fields, host)`. The record name must be distinct from
+  functions and local bindings. `Compile` rejects unknown fields, writes and
+  type mismatches. Use the same type `T` for registration and `StartWith`.
+  Missing, mismatched or null objects and null string fields give
+  `InvalidInput`. Plain `Start` works for rules that use no structured fields.
+- `RequiredPermissions` includes every field and function mentioned in the
+  program. Both start methods default to zero grants. They check the full
+  mask before reading any input. Even a field used only in an untaken
+  branch requires permission and is read at startup.
+- `StartWith` copies the ordinary `text` input first if used. It then reads
+  each referenced field once in registration order. Each reader's cost is
+  deducted before invocation. String copies also consume one heap word and
+  one fuel unit per code unit plus the header. Subsequent field loads cost
+  one instruction each. The source object is never stored in the VM.
+- Keep readers fast, bounded and free of side effects. A later failure
+  cannot undo an earlier read. The callback rules below also apply to
+  readers. Avoid changing the source while `StartWith` is reading it. Once
+  it returns, later changes cannot affect the running script.
+
 ## Calling trusted host functions
 
 A pricing rule can ask for a price without receiving a catalog object.
@@ -190,7 +268,7 @@ validate their inputs. VM fuel, heap and depth limits do not constrain work
 inside a callback. Calls back into the same engine return `InHostCall`.
 On .NET a callback exception propagates and leaves the engine in `HostError`
 until restarted or recompiled. In zero mode callbacks must avoid throwing.
-The command-line runner registers no host functions.
+The command-line runner registers no host functions or object fields.
 
 ## Limits and isolation
 

@@ -4,7 +4,7 @@ namespace ZeroScript;
 
 public sealed partial class ScriptEngine
 {
-    enum Kind : byte { Int, Bool, Array, String, Record }
+    internal enum Kind : byte { Int, Bool, Array, String, Record }
 
     struct Local
     {
@@ -41,6 +41,13 @@ public sealed partial class ScriptEngine
     {
         if (!BeginCompile(source.Length, maxTokens, maxInstructions)) return Status;
         var parser = new Parser(this, source, maxTokens, maxInstructions);
+        if (_calls?.Input is ScriptInput fields)
+        {
+            if (!ValidHostName(fields.Name)) return Status = ScriptStatus.InvalidInput;
+            if (Host is ScriptHost host)
+                for (int i = 0; i < host.Count; i++)
+                    if (host[i].Name == fields.Name) return Status = ScriptStatus.InvalidInput;
+        }
         _strings = StringOperations.Instance;
         ScriptStatus result = parser.Compile();
         return FinishCompile(result, result == ScriptStatus.Ready && Verify(parser.Count));
@@ -62,7 +69,7 @@ public sealed partial class ScriptEngine
         _compiled = false;
         _usesText = false;
         _literalCount = 0;
-        if (_calls != null) _calls.Required = 0;
+        _calls?.Reset();
         Value = FuelRemaining = HeapWordsUsed = ErrorOffset = 0;
         _functionCount = _main = 0;
         Status = tokens < 0 || instructions < 0 ? ScriptStatus.InvalidLimits :
@@ -75,7 +82,7 @@ public sealed partial class ScriptEngine
         if (result != ScriptStatus.Ready) return Status = result;
         if (!verified)
         {
-            if (_calls != null) _calls.Required = 0;
+            _calls?.Reset();
             return Status = ScriptStatus.InvalidBytecode;
         }
         _compiled = true;
@@ -214,7 +221,7 @@ public sealed partial class ScriptEngine
         }
 
         bool Available() => Letter(Current) && Find() < 0 && FindFunction() < 0 &&
-            FindHost() < 0 && !Reserved(_source.Slice(_start, _end - _start));
+            FindHost() < 0 && !IsInputRecord() && !Reserved(_source.Slice(_start, _end - _start));
 
         public ScriptStatus CompileExpression()
         {
@@ -417,10 +424,27 @@ public sealed partial class ScriptEngine
             return T.Name(ref this, ref wantAtom);
         }
 
+        bool IsInputRecord() => _vm._calls?.Input is ScriptInput fields && Is(fields.Name);
+
+        bool InputField()
+        {
+            ScriptInput fields = _vm._calls!.Input!;
+            Next();
+            if (!Need(".")) return false;
+            for (int i = 0; i < fields.Count; i++)
+            {
+                if (!Is(fields[i].Name)) continue;
+                Next();
+                return Operand(fields[i].Type, Op.InputField, i);
+            }
+            return Fail();
+        }
+
         bool BindName(ref bool wantAtom)
         {
             if (Current == '"') return Literal();
             if (Take("text")) return Operand(Kind.String, Op.TextInput);
+            if (IsInputRecord()) return InputField();
             int id = FindFunction();
             if (id >= 0) return BeginCall(Op.Call, id, out wantAtom);
             id = FindHost();

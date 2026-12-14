@@ -20,6 +20,23 @@ public sealed partial class ScriptEngine
     public ReadOnlySpan<char> TextValue => HasTextValue
         ? new ReadOnlySpan<char>(_characters, _literalCapacity, _resultLength) : default;
 
+    // Copy each input string into its own row after the previous one.
+    int SnapshotString(string text)
+    {
+        int start = HeapWordsUsed;
+        int end = Bounds.StringEnd(start, text.Length, 0, MaxStringLength, _heapLimit);
+        if (end < 0)
+        {
+            Status = ScriptStatus.MemoryLimitExceeded;
+            return -1;
+        }
+        if (!ChargeInput(end - start)) return -1;
+        _heap[start] = text.Length;
+        for (int i = 0; i < text.Length; i++) _heap[start + 1 + i] = text[i];
+        _clear = HeapWordsUsed = end;
+        return start;
+    }
+
     // Only the statement compiler binds these operations. This keeps the
     // standalone formula evaluator small enough for constrained targets.
     abstract class StringRuntime
@@ -41,23 +58,7 @@ public sealed partial class ScriptEngine
                 vm.Status = ScriptStatus.InvalidLimits;
                 return false;
             }
-            int end = Bounds.StringEnd(0, text.Length, 0, MaxStringLength, vm._heapLimit);
-            if (end < 0)
-            {
-                vm.Status = ScriptStatus.MemoryLimitExceeded;
-                return false;
-            }
-            if (end > vm.FuelRemaining)
-            {
-                vm.FuelRemaining = 0;
-                vm.Status = ScriptStatus.FuelExhausted;
-                return false;
-            }
-            vm.FuelRemaining -= end;
-            vm._heap[0] = text.Length;
-            for (int i = 0; i < text.Length; i++) vm._heap[1 + i] = text[i];
-            vm._clear = vm.HeapWordsUsed = end;
-            return true;
+            return vm.SnapshotString(text) == 0;
         }
 
         // First unit checks the operation and reserves its destination.

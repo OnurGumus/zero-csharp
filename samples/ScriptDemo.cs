@@ -156,8 +156,62 @@ public static class Program
         CheckFunctions(vm);
         CheckHost();
         CheckValues(vm);
+        CheckInput();
         Console.WriteLine(s_failures == 0 ? "PASS ZeroScript" : "FAIL ZeroScript");
         return s_failures;
+    }
+
+    sealed class Order
+    {
+        public int Total;
+        public string Tier = "";
+        public bool Paid;
+        public int Reads;
+    }
+
+    static void CheckInput()
+    {
+        const uint Billing = 1, Loyalty = 2;
+        var fields = new ScriptInput<Order>("order");
+        Check("total field", fields.TryAddInt("total", Billing, static o =>
+        {
+            o.Reads++;
+            return o.Total;
+        }, cost: 3));
+        Check("paid field", fields.TryAddBool("paid", Billing, static o => o.Paid));
+        Check("tier field", fields.TryAddString("tier", Loyalty, static o => o.Tier));
+        var vm = new ScriptEngine(fields);
+        const string rule = """
+            if (order.paid) {
+                if (order.tier == "gold") { return order.total + order.total; }
+            }
+            return order.total;
+            """;
+        var row = new Order { Total = 21, Tier = "gold", Paid = true };
+        const uint both = Billing | Loyalty;
+        Check("field permissions", vm.Compile(rule) == ScriptStatus.Ready &&
+              vm.RequiredPermissions == both);
+        Check("denied before read", vm.StartWith(row, permissions: Billing) ==
+              ScriptStatus.PermissionDenied && row.Reads == 0);
+        Check("reader fuel", vm.StartWith(row, permissions: both, fuel: 2) ==
+              ScriptStatus.FuelExhausted && row.Reads == 0);
+        Check("snapshot", vm.StartWith(row, permissions: both) == ScriptStatus.Running &&
+              row.Reads == 1 && vm.HeapWordsUsed == 5 && vm.FuelRemaining == 99990);
+        row.Total = 7;
+        row.Paid = false;
+        row.Tier = "basic";
+        while (vm.Step(1) == ScriptStatus.Running) { }
+        Check("stable fields", vm.Status == ScriptStatus.Completed &&
+              vm.Value == 42 && row.Reads == 1);
+        Check("missing input", vm.Start(permissions: both) == ScriptStatus.InvalidInput);
+        Check("fresh input", vm.StartWith(row, permissions: both) == ScriptStatus.Running &&
+              vm.Run() == ScriptStatus.Completed && vm.Value == 7 && row.Reads == 2);
+        Check("unexposed field", vm.Compile("return order.Reads;") == ScriptStatus.SyntaxError);
+        Check("string field", vm.Compile("return text + order.tier;") == ScriptStatus.Ready &&
+              vm.RequiredPermissions == Loyalty);
+        vm.StartWith(row, permissions: Loyalty, text: "tier:");
+        Check("separate strings", vm.Run() == ScriptStatus.Completed &&
+              vm.TextValue is "tier:basic" && row.Reads == 2);
     }
 
     static void CheckValues(ScriptEngine vm)

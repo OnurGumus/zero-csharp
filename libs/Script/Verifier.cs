@@ -82,8 +82,16 @@ public sealed partial class ScriptEngine
                     if (!Consume(ref sp, Kind.String) || !Consume(ref sp, Kind.String) ||
                         !Produce(ref sp, ins.Op == Op.Concat ? Kind.String : Kind.Bool)) return false;
                     break;
+                case Op.InputField:
+                    if (_calls?.Input == null || (uint)arg >= (uint)_calls.Input.Count)
+                        return false;
+                    var field = _calls.Input[arg];
+                    if (!Produce(ref sp, field.Type)) return false;
+                    _calls.Required |= field.Required;
+                    _calls.UsedFields |= 1u << arg;
+                    break;
                 case Op.HostCall:
-                    if (_calls == null || (uint)arg >= (uint)_calls.Table.Count) return false;
+                    if (_calls?.Table == null || (uint)arg >= (uint)_calls.Table.Count) return false;
                     var host = _calls.Table[arg];
                     for (int i = 0; i < host.Arity; i++)
                         if (!Consume(ref sp, Kind.Int)) return false;

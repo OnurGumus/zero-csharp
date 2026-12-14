@@ -80,6 +80,15 @@ static class Checks
     }
 
     [Prove]
+    static bool InputCharge(int fuel, int cost)
+    {
+        int balance = Bounds.AfterCharge(fuel, cost);
+        long expected = (long)fuel - cost;
+        if (cost <= 0 || expected < 0) return balance == -1;
+        return balance == expected && balance >= 0 && balance < fuel;
+    }
+
+    [Prove]
     static bool HostPermissions(uint required, uint granted)
     {
         // Denial is equivalent to at least one missing permission bit.

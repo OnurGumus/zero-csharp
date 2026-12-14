@@ -8,12 +8,12 @@ public enum ScriptStatus
     Empty, Ready, Running, Completed, InvalidLimits, SyntaxError, TypeError,
     CompileLimitExceeded, StackLimitExceeded, MemoryLimitExceeded,
     FuelExhausted, IndexOutOfRange, ArithmeticError, InvalidBytecode, CallDepthExceeded,
-    PermissionDenied, InHostCall, HostError
+    PermissionDenied, InHostCall, HostError, InvalidInput
 }
 
 internal enum Op : byte
 {
-    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, HostCall, Return,
+    Constant, Boolean, Input, Load, Store, Array, Read, Write, Label, Jump, JumpFalse, Call, HostCall, InputField, Return,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
     Literal, TextInput, Concat, TextEqual, TextNotEqual, Length, CharAt, ReturnText,
@@ -99,6 +99,10 @@ public sealed partial class ScriptEngine
                               int stackSlots = MaxStackSlots,
                               int callDepth = MaxCallDepth,
                               uint permissions = 0, string text = "")
+        => BeginStart(input, fuel, heapWords, stackSlots, callDepth, permissions, text, false);
+
+    ScriptStatus BeginStart(int input, int fuel, int heapWords, int stackSlots,
+                            int callDepth, uint permissions, string text, bool supplied)
     {
         if (!_compiled || Status == ScriptStatus.InHostCall)
             return Status;
@@ -110,8 +114,11 @@ public sealed partial class ScriptEngine
             stackSlots < 0 || stackSlots > MaxStackSlots ||
             callDepth < 0 || callDepth > MaxCallDepth)
             return Status = ScriptStatus.InvalidLimits;
-        if (_calls != null && !_calls.Start(permissions))
-            return Status = ScriptStatus.PermissionDenied;
+        if (_calls != null)
+        {
+            ScriptStatus access = _calls.Start(permissions, supplied);
+            if (access != ScriptStatus.Running) return Status = access;
+        }
         _input = input;
         _callLimit = Math.Min(callDepth, _returns.Length);
         _heapLimit = Math.Min(heapWords, _heap.Length);
@@ -139,7 +146,7 @@ public sealed partial class ScriptEngine
                 slice--;
                 FuelRemaining--;
             }
-            else if (_code[_ip].Op == Op.HostCall)
+            else if (_code[_ip].Op is Op.HostCall or Op.InputField)
                 _calls!.Step(this, ref slice);
             else
             {
