@@ -394,7 +394,9 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
-        run: ./test.sh --win
+        run: |
+          ./test.sh --win
+          grep -E 'zero_simd_.*__AdvanceScalar' bin/win/NBody.map
       # For windows-native's HTTPS check, which needs Windows' own root store.
       - name: Build Https for Windows
         working-directory: zero-csharp
@@ -513,7 +515,8 @@ jobs:
   windows-arm64:
     needs: [changes, bflat]
     if: contains(fromJSON(needs.changes.outputs.targets), 'all') || contains(fromJSON(needs.changes.outputs.targets), 'windows')
-    runs-on: ubuntu-22.04
+    # Clang 14 on Ubuntu 22.04 leaves the ARM64 N-body loop scalar.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -534,7 +537,11 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
-        run: ./build.sh --win-arm64
+        run: |
+          ./build.sh --win-arm64
+          # Prove that the executable sent to Windows includes the
+          # specialized loop, even when the fallback would pass too.
+          grep -E 'zero_simd_.*__AdvanceScalar' bin/win-arm64/NBody.map
       # For the native job's allocation report check (scripts/check-
       # allocation-report.sh): Collections with the report on, in bin/win-arm64/alloc,
       # and the usual one built again in its place.
