@@ -758,7 +758,7 @@ public partial class FileStream : Stream
         : this(path, mode, access, bufferSize, out FileError error)
     {
         if (error != FileError.None)
-            throw new IOException(string.Concat("FileStream: couldn't open '", path, "': ", ErrorName(error)));
+            throw global::File.Failure(path, error, mode != FileMode.Open && mode != FileMode.Truncate);
     }
 
     FileStream(string path, FileMode mode, FileAccess access, int bufferSize, out FileError error)
@@ -1073,16 +1073,4 @@ public partial class FileStream : Stream
         if (_busy)
             throw new InvalidOperationException("FileStream: an async operation on it is still running (await it first)");
     }
-
-    static string ErrorName(FileError error) => error switch
-    {
-        FileError.NotFound => "not found",
-        FileError.AccessDenied => "access denied",
-        FileError.AlreadyExists => "it already exists",
-        FileError.IsADirectory => "it's a directory",
-        FileError.NotADirectory => "a part of the path isn't a directory",
-        FileError.InvalidPath => "the path isn't valid",
-        FileError.NoSpace => "the disk is full",
-        _ => "an error",
-    };
 }

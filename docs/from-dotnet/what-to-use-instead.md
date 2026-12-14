@@ -77,14 +77,12 @@ compiles.
 | In .NET | Here | More |
 |---|---|---|
 | `File.ReadAllText`, `WriteAllText`, `ReadAllLines`, `Exists` | The same; also `Try` forms that return `false` | [A whole file](../how-to/system/read-and-write-files.html#a-whole-file-at-once) |
-| `File.OpenRead`, `File.Create`, `File.OpenAppend` | Return `lib/`'s `File` handle, not a `FileStream` | [An open file](../how-to/system/read-and-write-files.html#an-open-file) |
-| `new FileInfo(path)` | `File.GetInfo(path, out FileInfo)`: length, directory or not, write time | [Look at a file](../how-to/system/read-and-write-files.html#copy-move-and-look-at-a-file) |
-| `Directory.CreateDirectory` | `Directory.Create`, returns a `FileError` | [Create directories](../how-to/system/work-with-paths-and-directories.html#create-and-delete-directories) |
-| `Directory.Delete`, `Directory.Move` | The same names, return a `FileError` | [Create directories](../how-to/system/work-with-paths-and-directories.html#create-and-delete-directories) |
-| `EnumerateFiles`, `GetFiles`, `GetDirectories` | `Directory.Enumerate(path)`: files and directories together | [List a directory](../how-to/system/work-with-paths-and-directories.html#list-a-directory) |
-| `Path.GetFileName`, `GetExtension`, `GetDirectoryName` | The same names, returning a `ReadOnlySpan<char>` | [Parts of a path](../how-to/system/work-with-paths-and-directories.html#the-parts-of-a-path) |
-| `Path.IsPathRooted`, `Path.GetPathRoot` | `Path.IsRooted`, `Path.GetRoot` | [Parts of a path](../how-to/system/work-with-paths-and-directories.html#the-parts-of-a-path) |
-| `Path.Combine`, `Path.GetFullPath` | The same; `Combine` of two or three parts | [Join paths](../how-to/system/work-with-paths-and-directories.html#join-and-tidy-paths) |
+| `File.OpenRead`, `File.Create` | Return a `FileStream` for string paths, a `File` handle for spans | [An open file](../how-to/system/read-and-write-files.html#an-open-file) |
+| `FileInfo`, `DirectoryInfo` | Basic metadata, `Refresh` and `Delete` | [Look at a file](../how-to/system/read-and-write-files.html#copy-move-and-look-at-a-file) |
+| `Directory.CreateDirectory`, `Delete`, `Move` | String overloads throw, span overloads return a `FileError` | [Create directories](../how-to/system/work-with-paths-and-directories.html#create-and-delete-directories) |
+| `EnumerateFiles`, `EnumerateDirectories`, `GetFiles`, `GetDirectories` | One directory at a time | [List a directory](../how-to/system/work-with-paths-and-directories.html#list-a-directory) |
+| `Path.GetFileName`, `GetExtension`, `GetDirectoryName`, `GetPathRoot` | Strings or spans, as in .NET | [Parts of a path](../how-to/system/work-with-paths-and-directories.html#the-parts-of-a-path) |
+| `Path.Combine`, `Join`, `GetFullPath`, `GetRelativePath`, `GetTempPath` | `Combine` and `Join` take two or three parts | [Join paths](../how-to/system/work-with-paths-and-directories.html#join-and-tidy-paths) |
 | `Stream`, `FileStream`, `MemoryStream`, `StreamReader` | The same | [Use streams](../how-to/system/use-streams.html) |
 | `Process.Start` | The same, .NET 11's API | [Start programs](../how-to/system/start-programs.html) |
 | `Environment.GetEnvironmentVariable`, `Exit` | The same | [The environment](../how-to/system/use-the-environment.html) |
@@ -125,8 +123,6 @@ compiles.
   Only an object scope frees them ([Your first port](first-port.html#step-2-free-each-round)).
 - **A Debug build may print `leak:` and `growth:` lines** on standard error, for arenas and scopes
   lost again and again ([Find leaks](../how-to/memory/catch-arena-mistakes.html#find-leaks)).
-- **`Directory.Create`, `Delete` and `Move` return a `FileError`** instead of throwing
-  ([Paths and directories](../how-to/system/work-with-paths-and-directories.html)).
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as
   .NET with `InvariantGlobalization` ([Cultures](../concepts/strings.html#cultures)).
 - **`HashCode` is the same on every run**: zero mode has nothing random at startup to seed it.

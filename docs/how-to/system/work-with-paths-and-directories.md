@@ -13,22 +13,11 @@ lists, moves and deletes directories, and gets or sets the current directory, wh
 directories (see [On each target](read-and-write-files.html#on-each-target)). `samples/Paths.cs` and
 `samples/Directories.cs` run every example below.
 
-Coming from .NET, most of `Path` has the same names. These differ:
-
-| In .NET | Here |
-|---|---|
-| `Path.GetFileName(string)` and the other parts return a `string` | They return a `ReadOnlySpan<char>`, a slice of the path: call `ToString()` for a string |
-| `Path.IsPathRooted`, `Path.GetPathRoot` | `Path.IsRooted`, `Path.GetRoot` |
-| `Path.GetFullPath` also tidies `.` and `..` | `Path.Normalize` tidies from the text alone; `GetFullPath` adds the current directory |
-| `Directory.CreateDirectory` returns a `DirectoryInfo` | `Directory.Create` returns a `FileError` |
-| `Directory.GetFiles`, `EnumerateFiles`, `EnumerateDirectories` give full paths | `Directory.Enumerate` gives entries: a name and its kind |
-| `Directory.Delete`, `Move` and `SetCurrentDirectory` throw | They return a `FileError` |
-| `Path.Join`, `GetTempPath`, `GetRelativePath`, `DirectoryInfo` | not here |
-
 ## The parts of a path
 
-`GetFileName`, `GetFileNameWithoutExtension`, `GetExtension` and `GetDirectoryName` return slices of
-the path you pass, so they allocate nothing:
+With a string path, `GetFileName`, `GetFileNameWithoutExtension`, `GetExtension` and
+`GetDirectoryName` return strings. With a `ReadOnlySpan<char>` they return slices of the input
+and allocate nothing.
 
 <!-- sample: samples/Paths.cs parts -->
 ```csharp
@@ -45,19 +34,20 @@ ReadOnlySpan<char> folder = Path.GetDirectoryName(path); // logs/2026
 
 <!-- sample: samples/Files.fs parts -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// The parts of a path are slices of it: nothing is allocated.
+// A string path gives string results.
 let parts (path: string) =
-    let name = Path.GetFileName(path)                    // today.txt
-    let stem = Path.GetFileNameWithoutExtension(path)    // today
-    let extension = Path.GetExtension(path)              // .txt
-    let folder = Path.GetDirectoryName(path)             // logs/2026
-    name.SequenceEqual("today.txt") && stem.SequenceEqual("today")
-    && extension.SequenceEqual(".txt") && folder.SequenceEqual("logs/2026")
+    let name: string = Path.GetFileName(path)
+    let stem = Path.GetFileNameWithoutExtension(path)
+    let extension = Path.GetExtension(path)
+    let folder = Path.GetDirectoryName(path)
+    name = "today.txt" && stem = "today"
+    && extension = ".txt" && folder = Path.Combine("logs", "2026")
 ```
 
 They follow .NET's `Path`: `GetExtension("archive.tar.gz")` is `.gz`, a name that starts with a dot
-(`.profile`) is all extension, and `GetDirectoryName` of a name on its own is empty. `IsRooted` says
-whether a path starts from a root rather than the current directory, and `GetRoot` returns that root.
+(`.profile`) is all extension, and `GetDirectoryName` of a name on its own is empty. `IsPathRooted` says
+whether a path starts from a root rather than the current directory, and `GetPathRoot` returns that root.
+For a root like `/`, `GetDirectoryName(string)` returns null. The span overload returns an empty span.
 
 `/` separates names everywhere. On Windows, DOS and UEFI `\` does too, and a root can also be a drive
 (`C:\`, or `C:` for that drive's current directory) or a share (`\\server\share\`). On Linux and macOS
@@ -86,9 +76,10 @@ let log = Path.Combine("logs", "today.txt") // logs/today.txt
 let other = Path.Combine("logs", "/tmp/x")   // /tmp/x
 ```
 
-`Combine` takes up to three paths. `TryCombine` writes into a span you give it instead, and returns
-false if the result doesn't fit. `ChangeExtension("a/b.txt", ".md")` swaps the extension, and an empty
-extension removes it.
+`Join` keeps both paths even if the second is rooted. For example, `Path.Join("a", "/b")` is
+`a/b`, while `Path.Combine("a", "/b")` is `/b`. Both take two or three parts. `TryCombine`
+writes into a span and returns false if the result doesn't fit. `ChangeExtension("a/b.txt", ".md")`
+swaps the extension. Pass null to remove it or an empty string to leave a final dot.
 
 `Normalize` tidies a path from its text alone:
 
@@ -112,43 +103,38 @@ A relative path keeps any `..` it can't take away (`../..`), a rooted one stops 
 that ends up empty is `.`. Normalize doesn't look at the disk, so it doesn't know about symbolic links:
 `link/..` may not be where the system would go. `TryNormalize` writes into a span. `GetFullPath`
 combines a relative path with the current directory and normalizes the result. It needs the current
-directory, so it works where directories do.
+directory, so it works where directories do. `GetRelativePath("logs", "logs/today.txt")` gives
+`today.txt`, and `GetRelativePath` returns `.` when both paths name the same place.
+`GetTempPath()` returns the temporary directory with a trailing separator. On Unix it uses
+`TMPDIR` or falls back to `/tmp/`. Check that the directory is accessible on restricted targets.
 
 ## Create and delete directories
 
-`Directory.Create` makes the directory and any missing directories on the way to it. Like every
-function below, it returns a `FileError` instead of ending the program:
+`Directory.CreateDirectory` makes any missing parents and returns a `DirectoryInfo`.
+Its `Name` is the last part, `FullName` is the absolute path, and `Parent` gives the directory above it.
 
 <!-- sample: samples/Directories.cs create -->
 ```csharp
-// Create makes the directories on the way too; one that's already
-// there is fine. Failures come back as a FileError.
-FileError error = Directory.Create("dirs.tmp/logs/2026");
-if (error != FileError.None)
-    Out.Line($"couldn't create it: {(int)error}");
+// Missing parent directories are created too.
+DirectoryInfo logs = Directory.CreateDirectory("dirs.tmp/logs/2026");
 ```
 
 <div class="fs-alt"></div>
 
 <!-- sample: samples/Files.fs create -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Create makes the directories on the way too; one that's already there is
-// fine. Failures come back as a FileError.
-let created = Directory.Create("dirs.tmp/logs/2026")
-if created <> FileError.None then
-    printfn "couldn't create it: %d" (int created)
+// Missing parent directories are created too.
+let logs = Directory.CreateDirectory("dirs.tmp/logs/2026")
 ```
 
-A directory that's already there is fine. If a file has the name, `Create` returns `AlreadyExists`,
-and if a file is in the way (`notes.txt/x`), `NotADirectory`. `Directory.Exists` is true only for a
-directory, and `File.Exists` only for something that isn't one.
-
-`Directory.Delete` removes an empty directory and returns `NotEmpty` for one that isn't:
+Creating an existing directory succeeds. A file in its place causes an `IOException`.
+`Directory.Exists` is true only for directories and `File.Exists` only for files.
+`Directory.Delete` expects an empty directory unless you ask it to delete the contents too.
 
 <!-- sample: samples/Directories.cs delete -->
 ```csharp
 // Delete with recursive: true deletes everything inside first.
-error = Directory.Delete("dirs.tmp", recursive: true);
+Directory.Delete("dirs.tmp", recursive: true);
 ```
 
 <div class="fs-alt"></div>
@@ -156,14 +142,21 @@ error = Directory.Delete("dirs.tmp", recursive: true);
 <!-- sample: samples/Files.fs delete -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 // Delete with recursive = true deletes everything inside first.
-let deleted = Directory.Delete("dirs.tmp", recursive = true)
+Directory.Delete("dirs.tmp", recursive = true)
 ```
 
-With `recursive: true` it deletes everything inside first. It deletes symbolic links inside but doesn't
-follow them, so it never deletes what a link points to. `Directory.Move` moves or renames a directory,
-but only within one file system, and it returns `AlreadyExists` if the new name is taken.
+Recursive deletion removes symbolic links without following them. `Directory.Move` moves or
+renames a directory within one file system. If the new name is taken it throws an `IOException`.
+For error codes, pass a span. For example, `Directory.Delete(path.AsSpan())` returns
+`FileError.NotEmpty` for a nonempty directory. `CreateDirectory`, `Move` and `SetCurrentDirectory`
+also have span overloads.
 
 ## List a directory
+
+`Directory.GetFiles` and `GetDirectories` return arrays of paths. `EnumerateFiles` and
+`EnumerateDirectories` let you read them one at a time. Each path includes the directory you
+passed in. For example, listing `logs` can give `logs/today.txt`. Pass an absolute path to get
+absolute results. These calls list one level. A missing directory throws `DirectoryNotFoundException`.
 
 `Directory.Enumerate` gives a directory's entries to `foreach`, without `.` and `..`, in whatever
 order the system keeps them:
@@ -219,7 +212,7 @@ program starts in `/`, and `./run.sh --wasm` grants it the directory you run it 
 
 Paths work everywhere. Directories, and the `FileError` forms of `File`'s functions, work on Linux,
 macOS, Windows, Android, WebAssembly and the Commander X16. Elsewhere a program that uses them still
-builds, and each call fails with a `FileError`. The list of targets, and what differs on each, is in
+builds, and the span overloads report failure through `FileError`. The list of targets, and what differs on each, is in
 [Read and write files](read-and-write-files.html#on-each-target).
 
 See also: [Read and write files](read-and-write-files.html), and the

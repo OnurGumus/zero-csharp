@@ -152,7 +152,7 @@ public static class Program
     static void OpenFiles(Arena arena)
     {
         // docs:open
-        File file = File.Create(Path);
+        File file = File.Create(Path.AsSpan());
         if (!file.IsOpen)
             return;
         file.Write("0123456789");
@@ -163,7 +163,7 @@ public static class Program
         file.Write("--");
         unsafe { file.Close(); } // SAFETY: file isn't used after this.
 
-        File input = File.OpenRead(Path);
+        File input = File.OpenRead(Path.AsSpan());
         Span<byte> chunk = stackalloc byte[6];
         int count;
         while ((count = input.Read(chunk)) > 0)
@@ -173,14 +173,14 @@ public static class Program
 
         Check("Seek and Write overwrite in place", File.TryReadAllText(arena, Path, out string text) && text == "0123--6789abcdef");
 
-        File again = File.OpenRead(Path);
+        File again = File.OpenRead(Path.AsSpan());
         Check("Position starts at 0", again.Position == 0);
         Check("Seek past the start of the text", again.Seek(10) && again.Read(chunk) == 6 && chunk[0] == (byte)'a');
         Check("Read at the end gives 0", again.Read(chunk) == 0);
         Check("Length doesn't move the position", again.Length == 16 && again.Position == 16);
         unsafe { again.Close(); } // SAFETY: again isn't used after this.
 
-        File appended = File.OpenAppend(Path);
+        File appended = File.OpenAppend(Path.AsSpan());
         Check("OpenAppend writes at the end", appended.Write("!") && appended.Length == 17);
         unsafe { appended.Close(); } // SAFETY: appended isn't used after this.
         Section("open files");
@@ -188,14 +188,14 @@ public static class Program
 
     static void Missing(Arena arena)
     {
-        Check("Delete", File.Delete(Path));
+        Check("Delete", File.Delete(Path.AsSpan()));
         Check("deleted: Exists is false", !File.Exists(Path));
-        Check("deleted: can't be deleted again", !File.Delete(Path));
-        File missing = File.OpenRead(Path);
+        Check("deleted: can't be deleted again", !File.Delete(Path.AsSpan()));
+        File missing = File.OpenRead(Path.AsSpan());
         Check("OpenRead of a missing file isn't open", !missing.IsOpen);
         Check("reading a file that isn't open", missing.Read(stackalloc byte[4]) == 0 && missing.Position == -1 && missing.Length == -1);
         Check("TryReadAllText of a missing file", !File.TryReadAllText(arena, Path, out string none) && none == null);
-        Check("an empty path", !File.OpenRead("").IsOpen && !File.Exists(""));
+        Check("an empty path", !File.OpenRead("".AsSpan()).IsOpen && !File.Exists(""));
         Section("missing files");
     }
 }

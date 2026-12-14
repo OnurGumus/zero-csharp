@@ -5,7 +5,7 @@
 //   string text = File.ReadAllText("notes.txt");
 //   if (File.TryReadAllText(arena, "notes.txt", out string inArena)) ...
 //
-//   File log = File.OpenAppend("log.txt");
+//   File log = File.OpenAppend("log.txt", out FileError error);
 //   if (log.IsOpen)
 //   {
 //       log.Write("started\n");
@@ -13,12 +13,8 @@
 //   }
 //
 // Text is UTF-8 on disk and UTF-16 in a string, as with Out and In. Paths are
-// passed to the system as UTF-8. ReadAllText, ReadAllBytes, ReadAllLines,
-// WriteAllText, WriteAllBytes and AppendAllText are .NET's: they throw what
-// .NET throws when they fail. Nothing else here fails the program: a file
-// that can't be opened, read or written shows up as a false (the Try forms
-// of those six) or a 0, or, from the functions that return one, a FileError
-// saying why.
+// passed to the system as UTF-8. String paths select the throwing .NET
+// operations. Pass a span or an out FileError for the low-level handle.
 //
 // Copy, Move, Remove, GetInfo, CreateNew and the FileError forms of the open
 // functions work on Linux, macOS, Windows, WebAssembly and the Commander X16;
@@ -33,7 +29,10 @@
 // On DOS, names are 8.3. Under wasmtime, a program sees only the directories
 // it is given with --dir.
 
+#nullable enable annotations
 using System;
+using System.Diagnostics.Contracts;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.Mos;
@@ -75,6 +74,21 @@ public partial struct File
 
     // The C library's FILE*, for lib/FileAsync.cs's threads.
     internal nint Handle => _stream;
+
+    /// <summary>Opens a read-only stream over an existing file.</summary>
+    public static FileStream OpenRead(string path)
+        => new FileStream(CheckPath(path), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    /// <summary>Creates or truncates a file and opens it for reading and writing.</summary>
+    public static FileStream Create(string path) => Create(path, 4096);
+
+    /// <summary>Creates a read/write stream with the given buffer size.</summary>
+    public static FileStream Create(string path, int bufferSize)
+        => new FileStream(CheckPath(path), FileMode.Create, FileAccess.ReadWrite, FileShare.None, bufferSize);
+
+    /// <summary>Opens a write-only stream at the end, creating the file if necessary.</summary>
+    public static FileStream OpenAppend(string path)
+        => new FileStream(CheckPath(path), FileMode.Append, FileAccess.Write, FileShare.Read);
 
     /// <summary>Opens an existing file for reading. IsOpen is false if it can't be opened.</summary>
     public static File OpenRead(ReadOnlySpan<char> path) => Open(path, 'r');
@@ -337,15 +351,16 @@ public partial struct File
     // ---- whole files ----------------------------------------------------------
 
     /// <summary>
-    /// Whether a file exists at the path: not a directory (following symbolic
-    /// links). On DOS, UEFI and microcontrollers, whether it can be opened for
+    /// Whether the path names a file or dangling link. A link to a directory
+    /// counts as a directory. On DOS, UEFI and microcontrollers, whether it can be opened for
     /// reading.
     /// </summary>
     public static bool Exists(ReadOnlySpan<char> path)
     {
         if (FileSystem.HasCalls)
-            return FileSystem.Stat(path, true, out FileSystem.Status status) == FileError.None
-                && (status.Mode & FileSystem.TypeMask) != FileSystem.TypeDirectory;
+            return !path.IsEmpty && !Path.IsSeparator(path[^1])
+                && FileSystem.EntryStatus(path, out FileSystem.Status status) == FileError.None
+                && !status.IsDirectory;
         File file = OpenRead(path);
         if (!file.IsOpen)
             return false;
@@ -376,16 +391,56 @@ public partial struct File
     /// What the system knows about the file or directory: its length, kind and
     /// when it was last written (following symbolic links).
     /// </summary>
-    public static FileError GetInfo(ReadOnlySpan<char> path, out FileInfo info)
+    public static FileError GetInfo(ReadOnlySpan<char> path, out FileStatus info)
     {
         FileError error = FileSystem.Stat(path, true, out FileSystem.Status status);
-        info = error != FileError.None ? default : new FileInfo
+        info = error != FileError.None ? default : new FileStatus
         {
             Length = status.Size,
             IsDirectory = (status.Mode & FileSystem.TypeMask) == FileSystem.TypeDirectory,
-            LastWriteUnixMilliseconds = status.UnixMilliseconds,
+            LastWriteUnixMilliseconds = Clock.FloorDivide(status.UnixTicks, TimeSpan.TicksPerMillisecond),
         };
         return error;
+    }
+
+    /// <summary>Moves a file without replacing an existing file.</summary>
+    public static void Move(string sourceFileName, string destFileName)
+        => Move(sourceFileName, destFileName, false);
+
+    /// <summary>Moves a file, optionally replacing the destination.</summary>
+    public static void Move(string sourceFileName, string destFileName, bool overwrite)
+        => Transfer(sourceFileName, destFileName, overwrite, true);
+
+    /// <summary>Copies a file without replacing an existing file.</summary>
+    public static void Copy(string sourceFileName, string destFileName)
+        => Copy(sourceFileName, destFileName, false);
+
+    /// <summary>Copies a file, optionally replacing the destination.</summary>
+    public static void Copy(string sourceFileName, string destFileName, bool overwrite)
+        => Transfer(sourceFileName, destFileName, overwrite, false);
+
+    static void Transfer(string sourceFileName, string destFileName, bool overwrite, bool move)
+    {
+        Contract.Requires(!string.IsNullOrEmpty(sourceFileName));
+        Contract.Requires(!string.IsNullOrEmpty(destFileName));
+        ArgumentException.ThrowIfNullOrEmpty(sourceFileName);
+        ArgumentException.ThrowIfNullOrEmpty(destFileName);
+        string from = CheckPath(sourceFileName);
+        string to = CheckPath(destFileName);
+        if (move && !Exists(from))
+            throw Missing(from);
+        if (move && from == to)
+            return;
+        FileError error = move ? Move(from.AsSpan(), to, overwrite) : Copy(from.AsSpan(), to, overwrite);
+        if (error != FileError.None)
+        {
+            if (!move && error == FileError.AlreadyExists && overwrite)
+                throw new IOException(string.Concat("The process cannot access the file '", to, "' because it is being used by another process."));
+            if (!move && Directory.Exists(to) && Exists(from))
+                throw new IOException(string.Concat("The target file '", to, "' is a directory, not a file."));
+            bool destination = error == FileError.AlreadyExists || Exists(from);
+            throw Failure(destination ? to : from, error, destination);
+        }
     }
 
     /// <summary>
@@ -402,7 +457,10 @@ public partial struct File
             return FileError.IsADirectory;
         if (FileSystem.Stat(to, false, out FileSystem.Status existing) == FileError.None)
         {
-            if (!overwrite)
+            // Unix rename permits two names for the same inode, including
+            // a case-only rename. Compare the links themselves, unlike Copy.
+            if (!overwrite && (OperatingSystem.IsWindows() ? !FileSystem.CaseRename(from, to)
+                : Mos6502.IsProcessor || !FileSystem.SameFile(from, to, follow: false)))
                 return FileError.AlreadyExists;
             if ((existing.Mode & FileSystem.TypeMask) == FileSystem.TypeDirectory)
                 return FileError.IsADirectory;
@@ -424,7 +482,16 @@ public partial struct File
         File source = OpenRead(from, out FileError error);
         if (!source.IsOpen)
             return error;
-        File target = Open(to, 'w', !overwrite, out error);
+        File target;
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsAndroid())
+            target = UnixCopy.OpenTarget(source._stream, to, overwrite, out error);
+        else if (overwrite && (from.SequenceEqual(to) || (!Mos6502.IsProcessor && FileSystem.SameFile(from, to, follow: true))))
+        {
+            error = FileError.AlreadyExists;
+            target = default;
+        }
+        else
+            target = Open(to, 'w', !overwrite, out error);
         if (!target.IsOpen)
         {
             unsafe { source.Close(); } // SAFETY: local, not used again.
@@ -432,8 +499,7 @@ public partial struct File
         }
         Span<byte> chunk = stackalloc byte[FileSystem.ChunkBytes];
         int n;
-        FileSystem.ClearError();
-        while ((n = source.Read(chunk)) > 0)
+        while ((n = ReadChecked(source, chunk)) > 0)
         {
             if (target.Write(chunk.Slice(0, n)) != n)
             {
@@ -441,6 +507,8 @@ public partial struct File
                 break;
             }
         }
+        if (n < 0)
+            error = FileSystem.LastError();
         unsafe
         {
             // SAFETY: both are local and not used again. fclose writes out
@@ -451,6 +519,78 @@ public partial struct File
                 error = FileSystem.LastError();
         }
         return error;
+    }
+
+    static class UnixCopy
+    {
+        [DllImport("libc")] static unsafe extern int fileno(nint stream);
+        [DllImport("libc")] static unsafe extern int __fxstat64(int version, int fd, byte* stat);
+        [DllImport("libc")] static unsafe extern int open64(byte* path, int flags, uint mode);
+        [DllImport("libc")] static unsafe extern nint fdopen(int fd, byte* mode);
+        [DllImport("libc")] static unsafe extern int ftruncate(int fd, long size);
+        [DllImport("libc")] static unsafe extern int fchmod(int fd, uint mode);
+        [DllImport("libc")] static unsafe extern int close(int fd);
+
+        // fopen("w") truncates before we can compare identities and creates
+        // private files with the process's default permissions. Use the opened
+        // source's mode from the start, even when Move falls back to Copy.
+        internal static File OpenTarget(nint source, ReadOnlySpan<char> to, bool overwrite, out FileError error)
+        {
+            Span<byte> name = stackalloc byte[FileSystem.PathRoom(to)];
+            if (FileSystem.ToC(to, name) < 0)
+            {
+                error = FileError.InvalidPath;
+                return default;
+            }
+            bool mac = OperatingSystem.IsMacOS();
+            int flags = 1 | (mac ? 0x1000200 : 0x80040); // O_WRONLY | O_CREAT | O_CLOEXEC
+            if (!overwrite) flags |= mac ? 0x800 : 0x80; // O_EXCL
+            int version = FileSystem.System == SystemKind.LinuxX64 ? 1 : 0;
+            int modeAt = version == 1 ? 24 : 16;
+            unsafe
+            {
+                // SAFETY: both buffers hold any stat layout (FileSystem.Stat).
+                // The names are terminated. Only fdopen takes ownership of fd.
+                byte* src = stackalloc byte[256];
+                byte* dst = stackalloc byte[256];
+                if (__fxstat64(version, fileno(source), src) != 0)
+                {
+                    error = FileSystem.LastError();
+                    return default;
+                }
+                uint permissions = *(uint*)(src + modeAt) & 0x1ff; // rwx for user, group and other
+                int fd;
+                fixed (byte* n = name)
+                    fd = open64(n, flags, permissions);
+                if (fd < 0)
+                {
+                    error = FileSystem.LastError();
+                    return default;
+                }
+                if (__fxstat64(version, fd, dst) != 0)
+                    error = FileSystem.LastError();
+                else if (*(ulong*)src == *(ulong*)dst && *(ulong*)(src + 8) == *(ulong*)(dst + 8))
+                    error = FileError.AlreadyExists;
+                else if ((*(uint*)(dst + modeAt) & FileSystem.TypeMask) == FileSystem.TypeFile
+                    && ((overwrite && ftruncate(fd, 0) != 0) || fchmod(fd, permissions) != 0))
+                    error = FileSystem.LastError();
+                else
+                {
+                    fixed (byte* mode = "w\0"u8)
+                    {
+                        nint stream = fdopen(fd, mode);
+                        if (stream != 0)
+                        {
+                            error = FileError.None;
+                            return new File { _stream = stream, _ticket = Catch.Opened(stream, &CloseHandle) };
+                        }
+                    }
+                    error = FileSystem.LastError();
+                }
+                close(fd);
+                return default;
+            }
+        }
     }
 
     /// <summary>Deletes a file, saying why it couldn't: NotFound, AccessDenied, IsADirectory...</summary>
@@ -495,6 +635,27 @@ public partial struct File
         }
         crossDevice = FileSystem.LastErrorIsCrossDevice();
         return FileSystem.LastError();
+    }
+
+    /// <summary>Deletes a file. A missing file in an existing directory is fine.</summary>
+    public static void Delete(string path)
+    {
+        string full = CheckPath(path);
+        if (!FileSystem.HasCalls)
+        {
+            if (!Delete(full.AsSpan()) && Exists(full))
+                throw Failure(full, FileError.Other, true);
+            return;
+        }
+        FileError error = Remove(full);
+        if (error == FileError.NotFound)
+        {
+            ReadOnlySpan<char> parent = Path.GetDirectoryName(full.AsSpan());
+            if (parent.IsEmpty || Directory.Exists(parent))
+                return;
+        }
+        if (error != FileError.None)
+            throw Failure(full, error, true);
     }
 
     /// <summary>Deletes a file. Returns false if it couldn't, for example because it doesn't exist.</summary>
@@ -727,6 +888,8 @@ public partial struct File
     /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
     public static void WriteAllBytes(string path, byte[] bytes)
     {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(bytes != null);
         CheckPath(path); // as .NET: the path's checks come first
         if (bytes == null)
             throw new ArgumentNullException(nameof(bytes));
@@ -785,12 +948,14 @@ public partial struct File
     // opens: "missing/../out.tmp" is out.tmp, whether missing is there or not.
     // Where there's no current directory (DOS, UEFI, microcontrollers), the
     // path as it is.
-    static string CheckPath(string path)
+    internal static string CheckPath(string path)
     {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));
-        return FullPaths ? Path.GetFullPath(path) : path;
+        return FullPaths ? Path.GetFullPath(path.AsSpan()) : path;
     }
 
     // Whether paths are made full, as .NET does. Not on the Commander X16:
@@ -893,11 +1058,14 @@ public partial struct File
         throw new System.IO.IOException("The file is too long. This operation is currently limited to supporting files less than 2 gigabytes in size.");
     }
 
+    internal static FileNotFoundException Missing(string full)
+        => new FileNotFoundException(string.Concat("Could not find file '", full, "'."), full);
+
     // The exception .NET throws for a file that couldn't be opened or
     // written, with the full path in its message. Where the system gives no
     // reason (DOS, UEFI, microcontrollers), a file that isn't there is taken
     // to be the reason when reading.
-    static Exception Failure(string path, FileError error, bool creating)
+    internal static Exception Failure(string path, FileError error, bool creating)
     {
         bool hasCalls = FileSystem.HasCalls;
         string full = FullPaths ? Path.GetFullPath(path) : path;
@@ -909,9 +1077,9 @@ public partial struct File
                 // As .NET: the file is to blame only if its directory is there.
                 if (!creating)
                 {
-                    ReadOnlySpan<char> directory = Path.GetDirectoryName(full);
+                    ReadOnlySpan<char> directory = Path.GetDirectoryName(full.AsSpan());
                     if (!hasCalls || directory.IsEmpty || Directory.Exists(directory))
-                        return new System.IO.FileNotFoundException(string.Concat("Could not find file '", full, "'."), full);
+                        return Missing(full);
                 }
                 return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
             case FileError.NotADirectory:
@@ -927,6 +1095,8 @@ public partial struct File
                 if (FileSystem.System == SystemKind.Windows)
                     return new System.IO.IOException(string.Concat("The filename, directory name, or volume label syntax is incorrect. : '", full, "'"));
                 return new System.IO.IOException(string.Concat("The path '", full, "' isn't valid."));
+            case FileError.NotEmpty:
+                return new IOException(string.Concat("Directory not empty : '", full, "'"));
             case FileError.AlreadyExists:
                 return new System.IO.IOException(string.Concat("The file '", full, "' already exists."));
             case FileError.NoSpace:
@@ -969,7 +1139,7 @@ public partial struct File
 }
 
 /// <summary>What File.GetInfo says about a file or directory.</summary>
-public struct FileInfo
+public struct FileStatus
 {
     /// <summary>The file's length in bytes.</summary>
     public long Length;

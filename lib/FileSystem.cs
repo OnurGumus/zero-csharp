@@ -18,6 +18,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Mos;
 
 /// <summary>Why a file or directory operation failed, or None.</summary>
 public enum FileError
@@ -291,7 +292,8 @@ static class FileSystem
     {
         public uint Mode;
         public long Size;
-        public long UnixMilliseconds;
+        public long UnixTicks;
+        public bool IsDirectory => (Mode & TypeMask) == TypeDirectory;
     }
 
     internal const uint TypeMask = 0xF000, TypeDirectory = 0x4000, TypeFile = 0x8000, TypeLink = 0xA000;
@@ -320,7 +322,7 @@ static class FileSystem
                 }
                 status.Mode = *(uint*)(b + (x64 ? 24 : 16));
                 status.Size = *(long*)(b + 48);
-                status.UnixMilliseconds = *(long*)(b + 88) * 1000 + *(long*)(b + 96) / 1_000_000;
+                status.UnixTicks = *(long*)(b + 88) * TimeSpan.TicksPerSecond + *(long*)(b + 96) / 100;
             }
         }
         return FileError.None;
@@ -340,6 +342,56 @@ static class FileSystem
             fixed (byte* n = name)
                 return Stat(n, follow, out status);
         }
+    }
+
+    // FileInfo reports a link's own size and timestamp. Follow it only to
+    // classify a link to a directory. A dangling link still names a file.
+    internal static FileError EntryStatus(ReadOnlySpan<char> path, out Status status)
+    {
+        FileError error = Stat(path, false, out status);
+        if (error == FileError.None && (status.Mode & TypeMask) == TypeLink
+            && Stat(path, true, out Status target) == FileError.None && target.IsDirectory)
+            status.Mode = target.Mode;
+        return error;
+    }
+
+    // On case-sensitive volumes both spellings can exist independently.
+    internal static bool CaseRename(ReadOnlySpan<char> from, ReadOnlySpan<char> to)
+        => !Mos6502.IsProcessor
+            && !from.SequenceEqual(to) && from.Equals(to, StringComparison.OrdinalIgnoreCase)
+            && SameFile(from, to, follow: false);
+
+    // Two different paths can name the same file. Check before Copy opens
+    // its target with "w", which would truncate the source too. Keep this
+    // separate from Status so ordinary stat calls never need a Windows handle.
+    internal static bool SameFile(ReadOnlySpan<char> from, ReadOnlySpan<char> to, bool follow)
+        => Identity(to, follow, out ulong device, out ulong number)
+            && Identity(from, follow, out ulong otherDevice, out ulong otherNumber)
+            && device == otherDevice && number == otherNumber;
+
+    static bool Identity(ReadOnlySpan<char> path, bool follow, out ulong device, out ulong number)
+    {
+        device = number = 0;
+        Span<byte> name = stackalloc byte[PathRoom(path)];
+        if (ToC(path, name) < 0)
+            return false;
+        Span<byte> buffer = stackalloc byte[256];
+        // glibc x64 uses version 1. On Windows 1 requests the file ID.
+        int version = System == SystemKind.LinuxX64 || System == SystemKind.Windows ? 1 : 0;
+        unsafe
+        {
+            // SAFETY: name is terminated. Both glibc layouts put st_dev
+            // and st_ino in the first 16 bytes of their stat buffer.
+            fixed (byte* n = name)
+            fixed (byte* b = buffer)
+            {
+                if ((follow ? __xstat64(version, n, b) : __lxstat64(version, n, b)) != 0)
+                    return false;
+                device = *(ulong*)b;
+                number = *(ulong*)(b + 8);
+            }
+        }
+        return true;
     }
 
     // ---- directory entries ----------------------------------------------------

@@ -368,22 +368,50 @@ static int stat_windows(const char *path, unsigned char *out, int follow)
     *(i64 *)(out + 48) = (i64)(((u64)data.size_high << 32) | data.size_low);
     // 100-nanosecond intervals since 1601 to seconds and nanoseconds since 1970.
     u64 ticks = ((u64)data.written.high << 32) | data.written.low;
-    u64 since1970 = ticks - 116444736000000000ull;
+    i64 since1970 = (i64)ticks - 116444736000000000ll;
     *(i64 *)(out + 88) = (i64)(since1970 / 10000000);
     *(i64 *)(out + 96) = (i64)(since1970 % 10000000 * 100);
     return 0;
 }
 
+IMPORT Handle CreateFileW(const wchar *name, u32 access, u32 share, void *security, u32 creation, u32 flags, Handle model);
+typedef struct {
+    u32 attributes;
+    FileTime created, accessed, written;
+    u32 volume, size_high, size_low, links, index_high, index_low;
+} FileInformation; // BY_HANDLE_FILE_INFORMATION
+IMPORT int GetFileInformationByHandle(Handle file, FileInformation *info);
+
+// Open directories as well as files. For rename compare the directory
+// entries themselves, for copy compare the files they point to.
+static int file_identity(const char *path, unsigned char *out, int follow)
+{
+    u32 flags = 0x02000000; // FILE_FLAG_BACKUP_SEMANTICS
+    if (!follow) flags |= 0x00200000; // FILE_FLAG_OPEN_REPARSE_POINT
+    wchar wide[MaxPath];
+    if (!widen(path, wide))
+        return -1;
+    Handle file = CreateFileW(wide, 0, 7, 0, 3, flags, 0);
+    if (file == INVALID_HANDLE_VALUE)
+        return set_errno_from_win32();
+    FileInformation info;
+    int result = GetFileInformationByHandle(file, &info) ? 0 : set_errno_from_win32();
+    CloseHandle(file);
+    if (result == 0) {
+        *(u64 *)out = info.volume;
+        *(u64 *)(out + 8) = ((u64)info.index_high << 32) | info.index_low;
+    }
+    return result;
+}
+
 int __xstat64(int version, const char *path, unsigned char *out)
 {
-    (void)version;
-    return stat_windows(path, out, 1);
+    return version == 1 ? file_identity(path, out, 1) : stat_windows(path, out, 1);
 }
 
 int __lxstat64(int version, const char *path, unsigned char *out)
 {
-    (void)version;
-    return stat_windows(path, out, 0);
+    return version == 1 ? file_identity(path, out, 0) : stat_windows(path, out, 0);
 }
 
 // A directory being read: FindFirstFileW's handle, the entry it found first,
@@ -1575,7 +1603,6 @@ int __wrap_gethostname(char *name, unsigned long long length)
 
 IMPORT int CreatePipe(Handle *read, Handle *write, void *security, u32 size);
 IMPORT int PeekNamedPipe(Handle pipe, void *buffer, u32 size, u32 *read, u32 *available, u32 *left);
-IMPORT Handle CreateFileW(const wchar *name, u32 access, u32 share, void *security, u32 creation, u32 flags, Handle model);
 IMPORT Handle GetCurrentProcess(void);
 IMPORT int DuplicateHandle(Handle fromProcess, Handle from, Handle toProcess, Handle *to, u32 access, int inherit, u32 options);
 IMPORT int CreateProcessW(const wchar *application, wchar *commandLine, void *processSecurity, void *threadSecurity,

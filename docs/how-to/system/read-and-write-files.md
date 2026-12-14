@@ -12,14 +12,6 @@ big to read at once, an open file is read and written piece by piece. `lib/File.
 every target but the C64. Text is UTF-8 on disk and UTF-16 in a string, as with `Console` and `In`.
 `samples/Files.cs` runs every example below.
 
-Coming from .NET, the whole-file calls are the same. Three things are not:
-
-| In .NET | Here |
-|---|---|
-| `File.OpenRead`, `Create` and `OpenAppend` return a `FileStream` | They return a `File`: a small handle with `Read`, `Write`, `Seek` and `Close` that doesn't throw ([An open file](#an-open-file)). For a `FileStream`, write `new FileStream(...)` ([Use streams](use-streams.html)) |
-| `new FileInfo(path)`, a class with many members | `File.GetInfo(path, out FileInfo info)`, a struct of three fields: `Length`, `IsDirectory`, `LastWriteUnixMilliseconds` |
-| `File.Copy` and `File.Move` throw; `File.Delete` returns nothing | `Copy` and `Move` return a `FileError`, and `Delete` returns false when it couldn't ([Copy, move and look at a file](#copy-move-and-look-at-a-file)) |
-
 ## A whole file at once
 
 `File` has .NET's calls for a whole file, with .NET's names and answers: `WriteAllText` replaces a
@@ -93,13 +85,16 @@ Bytes that aren't UTF-8 read as U+FFFD, the replacement character, as they do wi
 
 ## An open file
 
-`File.Create`, `File.OpenRead` and `File.OpenAppend` return a `File`, a handle like `Arena`: one
-pointer, and copies share the file. `Read` fills a span you provide, so a large file can be read in
-pieces without allocating:
+With a string path, `File.Create` returns a read/write `FileStream` and `File.OpenRead` a
+read-only one. `File.OpenAppend` is a convenience for opening a write-only stream at the end.
+Use `using` in C# or `use` in F# to close the [stream](use-streams.html) and flush its buffer.
+
+For a lightweight handle, pass a span instead. A `File` handle shares its open file with every
+copy. `Read` fills a span you provide, so you can read a large file in pieces without allocating.
 
 <!-- sample: samples/Files.cs open -->
 ```csharp
-File file = File.Create(Path);
+File file = File.Create(Path.AsSpan());
 if (!file.IsOpen)
     return;
 file.Write("0123456789");
@@ -110,7 +105,7 @@ file.Seek(4);
 file.Write("--");
 unsafe { file.Close(); } // SAFETY: file isn't used after this.
 
-File input = File.OpenRead(Path);
+File input = File.OpenRead(Path.AsSpan());
 Span<byte> chunk = stackalloc byte[6];
 int count;
 while ((count = input.Read(chunk)) > 0)
@@ -125,7 +120,7 @@ unsafe { input.Close(); } // SAFETY: input isn't used after this.
 // A file is a handle to close: [<Safety>] says why nothing uses it after.
 [<Safety "file isn't used after Close">]
 let writeDigits () =
-    let file = File.Create(Name)
+    let file = File.Create(Name.AsSpan())
     if file.IsOpen then
         file.Write("0123456789") |> ignore
         file.Write(ReadOnlySpan<byte>("abcdef"B)) |> ignore
@@ -136,7 +131,7 @@ let writeDigits () =
 
 [<Safety "input isn't used after Close">]
 let readInChunks () =
-    let input = File.OpenRead(Name)
+    let input = File.OpenRead(Name.AsSpan())
     let chunk: byte[] = Array.zeroCreate 6
     let mutable count = input.Read(Span<byte>(chunk))
     while count > 0 do
@@ -218,8 +213,9 @@ Some things differ from .NET:
 
 ## When something goes wrong
 
-Apart from .NET's whole-file calls above, nothing in `File` ends the program. A file that can't be
-opened gives a handle whose `IsOpen` is false, and every method on it does nothing: `Read` returns 0,
+The string overloads throw on failure. `File.Delete` succeeds if the file is already gone
+and the parent directory exists. The span overload returns false when it cannot delete a file.
+A handle that couldn't open a file has `IsOpen` set to false. `Read` returns 0 and
 `Position` and `Length` return -1. The `Try` whole-file functions return false.
 
 To find out why, use the forms that return a `FileError`: `None`, `NotFound`, `AccessDenied`,
@@ -228,7 +224,7 @@ To find out why, use the forms that return a `FileError`: `None`, `NotFound`, `A
 <!-- sample: samples/Directories.cs errors -->
 ```csharp
 // OpenRead, Create and OpenAppend can say why they failed.
-File file = File.OpenRead("dirs.tmp/none", out error);
+File file = File.OpenRead("dirs.tmp/none", out FileError error);
 // file.IsOpen is false, and error is FileError.NotFound
 ```
 
@@ -255,9 +251,7 @@ already there unless you pass `overwrite: true`:
 <!-- sample: samples/Directories.cs copy-move -->
 ```csharp
 // Copy and Move refuse to replace a file unless told to overwrite.
-error = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
-FileError again = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
-// again is FileError.AlreadyExists
+File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
 File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt");
 ```
 
@@ -266,37 +260,36 @@ File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt");
 <!-- sample: samples/Files.fs copy-move -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 // Copy and Move refuse to replace a file unless told to overwrite.
-let copied = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
-let again = File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
-// again is FileError.AlreadyExists
-File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt") |> ignore
+File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
+File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt")
 ```
 
 `Move` renames when it can. Between file systems, where a rename can't go, it copies the file and then
-deletes the original. `File.GetInfo` returns a file's length, whether it's a directory, and when it was
-last written:
+deletes the original. The span overloads return a `FileError`.
+
+Construct a `FileInfo` to check a file's size or last write time. `Exists` is false for a missing
+file, and reading its `Length` throws `FileNotFoundException`. Call `Refresh()` to pick up changes
+after the first read.
 
 <!-- sample: samples/Directories.cs info -->
 ```csharp
-// GetInfo: a file's length, whether it's a directory, and when it was
-// last written (milliseconds since 1970, as Clock.UnixMilliseconds).
-File.GetInfo("dirs.tmp/notes.txt", out FileInfo info);
-long age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds;
+var info = new FileInfo("dirs.tmp/notes.txt");
+long bytes = info.Length;
+DateTime written = info.LastWriteTimeUtc;
 ```
 
 <div class="fs-alt"></div>
 
 <!-- sample: samples/Files.fs info -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// GetInfo: a file's length, whether it's a directory, and when it was last
-// written (milliseconds since 1970, as Clock.UnixMilliseconds).
-let mutable info = FileInfo()
-File.GetInfo("dirs.tmp/notes.txt", &info) |> ignore
-let age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds
+let info = FileInfo("dirs.tmp/notes.txt")
+let bytes = info.Length
+let written = info.LastWriteTimeUtc
 ```
 
-The error codes, `Copy`, `Move` and `GetInfo` work where directories do (see
-[On each target](#on-each-target)).
+For a snapshot without allocating an object, `File.GetInfo(path, out FileStatus status)` returns a
+`FileError` and fills in `Length`, `IsDirectory` and `LastWriteUnixMilliseconds`. Metadata,
+`Copy` and `Move` work where directories do.
 
 ## On each target
 

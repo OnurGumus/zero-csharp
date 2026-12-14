@@ -225,6 +225,9 @@ static int to_glibc_stat(int result, const struct stat *st, unsigned char *out)
                   : S_ISREG(st->st_mode) ? 0x8000 : 0;
     long long size = st->st_size, seconds = st->st_mtim.tv_sec, nanoseconds = st->st_mtim.tv_nsec;
     memset(out, 0, 128);
+    unsigned long long device = st->st_dev, number = st->st_ino;
+    memcpy(out, &device, 8);
+    memcpy(out + 8, &number, 8);
     memcpy(out + 16, &mode, 4);
     memcpy(out + 48, &size, 8);
     memcpy(out + 88, &seconds, 8);

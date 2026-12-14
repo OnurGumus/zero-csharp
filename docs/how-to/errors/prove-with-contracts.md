@@ -353,6 +353,20 @@ taken as not null, since F# can't make them null (but with `Unchecked.defaultof`
 - **The rest of the program.** Only what a spec or a contract reaches is proved, and only against
   what it says. A contract that says too little proves too little.
 
+## Check the size of a joined path
+
+`Path.Join` allocates one string for up to three parts. The length calculation
+must include the separators it inserts and reject lengths that would overflow.
+`PathBounds.JoinedLength` requires nonnegative lengths and promises the exact
+length or `-1` if the string would be too long. `PathJoinFits` checks two
+successive calls against a 64-bit sum for every nonnegative combination of
+three `int` lengths and both separator decisions. It also verifies that the
+calculation allocates nothing.
+
+```bash
+scripts/prove/check.sh PathJoinFits
+```
+
 ## Prove the optional libraries' size checks
 
 A ZIP writer can start at a position supplied by a stream. Adding the next
