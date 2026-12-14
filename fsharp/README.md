@@ -32,6 +32,13 @@ Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/
 2. The SDK reads the entry point from the IL (an `[<EntryPoint>]` function, or the `main@` fsc makes for top-level code) and writes a C# `Main` that calls it through `[UnsafeAccessor]`. For a native library it writes a C# export for each `[<UnmanagedCallersOnly(EntryPoint = ...)>]` F# function instead.
 3. bflat compiles that C# with the F# IL, FSharp.Core and the libraries as references, into one native program, as for C#.
 
+WebAssembly (`ZeroTarget=wasm`) skips steps 2 and 3. NativeAOT-LLVM takes the executable
+assembly from fsc directly. For a page module (`ZeroWasmModule=page`), it looks in that
+assembly for `[<UnmanagedCallersOnly(EntryPoint = ...)>]` exports. A C# entry wrapper
+would put the F# callbacks in a referenced assembly and leave them out of the module.
+`sdk/test/run.sh fsharp_wasm` runs both F# entry point forms under wasmtime and checks
+`samples/ZeroCounter.fs` with the same DOM tests as the C# counter when Node is available.
+
 A C# zero project can reference an F# zero library through a project or a NuGet
 package. When a resolved library references FSharp.Core, the SDK supplies zero's
 F# assemblies to the C# compiler, bflat and NativeAOT-LLVM. This also lets C#

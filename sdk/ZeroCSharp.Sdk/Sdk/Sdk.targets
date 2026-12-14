@@ -751,11 +751,13 @@
            quarter squares, about 700 cycles instead of 1,100 (c64/runtime.c,
            __mulsi3). -->
       <_ZeroC64LinkOptions Condition="'$(ZeroC64FastMultiply)' == 'true' and '$(ZeroTarget)' == 'c64'">$(_ZeroC64LinkOptions) --fast-multiply</_ZeroC64LinkOptions>
+      <!-- WASI commands and page modules share an output path. -->
+      <_ZeroWasmOptions Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroWasmModule)</_ZeroWasmOptions>
       <ZeroBitcodeOptionsFile>$(ZeroBitcodeDir)options</ZeroBitcodeOptionsFile>
     </PropertyGroup>
     <MakeDir Directories="$(ZeroBitcodeDir)" />
     <!-- The feature switches too: turning one on compiles again. -->
-    <WriteLinesToFile File="$(ZeroBitcodeOptionsFile)" Lines="$(_ZeroC64LinkOptions);$(_ZeroArmLinkOptions);$(_ZeroIlcFeatures)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(ZeroBitcodeOptionsFile)" Lines="$(_ZeroC64LinkOptions);$(_ZeroArmLinkOptions);$(_ZeroIlcFeatures);$(_ZeroWasmOptions)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <!-- The link's options, which list every source of the project's own:
          zero-bitcode reads them from this file (@FILE), past cmd.exe's 8191
          characters. -->
@@ -891,7 +893,7 @@
   -->
   <Target Name="ZeroWasmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm'"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
     <Error Condition="'$(ZeroWasmModule)' != '' and '$(ZeroWasmModule)' != 'page'"
@@ -902,12 +904,16 @@
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
       <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <!-- NativeAOT-LLVM can use fsc's executable directly. For a page it
+           finds exports only in the input assembly. The usual C# wrapper
+           contains Main but none of the F# callbacks. -->
+      <ZeroBitcodeIl Condition="'$(ZeroLanguage)' == 'FSharp'">@(IntermediateAssembly->'%(FullPath)')</ZeroBitcodeIl>
       <_ZeroWasmPage Condition="'$(ZeroWasmModule)' == 'page'">--page</_ZeroWasmPage>
     </PropertyGroup>
-    <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
+    <Exec Condition="'$(ZeroLanguage)' == 'CSharp' and '$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
-    <Message Text="bflat arguments: $(ZeroNativeArgs)" />
-    <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
+    <Message Condition="'$(ZeroLanguage)' == 'CSharp'" Text="bflat arguments: $(ZeroNativeArgs)" />
+    <Exec Condition="'$(ZeroLanguage)' == 'CSharp'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
@@ -1406,8 +1412,9 @@
       <_ZeroFrameworkPath Include="@(Reference->'%(FullPath)')" Condition="'%(Reference.ZeroFramework)' == 'true'" />
       <ZeroLibraryReference Include="@(ReferencePath)" Exclude="@(_ZeroFrameworkPath)" />
       <!-- NativeAOT-LLVM also needs the F# framework for a C# caller.
-           Only an F# entry point needs the program's own IL as a reference. -->
-      <_ZeroBitcodeReference Include="@(IntermediateAssembly->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp'" />
+           For F# the program is a reference of the C# entry point, except
+           on WebAssembly where it is the input assembly itself. -->
+      <_ZeroBitcodeReference Include="@(IntermediateAssembly->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroTarget)' != 'wasm'" />
       <_ZeroBitcodeReference Include="@(_ZeroFSharpFramework->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' or '@(_ZeroFSharpReference)' != ''" />
       <ZeroNativeInput Include="@(_ZeroFrameworkPath);$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
       <_ZeroArg Include="@(Compile->'&quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'CSharp'" />

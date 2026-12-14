@@ -12,18 +12,27 @@ library.
 
 ## With dotnet
 
-From SDK 0.22.0 on, a project builds for WebAssembly with `ZeroTarget=wasm`, and `dotnet run`
-runs the module with wasmtime:
+From SDK 0.22.0 on, `ZeroTarget=wasm` builds a WASI program. In the C# or F# `Hello` project
+from [Your first program](first-program.html), run these commands to build the module and
+run it with wasmtime.
 
 ```bash
 dotnet build -p:ZeroTarget=wasm     # bin/Debug/zero03/wasm/Hello.wasm
 dotnet run -p:ZeroTarget=wasm
 ```
 
+For F#, the same commands work with top-level code or an `[<EntryPoint>]` function.
+For a browser, add `<ZeroWasmModule>page</ZeroWasmModule>` alongside
+`<ZeroTarget>wasm</ZeroTarget>` in the project and use `dotnet build`.
+SDK 0.24.0 omits F# browser callbacks. [Make web components](../how-to/web/make-web-components.html#custom-elements-in-c-or-f)
+shows how to build the F# counter with the SDK from this repository.
+
 The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime, and on a Mac it needs Docker
 ([Targets that download tools](install-with-dotnet.html#targets-that-download-tools)).
 
 ## With the repository
+
+The shell scripts build the C# sample. For `samples/Hello.fs`, use the SDK commands above.
 
 ```bash
 ./setup.sh --wasm
