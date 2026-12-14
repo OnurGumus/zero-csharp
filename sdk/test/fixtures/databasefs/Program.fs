@@ -1,11 +1,40 @@
 module Program
 
+open System
 open System.Data
+open System.Data.Common
 #if POSTGRES
 open Npgsql
 #else
 open Microsoft.Data.Sqlite
 #endif
+
+// docs:row-scopes
+[<Safety "Only a count leaves each row scope.">]
+let countCharacters (reader: DbDataReader) =
+    let rows = Arena.Create(4096un)
+    let mutable characters = 0
+    while reader.Read() do
+        use _ = rows.OpenObjectScope()
+        let name = reader.GetString(0)
+        characters <- characters + name.Length
+    rows.Destroy()
+    characters
+// docs:end
+
+// docs:copy-utf8
+let countMatches (reader: DbDataReader) =
+    let buffer = Array.zeroCreate<byte> 256
+    let mutable matches = 0
+    while reader.Read() do
+        if not (reader.IsDBNull(0)) then
+            let mutable size = 0
+            if not (reader.TryCopyUtf8(0, Span<byte>(buffer), &size)) then
+                failwith "Name exceeds 256 bytes."
+            if size > 0 && buffer.[0] = byte 'o' then
+                matches <- matches + 1
+    matches
+// docs:end
 
 [<EntryPoint>]
 let main _ =
@@ -32,5 +61,12 @@ let main _ =
     tx.Commit()
     // docs:end
 #endif
+    use names = db.CreateCommand()
+    names.CommandText <- "SELECT 'one' UNION ALL SELECT 'two'"
+    use first = names.ExecuteReader()
+    if countCharacters first <> 6 then failwith "scopes"
+    first.Close()
+    use second = names.ExecuteReader()
+    if countMatches second <> 1 then failwith "UTF-8"
     printfn "database passed"
     0

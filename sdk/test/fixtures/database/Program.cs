@@ -64,6 +64,111 @@ static class Program
 #endif
 
 #if !REFERENCE
+    static void RowScopes(Provider db)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT 'one' UNION ALL SELECT 'two'";
+        using var reader = cmd.ExecuteReader();
+        // docs:row-scopes
+        Arena rows = Arena.Create(4096);
+        int characters = 0;
+        while (reader.Read())
+        {
+            Arena.ObjectScope row;
+            // SAFETY: only a count escapes.
+            unsafe { row = rows.OpenObjectScope(); }
+            using (row)
+            {
+                string name = reader.GetString(0);
+                characters += name.Length;
+            }
+        }
+        unsafe { rows.Destroy(); } // SAFETY: all row scopes have closed.
+        // docs:end
+        Check(characters == 6, "reused row arena");
+    }
+
+    static void CopyExample(Provider db)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT 'one' UNION ALL SELECT 'two'";
+        using var reader = cmd.ExecuteReader();
+        // docs:copy-utf8
+        Span<byte> buffer = stackalloc byte[256];
+        int matches = 0;
+        while (reader.Read())
+        {
+            if (reader.IsDBNull(0)) continue;
+            if (!reader.TryCopyUtf8(0, buffer, out int size))
+                throw new InvalidOperationException("Name exceeds 256 bytes.");
+            if (size > 0 && buffer[0] == (byte)'o') matches++;
+        }
+        // docs:end
+        Check(matches == 1, "UTF-8 example");
+    }
+
+    static void ReadBuffers(Provider db)
+    {
+        using var cmd = db.CreateCommand();
+#if POSTGRES
+        cmd.CommandText = "SELECT 'é'::text, decode('00ff','hex'), ''::text, " +
+            "decode('','hex'), NULL, -42, true, 1.25::float8, " +
+            "'-9223372036854775808'::bigint, 0.1::real, false FROM generate_series(1,1000)";
+#else
+        cmd.CommandText = "WITH RECURSIVE series(i) AS (SELECT 1 UNION ALL " +
+            "SELECT i+1 FROM series WHERE i<1000) " +
+            "SELECT 'é', x'00ff', '', x'', NULL, -42, 1, 1.25 FROM series";
+#endif
+        using var reader = cmd.ExecuteReader();
+        Check(Catch.Run(() => reader.TryCopyUtf8(0, default, out _))
+            is InvalidOperationException, "before read");
+        Span<byte> buffer = stackalloc byte[2];
+        long before = GC.GetTotalAllocatedBytes();
+        int rows = 0;
+        while (reader.Read())
+        {
+            buffer[0] = 7;
+            Check(!reader.TryCopyUtf8(0, buffer[..1], out int n) && n == 2 && buffer[0] == 7,
+                "short text");
+            Check(!reader.TryCopyBytes(1, buffer[..1], out n) && n == 2 && buffer[0] == 7,
+                "short blob");
+            Check(reader.TryCopyUtf8(0, buffer, out n) && n == 2 &&
+                buffer[0] == 0xc3 && buffer[1] == 0xa9, "utf8");
+            Check(reader.TryCopyBytes(1, buffer, out n) && n == 2 &&
+                buffer[0] == 0 && buffer[1] == 255, "binary");
+            Check(reader.TryCopyUtf8(2, default, out n) && n == 0, "empty text");
+            Check(reader.TryCopyBytes(3, default, out n) && n == 0, "empty blob");
+            Check(reader.IsDBNull(4) && reader.GetInt32(5) == -42 &&
+                reader.GetBoolean(6) && reader.GetDouble(7) == 1.25, "typed reads");
+#if POSTGRES
+            Check(reader.GetInt64(8) == long.MinValue && reader.GetDouble(9) == (double)0.1f &&
+                !reader.GetBoolean(10), "PostgreSQL typed boundaries");
+#endif
+            rows++;
+        }
+        Check(rows == 1000 && GC.GetTotalAllocatedBytes() == before, "row allocations");
+        Check(Catch.Run(() => reader.TryCopyBytes(1, default, out _))
+            is InvalidOperationException, "after last row");
+        reader.Close();
+        Check(buffer[1] == 255, "copy survives close");
+        Check(Catch.Run(() => reader.TryCopyUtf8(0, default, out _))
+            is InvalidOperationException, "closed reader");
+
+        cmd.CommandText = "SELECT 'abc', NULL";
+        using var values = cmd.ExecuteReader();
+        Check(values.Read(), "copy errors");
+        Check(Catch.Run(() => values.TryCopyBytes(0, default, out _))
+            is InvalidCastException, "text as blob");
+        Check(Catch.Run(() => values.TryCopyUtf8(1, default, out _))
+            is InvalidCastException, "null text");
+        Check(Catch.Run(() => values.TryCopyBytes(1, default, out _))
+            is InvalidCastException, "null blob");
+        Check(Catch.Run(() => values.TryCopyBytes(values.FieldCount, default, out _))
+            is IndexOutOfRangeException, "past last column");
+        Check(Catch.Run(() => values.TryCopyUtf8(-1, default, out _))
+            is IndexOutOfRangeException, "bad ordinal");
+    }
+
     static void ParameterLifetime(Provider db)
     {
         using var cmd = db.CreateCommand();
@@ -106,6 +211,9 @@ static class Program
         other.Open();
 #if !REFERENCE
         ParameterLifetime(db);
+        CopyExample(db);
+        ReadBuffers(db);
+        RowScopes(db);
 #endif
         Isolation(db, IsolationLevel.Unspecified);
         Isolation(db, IsolationLevel.ReadCommitted);

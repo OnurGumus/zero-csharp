@@ -14,3 +14,10 @@ scopes that outlive their use, including pending async calls.
 The subset includes DbConnection, DbTransaction, DbCommand, DbDataReader,
 parameters, ConnectionState and IsolationLevel. No provider factories,
 DataSet, adapters, ORM, connection pool or distributed transactions.
+
+For repeated reads, reuse a byte buffer with `reader.TryCopyUtf8(ordinal,
+buffer, out int size)` for text or `TryCopyBytes` for blobs. Both report
+the required byte count and leave a short buffer unchanged. Check
+`IsDBNull` first. The copy survives closing the reader. Ordinary strings
+and arrays live in the current object scope, so use a request or row
+scope to reclaim them in zero mode.

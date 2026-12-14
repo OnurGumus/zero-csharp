@@ -258,6 +258,21 @@ public abstract class DbDataReader : IDisposable
         throw new InvalidCastException();
     }
 
+    /// Copy a text field as UTF-8 without a terminator. On insufficient
+    /// space return false, leave destination untouched and report the size.
+    public abstract bool TryCopyUtf8(int ordinal, Span<byte> destination, out int byteCount);
+
+    /// Copy a binary field with the same size and retry rules as TryCopyUtf8.
+    public abstract bool TryCopyBytes(int ordinal, Span<byte> destination, out int byteCount);
+
+    protected static bool CopyField(ReadOnlySpan<byte> field, Span<byte> destination, out int byteCount)
+    {
+        byteCount = field.Length;
+        if (destination.Length < byteCount) return false;
+        field.CopyTo(destination);
+        return true;
+    }
+
     public virtual string GetString(int ordinal) =>
         GetValue(ordinal) is string text ? text : throw new InvalidCastException();
 
