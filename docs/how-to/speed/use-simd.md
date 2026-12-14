@@ -132,7 +132,7 @@ time bin/mac/NBody 50000000 manual
 Both runs print the initial energy `-0.169075164` and the final energy
 `-0.169059907`. For Linux use `./build.sh NBody` and `bin/NBody`.
 
-### Automatic vectorization on Linux, Apple Silicon and WebAssembly
+### Automatic vectorization on Linux, Windows, Apple Silicon and WebAssembly
 
 In an ordinary C# or F# array loop, the length is often known at allocation
 but unknown inside the method doing the work. The compiler finds a constant
@@ -141,8 +141,10 @@ unroll the inner loops and pair independent square roots and divisions.
 The original method handles other lengths. The passes keep the order of
 the floating-point operations and disable contraction.
 
-On Linux x64 and arm64, `./build.sh NBody` and speed-optimized SDK
-executables use Clang when available. The build adds a length check to
+On Linux and Windows, speed-optimized SDK executables for x64 and
+arm64 use Clang when available. The sample builds do the same with
+`./build.sh NBody`, `./build.sh --win NBody` or
+`./build.sh --win-arm64 NBody`. The build adds a length check to
 a private copy of the managed assembly. A matching call passes the
 address of the first element to the vectorized function. Other lengths
 and nonpositive step counts run the original method. The compiler keeps
@@ -160,7 +162,9 @@ grep -E 'fsqrt|fdiv' bin/linux-arm64/loops/NBody/optimized/loop.s
 
 Look for `sqrtpd` on x64 or `fsqrt` with a `.2d` operand on arm64. The
 SDK keeps the assembly in `obj/Release/zero03/<target>/loops/loop.s`.
-The build prints `[linux] vectorized` when it selects the optimized path.
+For Windows, replace `linux-x64` or `linux-arm64` in the sample paths with
+`win-x64` or `win-arm64`. The build prints the target and `vectorized` when
+it selects the optimized path.
 
 On macOS arm64, `./build.sh --mac` and the SDK's speed-optimized native
 builds on a Mac use Apple Clang at link time. The build reads managed IL,

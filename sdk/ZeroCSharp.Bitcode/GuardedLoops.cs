@@ -1,4 +1,4 @@
-// Linux bflat resolves local calls before emitting ELF relocations.
+// bflat resolves local calls before the Linux or Windows link step.
 // Make the guarded call in a private copy of the program IL, before
 // RyuJIT sees the method. The original assembly stays untouched.
 using System.ComponentModel;
@@ -11,21 +11,23 @@ using C = Mono.Cecil;
 
 namespace ZeroBitcode;
 
-static class LinuxLoops
+static class GuardedLoops
 {
     public static void Build(string[] args)
     {
         if (args.Length is not (4 or 6))
-            throw new ToolFailure("linux-loops", "expected ARCH ASSEMBLY OUTDIR CLANG [BFLAT ARGS]");
-        string arch = args[0], input = args[1], dir = args[2], clang = args[3];
-        string triple = arch switch
+            throw new ToolFailure("native-loops", "expected RID ASSEMBLY OUTDIR CLANG [BFLAT ARGS]");
+        string rid = args[0], input = args[1], dir = args[2], clang = args[3];
+        string triple = rid switch
         {
-            "arm64" => "aarch64-linux-gnu",
-            "x64" => "x86_64-linux-gnu",
-            _ => throw new ToolFailure("linux-loops", "expected arm64 or x64")
+            "linux-arm64" => "aarch64-linux-gnu",
+            "linux-x64" => "x86_64-linux-gnu",
+            "win-arm64" => "aarch64-pc-windows-msvc",
+            "win-x64" => "x86_64-pc-windows-msvc",
+            _ => throw new ToolFailure("native-loops", "expected linux-arm64, linux-x64, win-arm64 or win-x64")
         };
         Directory.CreateDirectory(dir);
-        string output = Path.Combine(dir, "loop.o");
+        string output = Path.Combine(dir, rid.StartsWith("win-") ? "loop.obj" : "loop.o");
         File.Delete(output);
         try
         {
@@ -40,21 +42,21 @@ static class LinuxLoops
                 input = Path.Combine(dir, "input", Path.GetFileNameWithoutExtension(input) + ".Numeric.dll");
                 Tools.Run(args[4], ["build-il", "@" + args[5], "-o", input], "reading native C# IL");
             }
-            Compile(arch, input, dir, clang, triple, output);
+            Compile(rid, input, dir, clang, triple, output);
         }
         catch (Exception e) when (e is ToolFailure or Win32Exception or C.AssemblyResolutionException
             or NotSupportedException or BadImageFormatException)
         {
             File.Delete(output);
-            Console.Error.WriteLine($"[linux] keeping original array loop: {e.Message}");
+            Console.Error.WriteLine($"[{rid}] keeping original array loop: {e.Message}");
         }
     }
 
-    static void Compile(string arch, string input, string dir, string clang, string triple, string output)
+    static void Compile(string rid, string input, string dir, string clang, string triple, string output)
     {
         string copy = Path.Combine(dir, Path.GetFileName(input));
         if (Path.GetFullPath(copy) == Path.GetFullPath(input))
-            throw new ToolFailure("linux-loops", "output must be separate from the input assembly");
+            throw new ToolFailure("native-loops", "output must be separate from the input assembly");
         using var stream = File.OpenRead(input);
         using var pe = new PEReader(stream);
         var md = pe.GetMetadataReader();
@@ -65,8 +67,9 @@ static class LinuxLoops
             string? code = NativeLoops.Lower(pe, md, loop, count, payload: true);
             if (code == null) continue;
             string basename = Path.Combine(dir, "loop");
-            string packed = arch == "arm64" ? @"(?m)^\s*f(?:sqrt|mul|div)\s+v\d+\.2d" : @"(?m)^\s*(?:sqrt|mul|div)pd\s";
-            if (!NativeLoops.Vectorize(clang, ["-target", triple, "-fPIC"], basename, code, packed)) continue;
+            string packed = rid.EndsWith("-arm64") ? @"(?m)^\s*f(?:sqrt|mul|div)\s+v\d+\.2d" : @"(?m)^\s*(?:sqrt|mul|div)pd\s";
+            string[] target = rid.StartsWith("win-") ? ["-target", triple] : ["-target", triple, "-fPIC"];
+            if (!NativeLoops.Vectorize(clang, target, basename, code, packed)) continue;
 
             using var module = C.ModuleDefinition.ReadModule(input);
             if (module.Assembly.Name.HasPublicKey || module.EntryPoint == null) return;
@@ -107,8 +110,8 @@ static class LinuxLoops
                     }
                 }
                 """);
-            Tools.Run(clang, ["-target", triple, "-c", basename + ".s", "-o", output], "assembling the Linux loop");
-            Console.WriteLine($"[linux] vectorized {loop.Symbol} for {count} elements");
+            Tools.Run(clang, ["-target", triple, "-c", basename + ".s", "-o", output], "assembling the native loop");
+            Console.WriteLine($"[{rid}] vectorized {loop.Symbol} for {count} elements");
             return;
         }
     }

@@ -4365,7 +4365,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     long_command_line windows_builds_linux unusual_packages_folder crlf_input
     artifacts_path_with_spaces trim_windows_layout trim_stamp llama_template sdl_template pico_template
     framework_from_property newer_sdk_library
-    linux_array_loops mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
+    native_array_loops mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
     port_check first_port
@@ -4557,27 +4557,29 @@ test_newer_sdk_library() {
     pass "$name"
 }
 
-# Compile for both ELF architectures. Run on a matching Linux host.
-test_linux_array_loops() {
-    local name="linux array loops" dir target action obj pattern
+# Compile for ELF and COFF. Run on a matching Linux or Windows host.
+test_native_array_loops() {
+    local name="native array loops" dir target action obj pattern file
     can_build "$name" || return
     if ! command -v clang >/dev/null; then skip "$name" "needs clang"; return; fi
-    for target in linux-arm64 linux-x64; do
+    for target in linux-arm64 linux-x64 win-arm64 win-x64; do
         action=build
         [ "$HOST_RID" != "$target" ] || action=run
         pattern='(sqrt|mul)pd'
-        [ "$target" != linux-arm64 ] || pattern='f(sqrt|mul).*\.2d'
+        file=loop.o
+        [[ "$target" != win-* ]] || file=loop.obj
+        [[ "$target" != *-arm64 ]] || pattern='f(sqrt|mul).*\.2d'
         dir=$(fixture native "$target-array-cs")
         cp samples/NBody.cs "$dir/Program.cs"
         obj="$dir/obj/Release/$TFM/$target/loops"
         if ! run_in "$dir" "$target-array-cs" "$action" -c Release -p:ZeroTarget="$target" ||
-            [ ! -s "$obj/loop.o" ] || ! grep -Eq "$pattern" "$obj/loop.s" ||
+            [ ! -s "$obj/$file" ] || ! grep -Eq "$pattern" "$obj/loop.s" ||
             { [ "$action" = run ] && ! grep -q -- '-0.169073022' "$LOG"; }; then
             fail "$name" "$target C# loop failed"; return
         fi
         # A missing compiler on a rebuild must leave no previous object.
         if ! run_in "$dir" "$target-no-clang" build -c Release -p:ZeroTarget="$target" -p:ZeroClang=missing-zero-clang ||
-            [ -f "$obj/loop.o" ]; then
+            [ -f "$obj/$file" ]; then
             fail "$name" "$target stale optimization without Clang"; return
         fi
         # An index derived from the step count can escape the array.
@@ -4585,19 +4587,19 @@ test_linux_array_loops() {
         sed '/static void AdvanceScalar/,/^    }/s/ref bodies\[j\];/ref bodies[steps];/' \
             samples/NBody.cs > "$dir/Program.cs"
         if ! run_in "$dir" "$target-unproven" build -c Release -p:ZeroTarget="$target" ||
-            [ -f "$obj/loop.o" ] || ! grep -q zero_unproven_access "$obj/loop.s"; then
+            [ -f "$obj/$file" ] || ! grep -q zero_unproven_access "$obj/loop.s"; then
             fail "$name" "$target unproven access was not rejected"; return
         fi
         dir=$(fixture wasmloops "$target-array-fs")
         cp scripts/nbody-autovec/Kernel.fs "$dir/"
         obj="$dir/obj/Release/$TFM/$target/loops"
         if ! run_in "$dir" "$target-array-fs" "$action" -c Release -p:ZeroTarget="$target" ||
-            [ ! -s "$obj/loop.o" ] || ! grep -Eq "$pattern" "$obj/loop.s" ||
+            [ ! -s "$obj/$file" ] || ! grep -Eq "$pattern" "$obj/loop.s" ||
             { [ "$action" = run ] && ! grep -q 'array loops passed' "$LOG"; }; then
             fail "$name" "$target F# loop or length fallback failed"; return
         fi
-        if [ "$action" = run ]; then
-            if ! clang "$dir/readonly-mass.c" "$obj/loop.o" -o "$dir/readonly-mass" || ! "$dir/readonly-mass"; then
+        if [ "$action" = run ] && [ "$HOST_OS" = Linux ]; then
+            if ! clang "$dir/readonly-mass.c" "$obj/$file" -o "$dir/readonly-mass" || ! "$dir/readonly-mass"; then
                 fail "$name" "$target loop wrote an untouched field"; return
             fi
         fi

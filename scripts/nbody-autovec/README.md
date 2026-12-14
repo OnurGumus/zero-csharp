@@ -12,7 +12,7 @@ the explicit SIMD version.
 On Apple Silicon, run `./build.sh --mac NBody` and then
 `bin/mac/NBody 50000000`. Use `bin/mac/NBody 50000000 manual` for the
 explicit SIMD code. The native builds and the SDK's speed-optimized
-Linux and macOS arm64 targets lower eligible loops from managed IL and
+Linux, Windows and macOS arm64 targets lower eligible loops from managed IL and
 use Clang to vectorize them. The WebAssembly build specializes loops in
 LLVM bitcode. Both retain the original method for other array lengths.
 

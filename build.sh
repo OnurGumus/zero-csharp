@@ -1003,28 +1003,37 @@ compile_sample() {
 
 # On a Mac bflat runs in Docker, while dotnet and Clang run on the
 # host. Keep the candidate IL and the optimized files under bin/.
-build_linux_loop_il() {
-    local name dir
+build_loop_il() {
+    local rid=$1 name dir os=LINUX core=$CORE
+    shift
     check_bflat
     build_core "$CORE"
+    if [[ "$rid" == win-* ]]; then
+        os=WINDOWS
+        core=$LLP64_CORE
+        build_core "$core" -d LLP64
+    fi
     build_lib
     for name in "$@"; do
-        dir="bin/linux-$BFLAT_ARCH/loops/$name"
+        dir="bin/$rid/loops/$name"
         mkdir -p "$dir"
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build-il $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") \
-            -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" -O -d LINUX -d "$(echo "$BFLAT_ARCH" | tr a-z A-Z)" \
-            -d ZERO_LINUX_LOOPS -o "$dir/$name.Numeric.dll"
+            -r "$core" --stdlib:none "${CSHARP_FLAGS[@]}" -O -d "$os" -d "$(echo "${rid#*-}" | tr a-z A-Z)" \
+            -d ZERO_NATIVE_LOOPS -o "$dir/$name.Numeric.dll"
     done
 }
 
-prepare_linux_loops() {
-    local name dir root="bin/linux-$BFLAT_ARCH/loops" candidates=() sources=()
+prepare_native_loops() {
+    local rid=$1 clang=$2 obj=loop.o
+    shift 2
+    if [[ "$rid" == win-* ]]; then obj=loop.obj; fi
+    local name dir root="bin/$rid/loops" candidates=() sources=()
     for name in "$@"; do
-        rm -f "$root/$name/optimized/loop.o"
+        if [ -f "$root/$name/optimized/$obj" ]; then rm -f "$root/$name/optimized/$obj"; fi
     done
     if [ -n "${BFLAT_EXTRA_FLAGS:-}" ] || [ ! -f bin/tools/zero-bitcode/zero-bitcode.dll ] ||
-            ! command -v clang >/dev/null; then return; fi
+            ! command -v "$clang" >/dev/null; then return; fi
     for name in "$@"; do
         # shellcheck disable=SC2207
         sources=($(sample_sources "$name"))
@@ -1033,10 +1042,10 @@ prepare_linux_loops() {
         fi
     done
     if [ "${#candidates[@]}" -eq 0 ]; then return; fi
-    run linux-loop-il "${candidates[@]}"
+    run loop-il "$rid" "${candidates[@]}"
     for name in "${candidates[@]}"; do
         dir="$root/$name"
-        zero_bitcode linux-loops "$BFLAT_ARCH" "$dir/$name.Numeric.dll" "$dir/optimized" clang
+        zero_bitcode native-loops "$rid" "$dir/$name.Numeric.dll" "$dir/optimized" "$clang"
     done
 }
 
@@ -1855,7 +1864,7 @@ build_win_arm64() {
 }
 
 build_win() {
-    local name
+    local name dir sources=()
     check_bflat
     build_core "$CORE"
     build_core "$LLP64_CORE" -d LLP64
@@ -1866,8 +1875,15 @@ build_win() {
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # /stack: the main thread's 8 MB, as on Linux and macOS and as lib/'s
         # worker threads have (lib/Threads.cs NativeThread), not 1 MB.
+        dir="bin/win-$WIN_ARCH/loops/$name/optimized"
+        if [ -s "$dir/loop.obj" ]; then
+            sources=("$dir/Entry.cs" -r "$dir/$name.Numeric.dll" --ldflags "$dir/loop.obj")
+        else
+            # shellcheck disable=SC2207
+            sources=($(sample_sources "$name"))
+        fi
         # shellcheck disable=SC2046
-        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
+        compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
             --ldflags "/entry:zero_start /stack:8388608 /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
@@ -2418,9 +2434,9 @@ if [ "${1:-}" = "--native-arm-bitcode" ]; then
     build_arm_bitcode "$@"
     exit 0
 fi
-if [ "${1:-}" = "--native-linux-loop-il" ]; then
+if [ "${1:-}" = "--native-loop-il" ]; then
     shift
-    build_linux_loop_il "$@"
+    build_loop_il "$@"
     exit 0
 fi
 if [ "${1:-}" = "--native" ]; then
@@ -2817,7 +2833,7 @@ case "$TARGET" in
         run wasm-link "$@" ;;
     native)
         build_trace_tool
-        prepare_linux_loops "$@"
+        prepare_native_loops "linux-$BFLAT_ARCH" clang "$@"
         if [ "$(uname -s)" = Darwin ]; then in_container --native "$@"; else build_native "$@"; fi ;;
     mac)
         if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
@@ -2879,6 +2895,7 @@ case "$TARGET" in
             exit 1
         fi
         build_win_objects "$WIN_CLANG"
+        prepare_native_loops "win-$WIN_ARCH" "$WIN_CLANG" "$@"
         run "$TARGET" "$@"
         ;;
     android)
