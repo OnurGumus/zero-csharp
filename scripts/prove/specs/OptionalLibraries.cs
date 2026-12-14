@@ -187,6 +187,23 @@ static class OptionalLibraries
         return rest >= 0 && rest <= left && checked(first + second + rest) == limit;
     }
 
+    // A block can span chunks. Reserving the next size must leave room
+    // for the whole block without overflowing the cumulative byte count.
+    [Prove, NoAlloc]
+    static bool ChunkBlockBounds(int limit, int used, int pending, int count, int previous)
+    {
+        Prove.Assume(used >= 0 && used < limit && pending > 0);
+        int budget = ChunkSize.Reserve(checked(limit - used), pending);
+        if (budget < 0) return (long)used + pending > limit;
+        int room = ChunkSize.BlockCapacity(pending, budget, previous);
+        Prove.Assume(count > 0 && count <= room && count <= pending);
+        int next = checked(used + count);
+        return room <= 4096 && checked(used + room) <= limit &&
+            (room == 4096 || used + room == limit ||
+                (room == pending && (previous == 0 || previous == 4096))) &&
+            next > used && checked(next + (pending - count) + budget) == limit;
+    }
+
     [Prove, NoAlloc]
     static bool ChunkReuse(bool persistent, bool stopped, int pending, int count)
     {

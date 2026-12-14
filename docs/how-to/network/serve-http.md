@@ -126,9 +126,10 @@ app.MapPost("/copy", async ctx =>
 ```
 
 `AdvanceTo` lets the reader reuse the storage. Discard the previous buffer
-and its slices at that point. Use one way to read a streaming request.
-`BodyReader` and `Body` share a cursor. The string and JSON helpers buffer
-the entire body on demand.
+and its slices at that point. For a streaming request,
+use either `BodyReader` or `Body`. The string and JSON helpers buffer
+the bytes left in `Body` on first use. After using `BodyReader`, finish
+reading through that reader.
 
 For a chunked upload, read until the stream ends or the reader reports
 `IsCompleted`. A block can contain part of a chunk. The server consumes the

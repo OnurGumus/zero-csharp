@@ -1,14 +1,15 @@
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 
 namespace System.Net.Http;
 
-// Compiled into both HTTP packages. The connection owns the reader. The
-// line scratch space, metadata budget and decoder belong to one message.
-internal abstract class HttpInput(PipeReader reader, int limit)
+// One connection lends its reader and line buffer to one message at a
+// time. Only the decoder and its budgets reset between messages.
+internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffer)
 {
-    readonly byte[] _line = new byte[8192];
+    internal const int MaxLine = 8192;
     int _metadata = 65536;
     protected int Budget { get; private set; } = limit;
     int _pending = ChunkSize.NeedSize;
@@ -32,16 +33,16 @@ internal abstract class HttpInput(PipeReader reader, int limit)
             if (scan.TryReadTo(out ReadOnlySequence<byte> _, "\r\n"u8))
             {
                 int length = checked((int)scan.Consumed) - 2;
-                if (length > _line.Length) throw Invalid();
+                if (length > lineBuffer.Length) throw Invalid();
                 if (metadata) Charge(length + 2);
-                data.Slice(0, length).CopyTo(_line);
+                data.Slice(0, length).CopyTo(lineBuffer);
                 reader.AdvanceTo(scan.Position);
-                var line = _line.AsSpan(0, length);
+                var line = lineBuffer.AsSpan(0, length);
                 foreach (byte c in line)
                     if ((c < 32 && c != 9) || c == 127) throw Invalid();
                 return line;
             }
-            if (data.Length > _line.Length + 1) throw Invalid();
+            if (data.Length > lineBuffer.Length + 1) throw Invalid();
             if (read.IsCompleted) throw Incomplete();
             scanned = Math.Max(0, (int)data.Length - 1);
             reader.AdvanceTo(data.Start, data.End);
@@ -143,9 +144,11 @@ internal abstract class HttpInput(PipeReader reader, int limit)
         return count;
     }
 
-    internal int ReadChunk(Span<byte> destination)
+    // Check framing before requesting storage. A full block can be followed
+    // by the terminal chunk and trailers without another allocation.
+    bool HasChunk()
     {
-        if (destination.IsEmpty || Finished) return 0;
+        if (Finished) return false;
         if (_pending == ChunkSize.NeedSeparator)
         {
             if (!Line(false).IsEmpty) throw Invalid();
@@ -158,14 +161,56 @@ internal abstract class HttpInput(PipeReader reader, int limit)
             {
                 Trailers();
                 _pending = ChunkSize.Done;
-                return 0;
+                return false;
             }
             Budget = ChunkSize.Reserve(Budget, size);
             if (Budget < 0) throw TooLarge();
             _pending = size;
         }
+        return true;
+    }
+
+    internal int ReadChunk(Span<byte> destination) =>
+        !destination.IsEmpty && HasChunk() ? Payload(destination) : 0;
+
+    int Payload(Span<byte> destination)
+    {
         int count = Data(destination.Slice(0, Math.Min(_pending, destination.Length)));
         _pending = ChunkSize.AfterRead(_pending, count);
         return count;
+    }
+
+    // Decode straight into body blocks. Never resize or recopy prior blocks
+    // while reading, and never retain a slice of connection-owned storage.
+    internal byte[] ReadChunks()
+    {
+        List<byte[]> full = null;
+        byte[] block = Array.Empty<byte>();
+        int used = 0, total = 0;
+        while (HasChunk())
+        {
+            if (used == block.Length)
+            {
+                if (used != 0) (full ??= new List<byte[]>()).Add(block);
+                block = new byte[ChunkSize.BlockCapacity(_pending, Budget, block.Length)];
+                used = 0;
+            }
+            int count = Payload(block.AsSpan(used));
+            used += count;
+            total += count;
+        }
+
+        if (full == null && used == block.Length) return block;
+        // The public byte[] must have the exact decoded length.
+        var bytes = new byte[total];
+        int offset = 0;
+        if (full != null)
+            foreach (var part in full)
+            {
+                part.AsSpan().CopyTo(bytes.AsSpan(offset));
+                offset += part.Length;
+            }
+        block.AsSpan(0, used).CopyTo(bytes.AsSpan(offset));
+        return bytes;
     }
 }
