@@ -311,6 +311,33 @@ jobs:
           name: feed
           path: sdk/feed
 
+  database:
+    needs: pack
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ZERO_TEST_POSTGRES: Host=127.0.0.1;Database=postgres;Username=postgres;Password=fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: feed
+          path: sdk/feed
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev
+      - run: ZERO_NO_PACK=1 sdk/test/run.sh database
+      - run: dotnet run --project sdk/test/database-check
+      - run: dotnet run --project sdk/test/database-check -p:TestPostgres=true
+
   # Runners come with a lot installed, so the containers are the clean test:
   # only the .NET SDK (dotnet-install.sh) and what the test script itself uses.
   test:
@@ -536,7 +563,7 @@ jobs:
   # nuget.org user name (a repository variable, not a secret).
   publish:
     if: startsWith(github.ref, 'refs/tags/sdk-v')
-    needs: [test, windows, windows-built-linux, mac-programs, macos, macos-built]
+    needs: [database, test, windows, windows-built-linux, mac-programs, macos, macos-built]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write

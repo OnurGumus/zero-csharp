@@ -230,7 +230,7 @@ namespace System.Runtime.CompilerServices
         }
 
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task ?? Task.CompletedTask, continuation);
-        public void UnsafeOnCompleted(Action continuation) => OnCompleted(continuation);
+        public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task ?? Task.CompletedTask, continuation, false);
     }
 
     public readonly struct ValueTaskAwaiter<TResult> : ICriticalNotifyCompletion, IWaitTarget
@@ -242,7 +242,7 @@ namespace System.Runtime.CompilerServices
         public bool IsCompleted => _value.IsCompleted;
         public TResult GetResult() => _value.Result;
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(_value._task ?? (Task)Task.CompletedTask, continuation);
-        public void UnsafeOnCompleted(Action continuation) => OnCompleted(continuation);
+        public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(_value._task ?? (Task)Task.CompletedTask, continuation, false);
         Task IWaitTarget.WaitTarget => _value._task!; // not completed, so there's a task
     }
 
@@ -275,7 +275,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }
@@ -309,7 +309,7 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
-            Exception? thrown = Catch.RunStep(ref stateMachine);
+            Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
         }

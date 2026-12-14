@@ -84,6 +84,7 @@ namespace Microsoft.FSharp.Control
                 Arena.SetAllocator home
                 r.Waiting <- RunnerStep(r)
                 Arena.SetAllocator r.Resume
+            r.Waiting.CaptureFlow()
             r.Waiting
 
         /// Goes on with k once t (not completed) has: the dispatcher resumes
@@ -134,6 +135,15 @@ namespace Microsoft.FSharp.Control
         member internal r.Fail(e: exn) =
             let handler = r.Error
             if isNull (box handler) then raise e else handler e
+
+        static member val private StartStep = Action<Runner>(fun r ->
+            let k = r.Next
+            r.Next <- Unchecked.defaultof<_>
+            r.Guard k)
+
+        member internal r.Start(k: unit -> unit) =
+            r.Next <- k
+            AsyncMethods.StartRunner(r, Runner.StartStep)
 
         /// The dispatcher goes on with the computation.
         member internal r.Resumed() =
@@ -205,7 +215,7 @@ namespace Microsoft.FSharp.Control
                 // A piece that ends waiting inside Async.InArena leaves its
                 // arena's allocator in effect: this caller goes on with its own.
                 let before = Arena.CurrentAllocator()
-                r.Guard(fun () -> a.Invoke(AsyncContext(token, r, canceled), k))
+                r.Start(fun () -> a.Invoke(AsyncContext(token, r, canceled), k))
                 Arena.SetAllocator before
 
         // Starts a from the dispatcher, after the other fibers have run.
@@ -616,7 +626,7 @@ namespace Microsoft.FSharp.Control
             // What the code doesn't catch faults the task, as in .NET.
             let r = Runner()
             r.Error <- (fun e -> source.TrySetException e |> ignore)
-            r.Guard(fun () -> code r (fun v -> source.SetResult v))
+            r.Start(fun () -> code r (fun v -> source.SetResult v))
             Arena.SetAllocator before
             source.Task
 

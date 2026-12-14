@@ -10,6 +10,18 @@ namespace System.Runtime.InteropServices
     // Other targets use NativeMemory for both.
     public static unsafe class Marshal
     {
+        // zero-layouts checks that a struct has the same representation on
+        // both sides of the boundary. The two scalar exceptions are Win32
+        // BOOL and the default single-byte native char.
+        public static int SizeOf<T>() where T : unmanaged
+            => typeof(T) == typeof(bool) ? 4 : typeof(T) == typeof(char) ? 1 : sizeof(T);
+
+        // The SDK and build.sh resolve the field at compile time. Leave no
+        // runtime fallback that could return a plausible but wrong offset
+        // when compiled without that step.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        public static extern nint OffsetOf<T>(string fieldName) where T : unmanaged;
+
         // Running out is as for NativeMemory.Alloc. The methods that hand
         // out blocks aren't inlined, and list them with the leak report at a
         // fixed depth (Windows' LocalAlloc and COM blocks too): so its place
