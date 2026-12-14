@@ -1,0 +1,16 @@
+# ZeroCSharp.Data
+
+Common ADO.NET types for native zero03 programs. Reference
+`ZeroCSharp.Data.Sqlite` or `ZeroCSharp.Data.PostgreSql` at your SDK version
+to get this package automatically. On .NET use the platform's System.Data.Common.
+
+Use one command or reader at a time per connection. Bind parameters with
+`AddWithValue`, pass `DBNull.Value` for a SQL null, and dispose readers before
+committing. Set `cmd.Transaction` to the transaction returned by
+`db.BeginTransaction(level)`. Commit explicitly. Disposal rolls back an
+unfinished transaction. Keep the connection, commands and transaction in
+scopes that outlive their use, including pending async calls.
+
+The subset includes DbConnection, DbTransaction, DbCommand, DbDataReader,
+parameters, ConnectionState and IsolationLevel. No provider factories,
+DataSet, adapters, ORM, connection pool or distributed transactions.

@@ -216,6 +216,7 @@ public static partial class Fiber
         public void* Claims;        // its held DebugChecks claims (Arena.SwapClaims), while switched out
         public void* Format;        // its F# printf buffer, while switched out
 #if !ZERO_DOTNET
+        public nint Flow;           // async locals, owned while switched out
         public nint ConstructorWait; // the static constructor this fiber is waiting for
 #endif
         public int Id;
@@ -367,13 +368,23 @@ public static partial class Fiber
     /// Pass what the fiber needs as <paramref name="state"/> and use a static
     /// lambda: Spawn copies the state onto the fiber's stack and allocates
     /// nothing else. <paramref name="stackSize"/> 0 means DefaultStackSize.
+    /// The fiber inherits the caller's async locals, including its current
+    /// cultures. Its allocator and scratch arena are independent.
     /// Returns the fiber's id, from 1.
     /// </summary>
     // Spawn, Yield, Sleep and Park aren't inlined: a call costs little next
     // to what they do, and one copy of each keeps a small machine's program
     // smaller.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Spawn<TState>(TState state, Action<TState> body, int stackSize = 0)
+        => StartFiber(state, body, stackSize, true);
+
+    // Shared dispatcher and timer fibers must not retain their first user's
+    // context for the lifetime of unrelated waits.
+    internal static int SpawnDetached<TState>(TState state, Action<TState> body, int stackSize = 0)
+        => StartFiber(state, body, stackSize, false);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int StartFiber<TState>(TState state, Action<TState> body, int stackSize, bool inherit)
     {
         Scheduler* s = This;
         unsafe
@@ -414,6 +425,7 @@ public static partial class Fiber
             // The state may hold references too: kept in an object, with the body.
             f->Body = new Start<TState>(body, state);
 #else
+            f->Flow = inherit ? System.Runtime.AsyncFlow.Capture() : 0;
             *(TState*)f->State = state;
             f->Body = body;
 #endif
@@ -422,7 +434,11 @@ public static partial class Fiber
             f->Bottom = (ulong*)(guard + page);
             for (int i = 0; i < CanaryWords; i++)
                 f->Bottom[i] = Canary;
+#if ZERO_DOTNET
+            f->StackPointer = ZeroFiberInit(top, guard + page, &Entry, f, inherit);
+#else
             f->StackPointer = ZeroFiberInit(top, guard + page, &Entry, f);
+#endif
             s->Live++;
             Enqueue(s, f);
             return f->Id;
@@ -506,6 +522,7 @@ public static partial class Fiber
                 if (f->Allocate != mainAllocate || f->AllocateContext != mainContext)
                     System.Runtime.ObjectAllocator.Set(f->Allocate, f->AllocateContext);
 #if !ZERO_DOTNET
+                nint mainFlow = System.Runtime.AsyncFlow.Swap(f->Flow);
                 bool mainGuard = false;
                 if (System.Runtime.ObjectAllocator.s_checkHeap != null)
                 {
@@ -541,6 +558,9 @@ public static partial class Fiber
                     if (f->Bottom[i] != Canary)
                         StackOverflowed(f);
 #if !ZERO_DOTNET
+                f->Flow = System.Runtime.AsyncFlow.Swap(mainFlow);
+                if (f->Done)
+                    System.Runtime.AsyncFlow.Release(f->Flow);
                 // This fiber may have installed the first heap guard.
                 if (System.Runtime.ObjectAllocator.s_checkHeap != null)
                 {

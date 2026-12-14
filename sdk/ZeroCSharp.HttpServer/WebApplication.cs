@@ -267,8 +267,26 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         _idle[slot] = null;
         // Once a streaming response has started, only close the connection.
         if (error != null && context?.Response.HasStarted != true)
-            Http11.Write(stream, null, Results.StatusCode(error is BadRequest bad ? bad.Status : 500));
+        {
+            int status = error is BadRequest bad ? bad.Status : 500;
+            Http11.Write(stream, null, Results.StatusCode(status));
+            if (status == 431 && stream.Error == SocketError.Success)
+                FinishHeaderRejection(stream);
+        }
         return error == null && context?.Request.KeepAlive == true && stream.Error == SocketError.Success;
+    }
+
+    // The header limit can fall in the middle of a send. Closing with
+    // bytes still in the socket can reset TCP before the peer sees the 431.
+    // Send EOF first, then discard a bounded amount of pending input. Never
+    // wait for a header terminator or for the client to finish its upload.
+    static void FinishHeaderRejection(NetworkStream stream)
+    {
+        stream.Socket.Shutdown(SocketShutdown.Send);
+        stream.ReadTimeout = 1;
+        Span<byte> discard = stackalloc byte[4096];
+        for (int i = 0; i < 4; i++)
+            if (stream.Read(discard) == 0) break;
     }
 
     IResult Dispatch(HttpContext context)
