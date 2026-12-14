@@ -354,6 +354,54 @@ static class Program
         t_caller = false;
     }
 
+    // Reusable pipe notifications and one-shot sources share one inbox.
+    // Several workers post to it while the owner is repeatedly going
+    // from an empty queue to sleep and back.
+    static async Task InboxBatches()
+    {
+        const int producers = 4, rounds = 512;
+        var sources = new ThreadCompletionSource<int>[producers * rounds];
+        for (int i = 0; i < sources.Length; i++)
+            sources[i] = new ThreadCompletionSource<int>();
+
+        var jobs = new Task[producers];
+        var pipes = new System.IO.Pipelines.Pipe[producers];
+        for (int i = 0; i < producers; i++)
+        {
+            int id = i;
+            var pipe = new System.IO.Pipelines.Pipe(new PipeOptions(
+                pauseWriterThreshold: 1, resumeWriterThreshold: 1));
+            pipes[i] = pipe;
+            jobs[i] = Task.RunOnThread(() =>
+            {
+                for (int j = 0; j < rounds; j++)
+                {
+                    int index = j * producers + id;
+                    if (id == 0 && j % 64 == 0) Fiber.Sleep(1);
+                    sources[index].SetResult(index);
+                    pipe.Writer.GetSpan(1)[0] = (byte)index;
+                    pipe.Writer.Advance(1);
+                    Check(!pipe.Writer.FlushAsync().Result.IsCompleted, "batch flush");
+                }
+                pipe.Writer.Complete();
+            });
+        }
+        var timer = Task.Delay(1);
+        var other = Task.RunOnThread(() => 42);
+        for (int i = 0; i < sources.Length; i++)
+        {
+            var reader = pipes[i % producers].Reader;
+            var read = await reader.ReadAsync();
+            Check(read.Buffer.Length == 1 && read.Buffer.FirstSpan[0] == (byte)i, "batch byte");
+            Check(await sources[i].Task == i && !sources[i].TrySetResult(-1), "batch delivery");
+            reader.AdvanceTo(read.Buffer.End);
+        }
+        await timer;
+        Check(await other == 42, "unrelated worker completion");
+        await Task.WhenAll(jobs);
+        for (int i = 0; i < producers; i++) pipes[i].Reader.Complete();
+    }
+
     static async Task HeldSnapshot()
     {
         using var pool = new Pool();
@@ -538,6 +586,7 @@ static class Program
         Reuse();
         Guards();
         await CrossThread();
+        await InboxBatches();
         await HeldSnapshot();
         await QueuedCompletion();
         await RemoteCancellation();

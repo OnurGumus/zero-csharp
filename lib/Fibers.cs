@@ -271,6 +271,10 @@ public static partial class Fiber
     // code (1.3 KB on a C64).
     static delegate*<Scheduler*, bool, void> s_pollIO;
 
+    // Installed only on threads with an inbox. Like Poll, keep the
+    // implementation out of programs that never use it.
+    [ThreadStatic] internal static delegate*<bool, bool> TryInbox;
+
     [ThreadStatic] static Scheduler* t_scheduler;
 
     // The fiber that runs async methods' continuations on this thread
@@ -859,6 +863,10 @@ public static partial class Fiber
             }
             if (listed)
                 timeout = 0;
+            // No runnable work, sleepers or I/O deadlines. An inbox
+            // delivery may change the waiter list, so rebuild it next time.
+            if (timeout == -1 && TryInbox != null && TryInbox(count > 1))
+                return;
             int ready = Poll(fds, (nuint)count, timeout);
             if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
                 Closing.Woken();

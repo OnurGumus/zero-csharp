@@ -16,6 +16,8 @@
     <Compile Include="../../../zerocore/Runtime/AsyncFlowRules.cs" Link="AsyncFlowRules.cs" />
     <Compile Include="Arena.cs" />
     <Compile Include="../../../lib/ArenaBounds.cs" Link="ArenaBounds.cs" />
+    <Compile Include="Inbox.cs" />
+    <Compile Include="../../../lib/InboxState.cs" Link="InboxState.cs" />
     <Compile Include="List.cs" />
     <Compile Include="../../../lib/ListStorage.cs" Link="ListStorage.cs" />
     <Compile Include="Paths.cs" />

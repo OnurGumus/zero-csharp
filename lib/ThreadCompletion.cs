@@ -12,8 +12,8 @@
 // A plain TaskCompletionSource belongs to its thread, as tasks, channels
 // and fibers do: nothing there is locked, so completing it from another
 // thread corrupts the waiters' lists. This one is safe from any thread: the
-// result goes on a lock-free list and a byte into a pipe that the making
-// thread's Fiber.Run polls, as lib/FileAsync.cs's I/O thread does. Fiber.Run
+// result goes on a lock-free list. A pipe wakes the making thread if
+// it isn't already looking for a handoff. Fiber.Run
 // then completes the task there, so its continuations and woken fibers run
 // on their own thread. Until then the task isn't completed, even seen from
 // the thread that set it.
@@ -175,6 +175,7 @@ namespace System.Threading.Tasks
 // waits for them.
 sealed partial class ThreadInbox : Fiber.IoWaiter
 {
+    [DllImport("libc")] static unsafe extern int* __errno_location();
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
@@ -203,7 +204,7 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
     // From calloc, kept for the program's life: other threads touch this only.
     internal struct Shared
     {
-        public long Head;       // Node*, the latest first
+        public long Head;       // newest Node* first, or one of InboxState's empty states
         public int ReadFd, WriteFd;
     }
 
@@ -222,6 +223,9 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
 #endif
     int _expected;                      // sources made and not yet delivered
     bool _waiting;
+    bool _delivered;
+    long _lastWait;
+    long _lastPoll;
 
     ThreadInbox(Shared* shared) => _shared = shared;
 
@@ -322,6 +326,7 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
             shared->WriteFd = fds[1];
             if (Fiber.Poll == null)
                 Fiber.Poll = &Poll;
+            Fiber.TryInbox = &TryHandoff;
             // Kept for the thread's life: made outside any object scope the
             // program has open now (scripts/static-stores).
             using (System.Runtime.ObjectAllocator.Lasting())
@@ -346,11 +351,20 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
             do
             {
                 old = Volatile.Read(ref inbox->Head);
-                node->Next = (Node*)old;
+                node->Next = (Node*)InboxState.List(old);
             }
             while (Interlocked.CompareExchange(ref inbox->Head, (long)node, old) != old);
-            byte wake = 1;
-            write(inbox->WriteFd, &wake, 1); // after the push: the thread sees the node
+            // Only the first post to a parked owner owes a byte. Later
+            // posts join the same batch until the owner takes the list.
+            if (InboxState.NeedsWake(old))
+            {
+                byte wake = 1;
+                // This is the only wake for the batch. An interrupted
+                // write must retry or all later posts could wait forever.
+                while (write(inbox->WriteFd, &wake, 1) != 1)
+                    if (*__errno_location() != 4) // EINTR
+                        Environment.FailFast("Thread inbox wake failed");
+            }
         }
     }
 
@@ -366,20 +380,76 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
         }
     }
 
-    // Some thread pushed (poll found its byte): complete those tasks here.
-    internal override void Ready(short revents)
+    // Called only just before a blocking poll. Briefly look for the next
+    // post in a burst. Periodically poll any other descriptors even if
+    // the inbox stays busy. All times are monotonic nanoseconds.
+    static bool TryHandoff(bool otherWaiters)
     {
-        _waiting = false;
+        ThreadInbox inbox = t_inbox!;
+        if (!inbox._waiting) return false;
+        long now = Clock.Monotonic;
+        // Spend at most one spin per delivered batch. Frequent socket
+        // wakeups alone must not keep an otherwise idle inbox spinning.
+        bool spin = InboxState.CanSpin(now, inbox._lastWait, inbox._lastPoll,
+            inbox._delivered, otherWaiters);
+        inbox._delivered = false;
+        inbox._lastWait = now;
+        if (spin && inbox.TryTake(now)) return true;
+        inbox._lastPoll = now;
+        return false;
+    }
+
+    bool TryTake(long now)
+    {
         unsafe
         {
-            // SAFETY: nodes taken off the list are ours alone; each is freed
-            // once its source is delivered.
-            byte* bytes = stackalloc byte[64];
-            read(_shared->ReadFd, bytes, 64); // there is something: no wait
-            long taken;
-            do
-                taken = Volatile.Read(ref _shared->Head);
-            while (taken != 0 && Interlocked.CompareExchange(ref _shared->Head, 0, taken) != taken);
+            // SAFETY: the shared head lives for the thread's lifetime.
+            // Never bypass a byte already promised by a posting thread.
+            ref long head = ref _shared->Head;
+            if (Interlocked.CompareExchange(ref head, InboxState.Spinning, InboxState.Parked)
+                != InboxState.Parked) return false;
+
+            // Bound the work even if the platform clock has low resolution.
+            for (int i = 0; i < 16_384 && Volatile.Read(ref head) == InboxState.Spinning; i++)
+                if ((i & 63) == 63 && Clock.Monotonic - now >= InboxState.SpinBudget) break;
+
+            // A post racing the timeout either belongs to this exchange
+            // or sees Parked and signals the pipe. Never inspect the node
+            // until the exchange gives us ownership of the whole batch.
+            long taken = InboxState.List(Interlocked.Exchange(ref head, InboxState.Parked));
+            if (taken == 0) return false;
+            // SAFETY: this is the owner's registered inbox record.
+            Fiber.StopWaitingForIO((Fiber.Record*)Unsafe.AsPointer(ref _record));
+            Deliver(taken);
+            return true;
+        }
+    }
+
+    internal override void Ready(short revents)
+    {
+        unsafe
+        {
+            // SAFETY: only this thread reads the pipe. Consume the byte
+            // before detaching the batch, so the next batch wakes afresh.
+            byte wake;
+            if (Volatile.Read(ref _shared->Head) == InboxState.Parked ||
+                read(_shared->ReadFd, &wake, 1) != 1)
+            {
+                if (_expected > 0) Wait();
+                else _waiting = false;
+                return;
+            }
+            Deliver(Interlocked.Exchange(ref _shared->Head, InboxState.Parked));
+        }
+    }
+
+    void Deliver(long taken)
+    {
+        _waiting = false;
+        _delivered = true;
+        unsafe
+        {
+            // SAFETY: the detached list belongs to this thread alone.
             // Latest first: reverse, so tasks complete in the order they were set.
             Node* list = null;
             for (Node* at = (Node*)taken; at != null;)
