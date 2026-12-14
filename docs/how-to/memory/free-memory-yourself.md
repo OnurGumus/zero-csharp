@@ -153,16 +153,9 @@ Two things to keep in mind:
   `Alloc` and `Realloc` throw an `OutOfMemoryException` if a
   [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory) is waiting, as .NET does, and
   otherwise end the program with `NativeMemory: out of memory`.
-- **Bad sizes end the program.** A count times size that overflows, where .NET throws
-  `OutOfMemoryException`, and an alignment that isn't a power of two, where .NET throws
-  `ArgumentException`, end it with a message, even inside a `Catch.Run`:
-
-  ```text
-  NativeMemory: the size overflows
-  NativeMemory: the alignment isn't a power of two
-  ```
-
-  So check a size that comes from input before you allocate it.
+- **Size overflow throws `OutOfMemoryException`.** This includes the space needed for alignment.
+  Alignment must be a nonzero power of two. Other values throw `ArgumentException`.
+  A failed reallocation leaves you responsible for freeing the original block.
 - **`Alloc(0)` returns a valid pointer** that `Free` takes, and `Free(null)` does nothing, as in .NET.
 - **`Realloc` doesn't zero what it adds**, as in .NET, though `Alloc` does here: `realloc` doesn't
   say how large the block was. Clear it as `Resize` does above.

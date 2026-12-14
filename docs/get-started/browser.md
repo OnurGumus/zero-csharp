@@ -26,7 +26,7 @@ prints, and the program's source is below it. Change the arguments or the input 
     <button type="button" data-sample="Collections" data-note="Lists and maps in arenas.">Collections</button>
     <button type="button" data-sample="Casts" data-note="Casts, is, as and type patterns.">Casts</button>
     <button type="button" data-sample="Threads" data-note="Parallel.For. WebAssembly in a page has one thread, so the loop runs on it.">Threads</button>
-    <button type="button" data-sample="Guards" data-args="list-index" data-note="A mistake lib/ stops the program for. Try restore-order or throw as the argument.">Guards</button>
+    <button type="button" data-sample="Guards" data-args="restore-order" data-note="Restore arena marks out of order. Try throw as the argument too.">Guards</button>
     <button type="button" data-sample="Tiny" data-note="The smallest program.">Tiny</button>
   </div>
   <p data-sample-note></p>

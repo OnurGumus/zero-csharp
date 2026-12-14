@@ -6,7 +6,7 @@
 //
 // Growing extends the buffer in place while it is still the arena's most
 // recent allocation; otherwise it copies into a fresh buffer and the old one
-// stays allocated until the arena is reset. Out-of-range Get/Set fail fast.
+// stays allocated until the arena is reset. Out-of-range Get/Set throw.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -360,7 +360,15 @@ public struct ArenaList<T> where T : unmanaged
             if (_header != null)
                 DebugCheck();
             if (_header == null || !ListStorage.InRange(index, _header->Count))
-                Environment.FailFast("ArenaList: index out of range");
+            {
+                const string Message = "Index was out of range. Must be non-negative and less than the size of the collection.";
+#if ZERO_DOTNET
+                throw new ArgumentOutOfRangeException(nameof(index), Message);
+#else
+                Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(
+                    Internal.Runtime.CompilerHelpers.RuntimeFailure.ArgumentOutOfRange, Message + " (Parameter 'index')");
+#endif
+            }
         }
     }
 }

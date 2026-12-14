@@ -68,7 +68,7 @@ public struct RefList<T> where T : class
     {
         if ((uint)index >= (uint)Count)
         {
-            _items.Set(index, 0); // as ArenaList.Set: out of range ends the program
+            _items.Set(index, 0); // let ArenaList.Set throw before taking a handle
             return;
         }
         _items.Set(index, SpareHandles.Replace(_spare, _items.HomeArena, _items.Get(index), value));

@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 
 namespace System.Runtime.InteropServices
 {
-    // Where .NET throws, this aborts with a message.
     public static unsafe class NativeMemory
     {
         // The methods that hand out blocks aren't inlined, and they call the
@@ -181,7 +180,7 @@ namespace System.Runtime.InteropServices
             // only what fits in the new size.
             nuint room = offset > extra ? offset : extra;
             if (byteCount > ~(nuint)0 - room)
-                Environment.FailFast("NativeMemory: the size overflows");
+                RuntimeExports.OutOfMemory();
             byte* block = (byte*)ReallocateBlock(old, byteCount + room);
             byte* aligned = Align(block, alignment);
             // Moved before the pointer goes below it, which may be where
@@ -208,12 +207,13 @@ namespace System.Runtime.InteropServices
         private static nuint Extra(ref nuint alignment, nuint byteCount)
         {
             if (alignment == 0 || (alignment & (alignment - 1)) != 0)
-                Environment.FailFast("NativeMemory: the alignment isn't a power of two");
+                Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(
+                    Internal.Runtime.CompilerHelpers.RuntimeFailure.Argument, "The alignment must be a power of two.");
             if (alignment < (nuint)sizeof(void*))
                 alignment = (nuint)sizeof(void*);
             nuint extra = alignment - 1 + (nuint)sizeof(void*);
             if (byteCount > ~(nuint)0 - extra)
-                Environment.FailFast("NativeMemory: the size overflows");
+                RuntimeExports.OutOfMemory();
             return extra;
         }
 
@@ -224,7 +224,7 @@ namespace System.Runtime.InteropServices
         private static nuint Size(nuint elementCount, nuint elementSize)
         {
             if (elementSize != 0 && elementCount > ~(nuint)0 / elementSize)
-                Environment.FailFast("NativeMemory: the size overflows");
+                RuntimeExports.OutOfMemory();
             return elementCount * elementSize;
         }
 

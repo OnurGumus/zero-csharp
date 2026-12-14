@@ -8,8 +8,7 @@ namespace System
     // Hex, Base64 and decimal conversions, with .NET's names. The methods that return a string or
     // an array allocate it, and in zero mode it is never freed (unless an
     // object scope is open): in a loop, use the Try ones, which write into a
-    // span you provide. Invalid text ends the program where .NET would throw
-    // FormatException; the Try methods return false instead.
+    // span you provide. Invalid text throws FormatException; the Try methods return false instead.
     public static class Convert
     {
         // ---- hex ----------------------------------------------------------
@@ -61,10 +60,10 @@ namespace System
         public static byte[] FromHexString(ReadOnlySpan<char> chars)
         {
             if (chars.Length % 2 != 0)
-                Environment.FailFast("Convert.FromHexString: odd number of hex digits");
+                throw new FormatException("The input is not a valid hex string as its length is not a multiple of 2.");
             byte[] result = new byte[chars.Length / 2];
             if (FromHexString(chars, result, out _, out _) != OperationStatus.Done)
-                Environment.FailFast("Convert.FromHexString: not a hex digit");
+                throw new FormatException("The input is not a valid hex string as it contains a non-hex character.");
             return result;
         }
 
@@ -177,12 +176,14 @@ namespace System
 
         private static byte[] FromBase64CharArray(ReadOnlySpan<char> chars)
         {
+            const string InvalidBase64 = "The input is not a valid Base-64 string as it contains a non-base 64 character, "
+                + "more than two padding characters, or an illegal character among the padding characters.";
             int length = Base64Core.DecodedLength(chars);
             if (length < 0)
-                Environment.FailFast("Convert.FromBase64String: not valid Base64");
+                throw new FormatException(InvalidBase64);
             byte[] result = new byte[length];
             if (Base64Core.Decode(chars, result, out _, out _, true) != OperationStatus.Done)
-                Environment.FailFast("Convert.FromBase64String: not valid Base64");
+                throw new FormatException(InvalidBase64);
             return result;
         }
 
