@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Text;
 using System.Threading.Tasks;
@@ -28,8 +29,8 @@ namespace System.Data.Common
     {
         Catch.Deferred _cleanup;
         bool _busy;
-        internal DbTransaction Active;
-        internal DbDataReader Reader;
+        internal DbTransaction? Active;
+        internal DbDataReader? Reader;
         public ConnectionState State { get; private set; }
         public string ConnectionString { get; }
 
@@ -56,7 +57,7 @@ namespace System.Data.Common
 
         void FinishOpen()
         {
-            Exception failure = Catch.Run(OpenCore);
+            Exception? failure = Catch.Run(OpenCore);
             if (failure != null)
             {
                 CloseCore();
@@ -86,7 +87,7 @@ namespace System.Data.Common
                 throw new InvalidOperationException("An open, idle connection is required.");
         }
 
-        internal void Enter(DbTransaction transaction)
+        internal void Enter(DbTransaction? transaction)
         {
             CheckIdle();
             if (transaction != Active && (transaction != null || RequireTransaction))
@@ -144,7 +145,7 @@ namespace System.Data.Common
             if (State == ConnectionState.Closed) return;
             if (_busy || State == ConnectionState.Connecting)
                 throw new InvalidOperationException("Connection busy.");
-            Exception error = Reader == null ? null : Catch.Run(Reader.Dispose);
+            Exception? error = Reader == null ? null : Catch.Run(Reader.Dispose);
             Active?.Detach();
             CloseCore();
             State = ConnectionState.Closed;
@@ -172,7 +173,7 @@ namespace System.Data.Common
     public sealed class DbTransaction : IDisposable
     {
         Catch.Deferred _cleanup;
-        public DbConnection Connection { get; private set; }
+        public DbConnection? Connection { get; private set; }
         public IsolationLevel IsolationLevel { get; }
 
         readonly string _begin;
@@ -187,7 +188,7 @@ namespace System.Data.Common
 
         internal DbTransaction Begin()
         {
-            Exception error = Catch.Run(Start);
+            Exception? error = Catch.Run(Start);
             if (error != null)
             {
                 _cleanup.Cancel();
@@ -198,7 +199,7 @@ namespace System.Data.Common
 
         void Start()
         {
-            if (Connection.Active != null)
+            if (Connection!.Active != null)
                 throw new InvalidOperationException("Transaction already active.");
             Connection.Control(_begin);
             Connection.Active = this;
@@ -207,7 +208,7 @@ namespace System.Data.Common
         internal void Detach()
         {
             _cleanup.Cancel();
-            Connection.Active = null;
+            Connection!.Active = null;
             Connection = null;
         }
 

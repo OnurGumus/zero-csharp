@@ -4,7 +4,7 @@
 //
 //   RefDict<int, string> names = RefDict<int, string>.Create(keep);
 //   names.Set(42, Str.ToArenaString(keep, line));
-//   if (names.TryGet(42, out string name)) Console.WriteLine(name);
+//   if (names.TryGet(42, out string? name)) Console.WriteLine(name);
 //
 // Each value is stored as its address in a Dict<TKey, nint>, as RefList does;
 // see RefList for why that works. The map holds references, not the objects:
@@ -64,7 +64,7 @@ public struct RefDict<TKey, TValue>
     public bool Set(TKey key, TValue value) => _map.Set(key, ToAddress(value));
 #endif
 
-    public bool TryGet(TKey key, out TValue value)
+    public bool TryGet(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
     {
         bool found = _map.TryGet(key, out nint address);
         value = FromAddress(address); // null when not found: address is 0

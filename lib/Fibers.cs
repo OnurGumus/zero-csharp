@@ -1310,7 +1310,7 @@ public sealed class FiberChannel<T>
         internal abstract bool HasSender { get; }
         internal abstract bool HasReceiver { get; }
         internal abstract bool Give(T value);
-        internal abstract bool Take(out T value);
+        internal abstract bool Take([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value);
         internal abstract void Readable();
         internal abstract void Parking();
         internal abstract void Refill();
@@ -1336,7 +1336,7 @@ public sealed class FiberChannel<T>
         get { unsafe { return _count > 0 || _senders != null || (_async != null && _async.HasSender); } }
     }
 
-    internal bool TryPeek(out T value)
+    internal bool TryPeek([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
     {
         if (_count != 0)
         {
@@ -1352,7 +1352,7 @@ public sealed class FiberChannel<T>
                 return true;
             }
         }
-        value = default!;
+        value = default;
         return false;
     }
 
@@ -1414,7 +1414,7 @@ public sealed class FiberChannel<T>
     /// Receives the next value, waiting while the channel is empty. Returns
     /// false, with the default value, once the channel is closed and empty.
     /// </summary>
-    public bool Receive(out T value)
+    public bool Receive([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
     {
         unsafe
         {
@@ -1478,11 +1478,11 @@ public sealed class FiberChannel<T>
     /// waiting) or once the channel is closed and empty. Look at the token
     /// to tell which.
     /// </summary>
-    public bool Receive(out T value, System.Threading.CancellationToken cancellationToken)
+    public bool Receive([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value, System.Threading.CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            value = default!;
+            value = default;
             return false;
         }
         if (_count > 0 || _closed || !cancellationToken.CanBeCanceled)
@@ -1544,11 +1544,11 @@ public sealed class FiberChannel<T>
     }
 
     /// <summary>Takes a value if one is ready, without waiting. False when there's none.</summary>
-    public bool TryReceive(out T value)
+    public bool TryReceive([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
     {
         if (CanReceive)
             return Receive(out value);
-        value = default!;
+        value = default;
         return false;
     }
 

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -9,10 +10,10 @@ public sealed class DbParameter : IHasCollectionHome
     CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
-    string _name;
-    object _value;
+    string? _name;
+    object? _value;
 
-    public string ParameterName
+    public string? ParameterName
     {
         get => _name;
         set
@@ -22,7 +23,7 @@ public sealed class DbParameter : IHasCollectionHome
         }
     }
 
-    public object Value
+    public object? Value
     {
         get => _value;
         set
@@ -33,7 +34,7 @@ public sealed class DbParameter : IHasCollectionHome
     }
 
     // The boxed primitive itself can belong to the short-lived scope.
-    static object CopyValue(object value) => value switch
+    static object? CopyValue(object? value) => value switch
     {
         null => null,
         DBNull => DBNull.Value,
@@ -56,8 +57,8 @@ public sealed class DbParameterCollection : IHasCollectionHome
     public int Count => _items.Count;
     public DbParameter this[int ordinal] => _items[ordinal];
     public void Clear() => _items.Clear();
-    public DbParameter AddWithValue(object value) => AddWithValue("", value);
-    public DbParameter AddWithValue(string name, object value)
+    public DbParameter AddWithValue(object? value) => AddWithValue("", value);
+    public DbParameter AddWithValue(string? name, object? value)
     {
         DbParameter parameter;
         using (_home.Enter()) parameter = new DbParameter();
@@ -73,11 +74,11 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
 {
     CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
-    string _text;
+    string? _text;
 
     public DbConnection Connection { get; }
-    public DbTransaction Transaction { get; set; }
-    public string CommandText
+    public DbTransaction? Transaction { get; set; }
+    public string? CommandText
     {
         get => _text;
         set
@@ -102,19 +103,21 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
     public void Prepare()
     {
         Enter();
-        Exception error = Catch.Run(PrepareCore);
+        Exception? error = Catch.Run(PrepareCore);
         Connection.Leave();
         if (error != null) throw error;
     }
 
     public DbDataReader ExecuteReader() => Run(null);
 
-    DbDataReader Run(PendingReader pending)
+    DbDataReader Run(PendingReader? pending)
     {
         Enter();
-        Exception error = Catch.Run(ExecuteCore, out DbDataReader reader);
+        Exception? error = Catch.Run(ExecuteCore, out DbDataReader? result);
         Connection.Leave();
         if (error != null) throw error;
+        // On success Catch.Run returned the non-null result of ExecuteCore.
+        DbDataReader reader = result!;
         if (pending == null) reader.Attach(Connection);
         else
         {
@@ -132,7 +135,7 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
         return reader.RecordsAffected;
     }
 
-    public object ExecuteScalar()
+    public object? ExecuteScalar()
     {
         // A failed conversion jumps past using in zero mode. The reader's
         // registration belongs to the calling recovery scope.
@@ -145,7 +148,7 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
     sealed class PendingReader
     {
         internal Catch.Deferred Ticket;
-        internal DbDataReader Reader;
+        internal DbDataReader? Reader;
         internal void Close() => Reader?.Dispose();
     }
 
@@ -157,13 +160,13 @@ public abstract class DbCommand : IDisposable, IHasCollectionHome
     }
 
     public Task<int> ExecuteNonQueryAsync() => Task.Run(ExecuteNonQuery);
-    public Task<object> ExecuteScalarAsync() => Task.Run(ExecuteScalar);
+    public Task<object?> ExecuteScalarAsync() => Task.Run(ExecuteScalar);
     public virtual void Dispose() { }
 }
 
 public abstract class DbDataReader : IDisposable
 {
-    DbConnection _owner;
+    DbConnection? _owner;
     Catch.Deferred _cleanup;
     bool _row, _done;
     public bool IsClosed => _owner == null;
@@ -296,7 +299,7 @@ public abstract class DbDataReader : IDisposable
     public void Close() => Dispose();
     public void Dispose()
     {
-        if (IsClosed) return;
+        if (_owner == null) return;
         // Completing a pending write can fail. It must not leave the
         // connection holding a reader whose statement has been released.
         _owner.Reader = null;

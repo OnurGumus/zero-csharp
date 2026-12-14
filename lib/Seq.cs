@@ -252,14 +252,14 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     }
 
     /// <summary>The first item, if there is one.</summary>
-    public bool TryFirst(out T item)
+    public bool TryFirst([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T item)
     {
         if (_source.MoveNext())
         {
             item = _source.Current;
             return true;
         }
-        item = default!;
+        item = default;
         return false;
     }
 
@@ -1374,52 +1374,52 @@ public static partial class Seq
         => values.AsQuery().Where(predicate);
 
     /// <summary>A query over the references in <paramref name="list"/>, in order, read with Get.</summary>
-    public static Query<T, RefListSource<T>> AsQuery<T>(this RefList<T> list) where T : class
+    public static Query<T, RefListSource<T>> AsQuery<T>(this RefList<T> list) where T : class?
         => new(new RefListSource<T>(list, 0, int.MaxValue));
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts.</summary>
-    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this RefList<T> list, Func<T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this RefList<T> list, Func<T, bool> predicate) where T : class?
         => list.AsQuery().Where(predicate);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
-    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this RefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this RefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class?
         => list.AsQuery().Where(state, predicate);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>.</summary>
-    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this RefList<T> list, Func<T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this RefList<T> list, Func<T, TResult> selector) where T : class?
         => list.AsQuery().Select(selector);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
-    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this RefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this RefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class?
         => list.AsQuery().Select(state, selector);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
-    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this RefList<T> list, TPredicate predicate) where T : class
+    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this RefList<T> list, TPredicate predicate) where T : class?
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
         => list.AsQuery().Where(predicate);
 
     /// <summary>A query over the references in <paramref name="list"/>, as over its RefList; it can't outlive the callback.</summary>
-    public static Query<T, RefListSource<T>> AsQuery<T>(this ScratchRefList<T> list) where T : class
+    public static Query<T, RefListSource<T>> AsQuery<T>(this ScratchRefList<T> list) where T : class?
         => list.List.AsQuery();
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts.</summary>
-    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this ScratchRefList<T> list, Func<T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this ScratchRefList<T> list, Func<T, bool> predicate) where T : class?
         => list.List.AsQuery().Where(predicate);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
-    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this ScratchRefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class
+    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this ScratchRefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class?
         => list.List.AsQuery().Where(state, predicate);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>.</summary>
-    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this ScratchRefList<T> list, Func<T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this ScratchRefList<T> list, Func<T, TResult> selector) where T : class?
         => list.List.AsQuery().Select(selector);
 
     /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
-    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this ScratchRefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class
+    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this ScratchRefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class?
         => list.List.AsQuery().Select(state, selector);
 
     /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
-    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this ScratchRefList<T> list, TPredicate predicate) where T : class
+    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this ScratchRefList<T> list, TPredicate predicate) where T : class?
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
         => list.List.AsQuery().Where(predicate);
 
@@ -2533,7 +2533,7 @@ public struct LinkedListSource<T> : ISeqSource<T> where T : unmanaged
 /// The references in a RefList, in order, read with Get up to its Count
 /// then: all of them (AsQuery) or one chunk (AsParallel).
 /// </summary>
-public struct RefListSource<T> : ISeqSource<T> where T : class
+public struct RefListSource<T> : ISeqSource<T> where T : class?
 {
     readonly RefList<T> _list;
     readonly int _end; // int.MaxValue: up to the list's Count

@@ -249,7 +249,7 @@ public static class Program
         foreach (string poet in poets.AsQuery())
             poetOrder += poet[0];
         Check("RefList AsQuery, Where, Select", poetOrder == "RHYO" && poets.AsQuery().Count() == 4
-            && poets.AsQuery().Skip(Opaque(2)).TryFirst(out string third) && third == "Yunus"
+            && poets.AsQuery().Skip(Opaque(2)).TryFirst(out string? third) && third == "Yunus"
             && poets.Where(static p => p.Length == 4).Count() == 2 && poets.Select(static p => p.Length).Sum() == 18
             && poets.Where('u', static (u, p) => p.Contains(u)).Count() == 2
             && poets.Select(10, static (k, p) => p.Length * k).Max() == 50

@@ -550,7 +550,7 @@ public readonly struct LinkedListSlots<T> : ISeqSlots<T> where T : unmanaged
     }
 }
 
-internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> where T : class
+internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> where T : class?
 {
     readonly RefList<T> _list;
 
@@ -562,7 +562,7 @@ internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> wher
 }
 
 /// <summary>The references in a RefList, in chunks by index, combined in order.</summary>
-public readonly struct RefListItems<T> : IParallelItems<T> where T : class
+public readonly struct RefListItems<T> : IParallelItems<T> where T : class?
 {
     readonly RefList<T> _list;
 
@@ -1476,7 +1476,7 @@ public static partial class Seq
         => text.AsSpan().AsQuery().AsParallel();
 
     /// <summary>The references in a ScratchRefList, in parallel as AsParallel over its RefList.</summary>
-    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this ScratchRefList<T> list) where T : class
+    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this ScratchRefList<T> list) where T : class?
         => list.List.AsParallel();
 
     /// <summary>The items of a ScratchPool, in parallel as AsParallel over a Pool.</summary>
@@ -1492,7 +1492,7 @@ public static partial class Seq
     /// Count, Min or Max runs on every processor, a range of indexes each,
     /// combined in order.
     /// </summary>
-    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this RefList<T> list) where T : class
+    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this RefList<T> list) where T : class?
         => new(new RefListItems<T>(list), default);
 
     // .NET's PLINQ has AsParallel() on every IEnumerable<T>, and a span's

@@ -130,14 +130,14 @@ public sealed class ChannelReader<T>
     /// <summary>True. This reader supports looking at the next item.</summary>
     public bool CanPeek => true;
     /// <summary>Looks at the next available item without removing it or waking its writer.</summary>
-    public bool TryPeek(out T item) => _state.TryPeek(out item);
+    public bool TryPeek([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T item) => _state.TryPeek(out item);
     /// <summary>Finishes after completion and the last read. Carries any producer error.</summary>
     public Task Completion => _state.Completion;
     /// <summary>Takes an available item without waiting.</summary>
-    public bool TryRead(out T item) => _state.Queue.TryReceive(out item);
+    public bool TryRead([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T item) => _state.Queue.TryReceive(out item);
 
     /// <summary>Reads from a fiber, parking it until there is data or the channel ends.</summary>
-    public bool Read(out T item, CancellationToken cancellationToken = default) =>
+    public bool Read([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T item, CancellationToken cancellationToken = default) =>
         _state.Queue.Receive(out item, cancellationToken);
 
     /// <summary>Waits for one item. Fails with ChannelClosedException after the last.</summary>
@@ -145,7 +145,7 @@ public sealed class ChannelReader<T>
     {
         if (cancellationToken.IsCancellationRequested)
             return ValueTask.FromCanceled<T>(cancellationToken);
-        if (TryRead(out T item))
+        if (TryRead(out T? item))
             return new ValueTask<T>(item);
         if (_state.Queue.IsClosed)
             return new ValueTask<T>(FaultedTask.Of<T>(_state.ClosedError()));
@@ -195,7 +195,7 @@ public sealed class ChannelReader<T>
         {
             if (token.IsCancellationRequested)
                 return ValueTask.FromCanceled<bool>(token);
-            if (channel.TryRead(out T item))
+            if (channel.TryRead(out T? item))
             {
                 Current = item;
                 return new ValueTask<bool>(true);
@@ -239,7 +239,7 @@ public sealed class ChannelReader<T>
             }
             else if (!_waiting.Result)
                 _next.TrySetResult(false);
-            else if (channel.TryRead(out T item))
+            else if (channel.TryRead(out T? item))
             {
                 Current = item;
                 _next.TrySetResult(true);
@@ -282,10 +282,10 @@ sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
     }
 
     internal int Count => _unbounded?.Count ?? Queue.Count;
-    internal bool TryPeek(out T item)
+    internal bool TryPeek([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T item)
     {
         if (_unbounded != null)
-            return _unbounded.TryPeek(out item!);
+            return _unbounded.TryPeek(out item);
         // A rendezvous has Count == 0 even when a pending writer can be read.
         if (Queue.TryPeek(out item))
             return true;
@@ -482,18 +482,18 @@ sealed class ChannelWaiters<T> : FiberChannel<T>.AsyncWaiters
         return true;
     }
 
-    internal override bool Take(out T value)
+    internal override bool Take([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
     {
         if (_unbounded != null)
         {
-            bool read = _unbounded.TryDequeue(out value!);
+            bool read = _unbounded.TryDequeue(out value);
             if (read && Queue.IsClosed && _unbounded.Count == 0)
                 Drained();
             return read;
         }
         if (_senders == null)
         {
-            value = default!;
+            value = default;
             return false;
         }
         Sender s = RemoveSender();

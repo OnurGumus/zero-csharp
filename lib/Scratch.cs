@@ -147,7 +147,7 @@ public ref struct ScratchScope
     /// returns. The objects it holds must outlive its use of them, as in
     /// RefList.
     /// </summary>
-    public ScratchRefList<T> RefList<T>(int initialCapacity = 16) where T : class
+    public ScratchRefList<T> RefList<T>(int initialCapacity = 16) where T : class?
         => new ScratchRefList<T>(global::RefList<T>.Create(Allocator(), initialCapacity), _thread, _depth);
 
     /// <summary>An empty dictionary whose entries live until the callback returns.</summary>
@@ -253,7 +253,7 @@ public ref struct ScratchList<T> where T : unmanaged
 /// callback's. The objects it holds stay wherever they were allocated and must
 /// outlive its use of them. Copies share the same items.
 /// </summary>
-public ref struct ScratchRefList<T> where T : class
+public ref struct ScratchRefList<T> where T : class?
 {
     readonly RefList<T> _list;
     readonly ScratchThread* _thread;
