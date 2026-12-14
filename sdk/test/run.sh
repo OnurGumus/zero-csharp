@@ -4502,6 +4502,22 @@ test_newer_sdk_library() {
 test_mac_target() {
     local name="mac target" dir
     can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ]; then
+        dir=$(fixture native mac-array-cs)
+        cp samples/NBody.cs "$dir/Program.cs"
+        if ! run_in "$dir" mac-array-cs run -c Release -p:ZeroTarget=osx-arm64 ||
+            ! grep -Fq 'fsqrt.2d' "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.loops.s" ||
+            ! grep -q -- '-0.169073022' "$LOG"; then
+            fail "$name" "C# native array loop failed"; return
+        fi
+        dir=$(fixture wasmloops mac-array-fs)
+        cp scripts/nbody-autovec/Kernel.fs "$dir/"
+        if ! run_in "$dir" mac-array-fs run -c Release -p:ZeroTarget=osx-arm64 ||
+            ! grep -Fq 'fmul.2d' "$dir/obj/Release/$TFM/zero-native.osx-arm64.o.loops.s" ||
+            ! grep -q 'array loops passed' "$LOG"; then
+            fail "$name" "F# native array loop or fallback failed"; return
+        fi
+    fi
     dir=$(fixture native mactarget)
     if ! run_in "$dir" mactarget build -p:ZeroTarget=osx-arm64; then fail "$name" "dotnet build failed"; return; fi
     if ! is_macho_arm64 "$dir/bin/Debug/$TFM/osx-arm64/native"; then fail "$name" "osx-arm64/native isn't an arm64 Mach-O program"; return; fi

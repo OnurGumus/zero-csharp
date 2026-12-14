@@ -1,7 +1,9 @@
 // The Sun and four outer planets. With no arguments, check ten steps
-// against the scalar loop. For the full benchmark, run both with
+// against the other implementation. For the full benchmark, run both with
 //   ./run.sh NBody 50000000
 //   ./run.sh NBody 50000000 scalar
+// On macOS arm64 the default is the auto-vectorized scalar source.
+// Use "manual" to time the explicit Vector128 version.
 
 using System;
 using System.Runtime.Intrinsics;
@@ -272,10 +274,13 @@ public static class Program
     static bool Same(double a, double b) =>
         BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b);
 
-    static bool Check(Body[] actual, int steps)
+    static bool Check(Body[] actual, int steps, bool scalar)
     {
         Body[] expected = SolarSystem();
-        AdvanceScalar(expected, steps);
+        if (scalar)
+            Advance(expected, steps);
+        else
+            AdvanceScalar(expected, steps);
         for (int i = 0; i < actual.Length; i++)
         {
             ref Body a = ref actual[i], b = ref expected[i];
@@ -321,11 +326,16 @@ public static class Program
         {
             string[] args = Environment.GetCommandLineArgs();
             check = args.Length <= 1;
-            scalar = args.Length == 3 && args[2] == "scalar";
-            if ((args.Length > 2 && !scalar)
+            if (args.Length == 3)
+                scalar = args[2] == "scalar";
+#if MACOS && ARM64
+            else
+                scalar = true;
+#endif
+            if (args.Length > 3 || (args.Length == 3 && !scalar && args[2] != "manual")
                 || (!check && (!int.TryParse(args[1], out steps) || steps < 0)))
             {
-                Console.WriteLine("Usage: NBody [steps [scalar]]");
+                Console.WriteLine("Usage: NBody [steps [scalar|manual]]");
                 return 1;
             }
         }
@@ -337,7 +347,7 @@ public static class Program
         else
             Advance(bodies, steps);
         PrintEnergy(Energy(bodies));
-        if (Vector128.IsHardwareAccelerated && check && !Check(bodies, steps))
+        if (Vector128.IsHardwareAccelerated && check && !Check(bodies, steps, scalar))
         {
             Console.WriteLine("N-body check failed");
             return 1;

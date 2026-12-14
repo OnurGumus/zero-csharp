@@ -78,6 +78,7 @@ static class Program
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
+               zero-bitcode mac-loops OBJECT ASSEMBLY CLANG
                zero-bitcode wasm-loops OBJDIR...
                zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]
                zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]
@@ -187,6 +188,9 @@ static class Program
                     return 0;
                 case "wasm-bitcode":
                     WasmBuild.Bitcode(args[1..]);
+                    return 0;
+                case "mac-loops":
+                    MacLoops.Build(args[1..]);
                     return 0;
                 case "wasm-loops":
                     foreach (string dir in args[1..])

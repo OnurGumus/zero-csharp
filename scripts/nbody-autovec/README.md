@@ -3,11 +3,17 @@
 This Apple Silicon experiment compiles `AdvanceScalar` from
 [`samples/NBody.cs`](../../samples/NBody.cs) or `Kernel.advance` from
 [`Kernel.fs`](Kernel.fs) into a native ARM64 function.
-The native bflat build still uses RyuJIT. For WebAssembly, the normal
-`./build.sh --wasm NBody` and SDK `ZeroTarget=wasm` builds already specialize
-eligible C# and F# loops. They use the WebAssembly array layout directly
-and keep a fallback for other lengths. The scripts here measure the separate
-ARM64 experiment.
+
+For the standard native path, run `./build.sh --mac NBody` and then
+`bin/mac/NBody 50000000`. Use `bin/mac/NBody 50000000 manual` for the
+explicit SIMD code. The standard macOS arm64 build and the SDK's native
+Release build on Apple Silicon lower eligible loops from managed IL and
+use Clang to vectorize them. The WebAssembly build specializes loops in
+LLVM bitcode. Both retain the original method for other array lengths.
+
+The experiment below isolates unrolling and vectorization. Its driver
+calls bflat directly for the scalar reference, bypassing the native link
+optimization.
 
 Use the project's macOS and WebAssembly build prerequisites, including
 `./setup.sh --wasm`, plus Python 3. The tested compiler was Apple clang 21.
@@ -107,6 +113,5 @@ the F# assembly in `bin/nbody-autovec/fs/`.
    ten scalar square roots and divisions became four paired instructions
    and two scalar instructions apiece.
 
-This is an opt-in experiment tied to the current LLVM output. A production
-implementation would need compiler support for passing array lengths across
-method calls and generating specialized code for the target's own ABI.
+This experiment uses WebAssembly bitcode and a layout bridge. The normal
+Mac build reads the native program's IL and uses the native array layout.

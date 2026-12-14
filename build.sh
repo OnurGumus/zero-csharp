@@ -1843,10 +1843,21 @@ build_mac_objects() {
     mkdir -p "$MAC_OBJ"
     for name in "$@"; do
         echo "[bflat] $name -> $MAC_OBJ/$name.o"
+        local sources=()
+        # shellcheck disable=SC2207
+        sources=($(sample_sources "$name"))
         # shellcheck disable=SC2046
-        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os macos --arch arm64 -c \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") -o "$MAC_OBJ/$name.o"
+        # Preserve matching release IL for the Mac link step. A cheap
+        # source filter avoids recompiling programs without numeric loops.
+        rm -f "$MAC_OBJ/$name.dll"
+        if [ -z "${BFLAT_EXTRA_FLAGS:-}" ] && grep -qF Sqrt "${sources[@]}" &&
+                grep -qw struct "${sources[@]}" && grep -qw double "${sources[@]}"; then
+            "$BFLAT_DIR/bflat" build-il "${sources[@]}" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+                "${CSHARP_FLAGS[@]}" -d ARM64 -d MACOS -O -o "$MAC_OBJ/$name.dll"
+        fi
     done
 }
 
@@ -1867,9 +1878,17 @@ build_mac_link() {
     mkdir -p bin/mac/sym
     for name in "$@"; do
         echo "[ld]    $name -> bin/mac/$name"
+        # Keep the input object intact for link-only builds and iOS.
+        local program=("$MAC_OBJ/$name.o")
+        if [ -f "$MAC_OBJ/$name.dll" ] && [ -f bin/tools/zero-bitcode/zero-bitcode.dll ]; then
+            local obj="$MAC_OBJ/$name.link.o"
+            cp "$MAC_OBJ/$name.o" "$obj"
+            zero_bitcode mac-loops "$obj" "$MAC_OBJ/$name.dll" "$clang"
+            if [ -f "$obj.simd.o" ]; then program=("$obj" "$obj.simd.o"); fi
+        fi
         # zerocore's module list: mac/start.c copies the section's entries
         # into a table in mac-arm64.S (lld, which the SDK uses, can't -alias).
-        "$clang" -arch arm64 -o "bin/mac/$name" "$MAC_OBJ/$name.o" "$MAC_OBJ/start.o" "$MAC_OBJ/runtime.o" "$MAC_OBJ/zerocore.o" \
+        "$clang" -arch arm64 -o "bin/mac/$name" "${program[@]}" "$MAC_OBJ/start.o" "$MAC_OBJ/runtime.o" "$MAC_OBJ/zerocore.o" \
             -Wl,-dead_strip -Xlinker -map -Xlinker "bin/mac/sym/$name.map"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/mac/$name"; fi
     done

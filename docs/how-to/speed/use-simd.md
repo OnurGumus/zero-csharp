@@ -119,37 +119,59 @@ static void Advance(Body[] bodies, int steps)
 ```
 
 With no arguments, the sample runs ten steps. On a machine with SIMD it
-checks every position and velocity against the scalar loop bit for bit.
-To compare the two loops on an Apple Silicon Mac, build once and time the
-executables directly.
+compares the two implementations bit for bit, checking every position and
+velocity. On an Apple Silicon Mac the default runs the ordinary array
+loop. Use `manual` for the hand-written `Vector128` pairs.
 
 ```bash
 ./build.sh --mac NBody
 time bin/mac/NBody 50000000
-time bin/mac/NBody 50000000 scalar
+time bin/mac/NBody 50000000 manual
 ```
 
 Both runs print the initial energy `-0.169075164` and the final energy
 `-0.169059907`. For Linux use `./build.sh NBody` and `bin/NBody`.
 
-### Let LLVM pair interactions on WebAssembly
+### Automatic vectorization on Apple Silicon and WebAssembly
 
-Both `./build.sh --wasm NBody` and the SDK's `ZeroTarget=wasm` build
-specialize the scalar loop automatically. The compiler finds the length
-at an array allocation and checks it on entry to the loop. With five
-bodies, LLVM can unroll the inner loops and pack independent operations
-into `f64x2` instructions. A different length takes the original loop.
-The generated code keeps the order of the floating-point operations.
+In an ordinary C# or F# array loop, the length is often known at allocation
+but unknown inside the method doing the work. The compiler finds a constant
+allocation and emits a check at method entry. For five bodies LLVM can
+unroll the inner loops and pair independent square roots and divisions.
+The original method handles other lengths. The passes keep the order of
+the floating-point operations and disable contraction.
+
+On macOS arm64, `./build.sh --mac` and the SDK's speed-optimized native
+builds on a Mac use Apple Clang at link time. The build reads managed IL,
+translates eligible arithmetic and array operations to C, and redirects
+direct calls to the first loop that produces packed instructions. The
+wrapper works on a local copy and commits its changes on completion.
+If an index check fails, it calls the original bflat method on the original
+array. No WebAssembly tools are needed. Debug, size-optimized and
+cross-host SDK builds keep the regular bflat code.
+
+To inspect the result of the sample build, run
+
+```bash
+grep -E 'fsqrt|fdiv' bin/mac/obj/NBody.link.o.loops.s
+```
+
+The `.2d` suffix means the instruction works on two doubles at once.
+The sample argument `scalar` selects the scalar **source**, which can still
+be vectorized. To see the original code, use the experiment below.
+
+On WebAssembly, `./build.sh --wasm` and the SDK's `ZeroTarget=wasm`
+build use NativeAOT-LLVM bitcode and emit `f64x2` instructions.
 
 This applies to a narrow set of C# and F# methods like the sample's
 `AdvanceScalar`. They take an array of structs containing only doubles
 and an iteration count, update the array in place and use division and
 `Math.Sqrt`. The compiler looks for one constant length from 3 through 8
 and limits the local copy to 512 bytes of array data. Other loops keep
-the usual compilation path. Look for `*.simd.ll` beside the bitcode in
-the build directory to see which methods were specialized.
+the usual compilation path. On WebAssembly, look for `*.simd.ll` beside
+the bitcode to see which methods were specialized.
 
-For native macOS, try the
+For a controlled comparison, try the
 [C# and F# N-body experiment](https://github.com/OnurGumus/zero-csharp/tree/master/scripts/nbody-autovec)
 on Apple Silicon. It measures the same scalar loops with vectorization
 enabled and disabled, then checks the result against the scalar sample.
