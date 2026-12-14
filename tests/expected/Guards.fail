@@ -72,7 +72,6 @@ list-parallel-grown|Unhandled exception: Collection was modified; enumeration op
 list-parallel-moved|seen 6|Unhandled exception: Collection was modified; enumeration operation may not execute.
 dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')
-bad-pattern|Regex: missing ) at 0 in the pattern
 scratch-outer-scope|Arena.Scratch: a scope allocated inside a nested Arena.Scratch
 scratch-outer-list|Arena.Scratch: a ScratchList added to inside a nested Arena.Scratch
 scratch-outer-refs|Arena.Scratch: a ScratchRefList added to inside a nested Arena.Scratch

@@ -36,13 +36,14 @@
 //
 // Create allocates the program and the memory matching works in, in the arena
 // you pass; matching and Split allocate nothing. That working memory is shared, so use
-// a Regex from one thread at a time. An invalid pattern ends the program, as
-// .NET throws ArgumentException; TryCreate returns the reason instead. The
-// compiler works in temporary memory (Arena.Scratch), which ends the program
+// a Regex from one thread at a time. Create throws for an invalid pattern,
+// and TryCreate returns the reason instead. The compiler works in temporary
+// memory (Arena.Scratch), which ends the program
 // if it runs out: TryCreate's "the arena is full" is about the arena you pass.
 
 using System;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 [Flags]
 public enum RegexOptions
@@ -110,19 +111,30 @@ public struct Regex
     Header* _header;
 
     /// <summary>
-    /// Compiles <paramref name="pattern"/> into <paramref name="arena"/>. Ends the
-    /// program with the reason if the pattern isn't valid (see TryCreate), or if
-    /// the arena is full.
+    /// Compiles <paramref name="pattern"/> into <paramref name="arena"/>.
+    /// Throws RegexParseException for syntax errors and ArgumentException for
+    /// unsupported features. A full arena still stops the program (see TryCreate).
     /// </summary>
     public static Regex Create(Arena arena, ReadOnlySpan<char> pattern, RegexOptions options = RegexOptions.None)
     {
-        if (!TryCreate(arena, pattern, options, out Regex regex, out string error, out int position))
+        CreateState state = Compile(arena, pattern, options);
+        if (state.Error == null)
+            return state.Regex;
+        if (state.ArenaFull)
+            Environment.FailFast("Regex: the arena is full");
+        if (state.ParseError != RegexParseError.Unknown)
         {
-            if (position < 0)
-                Environment.FailFast("Regex: " + error);
-            Environment.FailFast("Regex: " + error + " at " + position.ToString() + " in the pattern");
+#if ZERO_DOTNET
+            // Only the BCL parser can construct its sealed RegexParseException.
+            // Run it only for a syntax error, never for a match.
+            _ = new System.Text.RegularExpressions.Regex(new string(pattern));
+#else
+            throw new RegexParseException(pattern, state.ParseError, state.Offset);
+#endif
         }
-        return regex;
+        // A feature outside our subset may be perfectly valid in .NET.
+        string where = state.ErrorPosition < 0 ? "" : " at " + state.ErrorPosition.ToString() + " in the pattern";
+        throw new ArgumentException("Regex: " + state.Error + where);
     }
 
     // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
@@ -130,10 +142,15 @@ public struct Regex
     {
         var compiler = new RegexCompiler(scratch, s.Pattern, s.Options);
         if (!compiler.Run(out s.Error, out s.ErrorPosition))
+        {
+            s.ParseError = compiler.ParseError;
+            s.Offset = compiler.Offset;
             return;
+        }
         s.Regex = Store(s.Arena, ref compiler);
         if (!s.Regex.IsCreated)
         {
+            s.ArenaFull = true;
             s.Error = "the arena is full";
             s.ErrorPosition = -1;
         }
@@ -147,14 +164,20 @@ public struct Regex
     public static bool TryCreate(Arena arena, ReadOnlySpan<char> pattern, RegexOptions options,
         out Regex regex, out string error, out int errorPosition)
     {
-        // The syntax tree and the program as it's built are temporary memory
-        // (Arena.Scratch); only the finished program goes in the caller's arena.
-        var state = new CreateState { Arena = arena, Pattern = pattern, Options = options };
-        Arena.Scratch(ref state, s_create);
+        CreateState state = Compile(arena, pattern, options);
         regex = state.Regex;
         error = state.Error;
         errorPosition = state.ErrorPosition;
         return error == null;
+    }
+
+    static CreateState Compile(Arena arena, ReadOnlySpan<char> pattern, RegexOptions options)
+    {
+        // Only the finished program goes in the caller's arena. Build the
+        // exception after the compiler's scratch memory has been returned.
+        var state = new CreateState { Arena = arena, Pattern = pattern, Options = options };
+        Arena.Scratch(ref state, s_create);
+        return state;
     }
 
     ref struct CreateState
@@ -165,6 +188,9 @@ public struct Regex
         public Regex Regex;
         public string Error;
         public int ErrorPosition;
+        public bool ArenaFull;
+        public RegexParseError ParseError;
+        public int Offset;
     }
 
     static Regex Store(Arena arena, scoped ref RegexCompiler compiler)
@@ -1007,7 +1033,7 @@ internal ref struct RegexCompiler
     {
         int root = Parse();
         if (_error == null && _pos < _pattern.Length)
-            Fail("too many )'s", _pos);
+            Fail("too many )'s", _pos, RegexParseError.InsufficientOpeningParentheses, _pos + 1);
         if (_error == null)
         {
             FirstNamed = Groups;
@@ -1022,12 +1048,19 @@ internal ref struct RegexCompiler
         return _error == null;
     }
 
-    void Fail(string message, int position)
+    // TryCreate points to the offending construct. .NET's Offset is the
+    // parser's position when it detects the error, often after that construct.
+    public RegexParseError ParseError;
+    public int Offset;
+
+    void Fail(string message, int position, RegexParseError error = RegexParseError.Unknown, int offset = 0)
     {
         if (_error != null)
             return;
         _error = message;
         _errorPosition = position;
+        ParseError = error;
+        Offset = offset;
     }
 
     int NewNode(Kind kind)
@@ -1069,7 +1102,7 @@ internal ref struct RegexCompiler
                     return inner;
                 if (AtEnd)
                 {
-                    Fail("missing )", level.Open);
+                    Fail("missing )", level.Open, RegexParseError.InsufficientClosingParentheses, _pos);
                     break;
                 }
                 _pos++;
@@ -1162,26 +1195,51 @@ internal ref struct RegexCompiler
             int min, max;
             int at = _pos;
             char c = _pattern[_pos];
-            if (c == '*') { min = 0; max = -1; _pos++; }
-            else if (c == '+') { min = 1; max = -1; _pos++; }
-            else if (c == '?') { min = 0; max = 1; _pos++; }
-            else if (c == '{' && TryParseCount(out min, out max)) { }
-            else break;
-
+            if (c != '*' && c != '+' && c != '?' && !(c == '{' && IsCount()))
+                break;
             if (quantified)
             {
-                Fail("nested quantifier", at);
+                Fail("nested quantifier", at, RegexParseError.NestedQuantifiersNotParenthesized, at + 1);
                 break;
+            }
+            _pos++;
+            if (c == '{')
+            {
+                int first = _pos;
+                min = ReadCount();
+                if (_error != null)
+                    break;
+                int second = first;
+                max = min;
+                if (_pattern[_pos] == ',')
+                {
+                    second = ++_pos;
+                    max = _pattern[_pos] == '}' ? -1 : ReadCount();
+                    if (_error != null)
+                        break;
+                }
+                _pos++; // closing brace checked by IsCount
+                if (max >= 0 && min > max)
+                {
+                    int offset = !AtEnd && _pattern[_pos] == '?' ? _pos + 1 : _pos;
+                    Fail("{n,m} with n greater than m", at, RegexParseError.ReversedQuantifierRange, offset);
+                    break;
+                }
+                if (min > 100000 || max > 100000)
+                {
+                    Fail("count too large", min > 100000 ? first : second);
+                    break;
+                }
+            }
+            else
+            {
+                min = c == '+' ? 1 : 0;
+                max = c == '?' ? 1 : -1;
             }
             Kind kind = At(atom).Kind;
             if (kind == Kind.Assert || (kind == Kind.Concat && At(atom).Child < 0))
             {
                 Fail("quantifier following nothing", at);
-                break;
-            }
-            if (max >= 0 && min > max)
-            {
-                Fail("{n,m} with n greater than m", at);
                 break;
             }
             bool greedy = true;
@@ -1203,49 +1261,41 @@ internal ref struct RegexCompiler
         return atom;
     }
 
-    // {n}, {n,} or {n,m}. Anything else, as in .NET, is a literal {.
-    bool TryParseCount(out int min, out int max)
+    // Recognize {n}, {n,} or {n,m} before reading the numbers. A
+    // misplaced quantifier fails at the opening brace even for huge counts.
+    // Without a complete quantifier the opening brace is a literal.
+    bool IsCount()
     {
         int p = _pos + 1;
-        min = 0;
-        max = -1;
-        if (!ReadNumber(ref p, out min))
+        while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
+            p++;
+        if (p == _pos + 1)
             return false;
-        if (p < _pattern.Length && _pattern[p] == '}')
+        if (p < _pattern.Length && _pattern[p] == ',')
         {
-            max = min;
-            _pos = p + 1;
-            return true;
+            p++;
+            while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
+                p++;
         }
-        if (p >= _pattern.Length || _pattern[p] != ',')
-            return false;
-        p++;
-        if (p < _pattern.Length && _pattern[p] == '}')
-        {
-            _pos = p + 1;
-            return true;
-        }
-        if (!ReadNumber(ref p, out max) || p >= _pattern.Length || _pattern[p] != '}')
-            return false;
-        _pos = p + 1;
-        return true;
+        return p < _pattern.Length && _pattern[p] == '}';
     }
 
-    bool ReadNumber(ref int p, out int value)
+    // IsCount found the comma or closing brace after these digits.
+    int ReadCount()
     {
-        value = 0;
-        int start = p;
-        while (p < _pattern.Length && _pattern[p] >= '0' && _pattern[p] <= '9')
+        int value = 0;
+        int start = _pos;
+        while (_pattern[_pos] >= '0' && _pattern[_pos] <= '9')
         {
-            value = value * 10 + (_pattern[p] - '0');
-            if (value > 100000)
+            int digit = _pattern[_pos++] - '0';
+            if (value > int.MaxValue / 10 || (value == int.MaxValue / 10 && digit > int.MaxValue % 10))
             {
-                Fail("count too large", start);
-                return false;
+                Fail("count too large", start, RegexParseError.QuantifierOrCaptureGroupOutOfRange, _pos);
+                return 0;
             }
-            p++;
+            value = value * 10 + digit;
         }
-        return p > start;
+        return value;
     }
 
     int ParseAtom()
@@ -1269,7 +1319,8 @@ internal ref struct RegexCompiler
             case '*':
             case '+':
             case '?':
-                Fail("quantifier following nothing", _pos);
+            case '{' when IsCount():
+                Fail("quantifier following nothing", _pos, RegexParseError.QuantifierAfterNothing, _pos + 1);
                 return NewNode(Kind.Empty);
             default:
                 _pos++;
@@ -1294,9 +1345,16 @@ internal ref struct RegexCompiler
             }
             if ((kind == '<' || kind == '\'') && !lookbehind)
                 return ParseGroupName(open, kind == '<' ? '>' : '\'');
-            Fail(kind == '=' || kind == '!' || lookbehind
-                ? "lookaround isn't supported"
-                : "this kind of group isn't supported", open);
+            if (kind == ')')
+                Fail("this kind of group isn't supported", open, RegexParseError.QuantifierAfterNothing, _pos + 1);
+            else if (kind == '=' || kind == '!' || lookbehind)
+                Fail("lookaround isn't supported", open);
+            else if (kind == '>' || kind == '(' || kind == '#' || kind == '-' || kind == '+'
+                || "imnsxIMNSX".AsSpan().IndexOf(kind) >= 0)
+                Fail("this kind of group isn't supported", open);
+            else
+                Fail("this kind of group isn't supported", open, RegexParseError.InvalidGroupingConstruct,
+                    _pos + 1 < _pattern.Length ? _pos + 2 : _pattern.Length);
             return -1;
         }
         if (Groups + NameCount >= Regex.MaxGroups)
@@ -1317,7 +1375,11 @@ internal ref struct RegexCompiler
             end++;
         if (end == start || end == _pattern.Length || _pattern[end] != close)
         {
-            Fail("invalid group name: letters, digits and _ only, starting with a letter or _", start);
+            // Non-ASCII names and balancing groups are outside our subset.
+            RegexParseError error = end == _pattern.Length ? RegexParseError.InvalidGroupingConstruct
+                : _pattern[end] > 127 || _pattern[end] == '-' ? RegexParseError.Unknown
+                : RegexParseError.CaptureGroupNameInvalid;
+            Fail("invalid group name: letters, digits and _ only, starting with a letter or _", start, error, end);
             return -1;
         }
         if (_pattern[start] >= '0' && _pattern[start] <= '9')
@@ -1351,7 +1413,7 @@ internal ref struct RegexCompiler
         _pos++;
         if (AtEnd)
         {
-            Fail("\\ at the end of the pattern", at);
+            Fail("\\ at the end of the pattern", at, RegexParseError.UnescapedEndingBackslash, _pos);
             return NewNode(Kind.Empty);
         }
         char c = _pattern[_pos++];
@@ -1371,6 +1433,19 @@ internal ref struct RegexCompiler
             case 'z': return AssertNode(Regex.Op.InputEnd);
             case 'Z': return AssertNode(Regex.Op.InputEndOrFinalNewline);
         }
+        if (c == 'G')
+        {
+            Fail("unrecognized escape", at); // The contiguous match anchor isn't supported.
+            return NewNode(Kind.Empty);
+        }
+        if (c == 'k')
+        {
+            if (AtEnd || _pos + 1 == _pattern.Length || (_pattern[_pos] != '<' && _pattern[_pos] != '\''))
+                Fail("unrecognized escape", at, RegexParseError.MalformedNamedReference, AtEnd ? at + 1 : _pos + 1);
+            else
+                Fail("unrecognized escape", at);
+            return NewNode(Kind.Empty);
+        }
         if (c >= '1' && c <= '9')
         {
             Fail("backreferences aren't supported", at);
@@ -1379,6 +1454,28 @@ internal ref struct RegexCompiler
         _pos--;
         char literal = ParseCharEscape(at);
         return CharNode(literal);
+    }
+
+    // Property classes are outside our subset. Diagnose a malformed
+    // escape first, even when it appears after the dash in a range.
+    void FailProperty(int at, bool rangeEnd)
+    {
+        int p = at + 2; // just past \p or \P
+        if (_pattern.Length - p < 3)
+            Fail("unrecognized escape", at, RegexParseError.InvalidUnicodePropertyEscape, p);
+        else if (_pattern[p++] != '{')
+            Fail("unrecognized escape", at, RegexParseError.MalformedUnicodePropertyEscape, p);
+        else
+        {
+            while (p < _pattern.Length && (IsNameChar(_pattern[p]) || _pattern[p] == '-'))
+                p++;
+            if (p == _pattern.Length || _pattern[p++] != '}')
+                Fail("unrecognized escape", at, RegexParseError.InvalidUnicodePropertyEscape, p);
+            else if (rangeEnd)
+                Fail("unrecognized escape", at, RegexParseError.ShorthandClassInCharacterRange, at + 2);
+            else
+                Fail("unrecognized escape", at);
+        }
     }
 
     // After a \ (at points at it, _pos at the next character): a character
@@ -1396,11 +1493,28 @@ internal ref struct RegexCompiler
             case 'a': return '\a';
             case 'e': return '\u001B';
             case '0': return '\0';
+            // Outside a class ParseEscape already handled digits as
+            // backreferences. Inside one, octal escapes are valid in .NET.
+            case >= '1' and <= '7':
+                Fail("unrecognized escape", at);
+                return c;
+            case 'p': case 'P':
+                FailProperty(at, rangeEnd: false);
+                return c;
+            case 'c':
+                if (AtEnd)
+                    Fail("unrecognized escape", at, RegexParseError.MissingControlCharacter, _pos);
+                else if ((_pattern[_pos] < '@' || _pattern[_pos] > '_')
+                    && (_pattern[_pos] < 'a' || _pattern[_pos] > 'z'))
+                    Fail("unrecognized escape", at, RegexParseError.UnrecognizedControlCharacter, _pos + 1);
+                else
+                    Fail("unrecognized escape", at); // Control escapes aren't supported.
+                return c;
             case 'x': return (char)ReadHex(2, at);
             case 'u': return (char)ReadHex(4, at);
         }
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
-            Fail("unrecognized escape", at);
+            Fail("unrecognized escape", at, RegexParseError.UnrecognizedEscape, _pos);
         return c;
     }
 
@@ -1412,7 +1526,8 @@ internal ref struct RegexCompiler
             int d = AtEnd ? -1 : HexDigit(_pattern[_pos]);
             if (d < 0)
             {
-                Fail("not enough hex digits", at);
+                int offset = _pattern.Length - (at + 2) < digits ? at + 2 : _pos + 1;
+                Fail("not enough hex digits", at, RegexParseError.InsufficientOrInvalidHexDigits, offset);
                 return 0;
             }
             value = value * 16 + d;
@@ -1445,7 +1560,7 @@ internal ref struct RegexCompiler
         {
             if (AtEnd)
             {
-                Fail("missing ]", open);
+                Fail("missing ]", open, RegexParseError.UnterminatedBracket, _pos);
                 return node;
             }
             char c = _pattern[_pos];
@@ -1462,7 +1577,7 @@ internal ref struct RegexCompiler
                 _pos++;
                 if (AtEnd)
                 {
-                    Fail("missing ]", open);
+                    Fail("missing ]", open, RegexParseError.UnterminatedBracket, _pos);
                     return node;
                 }
                 char e = _pattern[_pos];
@@ -1502,7 +1617,17 @@ internal ref struct RegexCompiler
                     _pos++;
                     if (AtEnd)
                     {
-                        Fail("missing ]", open);
+                        Fail("missing ]", open, RegexParseError.UnterminatedBracket, _pos);
+                        return node;
+                    }
+                    if (_pattern[_pos] == 'p' || _pattern[_pos] == 'P')
+                    {
+                        FailProperty(at, rangeEnd: true);
+                        return node;
+                    }
+                    if ("dDwWsS".AsSpan().IndexOf(_pattern[_pos]) >= 0)
+                    {
+                        Fail("unrecognized escape", at, RegexParseError.ShorthandClassInCharacterRange, _pos + 1);
                         return node;
                     }
                     high = ParseCharEscape(at);
@@ -1514,7 +1639,7 @@ internal ref struct RegexCompiler
                 }
                 if (high < low)
                 {
-                    Fail("[x-y] range in reverse order", dash);
+                    Fail("[x-y] range in reverse order", dash, RegexParseError.ReversedCharacterRange, _pos);
                     return node;
                 }
             }
