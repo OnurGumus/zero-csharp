@@ -340,6 +340,13 @@ static class Program
                     s.Write(Encoding.ASCII.GetBytes("POST /rest" + chunked +
                         "3\r\nabc\r\n7\r\ndefghij\r\n0\r\n\r\n" + get));
                     Expect(s, alive + type + "9\r\n\r\nbcdefghij" + ok);
+                    // A fixed-length upload has the same cursor. The first
+                    // byte has already been read, even if it was the last.
+                    const string rest = "POST /rest HTTP/1.1\r\nHost: a\r\nContent-Length: ";
+                    s.Write(Encoding.ASCII.GetBytes(rest + "3\r\n\r\nabc" + get));
+                    Expect(s, alive + type + "2\r\n\r\nbc" + ok);
+                    s.Write(Encoding.ASCII.GetBytes(rest + "1\r\n\r\na" + get));
+                    Expect(s, alive + type + "0\r\n\r\n" + ok);
                     // The handler must see the first bytes without waiting
                     // for the rest of the chunk or the zero terminator.
                     s.Write(Encoding.ASCII.GetBytes("POST /chunks" + chunked + "3\r\na"));

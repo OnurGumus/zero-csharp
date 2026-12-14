@@ -55,9 +55,10 @@ order. The deadline resets for each request and includes the idle wait.
 
 The server depends on `ZeroCSharp.Pipelines`. Set
 `app.StreamRequestBodies = true` before starting to dispatch as soon as
-the headers are valid. Read one of `Request.BodyReader`, `Body`, or the
-buffering helpers. Finish reading before committing changes that require a
-complete upload. The whole-request deadline includes the last chunk and
+the headers are valid. Use either `Request.BodyReader` or `Request.Body`.
+The string and JSON helpers buffer the bytes left in `Body` on first use.
+Finish reading before committing changes that require a complete upload.
+The whole-request deadline includes the last chunk and
 trailers. The body limit applies to the sum of decoded chunks. Read through
 EOF to complete the upload. `Request.ContentLength` is null when the header
 is absent. The server consumes and discards trailers.

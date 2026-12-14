@@ -61,14 +61,7 @@ public sealed class HttpRequest : IHasCollectionHome
     {
         if (Bytes != null) return Bytes;
         if (_reader != null) throw new InvalidOperationException("Already reading the request through BodyReader.");
-        if (ContentLength is long length)
-        {
-            byte[] bytes;
-            using (_home.Enter()) bytes = new byte[(int)length];
-            Body.ReadExactly(bytes);
-            return Bytes = bytes;
-        }
-        using (_home.Enter()) return Bytes = ((Http11.RequestBody)Body).ReadChunks();
+        using (_home.Enter()) return Bytes = ((Http11.RequestBody)Body).ReadRemaining();
     }
 
     public string ReadAsString() => Encoding.UTF8.GetString(Buffered());

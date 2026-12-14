@@ -173,7 +173,16 @@ internal static class Http11
         public override bool CanRead => true;
         int _remaining = length;
         internal bool Finished => chunks?.Finished ?? _remaining == 0;
-        internal byte[] ReadChunks() => chunks.ReadChunks();
+
+        internal byte[] ReadRemaining()
+        {
+            if (chunks != null) return chunks.ReadChunks();
+            // ContentLength describes the original upload. Body may have
+            // already delivered part or all of it to the handler.
+            var bytes = new byte[_remaining];
+            ReadExactly(bytes);
+            return bytes;
+        }
 
         public override int Read(Span<byte> destination)
         {
