@@ -230,6 +230,7 @@ function terminal(runner, sampleName) {
   const status = runner.querySelector('[data-status]');
   const reset = runner.querySelector('[data-reset]');
   const exercise = runner.hasAttribute('data-exercise');
+  const script = runner.dataset.exercise === 'ScriptDemo';
   run.addEventListener('click', runPicked);
   args?.addEventListener('keydown', e => { if (e.key === 'Enter') runPicked(); });
   return runPicked;
@@ -250,11 +251,13 @@ function terminal(runner, sampleName) {
       const started = performance.now();
       const result = await runWasm(url, {
         // Split like a shell, roughly: "quoted text" is one argument.
-        args: (args?.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
+        args: script ? ['--eval'] : (args?.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
         stdin: stdin?.value ?? '',
       });
       const ms = Math.max(1, Math.round(performance.now() - started));
-      output.replaceChildren(...result.segments.map(s => {
+      // Leave the editable rule above its result, without echoing it twice.
+      const segments = script ? result.segments.filter(s => !s.input) : result.segments;
+      output.replaceChildren(...segments.map(s => {
         if (!s.input) return s.text;
         const typed = document.createElement('span');
         typed.className = 'typed';
@@ -263,7 +266,7 @@ function terminal(runner, sampleName) {
         typed.textContent = exercise && !s.text.endsWith('\n') ? s.text + '\n' : s.text;
         return typed;
       }));
-      if (!result.segments.length) output.textContent = '(no output)';
+      if (!segments.length) output.textContent = '(no output)';
       const ending = result.trapped ? `Stopped with exit code ${result.exitCode}` : `Exit code ${result.exitCode}`;
       status.textContent = `${ending}, in ${ms} ms, from a ${kilobytes(result.size)} module.`;
       status.classList.toggle('failed', result.exitCode !== 0);
@@ -286,14 +289,15 @@ function terminal(runner, sampleName) {
 for (const runner of globalThis.document?.querySelectorAll('[data-wasm-runner]') ?? []) {
   const base = runner.dataset.wasmRunner;
   if (runner.hasAttribute('data-exercise')) {
+    const script = runner.dataset.exercise === 'ScriptDemo';
     runner.innerHTML = `
       <div class="runner-term">
-        <label class="term-input">Answers · one per line
-          <textarea rows="3" spellcheck="false"></textarea>
+        <label class="term-input">${script ? 'ZeroScript program' : 'Answers · one per line'}
+          <textarea ${script ? 'rows="5" maxlength="4096"' : 'rows="3"'} spellcheck="false"></textarea>
         </label>
         <div class="exercise-controls">
-          <button type="button" data-run>Run quiz</button>
-          <button type="button" data-reset>Restore answers</button>
+          <button type="button" data-run>${script ? 'Run rule' : 'Run quiz'}</button>
+          <button type="button" data-reset>${script ? 'Restore example' : 'Restore answers'}</button>
         </div>
         <output aria-live="polite"></output>
         <p class="term-status" data-status role="status"></p>

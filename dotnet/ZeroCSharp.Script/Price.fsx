@@ -1,5 +1,5 @@
-// Run after dotnet build dotnet/ZeroCSharp.Script -c Release -f net11.0
-#r "bin/Release/net11.0/ZeroCSharp.Script.dll"
+// Run after dotnet build dotnet/ZeroScript -c Release -f net11.0
+#r "../ZeroScript/bin/Release/net11.0/ZeroScript.dll"
 open System
 open System.Threading
 open System.Threading.Tasks

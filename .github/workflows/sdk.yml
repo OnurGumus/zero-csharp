@@ -1,6 +1,7 @@
 # The Zero C# packages (sdk/): builds them, tests them on clean machines with
 # only the .NET SDK installed, and publishes them to nuget.org on a tag
-# sdk-v<version>.
+# sdk-v<version>. A zeroscript-v<version> tag builds and publishes only
+# the standalone ZeroScript library and tool, using the same trusted workflow.
 #
 #   bflat    the fork's layouts, cached (as in test.yml, same cache key)
 #   payload  zerocore, lib/ and the link objects (./build.sh --sdk-payload)
@@ -15,7 +16,7 @@ name: SDK
 on:
   push:
     branches: [master]
-    tags: ['sdk-v*']
+    tags: ['sdk-v*', 'zeroscript-v*']
   # A pull request that changes only what the packages and their tests don't
   # read doesn't start this workflow: the .NET harnesses and other scripts
   # (but the Llama model script, which a test runs), the must-not-compile
@@ -48,6 +49,7 @@ permissions:
 
 jobs:
   bflat:
+    if: "!startsWith(github.ref, 'refs/tags/zeroscript-v')"
     runs-on: ubuntu-22.04
     outputs:
       key: ${{ steps.fork.outputs.key }}
@@ -583,3 +585,57 @@ jobs:
           user: ${{ vars.NUGET_USER }}
       - name: Push to nuget.org
         run: dotnet nuget push "feed/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  # Keep the standalone version independent of the SDK and its tag.
+  # Only the publish job gets OIDC permission. It has no checkout or build.
+  zeroscript-pack:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/zeroscript-v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the tag and merged commit
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("dotnet/ZeroScript/Package.props").findtext("PropertyGroup/Version"))')
+          test "$GITHUB_REF_NAME" = "zeroscript-v$version"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+      - name: Test the exact packages to be released
+        run: python3 scripts/check-zeroscript.py --output bin/zeroscript-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zeroscript
+          path: bin/zeroscript-release/*.nupkg
+          if-no-files-found: error
+
+  zeroscript-publish:
+    needs: zeroscript-pack
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zeroscript
+          path: feed
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Log in to nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push the standalone library and CLI to nuget.org
+        run: |
+          version="${GITHUB_REF_NAME#zeroscript-v}"
+          for id in ZeroScript ZeroScript.Cli; do
+            dotnet nuget push "feed/$id.$version.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done

@@ -1,0 +1,162 @@
+using System.Globalization;
+using System.Text.Json;
+using ZeroScript;
+
+const string usage = """
+    zeroscript eval "return input * 2;" --input 21
+    zeroscript check <file.zs|-> [--json]
+    zeroscript run <file.zs|-> [options] [--json]
+    zeroscript repl [options]
+
+    Options for eval, run and repl
+      --input N   Signed 32-bit integer (default 0)
+      --text S    String input (default empty)
+      --fuel N    Execution budget (default 100000)
+
+    Check compiles without executing. Use --json with check or run for tooling.
+    Use - for standard input. In the REPL enter one complete program per
+    line, or :quit to exit. No host functions are registered.
+    """;
+
+if (args is ["--help" or "-h"])
+{
+    Console.WriteLine(usage);
+    return 0;
+}
+if (args.Length == 0 || args[0] is not ("run" or "eval" or "repl" or "check"))
+    return Error(usage, 2);
+
+bool check = args[0] == "check", json = false;
+bool repl = args[0] == "repl";
+if (!repl && args.Length < 2) return Error(usage, 2);
+int input = 0, fuel = 100000;
+string text = "";
+for (int i = repl ? 1 : 2; i < args.Length; i++)
+{
+    string option = args[i];
+    if (option == "--json" && (check || args[0] == "run") && !json)
+    {
+        json = true;
+        continue;
+    }
+    if (check || i + 1 >= args.Length) return Error(usage, 2);
+    string value = args[++i];
+    switch (option)
+    {
+        case "--input" when int.TryParse(value, CultureInfo.InvariantCulture, out input):
+        case "--fuel" when int.TryParse(value, CultureInfo.InvariantCulture, out fuel) && fuel >= 0:
+            break;
+        case "--text":
+            text = value;
+            break;
+        default:
+            return Error($"Invalid option or value for {option}\n{usage}", 2);
+    }
+}
+
+var vm = new ScriptEngine();
+try
+{
+    if (args[0] == "eval") return Evaluate(args[1]);
+    if (repl)
+    {
+        while (true)
+        {
+            if (!Console.IsInputRedirected) Console.Write("zs> ");
+            string? line = Console.ReadLine();
+            if (line is null or ":quit") return 0;
+            if (!string.IsNullOrWhiteSpace(line)) Evaluate(line);
+        }
+    }
+
+    using var file = args[1] == "-" ? null : File.OpenText(args[1]);
+    TextReader reader = file ?? Console.In;
+    var buffer = new char[ScriptEngine.MaxSourceLength + 1];
+    int length = reader.ReadBlock(buffer, 0, buffer.Length);
+    return Evaluate(buffer.AsSpan(0, length));
+}
+catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+{
+    return Error(e.Message, 2);
+}
+
+int Evaluate(ReadOnlySpan<char> source)
+{
+    var status = vm.Compile(source);
+    if (status != ScriptStatus.Ready)
+    {
+        int offset = source.Length > ScriptEngine.MaxSourceLength
+            ? ScriptEngine.MaxSourceLength : vm.ErrorOffset;
+        int line = 1, column = 1;
+        for (int i = 0; i < offset; i++)
+        {
+            if (source[i] == '\r' || source[i] == '\n')
+            {
+                if (source[i] == '\r' && i + 1 < offset && source[i + 1] == '\n') i++;
+                line++;
+                column = 1;
+            }
+            else column++;
+        }
+        string code = status.ToString();
+        if (json)
+        {
+            string message = status switch
+            {
+                ScriptStatus.SyntaxError when offset == source.Length =>
+                    "Unexpected end of rule. Check for a final return, semicolon or closing delimiter.",
+                ScriptStatus.SyntaxError =>
+                    "Check the syntax and names here. Standalone rules have no host functions.",
+                ScriptStatus.TypeError =>
+                    "Check operand types, assignments and the type of the returned value.",
+                ScriptStatus.CompileLimitExceeded when source.Length > ScriptEngine.MaxSourceLength =>
+                    $"Source exceeds {ScriptEngine.MaxSourceLength} UTF-16 units.",
+                ScriptStatus.CompileLimitExceeded =>
+                    "A compiler limit was reached. Shorten the rule or reduce nesting.",
+                _ => code
+            };
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = code, diagnostics = new[] { new { code, message, offset, line, column } }
+            }));
+            return 1;
+        }
+        if (source.Length > ScriptEngine.MaxSourceLength)
+            return Error($"CompileLimitExceeded (maximum {ScriptEngine.MaxSourceLength} UTF-16 units)");
+        return Error($"{code} at line {line}, column {column}");
+    }
+
+    if (check)
+    {
+        Console.WriteLine(json ? JsonSerializer.Serialize(new
+        {
+            status = status.ToString(), diagnostics = Array.Empty<object>()
+        }) : status.ToString());
+        return 0;
+    }
+
+    status = vm.Start(input, fuel, text: text);
+    if (status == ScriptStatus.Running) status = vm.Run();
+    if (json)
+    {
+        object? value = null;
+        if (status == ScriptStatus.Completed)
+            value = vm.HasTextValue ? vm.TextValue.ToString() : vm.Value;
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status = status.ToString(), value, fuelUsed = fuel - vm.FuelRemaining,
+            heapWordsUsed = vm.HeapWordsUsed, diagnostics = Array.Empty<object>()
+        }));
+        return status == ScriptStatus.Completed ? 0 : 1;
+    }
+    if (status != ScriptStatus.Completed) return Error(status.ToString());
+    if (vm.HasTextValue) Console.Out.WriteLine(vm.TextValue);
+    else Console.WriteLine(vm.Value.ToString(CultureInfo.InvariantCulture));
+    return 0;
+}
+
+static int Error(string message, int exit = 1)
+{
+    Console.Error.WriteLine(message);
+    return exit;
+}

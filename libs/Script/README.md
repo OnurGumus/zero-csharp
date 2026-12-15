@@ -10,8 +10,8 @@ using ZeroScript;
 var vm = new ScriptEngine();
 if (vm.Compile("return input * 2;") == ScriptStatus.Ready)
 {
-    vm.Start(input: 21, fuel: 100, heapWords: 0, stackSlots: 2);
-    if (vm.Run() == ScriptStatus.Completed)
+    if (vm.Start(input: 21, fuel: 100, heapWords: 0, stackSlots: 2)
+        == ScriptStatus.Running && vm.Run() == ScriptStatus.Completed)
         Console.WriteLine(vm.Value);  // 42
 }
 ```
@@ -23,6 +23,9 @@ a zero-based UTF-16 position for compile errors. `Start` starts over, while
 `Step(n)` resumes for up to n units of the original fuel budget. A nonpositive
 step does nothing. After `Completed`, read `TextValue` if `HasTextValue` is
 true and `Value` otherwise.
+
+For standalone .NET applications, see the [ZeroScript package and CLI](https://onurgumus.github.io/zero-csharp/zeroscript/index.html).
+Use only one script package in a project.
 
 ## Language
 
@@ -353,6 +356,32 @@ including any canceled work still running. This repository's WebAssembly
 runtime supports completed tasks only. Use the synchronous runner there.
 See `samples/ScriptAsync.cs` for pause, cancellation and restart checks.
 
+## Guarantees and trust boundaries
+
+The same compiler, verifier and execution loop enforce these limits on
+.NET and in zero mode. Treat the host, its registrations, field readers,
+callbacks and permission policy as trusted. Give one caller exclusive
+ownership of an engine until execution and any awaited dispatch finish.
+
+| What the engine checks | What the host must limit |
+|---|---|
+| Source length, tokens, instructions and nesting per compilation | Input buffering, compilation rate and number of engines |
+| Script fuel, operand slots, call depth and heap words per start | Restarts, total memory, threads, CPU time and wall-clock time |
+| Registered fields and functions, signatures and permission masks | Which callbacks exist, what they do and which grants each caller gets |
+| Async dispatch count and cooperative timeout per `RunAsync` | Backend deadlines, cancellation, late work and side effects |
+
+For example, a script loop spends fuel until it returns or reaches
+`FuelExhausted`. A registered function charged five units can still do
+arbitrary work in the host. Use bounded callbacks. No grant is inferred
+from a script's request. Denial precedes field reads and host calls.
+A later script failure does not roll back actions already taken.
+
+.NET can collect objects during a run. Zero mode requires explicit
+lifetime management. Neither runtime promises real-time deadlines.
+For hostile input, put compilation and execution together in a separate
+isolation boundary with its own resource limits. The .NET library and
+CLI do not create that boundary.
+
 ## Limits and isolation
 
 Both compilation methods accept up to 4096 UTF-16 code units. Set
@@ -408,3 +437,20 @@ Build the preview package for zero03 and .NET 11 with
 for the native checks. Run `dotnet run -c Release --project dotnet/Script.Tests`
 for verifier checks and randomized comparisons against C#. See
 `dotnet/Script.Proofs` for the arithmetic proofs.
+
+## Check the standalone packages
+
+Run `python3 scripts/check-zeroscript.py` with .NET 8, 10 and 11 installed
+to test package consumption, the CLI and randomized comparisons against
+C#. Add `--output bin/packages` to keep both standalone packages. The
+release version lives in `dotnet/ZeroScript/Package.props` and advances
+independently of the Zero C# SDK. A `zeroscript-v<version>` tag on a merged
+commit runs the checks and publishes only `ZeroScript` and `ZeroScript.Cli`
+to NuGet. The VSIX has its own manual release.
+The native checks live in `samples/ScriptDemo.cs`,
+`samples/SmallScript.cs` and `samples/ScriptAsync.cs`.
+The [proof checks](https://github.com/OnurGumus/zero-csharp/blob/master/dotnet/Script.Proofs/Checks.cs)
+cover selected arithmetic, indexing, fuel and permission helpers on
+32-bit and 64-bit widths. The rest of the interpreter relies on tests.
+See [the benchmark methodology](https://github.com/OnurGumus/zero-csharp/blob/master/dotnet/Script.Benchmarks/README.md)
+for two compile-once workloads compared with Jint and MoonSharp.

@@ -233,6 +233,14 @@ access after every allocation, so reading or writing past the end of one stops t
 See [Memory without a GC](https://onurgumus.github.io/zero-csharp/concepts/memory.html) and
 [Strings without a GC](https://onurgumus.github.io/zero-csharp/concepts/strings.html).
 
+## ZeroScript
+
+[Run a standalone rule](docs/zeroscript/index.md),
+[edit it in VS Code](editors/vscode/README.md), or
+[embed ZeroScript](libs/Script/README.md) in a .NET 8, 10 or 11 application
+or a Zero C# program. A host chooses what data a rule can read, which functions
+it can call and how much work it can do.
+
 ## In this repository
 
 | Folder | What |

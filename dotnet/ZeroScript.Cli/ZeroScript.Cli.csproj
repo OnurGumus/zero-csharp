@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../ZeroScript/Package.props" />
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>zeroscript</ToolCommandName>
+    <Description>Run ZeroScript rules from a file, standard input or the command line.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ZeroScript/ZeroScript.csproj" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

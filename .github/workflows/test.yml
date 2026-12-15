@@ -935,13 +935,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
+            8.0.x
             10.0.x
             11.0.x
       - name: Build and run each harness
         run: scripts/check-harnesses.sh
+      - name: Test the ZeroScript editor with its bundled CLI
+        run: npm --prefix editors/vscode test
       - name: Test ZeroScript and prove its bounds on both widths
         run: |
-          dotnet run -c Release --project dotnet/Script.Tests
+          python3 scripts/check-zeroscript.py
+          dotnet fsi --exec dotnet/ZeroCSharp.Script/Price.fsx
+          dotnet build dotnet/Script.Benchmarks -c Release
           dotnet build dotnet/Script.Proofs -c Release
           cd scripts/prove
           dotnet tool restore --tool-manifest .config/dotnet-tools.json

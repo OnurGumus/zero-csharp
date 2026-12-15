@@ -1,0 +1,60 @@
+{
+  "name": "zeroscript",
+  "displayName": "ZeroScript",
+  "description": "Edit, check and run bounded ZeroScript rules. Includes the standalone .NET interpreter.",
+  "version": "0.1.0",
+  "publisher": "onurgumus",
+  "license": "MIT",
+  "repository": "https://github.com/OnurGumus/zero-csharp.git",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only syntax highlighting, snippets and language help are available until the workspace is trusted."
+    }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "zeroscript", "aliases": ["ZeroScript", "zeroscript"], "extensions": [".zs"], "configuration": "./language.json" }
+    ],
+    "grammars": [
+      { "language": "zeroscript", "scopeName": "source.zeroscript", "path": "./zeroscript.tmLanguage.json" }
+    ],
+    "snippets": [{ "language": "zeroscript", "path": "./snippets.json" }],
+    "commands": [
+      { "command": "zeroscript.run", "category": "ZeroScript", "title": "Run Rule", "icon": "$(play)", "enablement": "editorLangId == zeroscript && isWorkspaceTrusted" },
+      { "command": "zeroscript.runWithInputs", "category": "ZeroScript", "title": "Run Rule with Inputs", "enablement": "editorLangId == zeroscript && isWorkspaceTrusted" },
+      { "command": "zeroscript.check", "category": "ZeroScript", "title": "Check Rule", "enablement": "editorLangId == zeroscript && isWorkspaceTrusted" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "zeroscript.run", "when": "resourceLangId == zeroscript && isWorkspaceTrusted", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "ZeroScript",
+      "properties": {
+        "zeroscript.liveChecks": {
+          "scope": "resource", "type": "boolean", "default": true,
+          "description": "Check standalone rules as you edit. Turn off for rules with application-specific host functions or fields."
+        },
+        "zeroscript.fuel": {
+          "scope": "resource", "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 100000,
+          "description": "Execution budget for each run. Checking a rule never runs it."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "dotnet publish ../../dotnet/ZeroScript.Cli -f net8.0 -c Release -o bin",
+    "test": "npm run build && node --test test/cli.test.js",
+    "package": "npm run build && node -e \"require('node:fs').mkdirSync('../../bin/packages', { recursive: true })\" && npx --yes @vscode/vsce@4.1.0 package --no-dependencies --out ../../bin/packages/zeroscript.vsix"
+  },
+  "files": [
+    "LICENSE", "extension.js", "cli.js", "language.json", "snippets.json", "zeroscript.tmLanguage.json",
+    "bin/ZeroScript.dll", "bin/ZeroScript.Cli.dll", "bin/ZeroScript.Cli.runtimeconfig.json",
+    "bin/ZeroScript.Cli.deps.json"
+  ]
+}
