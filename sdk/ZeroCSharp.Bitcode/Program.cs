@@ -45,12 +45,6 @@ using System.Text;
 
 namespace ZeroBitcode;
 
-/// <summary>A tool's failure: printed as "tool: message", exit code 1.</summary>
-sealed class ToolFailure(string tool, string message) : Exception(message)
-{
-    public string Tool { get; } = tool;
-}
-
 static class Files
 {
     static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);

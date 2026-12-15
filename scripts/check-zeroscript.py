@@ -29,6 +29,49 @@ def check(*args, stdin='', out='', err='', code=0):
         raise RuntimeError(f'{args}: got {got!r}, expected {(code, out, err)!r}')
 
 
+def check_sandbox(cli, tfm, work, source):
+    # Only this first invocation may download the pinned Wasmtime binary.
+    result = subprocess.run([cli, 'run', source, '--sandbox'], cwd=work,
+                            encoding='utf-8', capture_output=True, timeout=300)
+    if result.returncode or result.stdout != '42\n':
+        raise RuntimeError(f'Sandbox startup failed: {result}')
+    for rule, options in [
+        ('return input;', ['--input', '-2147483648']),
+        ('return text + "😀";', ['--text', 'blå\n" & $1']),
+        ('return "";', []),
+        ('return text;', ['--text', 'x' * 257]),
+        ('let x = "😀";\r\nreturn 2 + ;', []),
+        ('return true + 1;', []),
+        (' ' * 4097, []),
+        ('return 1 / 0;', []),
+        ('return 1;', ['--fuel', '0']),
+        ('while (true) {} return 0;', ['--fuel', '10']),
+    ]:
+        commands = [cli, 'run', '-', '--json', *options]
+        expected = subprocess.run(commands, input=rule, encoding='utf-8',
+                                  capture_output=True, cwd=work, timeout=30)
+        if expected.returncode not in (0, 1) or expected.stderr:
+            raise RuntimeError(f'Unexpected managed result {expected}')
+        check(*commands, '--sandbox', stdin=rule, code=expected.returncode, out=expected.stdout)
+
+    # Raise the VM budget above the outer Wasmtime limit. No managed retry.
+    stopped = subprocess.run([cli, 'run', '-', '--sandbox', '--fuel', '2147483647'],
+                             input='while (true) {} return 0;', capture_output=True,
+                             encoding='utf-8', cwd=work, timeout=30)
+    if stopped.returncode != 2 or stopped.stdout or 'fuel' not in stopped.stderr.lower():
+        raise RuntimeError(f'Expected a Wasmtime fuel trap: {stopped}')
+
+    # Hide the installed module, leaving the managed interpreter intact.
+    module, = cli.parent.rglob(f'{tfm}/any/ZeroScriptRunner.wasm')
+    hidden = module.with_suffix('.hidden')
+    module.rename(hidden)
+    try:
+        check(cli, 'run', source, '--sandbox', code=2,
+              err='Sandbox failed: Missing ZeroScriptRunner.wasm. Install the packaged ZeroScript.Cli tool.\n')
+    finally:
+        hidden.rename(module)
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     feed = work / 'feed'
@@ -42,8 +85,12 @@ with tempfile.TemporaryDirectory() as directory:
                 if project == 'ZeroScript':
                     package.getinfo(f'lib/{target}/ZeroScript.dll')
                 else:
-                    for dll in ['ZeroScript', 'ZeroScript.Cli']:
+                    for dll in ['ZeroScript', 'ZeroScript.Cli', 'SharpCompress']:
                         package.getinfo(f'tools/{target}/any/{dll}.dll')
+                    wasm = package.read(f'tools/{target}/any/ZeroScriptRunner.wasm')
+                    runner = ROOT / 'dotnet/ZeroScript.Wasm/bin/Release/zero03/wasm/ZeroScriptRunner.wasm'
+                    if not wasm.startswith(b'\0asm') or wasm != runner.read_bytes():
+                        raise RuntimeError(f'Wrong WASM runner for {target}')
 
     # A fresh package cache prevents testing a previous build of this version.
     # The SDK may also need the framework targeting packs restored above.
@@ -77,6 +124,7 @@ with tempfile.TemporaryDirectory() as directory:
         source = work / 'price.zs'
         source.write_text('let x = 21;\nreturn x * 2;')
         check(cli, 'run', source, out='42\n')
+        check_sandbox(cli, tfm, work, source)
         check(cli, 'check', source, out='Ready\n')
         unicode_rule = '\ufeffreturn "😀".length;'
         source_with_bom = work / 'unicode.zs'

@@ -8,9 +8,22 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>zeroscript</ToolCommandName>
     <Description>Run ZeroScript rules from a file, standard input or the command line.</Description>
+    <WasmProject>$(MSBuildThisFileDirectory)../ZeroScript.Wasm</WasmProject>
+    <WasmRunner>$(WasmProject)/bin/Release/zero03/wasm/ZeroScriptRunner.wasm</WasmRunner>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ZeroScript/ZeroScript.csproj" />
+    <Compile Include="../../sdk/ZeroCSharp.Bitcode/ToolCache.cs" Link="ToolCache.cs" />
+    <PackageReference Include="SharpCompress" Version="0.50.11" />
+    <None Include="../../sdk/ZeroCSharp.Bitcode/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
+    <None Include="../../zerocore/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="notices/zerocore/" />
+    <None Include="../../lib/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="notices/lib/" />
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="$(WasmRunner)" Pack="true" PackagePath="tools/net8.0/any/;tools/net10.0/any/;tools/net11.0/any/" />
   </ItemGroup>
+  <!-- Build once per tool package. Ordinary managed builds (including the
+       editor) don't need the WASI toolchain. -->
+  <Target Name="BuildSandbox" BeforeTargets="GenerateNuspec">
+    <Exec Command="dotnet build &quot;$(WasmProject)&quot; -c Release" />
+  </Target>
 </Project>

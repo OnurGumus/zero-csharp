@@ -1,4 +1,4 @@
-// Runs the samples' WebAssembly builds (./build.sh --wasm) in the page.
+// Runs the SDK-built ZeroScript playground and WebAssembly samples in the page.
 //
 // The modules are WASI 0.1 programs. What a console program needs works:
 // arguments, the clock, reading standard input, writing standard output and
@@ -230,7 +230,7 @@ function terminal(runner, sampleName) {
   const status = runner.querySelector('[data-status]');
   const reset = runner.querySelector('[data-reset]');
   const exercise = runner.hasAttribute('data-exercise');
-  const script = runner.dataset.exercise === 'ScriptDemo';
+  const script = runner.dataset.exercise === 'ZeroScriptRunner';
   run.addEventListener('click', runPicked);
   args?.addEventListener('keydown', e => { if (e.key === 'Enter') runPicked(); });
   return runPicked;
@@ -251,7 +251,7 @@ function terminal(runner, sampleName) {
       const started = performance.now();
       const result = await runWasm(url, {
         // Split like a shell, roughly: "quoted text" is one argument.
-        args: script ? ['--eval'] : (args?.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
+        args: (args?.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
         stdin: stdin?.value ?? '',
       });
       const ms = Math.max(1, Math.round(performance.now() - started));
@@ -289,7 +289,7 @@ function terminal(runner, sampleName) {
 for (const runner of globalThis.document?.querySelectorAll('[data-wasm-runner]') ?? []) {
   const base = runner.dataset.wasmRunner;
   if (runner.hasAttribute('data-exercise')) {
-    const script = runner.dataset.exercise === 'ScriptDemo';
+    const script = runner.dataset.exercise === 'ZeroScriptRunner';
     runner.innerHTML = `
       <div class="runner-term">
         <label class="term-input">${script ? 'ZeroScript program' : 'Answers · one per line'}

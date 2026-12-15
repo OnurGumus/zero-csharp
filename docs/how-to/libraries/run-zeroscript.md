@@ -10,7 +10,7 @@ tier below to `"silver"` and run the rule again. The result changes from
 2,000 to 2,500. Your browser runs the ZeroScript compiler and interpreter
 locally in WebAssembly.
 
-<div class="wasm-runner not-prose" data-wasm-runner="../../wasm/" data-exercise="ScriptDemo" data-stdin="let tier = &quot;gold&quot;;&#10;let cents = 2500;&#10;if (tier == &quot;gold&quot;) { return cents - cents / 5; }&#10;return cents;">Use the CLI below if JavaScript is unavailable.</div>
+<div class="wasm-runner not-prose" data-wasm-runner="../../wasm/" data-exercise="ZeroScriptRunner" data-stdin="let tier = &quot;gold&quot;;&#10;let cents = 2500;&#10;if (tier == &quot;gold&quot;) { return cents - cents / 5; }&#10;return cents;">Use the CLI below if JavaScript is unavailable.</div>
 
 Try `while (true) {} return 0;` to see the interpreter stop at
 `FuelExhausted`. This playground gives the rule 100,000 fuel units,
@@ -25,7 +25,7 @@ The [Zero C# SDK package](#call-a-function-from-a-rule) is for projects
 that also target zero03.
 
 ```sh
-dotnet add package ZeroScript --version 0.1.0-preview.8
+dotnet add package ZeroScript --version 0.1.0-preview.9
 ```
 
 Import `System` and `ZeroScript`. Compile once, then supply the order
@@ -49,20 +49,17 @@ Console.WriteLine(vm.Value); // 2000
 
 ## Try a rule in the sandbox
 
-From a checkout on Linux or macOS, build the synchronous runner once.
-The last command passes a complete program on standard input and prints `42`.
+Install the [standalone CLI](../../zeroscript/index.html) and pipe a rule
+to it. This prints `42`.
 
 ```sh
-./setup.sh --wasm
-./build.sh --wasm ScriptDemo
-echo 'let count = 3; return count * 14;' | scripts/zero-script.sh --sandbox
+echo 'let count = 3; return count * 14;' | zeroscript run - --sandbox
 ```
 
-The runner uses Wasmtime and exposes no host functions. It limits linear
-memory to 16 MiB, Wasm fuel to 100 million units and Wasm execution time to
-two seconds. Close standard input after the program. The timeout cannot
-interrupt a blocking input read. The runner fails if Wasmtime is unavailable.
-`--native` explicitly selects the local binary without Wasmtime.
+The CLI ships the same SDK-built WebAssembly module as the playground.
+The browser runs it locally. The CLI runs it in a separate Wasmtime
+process with [additional limits](../../zeroscript/index.html#run-in-the-sandbox).
+Both modes expose only `input` and `text` to the rule.
 
 ## Call a function from a rule
 

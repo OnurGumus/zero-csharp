@@ -1,0 +1,12 @@
+<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ZeroScriptRunner</AssemblyName>
+    <ZeroTarget>wasm</ZeroTarget>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Always compile the same interpreter revision as the standalone CLI. -->
+    <Compile Include="../../libs/Script/*.cs" />
+  </ItemGroup>
+</Project>

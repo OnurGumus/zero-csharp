@@ -13,13 +13,13 @@ stop it when its execution budget runs out.
 or add the library to a .NET 8, 10 or 11 project.
 
 ```sh
-dotnet add package ZeroScript --version 0.1.0-preview.8
+dotnet add package ZeroScript --version 0.1.0-preview.9
 ```
 
 To use the command line tool without a project:
 
 ```sh
-dotnet tool install --global ZeroScript.Cli --version 0.1.0-preview.8
+dotnet tool install --global ZeroScript.Cli --version 0.1.0-preview.9
 zeroscript eval 'return input * 2;' --input 21
 ```
 
