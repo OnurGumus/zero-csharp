@@ -1,6 +1,10 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using ZeroScript;
+
+// The editor and other callers exchange UTF-8 regardless of the Windows code page.
+Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 
 const string usage = """
     zeroscript eval "return input * 2;" --input 21
@@ -58,19 +62,21 @@ var vm = new ScriptEngine();
 try
 {
     if (args[0] == "eval") return Evaluate(args[1]);
+    // Detect a byte order mark on redirected input just as File.OpenText does.
+    using var stream = !repl && args[1] != "-" ? File.OpenText(args[1])
+        : Console.IsInputRedirected ? new StreamReader(Console.OpenStandardInput()) : null;
+    TextReader reader = stream ?? Console.In;
     if (repl)
     {
         while (true)
         {
             if (!Console.IsInputRedirected) Console.Write("zs> ");
-            string? line = Console.ReadLine();
+            string? line = reader.ReadLine();
             if (line is null or ":quit") return 0;
             if (!string.IsNullOrWhiteSpace(line)) Evaluate(line);
         }
     }
 
-    using var file = args[1] == "-" ? null : File.OpenText(args[1]);
-    TextReader reader = file ?? Console.In;
     var buffer = new char[ScriptEngine.MaxSourceLength + 1];
     int length = reader.ReadBlock(buffer, 0, buffer.Length);
     return Evaluate(buffer.AsSpan(0, length));

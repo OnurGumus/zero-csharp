@@ -38,6 +38,7 @@ test('snippet defaults are complete, executable rules', async () => {
 });
 
 test('run preserves literal input and measures the work', async () => {
+  assert.equal((await invoke('return "blå 😀";', options)).value, 'blå 😀');
   const text = '"cost" & $1';
   const result = await invoke('return text;', { ...options, text });
   assert.equal(result.value, text);

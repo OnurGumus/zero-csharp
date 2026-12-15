@@ -23,7 +23,7 @@ def dotnet(*args):
 
 
 def check(*args, stdin='', out='', err='', code=0):
-    result = subprocess.run(args, input=stdin, text=True, capture_output=True, timeout=30)
+    result = subprocess.run(args, input=stdin, encoding='utf-8', capture_output=True, timeout=30)
     got = result.returncode, result.stdout, result.stderr
     if got != (code, out, err):
         raise RuntimeError(f'{args}: got {got!r}, expected {(code, out, err)!r}')
@@ -78,13 +78,20 @@ with tempfile.TemporaryDirectory() as directory:
         source.write_text('let x = 21;\nreturn x * 2;')
         check(cli, 'run', source, out='42\n')
         check(cli, 'check', source, out='Ready\n')
+        unicode_rule = '\ufeffreturn "😀".length;'
+        source_with_bom = work / 'unicode.zs'
+        source_with_bom.write_text(unicode_rule, encoding='utf-8')
+        check(cli, 'run', source_with_bom, out='2\n')
+        check(cli, 'run', '-', stdin=unicode_rule, out='2\n')
+        check(cli, 'repl', stdin=unicode_rule + '\n', out='2\n')
+        check(cli, 'run', '-', stdin='return "blå 😀";', out='blå 😀\n')
         check(cli, 'check', '-', '--json', stdin='while (true) {} return 0;',
               out='{"status":"Ready","diagnostics":[]}\n')
         check(cli, 'check', '-', stdin='return 1 / 0;', out='Ready\n')
         check(cli, 'check', '-', stdin='return true + 1;',
               code=1, err='TypeError at line 1, column 16\n')
         bad = subprocess.run([cli, 'check', '-', '--json'], input='let x = "😀";\r\nreturn 2 + ;',
-                             text=True, capture_output=True, timeout=30)
+                             encoding='utf-8', capture_output=True, timeout=30)
         report = json.loads(bad.stdout)
         issue, = report['diagnostics']
         if (bad.returncode, bad.stderr, report['status'], issue['offset'],

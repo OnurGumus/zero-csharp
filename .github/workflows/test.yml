@@ -507,6 +507,11 @@ jobs:
             if ./bin/win/Https.exe "$host" < /dev/null; then exit 0; fi
           done
           exit 1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Check the ZeroScript editor and UTF-8 pipes on Windows
+        run: npm --prefix editors/vscode test
 
   # Windows on arm64: built on Linux like the windows job (bflat's layout has
   # the arm64 import libraries), then run on Windows itself, on GitHub's arm64
