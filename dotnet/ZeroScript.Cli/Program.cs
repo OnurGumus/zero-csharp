@@ -9,7 +9,7 @@ Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 const string usage = """
     zeroscript eval "return input * 2;" --input 21
     zeroscript check <file.zs|-> [--json]
-    zeroscript run <file.zs|-> [options] [--json]
+    zeroscript run <file.zs|-> [options] [--sandbox] [--json]
     zeroscript repl [options]
 
     Options for eval, run and repl
@@ -18,6 +18,7 @@ const string usage = """
       --fuel N    Execution budget (default 100000)
 
     Check compiles without executing. Use --json with check or run for tooling.
+    Use run --sandbox to compile and run in Wasmtime (downloaded on first use).
     Use - for standard input. In the REPL enter one complete program per
     line, or :quit to exit. No host functions are registered.
     """;
@@ -30,7 +31,7 @@ if (args is ["--help" or "-h"])
 if (args.Length == 0 || args[0] is not ("run" or "eval" or "repl" or "check"))
     return Error(usage, 2);
 
-bool check = args[0] == "check", json = false;
+bool check = args[0] == "check", json = false, sandbox = false;
 bool repl = args[0] == "repl";
 if (!repl && args.Length < 2) return Error(usage, 2);
 int input = 0, fuel = 100000;
@@ -38,6 +39,11 @@ string text = "";
 for (int i = repl ? 1 : 2; i < args.Length; i++)
 {
     string option = args[i];
+    if (option == "--sandbox" && args[0] == "run" && !sandbox)
+    {
+        sandbox = true;
+        continue;
+    }
     if (option == "--json" && (check || args[0] == "run") && !json)
     {
         json = true;
@@ -58,7 +64,7 @@ for (int i = repl ? 1 : 2; i < args.Length; i++)
     }
 }
 
-var vm = new ScriptEngine();
+var vm = sandbox ? null : new ScriptEngine();
 try
 {
     if (args[0] == "eval") return Evaluate(args[1]);
@@ -88,11 +94,33 @@ catch (Exception e) when (e is IOException or UnauthorizedAccessException or Arg
 
 int Evaluate(ReadOnlySpan<char> source)
 {
-    var status = vm.Compile(source);
-    if (status != ScriptStatus.Ready)
+    RuleResult result;
+    if (sandbox)
+    {
+        try
+        {
+            result = Sandbox.Run(source, input, fuel, text);
+        }
+        catch (Exception e) when (e is ZeroBitcode.ToolFailure or IOException or
+            UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception)
+        {
+            return Error($"Sandbox failed: {e.Message}", 2);
+        }
+    }
+    else
+    {
+        var compiled = vm!.Compile(source) == ScriptStatus.Ready;
+        if (compiled && !check && vm.Start(input, fuel, text: text) == ScriptStatus.Running)
+            vm.Run();
+        result = new(vm.Status, compiled ? -1 : vm.ErrorOffset,
+            fuel - vm.FuelRemaining, vm.HeapWordsUsed, vm.Value,
+            vm.HasTextValue ? vm.TextValue.ToString() : null);
+    }
+    var status = result.Status;
+    if (result.ErrorOffset >= 0)
     {
         int offset = source.Length > ScriptEngine.MaxSourceLength
-            ? ScriptEngine.MaxSourceLength : vm.ErrorOffset;
+            ? ScriptEngine.MaxSourceLength : result.ErrorOffset;
         int line = 1, column = 1;
         for (int i = 0; i < offset; i++)
         {
@@ -141,23 +169,20 @@ int Evaluate(ReadOnlySpan<char> source)
         return 0;
     }
 
-    status = vm.Start(input, fuel, text: text);
-    if (status == ScriptStatus.Running) status = vm.Run();
     if (json)
     {
         object? value = null;
         if (status == ScriptStatus.Completed)
-            value = vm.HasTextValue ? vm.TextValue.ToString() : vm.Value;
+            value = result.Text is null ? result.Value : result.Text;
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            status = status.ToString(), value, fuelUsed = fuel - vm.FuelRemaining,
-            heapWordsUsed = vm.HeapWordsUsed, diagnostics = Array.Empty<object>()
+            status = status.ToString(), value, fuelUsed = result.FuelUsed,
+            heapWordsUsed = result.HeapWordsUsed, diagnostics = Array.Empty<object>()
         }));
         return status == ScriptStatus.Completed ? 0 : 1;
     }
     if (status != ScriptStatus.Completed) return Error(status.ToString());
-    if (vm.HasTextValue) Console.Out.WriteLine(vm.TextValue);
-    else Console.WriteLine(vm.Value.ToString(CultureInfo.InvariantCulture));
+    Console.WriteLine(result.Text ?? result.Value.ToString(CultureInfo.InvariantCulture));
     return 0;
 }
 
@@ -166,3 +191,6 @@ static int Error(string message, int exit = 1)
     Console.Error.WriteLine(message);
     return exit;
 }
+
+readonly record struct RuleResult(ScriptStatus Status, int ErrorOffset, int FuelUsed,
+    int HeapWordsUsed, int Value, string? Text);

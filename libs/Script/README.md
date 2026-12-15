@@ -421,21 +421,22 @@ before using it on a memory-constrained target.
 
 The interpreter runs in-process. Fuel bounds VM work and does not guarantee
 a wall-clock deadline. For untrusted sources, isolate the compiler and VM
-together. The repository includes a Wasmtime runner for Linux and macOS.
-Its sandbox is a deployment option outside the library. It grants no WASI
-directories and adds outer limits of 16 MiB linear memory, 100 million Wasm
-fuel units and a two-second Wasm timeout. The timeout does not cover waiting
-for input in a blocking host call. Supply complete input and close stdin.
+together. The standalone CLI ships a WASI runner and downloads a pinned,
+SHA-256-checked Wasmtime on first use. The sandbox grants the guest no
+directories, environment variables or sockets. The outer limits are 16 MiB
+of linear memory, 100 million Wasm fuel units and two seconds of Wasm
+execution. They exclude reading the source in the CLI and getting Wasmtime.
 
 ```sh
-./build.sh --wasm ScriptDemo
-echo 'return 6 * 7;' | scripts/zero-script.sh --sandbox
+echo 'return 6 * 7;' | zeroscript run - --sandbox
 ```
 
-The runner defaults to sandbox mode. Use `--native` for the local binary
-after building with `./build.sh ScriptDemo` on Linux or
-`./build.sh --mac ScriptDemo` on macOS. The runner uses zero for `input` and
-an empty `text`. No automatic fallback occurs if the sandbox is unavailable.
+The CLI never falls back to managed execution on sandbox failure.
+`scripts/zero-script.sh --sandbox` delegates to the installed CLI.
+Build the playground and sandbox module from the repository root with
+`dotnet build dotnet/ZeroScript.Wasm -c Release`. It is also built by
+`dotnet pack dotnet/ZeroScript.Cli -c Release`. On a Mac, building the
+module needs Docker. Running the packaged sandbox does not.
 
 Build the package for zero03 and .NET 11 with
 `dotnet pack dotnet/ZeroCSharp.Script -c Release`. See `samples/ScriptDemo.cs`

@@ -172,9 +172,17 @@ def finish(pages):
     # The samples' WebAssembly builds, for "Run it in your browser". CI builds them first
     # (./build.sh --wasm); without them the page still builds, and says so when run.
     modules = sorted((ROOT / 'bin/wasm').glob('*.wasm'))
+    # ZeroScript has its own SDK project. It also works in a checkout
+    # without any of the other sample binaries.
+    runner = ROOT / 'dotnet/ZeroScript.Wasm/bin/Release/zero03/wasm/ZeroScriptRunner.wasm'
+    if runner.is_file():
+        modules.append(runner)
     if modules:
         (OUTPUT / 'wasm').mkdir(exist_ok=True)
         (OUTPUT / 'wasm/src').mkdir(exist_ok=True)
+        for directory in ['zerocore', 'lib']:
+            shutil.copyfile(ROOT / directory / 'THIRD-PARTY-NOTICES.txt',
+                            OUTPUT / 'wasm' / f'{directory}-THIRD-PARTY-NOTICES.txt')
         for module in modules:
             shutil.copyfile(module, OUTPUT / 'wasm' / module.name)
             # The sample's source, which the page shows next to its output.

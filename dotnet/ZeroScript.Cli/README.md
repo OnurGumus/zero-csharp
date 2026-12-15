@@ -6,7 +6,7 @@ budget and can read the integer `input` and the string `text`.
 Install the tool from NuGet.
 
 ```sh
-dotnet tool install --global ZeroScript.Cli --version 0.1.0-preview.8
+dotnet tool install --global ZeroScript.Cli --version 0.1.0-preview.9
 zeroscript eval 'return input * 2;' --input 21
 ```
 
@@ -20,6 +20,7 @@ return input;
 ```sh
 zeroscript check price.zs --json
 zeroscript run price.zs --input 2500 --text gold
+zeroscript run price.zs --sandbox --input 2500 --text gold --json
 echo 'return text.length;' | zeroscript run - --text hello
 zeroscript repl --fuel 500
 ```
@@ -34,6 +35,13 @@ The object includes `status` and `diagnostics`. The first compiler error
 has a code, message, zero-based UTF-16 offset and one-based line and column.
 A run that compiles also reports `value`, `fuelUsed` and `heapWordsUsed`.
 
-Exit codes are 0 for success, 1 for a script error and 2 for a usage or
-file error. Plain errors and usage or file errors go to stderr. The
-interpreter runs in process. Use an isolated worker for untrusted source.
+Use `run --sandbox` to compile and execute in a separate Wasmtime process.
+The tool ships the WASM interpreter and downloads a SHA-256-checked
+Wasmtime on first use. Later runs use the cached runtime. The guest gets
+no directories, environment variables or sockets. Wasmtime limits the
+module to 16 MiB linear memory, 100 million Wasm fuel units and two seconds
+of execution. The CLI reads the source before these limits start.
+
+Exit codes are 0 for success, 1 for a script error and 2 for a usage,
+file or sandbox failure. Read stderr for exit code 2 even with `--json`.
+Sandbox failures never fall back to the in-process interpreter.
