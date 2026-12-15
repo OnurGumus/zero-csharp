@@ -9,9 +9,12 @@
   <Target Name="ZeroSharpProject" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
           Condition="'$(ZeroSharpProject)' != 'false'">
     <ItemGroup>
-      <_ZeroSharpSource Include="@(Compile)" Condition="'%(Extension)' == '.holo'" />
-      <_ZeroSharpSource Include="@(Compile)" Condition="'%(Extension)' == '.logic'" />
-      <_ZeroSharpSource Include="@(Compile)" Condition="'%(Extension)' == '.scale'" />
+      <!-- fsc compiles CompileBefore, Compile, CompileAfter in that order: the
+           projector sees all three, and its order is the project's. -->
+      <_ZeroSharpAll Include="@(CompileBefore);@(Compile);@(CompileAfter)" />
+      <_ZeroSharpSource Include="@(_ZeroSharpAll)" Condition="'%(Extension)' == '.holo'" />
+      <_ZeroSharpSource Include="@(_ZeroSharpAll)" Condition="'%(Extension)' == '.logic'" />
+      <_ZeroSharpSource Include="@(_ZeroSharpAll)" Condition="'%(Extension)' == '.scale'" />
     </ItemGroup>
     <PropertyGroup Condition="'@(_ZeroSharpSource)' != ''">
       <_ZeroSharpDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'zero-sharp'))</_ZeroSharpDir>
@@ -22,7 +25,7 @@
     <ItemGroup Condition="'@(_ZeroSharpSource)' != ''">
       <_ZeroSharpArg Include="--out:$(_ZeroSharpDir)" />
       <_ZeroSharpArg Include="--order:$(_ZeroSharpDir)order.txt" />
-      <_ZeroSharpArg Include="@(Compile->'%(FullPath)')" />
+      <_ZeroSharpArg Include="@(_ZeroSharpAll->'%(FullPath)')" />
     </ItemGroup>
     <MakeDir Directories="$(_ZeroSharpDir)" Condition="'@(_ZeroSharpSource)' != ''" />
     <WriteLinesToFile File="$(_ZeroSharpDir)args.rsp" Lines="@(_ZeroSharpArg)" Overwrite="true" WriteOnlyWhenDifferent="true"
@@ -30,7 +33,7 @@
     <!-- The tool's errors are lines MSBuild reads as errors
          (file(line,col): error ZEROSHARP001: ...), which fail the build by
          themselves; a failure without one gets an error of its own. -->
-    <Exec Command="&quot;$(_ZeroSharpHost)&quot; &quot;$(ZeroSharpTool)&quot; @$(_ZeroSharpDir)args.rsp"
+    <Exec Command="&quot;$(_ZeroSharpHost)&quot; &quot;$(ZeroSharpTool)&quot; @&quot;$(_ZeroSharpDir)args.rsp&quot;"
           IgnoreExitCode="true" Condition="'@(_ZeroSharpSource)' != ''">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroSharpExit" />
     </Exec>

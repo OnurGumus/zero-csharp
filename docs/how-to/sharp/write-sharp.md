@@ -1,3 +1,8 @@
+---
+title: Write a program in Sharp
+index: 1
+---
+
 # Write a program in Sharp
 
 Sharp is a small expression language in the ML family - the family of OCaml,
@@ -33,7 +38,7 @@ Two things are Sharp's own, not an ML's:
 
 A complete program:
 
-```fsharp
+```text
 // Program.logic
 logic double x = multiply x 2.
 logic main = print (double 21).
@@ -61,6 +66,10 @@ with `when ... then` branches and an `otherwise` fallback, `local ... in`,
 the arithmetic words as operators, and `print` as a `printfn` helper. A
 definition needs no keyword: `double x = ...` is the same as
 `logic double x = ...`.
+
+Each projected file is an F# module named after its source file
+(`Program.logic` becomes `module Program`), so a later source reaches its
+definitions with `open Program` or a qualified name.
 
 A form the projection cannot map is refused by name with the file and line,
 never approximated: conditions and restarts, records, the stack `define`,

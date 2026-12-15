@@ -42,6 +42,7 @@ type ProjectionRefusal =
     | UnclosedGroup of int
     | UnclosedText of int
     | RefusedByRule of string * string
+    | InputUnreadable of string
     | SubsetRefused of SubsetRefusal list
 
 let describeProjectionRefusal (refusal: ProjectionRefusal) : string =
@@ -52,6 +53,7 @@ let describeProjectionRefusal (refusal: ProjectionRefusal) : string =
     | UnclosedGroup line -> "unclosed group at line " + string line
     | UnclosedText line -> "unclosed text at line " + string line
     | RefusedByRule (form, citation) -> form + " is refused by the projection: " + citation
+    | InputUnreadable reason -> reason
     | SubsetRefused refusals ->
         "the emitted F# is outside zero's subset: "
         + (refusals |> List.map (fun refusal -> refusal.Construct) |> String.concat ", ")
@@ -322,18 +324,28 @@ and private parseBranches (matchLine: int) (scrutinee: Expression) (tokens: Toke
     let rec loop (branches: Branch list) (fallback: Expression option) (remaining: Token list) =
         match remaining with
         | (TName "when", line) :: rest ->
-            match parsePattern rest with
-            | Error refusal -> Error refusal
-            | Ok (pattern, (TName "then", _) :: afterThen) ->
-                match parseExpression (fun token -> kind token = TComma || kind token = TName "close") afterThen with
+            if fallback.IsSome then
+                Error(UnsupportedForm("a branch after otherwise at line " + string line))
+            else
+                match parsePattern rest with
                 | Error refusal -> Error refusal
-                | Ok (body, after) -> continueBranches branches (Some { Pattern = pattern; Body = body }) fallback after
-            | Ok (_, _) -> Error(ExpectedToken("then", line))
-        | (TName "otherwise", _) :: rest ->
-            match parseExpression (fun token -> kind token = TComma || kind token = TName "close") rest with
-            | Error refusal -> Error refusal
-            | Ok (body, after) -> continueBranches branches None (Some body) after
-        | (TName "close", _) :: rest -> Ok(Match(scrutinee, List.rev branches, fallback), rest)
+                | Ok (pattern, (TName "then", _) :: afterThen) ->
+                    match parseExpression (fun token -> kind token = TComma || kind token = TName "close") afterThen with
+                    | Error refusal -> Error refusal
+                    | Ok (body, after) -> continueBranches branches (Some { Pattern = pattern; Body = body }) fallback after
+                | Ok (_, _) -> Error(ExpectedToken("then", line))
+        | (TName "otherwise", line) :: rest ->
+            if fallback.IsSome then
+                Error(UnsupportedForm("a second otherwise at line " + string line))
+            else
+                match parseExpression (fun token -> kind token = TComma || kind token = TName "close") rest with
+                | Error refusal -> Error refusal
+                | Ok (body, after) -> continueBranches branches None (Some body) after
+        | (TName "close", line) :: rest ->
+            if branches.IsEmpty && fallback.IsNone then
+                Error(ExpectedToken("a branch or otherwise before close", line))
+            else
+                Ok(Match(scrutinee, List.rev branches, fallback), rest)
         | (tokenKind, line) :: _ -> Error(ExpectedToken("when, otherwise or close, found " + describeToken tokenKind, line))
         | [] -> Error(UnclosedGroup matchLine)
 
@@ -448,7 +460,9 @@ let private operators =
           "or", "||" ]
 
 let private builtinWords =
-    Set.ofList ([ "print" ] @ (operators |> Map.toList |> List.map fst))
+    // printScalar is the helper the projection emits for print: a source name
+    // with that spelling would shadow it, so it is reserved like a builtin.
+    Set.ofList ([ "print"; "printScalar" ] @ (operators |> Map.toList |> List.map fst))
 
 let rec private callsName (name: string) (expression: Expression) : bool =
     match expression with
@@ -467,6 +481,14 @@ let private wrapped (text: string) =
     if text.Length >= 2 && text.[0] = '(' && text.[text.Length - 1] = ')' then text
     else "(" + text + ")"
 
+/// An operand of an operator, a binding's value or a match's scrutinee: a match
+/// and a local are lower precedence than application and operators, so they keep
+/// their group with parentheses; an application does not need one.
+let private operandText (expression: Expression) (projected: string) =
+    match expression with
+    | Match _ | Local _ -> wrapped projected
+    | _ -> projected
+
 /// F# application is left-associative, so an argument that is itself an
 /// application keeps its grouping only with parentheses: print (twice 3).
 let private argumentText (argument: Expression) (projected: string) =
@@ -474,16 +496,54 @@ let private argumentText (argument: Expression) (projected: string) =
     | Call _ | Local _ | Match _ -> wrapped projected
     | _ -> projected
 
+/// A match at the tail of an expression: a branch body that ends in one would
+/// keep the following `|` branch of an enclosing match, because F# binds `|`
+/// to the nearest match. The enclosing match then loses its branch (FS0025,
+/// FS0026) and the program fails at run time.
+let rec private endsInMatch (expression: Expression) : bool =
+    match expression with
+    | Match _ -> true
+    | Local (_, _, body) -> endsInMatch body
+    | _ -> false
+
+/// A branch body keeps its own group when it ends in a match.
+let private branchBodyText (expression: Expression) (projected: string) : string =
+    if endsInMatch expression then wrapped projected else projected
+
+/// The words F# reads as syntax, never as a name: a Sharp name with one of
+/// these spellings is emitted as a quoted identifier.
+let private fsharpKeywords =
+    Set.ofList
+        [ "abstract"; "and"; "as"; "assert"; "base"; "begin"; "class"; "default"; "delegate"
+          "do"; "done"; "downcast"; "downto"; "elif"; "else"; "end"; "exception"; "extern"
+          "false"; "finally"; "fixed"; "for"; "fun"; "function"; "global"; "if"; "in"
+          "inherit"; "inline"; "interface"; "internal"; "lazy"; "let"; "match"; "member"
+          "module"; "mutable"; "namespace"; "new"; "not"; "null"; "of"; "open"; "or"
+          "override"; "private"; "public"; "rec"; "return"; "select"; "static"; "struct"
+          "then"; "to"; "true"; "try"; "type"; "upcast"; "use"; "val"; "void"; "when"
+          "while"; "with"; "yield" ]
+
+/// A Sharp name is emitted as an F# identifier: the name itself when F# reads
+/// it as one, and a quoted identifier otherwise (a hyphen, an F# keyword).
+let private identifier (name: string) : string =
+    let valid =
+        name.Length > 0
+        && (Char.IsLetter name.[0] || name.[0] = '_')
+        && name |> Seq.forall (fun character -> Char.IsLetterOrDigit character || character = '_' || character = '\'')
+        && not (fsharpKeywords.Contains name)
+
+    if valid then name else "``" + name + "``"
+
 let rec private projectPattern (pattern: Pattern) : string =
     match pattern with
     | PNumber number -> number
-    | PName name -> name
+    | PName name -> identifier name
     | PWildcard -> "_"
     | PShape (name, arguments) ->
         if arguments.IsEmpty then
-            name + "()"
+            identifier name + "()"
         else
-            name + "(" + (arguments |> List.map projectPattern |> String.concat " ") + ")"
+            identifier name + "(" + (arguments |> List.map projectPattern |> String.concat " ") + ")"
 
 let private escapeText (text: string) =
     let buffer = System.Text.StringBuilder()
@@ -503,16 +563,44 @@ let rec private patternNames (pattern: Pattern) : string list =
     | PName name -> [ name ]
     | PShape (_, arguments) -> arguments |> List.collect patternNames
 
+/// The names an expression uses that its own binders do not bind: a parameter,
+/// a local binder or a pattern binder of the same spelling shadows a definition,
+/// so it is not a reference to it.
+let rec private freeNames (bound: Set<string>) (expression: Expression) : Set<string> =
+    match expression with
+    | Number _ | Text _ -> Set.empty
+    | Name name -> if bound.Contains name then Set.empty else Set.singleton name
+    | Call (head, arguments) ->
+        arguments
+        |> List.fold (fun free argument -> Set.union free (freeNames bound argument)) (freeNames bound head)
+    | Local (name, value, body) ->
+        Set.union (freeNames bound value) (freeNames (Set.add name bound) body)
+    | Match (scrutinee, branches, fallback) ->
+        let inBranch (branch: Branch) =
+            let branchBound =
+                patternNames branch.Pattern
+                |> List.fold (fun scope name -> Set.add name scope) bound
+
+            freeNames branchBound branch.Body
+
+        let inFallback =
+            match fallback with
+            | Some body -> freeNames bound body
+            | None -> Set.empty
+
+        branches
+        |> List.fold (fun free branch -> Set.union free (inBranch branch)) (Set.union (freeNames bound scrutinee) inFallback)
+
 let rec private projectExpression (known: Set<string>) (bound: Set<string>) (expression: Expression) : Result<string, ProjectionRefusal> =
     match expression with
     | Number number -> Ok number
     | Text text -> Ok("\"" + escapeText text + "\"")
     | Name name ->
-        if bound.Contains name then Ok name
+        if bound.Contains name then Ok(identifier name)
         elif known.Contains name then
             if builtinWords.Contains name then
                 Error(RefusedByRule(name, "docs/specification.typ 3.7 (word resolution order): a builtin is not a first-class value"))
-            else Ok name
+            else Ok(identifier name)
         else Error(RefusedByRule(name, "docs/specification.typ 3.7 (word resolution order): the name is not bound"))
     | Local (name, value, body) ->
         if builtinWords.Contains name then
@@ -521,7 +609,7 @@ let rec private projectExpression (known: Set<string>) (bound: Set<string>) (exp
             projectExpression known bound value
             |> Result.bind (fun projectedValue ->
                 projectExpression known (Set.add name bound) body
-                |> Result.map (fun projectedBody -> "let " + name + " = " + projectedValue + " in " + projectedBody))
+                |> Result.map (fun projectedBody -> "let " + identifier name + " = " + operandText value projectedValue + " in " + projectedBody))
     | Match (scrutinee, branches, fallback) ->
         projectExpression known bound scrutinee
         |> Result.bind (fun projectedScrutinee ->
@@ -533,18 +621,18 @@ let rec private projectExpression (known: Set<string>) (bound: Set<string>) (exp
                 | None ->
                     let branchBound = binders |> List.fold (fun scope name -> Set.add name scope) bound
                     projectExpression known branchBound branch.Body
-                    |> Result.map (fun body -> "| " + projectPattern branch.Pattern + " -> " + body)
+                    |> Result.map (fun body -> "| " + projectPattern branch.Pattern + " -> " + branchBodyText branch.Body body)
 
             match branches |> List.map projectBranch |> collect with
             | Error refusal -> Error refusal
             | Ok projectedBranches ->
                 match fallback with
-                | None -> Ok("match " + projectedScrutinee + " with " + String.concat " " projectedBranches)
+                | None -> Ok("match " + operandText scrutinee projectedScrutinee + " with " + String.concat " " projectedBranches)
                 | Some body ->
                     projectExpression known bound body
                     |> Result.map (fun projectedFallback ->
-                        "match " + projectedScrutinee + " with "
-                        + String.concat " " (projectedBranches @ [ "| _ -> " + projectedFallback ])))
+                        "match " + operandText scrutinee projectedScrutinee + " with "
+                        + String.concat " " (projectedBranches @ [ "| _ -> " + branchBodyText body projectedFallback ])))
     | Call (Name "print", [ argument ]) ->
         projectExpression known bound argument
         |> Result.map (fun projected -> "printScalar " + argumentText argument projected)
@@ -555,7 +643,8 @@ let rec private projectExpression (known: Set<string>) (bound: Set<string>) (exp
         projectExpression known bound left
         |> Result.bind (fun projectedLeft ->
             projectExpression known bound right
-            |> Result.map (fun projectedRight -> "(" + projectedLeft + " " + operator + " " + projectedRight + ")"))
+            |> Result.map (fun projectedRight ->
+                "(" + operandText left projectedLeft + " " + operator + " " + operandText right projectedRight + ")"))
     | Call (Name word, _) when operators.ContainsKey word -> Error(UnsupportedForm("the operator " + word + " takes two arguments"))
     | Call (Name word, _) when not (known.Contains word) && not (bound.Contains word) -> Error(UnknownWord word)
     | Call (head, arguments) ->
@@ -566,7 +655,7 @@ let rec private projectExpression (known: Set<string>) (bound: Set<string>) (exp
             | Ok projectedArguments ->
                 let rendered =
                     List.map2 argumentText arguments projectedArguments
-                Ok(String.concat " " (projectedHead :: rendered)))
+                Ok(String.concat " " (operandText head projectedHead :: rendered)))
 
 let private namesOf (definitions: Definition list) : Set<string> =
     definitions
@@ -579,7 +668,10 @@ let projectDefinitionsWith (known: Set<string>) (definitions: Definition list) :
         projectExpression known (Set.ofList definition.Parameters) definition.Body
         |> Result.map (fun body ->
             let keyword =
-                if definition.Recursive || callsName definition.Name definition.Body then
+                if
+                    definition.Recursive
+                    || (freeNames (Set.ofList definition.Parameters) definition.Body).Contains definition.Name
+                then
                     "let rec"
                 else
                     "let"
@@ -588,15 +680,15 @@ let projectDefinitionsWith (known: Set<string>) (definitions: Definition list) :
                 if definition.Parameters.IsEmpty then
                     ""
                 else
-                    " " + String.concat " " definition.Parameters
+                    " " + String.concat " " (List.map identifier definition.Parameters)
 
-            definition.Line, keyword + " " + definition.Name + parameters + " = " + body)
+            definition.Line, keyword + " " + identifier definition.Name + parameters + " = " + body)
 
     match definitions |> List.map projectDefinition |> collect with
     | Error refusal -> Error refusal
     | Ok projected ->
         let bodyLines = projected |> List.map snd
-        let usesPrint = bodyLines |> List.exists (fun line -> line.Contains "printScalar")
+        let usesPrint = definitions |> List.exists (fun definition -> callsName "print" definition.Body)
         let prelude = if usesPrint then [ "let printScalar (value: int) = printfn \"%d\" value; value" ] else []
         let preludeMap = prelude |> List.mapi (fun index _ -> (index + 1, 0))
         let bodyMap = projected |> List.mapi (fun index (sourceLine, _) -> (prelude.Length + index + 1, sourceLine))
@@ -623,8 +715,10 @@ let projectDefinitionsWith (known: Set<string>) (definitions: Definition list) :
 /// emits one let rec per definition, so it refuses the cycle instead.
 let private mutualDefinition (definitions: Definition list) : string option =
     let callsOf (definition: Definition) =
+        let free = freeNames (Set.ofList definition.Parameters) definition.Body
+
         definitions
-        |> List.filter (fun other -> other.Name <> definition.Name && callsName other.Name definition.Body)
+        |> List.filter (fun other -> other.Name <> definition.Name && free.Contains other.Name)
         |> List.map (fun other -> other.Name)
     let rec reaches (seen: Set<string>) (frontier: string list) (target: string) =
         match frontier with
@@ -649,14 +743,19 @@ let projectDefinitions (definitions: Definition list) : Result<Projection, Proje
         |> List.tryFind (fun definition ->
             definition.Parameters |> List.exists (fun parameter -> builtinWords.Contains parameter))
     let selfReference =
-        definitions |> List.tryFind (fun definition -> not definition.Recursive && callsName definition.Name definition.Body)
+        definitions
+        |> List.tryFind (fun definition ->
+            not definition.Recursive
+            && (freeNames (Set.ofList definition.Parameters) definition.Body).Contains definition.Name)
     let forwardReference =
         definitions
         |> List.indexed
         |> List.collect (fun (index, definition) ->
+            let free = freeNames (Set.ofList definition.Parameters) definition.Body
+
             definitions
             |> List.indexed
-            |> List.filter (fun (otherIndex, other) -> otherIndex > index && callsName other.Name definition.Body)
+            |> List.filter (fun (otherIndex, other) -> otherIndex > index && free.Contains other.Name)
             |> List.map (fun (_, other) -> definition.Name, other.Name))
         |> List.tryHead
     match shadowedDefinition, shadowedParameter, mutualDefinition definitions, selfReference, forwardReference with
@@ -674,6 +773,20 @@ let projectDefinitions (definitions: Definition list) : Result<Projection, Proje
 
 let projectSource (text: string) : Result<Projection, ProjectionRefusal> =
     parseDefinitions text |> Result.bind projectDefinitions
+
+/// The F# module name of a projected file: the source file's base name, made an
+/// identifier and capitalized as F# capitalizes modules.
+let moduleNameOf (path: string) : string =
+    let letters =
+        Path.GetFileNameWithoutExtension path
+        |> Seq.filter (fun character -> Char.IsLetterOrDigit character || character = '_')
+        |> Seq.toArray
+
+    let name = String letters
+
+    if name = "" then "Sharp"
+    elif Char.IsDigit name.[0] then "Sharp" + name
+    else string (Char.ToUpperInvariant name.[0]) + name.Substring 1
 
 // --- the zero subset check ----------------------------------------------
 
@@ -694,8 +807,7 @@ let private literalRules =
       { Construct = "#if"; Source = "the projection emits portable F#; no ZERO conditional" } ]
 
 let private wordRules =
-    [ { Construct = "typeof"; Source = "docs/process/zero.typ: Open gaps" }
-      { Construct = "MailboxProcessor"; Source = "Notes/zero-fsharp-2.md: not measured" } ]
+    [ { Construct = "typeof"; Source = "docs/process/zero.typ: Open gaps" } ]
 
 /// The code with comments and string contents blanked, newlines kept, so a rule
 /// matches code only: a comment that says %A is not a use of it.
@@ -794,6 +906,52 @@ let private wordPositions (word: string) (text: string) : int list =
     positionsOf word text
     |> List.filter (fun position -> boundary (position - 1) && boundary (position + word.Length))
 
+/// The words whose next string argument is a format string.
+let private formatWords =
+    Set.ofList [ "printf"; "printfn"; "sprintf"; "eprintf"; "eprintfn"; "fprintf"; "fprintfn"; "failwithf"; "ksprintf" ]
+
+/// The spans (opening quote, closing quote) of the string literals in text.
+let private stringLiterals (text: string) : (int * int) list =
+    let rec loop index inString start collected =
+        if index >= text.Length then
+            List.rev collected
+        elif inString then
+            if text.[index] = '\\' then
+                loop (index + 2) true start collected
+            elif text.[index] = '"' then
+                loop (index + 1) false start ((start, index) :: collected)
+            else
+                loop (index + 1) true start collected
+        elif text.[index] = '"' then
+            loop (index + 1) true index collected
+        else
+            loop (index + 1) false start collected
+
+    loop 0 false 0 []
+
+/// The positions of "%A" inside a format string: a string literal whose word
+/// before it is a format function. A "%A" in ordinary text is data, not a
+/// reflection-based format operation.
+let formatRefusalPositions (text: string) : int list =
+    stringLiterals text
+    |> List.collect (fun (opening, closing) ->
+        let rec before index =
+            if index >= 0 && Char.IsWhiteSpace text.[index] then before (index - 1) else index
+
+        let endWord = before (opening - 1)
+
+        let rec startWord index =
+            if index >= 0 && isWordCharacter text.[index] then startWord (index - 1) else index + 1
+
+        let start = startWord endWord
+        let word = if endWord >= start then text.Substring(start, endWord - start + 1) else ""
+
+        if formatWords.Contains word then
+            positionsOf "%A" (text.Substring(opening + 1, max 0 (closing - opening - 1)))
+            |> List.map (fun offset -> opening + 1 + offset)
+        else
+            [])
+
 /// A try whose nearest enclosing brace is not an async/task block: the
 /// synchronous handler compiles and dumps core at run time (zero/patches/try-with.md).
 let tryPositionsOutsideHandlers (text: string) : int list =
@@ -846,7 +1004,7 @@ let checkSubsetText (text: string) : SubsetRefusal list =
     let line position = lineAt code position
 
     let formatRefusals =
-        positionsOf "%A" readable
+        formatRefusalPositions readable
         |> List.map (fun position ->
             { Construct = "%A"
               Line = line position
@@ -897,7 +1055,7 @@ type Language =
 
 let private isFSharpFile (path: string) : bool =
     let extension = Path.GetExtension(path).ToLowerInvariant()
-    extension = ".fs" || extension = ".fsx"
+    extension = ".fs" || extension = ".fsx" || extension = ".fsi"
 
 let private isSharpFile (path: string) : bool =
     let extension = Path.GetExtension(path).ToLowerInvariant()
@@ -922,18 +1080,41 @@ let private filesUnder (directory: string) : string list =
         |> Seq.sort
         |> Seq.toList
 
-let projectFiles (paths: string list) : Result<Projection list, ProjectionRefusal> =
-    match paths |> List.map (fun path -> parseDefinitions (File.ReadAllText path)) |> collect with
-    | Error refusal -> Error refusal
-    | Ok parsed ->
-        let known =
-            parsed
-            |> List.collect id
-            |> namesOf
+/// The input text, or a named refusal: a missing or unreadable file is
+/// refused, never an exception.
+let readInput (path: string) : Result<string, string> =
+    if not (File.Exists path) then
+        Error("no input at " + path)
+    else
+        try
+            Ok(File.ReadAllText path)
+        with
+        | :? IOException as error -> Error("cannot read " + path + ": " + error.Message)
+        | :? UnauthorizedAccessException as error -> Error("cannot read " + path + ": " + error.Message)
 
-        parsed
-        |> List.map (projectDefinitionsWith known)
-        |> collect
+let projectFiles (paths: string list) : Result<Projection list, ProjectionRefusal> =
+    match paths |> List.map readInput |> collect with
+    | Error reason -> Error(InputUnreadable reason)
+    | Ok texts ->
+        match texts |> List.map parseDefinitions |> collect with
+        | Error refusal -> Error refusal
+        | Ok parsed ->
+            // A file sees the files before it in compile order and its own
+            // definitions: a later file's names are not in scope.
+            let rec project (known: Set<string>) (remaining: Definition list list) =
+                match remaining with
+                | [] -> Ok []
+                | definitions :: rest ->
+                    let known = Set.union known (namesOf definitions)
+
+                    match projectDefinitionsWith known definitions with
+                    | Error refusal -> Error refusal
+                    | Ok projection ->
+                        match project known rest with
+                        | Error refusal -> Error refusal
+                        | Ok projections -> Ok(projection :: projections)
+
+            project Set.empty parsed
 
 // --- commands ------------------------------------------------------------
 
@@ -943,44 +1124,56 @@ let private formatMap (map: (int * int) list) : string =
     |> String.concat " "
 
 let private projectCommand (path: string) (target: string option) : int =
-    match projectSource (File.ReadAllText path) with
-    | Error refusal ->
-        eprintfn "sharp-zero: REFUSED %s" (describeProjectionRefusal refusal)
-        1
-    | Ok projection ->
-        let text = String.concat "\n" projection.Lines + "\n"
-
-        match checkSubsetText text with
-        | refusal :: _ ->
-            eprintfn
-                "sharp-zero: the projection is outside zero's subset at line %d: %s (%s)"
-                refusal.Line
-                refusal.Construct
-                refusal.Source
-
+    match readInput path with
+    | Error reason ->
+        eprintfn "sharp-zero: REFUSED %s" reason
+        2
+    | Ok source ->
+        match projectSource source with
+        | Error refusal ->
+            eprintfn "sharp-zero: REFUSED %s" (describeProjectionRefusal refusal)
             1
-        | [] ->
-            match target with
-            | Some target ->
-                File.WriteAllText(target, text)
-                printfn "sharp-zero: wrote %s (%d line(s), subset OK)" target projection.Lines.Length
-            | None -> Console.Out.Write text
+        | Ok projection ->
+            let text = String.concat "\n" projection.Lines + "\n"
 
-            printfn "sharp-zero: map %s" (formatMap projection.Map)
-            0
+            match checkSubsetText text with
+            | refusal :: _ ->
+                eprintfn
+                    "sharp-zero: the projection is outside zero's subset at line %d: %s (%s)"
+                    refusal.Line
+                    refusal.Construct
+                    refusal.Source
+
+                1
+            | [] ->
+                let fileText = "module " + moduleNameOf path + string (char 10) + text
+
+                match target with
+                | Some target ->
+                    File.WriteAllText(target, fileText)
+                    printfn "sharp-zero: wrote %s (%d line(s), subset OK)" target projection.Lines.Length
+                | None -> Console.Out.Write fileText
+
+                printfn "sharp-zero: map %s" (formatMap projection.Map)
+                0
 
 let private subsetCommand (path: string) : int =
-    let refusals = checkSubsetText (File.ReadAllText path)
+    match readInput path with
+    | Error reason ->
+        eprintfn "sharp-zero subset: REFUSED %s" reason
+        2
+    | Ok text ->
+        let refusals = checkSubsetText text
 
-    if refusals.IsEmpty then
-        printfn "sharp-zero subset: OK %s" path
-        0
-    else
-        refusals
-        |> List.iter (fun refusal ->
-            printfn "%s:%d: %s (%s)" path refusal.Line refusal.Construct refusal.Source)
+        if refusals.IsEmpty then
+            printfn "sharp-zero subset: OK %s" path
+            0
+        else
+            refusals
+            |> List.iter (fun refusal ->
+                printfn "%s:%d: %s (%s)" path refusal.Line refusal.Construct refusal.Source)
 
-        1
+            1
 
 let projectFileUnder (paths: string list) : string option =
     paths |> List.tryFind (fun path -> path.EndsWith ".fsproj")
@@ -996,6 +1189,9 @@ let private branchCommand (directory: string) : int =
         let sources = files |> List.filter isSharpFile
 
         match projectFiles sources with
+        | Error (InputUnreadable reason) ->
+            eprintfn "sharp-zero branch: REFUSED %s" reason
+            2
         | Error refusal ->
             eprintfn "sharp-zero branch: REFUSED %s" (describeProjectionRefusal refusal)
             1
@@ -1019,6 +1215,80 @@ let private branchCommand (directory: string) : int =
         eprintfn "sharp-zero branch: REFUSED no .fs/.fsx/.fsproj and no .holo/.logic/.scale under %s" directory
         1
 
+// --- the SDK's batch mode ------------------------------------------------
+
+let private shortHash (text: string) : string =
+    use algorithm = System.Security.Cryptography.SHA256.Create()
+
+    text
+    |> System.Text.Encoding.UTF8.GetBytes
+    |> algorithm.ComputeHash
+    |> Array.map (fun byte -> byte.ToString "x2")
+    |> String.concat ""
+    |> fun hex -> hex.Substring(0, 8)
+
+/// Project every Sharp file into the out directory and write the compile order:
+/// the projected files stand in place of their sources, F# files pass through.
+let private batchCommand (directory: string) (orderFile: string) (files: string list) : int =
+    let projected =
+        files
+        |> List.map (fun path ->
+            if isSharpFile path then
+                match readInput path with
+                | Error reason ->
+                    eprintfn "%s: error ZEROSHARP001: %s" path reason
+                    None
+                | Ok source ->
+                    match projectSource source with
+                    | Error refusal ->
+                        eprintfn "%s: error ZEROSHARP001: %s" path (describeProjectionRefusal refusal)
+                        None
+                    | Ok projection ->
+                        let target =
+                            Path.Combine(directory, Path.GetFileNameWithoutExtension path + "-" + shortHash path + ".fs")
+
+                        let text =
+                            "module " + moduleNameOf path + string (char 10)
+                            + String.concat (string (char 10)) projection.Lines
+                            + string (char 10)
+
+                        match checkSubsetText text with
+                        | refusal :: _ ->
+                            eprintfn
+                                "%s(%d): error ZEROSHARP001: the projection is outside zero's subset: %s (%s)"
+                                path
+                                refusal.Line
+                                refusal.Construct
+                                refusal.Source
+
+                            None
+                        | [] -> Some(path, Some(target, text))
+            elif isFSharpFile path then
+                Some(path, None)
+            else
+                eprintfn "%s: error ZEROSHARP001: neither Sharp (.holo, .logic, .scale) nor F# (.fs, .fsx, .fsi)" path
+                None)
+
+    if projected |> List.exists Option.isNone then
+        1
+    else
+        // The whole batch is validated before anything is written, so a
+        // refusal leaves the output directory as it found it (Z6).
+        Directory.CreateDirectory directory |> ignore
+
+        let order =
+            projected
+            |> List.choose id
+            |> List.map (fun (path, output) ->
+                match output with
+                | None -> path
+                | Some (target, text) ->
+                    File.WriteAllText(target, text)
+                    target)
+
+        File.WriteAllLines(orderFile, order)
+        0
+
 // --- self-test -----------------------------------------------------------
 
 let private projectionOf (text: string) : Result<string list, ProjectionRefusal> =
@@ -1026,6 +1296,21 @@ let private projectionOf (text: string) : Result<string list, ProjectionRefusal>
 
 let private refusalConstructs (text: string) : string list =
     checkSubsetText text |> List.map (fun refusal -> refusal.Construct)
+
+/// Run a command that prints; keep its exit code and its text.
+let private captured (command: unit -> int) : int * string =
+    let out = Console.Out
+    let error = Console.Error
+    use sink = new StringWriter()
+    Console.SetOut sink
+    Console.SetError sink
+
+    try
+        let code = command ()
+        code, sink.ToString()
+    finally
+        Console.SetOut out
+        Console.SetError error
 
 /// A refused word is refused by name *with a reason*, not only by exit.
 let private refusedWord (word: string) : bool =
@@ -1150,7 +1435,168 @@ let selfTest () : int =
           "a Sharp file is the Sharp label",
           (languageOfFiles [ "a.logic" ] = Sharp)
           "a mixed project is refused",
-          (languageOfFiles [ "a.fs"; "a.logic" ] = Mixed) ]
+          (languageOfFiles [ "a.fs"; "a.logic" ] = Mixed)
+          "a nested match in a branch body keeps its group",
+          (match
+              projectionOf
+                  "logic f = match 0, when 0 then match 1, when 0 then 1, otherwise local z = 2 in z close, otherwise 3 close."
+           with
+           | Ok [ "let f = match 0 with | 0 -> (match 1 with | 0 -> 1 | _ -> let z = 2 in z) | _ -> 3" ] -> true
+           | _ -> false)
+          "a projected file is named for its source",
+          (moduleNameOf "Program.logic" = "Program" && moduleNameOf "dir/my-file.scale" = "Myfile")
+          "parallel projections do not cross",
+          (let sources = [| for index in 1 .. 16 -> "logic f" + string index + " x = add x " + string index + "." |]
+           let sequential = sources |> Array.map projectSource
+           let interleaved = sources |> Array.Parallel.map projectSource
+           Array.toList interleaved = Array.toList sequential)
+          "an unreadable input is refused, not thrown",
+          (if OperatingSystem.IsWindows() then
+               true
+           else
+               let path = Path.Combine(Path.GetTempPath(), "sharp-zero-unreadable-" + string Environment.ProcessId + ".logic")
+               File.WriteAllText(path, "logic f = 1.")
+               File.SetUnixFileMode(path, UnixFileMode.None)
+
+               try
+                   match readInput path with
+                   | Error reason -> reason.Contains "cannot read"
+                   | Ok _ -> false
+               finally
+                   File.SetUnixFileMode(path, UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+                   File.Delete path)
+          "io-subset-missing: a missing subset file is refused, not thrown",
+          (let code, text = captured (fun () -> subsetCommand (Path.Combine(Path.GetTempPath(), "sharp-zero-no-such.fs")))
+           code = 2 && text.Contains "no input at")
+          "io-project-files-missing: a missing file in a project is a named refusal",
+          (match projectFiles [ Path.Combine(Path.GetTempPath(), "sharp-zero-no-such.logic") ] with
+           | Error (InputUnreadable reason) -> reason.Contains "no input at"
+           | _ -> false)
+          "io-branch-unreadable: an unreadable Sharp file is refused by name",
+          (if OperatingSystem.IsWindows() then
+               true
+           else
+               let directory = Path.Combine(Path.GetTempPath(), "sharp-zero-branch-" + string Environment.ProcessId)
+               Directory.CreateDirectory directory |> ignore
+               let path = Path.Combine(directory, "Input.logic")
+               File.WriteAllText(path, "logic f = 1.")
+               File.SetUnixFileMode(path, UnixFileMode.None)
+
+               try
+                   let code, text = captured (fun () -> branchCommand directory)
+                   code = 2 && text.Contains "cannot read"
+               finally
+                   File.SetUnixFileMode(path, UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+                   Directory.Delete(directory, true))
+          "a second otherwise is refused",
+          (match projectionOf "logic f x = match x, otherwise 1, otherwise 2 close." with
+           | Error refusal -> (describeProjectionRefusal refusal).Contains "otherwise"
+           | _ -> false)
+          "a branch after otherwise is refused",
+          (match projectionOf "logic f x = match x, otherwise 1, when 0 then 2 close." with
+           | Error refusal -> (describeProjectionRefusal refusal).Contains "otherwise"
+           | _ -> false)
+          "an empty match is refused against its source",
+          (match projectionOf "logic f n = match n, close." with
+           | Error refusal -> (describeProjectionRefusal refusal).Contains "close"
+           | _ -> false)
+          "a match as the application head keeps its group",
+          (projectionOf "logic f n = (match n, when 0 then add n 1, otherwise n close) 3." = Ok [ "let f n = (match n with | 0 -> (n + 1) | _ -> n) 3" ])
+          "a hyphenated name is a quoted F# identifier",
+          (projectionOf "logic square-it x = multiply x x. logic use-it x = square-it x." = Ok [ "let ``square-it`` x = (x * x)"; "let ``use-it`` x = ``square-it`` x" ])
+          "an F# keyword is a quoted identifier",
+          (projectionOf "logic let x = x." = Ok [ "let ``let`` x = x" ])
+          "a parameter named like its definition is not a self reference",
+          (projectionOf "logic identity identity = identity." = Ok [ "let identity identity = identity" ])
+          "a local named like its definition is not a self reference",
+          (projectionOf "logic f x = local f = 1 in f." = Ok [ "let f x = let f = 1 in f" ])
+          "a parameter named like a later definition is not a forward reference",
+          (projectionOf "logic f g = g 1. logic g x = x." = Ok [ "let f g = g 1"; "let g x = x" ])
+          "a string that names printScalar is not a print use",
+          (projectionOf "logic message = \"printScalar\"." = Ok [ "let message = \"printScalar\"" ])
+          "the print helper's name is reserved",
+          (match projectSource "logic printScalar x = x." with
+           | Error (RefusedByRule ("printScalar", _)) -> true
+           | _ -> false)
+          "MailboxProcessor is in zero's F# library, not a subset refusal",
+          (not (refusalConstructs "let agent = MailboxProcessor.Start" |> List.contains "MailboxProcessor"))
+          "a %A in ordinary text is not a format refusal",
+          (not (refusalConstructs "let message = \"%A\"" |> List.contains "%A"))
+          "a %A in a format string is refused",
+          (refusalConstructs "printfn \"%A\" value" |> List.contains "%A")
+          "a signature file is an F# compile item",
+          (languageOfFiles [ "A.fsi" ] = FSharp)
+          "a batch with a refused source writes nothing",
+          (let directory = Path.Combine(Path.GetTempPath(), "sharp-zero-batch-refused-" + string Environment.ProcessId)
+           Directory.CreateDirectory directory |> ignore
+           let good = Path.Combine(directory, "Good.logic")
+           let bad = Path.Combine(directory, "Bad.logic")
+           File.WriteAllText(good, "logic good = 1.")
+           File.WriteAllText(bad, "logic bad = mystery 1.")
+           let output = Path.Combine(directory, "out")
+           try
+               let code = batchCommand output (Path.Combine(output, "order.txt")) [ good; bad ]
+               code = 1 && not (Directory.Exists output)
+           finally
+               Directory.Delete(directory, true))
+          "a batch refuses a projection outside the subset",
+          (let directory = Path.Combine(Path.GetTempPath(), "sharp-zero-batch-subset-" + string Environment.ProcessId)
+           Directory.CreateDirectory directory |> ignore
+           let sharp = Path.Combine(directory, "Input.logic")
+           File.WriteAllText(sharp, "logic DirectoryInfo x = x.")
+           let output = Path.Combine(directory, "out")
+           try
+               let code = batchCommand output (Path.Combine(output, "order.txt")) [ sharp ]
+               code = 1 && not (Directory.Exists output)
+           finally
+               Directory.Delete(directory, true))
+          "a batch passes a signature file through",
+          (let directory = Path.Combine(Path.GetTempPath(), "sharp-zero-batch-fsi-" + string Environment.ProcessId)
+           Directory.CreateDirectory directory |> ignore
+           let signature = Path.Combine(directory, "A.fsi")
+           let implementation = Path.Combine(directory, "A.fs")
+           let sharp = Path.Combine(directory, "B.logic")
+           File.WriteAllText(signature, "module A")
+           File.WriteAllText(implementation, "module A")
+           File.WriteAllText(sharp, "logic b = 1.")
+           let output = Path.Combine(directory, "out")
+           try
+               let code = batchCommand output (Path.Combine(output, "order.txt")) [ signature; implementation; sharp ]
+               code = 0
+               && (File.ReadAllLines(Path.Combine(output, "order.txt"))
+                   |> Array.exists (fun line -> line.EndsWith "A.fsi"))
+           finally
+               Directory.Delete(directory, true)) 
+          "a match as an arithmetic operand keeps its group",
+          (projectionOf "logic f n = add (match n, when 0 then 1, otherwise 2 close) 3." = Ok [ "let f n = ((match n with | 0 -> 1 | _ -> 2) + 3)" ])
+          "a match as a binding's value keeps its group",
+          (projectionOf "logic f n = local x = match n, when 0 then 1, otherwise 2 close in x." = Ok [ "let f n = let x = (match n with | 0 -> 1 | _ -> 2) in x" ])
+          "a project shares symbols in compile order",
+          (let directory = Path.Combine(Path.GetTempPath(), "sharp-zero-project-order-" + string Environment.ProcessId)
+           Directory.CreateDirectory directory |> ignore
+           let first = Path.Combine(directory, "A.logic")
+           let second = Path.Combine(directory, "B.logic")
+           File.WriteAllText(first, "logic double x = multiply x 2.")
+           File.WriteAllText(second, "logic main = double 3.")
+           try
+               match projectFiles [ first; second ] with
+               | Ok [ _; _ ] -> true
+               | _ -> false
+           finally
+               Directory.Delete(directory, true))
+          "a later file is not in scope for an earlier one",
+          (let directory = Path.Combine(Path.GetTempPath(), "sharp-zero-project-forward-" + string Environment.ProcessId)
+           Directory.CreateDirectory directory |> ignore
+           let first = Path.Combine(directory, "A.logic")
+           let second = Path.Combine(directory, "B.logic")
+           File.WriteAllText(first, "logic main = double 3.")
+           File.WriteAllText(second, "logic double x = multiply x 2.")
+           try
+               match projectFiles [ first; second ] with
+               | Error (UnknownWord "double") -> true
+               | _ -> false
+           finally
+               Directory.Delete(directory, true)) ]
 
     let failures = cases |> List.filter (fun (_, passed) -> not passed)
 
@@ -1163,50 +1609,6 @@ let selfTest () : int =
     else
         eprintfn "sharp-zero self-test: %d of %d failed" failures.Length cases.Length
         1
-
-// --- the SDK's batch mode ------------------------------------------------
-
-let private shortHash (text: string) : string =
-    use algorithm = System.Security.Cryptography.SHA256.Create()
-
-    text
-    |> System.Text.Encoding.UTF8.GetBytes
-    |> algorithm.ComputeHash
-    |> Array.map (fun byte -> byte.ToString "x2")
-    |> String.concat ""
-    |> fun hex -> hex.Substring(0, 8)
-
-/// Project every Sharp file into the out directory and write the compile order:
-/// the projected files stand in place of their sources, F# files pass through.
-let private batchCommand (directory: string) (orderFile: string) (files: string list) : int =
-    Directory.CreateDirectory directory |> ignore
-
-    let projected =
-        files
-        |> List.map (fun path ->
-            if isSharpFile path then
-                match projectSource (File.ReadAllText path) with
-                | Error refusal ->
-                    eprintfn "%s: error ZEROSHARP001: %s" path (describeProjectionRefusal refusal)
-                    None
-                | Ok projection ->
-                    let target =
-                        Path.Combine(directory, Path.GetFileNameWithoutExtension path + "-" + shortHash path + ".fs")
-
-                    let text = String.concat (string (char 10)) projection.Lines + string (char 10)
-                    File.WriteAllText(target, text)
-                    Some target
-            elif isFSharpFile path then
-                Some path
-            else
-                eprintfn "%s: error ZEROSHARP001: neither Sharp (.holo, .logic, .scale) nor F# (.fs, .fsx)" path
-                None)
-
-    if projected |> List.exists Option.isNone then
-        1
-    else
-        File.WriteAllLines(orderFile, projected |> List.choose id)
-        0
 
 // --- entry ---------------------------------------------------------------
 
