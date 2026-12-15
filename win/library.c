@@ -37,7 +37,7 @@ int zero_dll_start(void *instance, u32 reason, void *reserved)
     } else if (reason == DLL_PROCESS_DETACH && reserved == 0) {
         // reserved is null for FreeLibrary, not null when the process ends.
         // The fault filters go too: a Catch.Run's (zerocore takes it away)
-        // and Arena.GuardPages' (runtime.c's sigaction).
+        // and Arena.PageProtection's (runtime.c's sigaction).
         ZeroShutdownLibrary();
         zero_remove_fault_filters();
         // After the filters: fault_filter reads the backtrace slot this frees.

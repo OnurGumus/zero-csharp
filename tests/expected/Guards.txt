@@ -91,19 +91,20 @@ Usage: Guards <case>, where the case is one of:
   scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for
   scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive
   native-out-of-memory NativeMemory.Alloc of more than the system can give
-  pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
-  pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
-  pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and GuardPages)
-  pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
-  pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
-  pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
-  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)
-  pages-after-destroy        memory used after its arena was destroyed (GuardPages)
-  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)
-  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
-  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
-  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)
-  pages-underrun             a byte written before a buffer (GuardUnderruns)
+  pages-invalid-mode         an invalid page protection mode
+  pages-pointer-after-reset  a pointer used after its arena was reset (UseAfterFree)
+  pages-exception-after-reset  a caught exception used after its arena was reset (UseAfterFree)
+  pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and UseAfterFree)
+  pages-object-after-scope   an object made in an object scope, used after it (UseAfterFree)
+  pages-field-after-scope    the same, kept in a field of an older object (UseAfterFree)
+  pages-span-after-scope     a span allocated in a scope, read after it (UseAfterFree)
+  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (UseAfterFree)
+  pages-after-destroy        memory used after its arena was destroyed (UseAfterFree)
+  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (UseAfterFree)
+  pages-overrun-pointer      a pointer one element past the end of an array (Overruns)
+  pages-overrun-span         a byte written past a 10-byte span, through a pointer (Overruns)
+  pages-overrun-copy         a copy one byte longer than the buffer it goes to (Overruns)
+  pages-underrun             a byte written before a buffer (Underruns)
   arena-leak                 an arena left alive at a leak checkpoint
   heap-allocation            an object allocated inside GuardHeapAllocations
   format-overflow            a format buffer falling back to the heap

@@ -352,6 +352,11 @@ On .NET (`ZeroTarget=dotnet`) objects aren't in arenas and the collector frees o
 
 ## What must not outlive the scope
 
+If a helper might save a reference, mark the method that opens the scope with
+`[NoEscape]` (F# `[<NoEscape>]`) and [run DotNetProve](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape).
+It follows supported helper calls and reports stores that could leave a reference
+to freed memory. The SDK build alone does not run this check.
+
 Objects made inside a scope die with it, so nothing may keep a reference to one. Your own code is
 your promise; the compiler can break the rule for you in two ways:
 
@@ -527,6 +532,6 @@ aren't warned about, since you can't move them: `Arena.DebugChecks` finds those 
 
 - [Memory without a GC](../../concepts/memory.html): arenas, and when to use which way of freeing.
 - [Catch arena mistakes](catch-arena-mistakes.html): the checks a Debug build runs, including the
-  ones for statics and queued work above, and the allocation report that shows where a program
-  leaks.
+  ones for statics and queued work above.
+- [Find memory leaks](find-memory-leaks.html) shows which sites keep allocating.
 - [Keep a string](keep-a-string.html): copying text out of an arena that is about to go.

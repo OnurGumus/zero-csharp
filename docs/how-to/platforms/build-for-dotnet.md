@@ -139,7 +139,7 @@ every sample check that comes out differently, and why.
   mode. But the objects a request makes go to the garbage collector whatever their scope, so a request
   that builds a huge list never [runs out of its budget](../errors/recover-from-errors.html#out-of-memory).
   .NET has no limit for one piece of code's objects; `GCHeapHardLimit` caps the whole process.
-- **`Arena.GuardPages` stays off.** Its fault handler would take page faults away from .NET's
+- **`Arena.PageProtection` stays at `None`.** Its fault handler would take page faults away from .NET's
   runtime, so on .NET setting it does nothing, as on a system without page protection.
 - **Memory problems don't show.** Zero mode never frees an object outside an arena, so a program can
   slowly run out of memory natively. On .NET the collector frees those objects and hides the

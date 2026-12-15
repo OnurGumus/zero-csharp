@@ -145,13 +145,16 @@ wrong claim compiles. Three tools in `lib/` catch some wrong claims at run time:
   most marks restored out of order. `OpenScope()` rules out the ordering mistake altogether.
 - `Arena.DebugChecks` makes freed memory read as `0xDD` bytes and makes collections stop the program
   when used after their memory was freed.
-- `Arena.GuardPages` takes freed pages away for good, so the next use of any stale pointer, span or
-  object stops the program, and `Arena.GuardOverruns` does the same for a write past the end of an
+- `PageProtection.UseAfterFree` takes freed pages away for good, so the next use of any stale pointer, span or
+  object stops the program, and `ArenaDiagnostics.Overruns` does the same for a write past the end of an
   allocation. They are slower, and need a system that protects pages (Linux, macOS, Windows,
   Android, iOS): run tests with them.
 
 [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows them. They only catch the mistakes
 a run reaches, so the comment remains the main defense.
+
+For object scopes, [`NoEscape`](../how-to/errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
+lets DotNetProve check for escaping references without running the code.
 
 Some wrong claims the build finds without running anything. The SDK reads the compiled code and
 warns about a static cache filled where an object scope could free it (ZERO025), a handler or

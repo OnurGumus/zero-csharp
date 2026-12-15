@@ -44,7 +44,7 @@ compiles.
 | `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
 | LINQ (`System.Linq`) | The same (from SDK 0.22.0 on); it allocates, so in a hot loop `AsQuery()` (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
 | `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
-| A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) |
+| A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
 | A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Interrupt handlers](../how-to/platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts) |
@@ -122,7 +122,7 @@ compiles.
 - **Nothing made with `new` is freed**: objects, boxed values, strings built with `+`, closures.
   Only an object scope frees them ([Your first port](first-port.html#step-2-free-each-round)).
 - **A Debug build may print `leak:` and `growth:` lines** on standard error, for arenas and scopes
-  lost again and again ([Find leaks](../how-to/memory/catch-arena-mistakes.html#find-leaks)).
+  lost again and again ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)).
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as
   .NET with `InvariantGlobalization` ([Cultures](../concepts/strings.html#cultures)).
 - **`HashCode` is the same on every run**: zero mode has nothing random at startup to seed it.

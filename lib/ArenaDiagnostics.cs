@@ -4,6 +4,15 @@ using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
+/// <summary>
+/// Ask DotNetProve to check that references made inside OpenObjectScope
+/// do not escape or get used after disposal on normal paths. Mark the
+/// entry method and run dotnet-prove on its implementation assembly.
+/// The attribute alone performs no runtime or SDK build check.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class NoEscapeAttribute : Attribute { }
+
 public partial struct Arena
 {
     // Only the setter links the registry. Its nodes live outside the

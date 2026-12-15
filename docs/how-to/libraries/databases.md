@@ -190,6 +190,10 @@ let countCharacters (reader: DbDataReader) =
     characters
 ```
 
+If the row processing calls helpers, pass the arena and reader to a method marked
+`[NoEscape]` in C# or `[<NoEscape>]` in F#. [Check row lifetimes](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
+shows how to run DotNetProve on that method and how to keep a string with `CopyOut`.
+
 ## Choose the isolation level
 
 Pass an `IsolationLevel` to `BeginTransaction`. Set the command's

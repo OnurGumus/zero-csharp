@@ -991,8 +991,8 @@ public static class Program
                 throw new InvalidOperationException("in scratch");
             });
         }));
-        // (Not with Arena.GuardPages on, which never hands an address out twice.)
-        Check(e != null && (ScratchStart() == before || Arena.GuardPages), "scratch memory from the calls jumped out of is freed");
+        // (Not with Arena.PageProtection on, which never hands an address out twice.)
+        Check(e != null && (ScratchStart() == before || Arena.PageProtection != PageProtection.None), "scratch memory from the calls jumped out of is freed");
 
         // Arena.CopyOut keeps a caught exception's stack trace (crash
         // tracing keeps it after the exception's fields).

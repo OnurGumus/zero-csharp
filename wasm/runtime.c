@@ -173,9 +173,9 @@ void RhpInitialDynamicInterfaceDispatch(void) { abort(); }
 // Which system this is, for lib/FileSystem.cs: 6, WebAssembly.
 int ZeroSystem(void) { return 6; }
 
-// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// lib/ArenaGuard.cs (Arena.PageProtection) asks for pages with mmap and for
 // faults with sigaction. WebAssembly's memory is one block without
-// protection, so mmap fails, and GuardPages stays off.
+// protection, so mmap fails, and page protection stays off.
 void *mmap(void *address, size_t length, int protection, int flags, int file, long long offset)
 {
     (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;

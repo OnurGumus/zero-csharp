@@ -870,7 +870,7 @@ public partial struct Arena
     }
 
     // Alloc<T> aligns to at least 2 (16, or T's own alignment under
-    // GuardOverruns), so the key can tag the address's lowest bit.
+    // Overruns), so the key can tag the address's lowest bit.
     static ScratchThread* NewScratchThread(Arena arena)
     {
         // A tiny budget or buffer may fit the arena but not its first

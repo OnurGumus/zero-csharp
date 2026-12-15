@@ -72,8 +72,8 @@ out. The same goes for a `List<T>` made in a loop, for boxing, and for `a + b` o
 
 So a program that runs and ends, a tool, a test, most of a tutorial, needs nothing more. A program
 that runs for long needs memory with a lifetime, at the places where it keeps allocating. You don't
-have to guess those places: a Debug build's [leak report and allocation
-report](../how-to/memory/catch-arena-mistakes.html#find-leaks) list them.
+have to guess those places: the native [leak report and allocation
+report](../how-to/memory/find-memory-leaks.html#read-the-exit-report) list them.
 
 ## Arenas free by lifetime
 
@@ -385,9 +385,10 @@ must not be used after the method that made it returns.
 
 After `Reset()`, an old pointer into the arena still reads memory that looks valid, and an object
 kept past its object scope still looks like an object. Debug builds made with the SDK turn on
-`Arena.DebugChecks` and `Arena.GuardPages` on Linux, macOS, Windows and the iOS simulator, which
+the standard arena checks on Linux, macOS, Windows and the iOS simulator, which
 catch most such mistakes where they happen. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)
-covers those checks, naming arenas, `Dump()` and `PeakUsed`, and the reports that find leaks.
+covers those checks. See also [Find memory leaks](../how-to/memory/find-memory-leaks.html)
+and [Test memory usage](../how-to/memory/test-memory-usage.html).
 
 ## Where to go next
 

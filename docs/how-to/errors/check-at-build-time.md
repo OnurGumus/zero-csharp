@@ -31,6 +31,10 @@ They run for C# and F#, in programs and libraries, on every target except .NET
 hides one, and `<WarningsAsErrors>ZERO025</WarningsAsErrors>` makes it stop the build. Setting
 the property in the last column skips the check itself, and the time it takes.
 
+For references that might outlive an object scope, see
+[NoEscape](prove-with-contracts.html#check-row-lifetimes-with-noescape). Run that check separately
+with DotNetProve.
+
 ## A static filled on first use (ZERO025)
 
 The usual .NET way to make something once is to make it the first time it's needed:

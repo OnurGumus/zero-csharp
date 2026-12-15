@@ -38,7 +38,7 @@ in_cs() {
 }
 in_fs() {
     grep -qE -- "^[[:space:]]*(let|and|member|static member|override|default)[[:space:]]+((inline|rec|private|internal)[[:space:]]+)*([A-Za-z_][A-Za-z0-9_]*\.)?$1\b" \
-        "$here"/specs-fs/*.fs
+        "$here"/specs-fs/*.fs "$here"/rows/Rows.fs
 }
 spec=${1:-}
 csharp=1
@@ -76,10 +76,14 @@ prove() {
 # Compile the SDK reader against the full library, separate from the
 # partial Arena definition used to prove allocation bounds. Select each
 # method explicitly so a missing [NoEscape] cannot silently drop a check.
-if [[ " ${PROVE_VARIANTS:-host} " == *" host "* ]] && [ -n "$rows" ]; then
-    out=$work/rows
-    dotnet build "$here/rows/Rows.csproj" -o "$out" -v quiet -nologo -m:1 \
+build_rows() {
+    [ -f "$work/rows/ZeroCSharp.Data.dll" ] && return 0
+    dotnet build "$here/rows/Rows.csproj" -o "$work/rows" -v quiet -nologo -m:1 \
         > "$work/rows.log" 2>&1 || { cat "$work/rows.log"; exit 2; }
+}
+if [[ " ${PROVE_VARIANTS:-host} " == *" host "* ]] && [ -n "$rows" ]; then
+    build_rows
+    out=$work/rows
     echo "== object scopes with ZeroCSharp.Data"
     ran=$((ran + 1))
     for row in ArenaRowLengths ArenaRowCopy ArenaRowEscape; do
@@ -156,7 +160,17 @@ if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "$spec" ] || in
     } > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
     echo "== F# (zerocore for host)"
     ran=$((ran + 1))
-    prove 32,64 --corelib "$fs/System.Runtime.dll" --ref "$fs/FSharp.Core.dll" --ref "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
+    if [ "$spec" != keepCopy ]; then
+        prove 32,64 --corelib "$fs/System.Runtime.dll" --ref "$fs/FSharp.Core.dll" --ref "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
+    fi
+    if [ -z "$spec" ] || [ "$spec" = keepCopy ]; then
+        build_rows
+        $fsc -r:"$fs/FSharp.Core.dll" -r:"$work/rows/BflatLib.dll" -r:"$work/rows/ZeroCSharp.Data.dll" \
+            --out:"$fs/RowsFs.dll" "$here/rows/Rows.fs"
+        prove 32,64 --corelib "$fs/System.Runtime.dll" --ref "$fs/FSharp.Core.dll" \
+            --ref "$work/rows/BflatLib.dll" --ref "$work/rows/ZeroCSharp.Data.dll" \
+            --only keepCopy --report text "$fs/RowsFs.dll" || status=1
+    fi
 fi
 # Leave zerocore's editor build as it was.
 dotnet build "$here/specs/Specs.csproj" -v quiet -nologo > /dev/null 2>&1 || true

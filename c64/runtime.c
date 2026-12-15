@@ -3273,9 +3273,9 @@ i32 cs_mprotect(void *address, u32 length, i32 protection)
     return 0;
 }
 
-// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// lib/ArenaGuard.cs (Arena.PageProtection) asks for pages with mmap and for
 // faults with sigaction. A 6502 has no pages to protect, so mmap fails,
-// and GuardPages stays off.
+// and page protection stays off.
 void *cs_mmap(void *address, u32 length, i32 protection, i32 flags, i32 file, i64 offset)
 {
     (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;

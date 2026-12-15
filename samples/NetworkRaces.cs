@@ -1,5 +1,5 @@
 // Test: the cross-thread close races in lib/Sockets.cs and lib/Catch.cs, and
-// Arena.GuardPages' setup (lib/ArenaGuard.cs), each
+// Arena.PageProtection's setup (lib/ArenaGuard.cs), each
 // forced to happen by a hook (lib/TestHooks.cs) instead of waited for.
 // Only built with ZERO_TEST_HOOKS=1 (./build.sh sets it up; test.sh passes it
 // on): without it the hooks aren't in lib/, and this prints that it did
@@ -89,7 +89,7 @@ public static class Program
         return client;
     }
 
-    // ---- 0. Arena.GuardPages: set up once, whichever threads turn it on ----
+    // ---- 0. Arena.PageProtection: set up once, whichever threads turn it on ----
 
     static int s_setUps, s_otherWaiting, s_otherWaitedInSetUp;
     static Task? s_otherThread;
@@ -105,7 +105,7 @@ public static class Program
     {
         if (Interlocked.Increment(ref s_setUps) != 1)
             return;
-        s_otherThread = Task.RunOnThread(static () => Arena.GuardPages = true);
+        s_otherThread = Task.RunOnThread(static () => Arena.PageProtection = PageProtection.UseAfterFree);
         if (WaitFor(ref s_otherWaiting, 5000))
             Raise(ref s_otherWaitedInSetUp);
     }
@@ -120,7 +120,7 @@ public static class Program
             ArenaTestHooks.InGuardSetUp = &InGuardSetUp;
             ArenaTestHooks.WaitingForSetUp = &WaitingForSetUp;
         }
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         s_otherThread!.Wait();
         unsafe
         {
@@ -129,8 +129,8 @@ public static class Program
         }
         Check("the setup ran once", Volatile.Read(ref s_setUps) == 1);
         Check("the other thread waited for it", Flag(ref s_otherWaitedInSetUp));
-        Check("guard pages are on", Arena.GuardPages);
-        Arena.GuardPages = false;
+        Check("guard pages are on", Arena.PageProtection != PageProtection.None);
+        Arena.PageProtection = PageProtection.None;
         Section("Guard pages set up once, two threads turning them on");
     }
 

@@ -48,7 +48,7 @@ Check that project on its own before rewriting the code that calls it.
 | Dependencies to verify separately | Project, package, assembly and framework references omitted from the temporary build. Look for a `zero03` version or move that component too. |
 | Possible reflection | Calls with names such as `GetProperties` deserve a closer look. A user-defined method can have the same name. |
 | Exception handling differences | Check each synchronous handler and cleanup path. Zero mode skips them on a throw. The F# builders `task`, `backgroundTask` and `async` handle exceptions themselves. |
-| Possible allocations in loops | Review object and array construction inside loops. Measure the repeated work with the native [allocation report](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap). |
+| Possible allocations in loops | Review object and array construction inside loops. Measure the repeated work with the native [allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap). |
 
 For example, a synchronous handler can compile cleanly. The checker still points you to it.
 

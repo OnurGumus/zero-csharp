@@ -188,7 +188,7 @@ never freed: 3569680 bytes in 60131 allocations
    at FirstPort_FirstPortSample_Program__Report +0x21c
 ```
 
-([Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) explains the report.
+([Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) explains the report.
 The Debug build's leak report is a different check: it lists arenas, scopes and native blocks lost
 over and over, not objects made with `new`.)
 

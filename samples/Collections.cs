@@ -255,7 +255,8 @@ public static class Program
         nuint usedBeforeGrowth = arena.Used;
         bool grew = ranged.AddRange(stackalloc int[] { 2, 3, 4, 5, 6 });
         // With a guard per allocation each buffer has to move.
-        if (!grew || ranged.Capacity != 8 || (!Arena.GuardOverruns && !Arena.GuardUnderruns &&
+        bool guarded = Arena.PageProtection is PageProtection.Overruns or PageProtection.Underruns;
+        if (!grew || ranged.Capacity != 8 || (!guarded &&
             (ranged.GetPtr(0) != first || arena.Used != usedBeforeGrowth + 4 * sizeof(int))))
             Environment.FailFast("ArenaList failed to extend its last buffer");
         Console.WriteLine($"AddRange grows to fit: {grew}, Count {ranged.Count}, last {ranged.Get(5)}");

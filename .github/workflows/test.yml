@@ -217,11 +217,11 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/preinit-check/check.sh bin/preinit.log
-      # Every sample again with Arena.GuardPages on from the start: memory an
+      # Every sample again with PageProtection.UseAfterFree enabled. Memory an
       # arena frees is taken away, so any use of it afterwards stops the
       # program (lib/ArenaGuard.cs). Like page heap on windows-native, for
       # arenas. Once is enough: the mistakes it finds are the same everywhere.
-      # On arm64, Arena.GuardOverruns instead: every allocation also ends at
+      # On arm64, PageProtection.Overruns also ends every allocation at
       # a page without access, so an overrun stops the program too.
       - name: Test with guard pages
         if: matrix.arch == 'x64'

@@ -1,9 +1,6 @@
 using System;
 using System.Data.Common;
 
-[AttributeUsage(AttributeTargets.Method)]
-sealed class NoEscapeAttribute : Attribute;
-
 // Proof inputs only. These methods are never run against a database.
 static class Rows
 {
@@ -26,6 +23,7 @@ static class Rows
         return total;
     }
 
+    // docs:row-copy
     [NoEscape]
     static string ArenaRowCopy(Arena arena, DbDataReader reader)
     {
@@ -36,6 +34,7 @@ static class Rows
             return row.CopyOut(Name(reader));
         }
     }
+    // docs:end
 
     // Negative control. The checker must identify the store inside Retain.
     static string? saved;

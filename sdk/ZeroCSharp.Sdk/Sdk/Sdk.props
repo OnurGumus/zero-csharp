@@ -157,11 +157,11 @@
          then sort ideographs by radical and strokes, as other cultures do. -->
     <ZeroIdeographOrders Condition="'$(ZeroIdeographOrders)' == ''">true</ZeroIdeographOrders>
     <!-- ZeroDebugChecks, ZeroGuardPages: true turns Arena.DebugChecks or
-         Arena.GuardPages on from the program's first arena (unless it sets
+         Arena.PageProtection on from the program's first arena (unless it sets
          it before), so a collection or memory used after it was freed stops
          the program with a message instead of reading old data (docs: Catch
          arena mistakes). Debug builds have DebugChecks for Linux, macOS,
-         Windows, the iOS simulator, Android and .NET, and GuardPages for
+         Windows, the iOS simulator, Android and .NET, and UseAfterFree for
          Linux, macOS, Windows and the iOS simulator, native libraries
          excepted; Release builds and the small machines (C64, X16,
          microcontrollers) have neither. Either can be set. The defaults are

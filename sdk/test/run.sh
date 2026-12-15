@@ -1811,7 +1811,7 @@ test_ideograph_orders() {
     pass "$name"
 }
 
-# Debug builds have Arena.DebugChecks and Arena.GuardPages on from the first
+# Debug builds have Arena.DebugChecks and Arena.PageProtection on from the first
 # arena (ZeroDebugChecks and ZeroGuardPages, the feature switches
 # Zero.DebugChecks and Zero.GuardPages); Release builds don't, and the
 # properties decide either way. Android and .NET get DebugChecks only.

@@ -48,16 +48,16 @@ freed memory and go on:
 - **`Arena.DebugChecks`** on Linux, macOS, Windows, the iOS simulator, Android and .NET: freed
   memory reads as `0xDD` bytes, and a collection used after its memory was freed, or by two threads
   at once, stops the program with a message.
-- **`Arena.GuardPages`** on Linux, macOS, Windows and the iOS simulator (programs, not native
+- **`PageProtection.UseAfterFree`** on Linux, macOS, Windows and the iOS simulator (programs, not native
   libraries): freed pages are taken away, so any later use of them stops the program.
 - **The leak report** on arm64 Linux, macOS, the iOS simulator and Android: when `Main` returns,
   stderr lists the arenas never destroyed, object scopes never disposed and `NativeMemory` blocks
   never freed, with where each was made. It comes with SDK 0.22.0.
 
 None of them is in a Release build, nor on the C64, the X16 or the microcontrollers.
-[Catch arena mistakes](../memory/catch-arena-mistakes.html#debug-builds-have-the-first-two-on)
-shows each, with the properties (`ZeroDebugChecks`, `ZeroGuardPages`, `ZeroLeakReport`) that turn
-them on or off in any configuration. Two more checks are for particular problems:
+[Catch arena mistakes](../memory/catch-arena-mistakes.html#sdk-defaults)
+covers the presets and project settings. [Find memory leaks](../memory/find-memory-leaks.html)
+explains the reports. Two more checks are for particular problems:
 `Fiber.WatchdogMilliseconds` stops a fiber that keeps the others waiting
 ([Run green threads](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting)),
 and in the repository `ZERO_STACK_CHECK=1` finds a program that nearly ran out of stack on the
@@ -236,7 +236,7 @@ runtime: use them on the same project built with `-p:ZeroTarget=dotnet`
 ([Build for .NET](../platforms/build-for-dotnet.html)), where the garbage collector, not arenas,
 manages the objects. For where the memory goes, rather than the time, `ZeroAllocationReport` lists
 the places that allocate the most and never free it
-([Find where scopes belong](../memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap)).
+([Find where scopes belong](../memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap)).
 
 ## What to expect
 

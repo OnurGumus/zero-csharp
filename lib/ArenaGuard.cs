@@ -1,4 +1,4 @@
-// Guard pages for arenas: Arena.GuardPages. Part of lib/Arena.cs's Arena.
+// Guard pages for arenas: Arena.PageProtection. Part of lib/Arena.cs's Arena.
 //
 // A pointer into memory an arena has freed is the mistake arenas make
 // possible, and nothing says so when it happens: the old data is often
@@ -27,7 +27,7 @@
 // in newer blocks, and Restore takes those away whole. Reset and Destroy
 // take away every block.
 //
-// Arena.cs calls this file only through pointers the GuardPages setter
+// Arena.cs calls this file only through pointers the PageProtection setter
 // fills in, so a program that never sets it links none of this.
 
 using System;
@@ -36,126 +36,90 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
+/// <summary>
+/// Presets for Arena.Diagnostics. Off disables checks and page protection.
+/// Standard enables DebugChecks and requests protection against use after free.
+/// Overruns and Underruns add a guard at one end of each allocation.
+/// </summary>
+public enum ArenaDiagnostics
+{
+    Off,
+    Standard,
+    Overruns,
+    Underruns
+}
+
+/// <summary>
+/// Page layout for new arenas. None uses ordinary blocks. UseAfterFree
+/// protects freed pages. Overruns and Underruns also protect the end or
+/// start of each allocation, respectively.
+/// </summary>
+public enum PageProtection
+{
+    None,
+    UseAfterFree,
+    Overruns,
+    Underruns
+}
+
 public partial struct Arena
 {
     /// <summary>
-    /// GuardPages, and more: arenas created from then on give every allocation
-    /// pages of its own, placed so that it ends where a page without access
-    /// begins. Reading or writing past the end of an allocation, through a
-    /// pointer, a span made from one or C code given one, then stops the
-    /// program at that access:
-    /// <code>
-    /// Arena "frame":
-    /// Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
-    /// </code>
-    /// What GuardPages catches, it catches too. An allocation of T ends
-    /// exactly at the guard page when T's size is a multiple of its
-    /// alignment, which holds for every type: Alloc&lt;T&gt;, AllocArray and
-    /// AllocSpan use T's own alignment instead of 16 when it is on, unless
-    /// given one. Alloc with a size that isn't a multiple of the alignment
-    /// asked for leaves up to align - 1 bytes unguarded after it.
-    /// - Much slower and more wasteful than GuardPages: system calls and at
-    ///   least two pages for every allocation, objects made in an object
-    ///   scope included. On Linux every allocation still in use takes two
-    ///   of the 65,530 mappings a process may have (vm.max_map_count).
-    /// - Only past the end: writing before the start of an allocation
-    ///   overwrites the arena's own bookkeeping for it, unnoticed.
-    /// - Where GuardPages doesn't work, neither does this: setting it does
-    ///   nothing, and it reads back false.
-    /// For testing a program on a PC: set it first thing in Main, or build
-    /// the repository's samples with ZERO_GUARD_OVERRUNS=1 (build.sh).
+    /// Apply a preset before creating arenas or starting workers. Read or
+    /// override the effective settings through DebugChecks and PageProtection.
+    /// LeakChecks, scoped assertions and build-time reports are independent.
     /// </summary>
-    public static bool GuardOverruns
+    public static ArenaDiagnostics Diagnostics
     {
-        get => s_guardOverruns && GuardPages;
         set
         {
-#if !ZERO_GUARD_OVERRUNS   // built to have it on throughout (build.sh)
-            if (!value)
+            PageProtection = value switch
             {
-                s_guardOverruns = false;
-                return;
-            }
-#endif
-            if (!value)
-                return;
-            GuardPages = true;
-            s_guardUnderruns = false;
-            s_guardOverruns = GuardPages;
+                ArenaDiagnostics.Off => PageProtection.None,
+                ArenaDiagnostics.Standard => PageProtection.UseAfterFree,
+                ArenaDiagnostics.Overruns => PageProtection.Overruns,
+                ArenaDiagnostics.Underruns => PageProtection.Underruns,
+                _ => throw new ArgumentOutOfRangeException(nameof(value))
+            };
+            DebugChecks = value != ArenaDiagnostics.Off;
         }
     }
 
     /// <summary>
-    /// Put a page without access immediately before every allocation,
-    /// even for alignments larger than a page. As with GuardOverruns, this
-    /// enables GuardPages. The last direction enabled wins for new arenas.
+    /// Choose the page layout before creating an arena. Existing arenas keep
+    /// their layout. The SDK requests UseAfterFree by default in Debug builds
+    /// of programs for Linux, macOS, Windows and the iOS simulator.
+    /// UseAfterFree reserves freed addresses permanently. Reading or writing
+    /// through a pointer, span or object after Restore, Reset, Destroy or
+    /// scope disposal stops the program at the access. Each Save starts a
+    /// new block, so capacity and block counts can change.
+    /// Overruns and Underruns also give each allocation its own pages.
+    /// Overruns places the guard after the data (up to align - 1 bytes of
+    /// padding for sizes not divisible by the alignment). Underruns puts
+    /// it immediately before the data. Both cost at least two pages per
+    /// allocation and prevent in-place growth. Run them separately.
+    /// FromBuffer is unaffected. On .NET and targets without page protection
+    /// this reads back None. DebugChecks works independently.
     /// </summary>
-    public static bool GuardUnderruns
+    public static PageProtection PageProtection
     {
-        get => s_guardUnderruns && GuardPages;
+        get => sizeof(nuint) == 8
+            ? (PageProtection)Volatile.Read(ref GuardSetUp.s_new)
+            : PageProtection.None;
         set
         {
-            if (value)
-            {
-                GuardPages = true;
-                s_guardOverruns = false;
-            }
-            s_guardUnderruns = value && GuardPages;
-        }
-    }
-
-    /// <summary>
-    /// Debugging aid, off by default, for finding memory that is used after it
-    /// was freed. Set it first thing in Main while testing. (The SDK's Debug
-    /// builds for Linux, macOS, Windows and the iOS simulator have it on from
-    /// the first arena, unless the program sets it first: ZeroGuardPages in a
-    /// project.) Arenas created from
-    /// then on, Arena.Scratch's among them, get their blocks as whole pages
-    /// from the system, and what Restore, Reset, Destroy or the end of a scope
-    /// frees is taken away for good: the pages can't be read or written, and
-    /// their addresses are never handed out again. Any use of freed memory
-    /// then stops the program at that access, whatever held on to it: a
-    /// pointer, a span, a collection, an object made in an object scope, a
-    /// static field, or the handle of a destroyed arena. The message names the
-    /// arena, if it has a name:
-    /// <code>
-    /// Arena "frame":
-    /// Arena.GuardPages: memory was used after Arena.Reset freed it
-    /// </code>
-    /// Under a debugger, the program stops at the line that used it.
-    /// - It finds only mistakes that run: test the paths you care about.
-    /// - A FromBuffer arena is left as it is (its memory is yours), and so is
-    ///   memory from ordinary <c>new</c> outside object scopes, which is never
-    ///   freed.
-    /// - It is slow and wasteful: system calls for every block and every
-    ///   scope, and at least a page (4 KB, or 16 KB on Apple hardware) per
-    ///   block. Every Save() ends the current block, so Capacity, BlockCount
-    ///   and Dump() show different numbers than without it, and memory is
-    ///   never at the address it had before.
-    /// - It works where the system can protect pages and has a 64-bit address
-    ///   space: Linux, macOS, Windows, Android and iOS (not on .NET, where
-    ///   the runtime handles page faults itself). Elsewhere setting it does
-    ///   nothing, and it reads back false.
-    /// It goes well with DebugChecks, which reports a stale collection with a
-    /// message of its own before the collection touches the freed memory.
-    /// </summary>
-    public static bool GuardPages
-    {
-        get
-        {
-            return Volatile.Read(ref GuardSetUp.s_new) != 0;
-        }
-        set
-        {
+            // A throw here links the exception machinery even on the
+            // C64, where page protection is unavailable.
+            if (sizeof(nuint) == 8 && (uint)value > (uint)PageProtection.Underruns)
+                Environment.FailFast("Arena.PageProtection: invalid mode");
             if (GuardsFromBuild)
                 BuildGuards.Chose(BuildGuards.Pages);
-            SetGuardPages(value);
+            SetPageProtection(value);
         }
     }
 
-    // GuardPages' setter, also for the build's switch (Arena.cs,
-    // ApplyBuildGuards), which mustn't count as the program's choice.
-    static void SetGuardPages(bool value)
+    // Also used by ApplyBuildGuards, which mustn't count as a program choice.
+    static void SetPageProtection(PageProtection mode)
     {
         // A constant on each target: on a 32-bit or smaller machine the
         // rest is never compiled in.
@@ -171,7 +135,7 @@ public partial struct Arena
         {
             // SAFETY: the pointers are to this file's functions; the
             // pages MapPages returns are this file's to use.
-            if (!value)
+            if (mode == PageProtection.None)
             {
 #if !ZERO_GUARD_PAGES   // built to have them on throughout (build.sh)
                 // Arenas made so far stay guarded; new ones aren't.
@@ -179,6 +143,11 @@ public partial struct Arena
 #endif
                 return;
             }
+#if ZERO_GUARD_OVERRUNS
+            // Forced test builds still allow explicitly testing the other end.
+            if (mode == PageProtection.UseAfterFree)
+                mode = PageProtection.Overruns;
+#endif
             // Set up once. Threads can make the program's first arenas at
             // the same time (a Parallel.For whose parts each make one, in
             // a build with guard pages on from the start): one sets up and
@@ -210,12 +179,12 @@ public partial struct Arena
             }
             // Last, with a release: Create reads it with an acquire, so the
             // setup's writes are seen by any thread that sees it set.
-            Volatile.Write(ref GuardSetUp.s_new, 1);
+            Volatile.Write(ref GuardSetUp.s_new, (int)mode);
         }
 #endif
     }
 
-    // Whether new arenas get guard pages (GuardPages), and whether
+    // The page mode for new arenas, and whether
     // SetUpGuardPages has run: NotSetUp, SettingUp (by one thread; the
     // others wait), SetUp, or Unavailable (it found no page protection). In
     // a class of its own, so only programs that can turn guard pages on lay
@@ -307,7 +276,7 @@ public partial struct Arena
         // gives them up.
         unsafe { pages = mmap(from, (nuint)(to - from), ProtectNone, MapPrivate | MapFixed | s_mapAnonymous, -1, 0); }
         if ((nint)pages == -1)
-            Environment.FailFast("Arena.GuardPages: the system wouldn't take freed pages away (on Linux, the limit on mappings, vm.max_map_count, may have been reached)");
+            Environment.FailFast("Arena.PageProtection: the system wouldn't take freed pages away (on Linux, the limit on mappings, vm.max_map_count, may have been reached)");
     }
 
     // s_guardRetire: an arena frees [from, to), whole pages.
@@ -388,7 +357,7 @@ public partial struct Arena
         nuint oldSize = GuardPageUp((nuint)s_rangeRoom * (nuint)sizeof(FreedRange));
         FreedRange* bigger = (FreedRange*)MapPages(oldSize * 2);
         if (bigger == null)
-            Environment.FailFast("Arena.GuardPages: out of memory");
+            Environment.FailFast("Arena.PageProtection: out of memory");
         unsafe
         {
             // SAFETY: both hold at least s_rangeCount entries.
@@ -519,13 +488,13 @@ public partial struct Arena
         }
         Environment.FailFast(what switch
         {
-            FreedByRestore => "Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it",
-            FreedByReset => "Arena.GuardPages: memory was used after Arena.Reset freed it",
-            FreedByDestroy => "Arena.GuardPages: memory was used after Arena.Destroy freed it",
-            NeverHandedOut => "Arena.GuardPages: memory past the end of an arena's block was used",
-            BeforeStart => "Arena.GuardUnderruns: memory just before the start of an allocation was used (an underrun)",
-            PastTheEnd => "Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)",
-            _ => "Arena.GuardPages: an arena was used after Arena.Destroy",
+            FreedByRestore => "Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it",
+            FreedByReset => "Arena.PageProtection: memory was used after Arena.Reset freed it",
+            FreedByDestroy => "Arena.PageProtection: memory was used after Arena.Destroy freed it",
+            NeverHandedOut => "Arena.PageProtection: memory past the end of an arena's block was used",
+            BeforeStart => "Arena.PageProtection: memory just before the start of an allocation was used (an underrun)",
+            PastTheEnd => "Arena.PageProtection: memory just past the end of an allocation was used (an overrun)",
+            _ => "Arena.PageProtection: an arena was used after Arena.Destroy",
         });
     }
 }
@@ -535,11 +504,11 @@ public partial struct Arena
 // uses it.
 public static class ArenaTestHooks
 {
-    // Arena.GuardPages' setup, as it starts, on the one thread that runs it:
+    // Arena.PageProtection's setup, as it starts, on the one thread that runs it:
     // another thread turning guard pages on now must wait for it.
     public static delegate*<void> InGuardSetUp;
 
-    // Arena.GuardPages, on a thread waiting for another's setup to finish:
+    // Arena.PageProtection, on a thread waiting for another's setup to finish:
     // each time round its wait.
     public static delegate*<void> WaitingForSetUp;
 }

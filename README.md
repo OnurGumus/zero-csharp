@@ -214,21 +214,20 @@ thread that opens it, so each thread of a parallel loop can use an arena of its 
 
 ### Catching mistakes
 
-`Arena.DebugChecks` is off by default, and on in the SDK's Debug builds (`ZeroDebugChecks`).
-Elsewhere set it first thing in `Main` while testing: arenas created after that fill freed memory with `0xDD`, so a stale pointer reads garbage instead of old data that
-looks right, and a collection used after its memory was freed (reset, or grown after `Save()` and
-used after `Restore()`) stops the program with a message. For an arena an object scope has used,
-`Reset`, `Restore` and `Destroy` also check that no static field points into what they free. Raw pointers carry nothing to check against, so with the
-checks off a stale one goes unnoticed.
+Start with a Debug run. On Linux, macOS, Windows and the iOS simulator, SDK programs
+already use the standard arena checks. They catch stale collections and protect freed
+pages so a stale pointer, span or object stops the program at the offending access.
 
-`Arena.GuardPages` catches those too, on Linux, macOS and Windows: arenas created after it is set take
-their blocks as pages from the system, and freed pages lose all access for good, so the first use of
-freed memory through any pointer, span or object stops the program with a message naming the arena.
-The SDK's Debug builds for Linux, macOS, Windows and the iOS simulator have it on
-(`ZeroGuardPages`). `ZERO_GUARD_PAGES=1 ./test.sh` runs every sample with it on, and
-`ZERO_GUARDS=1 ./test.sh` with both, as Debug builds have them. `Arena.GuardOverruns` adds a page without
-access after every allocation, so reading or writing past the end of one stops the program too
-(`ZERO_GUARD_OVERRUNS=1 ./test.sh`).
+To investigate a buffer overrun, set `Arena.Diagnostics = ArenaDiagnostics.Overruns`
+before creating arenas. Use `Underruns` in a separate run to catch accesses before
+a buffer. [Catch arena mistakes](https://onurgumus.github.io/zero-csharp/how-to/memory/catch-arena-mistakes.html)
+covers the presets, independent controls and platform defaults.
+
+For references kept beyond an object scope, [NoEscape](https://onurgumus.github.io/zero-csharp/how-to/errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
+lets DotNetProve check a method without running it. For a growing process,
+[find memory leaks](https://onurgumus.github.io/zero-csharp/how-to/memory/find-memory-leaks.html)
+or [test memory usage](https://onurgumus.github.io/zero-csharp/how-to/memory/test-memory-usage.html)
+around a loop.
 
 See [Memory without a GC](https://onurgumus.github.io/zero-csharp/concepts/memory.html) and
 [Strings without a GC](https://onurgumus.github.io/zero-csharp/concepts/strings.html).

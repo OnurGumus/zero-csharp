@@ -99,7 +99,7 @@ and output, and the TLS cases. In short:
   which keeps the old one); only the shared out-of-memory exception keeps its first.
 - **`Catch.Run` catches more.** .NET turns a null dereference into a NullReferenceException,
   which comes back; in zero mode it ends the program.
-- **`Arena.GuardPages` stays off.** Its fault handler would take page faults from .NET's runtime,
+- **`Arena.PageProtection` stays at `None`.** Its fault handler would take page faults from .NET's runtime,
   which turns null dereferences into exceptions with them; setting it does nothing.
 - **Memory problems don't show.** Zero mode never frees an object outside an arena, and on .NET
   the collector frees those objects, so a program that slowly runs out of memory natively can

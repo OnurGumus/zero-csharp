@@ -165,8 +165,7 @@ Two things to keep in mind:
 
 ## What nothing checks
 
-`Arena.DebugChecks`, `GuardPages` and `GuardOverruns` ([Catch arena
-mistakes](catch-arena-mistakes.html)) have no counterpart here. These
+[Arena diagnostics](catch-arena-mistakes.html) have no counterpart here. These
 are the same mistakes they are in C, and nothing reports them:
 
 - using a block after `Free`,
@@ -174,7 +173,7 @@ are the same mistakes they are in C, and nothing reports them:
 - reading or writing past the end of a block.
 
 Forgetting to free a block is the one exception: a Debug build's
-[leak report](catch-arena-mistakes.html#find-leaks) lists blocks allocated more than once at the
+[leak report](find-memory-leaks.html#read-the-exit-report) lists blocks allocated more than once at the
 same place and never freed, where the report is on.
 
 That's the reason to prefer an arena wherever blocks can share a lifetime: freeing them together

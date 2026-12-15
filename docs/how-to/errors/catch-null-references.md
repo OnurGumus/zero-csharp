@@ -69,7 +69,7 @@ The handler takes only what it's sure is a null reference:
 
 Only a fault the processor made counts, not a `SIGSEGV` sent with `kill`. Anything else, such as a
 wild pointer, a fault in a host program's code or a stack overflow, goes on to the handler there
-was before (a .NET host's, `Arena.GuardPages`'), and usually ends the program as it always did. A
+was there before (for example, the .NET host or the arena page handler), and usually ends the program as it always did. A
 program that never calls `Catch.Run` has no handler.
 
 ## In a native library
