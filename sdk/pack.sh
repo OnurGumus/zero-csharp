@@ -9,6 +9,7 @@
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
 #   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines and ZeroCSharp.HttpServer
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
+#   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu
 #
 # Usage:  sdk/pack.sh
@@ -107,6 +108,16 @@ for library in Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlit
     fi
     NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$dest/$id.csproj" -o sdk/feed -v:q -nologo
 done
+# The standalone project also builds against the published SDK. Stage it
+# against this feed so the SDK and library match even for test versions.
+script=dotnet/ZeroCSharp.Script
+dest=$script/obj/stage
+rm -rf "$dest" && mkdir -p "$dest"
+sed "s|ZeroCSharp.Sdk/[0-9.]*|ZeroCSharp.Sdk/$version|" "$script/ZeroCSharp.Script.csproj" > "$dest/ZeroCSharp.Script.csproj"
+cp "$stage/nuget.config" "$dest/"
+NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$dest/ZeroCSharp.Script.csproj" -c Release -o sdk/feed -v:q -nologo \
+    -p:ZeroScriptSource="$PWD/libs/Script"
+
 # ZeroCSharp.SDL3, the SDL 3 bindings, the same way, with SDL's own Windows
 # files (fetch-windows-sdl.sh: a pinned release, checked by its SHA-256).
 sdk/ZeroCSharp.SDL3/fetch-windows-sdl.sh

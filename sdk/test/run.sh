@@ -557,6 +557,31 @@ test_optional_libraries() {
     fi
 }
 
+test_script() {
+    test_package_apps "ZeroScript package" script
+
+    # Also consume the net11.0 asset in a plain .NET project without the zero SDK.
+    if has_dotnet_11; then
+        local dir name="ZeroScript on .NET 11"
+        dir=$(fixture script script-net)
+        cat > "$dir/script.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Script" Version="$VERSION" />
+  </ItemGroup>
+</Project>
+EOF
+        if ! run_in "$dir" script-net run || ! grep -q "ZeroScript passed" "$LOG"; then
+            fail "$name" "the .NET program failed"; return
+        fi
+        pass "$name"
+    fi
+}
+
 test_pipelines() {
     test_package_apps "Pipelines package" pipelines
 }
@@ -4363,7 +4388,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm
-    pipelines http_server
+    pipelines http_server script
     database
     fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental

@@ -11,10 +11,18 @@ of ADO.NET for C# and F# on native Linux and macOS.
 
 ## Install one provider
 
-Build the packages with `sdk/pack.sh` and use the feed in `sdk/feed/`.
-Choose the provider at the same version as the SDK. Both depend on
-`ZeroCSharp.Data`, which supplies the common types in `System.Data` and
-`System.Data.Common`. The two providers are independent.
+With SDK 0.25.0 or later, install the provider you need from NuGet at the
+same version as the SDK. For SQLite, add this reference to your project.
+
+```xml
+<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <PackageReference Include="ZeroCSharp.Data.Sqlite" Version="$(ZeroSdkVersion)" />
+</ItemGroup>
+```
+
+For PostgreSQL, use `ZeroCSharp.Data.PostgreSql` in the same reference.
+Each provider brings in `ZeroCSharp.Data`, which supplies the common types
+in `System.Data` and `System.Data.Common`. The two providers are independent.
 
 | zero03 package | Linux development package | Homebrew | .NET package and namespace |
 |---|---|---|---|

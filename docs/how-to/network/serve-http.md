@@ -101,7 +101,7 @@ as the handler reads. A short upload, oversized chunk or timeout can
 surface while the handler is reading. Finish
 reading before committing changes that depend on the complete upload.
 
-The server package brings in `ZeroCSharp.Pipelines`. Import `System.Buffers`
+From SDK 0.25.0, the server package brings in `ZeroCSharp.Pipelines`. Import `System.Buffers`
 for the writer's `Write` extension. This route sends each block back as
 it arrives.
 

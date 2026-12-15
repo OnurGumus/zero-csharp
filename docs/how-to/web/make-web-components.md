@@ -36,10 +36,10 @@ then shows the second.
 
 A page module is a `ZeroCSharp.Sdk` project with two settings and the page in a `wwwroot` folder
 next to the project. This example builds the C# board. The [F# counter](#custom-elements-in-c-or-f)
-uses the same settings but needs a newer SDK than 0.24.0 to export its callbacks.
+uses the same settings and needs SDK 0.25.0 or later to export its callbacks.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.24.0">
+<Project Sdk="ZeroCSharp.Sdk/0.25.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -409,7 +409,7 @@ public static int Main(string[] args)
 It is a project of its own, `prerender/Prerender.csproj`, built for the machine you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.24.0">
+<Project Sdk="ZeroCSharp.Sdk/0.25.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -473,14 +473,12 @@ through a few imports, which `zero-dom.js` supplies. The page uses it as it uses
 <zero-counter start="10"></zero-counter>
 ```
 
-The F# version uses the same HTML and JavaScript. SDK 0.24.0 builds the module but leaves
-out the F# callbacks. [Run the counter test](#in-this-repository) to build with the SDK
-from this repository. It compiles the F# assembly directly, so the page can call functions
-marked `[<UnmanagedCallersOnly(EntryPoint = "...")>]`.
+The F# version uses the same HTML and JavaScript. SDK 0.25.0 and later compile the F#
+assembly directly, so the page can call functions marked
+`[<UnmanagedCallersOnly(EntryPoint = "...")>]`.
 
-For your own F# project, copy `ZeroCounter.fsproj` and `nuget.config` from
-`sdk/test/work/fswasmpage/` after the test runs. The project selects the local SDK version
-and `nuget.config` points to the packages in `sdk/feed/`. Put
+Create `ZeroCounter.fsproj` with the [page module settings](#start-a-project) and the
+`ItemGroup` below. Put
 [`samples/ZeroCounter.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/ZeroCounter.fs)
 next to the project and [`web/counter.html`](https://github.com/OnurGumus/zero-csharp/blob/master/web/counter.html)
 in `wwwroot/`. The project includes the F# file explicitly.
