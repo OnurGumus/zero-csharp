@@ -1,0 +1,7 @@
+<Project>
+  <!-- The .NET build uses only framework types. Remove the Zero SDK's
+       implicit packages after import, including when staged by sdk/pack.sh. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Remove="ZeroCSharp.Dotnet.Net;System.Numerics.Tensors" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,23 @@
+{
+  "name": "ZeroScript",
+  "scopeName": "source.zeroscript",
+  "patterns": [
+    {
+      "name": "string.quoted.double.zeroscript",
+      "begin": "\"", "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.zeroscript", "match": "\\\\[\\\\\"nrt]" },
+        { "name": "invalid.illegal.escape.zeroscript", "match": "\\\\." }
+      ]
+    },
+    { "name": "keyword.control.zeroscript", "match": "\\b(if|else|while|return|await)\\b" },
+    { "name": "storage.type.zeroscript", "match": "\\b(let|var|fn|int)\\b" },
+    { "name": "constant.language.zeroscript", "match": "\\b(true|false)\\b" },
+    { "name": "variable.language.zeroscript", "match": "\\b(input|text)\\b" },
+    { "name": "support.function.zeroscript", "match": "\\barray\\b" },
+    { "name": "entity.name.function.zeroscript", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
+    { "name": "variable.other.property.zeroscript", "match": "(?<=\\.)[A-Za-z_][A-Za-z_0-9]*" },
+    { "name": "constant.numeric.integer.zeroscript", "match": "\\b[0-9]+\\b" },
+    { "name": "keyword.operator.zeroscript", "match": "->|[!=<>]=|[-+*/%=!<>]" }
+  ]
+}

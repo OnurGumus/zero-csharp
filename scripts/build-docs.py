@@ -26,6 +26,7 @@ SECTIONS = {
     'tutorial': 'Tutorial',
     'concepts': 'Concepts',
     'how-to': 'Task guides',
+    'zeroscript': 'ZeroScript',
     'reference': 'Reference',
 }
 # Where the site is published, for the absolute links that link previews need.

@@ -1,0 +1,35 @@
+{
+  "Price rule": {
+    "prefix": "zsprice",
+    "body": [
+      "if (text == \"${1:gold}\") {",
+      "\treturn input - input / ${2:5};",
+      "}",
+      "return input;$0"
+    ],
+    "description": "Discount an amount in cents for one tier"
+  },
+  "Integer function": {
+    "prefix": "zsfn",
+    "body": [
+      "fn ${1:twice}(${2:n}: int) -> int {",
+      "\treturn $2 * ${3:2};",
+      "}",
+      "return $1(input);$0"
+    ],
+    "description": "Declare a function before the main rule and call it"
+  },
+  "Sum loop": {
+    "prefix": "zssum",
+    "body": [
+      "var i = 0;",
+      "var total = 0;",
+      "while (i < ${1:input}) {",
+      "\ti = i + 1;",
+      "\ttotal = total + i;",
+      "}",
+      "return total;$0"
+    ],
+    "description": "Sum the integers from 1 through input"
+  }
+}

@@ -5,11 +5,47 @@ index: 8
 
 # Run rules with ZeroScript
 
-Suppose a customer can change a pricing rule and your application owns the
-catalog. Give the rule an item number and permission to call one lookup.
-ZeroScript compiles the rule into instructions, checks their types and runs
-them with the limits you set. The rule has no access to files, threads or
-the rest of your application by default.
+An order costs 2,500 cents. Gold customers get a fifth off. Change the
+tier below to `"silver"` and run the rule again. The result changes from
+2,000 to 2,500. Your browser runs the ZeroScript compiler and interpreter
+locally in WebAssembly.
+
+<div class="wasm-runner not-prose" data-wasm-runner="../../wasm/" data-exercise="ScriptDemo" data-stdin="let tier = &quot;gold&quot;;&#10;let cents = 2500;&#10;if (tier == &quot;gold&quot;) { return cents - cents / 5; }&#10;return cents;">Use the CLI below if JavaScript is unavailable.</div>
+
+Try `while (true) {} return 0;` to see the interpreter stop at
+`FuelExhausted`. This playground gives the rule 100,000 fuel units,
+no host functions, an `input` of zero and empty `text`.
+
+## Use a rule in a .NET application
+
+For a command line tool, see [Run ZeroScript on its own](../../zeroscript/index.html).
+In an ordinary .NET 8, 10 or 11 project, install the standalone library
+from NuGet. Choose one of the two script packages per application.
+The [Zero C# SDK package](#call-a-function-from-a-rule) is for projects
+that also target zero03.
+
+```sh
+dotnet add package ZeroScript --version 0.1.0-preview.8
+```
+
+Import `System` and `ZeroScript`. Compile once, then supply the order
+amount and tier as data on each start. The example assumes nonnegative
+prices in cents and rounds the discount down to a whole cent.
+
+<!-- sample: dotnet/Script.Consumer/Program.cs discount -->
+```csharp no-check reason="Compiled and run against the NuGet package on .NET 8, 10 and 11"
+var vm = new ScriptEngine();
+const string rule = """
+    if (text == "gold") { return input - input / 5; }
+    return input;
+    """;
+if (vm.Compile(rule) != ScriptStatus.Ready ||
+    vm.Start(input: 2500, text: "gold", fuel: 100) != ScriptStatus.Running ||
+    vm.Run() != ScriptStatus.Completed)
+    throw new InvalidOperationException(vm.Status.ToString());
+
+Console.WriteLine(vm.Value); // 2000
+```
 
 ## Try a rule in the sandbox
 
