@@ -44,9 +44,12 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 - [Free memory yourself](memory/free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
   its own lifetime, a struct that frees it with `using`, what differs from .NET and what nothing
   checks.
-- [Catch arena mistakes](memory/catch-arena-mistakes.html): the checks Debug builds turn on (`Arena.DebugChecks`,
-  `GuardPages`, `GuardOverruns`), naming arenas, budgets, and the reports that find leaks and the
-  places that keep allocating.
+- [Catch arena mistakes](memory/catch-arena-mistakes.html) shows how to catch stale references
+  and writes before or after a buffer.
+- [Find memory leaks](memory/find-memory-leaks.html) helps locate missing calls to `Destroy`, growing
+  arenas and objects that accumulate on the heap.
+- [Test memory usage](memory/test-memory-usage.html) shows how to enforce a budget and check a loop
+  for allocations or growth.
 
 ## [Text and data formats](text/index.html)
 

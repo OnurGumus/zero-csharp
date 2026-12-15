@@ -585,13 +585,13 @@ done
 # Language version and memory safety rules for every sample.
 CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rules)
 
-# ZERO_GUARD_PAGES=1 builds lib/ with Arena.GuardPages on from the start, for
+# ZERO_GUARD_PAGES=1 builds lib/ with Arena.PageProtection on from the start, for
 # running every sample with it: memory an arena frees is taken away, so any
 # use of it afterwards stops the program (lib/ArenaGuard.cs). A build switch,
 # not a variable the programs read: reading one would put the guard-page code
 # in every program.
 [ -z "${ZERO_GUARD_PAGES:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES)
-# ZERO_GUARD_OVERRUNS=1: Arena.GuardOverruns too, so every arena allocation
+# ZERO_GUARD_OVERRUNS=1: PageProtection.Overruns, so every arena allocation
 # ends at a page without access, and an overrun stops the program
 # (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
@@ -687,7 +687,7 @@ bflat_flags() {
     # BFLAT_EXTRA_FLAGS: more flags for every sample, e.g. -O0 to test the
     # unoptimized code that the SDK's Debug builds make.
     echo ${BFLAT_EXTRA_FLAGS:-}
-    # ZERO_GUARDS=1: Arena.DebugChecks and Arena.GuardPages on from the first
+    # ZERO_GUARDS=1: Arena.DebugChecks and Arena.PageProtection on from the first
     # arena, as in the SDK's Debug builds (lib/Arena.cs, GuardsFromBuild).
     [ -z "${ZERO_GUARDS:-}" ] || echo --feature Zero.DebugChecks=true --feature Zero.GuardPages=true
     # ZERO_LEAK_REPORT=1: when Main returns, what it left behind more than

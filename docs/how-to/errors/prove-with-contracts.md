@@ -419,31 +419,90 @@ The database specs cover the managed checks. The SDK tests exercise
 [transactions](../libraries/databases.html) on separate connections to
 verify the behavior of the native engines.
 
-## Check row lifetimes
+<a id="check-row-lifetimes"></a>
 
-A reader can allocate a string for each row. With a fresh object scope per row,
-a helper can read the string's length before disposal. To keep the string, copy
-it out with the active scope's `CopyOut`. The previous allocator must outlive
-the row.
+## Check row lifetimes with `NoEscape`
 
-The [row checks](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/rows/Rows.cs)
-compile against this repository's `Arena` and `DbDataReader`. The host proof job
-uses DotNetProve's experimental `[NoEscape]` check on both 32-bit and 64-bit
-models. It follows helper calls without running a database. A negative control
-deliberately saves a row string in a static field. The job must detect the store
-inside the helper on both widths.
+A database reader can allocate a string for each row. If a helper saves the
+string in a static field, the field points to freed memory after the row's
+object scope closes. Mark the method that opens the scope with **`[NoEscape]`**
+and run DotNetProve on the compiled assembly. It follows supported helper calls
+without needing a database. The attribute comes with the arena library.
+An ordinary SDK build leaves the check to you.
 
-This checks normal execution under the [documented API assumptions](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-arena-lifetimes).
-It does not check native result buffering or exception paths. Keep the unsafe
-blocks and runtime guards. The attribute is local to the proof project.
+A length can leave the scope directly. To keep a string, call `CopyOut` while
+the scope is live. Here `Name(reader)` calls `reader.GetString(0)`. The copy
+belongs to the previous allocator, which must outlive the row and use storage
+outside the region being freed.
+
+<!-- sample: scripts/prove/rows/Rows.cs row-copy -->
+```csharp
+[NoEscape]
+static string ArenaRowCopy(Arena arena, DbDataReader reader)
+{
+    // SAFETY: the previous allocator outlives this row.
+    unsafe
+    {
+        using var row = arena.OpenObjectScope();
+        return row.CopyOut(Name(reader));
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: scripts/prove/rows/Rows.fs row-copy -->
+```fsharp no-check reason="compiled against ZeroCSharp.Data and checked with DotNetProve"
+[<NoEscape; Safety "Only the copy leaves the row scope">]
+let keepCopy (arena: Arena) (reader: DbDataReader) =
+    use row = arena.OpenObjectScope()
+    row.CopyOut(reader.GetString(0))
+```
+
+Run the [row examples](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/rows/Rows.cs)
+from the repository root with the .NET 11 SDK. Each command checks both 32-bit and
+64-bit native integers.
+
+```bash
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowLengths
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowCopy
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowEscape
+PROVE_VARIANTS=fsharp scripts/prove/check.sh keepCopy
+```
+
+The length and copy examples must be proved. `ArenaRowEscape` deliberately
+passes the row string to `Retain`, which saves it in a static field. The script succeeds only if the
+checker identifies that store on both widths.
+
+For your own assembly, run the following from `scripts/prove`. Replace the paths
+and method name with yours. Supply implementation assemblies from the same
+build, adding `--ref` for each library containing a helper.
+
+```bash
+dotnet tool restore
+dotnet tool run dotnet-prove -- --corelib /path/to/System.Private.CoreLib.dll \
+    --ref /path/to/BflatLib.dll --only ArenaRowCopy /path/to/YourLibrary.dll
+```
+
+- **Proved** covers modeled references on normal paths. It allows allocations
+  inside the scope. [NoAlloc](check-at-build-time.html) checks a different
+  requirement.
+- **Possible escape or use after disposal** means a path may return, store or
+  use a reference beyond its lifetime. Inspect the named method. The check
+  conservatively rejects field and array stores even when the destination
+  is also short-lived.
+- **Skipped** leaves the method unverified. Missing helper bodies, nested
+  scopes and async state machines can prevent analysis.
+
+Keep the unsafe block and [runtime checks](../memory/catch-arena-mistakes.html).
+The proof relies on the [modeled APIs](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-arena-lifetimes)
+and excludes exception paths and native buffering.
 
 ## Run it
 
 ```bash
 scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
-PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowLengths
-PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowEscape
 PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 PROVE_VARIANTS=host scripts/prove/check.sh PipeRetainedBytes

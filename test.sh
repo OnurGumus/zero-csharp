@@ -43,7 +43,7 @@ set -euo pipefail
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
 # ZERO_GUARDS=1 (build.sh) runs every sample with Arena.DebugChecks and
-# Arena.GuardPages on from the first arena, as the SDK's Debug builds do: on
+# Arena.PageProtection on from the first arena, as the SDK's Debug builds do: on
 # the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
 # The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
 # take it, as they don't take SortingRoot's switch.
@@ -631,7 +631,7 @@ run_all() {
     echo
     echo "== $label"
     for name in "${samples[@]}"; do
-        # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
+        # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.PageProtection
         # on. These two use freed memory on purpose, to show what a stale
         # pointer reads, so with it they are stopped, as they must be.
         # (With ZERO_GUARDS they turn guard pages off before their first
@@ -778,7 +778,7 @@ run_all() {
                 native) [ "$BFLAT_ARCH" = "$HOST_ARCH" ] || continue ;;
             esac
         fi
-        # The pages- cases need Arena.GuardPages, which is there only where
+        # The pages- cases need Arena.PageProtection, which is there only where
         # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
         # mistakes they make go unnoticed, as they do without it.
         if [[ "$name" == pages-* ]]; then

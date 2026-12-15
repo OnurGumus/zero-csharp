@@ -732,8 +732,9 @@ public static class Program
         bool allBcd = many.Length == 300;
         for (int i = 0; allBcd && i < 300; i += 3)
             allBcd = many.AsSpan().Slice(i, 3).SequenceEqual("bcd");
-        // (Not with Arena.GuardOverruns: nothing grows in place.)
-        Check("Replace that grows in place", allBcd && (Address(many.AsSpan()) == before || Arena.GuardOverruns));
+        // (Not with per-allocation protection: nothing grows in place.)
+        bool guarded = Arena.PageProtection is PageProtection.Overruns or PageProtection.Underruns;
+        Check("Replace that grows in place", allBcd && (Address(many.AsSpan()) == before || guarded));
         edit.Clear();
         edit.Append("abc");
         edit.Insert(1, edit.AsSpan());

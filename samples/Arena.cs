@@ -27,7 +27,7 @@ public static class Program
         // Dump() prints, and the DebugChecks section at the end reads freed
         // memory on purpose: off, before the first arena. WithGuardPages
         // turns them on for its own part.
-        Arena.GuardPages = false;
+        Arena.PageProtection = PageProtection.None;
         Console.WriteLine("=== Growable Arena Demo ===");
 
         // The name is optional: Dump() and failure messages show it.
@@ -329,12 +329,11 @@ public static class Program
     static void CheckDiagnostics()
     {
         Arena.LeakChecks = true;
-        Arena.GuardUnderruns = true;
-        nuint alignment = Arena.GuardUnderruns ? 65536u : 16u;
+        Arena.Diagnostics = ArenaDiagnostics.Underruns;
+        nuint alignment = Arena.PageProtection == PageProtection.Underruns ? 65536u : 16u;
         Arena frame = Arena.Create(256, "diagnostics");
         Arena other = Arena.Create(256, "second");
-        Arena.GuardUnderruns = false;
-        Arena.GuardPages = false;
+        Arena.Diagnostics = ArenaDiagnostics.Off;
         // Existing guarded arenas must still be able to obtain new pages.
         unsafe
         {
@@ -343,6 +342,13 @@ public static class Program
                 Environment.FailFast("guard page alignment");
             data[0] = data[16] = 1;
             frame.Reset(false);
+            // docs:steady-loop
+            using (frame.AssertNoGrowth())
+            {
+                using var temp = frame.OpenScope();
+                frame.AllocArray<int>(8);
+            }
+            // docs:end
             using (frame.AssertNoGrowth())
             using (Arena.GuardHeapAllocations())
             using (Arena.GuardHeapAllocations())
@@ -447,14 +453,14 @@ public static class Program
 
     // Correct code must run the same with guard pages on: what a scope frees
     // is taken away, and everything older stays readable. (On a system
-    // without page protection GuardPages stays off, and this checks the
+    // without page protection the mode stays None, and this checks the
     // same things without it.) Guards.cs has the mistakes it catches.
     static void WithGuardPages()
     {
         // docs:guard-pages
-        // Debugging aid: arenas created while GuardPages is on give freed
+        // Debugging aid: arenas created with page protection give freed
         // memory back to the system for good, so using it stops the program.
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena guarded = Arena.Create(256, "guarded");
         // docs:end
 
@@ -553,9 +559,9 @@ public static class Program
 
         // Turned off: arenas made from now on aren't guarded, and one made
         // while it was on still is, and still grows (a new block).
-        Arena.GuardPages = false;
+        Arena.PageProtection = PageProtection.None;
         byte* grown = guarded.AllocArray<byte>(4000);
-        bool grewAfterOff = grown != null && !Arena.GuardPages;
+        bool grewAfterOff = grown != null && Arena.PageProtection == PageProtection.None;
         unsafe { if (grown != null) { grown[3999] = 5; grewAfterOff &= grown[3999] == 5; } }
 
         unsafe { guarded.Destroy(); budget.Destroy(); kept.Destroy(); } // SAFETY: nothing of theirs is used again.

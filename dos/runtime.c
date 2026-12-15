@@ -682,9 +682,9 @@ int mprotect(void *address, size_t length, int protection)
     return 0;
 }
 
-// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// lib/ArenaGuard.cs (Arena.PageProtection) asks for pages with mmap and for
 // faults with sigaction. No page can be protected here, so mmap fails,
-// and GuardPages stays off.
+// and page protection stays off.
 void *mmap(void *address, size_t length, int protection, int flags, int file, i64 offset)
 {
     (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;

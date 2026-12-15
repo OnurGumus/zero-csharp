@@ -54,8 +54,8 @@ public static class Program
         unsafe { unlimited.Destroy(); } // SAFETY: nothing was allocated.
 
         Arena cut = Arena.Create(4096, maxCapacity: 512);
-        // (With Arena.GuardOverruns the first block is empty: Capacity 0.)
-        Check("a first block past the limit is cut down", (cut.Capacity == 512 || (Arena.GuardOverruns && cut.Capacity == 0)) && cut.MaxCapacity == 512);
+        // (With per-allocation protection the first block is empty: Capacity 0.)
+        Check("a first block past the limit is cut down", (cut.Capacity == 512 || (PerAllocation && cut.Capacity == 0)) && cut.MaxCapacity == 512);
         unsafe { cut.Destroy(); } // SAFETY: nothing was allocated.
 
         // The next normal block would be 256 bytes, more than the 144 left:
@@ -63,9 +63,9 @@ public static class Program
         // padding (which depends on where malloc's memory starts) gets in.
         Arena shrink = Arena.Create(256, maxCapacity: 400);
         bool first = shrink.Alloc(250, 1) != null && shrink.BlockCount == 1;
-        // (Not with Arena.GuardOverruns, which gives every allocation a block of its own.)
+        // (Not with per-allocation protection, which gives every allocation a block of its own.)
         Check("a block shrinks to what is left",
-            Arena.GuardOverruns || (first && shrink.Alloc(100, 1) != null && shrink.BlockCount == 2 && shrink.Capacity == 400));
+            PerAllocation || (first && shrink.Alloc(100, 1) != null && shrink.BlockCount == 2 && shrink.Capacity == 400));
         unsafe { shrink.Destroy(); } // SAFETY: nothing allocated is used.
 
         Arena arena = Arena.Create(256, maxCapacity: 1024);
@@ -73,10 +73,10 @@ public static class Program
         int count = 0;
         while (arena.Alloc(100) != null)
             count++;
-        // (Not with Arena.GuardOverruns, which gives every allocation a block of its own.)
-        Check("fills up to the limit exactly", count >= 8 && (Arena.GuardOverruns || (arena.Capacity == 1024 && arena.PeakCapacity == 1024)));
+        // (Not with per-allocation protection, which gives every allocation a block of its own.)
+        Check("fills up to the limit exactly", count >= 8 && (PerAllocation || (arena.Capacity == 1024 && arena.PeakCapacity == 1024)));
         unsafe { arena.Reset(); } // SAFETY: nothing allocated is used.
-        Check("Reset keeps capacity within the limit", (Arena.GuardOverruns || (arena.BlockCount == 1 && arena.Capacity == 1024)) && arena.Alloc(1000) != null);
+        Check("Reset keeps capacity within the limit", (PerAllocation || (arena.BlockCount == 1 && arena.Capacity == 1024)) && arena.Alloc(1000) != null);
         unsafe { arena.Destroy(); } // SAFETY: nothing allocated is used.
         End("maxCapacity");
     }
@@ -166,6 +166,9 @@ public static class Program
         End("FromBuffer");
     }
 
+    static bool PerAllocation =>
+        Arena.PageProtection is PageProtection.Overruns or PageProtection.Underruns;
+
     public static int Main()
     {
         Arena arena = Arena.Create(1024);
@@ -184,8 +187,8 @@ public static class Program
         unsafe { arena.Restore(mark); } // SAFETY: nothing allocated after the mark is used again.
         Check("Restore gives it back", arena.Used == used && numbers[9] == 81);
         unsafe { arena.AllocSpan<byte>(3000); } // SAFETY: not used.
-        // (Not with Arena.GuardOverruns, which gives every allocation a block of its own.)
-        Check("a big request gets a block of its own", arena.BlockCount == 2 || Arena.GuardOverruns);
+        // (Not with per-allocation protection, which gives every allocation a block of its own.)
+        Check("a big request gets a block of its own", arena.BlockCount == 2 || PerAllocation);
         unsafe { arena.Reset(); } // SAFETY: `numbers` isn't used after this.
         Check("Reset", arena.Used == 0);
         Span<byte> stack = stackalloc byte[16];

@@ -186,8 +186,8 @@ they are.
   That is fine once; in a loop, use `Str.Concat(arena, a, b)`.
 - **Freeing the arena frees the strings.** `Restore`, `Reset` and `Destroy` free the strings in an
   arena along with everything else. Under `Arena.DebugChecks` a stale string's memory reads `0xDD`
-  bytes, but only collections check themselves; `Arena.GuardPages` stops the program at the first
-  use of a stale string (see [Catch arena mistakes](catch-arena-mistakes.html#turn-on-arena.guardpages)).
+  bytes, but only collections check themselves; `PageProtection.UseAfterFree` stops the program at the first
+  use of a stale string (see [Catch arena mistakes](catch-arena-mistakes.html#use-after-free)).
 - **A removed key's copy stays.** `StrDict.Remove` leaves the copied key in the arena until the arena
   is reset.
 

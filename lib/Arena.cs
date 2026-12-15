@@ -46,7 +46,7 @@
 //   afterwards fill freed memory with 0xDD bytes, and makes ArenaList, Dict and
 //   StrBuilder stop the program when used after their memory was freed. See
 //   DebugChecks for what that does and doesn't catch.
-// - Arena.GuardPages = true (ArenaGuard.cs) goes further on a system with
+// - Arena.Diagnostics = ArenaDiagnostics.Standard adds protection on systems with
 //   memory protection: freed memory is taken away for good, so any use of it
 //   stops the program at that very access.
 // - LeakChecks tracks arenas until Destroy. AssertNoLeaks checks them at
@@ -97,8 +97,8 @@ public partial struct Arena
         public bool Poison;        // DebugChecks was on when the arena was created
         public bool ThrowOnOutOfMemory;
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
-        public bool Guard;         // GuardPages was on when the arena was created
-        public bool PerAllocation; // GuardOverruns or GuardUnderruns: one block per allocation
+        public bool Guard;         // page protection was on when the arena was created
+        public bool PerAllocation; // Overruns or Underruns: one block per allocation
         public bool Underruns;     // guard before the data instead of after it
         public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public nuint Used;         // bytes handed out, padding excluded
@@ -217,12 +217,12 @@ public partial struct Arena
     // ZeroDebugChecks and ZeroGuardPages properties (both on in Debug builds
     // for Linux, macOS, Windows and the iOS simulator; DebugChecks alone for
     // Android, .NET and native libraries), or ZERO_GUARDS=1 for build.sh
-    // (both). With one, DebugChecks or GuardPages is on from the program's
+    // (both). With one, DebugChecks or page protection is on from the program's
     // first arena, unless the program set it before. In zero mode ILC puts
     // the switch's value in place of the property: without it the test is a
     // constant false, and nothing below is linked. On .NET no ILC runs: the
     // SDK puts the switch in the program's runtimeconfig.json, which
-    // AppContext reads (GuardPages stays off there, see its setter).
+    // AppContext reads (page protection stays off there, see its setter).
     [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.DebugChecks")]
     internal static bool DebugChecksFromBuild =>
 #if ZERO_DOTNET
@@ -250,7 +250,7 @@ public partial struct Arena
     static class BuildGuards
     {
         internal const int Checks = 1, Pages = 2;
-        // Which of DebugChecks and GuardPages the program set itself: those
+        // Which of DebugChecks and PageProtection the program set itself: those
         // keep the program's value.
         internal static int s_chosen;
         // 0: not applied yet, 1: a thread is applying it, 2: applied.
@@ -265,7 +265,7 @@ public partial struct Arena
     }
 
     // Before the program's first arena (Create and FromBuffer call it):
-    // DebugChecks and GuardPages on as the build's switches say, those the
+    // DebugChecks and PageProtection on as the build's switches say, those the
     // program hasn't set. Once; a
     // thread that gets here while another applies it waits, so no arena is
     // made before both are on.
@@ -279,7 +279,7 @@ public partial struct Arena
             if (DebugChecksFromBuild && (chosen & BuildGuards.Checks) == 0)
                 s_debugChecks = true;
             if (GuardPagesFromBuild && (chosen & BuildGuards.Pages) == 0)
-                SetGuardPages(true);
+                SetPageProtection(PageProtection.UseAfterFree);
             Volatile.Write(ref BuildGuards.s_state, 2);
         }
         while (Volatile.Read(ref BuildGuards.s_state) != 2)
@@ -305,13 +305,13 @@ public partial struct Arena
     // What a pointer read from poisoned memory looks like.
     static nuint PoisonPointer => sizeof(nuint) == 8 ? unchecked((nuint)0xDDDDDDDDDDDDDDDD) : 0xDDDDDDDD;
 
-    // Guard pages (ArenaGuard.cs). The GuardPages setter fills these in, so a
+    // Guard pages (ArenaGuard.cs). The PageProtection setter fills these in, so a
     // program that never turns them on links none of that file's code:
     // - s_guardMap returns that many bytes of new, zeroed pages (the size is
     //   a multiple of s_guardPage), or null. Set once and never cleared:
     //   arenas made with guard pages keep using it after they're turned off;
     // - GuardSetUp.s_new (ArenaGuard.cs): whether new arenas get guard pages
-    //   (GuardPages). Written last and read with Volatile, so a thread that
+    //   (PageProtection). Written last and read with Volatile, so a thread that
     //   sees it set sees the rest set up too;
     // - s_guardRetire takes the pages in [from, to) away for good: any later
     //   access stops the program, and the addresses are never handed out
@@ -322,16 +322,12 @@ public partial struct Arena
 
     const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4, PastTheEnd = 5, BeforeStart = 6;
 
-    // Modes for new arenas. The mapping functions stay installed so
-    // older guarded arenas can grow after GuardPages is turned off.
-    static bool s_guardOverruns, s_guardUnderruns;
-
     static bool PerAllocation(State* state)
     {
         unsafe { return sizeof(nuint) == 8 && state->PerAllocation; } // SAFETY: callers pass a live state.
     }
 
-    // For GuardOverruns: an allocation of T ends at the guard page only if
+    // For Overruns: an allocation of T ends at the guard page only if
     // its size is a multiple of its alignment, so the default alignment (16)
     // gives way to T's own: the largest power of two up to 16 that divides
     // its size. A byte buffer then ends exactly at the guard page.
@@ -402,23 +398,18 @@ public partial struct Arena
     {
         if (GuardsFromBuild)
             ApplyBuildGuards();
-#if ZERO_GUARD_OVERRUNS
-        // An explicit switch of direction takes precedence.
-        if (!GuardUnderruns)
-            GuardOverruns = true;
-#elif ZERO_GUARD_PAGES
-        // Built with ZERO_GUARD_PAGES=1 (build.sh): on before the first arena.
-        GuardPages = true;
+#if ZERO_GUARD_PAGES
+        // Forced test builds require at least use-after-free protection.
+        if (PageProtection == PageProtection.None)
+            SetPageProtection(PageProtection.UseAfterFree);
 #endif
-        // With guard pages the state gets a page of its own, taken away by
-        // Destroy: a handle used after that stops the program.
-        bool guard;
+        // Snapshot the mode once, including the acquire for s_guardMap.
+        PageProtection mode = PageProtection;
+        bool guard = mode != PageProtection.None;
         State* state;
         unsafe
         {
-            // SAFETY: s_guardMap is ArenaGuard.cs's MapPages once
-            // GuardSetUp.s_new is set.
-            guard = sizeof(nuint) == 8 && Volatile.Read(ref GuardSetUp.s_new) != 0;
+            // SAFETY: a nonzero mode publishes the mapping functions.
             state = guard ? (State*)s_guardMap(GuardPageUp(CreatedStateSize)) : (State*)malloc(CreatedStateSize);
         }
         if (state == null)
@@ -440,8 +431,8 @@ public partial struct Arena
             // memset left) costs 40 bytes, a null check and the store.
             if (sizeof(nuint) == 8)
             {
-                state->PerAllocation = guard && (s_guardOverruns || s_guardUnderruns);
-                state->Underruns = guard && s_guardUnderruns;
+                state->PerAllocation = mode is PageProtection.Overruns or PageProtection.Underruns;
+                state->Underruns = mode == PageProtection.Underruns;
             }
             state->InitialSize = blockSize == 0 ? 4096 : blockSize;
             if (maxCapacity != 0 && state->InitialSize > maxCapacity)

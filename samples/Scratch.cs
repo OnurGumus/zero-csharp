@@ -182,8 +182,8 @@ public static class Program
 
         nint firstAddress = Arena.Scratch(static (scoped ScratchScope scratch) => Address(scratch.AllocSpan<int>(64)));
         nint secondAddress = Arena.Scratch(static (scoped ScratchScope scratch) => Address(scratch.AllocSpan<int>(64)));
-        // (Not with Arena.GuardPages on, which never hands an address out twice.)
-        Check("the memory is reused", firstAddress == secondAddress || Arena.GuardPages);
+        // (Not with Arena.PageProtection on, which never hands an address out twice.)
+        Check("the memory is reused", firstAddress == secondAddress || Arena.PageProtection != PageProtection.None);
         int outer = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             Span<int> mine = scratch.AllocSpan<int>(4);
@@ -361,10 +361,10 @@ public static class Program
         // first was. A list this long outgrows the first block, and the next
         // ones come from malloc, which needn't hand back the same address
         // (Ubuntu's picolibc puts it 32 bytes on); a leak can't overlap.
-        // (Not with Arena.GuardPages on, which never hands an address out twice.)
+        // (Not with Arena.PageProtection on, which never hands an address out twice.)
         const int listBytes = 1000 * sizeof(int);
         Check("their memory is reused",
-            (firstList < secondList + listBytes && secondList < firstList + listBytes) || Arena.GuardPages);
+            (firstList < secondList + listBytes && secondList < firstList + listBytes) || Arena.PageProtection != PageProtection.None);
         // An outer list can be read and changed in a nested call, though not
         // added to there.
         int nested = Arena.Scratch(static (scoped ScratchScope scratch) =>

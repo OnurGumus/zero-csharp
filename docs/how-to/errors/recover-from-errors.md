@@ -507,7 +507,7 @@ program with a message, as before:
   `maxCapacity` or the end of its buffer, or the system out of memory.
 - **An arena created with `throwOnOutOfMemory: true`**, and with it `Arena.Scratch` over
   `Arena.ScratchMaxCapacity` or past the end of its buffer
-  ([Catch arena mistakes](../memory/catch-arena-mistakes.html#throw-instead-of-checking-for-null)).
+  ([Catch arena mistakes](../memory/test-memory-usage.html#throw-instead-of-checking-for-null)).
 - **An array or string longer than any can be**, such as `new byte[int.MaxValue]` or
   `"x".PadLeft(int.MaxValue)`, as in .NET on x64 (.NET 11 on arm64 throws
   `OverflowException` for the string). A negative array length is a bug instead, and throws
@@ -720,7 +720,7 @@ parameter as .NET's do, in the message and in `ParamName`.
 
 - **A wild pointer, a stack overflow, an endless loop.** A read or write through a pointer that
   isn't near null, in `unsafe` code or into freed memory, ends the program (with
-  `Arena.GuardPages` on, with a message saying which arena). So does running out of stack. An
+  arena page protection on, with a message saying which arena). So does running out of stack. An
   endless loop never comes back to `Catch.Run` at all.
 - **A throw out of a static constructor** ends the program even inside `Catch.Run`: jumping out
   would leave the type half made. A `Lazy<T>` caches a factory exception and throws it again

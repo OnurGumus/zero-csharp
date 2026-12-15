@@ -95,19 +95,20 @@ scratch-buffer-full|Arena "scratch buffer":|Arena: out of memory (its buffer is 
 scratch-stack-full|Arena "scratch buffer":|Arena: out of memory (its buffer is full)
 scratch-stack-size|Arena.ScratchOnStack: the size must be positive
 native-out-of-memory|NativeMemory: out of memory
-pages-pointer-after-reset|Arena "frame":|Arena.GuardPages: memory was used after Arena.Reset freed it
-pages-exception-after-reset|Arena "errors":|Arena.GuardPages: memory was used after Arena.Reset freed it
+pages-invalid-mode|Arena.PageProtection: invalid mode
+pages-pointer-after-reset|Arena "frame":|Arena.PageProtection: memory was used after Arena.Reset freed it
+pages-exception-after-reset|Arena "errors":|Arena.PageProtection: memory was used after Arena.Reset freed it
 pages-deferred|Arena "cleanup":|Arena.Reset: a Catch.Defer callback still uses this memory
-pages-object-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
-pages-field-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
-pages-span-after-scope|Arena "spans":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
-pages-scratch-pointer|Arena "scratch":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
-pages-after-destroy|Arena "short-lived":|Arena.GuardPages: memory was used after Arena.Destroy freed it
-pages-arena-after-destroy|Arena "short-lived":|Arena.GuardPages: an arena was used after Arena.Destroy
-pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
-pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
-pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
-pages-underrun|Arena "prefix":|Arena.GuardUnderruns: memory just before the start of an allocation was used (an underrun)
+pages-object-after-scope|Arena "frame":|Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-field-after-scope|Arena "frame":|Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-span-after-scope|Arena "spans":|Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-scratch-pointer|Arena "scratch":|Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-after-destroy|Arena "short-lived":|Arena.PageProtection: memory was used after Arena.Destroy freed it
+pages-arena-after-destroy|Arena "short-lived":|Arena.PageProtection: an arena was used after Arena.Destroy
+pages-overrun-pointer|Arena "frame":|Arena.PageProtection: memory just past the end of an allocation was used (an overrun)
+pages-overrun-span|Arena "buffers":|Arena.PageProtection: memory just past the end of an allocation was used (an overrun)
+pages-overrun-copy|Arena "buffers":|Arena.PageProtection: memory just past the end of an allocation was used (an overrun)
+pages-underrun|Arena "prefix":|Arena.PageProtection: memory just before the start of an allocation was used (an underrun)
 arena-leak|Arena "forgotten" created in ArenaLeak:|used 4 of|Arena.LeakChecks: an arena was left without Destroy
 heap-allocation|Arena.GuardHeapAllocations: an object would be allocated on the heap
 format-overflow|Arena.GuardHeapAllocations: an object would be allocated on the heap

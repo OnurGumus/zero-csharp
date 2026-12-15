@@ -252,7 +252,7 @@ runs for long enough to show growth and any calls across library boundaries.
   the program. During a jump to `Catch.Run`, intervening `finally` blocks and disposals are
   skipped too. F# `task` and `async` builders provide their own handlers.
 - Heap objects outside a scope accumulate. Check the native
-  [allocation report](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap).
+  [allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap).
 - Runtime casts that need generic variance can stop the program. An implicit conversion from
   `List<string>` to `IEnumerable<object>` works with [variant dispatch](../concepts/what-works.html#casts-and-variance).
 - Use `typeof` and `GetType()` for identity. A `Type` has no printable name.

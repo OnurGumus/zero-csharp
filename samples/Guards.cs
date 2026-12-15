@@ -123,19 +123,20 @@ public static class Program
                   scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for
                   scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive
                   native-out-of-memory NativeMemory.Alloc of more than the system can give
-                  pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
-                  pages-exception-after-reset  a caught exception used after its arena was reset (GuardPages)
-                  pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and GuardPages)
-                  pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
-                  pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
-                  pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
-                  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)
-                  pages-after-destroy        memory used after its arena was destroyed (GuardPages)
-                  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)
-                  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
-                  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
-                  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)
-                  pages-underrun             a byte written before a buffer (GuardUnderruns)
+                  pages-invalid-mode         an invalid page protection mode
+                  pages-pointer-after-reset  a pointer used after its arena was reset (UseAfterFree)
+                  pages-exception-after-reset  a caught exception used after its arena was reset (UseAfterFree)
+                  pages-deferred       a pending Catch.Defer at arena reset (DebugChecks and UseAfterFree)
+                  pages-object-after-scope   an object made in an object scope, used after it (UseAfterFree)
+                  pages-field-after-scope    the same, kept in a field of an older object (UseAfterFree)
+                  pages-span-after-scope     a span allocated in a scope, read after it (UseAfterFree)
+                  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (UseAfterFree)
+                  pages-after-destroy        memory used after its arena was destroyed (UseAfterFree)
+                  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (UseAfterFree)
+                  pages-overrun-pointer      a pointer one element past the end of an array (Overruns)
+                  pages-overrun-span         a byte written past a 10-byte span, through a pointer (Overruns)
+                  pages-overrun-copy         a copy one byte longer than the buffer it goes to (Overruns)
+                  pages-underrun             a byte written before a buffer (Underruns)
                   arena-leak                 an arena left alive at a leak checkpoint
                   heap-allocation            an object allocated inside GuardHeapAllocations
                   format-overflow            a format buffer falling back to the heap
@@ -1286,13 +1287,14 @@ public static class Program
         }
     }
 
-    // The GuardPages cases use freed memory in ways nothing else notices:
+    // The UseAfterFree cases use freed memory in ways nothing else notices:
     // without guard pages each of them reads its old data and carries on.
 
     static bool RunGuardPageCase(string name)
     {
         switch (name)
         {
+            case "pages-invalid-mode": Arena.PageProtection = (PageProtection)Opaque(99); break;
             case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
             case "pages-exception-after-reset": PagesExceptionAfterReset(); break;
             case "pages-deferred": PagesDeferred(); break;
@@ -1314,7 +1316,7 @@ public static class Program
     static void PagesPointerAfterReset()
     {
         // docs:pages-pointer-after-reset
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena frame = Arena.Create(4096, "frame");
         unsafe
         {
@@ -1334,8 +1336,7 @@ public static class Program
 
     static void PagesDeferred()
     {
-        Arena.GuardPages = true;
-        Arena.DebugChecks = true;
+        Arena.Diagnostics = ArenaDiagnostics.Standard;
         Arena frame = Arena.Create(4096, "cleanup");
         Catch.Run(ref frame, static (ref Arena a) =>
         {
@@ -1353,7 +1354,7 @@ public static class Program
 
     static void PagesExceptionAfterReset()
     {
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena frame = Arena.Create(4096, "errors");
         Exception? error = Catch.Run(ref frame, static (ref Arena a) =>
         {
@@ -1370,7 +1371,7 @@ public static class Program
     static void PagesObjectAfterScope()
     {
         // docs:pages-object-after-scope
-        Arena.GuardPages = true;
+        Arena.Diagnostics = ArenaDiagnostics.Standard;
         Arena frame = Arena.Create(4096, "frame");
         Player best;
         Arena.ObjectScope objects;
@@ -1395,7 +1396,7 @@ public static class Program
 
     static void PagesFieldAfterScope()
     {
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena frame = Arena.Create(4096, "frame");
         var team = new Team();
         Arena.ObjectScope objects;
@@ -1409,7 +1410,7 @@ public static class Program
 
     static void PagesSpanAfterScope()
     {
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena arena = Arena.Create(4096, "spans");
         Span<int> numbers;
         Arena.Scope temp;
@@ -1427,7 +1428,7 @@ public static class Program
 
     static void PagesScratchPointer()
     {
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         nint kept = 0;
         Arena.Scratch(ref kept, static (scoped ScratchScope scratch, scoped ref nint state) =>
         {
@@ -1444,7 +1445,7 @@ public static class Program
 
     static void PagesAfterDestroy()
     {
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena arena = Arena.Create(4096, "short-lived");
         unsafe
         {
@@ -1455,14 +1456,14 @@ public static class Program
         }
     }
 
-    // The GuardOverruns cases write just past the end of an allocation,
+    // The Overruns cases write just past the end of an allocation,
     // which without it lands in the next allocation, or padding: nothing
     // notices.
 
     static void PagesOverrunPointer(int count)
     {
         // docs:pages-overrun-pointer
-        Arena.GuardOverruns = true;
+        Arena.Diagnostics = ArenaDiagnostics.Overruns;
         Arena frame = Arena.Create(4096, "frame");
         int* totals = frame.AllocArray<int>(count);
         unsafe
@@ -1475,7 +1476,7 @@ public static class Program
 
     static void PagesOverrunSpan(int length)
     {
-        Arena.GuardOverruns = true;
+        Arena.Diagnostics = ArenaDiagnostics.Overruns;
         Arena buffers = Arena.Create(4096, "buffers");
         unsafe
         {
@@ -1488,7 +1489,7 @@ public static class Program
 
     static void PagesOverrunCopy(int length)
     {
-        Arena.GuardOverruns = true;
+        Arena.Diagnostics = ArenaDiagnostics.Overruns;
         Arena buffers = Arena.Create(4096, "buffers");
         byte* source = buffers.AllocArray<byte>(length + 1);
         byte* target = buffers.AllocArray<byte>(length);
@@ -1498,7 +1499,7 @@ public static class Program
 
     static void PagesUnderrun()
     {
-        Arena.GuardUnderruns = true;
+        Arena.Diagnostics = ArenaDiagnostics.Underruns;
         Arena arena = Arena.Create(256, "prefix");
         byte* bytes = (byte*)arena.Alloc(13, align: 65536);
         unsafe { bytes[Opaque(-1)] = 1; }
@@ -1506,16 +1507,20 @@ public static class Program
 
     static void ArenaLeak()
     {
+        // docs:forgotten
         Arena.LeakChecks = true;
         Arena forgotten = Arena.Create(256, "forgotten");
         forgotten.Alloc<int>();
         Arena.AssertNoLeaks();
+        // docs:end
     }
 
     static void HeapAllocation()
     {
+        // docs:heap-allocation
         using (Arena.GuardHeapAllocations())
             Boxed(new int[Opaque(4)]);
+        // docs:end
     }
 
     static void FormatOverflow()
@@ -1553,7 +1558,7 @@ public static class Program
 
     static void PagesArenaAfterDestroy()
     {
-        Arena.GuardPages = true;
+        Arena.PageProtection = PageProtection.UseAfterFree;
         Arena arena = Arena.Create(4096, "short-lived");
         Arena copy = arena;
         unsafe { arena.Destroy(); }
