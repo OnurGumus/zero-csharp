@@ -5,46 +5,51 @@ index: 0
 
 # Tutorial: a quiz
 
-This tutorial builds a small interactive program: an arithmetic quiz that asks questions in a loop,
-reads the answers, and lists the mistakes at the end. It is small, but it meets the questions every
-zero-mode program meets: how to format output without building strings, how to read input without
-allocating, what to do with text that has to outlive the buffer it was read into.
+What if a quiz could remember your mistakes without keeping every answer you typed?
+Build one in C# or F#. You'll learn when to reuse a buffer, when to make a copy and
+when it's safe to free a whole round of work.
 
-Each step is a complete program, and each adds one idea. Every step is written in C# and in F#: the
-tabs over the code switch between them, and both programs print the same.
+**[Start with the first question](print-questions.html)** in your browser. You need
+only a little familiarity with functions and loops. For the first four steps, predict
+what will happen and press **Run quiz**. From step 2 you can edit the answers, one per
+line. The browser runs the compiled C# sample and echoes your input in gold.
+Switch the code tabs to see the F# program that produces the same results.
 
-1. [Print the questions](print-questions.html): `$"..."` formatting in C#, `printfn` in F#.
-2. [Read the answers](read-answers.html): `In.ReadLine` and a buffer made once.
-3. [Handle bad input](handle-bad-input.html): lines that are too long, not numbers, or empty.
-4. [Keep the mistakes](keep-the-mistakes.html): an arena and a list of strings that last until the end.
+## The path
+
+1. [Print the questions](print-questions.html). How can six different sums line up?
+2. [Read the answers](read-answers.html). How can one buffer hold six answers in turn?
+3. [Handle bad input](handle-bad-input.html). Should a typo count as a wrong answer?
+4. [Keep the mistakes](keep-the-mistakes.html). What should survive the next read?
+5. [Play another round](another-round.html). Change the program yourself and check
+   that the first round's mistakes disappear.
+
+Then [build on the quiz](projects.html) with a score history, a file and a second target.
 
 ## Before you start
 
-You need the .NET 10 SDK and the Zero C# templates ([Install with dotnet](../get-started/install-with-dotnet.html)).
-Make the project once:
+To edit the code or tackle step 5, [install the SDK and templates](../get-started/install-with-dotnet.html).
+Make one project for all the steps. For F#, use `dotnet new zero -lang F# -o Quiz`
+in place of the first command.
 
 ```bash
-dotnet new install ZeroCSharp.Templates
 dotnet new zero -o Quiz
 cd Quiz
 ```
 
-For F#, make it with `dotnet new zero -lang F# -o Quiz` instead ([Write a program in
-F#](../how-to/fsharp/write-fsharp.html)).
+The examples on each page show **only what changes**. Under **Run locally**, follow
+the link to the complete file for your language. Replace the contents of `Program.cs`
+or `Program.fs` with it, then run `dotnet run` and type answers at the prompts.
+The commands on the lesson pages use the built executable so you can also feed it
+a file of answers.
 
-Each step's page shows the parts that matter; the whole program is in the repository's `samples/`
-folder, linked from each page. Put it in `Program.cs` (or `Program.fs`) in place of what's there, then
-build and run:
-
-```bash
-dotnet build
-bin/Debug/zero03/Quiz
-```
+<details class="lesson">
+<summary>Using Windows or building from the repository?</summary>
 
 On Windows the program is `bin\Debug\zero03\Quiz.exe`. `dotnet run` works too, but the first
 time it also prints what it restored, which gets in the way when you pipe answers in.
 
-The steps that read answers pipe them in with `printf`, a bash command. On Windows, run them in Git
+The local examples that read answers use Bash's `printf`. On Windows, run them in Git
 Bash, which comes with Git for Windows. PowerShell has no such `printf`, and its pipe re-encodes
 text, so step 3's deliberately broken bytes wouldn't arrive as written; there, download
 [the answers file](https://raw.githubusercontent.com/OnurGumus/zero-csharp/master/tests/input/Quiz.txt) and let `cmd` pass it through unchanged:
@@ -54,7 +59,9 @@ Invoke-WebRequest https://raw.githubusercontent.com/OnurGumus/zero-csharp/master
 cmd /c "bin\Debug\zero03\Quiz.exe < answers.txt"
 ```
 
-With the [repository](../get-started/install.html) instead, each step is a sample: `./build.sh
+With the [repository](../get-started/install.html) instead, the first four steps are samples: `./build.sh
 QuizStep1` and `./run.sh QuizStep1`. There every step also runs on WebAssembly and on DOS: add
 `--wasm` or `--dos` to both. The F# steps are built by the SDK's tests, which check that each prints
 what its C# twin prints.
+
+</details>

@@ -5,6 +5,24 @@ index: 3
 
 # Step 3: handle bad input
 
+Give the quiz exactly the same lines as in [step 2](read-answers.html). This time
+it asks again after a typo. How many questions will count? Run it, then delete
+just the word `seven`, leaving an empty line between the numbers. What changes?
+
+<div class="wasm-runner not-prose" data-wasm-runner="../wasm/" data-exercise="QuizStep3" data-stdin="46&#10;seven&#10;5&#10;">Run the complete sample locally below if JavaScript is unavailable.</div>
+
+<details class="lesson">
+<summary>Check your prediction</summary>
+
+With `seven`, the quiz retries question 2. The last `5` answers it correctly for
+**2 of 2**. An empty line skips question 2 and counts it as asked. The last `5`
+now answers question 3, so you get **1 of 3**. An empty line and the end of input
+mean different things.
+
+</details>
+
+## Decide when to advance
+
 Step 2 treats anything that isn't the right number as a wrong answer, including a typo. This step asks
 again instead, and lets an empty answer skip the question. In C#, the question's body becomes a loop
 that ends when the answer has been dealt with. In F#, `ask` calls itself until the answer is one the
@@ -127,11 +145,29 @@ which leaves both loops at once.
 
 </div>
 
-## Run it
+## Try a line that won't fit
 
-The test suite feeds this step a file with every kind of bad input: letters, characters outside ASCII,
-bytes that aren't valid UTF-8, a 40-character line, a Windows line ending, an empty line, and a last
-line without a line ending.
+Replace all the answers above with these two lines. The buffer holds 32 characters.
+Will any digits from the first line reach the next question?
+
+```text
+1234567890123456789012345678901234567890
+46
+```
+
+<details class="lesson">
+<summary>Check the length and the next read</summary>
+
+The first read returns 40, stores 32 characters and consumes the whole line.
+The next read gets `46` for question 1, so the score is **1 of 1**. If you only
+checked the stored prefix, you could accept a number the user never entered.
+
+</details>
+
+<details class="lesson" id="run-locally">
+<summary>Run locally with the complete C# or F# program</summary>
+
+Use the [Quiz project](index.html#before-you-start) for this step.
 
 Put [`samples/QuizStep3.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep3.cs) in `Program.cs`, or [`samples/QuizStep3.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep3.fs) in `Program.fs`, build, and give it the awkward
 answers: spaces around a number, an emoji, bytes that aren't UTF-8, a 40-character line, a Windows
@@ -164,5 +200,7 @@ Q6: 38 + 36 =
 The invalid bytes came out as `�`, the Unicode replacement character: `In` decodes UTF-8 and replaces
 what it can't decode, so a program never sees a broken character. `"é😀"` went in as UTF-8, became
 UTF-16 `char`s in the span, and came back out as UTF-8 through `Console`.
+
+</details>
 
 Next: [keep the mistakes](keep-the-mistakes.html).

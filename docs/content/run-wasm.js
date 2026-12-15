@@ -219,21 +219,115 @@ function sourceOf(base, name) {
 
 const kilobytes = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1000)} KB`);
 
+// Both the playground and the tutorial use the same terminal. A lesson has a
+// fixed module and waits for a prediction before the first run.
+function terminal(runner, sampleName) {
+  const base = runner.dataset.wasmRunner;
+  const args = runner.querySelector('.term-command input');
+  const stdin = runner.querySelector('textarea');
+  const run = runner.querySelector('[data-run]');
+  const output = runner.querySelector('output');
+  const status = runner.querySelector('[data-status]');
+  const reset = runner.querySelector('[data-reset]');
+  const exercise = runner.hasAttribute('data-exercise');
+  run.addEventListener('click', runPicked);
+  args?.addEventListener('keydown', e => { if (e.key === 'Enter') runPicked(); });
+  return runPicked;
+
+  async function runPicked() {
+    run.disabled = true;
+    if (reset) {
+      reset.disabled = true;
+      stdin.readOnly = true;
+    }
+    output.textContent = '';
+    output.scrollTop = 0;
+    status.textContent = 'Running…';
+    const name = sampleName();
+    status.classList.remove('failed');
+    try {
+      const url = `${base}${name}.wasm`;
+      const started = performance.now();
+      const result = await runWasm(url, {
+        // Split like a shell, roughly: "quoted text" is one argument.
+        args: (args?.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
+        stdin: stdin?.value ?? '',
+      });
+      const ms = Math.max(1, Math.round(performance.now() - started));
+      output.replaceChildren(...result.segments.map(s => {
+        if (!s.input) return s.text;
+        const typed = document.createElement('span');
+        typed.className = 'typed';
+        // A pasted final answer may have no newline. Keep the verdict on
+        // its own line without changing the bytes the program reads.
+        typed.textContent = exercise && !s.text.endsWith('\n') ? s.text + '\n' : s.text;
+        return typed;
+      }));
+      if (!result.segments.length) output.textContent = '(no output)';
+      const ending = result.trapped ? `Stopped with exit code ${result.exitCode}` : `Exit code ${result.exitCode}`;
+      status.textContent = `${ending}, in ${ms} ms, from a ${kilobytes(result.size)} module.`;
+      status.classList.toggle('failed', result.exitCode !== 0);
+    } catch (e) {
+      status.textContent = exercise
+        ? "Couldn't load this exercise. Try the local instructions below."
+        : `Couldn't run it: ${e.message}`;
+      status.classList.add('failed');
+    } finally {
+      run.disabled = false;
+      if (reset) {
+        reset.disabled = false;
+        stdin.readOnly = false;
+      }
+    }
+  }
+}
+
 // (Under Node, which scripts/run-in-page.mjs uses, there is no page to wire up.)
 for (const runner of globalThis.document?.querySelectorAll('[data-wasm-runner]') ?? []) {
   const base = runner.dataset.wasmRunner;
+  if (runner.hasAttribute('data-exercise')) {
+    runner.innerHTML = `
+      <div class="runner-term">
+        <label class="term-input">Answers · one per line
+          <textarea rows="3" spellcheck="false"></textarea>
+        </label>
+        <div class="exercise-controls">
+          <button type="button" data-run>Run quiz</button>
+          <button type="button" data-reset>Restore answers</button>
+        </div>
+        <output aria-live="polite"></output>
+        <p class="term-status" data-status role="status"></p>
+      </div>`;
+    const field = runner.querySelector('textarea');
+    if (runner.hasAttribute('data-stdin')) {
+      field.defaultValue = runner.dataset.stdin;
+      function clearResult() {
+        runner.querySelector('output').textContent = '';
+        runner.querySelector('[data-status]').textContent = '';
+      }
+      field.addEventListener('input', clearResult);
+      runner.querySelector('[data-reset]').addEventListener('click', () => {
+        field.value = field.defaultValue;
+        clearResult();
+        field.focus();
+      });
+    } else {
+      runner.querySelector('.term-input').remove();
+      runner.querySelector('[data-reset]').remove();
+    }
+    terminal(runner, () => runner.dataset.exercise);
+    continue;
+  }
   const picks = [...runner.querySelectorAll('[data-sample]')];
   const args = runner.querySelector('.term-command input');
   const stdin = runner.querySelector('textarea');
   const inputBox = runner.querySelector('.term-input');
-  const run = runner.querySelector('[data-run]');
-  const output = runner.querySelector('output');
-  const status = runner.querySelector('[data-status]');
   const note = runner.querySelector('[data-sample-note]');
   const moduleName = runner.querySelector('[data-module-name]');
   const sourceName = runner.querySelector('[data-source-name]');
   const source = runner.querySelector('[data-source]');
   let picked = picks[0];
+  const runPicked = terminal(runner, () => picked.dataset.sample);
   let shownSource = null;
 
   async function showSource(name) {
@@ -253,39 +347,6 @@ for (const runner of globalThis.document?.querySelectorAll('[data-wasm-runner]')
     source.closest('pre').scrollTop = 0;
   }
 
-  async function runPicked() {
-    run.disabled = true;
-    output.textContent = '';
-    status.textContent = 'Running…';
-    const name = picked.dataset.sample;
-    try {
-      const url = `${base}${name}.wasm`;
-      const started = performance.now();
-      const result = await runWasm(url, {
-        // Split like a shell, roughly: "quoted text" is one argument.
-        args: (args.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
-        stdin: stdin.value,
-      });
-      const ms = Math.max(1, Math.round(performance.now() - started));
-      output.replaceChildren(...result.segments.map(s => {
-        if (!s.input) return s.text;
-        const typed = document.createElement('span');
-        typed.className = 'typed';
-        typed.textContent = s.text;
-        return typed;
-      }));
-      if (!result.segments.length) output.textContent = '(no output)';
-      const ending = result.trapped ? `Stopped with exit code ${result.exitCode}` : `Exit code ${result.exitCode}`;
-      status.textContent = `${ending}, in ${ms} ms, from a ${kilobytes(result.size)} module.`;
-      status.classList.toggle('failed', result.exitCode !== 0);
-    } catch (e) {
-      status.textContent = `Couldn't run it: ${e.message}`;
-      status.classList.add('failed');
-    } finally {
-      run.disabled = false;
-    }
-  }
-
   function pick(button) {
     picked = button;
     for (const b of picks) b.setAttribute('aria-pressed', String(b === button));
@@ -299,8 +360,7 @@ for (const runner of globalThis.document?.querySelectorAll('[data-wasm-runner]')
   }
 
   for (const button of picks) button.addEventListener('click', () => pick(button));
-  run.addEventListener('click', runPicked);
-  args.addEventListener('keydown', e => { if (e.key === 'Enter') runPicked(); });
+
   // The highlighter loads after this script; start once the page has.
   if (document.readyState === 'complete') pick(picked);
   else window.addEventListener('load', () => pick(picked), { once: true });

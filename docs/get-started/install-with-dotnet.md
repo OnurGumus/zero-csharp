@@ -85,6 +85,9 @@ echo Ann | .\bin\Debug\zero03\Hello.exe
 What's your name? Hello, Ann!
 ```
 
+**Ready to write code?** Keep this folder open and [change the greeting](first-program.html).
+The rest of this page covers SDK options.
+
 `zero03` is the project's target framework: zero mode, with the library format of SDK 0.3. It keeps
 ordinary .NET packages out, because they need .NET's libraries, which a zero program doesn't have.
 Libraries packed with 0.1 or 0.2 (`zero01`, `zero02`) need re-packing for 0.3. That's the last
@@ -250,8 +253,8 @@ docs it reads are refreshed by the skill itself, without updating anything.
 
 ## Next
 
-- [Your first program](first-program.html) goes through what a zero-mode program can and can't do,
-  with the repository's build.
+- [Your first program](first-program.html) uses the `Hello` folder you just made.
+- [Build the quiz](../tutorial/index.html) to read answers into a reusable buffer.
 - [Create a reusable library](../how-to/libraries/create-a-library.html): `dotnet new zerolib`, references and
   packages.
 - [Write a program in F#](../how-to/fsharp/write-fsharp.html): `dotnet new zero -lang F#` makes an F#

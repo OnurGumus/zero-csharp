@@ -67,4 +67,15 @@ microcontrollers (`./setup.sh --arm`,
 [Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html)); the other targets are in
 [Targets](../concepts/targets.html).
 
-Next: [build your first program](first-program.html).
+From the repository root, run `./build.sh Hello` and `./run.sh Hello`. Check for
+`Hello from zero-mode!` before adding a sample of your own.
+
+## Adding a program of your own
+
+In a project of your own, any `.cs` file next to the `.csproj` is part of the program, as in .NET. In
+this repository, `build.sh` and `test.sh` build and test the samples they list by name: a new
+sample goes in both lists, with the output it should print in `tests/expected/<Sample>.txt`.
+[CONTRIBUTING.md](https://github.com/OnurGumus/zero-csharp/blob/master/CONTRIBUTING.md#tests) says
+how the tests check it.
+
+Next, [build the quiz](../tutorial/index.html) using the samples in this repository.

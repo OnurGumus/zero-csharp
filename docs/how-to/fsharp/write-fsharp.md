@@ -15,6 +15,11 @@ Its code comes from the SDK's tests, which build each program and check what it 
 .NET's F#. `task`, `async` and `MailboxProcessor` have a page of their own:
 [F# async, tasks and agents](fsharp-async-and-agents.html).
 
+**First F# program?** Make the project, run the greeting below, then
+[build the quiz in F#](../../tutorial/print-questions.html?lang=fsharp).
+If you're porting a program, start with [what's missing](#whats-missing)
+and [which allocations survive a loop](#watch-the-memory).
+
 ## Make a project
 
 The templates make F# projects with `-lang F#`:

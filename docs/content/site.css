@@ -170,3 +170,25 @@ main.prose .wasm-runner .runner-source pre code { font-size: 0.75rem !important;
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
+
+/* A prediction comes before the run. Keep answers editable above the result. */
+[data-exercise] .term-input { padding-top: 0.8rem; }
+[data-exercise] .term-input textarea { color: var(--term-amber); }
+[data-exercise] .exercise-controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem;
+  padding: .75rem .85rem;
+}
+[data-exercise] .exercise-controls [data-run] { margin: 0; }
+[data-exercise] [data-reset] {
+  border: 0; background: transparent; color: var(--term-ink);
+  cursor: pointer; font: 500 .8125rem Inter, sans-serif; text-decoration: underline;
+  text-underline-offset: .2em;
+}
+[data-exercise] .exercise-controls button { min-height: 2.5rem; }
+[data-exercise] output { min-height: 0; border-top: 1px solid rgb(255 255 255 / 15%); }
+[data-exercise] .term-input textarea { box-sizing: border-box; }
+[data-exercise] output:empty, [data-exercise] .term-status:empty { display: none; }
+main.prose details.lesson { margin-block: 1.25rem; }
+main.prose details.lesson > summary {
+  cursor: pointer; font-weight: 600; text-decoration: underline; text-underline-offset: .2em;
+}
