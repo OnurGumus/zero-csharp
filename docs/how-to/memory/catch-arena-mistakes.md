@@ -424,6 +424,8 @@ Three more find mistakes that aren't about arena memory:
   fields an object fills with something new after it was made (a cache, a regrown array) outside
   its home allocator.
 
+<a id="what-the-checks-cant-catch"></a>
+
 ## What the checks miss
 
 Debug checks alone can miss stale pointers, strings and reused addresses.
