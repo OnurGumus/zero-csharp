@@ -67,10 +67,11 @@ The handler takes only what it's sure is a null reference:
   rest of a method. On Windows a function with an exception handler of its own (`__try`) keeps
   its faults: some system functions check their arguments that way.
 
-Only a fault the processor made counts, not a `SIGSEGV` sent with `kill`. Anything else, such as a
-wild pointer, a fault in a host program's code or a stack overflow, goes on to the handler there
-was there before (for example, the .NET host or the arena page handler), and usually ends the program as it always did. A
-program that never calls `Catch.Run` has no handler.
+Only faults raised by the processor qualify. A `SIGSEGV` sent with `kill`, a wild
+pointer, a fault in the host's code or a stack overflow goes to the previous
+handler. That might be the .NET host's handler or the one installed by arena
+page protection. These faults usually end the program. A program that never
+calls `Catch.Run` installs no null-reference handler.
 
 ## In a native library
 
