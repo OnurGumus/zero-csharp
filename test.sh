@@ -99,6 +99,7 @@ SMALL_SAMPLES=(
     SmallFormatScope
     SmallDot
     SmallStack
+    SmallScript
     SmallConsoleError
     SmallBarriers
     SmallLayouts
@@ -158,6 +159,8 @@ SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
+    ScriptAsync
     Refs
     Patterns
     Scratch
@@ -216,7 +219,7 @@ SAMPLES=(
 # and Catches, CryptoErrors, Cultures, JsonErrors, LinqErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
 # needs a stack walk, which WebAssembly and UEFI don't have.
-NOT_WASM=" Fibers Timers Tasks AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
@@ -269,6 +272,8 @@ DOS_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
+    ScriptAsync
     Refs
     Patterns
     Fibers
@@ -440,6 +445,8 @@ ARM_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
+    ScriptAsync
     Refs
     Patterns
     Scratch

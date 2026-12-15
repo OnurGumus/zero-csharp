@@ -187,6 +187,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Libraries and interop](libraries/index.html)
 
+- [Run rules with ZeroScript](libraries/run-zeroscript.html) with a fuel budget,
+  explicit permissions and asynchronous host functions.
 - [Create a reusable library](libraries/create-a-library.html): a folder in `libs/` that every program can use,
   how it's built, and how to design its API for zero mode.
 - [Call C directly](libraries/call-c-directly.html) to print a message with the C library's `puts`.

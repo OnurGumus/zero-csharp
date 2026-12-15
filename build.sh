@@ -117,6 +117,7 @@ SMALL_SAMPLES=(
     SmallFormatScope
     SmallDot
     SmallStack
+    SmallScript
     SmallConsoleError
     SmallBarriers
     SmallLayouts
@@ -176,6 +177,8 @@ ALL_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
+    ScriptAsync
     Refs
     Patterns
     Scratch
@@ -238,7 +241,7 @@ ALL_SAMPLES=(
 # Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults FirstPort "
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults FirstPort "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -281,6 +284,8 @@ DOS_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
+    ScriptAsync
     Refs
     Patterns
     Fibers
@@ -461,6 +466,8 @@ ARM_SAMPLES=(
     Records
     Equality
     Shapes
+    ScriptDemo
+    ScriptAsync
     Refs
     Patterns
     Scratch

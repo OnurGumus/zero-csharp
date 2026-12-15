@@ -939,6 +939,13 @@ jobs:
             11.0.x
       - name: Build and run each harness
         run: scripts/check-harnesses.sh
+      - name: Test ZeroScript and prove its bounds on both widths
+        run: |
+          dotnet run -c Release --project dotnet/Script.Tests
+          dotnet build dotnet/Script.Proofs -c Release
+          cd scripts/prove
+          dotnet tool restore --tool-manifest .config/dotnet-tools.json
+          dotnet tool run dotnet-prove -- --widths 32,64 ../../dotnet/Script.Proofs/bin/Release/net10.0/Script.Proofs.dll
       # The editor projects, which CLAUDE.md names as the type-check without
       # bflat: zerocore, lib/ and every sample compile as ordinary C#.
       - name: Type-check the solution
