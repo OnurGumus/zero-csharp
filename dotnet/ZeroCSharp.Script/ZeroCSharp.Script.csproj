@@ -1,15 +1,20 @@
-<Project Sdk="ZeroCSharp.Sdk/0.18.0">
+<Project Sdk="ZeroCSharp.Sdk/0.25.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '11.0.100'))">$(ZeroFramework);net11.0</TargetFrameworks>
     <ZeroDotnetTypes>Net</ZeroDotnetTypes>
-    <Version>0.1.0-preview.6</Version>
+    <Version>$(ZeroSdkVersion)</Version>
+    <Authors>Zero C# contributors</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
+    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/how-to/libraries/run-zeroscript.html</PackageProjectUrl>
+    <ZeroScriptSource Condition="'$(ZeroScriptSource)' == ''">../../libs/Script</ZeroScriptSource>
     <Description>A bounded scripting interpreter for Zero C# and .NET.</Description>
     <Nullable>enable</Nullable>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../libs/Script/*.cs" />
-    <None Include="../../libs/Script/README.md" Pack="true" PackagePath="/" />
+    <Compile Include="$(ZeroScriptSource)/*.cs" />
+    <None Include="$(ZeroScriptSource)/README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

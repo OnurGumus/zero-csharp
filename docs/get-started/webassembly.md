@@ -24,8 +24,9 @@ dotnet run -p:ZeroTarget=wasm
 For F#, the same commands work with top-level code or an `[<EntryPoint>]` function.
 For a browser, add `<ZeroWasmModule>page</ZeroWasmModule>` alongside
 `<ZeroTarget>wasm</ZeroTarget>` in the project and use `dotnet build`.
-SDK 0.24.0 omits F# browser callbacks. [Make web components](../how-to/web/make-web-components.html#custom-elements-in-c-or-f)
-shows how to build the F# counter with the SDK from this repository.
+SDK 0.25.0 and later export F# browser callbacks.
+[Make web components](../how-to/web/make-web-components.html#custom-elements-in-c-or-f)
+shows how to build the F# counter.
 
 The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime, and on a Mac it needs Docker
 ([Targets that download tools](install-with-dotnet.html#targets-that-download-tools)).

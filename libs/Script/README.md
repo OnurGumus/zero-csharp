@@ -1,5 +1,10 @@
 # ZeroScript
 
+Install `ZeroCSharp.Script` in a .NET 11 or zero03 project. In zero mode,
+match the package version to `ZeroCSharp.Sdk`. The
+[getting started guide](https://onurgumus.github.io/zero-csharp/how-to/libraries/run-zeroscript.html)
+includes C# and F# examples.
+
 Compile a rule once and run it with different values of the read-only
 integer `input`, string `text` and selected fields of a typed object. A rule
 can return an integer or a string.
@@ -385,7 +390,7 @@ buffers to 32 instructions, 2 functions, 2 active calls, 4 locals per body,
 passed to `Start` can lower these capacities. Ensure the engine itself fits
 before using it on a memory-constrained target.
 
-This preview runs in-process. Fuel bounds VM work and does not guarantee
+The interpreter runs in-process. Fuel bounds VM work and does not guarantee
 a wall-clock deadline. For untrusted sources, isolate the compiler and VM
 together. The repository includes a Wasmtime runner for Linux and macOS.
 Its sandbox is a deployment option outside the library. It grants no WASI
@@ -403,7 +408,7 @@ after building with `./build.sh ScriptDemo` on Linux or
 `./build.sh --mac ScriptDemo` on macOS. The runner uses zero for `input` and
 an empty `text`. No automatic fallback occurs if the sandbox is unavailable.
 
-Build the preview package for zero03 and .NET 11 with
+Build the package for zero03 and .NET 11 with
 `dotnet pack dotnet/ZeroCSharp.Script -c Release`. See `samples/ScriptDemo.cs`
 for the native checks. Run `dotnet run -c Release --project dotnet/Script.Tests`
 for verifier checks and randomized comparisons against C#. See

@@ -73,6 +73,7 @@ jobs:
             sdk/test/fixtures/optionalfs
             sdk/test/fixtures/http
             sdk/test/fixtures/pipelines
+            sdk/test/fixtures/script
             sdk/test/fixtures/httpserver
             sdk/test/fixtures/httpserverfs
           persist-credentials: false
@@ -84,6 +85,7 @@ jobs:
           # Releases before 0.23.0 have no optional packages.
           if [ "$(printf '%s\n' 0.23.0 "$VERSION" | sort -V | head -1)" = 0.23.0 ]; then
             apps=(optional http optionalfs)
+            if [ -d "$fixtures/script" ]; then apps+=(script); fi
             if [ -d "$fixtures/pipelines" ]; then apps+=(pipelines); fi
             if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
             for app in "${apps[@]}"; do
@@ -121,3 +123,44 @@ jobs:
             echo "$out"
             [ "$out" = "30 frames, square at 330,220" ]
           fi
+
+  # The native database providers require system libraries. Exercise their
+  # package references against a fresh PostgreSQL service and a local SQLite file.
+  database:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: sdk-v${{ inputs.version }}
+          path: release-fixtures
+          sparse-checkout: |
+            sdk/test/fixtures/database
+            sdk/test/fixtures/databasefs
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        if: hashFiles('release-fixtures/sdk/test/fixtures/database/database.csproj') != ''
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run published SQLite and PostgreSQL packages in C# and F#
+        if: hashFiles('release-fixtures/sdk/test/fixtures/database/database.csproj') != ''
+        env:
+          VERSION: ${{ inputs.version }}
+          ZERO_TEST_POSTGRES: Host=127.0.0.1;Database=postgres;Username=postgres;Password=fixture
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev
+          for app in database databasefs; do
+            for postgres in false true; do
+              dir="$app-$postgres"
+              cp -R "release-fixtures/sdk/test/fixtures/$app" "$dir"
+              sed -i "s|@ZERO_SDK_VERSION@|$VERSION|g" "$dir/$app".*proj
+              (cd "$dir" && dotnet run -p:TestPostgres="$postgres")
+            done
+          done

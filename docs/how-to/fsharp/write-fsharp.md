@@ -30,7 +30,7 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.24.0">
+<Project Sdk="ZeroCSharp.Sdk/0.25.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -52,7 +52,7 @@ For [WebAssembly](../web/build-for-webassembly.html), run either of the programs
 with `dotnet run -p:ZeroTarget=wasm`. Wasmtime runs the module and passes on the program's
 exit code. For a [web component](../web/make-web-components.html#custom-elements-in-c-or-f),
 also set `ZeroWasmModule` to `page` and use `dotnet build`. To let the page call your F#
-functions after `main` returns, use the SDK from the repository. SDK 0.24.0 omits these exports.
+functions after `main` returns, use SDK 0.25.0 or later.
 
 ## Write the program
 

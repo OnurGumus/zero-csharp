@@ -150,7 +150,7 @@ On Linux, macOS, Windows and Android the client uses TCP with
 socket reads and writes. There is no native redirect handling, cookie
 jar or automatic decompression. The client
 accepts HTTP/1.1 responses framed by length, chunks or connection close.
-The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
+From SDK 0.25.0, the HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
 share a chunk decoder that counts the total payload against the body limit
 and discards trailers.
 

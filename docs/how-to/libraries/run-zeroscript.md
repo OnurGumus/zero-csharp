@@ -30,17 +30,14 @@ interrupt a blocking input read. The runner fails if Wasmtime is unavailable.
 
 ## Call a function from a rule
 
-For an embedded rule, build the preview package from the repository root.
-Add the resulting `bin/packages` directory as a local NuGet source and
-reference `ZeroCSharp.Script` in a zero03 or .NET 11 project.
-
-```sh
-dotnet pack dotnet/ZeroCSharp.Script -c Release -o bin/packages
-```
+For an embedded rule, install [ZeroCSharp.Script](https://www.nuget.org/packages/ZeroCSharp.Script)
+from NuGet in a zero03 or .NET 11 project. In zero mode, use the same
+version as `ZeroCSharp.Sdk`. Both targets ship in one package starting
+with 0.25.0.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="ZeroCSharp.Script" Version="0.1.0-preview.6" />
+  <PackageReference Include="ZeroCSharp.Script" Version="0.25.0" />
 </ItemGroup>
 ```
 
@@ -78,7 +75,7 @@ static async Task<int> Quote(int item)
 <div class="fs-alt"></div>
 
 <!-- sample: dotnet/ZeroCSharp.Script/Price.fsx quote -->
-```fsharp no-check reason="Run with dotnet fsi against the .NET 11 preview library"
+```fsharp no-check reason="Run with dotnet fsi against the .NET 11 library"
 let quote (item: int) = task {
     let lookup = Func<int, CancellationToken, Task<int>>(fun id token -> task {
         do! Task.Delay(10, token)
