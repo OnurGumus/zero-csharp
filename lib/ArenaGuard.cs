@@ -103,6 +103,9 @@ public partial struct Arena
     /// </summary>
     public static PageProtection PageProtection
     {
+        // Fold the size check at each call site, even when the bitcode
+        // compiler puts the getter and Arena.Create in different modules.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => sizeof(nuint) == 8
             ? (PageProtection)Volatile.Read(ref GuardSetUp.s_new)
             : PageProtection.None;
