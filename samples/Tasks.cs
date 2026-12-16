@@ -144,6 +144,7 @@ public static class Program
 
     static async Task<string> Echo(TaskCompletionSource<string> source) => "got " + await source.Task;
 
+    // docs:blocking-receiver
     // Blocks on a channel after its first await: the dispatcher running it
     // hands its other continuations to a new dispatcher.
     static async Task<int> Receiver(Channel<int> channel)
@@ -154,6 +155,7 @@ public static class Program
             total += value;
         return total;
     }
+    // docs:end
 
     // docs:own-fiber
     // A fiber of its own from the first await to the end, for a method
@@ -1377,9 +1379,11 @@ public static class Program
         Check($"interleaved: {s_log}", s_log == "abababa" || s_log == "ababab");
         End("Yield");
 
+        // docs:task-run
         // Task.Run starts a fiber.
         Task<int> run = Task.Run(() => 6 * 7);
         Check("Task.Run<T>", await run == 42);
+        // docs:end
         int counter = 0;
         Task<int> runAsync = Task.Run(async () =>
         {
@@ -1431,6 +1435,7 @@ public static class Program
         Check("all done", manySum == (long)many * (many - 1) / 2);
         End("Many");
 
+        // docs:wait
         // Wait and Result block the caller: in a fiber, only that fiber.
         Task<int> later = Twice("w", 4, 10);
         Check("Result waits", later.Result == 8);
@@ -1439,8 +1444,10 @@ public static class Program
         Check("Wait", delay.IsCompleted);
         Task<int> inFiber = Task.Run(() => Twice("v", 3, 10).Result);
         Check("Result in a fiber", await inFiber == 6);
+        // docs:end
         End("Wait");
 
+        // docs:fiber-sender
         // Async code and channels mix: an async method on its fiber receives.
         var channel = Channel.CreateBounded<int>(0);
         Task<int> received = Receiver(channel);
@@ -1451,6 +1458,7 @@ public static class Program
             ch.Writer.Complete();
         });
         Check("channel total", await received == 55);
+        // docs:end
         Task<int> sleeper = Sleeper(3);
         Check("own fiber", await sleeper == 3);
         s_log = "";
