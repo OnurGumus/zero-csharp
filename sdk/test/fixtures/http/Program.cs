@@ -152,6 +152,11 @@ static class Program
             Respond(wire, "GET /chunks", chunks + "2;key=x\r\nab");
             resume.Reader.Read(out _);
             wire.Write("\r\n3\r\ncde\r\n0\r\nX-End: 1\r\n\r\n"u8);
+            // Each extension fits one line, but together they exceed 64 KiB.
+            Respond(wire, "GET /extensions", chunks);
+            var chunk = Encoding.ASCII.GetBytes("1;x=" + new string('y', 4096) + "\r\na\r\n");
+            for (int i = 0; i < 16; i++) wire.Write(chunk);
+            wire.Write("0\r\nX-End: 1\r\n\r\n"u8);
             Respond(wire, "HEAD /head-stream", "HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n");
             for (int i = 0; i < 3; i++)
             {
@@ -259,6 +264,12 @@ static class Program
             resume.Writer.Write(true);
             await body.ReadExactlyAsync(buffer.AsMemory(2, 3));
             Check(await body.ReadAsync(buffer) == 0 && buffer.AsSpan(0, 5).SequenceEqual("abcde"u8), "chunk stream");
+        }
+        using (var body = await client.GetStreamAsync(url + "/extensions"))
+        {
+            body.ReadExactly(buffer);
+            Check(buffer.AsSpan().SequenceEqual("aaaaaaaaaaaaaaaa"u8) && body.ReadByte() == -1,
+                "streamed chunk extensions");
         }
         using (var head = new HttpRequestMessage(HttpMethod.Head, url + "/head-stream"))
         using (var reply = await client.SendAsync(head, HttpCompletionOption.ResponseHeadersRead))

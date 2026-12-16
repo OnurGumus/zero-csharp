@@ -73,7 +73,8 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     // Ignore extensions only after checking token and quoted-string syntax.
     void Extensions(ReadOnlySpan<byte> line, int at)
     {
-        Charge(line.Length - at);
+        // Line() bounds each extension line even on an unending stream.
+        if (!Streaming) Charge(line.Length - at);
         while (at < line.Length)
         {
             Space(line, ref at);
