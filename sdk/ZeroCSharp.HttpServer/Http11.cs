@@ -124,13 +124,22 @@ internal static class Http11
 
     // NetworkStream's synchronous Read yields the worker fiber. The pipe
     // owns the blocks across requests, including any bytes read ahead.
-    internal sealed class Connection(NetworkStream stream, int timeout) : BodyStream
+    internal sealed class Connection : BodyStream
     {
         readonly CollectionHome _home = CollectionHome.Here();
         byte[] _chunkLine;
         long _started;
         public override bool CanRead => true;
-        internal PipeReader Input { get; private set; }
+        readonly int _timeout;
+        internal readonly NetworkStream Stream;
+        internal readonly PipeReader Input;
+
+        internal Connection(NetworkStream stream, int timeout)
+        {
+            Stream = stream;
+            _timeout = timeout;
+            Input = PipeReader.Create(this);
+        }
 
         // Fixed-length uploads never need a line buffer. The first chunked
         // request may run in a shorter-lived scope than the connection.
@@ -141,23 +150,22 @@ internal static class Http11
             return _chunkLine = new byte[HttpInput.MaxLine];
         }
 
-        internal void Open() => Input = PipeReader.Create(this);
         internal void BeginRequest() => _started = Clock.Monotonic;
         int Remaining() => RequestLimits.RemainingMilliseconds(
-            timeout, (Clock.Monotonic - _started) / 1_000_000);
+            _timeout, (Clock.Monotonic - _started) / 1_000_000);
 
         public override int Read(Span<byte> buffer)
         {
             int remaining = Remaining();
             if (remaining == 0) throw new BadRequest(408);
-            stream.ReadTimeout = remaining;
-            int n = stream.Read(buffer);
+            Stream.ReadTimeout = remaining;
+            int n = Stream.Read(buffer);
             if (n != 0 && Remaining() == 0) throw new BadRequest(408);
             return n;
         }
 
         internal BadRequest Incomplete() =>
-            new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
+            new BadRequest(Stream.Error == SocketError.TimedOut ? 408 : 400);
     }
 
     internal sealed class Upload(Connection connection, int limit)

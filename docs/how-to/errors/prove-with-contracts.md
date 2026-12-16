@@ -403,6 +403,9 @@ the runtime guards.
 | `ChunkBudget` | Two chunks fit exactly when their combined length fits the body budget. Accepted lengths and remaining space sum to the original limit. |
 | `ChunkReuse` | A payload read alone cannot enable reuse. A completed upload permits reuse only if the connection is persistent and the server is running. |
 | `ChunkRoundTrip` | Decoding one emitted hexadecimal digit recovers the chunk size or rejects it above the remaining budget. Each nonzero size shrinks as digits are emitted. |
+| `AllowedOpcode` | Continuations require an open message. Control frames must be final and carry at most 125 bytes. |
+| `WebSocketReadFits` | Frame lengths use the shortest encoding. Each positive read fits the caller's buffer and reduces the remaining length. |
+| `WebSocketMaskSplit` | Splitting a payload across reads preserves the four-byte mask position. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
 
 These proofs check arithmetic and ownership flags in the runtime helpers.

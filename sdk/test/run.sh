@@ -587,7 +587,7 @@ test_pipelines() {
 }
 
 test_http_server() {
-    test_package_apps "HTTP server packages" httpserver httpserverfs
+    test_package_apps "HTTP server packages" httpserver httpserverfs websocket
 }
 
 test_package_apps() {

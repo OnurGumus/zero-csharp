@@ -230,7 +230,6 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         using var stream = new NetworkStream(peer, true);
         stream.WriteTimeout = _timeout;
         var connection = new Http11.Connection(stream, _timeout);
-        connection.Open();
         bool reused = false;
         while (!_stopped)
         {
@@ -238,7 +237,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             unsafe { request = requests.OpenObjectScope(); } // SAFETY: only the connection retains bytes.
             using (request)
             {
-                if (!Handle(slot, stream, connection, reused)) break;
+                if (!Handle(slot, connection, reused)) break;
             }
             reused = true;
         }
@@ -246,8 +245,9 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         return SocketError.Success;
     }
 
-    bool Handle(int slot, NetworkStream stream, Http11.Connection connection, bool reused)
+    bool Handle(int slot, Http11.Connection connection, bool reused)
     {
+        var stream = connection.Stream;
         HttpContext context = null;
         Exception error = Catch.Run(() =>
         {
@@ -255,7 +255,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             var request = Http11.ReadRequest(connection, _limit, _streamRequestBodies, reused);
             _idle[slot] = null;
             if (request == null || _stopped) return;
-            context = new HttpContext(request, stream);
+            context = new HttpContext(request, connection);
             IResult result = Dispatch(context);
             if (result == null) throw new InvalidOperationException("Handler returned no result.");
             // Never interpret an unread upload as a new request.

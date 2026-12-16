@@ -71,3 +71,19 @@ Set `Response.StatusCode` and `ContentType` before flushing
 chunked encoding and sends the final zero chunk on success. Otherwise
 closing the connection ends the body. Once streaming starts, the returned
 result cannot change the response and a later error closes the connection.
+
+## WebSockets
+
+For a bodyless HTTP/1.1 GET, check `ctx.WebSockets.IsWebSocketRequest` and
+call `await ctx.WebSockets.AcceptWebSocketAsync()` before using the response
+writer. Check allowed origins and other application requirements first.
+Use `System.Net.WebSockets` for the message types. The server supports
+version 13 text and binary messages, fragmentation, ping/pong and close.
+It does not negotiate extensions or subprotocols.
+
+Use a nonempty buffer with `ReceiveAsync`. Process `Count` bytes at a time
+until `EndOfMessage`. During receives the server answers pings and echoes
+the peer's close. Call `CloseAsync` to initiate the close yourself. Await
+each operation before the next. One worker stays with each socket until
+the handler returns. The I/O timeout applies per incoming frame and per
+write. Applications buffering whole messages must set their own limit.

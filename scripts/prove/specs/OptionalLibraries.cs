@@ -46,6 +46,36 @@ static class OptionalLibraries
         return expected > remaining ? length == -1 : length == expected;
     }
 
+    // Even a 63-bit frame can be consumed one bounded read at a time.
+    [Prove, NoAlloc]
+    static bool WebSocketReadFits(byte second, long extended, int capacity, int read)
+    {
+        Prove.Assume(capacity > 0);
+        int marker = second & 127;
+        long length = WebSocketFrame.PayloadLength(marker, extended);
+        if (length < 0)
+            return marker == 126 && (extended < 126 || extended > 65535) ||
+                marker == 127 && extended < 65536;
+        if (marker < 126 ? length != marker : length != extended) return false;
+        int take = WebSocketFrame.PayloadSlice(length, capacity);
+        if (take > capacity || take > length || take < 0) return false;
+        if (length == 0) return take == 0;
+        if (take == 0) return false;
+        if (read <= 0 || read > take) return true;
+        long left = checked(length - read);
+        return left >= 0 && left < length;
+    }
+
+    // Splitting a masked payload at any byte preserves the mask phase.
+    [Prove, NoAlloc]
+    static bool WebSocketMaskSplit(int first, int second)
+    {
+        Prove.Assume(first >= 0 && second >= 0);
+        int phase = WebSocketFrame.MaskIndex(0, first);
+        int index = WebSocketFrame.MaskIndex(phase, second);
+        return (uint)index < 4 && index == (((long)first + second) & 3);
+    }
+
     [Prove, NoAlloc]
     static bool RequestLengthFits(int prefix, int digit, int limit)
     {

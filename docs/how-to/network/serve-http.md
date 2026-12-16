@@ -146,6 +146,71 @@ The server sends the final zero chunk only after the handler succeeds.
 A later error closes the connection. On a nonpersistent connection the
 end of the stream marks the end of the body.
 
+## Exchange WebSocket messages
+
+For two-way communication over a single connection, use the server package
+built from this checkout. Import `System.Net.WebSockets` and register a GET
+route before starting the app. This endpoint echoes text and binary messages
+using one receive buffer, even when a message spans several frames.
+
+<!-- sample: sdk/test/fixtures/websocket/Program.cs websocket -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/ws", async ctx =>
+{
+    if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
+    using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+    var buffer = new byte[1023];
+    while (true)
+    {
+        var part = await socket.ReceiveAsync(buffer);
+        if (part.MessageType == WebSocketMessageType.Close) break;
+        await socket.SendAsync(buffer.AsMemory(0, part.Count),
+            part.MessageType, part.EndOfMessage);
+    }
+    return Results.Ok();
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs websocket -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/ws", fun (ctx: HttpContext) ->
+    if not ctx.WebSockets.IsWebSocketRequest then Results.BadRequest()
+    else
+        use socket = ctx.WebSockets.AcceptWebSocketAsync().Result
+        let buffer = Array.zeroCreate<byte> 1023
+        let mutable reading = true
+        while reading do
+            let part = socket.ReceiveAsync(Memory<byte>(buffer)).Result
+            if part.MessageType = WebSocketMessageType.Close then
+                reading <- false
+            else
+                let data = ReadOnlyMemory<byte>(buffer, 0, part.Count)
+                socket.SendAsync(data, part.MessageType, part.EndOfMessage)
+                    .GetAwaiter().GetResult()
+        Results.Ok())
+|> ignore
+```
+
+Connect to `ws://127.0.0.1:5080/ws` with a version 13 client. The upgrade
+requires an HTTP/1.1 GET without a body. Check any application requirements,
+including allowed browser origins, before calling `AcceptWebSocketAsync`.
+Accepting sends the 101 response. From then on use the socket exclusively.
+The server does not negotiate compression or subprotocols.
+
+A receive can return part of a frame. Only the first `Count` bytes belong to
+this read. Use `EndOfMessage` to find the message boundary. A UTF-8 character
+can span reads. If you assemble whole messages, enforce your own size limit.
+`MaxRequestBodySize` applies only to HTTP.
+
+The socket occupies one worker until the handler returns. Complete each
+operation before starting the next. The worker yields while waiting for I/O,
+including in the F# example. `IoTimeoutMilliseconds` applies to each incoming
+frame and each write. While receiving, the server answers pings and replies
+to a peer's close automatically. To initiate a close, call `CloseAsync` and
+wait for the reply. Returning from the handler ends the connection.
+
 ## Reuse a connection
 
 HTTP/1.1 keeps the connection open by default. Send `Connection: close`
