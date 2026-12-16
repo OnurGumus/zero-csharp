@@ -389,7 +389,7 @@ Throwing the returned error again makes it visible to the caller.
 
 Run the proof on each target. On WebAssembly, SDK 0.25.0 and earlier
 end the program when the callback throws. The repository build supports
-[recovery](recover-from-errors.md) on hosts with WebAssembly exception
+[recovery](recover-from-errors.html) on hosts with WebAssembly exception
 handling. The prover reads this capability from the selected core library.
 Raw WebAssembly traps still escape.
 The prover leaves potential processor faults on UEFI unresolved. It
