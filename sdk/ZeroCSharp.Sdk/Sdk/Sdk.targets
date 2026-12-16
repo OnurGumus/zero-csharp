@@ -2005,6 +2005,9 @@
     <ZeroFSharpNativeInput Include="@(IntermediateAssembly)" />
   </ItemGroup>
   <!--
+    The four IL checks after CoreCompile need an actual assembly.
+    Editors request compiler arguments without running the compiler.
+
     F#, programs and libraries alike: ZERO006 for an Arena.Scratch callback
     whose state is a ref struct, which C# checks with `scoped` and F# can't
     (Sdk/ZeroFSharpNative.cs.txt, CheckScratchStates), and the warning ZERO007
@@ -2012,7 +2015,7 @@
     [<Safety>] or [<RequiresUnsafe>] (CheckUnsafeCalls). Read from the IL, with
     the references for the types and members it names from other assemblies.
   -->
-  <Target Name="ZeroFSharpCheck" Condition="'$(ZeroLanguage)' == 'FSharp'" AfterTargets="CoreCompile"
+  <Target Name="ZeroFSharpCheck" Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(ZeroLanguage)' == 'FSharp'" AfterTargets="CoreCompile"
           Inputs="@(IntermediateAssembly);@(ReferencePath)" Outputs="$(IntermediateOutputPath)zero-fsharp-check.stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" Check="true" References="@(ReferencePath)">
       <Output TaskParameter="Clean" PropertyName="_ZeroFSharpCheckClean" />
@@ -2034,7 +2037,7 @@
     which has no object scopes. ZeroStaticsCheck=false turns it off.
   -->
   <Target Name="ZeroStaticsCheck" AfterTargets="CoreCompile"
-          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroStaticsCheck)' != 'false'"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(ZeroTarget)' != 'dotnet' and '$(ZeroStaticsCheck)' != 'false'"
           Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-statics-check.stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" CheckStatics="true">
       <Output TaskParameter="Clean" PropertyName="_ZeroStaticsCheckClean" />
@@ -2071,7 +2074,7 @@
     <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
   </PropertyGroup>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
-          Condition="'$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
           Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries)" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
@@ -2098,7 +2101,7 @@
     <NoWarn>ZERO028</NoWarn> keeps the check and drops the warning.
   -->
   <Target Name="ZeroThreadCaptureCheck" AfterTargets="CoreCompile"
-          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroThreadCaptureCheck)' != 'false'"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(ZeroTarget)' != 'dotnet' and '$(ZeroThreadCaptureCheck)' != 'false'"
           Inputs="@(IntermediateAssembly);@(ReferencePath)" Outputs="$(IntermediateOutputPath)zero-thread-capture-check.stamp">
     <PropertyGroup>
       <_ZeroThreadCaptureDotnet>$(DOTNET_HOST_PATH)</_ZeroThreadCaptureDotnet>
