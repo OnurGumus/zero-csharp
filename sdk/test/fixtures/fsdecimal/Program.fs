@@ -38,3 +38,7 @@ printfn "%g %d %d" (truncate -2.7) (sign -4.0) (sign 0)
 printfn "%d %d %g" (pown 2 10) (pown 3L 3 |> int) (pown 2.0 -2)
 printfn "%g %g" (sqrt 16.0f |> float) (round 1.5f |> float)
 printfn "%d %d %d %d" (Checked.(+) 2 3) (Checked.(*) 4 5) (Checked.int 3.7M) (Checked.(-) 10L 4L)
+
+let parsePort (s: string) = int s
+printfn "%d %d %d %d %d" (parsePort "5080") (int32 " -1_024 ") (int "0xffffffff")
+    (Checked.int "-0b110") (int "0o17")
