@@ -9,6 +9,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using ZN = ZeroTest.Net.Security;
 using ZX = ZeroTest.X509Certificates;
 
@@ -19,6 +20,7 @@ static partial class Program
     {
         readonly MemoryStream _from;
         internal readonly MemoryStream Written = new MemoryStream();
+        internal Action BeforeWrite;
         internal bool ThrowOnWrite;
         internal int WriteBeforeThrow, WriteAttempts, FlushCount;
         internal ReplayStream(byte[] server) { _from = new MemoryStream(server); }
@@ -33,6 +35,7 @@ static partial class Program
         public override void Write(byte[] buffer, int offset, int count)
         {
             WriteAttempts++;
+            BeforeWrite?.Invoke();
             if (ThrowOnWrite)
             {
                 Written.Write(buffer, offset, Math.Min(count, WriteBeforeThrow));
@@ -255,7 +258,21 @@ static partial class Program
                 object previousWriteAead = Field(previousWrite, "_aes");
                 int handshakeBytes = (int)w.Written.Length;
                 byte[] got = new byte[100];
-                int n = updating.Read(got, 0, got.Length);
+                // Hold the application's record in the transport while the
+                // reader processes the ticket and the requested KeyUpdate.
+                int n = 0;
+                var reader = new Thread(() => n = updating.Read(got, 0, got.Length)) { IsBackground = true };
+                w.BeforeWrite = () =>
+                {
+                    w.BeforeWrite = null;
+                    reader.Start();
+                    if (!SpinWait.SpinUntil(() => !reader.IsAlive ||
+                        (reader.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000) ||
+                        !reader.IsAlive || w.BytesRead != flight.Length + update.Length)
+                        Fail("KeyUpdate didn't wait for the application record");
+                };
+                updating.Write("before"u8);
+                if (!reader.Join(5000)) throw new TimeoutException("KeyUpdate stalled");
                 if (!ReferenceEquals(previousRead, RecordCipher(updating.Records, "_read")) ||
                     !ReferenceEquals(previousWrite, RecordCipher(updating.Records, "_write")) ||
                     !ReferenceEquals(previousReadAead, Field(previousRead, "_aes")) ||
@@ -269,7 +286,10 @@ static partial class Program
                 byte[] clientNextSecret = new byte[32];
                 ZN.TlsKeys.ExpandLabel(suite, clientSecret, "traffic upd"u8, ReadOnlySpan<byte>.Empty, clientNextSecret);
                 var clientNew = new ZN.TlsCipher(suite, clientNextSecret);
-                byte[] answer = OpenRecord(clientOld, written, 0, out int next);
+                byte[] before = OpenRecord(clientOld, written, 0, out int next);
+                if (before == null || System.Text.Encoding.ASCII.GetString(before) != "before\u0017")
+                    Fail("KeyUpdate overtook the application record");
+                byte[] answer = before == null ? null : OpenRecord(clientOld, written, next, out next);
                 byte[] second = answer == null ? null : OpenRecord(clientNew, written, next, out _);
                 if (answer == null || Hex(answer) != "180000010016")
                     Fail("the client's answering KeyUpdate is wrong");

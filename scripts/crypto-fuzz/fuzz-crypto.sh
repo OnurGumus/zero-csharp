@@ -43,6 +43,17 @@ cat > "$work/Shims.cs" <<'SHIM'
 // in .NET's CoreLib), which these files no longer name: .NET's is the same.
 global using CryptographicException = System.Security.Cryptography.CryptographicException;
 
+// SslStream releases its writer after Catch.Run, including on a transport error.
+internal delegate void CatchAction<T>(ref T state) where T : allows ref struct;
+internal static class Catch
+{
+    internal static System.Exception Run<T>(ref T state, CatchAction<T> action) where T : allows ref struct
+    {
+        try { action(ref state); return null; }
+        catch (System.Exception error) { return error; }
+    }
+}
+
 // zerocore marks structs whose equality ignores no field (#286); .NET has no such marker.
 namespace System { internal interface IKeepsNoArgument { } }
 
