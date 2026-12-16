@@ -25,6 +25,23 @@ workers and arenas, excludes the client and does not measure kernel socket
 buffers or reserved virtual stack space. The executable size is in bytes.
 Allow enough open files for the requested count in both processes.
 
+## Memory comparison on macOS arm64
+
+The [paired runs](macos-arm64-memory.jsonl) used the command above with
+the same client and two Release builds. Four pairs alternated which build
+ran first. Each trial started a new server and verified 200,000 echoes
+across 1,000 connections. The table shows medians.
+
+| Reader | Extra RSS per warm connection | Echoes/s | Executable |
+|---|---:|---:|---:|
+| Dedicated fiber (`4b6b1307`) | 130.4 KiB | 69,614 | 295.4 KiB |
+| Async socket and smaller starting arenas | 67.1 KiB | 73,054 | 311.6 KiB |
+
+The earlier [standalone trials](macos-arm64.jsonl) ran at a different
+time. Rates vary with host load, so compare the paired runs. The last
+row of the paired data records a separate capacity check with 4,096
+connections and 25 rounds. It is excluded from both medians.
+
 ## Run the Autobahn conformance tests
 
 Use Docker Desktop on macOS or Docker Engine on Linux. Supply a new report

@@ -166,7 +166,7 @@ internal static class Http11
         }
 
         internal void BeginRequest() => _started = Clock.Monotonic;
-        int Remaining() => RequestLimits.RemainingMilliseconds(
+        internal int Remaining() => RequestLimits.RemainingMilliseconds(
             _timeout, (Clock.Monotonic - _started) / 1_000_000);
 
         public override int Read(Span<byte> buffer)

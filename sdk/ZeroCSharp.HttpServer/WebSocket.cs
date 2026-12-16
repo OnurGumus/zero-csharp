@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -37,10 +38,12 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
 
     const int Text = 1, Binary = 2, Close = 8, Ping = 9, Pong = 10;
     readonly Http11.Connection _connection;
-    readonly Stream _input;
-    readonly byte[] _mask = new byte[4], _header = new byte[10], _control = new byte[125];
+    // Enough for a complete masked control frame. Large data payloads
+    // can go straight from the socket into the caller's buffer.
+    readonly byte[] _input = new byte[ReadAhead];
+    readonly byte[] _mask = new byte[4], _header = new byte[10];
     readonly SemaphoreSlim _output = new(1, 1);
-    readonly FiberChannel<Memory<byte>> _buffers = new(1);
+    readonly Channel<Memory<byte>> _buffers = Channel.CreateBounded<Memory<byte>>(1);
     readonly Channel<ValueWebSocketReceiveResult> _results = Channel.CreateBounded<ValueWebSocketReceiveResult>(1);
     static readonly Action<object> s_abort = static o => ((WebSocket)o).Abort();
     CancellationToken _readToken;
@@ -49,7 +52,6 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     Task _reader, _sending, _closing, _heartbeat;
     PeriodicTimer _timer;
     int _phase, _incoming, _outgoing, _busy, _close;
-    Memory<byte> _destination;
     int _pingId;
     long _remaining;
     bool _final, _disposed, _awaitingPong;
@@ -58,12 +60,11 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     internal WebSocket(Http11.Connection connection)
     {
         _connection = connection;
-        _input = connection.Input.AsStream(leaveOpen: true);
     }
 
     internal void Start(int keepAliveMilliseconds)
     {
-        _reader = Task.Run(ReadLoop);
+        _reader = ReadLoop();
         if (keepAliveMilliseconds > 0)
         {
             _timer = new PeriodicTimer(TimeSpan.FromMilliseconds(keepAliveMilliseconds));
@@ -94,7 +95,7 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         if (_close == Aborted) return;
         _close = AdvanceClose(_close, Aborted);
         _timer?.Dispose();
-        _buffers.Close();
+        _buffers.Writer.TryComplete();
         _connection.Stream.Socket.Close();
     }
 
@@ -262,31 +263,111 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         // Publishing cancellation earlier would let the caller reuse it.
         _readToken = cancellationToken;
         _cancelRead = cancellationToken.Register(s_abort, this);
-        _buffers.Send(buffer);
+        _buffers.Writer.TryWrite(buffer);
         return _results.Reader.ReadAsync();
     }
 
-    // One parked reader per socket, with reusable channel waits. Starting
-    // a receive returns to the handler even when no bytes are available.
-    void ReadLoop()
+    // One long-lived read loop per connection. Both channel waits and the
+    // socket's receive operation are reusable, even on a long idle wait.
+    async Task ReadLoop()
     {
-        using var home = _home.Enter();
-        Func<ValueWebSocketReceiveResult> read = ReadPart;
-        while (_buffers.Receive(out _destination))
+        var reader = ReadFrames();
+        await reader.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (reader.IsCompletedSuccessfully) return;
+        var error = _readToken.IsCancellationRequested ? new OperationCanceledException() : reader.Exception;
+        FinishRead();
+        Abort();
+        _results.Writer.TryComplete(error);
+    }
+
+    void FinishRead()
+    {
+        _readToken = default;
+        _cancelRead.Dispose();
+        _cancelRead = default;
+        _busy &= ~Reading;
+    }
+
+    // The HTTP parser may have read past the upgrade. Drain those bytes
+    // first. After that, wait on the socket without parking a reader fiber.
+    ValueTask<int> Read(Memory<byte> target)
+    {
+        var input = _connection.Input;
+        if (input.TryRead(out var read))
         {
-            var error = Catch.Run(read, out var result);
-            _destination = default;
-            bool canceled = _readToken.IsCancellationRequested;
-            _readToken = default;
-            _cancelRead.Dispose();
-            _cancelRead = default;
-            _busy &= ~Reading;
-            if (error != null || canceled)
+            var bytes = read.Buffer;
+            int n = PayloadSlice(bytes.Length, target.Length);
+            bytes.Slice(0, n).CopyTo(target.Span);
+            input.AdvanceTo(bytes.GetPosition(n));
+            return new ValueTask<int>(n);
+        }
+        int remaining = _connection.Remaining();
+        if (remaining == 0) throw new IOException("WebSocket frame timed out.");
+        var stream = _connection.Stream;
+        stream.ReadTimeout = remaining;
+        return stream.ReadAsync(target);
+    }
+
+    void CheckRead(int count)
+    {
+        if (count == 0 || _close == Aborted) throw new EndOfStreamException();
+        if (_connection.Remaining() == 0) throw new IOException("WebSocket frame timed out.");
+    }
+
+    async Task ReadFrames()
+    {
+        int start = 0, end = 0;
+        while (await _buffers.Reader.WaitToReadAsync())
+        {
+            if (!_buffers.Reader.TryRead(out var buffer)) continue;
+            if (_close == Aborted) throw new EndOfStreamException();
+            while (_remaining == 0)
             {
-                Abort();
-                _results.Writer.TryComplete(canceled ? new OperationCanceledException() : error);
-                return;
+                _connection.BeginRequest();
+                int opcode, size;
+                while (!TryHeader(_input.AsSpan(start, end - start), out opcode, out size))
+                {
+                    // Preserve only a partial header or control frame.
+                    if (start != 0)
+                    {
+                        _input.AsSpan(start, end - start).CopyTo(_input);
+                        end -= start;
+                        start = 0;
+                    }
+                    int read = await Read(_input.AsMemory(end));
+                    CheckRead(read);
+                    end += read;
+                }
+                start += size;
+                if (opcode < Close) break;
+                int length = (int)_remaining;
+                _remaining = 0;
+                await Control(opcode, _input.AsMemory(start, length));
+                start += length;
+                if (opcode == Close) break;
             }
+
+            ValueWebSocketReceiveResult result;
+            if (_close == Closed)
+                result = new(0, WebSocketMessageType.Close, true);
+            else
+            {
+                int take = PayloadSlice(_remaining, buffer.Length);
+                int count = Math.Min(end - start, take);
+                if (count != 0)
+                {
+                    _input.AsSpan(start, count).CopyTo(buffer.Span);
+                    start += count;
+                }
+                else if (take != 0)
+                {
+                    count = await Read(buffer.Slice(0, take));
+                    CheckRead(count);
+                }
+                result = Decode(buffer.Span.Slice(0, count));
+            }
+            _readToken.ThrowIfCancellationRequested();
+            FinishRead();
             _results.Writer.TryWrite(result);
             if (result.MessageType == WebSocketMessageType.Close) return;
         }
@@ -299,85 +380,67 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         _phase = WebSocketFrame.MaskIndex(_phase, data.Length);
     }
 
-    // Return false for a close. Ping and pong never alter a fragmented
-    // message's opcode or incremental UTF-8 state.
-    bool NextFrame()
+    // Validate each field as soon as it arrives. A control frame fits
+    // entirely in the staging buffer, including its mask and payload.
+    bool TryHeader(ReadOnlySpan<byte> bytes, out int opcode, out int size)
     {
-        Span<byte> scratch = _control;
-        while (true)
-        {
-            _connection.BeginRequest();
-            _input.ReadExactly(scratch.Slice(0, 2));
-            int opcode = scratch[0] & 15;
-            _final = (scratch[0] & 128) != 0;
-            int marker = scratch[1] & 127;
-            if ((scratch[0] & 112) != 0 || (scratch[1] & 128) == 0) Fail();
-            if (!WebSocketFrame.AllowedOpcode(opcode, _incoming != 0, _final, marker)) Fail();
+        opcode = size = 0;
+        if (bytes.Length < 2) return false;
+        opcode = bytes[0] & 15;
+        bool final = (bytes[0] & 128) != 0;
+        int marker = bytes[1] & 127;
+        if ((bytes[0] & 112) != 0 || (bytes[1] & 128) == 0) Fail();
+        if (!AllowedOpcode(opcode, _incoming != 0, final, marker)) Fail();
 
-            long extended = 0;
-            if (marker >= 126)
-            {
-                _input.ReadExactly(scratch.Slice(0, marker == 126 ? 2 : 8));
-                extended = marker == 126 ? BinaryPrimitives.ReadUInt16BigEndian(scratch) :
-                    BinaryPrimitives.ReadInt64BigEndian(scratch);
-            }
-            _remaining = WebSocketFrame.PayloadLength(marker, extended);
-            if (_remaining < 0) Fail();
-            _input.ReadExactly(_mask);
-            _phase = 0;
-            if (opcode < Close)
-            {
-                _incoming = FragmentType(_incoming, opcode, false);
-                return true;
-            }
+        size = HeaderSize(marker);
+        if (bytes.Length < size - 4) return false;
+        long extended = marker == 126 ? BinaryPrimitives.ReadUInt16BigEndian(bytes.Slice(2)) :
+            marker == 127 ? BinaryPrimitives.ReadInt64BigEndian(bytes.Slice(2)) : 0;
+        long length = PayloadLength(marker, extended);
+        if (length < 0) Fail();
+        if (bytes.Length < size || (opcode >= Close && bytes.Length < size + marker)) return false;
 
-            var payload = scratch.Slice(0, marker);
-            _input.ReadExactly(payload);
-            Unmask(payload);
-            _remaining = 0;
-            if (opcode == Ping && _close == 0)
-                WriteFrame(Pong, _control.AsMemory(0, marker), true, default).Wait();
-            if (opcode == Pong && marker == 4 && BinaryPrimitives.ReadInt32BigEndian(payload) == _pingId)
-                _awaitingPong = false;
-            if (opcode != Close) continue;
-
-            if (marker == 1) Fail();
-            CloseStatus = WebSocketCloseStatus.Empty;
-            if (marker >= 2)
-            {
-                int code = BinaryPrimitives.ReadUInt16BigEndian(payload);
-                if (!ValidStatus(code)) Fail();
-                var reason = payload.Slice(2);
-                if (!new Utf8State().Valid(reason, true)) Fail(WebSocketCloseStatus.InvalidPayloadData);
-                CloseStatus = (WebSocketCloseStatus)code;
-                using (_home.Enter()) CloseStatusDescription = Encoding.UTF8.GetString(reason);
-            }
-            _close = AdvanceClose(_close, Received);
-            _timer?.Dispose();
-            if (_close == Received)
-            {
-                WriteFrame(Close, _control.AsMemory(0, marker), true, default).Wait();
-                _close = AdvanceClose(_close, Sent);
-            }
-            else _closing?.Wait();
-            return false;
-        }
+        bytes.Slice(size - 4, 4).CopyTo(_mask);
+        _phase = 0;
+        _remaining = length;
+        _final = final;
+        if (opcode < Close) _incoming = FragmentType(_incoming, opcode, false);
+        return true;
     }
 
-    ValueWebSocketReceiveResult ReadPart()
+    async Task Control(int opcode, Memory<byte> payload)
     {
-        var buffer = _destination;
-        if (_remaining == 0 && !NextFrame())
-            return new(0, WebSocketMessageType.Close, true);
+        Unmask(payload.Span);
+        if (opcode == Ping && _close == 0)
+            await WriteFrame(Pong, payload, true, default);
+        if (opcode == Pong && payload.Length == 4 && BinaryPrimitives.ReadInt32BigEndian(payload.Span) == _pingId)
+            _awaitingPong = false;
+        if (opcode != Close) return;
 
-        int take = WebSocketFrame.PayloadSlice(_remaining, buffer.Length);
-        int n = take == 0 ? 0 : _input.Read(buffer.Span.Slice(0, take));
-        if (n == 0 && take != 0)
+        if (payload.Length == 1) Fail();
+        CloseStatus = WebSocketCloseStatus.Empty;
+        if (payload.Length >= 2)
         {
-            Abort();
-            throw new EndOfStreamException();
+            int code = BinaryPrimitives.ReadUInt16BigEndian(payload.Span);
+            if (!ValidStatus(code)) Fail();
+            var reason = payload.Span.Slice(2);
+            if (!new Utf8State().Valid(reason, true)) Fail(WebSocketCloseStatus.InvalidPayloadData);
+            CloseStatus = (WebSocketCloseStatus)code;
+            CloseStatusDescription = Encoding.UTF8.GetString(reason);
         }
-        var data = buffer.Span.Slice(0, n);
+        _close = AdvanceClose(_close, Received);
+        _timer?.Dispose();
+        if (_close == Received)
+        {
+            await WriteFrame(Close, payload, true, default);
+            _close = AdvanceClose(_close, Sent);
+        }
+        else if (_closing != null) await _closing;
+    }
+
+    ValueWebSocketReceiveResult Decode(Span<byte> data)
+    {
+        int n = data.Length;
         Unmask(data);
         _remaining -= n;
         bool end = _final && _remaining == 0;

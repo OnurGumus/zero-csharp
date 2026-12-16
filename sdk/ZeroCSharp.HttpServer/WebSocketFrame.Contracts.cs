@@ -53,6 +53,17 @@ internal static class WebSocketFrame
         return end ? 0 : opcode == 0 ? active : opcode;
     }
 
+    internal const int ReadAhead = 256;
+
+    // Two base bytes, an optional extended length and a four-byte mask.
+    [Pure, NoAlloc, NoLock]
+    internal static int HeaderSize(int marker)
+    {
+        Contract.Requires(marker >= 0 && marker <= 127);
+        Contract.Ensures(Contract.Result<int>() == (marker < 126 ? 6 : marker == 126 ? 8 : 14));
+        return 6 + (marker == 127 ? 8 : marker == 126 ? 2 : 0);
+    }
+
     // Read the eight-byte field as signed big endian. A set high bit is
     // invalid, as is a longer form than needed.
     [Pure, NoAlloc, NoLock]

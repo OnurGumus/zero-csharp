@@ -94,7 +94,31 @@ static class Program
             Check(stream.ReadByte() == -1, "unexpected HTTP response after close");
         }
 
-        foreach (int length in new[] { 125, 126, 65535, 65536 })
+        // Two maximum pings straddle the read-ahead boundary. Deliver the
+        // last mask byte of the following data frame after both replies.
+        using (var client = new TcpClient("127.0.0.1", port))
+        {
+            byte[] body = new byte[125];
+            for (int i = 0; i < body.Length; i++) body[i] = (byte)i;
+            var ping = Frame(0x89, body);
+            var data = Frame(0x82, [42]);
+            var first = new byte[2 * ping.Length + 5];
+            ping.AsSpan().CopyTo(first);
+            ping.AsSpan().CopyTo(first.AsSpan(ping.Length));
+            data.AsSpan(0, 5).CopyTo(first.AsSpan(2 * ping.Length));
+            using var stream = Open(client, first);
+            for (int i = 0; i < 2; i++)
+            {
+                Expect(stream, [0x8a, 125]);
+                Expect(stream, body);
+            }
+            stream.Write(data.AsSpan(5));
+            Expect(stream, [0x82, 1, 42]);
+            stream.Write(Frame(0x88, []));
+            Expect(stream, [0x88, 0]);
+        }
+
+        foreach (int length in new[] { 125, 126, 255, 256, 257, 65535, 65536 })
         {
             var data = new byte[length];
             for (int i = 0; i < length; i++) data[i] = (byte)i;

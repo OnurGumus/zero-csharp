@@ -222,9 +222,11 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         // first invocation inside a scope would be freed with that request.
         // Separate allocators let a connection's pipe grow during a
         // request without losing new segments at request scope disposal.
-        Arena requests = Arena.Create(32768);
+        // Start with room for a small HTTP exchange or an upgrade with a
+        // 4 KiB echo buffer. Both arenas grow on demand for larger requests.
+        Arena requests = Arena.Create(10 * 1024);
         Func<SocketError> accept = () => Accept(slot, requests);
-        Arena arena = Arena.Create(16384);
+        Arena arena = Arena.Create(6 * 1024);
         SocketError failure = SocketError.Success;
         // Only one worker polls the listener. Otherwise every connection
         // wakes every idle worker, including at the configured limit.

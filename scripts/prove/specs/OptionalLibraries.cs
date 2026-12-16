@@ -82,6 +82,19 @@ static class OptionalLibraries
             WebSocketFrame.FragmentType(active, 0, final) == (final ? 0 : opcode);
     }
 
+    // A partial prefix always leaves room to read at least one more byte.
+    [Prove, NoAlloc]
+    static bool WebSocketReadAhead(byte second, int opcode, int buffered)
+    {
+        Prove.Assume((uint)opcode < 16 && buffered >= 0);
+        int marker = second & 127;
+        if (!WebSocketFrame.AllowedOpcode(opcode, opcode == 0, true, marker)) return true;
+        int header = WebSocketFrame.HeaderSize(marker);
+        int required = checked(header + (opcode >= 8 ? marker : 0));
+        return header >= 6 && required <= WebSocketFrame.ReadAhead &&
+            (buffered >= required || checked(WebSocketFrame.ReadAhead - buffered) > 0);
+    }
+
     // Even a 63-bit frame can be consumed one bounded read at a time.
     [Prove, NoAlloc]
     static bool WebSocketReadFits(byte second, long extended, int capacity, int read)
