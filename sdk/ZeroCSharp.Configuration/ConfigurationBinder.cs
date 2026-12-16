@@ -8,6 +8,16 @@ namespace Microsoft.Extensions.Configuration;
 // doesn't need the decimal or floating-point parsers.
 public static class ConfigurationBinder
 {
+    // bool.Parse ignores whitespace and NULs interleaved at either edge.
+    // Other scalar converters have their own rules for NULs.
+    static string TrimBoolean(string value)
+    {
+        int start = 0, end = value.Length;
+        while (start < end && (value[start] == '\0' || char.IsWhiteSpace(value[start]))) start++;
+        while (end > start && (value[end - 1] == '\0' || char.IsWhiteSpace(value[end - 1]))) end--;
+        return value.Substring(start, end - start);
+    }
+
     public static T? GetValue<T>(this IConfiguration configuration, string key) =>
         GetValue<T>(configuration, key, default!);
 
@@ -17,7 +27,7 @@ public static class ConfigurationBinder
         if (value == null) return defaultValue;
         if (typeof(T) == typeof(string)) return (T)(object)value;
         var culture = CultureInfo.InvariantCulture;
-        string text = value.Trim();
+        string text = typeof(T) == typeof(bool) ? TrimBoolean(value) : value.Trim();
         if (typeof(T) == typeof(bool))
         {
             if (text.Equals("true", StringComparison.OrdinalIgnoreCase)) return (T)(object)true;

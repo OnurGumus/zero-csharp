@@ -27,6 +27,13 @@ static class Program
     static void Scalars()
     {
         var values = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        values["flag"] = "true\0";
+        Check(values.GetValue<bool>("flag"), "bool trailing NUL");
+        values["flag"] = "\0 \tFaLsE\0\u2003\0";
+        Check(!values.GetValue<bool>("flag", true), "bool mixed whitespace and NULs");
+        values["flag"] = "tr\0ue";
+        Check(Error(() => values.GetValue<bool>("flag")) is InvalidOperationException,
+            "bool embedded NUL");
         values["positive"] = "42";
         values["negative"] = "-8";
         values["decimal"] = "1.25";
