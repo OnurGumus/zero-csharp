@@ -3,7 +3,7 @@
 // values asked for as what they aren't, and writer calls that would make
 // the output not JSON. Every expected message is .NET 10's (on .NET the
 // reader's exception is JsonReaderException, an internal subclass of
-// JsonException). Not on WebAssembly: Catch.Run can't jump back there.
+// JsonException).
 // Exit code = number of failed checks.
 // Build: ./build.sh JsonErrors
 

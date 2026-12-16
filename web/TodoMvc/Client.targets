@@ -1,0 +1,25 @@
+<Project>
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+    <ZeroWasmDebug Condition="'$(Configuration)' == 'Debug'">true</ZeroWasmDebug>
+    <ZeroDefaultPageFiles>false</ZeroDefaultPageFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Http" Version="$(ZeroSdkVersion)" />
+    <ZeroPageFile Include="$(TodoRoot)Client/wwwroot/*" />
+  </ItemGroup>
+  <Target Name="InstallClientPackages"
+          Inputs="$(TodoRoot)package.json;$(TodoRoot)package-lock.json"
+          Outputs="$(TodoRoot)node_modules/.package-lock.json">
+    <Exec WorkingDirectory="$(TodoRoot)" Command="npm ci --prefer-offline --no-audit --no-fund" />
+  </Target>
+  <Target Name="BundleClient" AfterTargets="ZeroWasmPage"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(OutputType)' == 'Exe'"
+          DependsOnTargets="InstallClientPackages"
+          Inputs="$(TodoRoot)Client/app.js;$(TodoRoot)package.json;$(TodoRoot)package-lock.json;$(TodoRoot)node_modules/.package-lock.json"
+          Outputs="$(TargetDir)wasm/app.js">
+    <Exec WorkingDirectory="$(TodoRoot)" Command="npm run bundle -- --outfile=&quot;$(TargetDir)wasm/app.js&quot;" />
+  </Target>
+</Project>

@@ -7,11 +7,12 @@
 #                                Windows sdk/trim-windows-layout.sh from the linux-x64 one)
 #   ZeroCSharp.Stories260K       the Llama sample's model, as a zero library
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
+#   ZeroCSharp.Configuration   layered settings from memory, JSON, the environment and arguments
 #   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines and ZeroCSharp.HttpServer
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
 #   ZeroCSharp.Logging           JSON Lines for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
-#   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu
+#   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico, zerotodo and zerogpu
 #
 # Usage:  sdk/pack.sh
 # Env:    ZERO_HOSTS     the hosts to pack bflat for (default "linux-x64 linux-arm64 win-x64
@@ -95,7 +96,7 @@ EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
 # Pack Pipelines before both HTTP packages and Data before its providers.
-for library in Compression Logging MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
+for library in Configuration Compression Logging MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"
@@ -136,6 +137,7 @@ mkdir -p sdk/ZeroCSharp.Templates/obj/zerollama
 { cat sdk/ZeroCSharp.Templates/zerollama-header.txt; sed -n '/^using System;/,$p' samples/Llama.cs; } \
     > sdk/ZeroCSharp.Templates/obj/zerollama/Program.cs
 if [ -f sdk/ZeroCSharp.Templates/ZeroCSharp.Templates.csproj ]; then
+    bash sdk/ZeroCSharp.Templates/stage-todo.sh "$version"
     dotnet pack sdk/ZeroCSharp.Templates/ZeroCSharp.Templates.csproj -o sdk/feed -v:q -nologo -p:ZeroSdkVersion="$version"
 fi
 ls -la sdk/feed

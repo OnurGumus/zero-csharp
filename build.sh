@@ -53,6 +53,7 @@
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
 # Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+#         ./build.sh --wasm TodoMvc          SDK page (.NET 11, Node 24 and npm)
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
@@ -233,15 +234,13 @@ ALL_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
-# Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, LinqErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions with Catch.Run,
-# which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
-# the stack walk WebAssembly doesn't have. SortingRoot
-# needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
+# WebAssembly can't switch stacks. Even the small catch tests below
+# exercise fibers. The other excluded samples need sockets, processes,
+# a stack walk or feature switches (SortingRoot and ExceptionTraceOff).
 # Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults FirstPort "
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -670,6 +669,11 @@ check_sample() {
     # build_wasm_ir know its references.
     if [ "${TARGET:-}" = wasm ] && [[ "$WEB_SAMPLES" == *" $1 "* ]]; then
         return 0
+    fi
+    if [ "$1" = TodoMvc ]; then
+        if [ "${TARGET:-}" = wasm ]; then return 0; fi
+        echo "Use ./build.sh --wasm TodoMvc or dotnet run --project web/TodoMvc" >&2
+        return 1
     fi
     if [ -d "web/$1" ]; then
         case "${TARGET:-native}" in
@@ -1125,7 +1129,7 @@ compile_bitcode() {
 }
 
 # Bitcode (against zerocore's WebAssembly build) -> WASM objects (clang) -> one
-# module, linked with wasm/runtime.c (zerocore's native half there),
+# module, linked with wasm/runtime.c and wasm/catch.s (zerocore's native half),
 # wasm/simd.c (SIMD kernels for TensorPrimitives and lib/Kernels.cs) and
 # WASI's C library.
 build_wasm_ir() {
@@ -1141,6 +1145,7 @@ build_wasm_ir() {
     # simd128 is in every WebAssembly engine since 2021 (Chrome 91, Firefox 89,
     # Safari 16.4, wasmtime, Node 16.4).
     "$WASI_SDK/bin/clang" -target wasm32-wasip1 -O2 -msimd128 -Wall -Wextra -c wasm/simd.c -o bin/wasm/simd.o
+    "$WASI_SDK/bin/clang" -target wasm32-wasip1 -mexception-handling -c wasm/catch.s -o bin/wasm/catch.o
     for name in "$@"; do
         echo "[wasm]  $name -> bin/wasm/$name.wasm"
         obj=bin/wasm/obj/$name
@@ -1209,7 +1214,7 @@ build_wasm_link() {
         # --fatal-warnings: if wasm/runtime.c's signature for a function no longer
         # matches what NativeAOT-LLVM's code calls, wasm-ld only warns and links a
         # trap; this makes it a build error instead.
-        "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
+        "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o bin/wasm/catch.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
             -Wl,--no-stack-first -Wl,--global-base=1024 -Wl,-z,stack-size=1048576 \
             -Wl,--strip-all -Wl,--gc-sections -Wl,--fatal-warnings
         # A page with a folder of its own and a page in it (web/<Name>/wwwroot/):
@@ -2212,7 +2217,7 @@ build_sdk_payload() {
     # zero-dom.js, the page's half, which the build copies next to a module.
     mkdir -p "$dir/native/wasm"
     build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASI -d WASM_SIMD
-    cp wasm/runtime.c wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
+    cp wasm/runtime.c wasm/catch.s wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
     mkdir -p "$dir/native/cx16"
@@ -2616,6 +2621,23 @@ for name in "$@"; do
         check_sample "$name"
     fi
 done
+
+# TodoMVC needs the SDK's HTTP package and Lit bundler. Run on the host
+# before dispatching any other requested modules to the bflat toolchain.
+if [ "$TARGET" = wasm ] && [[ " $* " == *" TodoMvc "* ]]; then
+    dotnet build web/TodoMvc/Client/TodoMvc.csproj -c Release
+    dotnet build web/TodoMvc/FSharp/Client/TodoMvc.fsproj -c Release
+    page=bin/wasm/TodoMvc
+    mkdir -p "$page" "$page-FSharp"
+    cp -R web/TodoMvc/FSharp/Client/bin/Release/zero03/wasm/. "$page-FSharp/"
+    cp -R web/TodoMvc/Client/bin/Release/zero03/wasm/. "$page/"
+    cp "$page/TodoMvc.wasm" bin/wasm/
+    for name in "$@"; do
+        shift
+        if [ "$name" != TodoMvc ]; then set -- "$@" "$name"; fi
+    done
+    if [ $# -eq 0 ]; then exit 0; fi
+fi
 
 # (Not where the macos job links objects built elsewhere: they were built
 # with the generated sources already.)

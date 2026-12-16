@@ -71,11 +71,11 @@ static class Program
                zero-bitcode c64-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
-               zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
+               zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]
                zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]
                zero-bitcode mac-loops OBJECT ASSEMBLY CLANG
                zero-bitcode wasm-loops OBJDIR...
-               zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]
+               zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--debug] [--wasi-sdk DIR]
                zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]

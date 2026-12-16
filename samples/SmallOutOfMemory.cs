@@ -4,8 +4,7 @@
 // time, and a loop of them leaves the heap as it was. A sample of its own:
 // SmallCatches has no heap to spare for it on a Commodore 64 built with
 // ZERO_STACK_CHECK. Catches.cs checks more (object scopes, scratch, claims).
-// It runs on every target with Catch.Run: not WebAssembly, where nothing can
-// jump back up the stack. Exit code = number of failed checks.
+// Exit code = number of failed checks.
 // Build: ./build.sh SmallOutOfMemory
 
 using System;

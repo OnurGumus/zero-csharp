@@ -10,8 +10,7 @@
 // a throw (zerocore/Runtime/Faults.cs). Elsewhere the compiled code checks
 // first, and the check throws. Either way this prints the same.
 //
-// Not on UEFI, where nothing faults at address 0 (memory there reads), nor on
-// WebAssembly, where nothing is caught.
+// Not on UEFI, where nothing faults at address 0 (memory there reads).
 
 using System;
 using System.Runtime.CompilerServices;

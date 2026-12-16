@@ -99,6 +99,7 @@ compiles.
 | ASP.NET Core Minimal APIs | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html) | Native HTTP listener with explicit routes and JSON metadata |
 | `HttpClient` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) | HTTP/1.1 over sockets or Fetch on a web page |
 | `System.IO.Compression` | [ZeroCSharp.Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) | DEFLATE, gzip, zlib and classic ZIP |
+| `Microsoft.Extensions.Configuration` | [ZeroCSharp.Configuration](../how-to/libraries/configuration.html) | Startup settings from memory, JSON, the environment and arguments |
 | `Microsoft.Extensions.Logging` | [ZeroCSharp.Logging](../how-to/libraries/structured-logging.html) | A separate API for JSON Lines with typed fields and level filtering |
 | `Microsoft.Extensions.Caching.Memory` | [ZeroCSharp.MemoryCache](../how-to/libraries/optional-libraries.html#cache-values) | Expiration, size limits and eviction |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../how-to/network/use-cryptography.html) |

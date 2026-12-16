@@ -328,7 +328,7 @@ test_payload_complete() {
              native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
-             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/zero-dom.js \
+             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/catch.s native/wasm/zero-dom.js \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
@@ -599,6 +599,32 @@ EOF
     fi
 }
 
+test_configuration() {
+    local dir name="configuration on .NET 11"
+    local -x ZERO_CONFIG_TEST_Server__Port=3000 ZERO_CONFIG_TEST_Nested__Value=a=b
+    test_package_apps "Configuration package" configuration configurationfs
+
+    # Run the same assertions against Microsoft's providers.
+    if has_dotnet_11; then
+        dir=$(fixture configuration configuration-net)
+        cat > "$dir/configuration.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>
+EOF
+        if ! run_in "$dir" configuration-net run || ! grep -q "configuration passed" "$LOG"; then
+            fail "$name" "the reference program failed"; return
+        fi
+        pass "$name"
+    fi
+}
+
 test_pipelines() {
     test_package_apps "Pipelines package" pipelines
 }
@@ -676,9 +702,27 @@ test_optional_wasm() {
     if ! run_in "$dir" http-page build -p:ZeroTarget=wasm; then fail "$name" "HTTP page build failed"; return; fi
     out=$dir/bin/Debug/$TFM/wasm
     if [ ! -s "$out/zero-http.js" ]; then fail "$name" "the package did not supply zero-http.js"; return; fi
+    local jspi=0
     if node -e 'process.exit(typeof WebAssembly.Suspending === "function" ? 0 : 1)' > /dev/null 2>&1; then
         LOG=$WORK/http-page-node.log
         if ! run_limited 60 "$LOG" node "$dir/check.mjs" "$out"; then fail "$name" "Fetch failed"; return; fi
+        jspi=1
+    fi
+    # The browser reads DWARF directly, including members of referenced
+    # libraries. Check the names used by Variables and reply.StatusCode.
+    local dwarfdump
+    dwarfdump=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools wasi-sdk)/bin/llvm-dwarfdump
+    if ! run_in "$dir" http-page-debug build -p:ZeroTarget=wasm -p:ZeroWasmDebug=true ||
+        ! "$dwarfdump" --debug-info "$out/http.wasm" > "$dir/types.txt" ||
+        ! grep -Fq '("HttpResponseMessage")' "$dir/types.txt" ||
+        ! grep -Fq '("StatusCode")' "$dir/types.txt" ||
+        ! grep -Fq '("ReasonPhrase")' "$dir/types.txt" ||
+        grep -Fq '>k__BackingField"' "$dir/types.txt"; then
+        fail "$name" "missing C# types or property names in HTTP page DWARF"; return
+    fi
+    if [ "$jspi" = 1 ]; then
+        LOG=$WORK/http-page-debug-node.log
+        if ! run_limited 60 "$LOG" node "$dir/check.mjs" "$out"; then fail "$name" "debug Fetch failed"; return; fi
         pass "$name"
     else
         pass "$name (HTTP built only, no Node with JSPI)"
@@ -738,6 +782,51 @@ test_wasm_target() {
     if [ "$wasm" -nt "$WORK/wasm.stamp" ]; then fail "$name" "the second build compiled again"; return; fi
     if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
     if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
+    # A program without Catch.Run needs no exception handling from the host.
+    if ! "$objdump" -h "$wasm" > "$dir/sections.txt" || grep -qw TAG "$dir/sections.txt"; then
+        fail "$name" "unexpected exception tag in the hello program"; return
+    fi
+    dir=$(fixture native wasm-catch)
+    cat > "$dir/Program.cs" <<'CS'
+using System;
+using System.Runtime.CompilerServices;
+
+public static class Program
+{
+    static readonly Exception Error = new Exception("test");
+    static int InnerCatches;
+
+    // Leave a frame in linear memory. Without restoring __stack_pointer
+    // after a throw, repeated calls would run off the end of the stack.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Fail()
+    {
+        Span<byte> frame = stackalloc byte[4096];
+        frame.Fill(42);
+        if (frame[0] == 42) throw Error;
+    }
+
+    static void Nested()
+    {
+        var caught = Catch.Run(Fail);
+        if (caught != Error) return;
+        InnerCatches++;
+        throw caught;
+    }
+
+    public static int Main()
+    {
+        for (int i = 0; i < 4096; i++)
+            if (Catch.Run(Nested) != Error || InnerCatches != i + 1) return 1;
+        if (Catch.Run(static () => { }) != null) return 2;
+        Out.Line("recovered");
+        return 0;
+    }
+}
+CS
+    if ! run_in "$dir" wasm-catch run -p:ZeroTarget=wasm || ! grep -qx recovered "$LOG"; then
+        fail "$name" "nested throws or stack restoration failed"; return
+    fi
     page=$(fixture wasmpage)
     cp "$ROOT/samples/ZeroCounter.cs" "$page/"
     if ! run_in "$page" wasm-page build; then fail "$name" "the page module's build failed"; return; fi
@@ -754,6 +843,19 @@ test_wasm_target() {
     if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
     if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
     if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
+    # Toggle symbols in the same configuration to exercise incremental builds.
+    local dwarfdump=${objdump%/*}/llvm-dwarfdump
+    if ! run_in "$page" wasm-page-debug build -p:ZeroWasmDebug=true ||
+        ! "$dwarfdump" --debug-line "$wasm" > "$page/lines.txt" ||
+        ! grep -Fq 'ZeroCounter.cs' "$page/lines.txt" ||
+        ! "$dwarfdump" --debug-info "$wasm" > "$page/types.txt" ||
+        ! grep -Fq '("Span<char>")' "$page/types.txt" ||
+        grep -Fq '("S_P_CoreLib_System_Span_1<Char>")' "$page/types.txt"; then
+        fail "$name" "missing C# source locations or span names in debug module"; return
+    fi
+    if ! run_in "$page" wasm-page-stripped build || grep -aq '.debug_line' "$wasm"; then
+        fail "$name" "the default build didn't strip DWARF"; return
+    fi
     check_counter_page "$name" "$page" "$wasm"
 }
 
@@ -1972,6 +2074,31 @@ test_windows_debugger() {
     pass "$name"
 }
 
+# The same breakpoint in LLDB. Test both expansion (Variables) and
+# lookup by property name (Watch), alongside an ordinary field.
+test_lldb_properties() {
+    local name="LLDB properties" dir line formatter
+    if [ "$HOST_OS" = Windows ] || ! command -v lldb >/dev/null ||
+        ! lldb -b -o 'help type synthetic add' 2>/dev/null | grep -q -- '--recognizer-function'; then
+        skip "$name" "needs LLDB with type recognizers"; return
+    fi
+    dir=$(fixture debugme debug-properties)
+    line=$(grep -n 'the breakpoint' "$dir/Program.cs" | cut -d: -f1)
+    if ! run_in "$dir" debug-properties build; then fail "$name" "dotnet build failed"; return; fi
+    formatter="$ROOT/sdk/ZeroCSharp.Templates/vscode/zero_lldb.py"
+    LOG=$WORK/debug-properties-lldb.log
+    if ! (cd "$dir" && run_limited 60 "$LOG" lldb -b "bin/Debug/$TFM/debugme" \
+        -o "command script import \"$formatter\"" -o "breakpoint set -f Program.cs -l $line" \
+        -o run -o 'frame variable -D 2 item' -o 'frame variable item.Title' -o continue); then
+        fail "$name" "could not inspect item"; return
+    fi
+    if grep -q 'k__BackingField' "$LOG" || ! grep -q 'Title = .*"zero"' "$LOG" ||
+        ! grep -q 'item.Title = .*"zero"' "$LOG" || ! grep -q 'Count = 45' "$LOG"; then
+        fail "$name" "missing property, string summary or original field"; return
+    fi
+    pass "$name"
+}
+
 # A macOS program's debug information stays in bflat's object in obj/: building
 # for another target keeps it, and a missing one is rebuilt.
 test_mac_debug_object_kept() {
@@ -2077,6 +2204,43 @@ test_version_mismatch() {
 }
 
 # ---- Templates ----------------------------------------------------------------
+
+# Instantiate both languages in an isolated template store. Compile the
+# actual client and server IL even on SDK hosts without Chromium or Node.
+# test.sh --wasm TodoMvc exercises the native and .NET hosts in a browser.
+test_todo_templates() {
+    local name="TodoMVC templates" dir hive ext project app module
+    dir=$(fixture hello todo-templates)
+    hive=$(native_path "$dir/hive")
+    if ! run_in "$dir" todo-install new install "$FEED/ZeroCSharp.Templates.$VERSION.nupkg" --debug:custom-hive "$hive"; then
+        fail "$name" "install failed"; return
+    fi
+    for ext in cs fs; do
+        app=Tasks-$ext
+        module=Tasks_$ext
+        local options=(zerotodo)
+        if [ "$ext" = fs ]; then options+=(-lang 'F#'); fi
+        if ! run_in "$dir" "todo-new-$ext" new "${options[@]}" -o "$app" --debug:custom-hive "$hive"; then
+            fail "$name" "could not create $app"; return
+        fi
+        if ! grep -q '^#if REFERENCE' "$dir/$app/Server/Program.$ext" ||
+            ! grep -Fq "/$module.wasm" "$dir/$app/Client/app.js" ||
+            ! grep -Fq "$module.${ext}proj" "$dir/$app/.vscode/tasks.json" ||
+            ! grep -Fq "$VERSION" "$dir/$app/Server.${ext}proj" ||
+            [ ! -s "$dir/$app/.vscode/zero_lldb.py" ] || [ ! -s "$dir/$app/.config/dotnet-tools.json" ] ||
+            [ ! -s "$dir/$app/.gitignore" ] || [ -e "$dir/$app/todos.db" ]; then
+            fail "$name" "missing host, assets or project substitutions in $app"; return
+        fi
+        for project in Client/$module Server; do
+            # Editors request compiler arguments before the first assembly exists.
+            if ! run_in "$dir/$app" "todo-design-$ext" msbuild "$project.${ext}proj" -restore -t:Compile                 -p:DesignTimeBuild=true -p:SkipCompilerExecution=true -p:ProvideCommandLineArgs=true ||
+                ! run_in "$dir/$app" "todo-compile-$ext" build "$project.${ext}proj" -c Proof                     -p:OutputType=Library -p:DefineConstants=CONTRACTS_FULL; then
+                fail "$name" "$project.${ext}proj failed"; return
+            fi
+        done
+    done
+    pass "$name"
+}
 
 test_templates() {
     local name="templates" dir=$WORK/templates out file
@@ -4404,13 +4568,13 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    optional_libraries optional_wasm
+    optional_libraries optional_wasm configuration
     pipelines http_server script logging
     database
     fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
-    project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
+    project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
