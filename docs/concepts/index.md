@@ -26,6 +26,9 @@ Most of what follows comes from three facts about zero mode:
 
 ## The vocabulary
 
+These are the words that come up first. The [glossary](glossary.html) has all of them, each
+with a link to the page that explains it.
+
 - **zerocore** is the core library: `object`, `string`, `Span<T>`, allocation, casts and static
   fields. It is what the compiler requires.
 - **lib** is the library programs use: arenas, collections, string support, input and output.
@@ -55,5 +58,7 @@ Most of what follows comes from three facts about zero mode:
 - [Limits](limits.html): what doesn't port from .NET, what to use instead, and the known issues.
 - [What works as in .NET](what-works.html): records, unions, casts, comparers, binary formats and the
   other parts that work as in .NET, with what they cost here.
+
+- [Glossary](glossary.html): every word these pages use that .NET doesn't, in a sentence or two.
 
 Read them in order, or, if you read only one, read [Memory without a GC](memory.html).
