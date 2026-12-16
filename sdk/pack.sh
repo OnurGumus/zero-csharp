@@ -9,6 +9,7 @@
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
 #   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines and ZeroCSharp.HttpServer
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
+#   ZeroCSharp.Logging           JSON Lines for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu
 #
@@ -94,7 +95,7 @@ EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
 # Pack Pipelines before both HTTP packages and Data before its providers.
-for library in Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
+for library in Compression Logging MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"

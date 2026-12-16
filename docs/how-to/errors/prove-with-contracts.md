@@ -383,6 +383,8 @@ the runtime guards.
 | Spec | What follows from the contract |
 |---|---|
 | `ZipPositionFits` | An accepted write ends at a position representable in ZIP32, below the reserved marker. |
+| `LogRecordFits` | Every accepted append leaves room for the closing brace and newline without overflowing the cursor. |
+| `LogEscapeRoundTrip` | The six-byte JSON escape decodes to the original UTF-16 code unit for every input. |
 | `CacheAdditionFits` | Admitting a nonnegative entry size cannot overflow the total or exceed the configured limit. |
 | `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
 | `DatabaseTerminatorFits` | A UTF-8 buffer has room for the final zero byte or its size is rejected. |
