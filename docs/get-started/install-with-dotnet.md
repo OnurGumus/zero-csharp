@@ -261,3 +261,5 @@ docs it reads are refreshed by the skill itself, without updating anything.
   project, built the same way.
 - [Run a language model](../how-to/speed/run-a-language-model.html): `dotnet new zerollama` makes a
   program that tells stories with a small language model compiled into it.
+- [Build a full-stack todo list](../how-to/web/todomvc.html) with the C# and F# `zerotodo`
+  templates in the repository build.

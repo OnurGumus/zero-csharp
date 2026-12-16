@@ -2162,6 +2162,43 @@ test_version_mismatch() {
 
 # ---- Templates ----------------------------------------------------------------
 
+# Instantiate both languages in an isolated template store. Compile the
+# actual client and server IL even on SDK hosts without Chromium or Node.
+# test.sh --wasm TodoMvc exercises the native and .NET hosts in a browser.
+test_todo_templates() {
+    local name="TodoMVC templates" dir hive ext project app module
+    dir=$(fixture hello todo-templates)
+    hive=$(native_path "$dir/hive")
+    if ! run_in "$dir" todo-install new install "$FEED/ZeroCSharp.Templates.$VERSION.nupkg" --debug:custom-hive "$hive"; then
+        fail "$name" "install failed"; return
+    fi
+    for ext in cs fs; do
+        app=Tasks-$ext
+        module=Tasks_$ext
+        local options=(zerotodo)
+        if [ "$ext" = fs ]; then options+=(-lang 'F#'); fi
+        if ! run_in "$dir" "todo-new-$ext" new "${options[@]}" -o "$app" --debug:custom-hive "$hive"; then
+            fail "$name" "could not create $app"; return
+        fi
+        if ! grep -q '^#if REFERENCE' "$dir/$app/Server/Program.$ext" ||
+            ! grep -Fq "/$module.wasm" "$dir/$app/Client/app.js" ||
+            ! grep -Fq "$module.${ext}proj" "$dir/$app/.vscode/tasks.json" ||
+            ! grep -Fq "$VERSION" "$dir/$app/Server.${ext}proj" ||
+            [ ! -s "$dir/$app/.vscode/zero_lldb.py" ] || [ ! -s "$dir/$app/.config/dotnet-tools.json" ] ||
+            [ ! -s "$dir/$app/.gitignore" ] || [ -e "$dir/$app/todos.db" ]; then
+            fail "$name" "missing host, assets or project substitutions in $app"; return
+        fi
+        for project in Client/$module Server; do
+            # Editors request compiler arguments before the first assembly exists.
+            if ! run_in "$dir/$app" "todo-design-$ext" msbuild "$project.${ext}proj" -restore -t:Compile                 -p:DesignTimeBuild=true -p:SkipCompilerExecution=true -p:ProvideCommandLineArgs=true ||
+                ! run_in "$dir/$app" "todo-compile-$ext" build "$project.${ext}proj" -c Proof                     -p:OutputType=Library -p:DefineConstants=CONTRACTS_FULL; then
+                fail "$name" "$project.${ext}proj failed"; return
+            fi
+        done
+    done
+    pass "$name"
+}
+
 test_templates() {
     local name="templates" dir=$WORK/templates out file
     can_build "$name" || return
@@ -4494,7 +4531,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
-    project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
+    project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0

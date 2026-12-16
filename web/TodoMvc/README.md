@@ -5,6 +5,15 @@ and API on the same loopback port. It uses ZeroCSharp.HttpServer and
 ZeroCSharp.Data.Sqlite. The alternative .NET 11 host compiles the same
 handlers against ASP.NET Core and Microsoft.Data.Sqlite.
 
+The [F# version](FSharp/README.md) has its own WASM client, shared rules,
+native server and .NET host. Both versions use the same Lit component
+and browser tests. Run `dotnet run --project FSharp` from this folder
+for the F# version. It stores its list separately in `FSharp/todos.db`.
+
+For a standalone project, install the [matching template and SDK packages](../../docs/how-to/web/todomvc.md).
+Run `dotnet new zerotodo -o Shopping` for C# or
+`dotnet new zerotodo -lang 'F#' -o Errands` for F#.
+
 ## Try it
 
 Use .NET SDK 11, Node 24 with npm, and the ZeroCSharp.Sdk prerequisites
@@ -126,10 +135,11 @@ Run these commands from the repository root.
 ./build.sh --wasm TodoMvc
 ./test.sh --wasm TodoMvc
 web/TodoMvc/prove.sh
+web/TodoMvc/prove.sh --fsharp
 ```
 
-The build stages the page in `bin/wasm/TodoMvc/`. The test command builds
-it and runs `web/TodoMvc/run.sh --test`, installing Playwright Chromium's
+The build stages the pages in `bin/wasm/TodoMvc/` and `bin/wasm/TodoMvc-FSharp/`.
+The test command runs both languages against both hosts, installing Playwright Chromium's
 headless shell if needed. Set `CHROMIUM` to use an existing executable.
 The full `./test.sh --wasm` suite includes these tests. If tools are missing,
 a local run of the full suite can skip TodoMVC. CI and explicit TodoMVC
