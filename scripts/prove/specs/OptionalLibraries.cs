@@ -47,6 +47,27 @@ static class OptionalLibraries
         return expected > remaining ? length == -1 : length == expected;
     }
 
+    // One UTF-16 slice makes progress and fits even at three bytes per
+    // code unit. Hold a high surrogate back at a non-final boundary.
+    [Prove, NoAlloc]
+    static bool EventTextFits(int length, int room, bool split)
+    {
+        Prove.Assume(length > 0 && room >= 6);
+        int take = EventStreamBounds.TextCount(length, room, split);
+        return take > 0 && checked(length - take) >= 0 &&
+            checked(3 * take) <= room &&
+            (!split || length <= room / 3 || take < room / 3);
+    }
+
+    [Prove, NoAlloc]
+    static bool EventLineAdvance(int index, int length, bool crlf)
+    {
+        Prove.Assume(index >= 0 && index < length && (!crlf || index < length - 1));
+        int next = EventStreamBounds.AfterBreak(index, length, crlf);
+        return checked(length - next) >= 0 && next > index &&
+            next - index == (crlf ? 2 : 1);
+    }
+
     [Prove, NoAlloc]
     static bool WebSocketDuplex(int busy, int direction)
     {

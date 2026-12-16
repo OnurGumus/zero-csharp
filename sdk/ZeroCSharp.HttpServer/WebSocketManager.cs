@@ -38,7 +38,7 @@ public readonly struct WebSocketManager
         if (keepAliveMilliseconds < 0 || keepAliveMilliseconds >= response.Connection.Timeout)
             throw new ArgumentOutOfRangeException(nameof(keepAliveMilliseconds));
         if (response.Connection.Stopping) throw new InvalidOperationException("Server is stopping.");
-        if (!response.CanUpgrade) throw new InvalidOperationException("HTTP response already in use.");
+        if (!response.CanStart) throw new InvalidOperationException("HTTP response already in use.");
         if (!IsWebSocketRequest) throw new BadRequest(400);
         string key = _context.Request.Headers["Sec-WebSocket-Key"];
         byte[] headers = Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +

@@ -121,8 +121,18 @@ public sealed class HttpResponse : IHasCollectionHome
             return _writer = PipeWriter.Create(new ResponseBody(_context, Connection.Stream));
         }
     }
+
+    // Send headers even when the event source has no first item yet.
+    internal Stream StartStream()
+    {
+        if (!CanStart) throw new InvalidOperationException("Response already in use.");
+        var body = new ResponseBody(_context, Connection.Stream);
+        body.Write(ReadOnlySpan<byte>.Empty);
+        return body;
+    }
+
     internal CollectionHome Home => _home;
-    internal bool CanUpgrade => !HasStarted && _writer == null;
+    internal bool CanStart => !HasStarted && _writer == null;
     internal bool Chunked;
     internal void Finish()
     {
@@ -166,7 +176,12 @@ public interface IResult
     byte[] Content { get; }
 }
 
-public static class Results
+internal interface IStreamingResult : IResult
+{
+    void Execute(HttpContext context);
+}
+
+public static partial class Results
 {
     sealed class Reply(int status, string type, byte[] content) : IResult
     {

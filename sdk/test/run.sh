@@ -588,7 +588,7 @@ test_pipelines() {
 
 test_http_server() {
     local before=$passed
-    test_package_apps "HTTP server packages" httpserver httpserverfs websocket websocketclient
+    test_package_apps "HTTP server packages" httpserver httpserverfs sse websocket websocketclient
     if [ "$before" != "$passed" ] && [ "$HOST_OS" != Windows ] &&
         command -v python3 >/dev/null && openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.'; then
         LOG=$WORK/websocket-peer.log

@@ -205,7 +205,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         _accept.Close();
         _server?.Close();
         _server = null;
-        // Active HTTP handlers finish. Upgrades initiate their own closing
+        // Event sources receive cancellation. Upgrades initiate their own closing
         // handshake, with a deadline so a silent peer cannot stall shutdown.
         if (_connections != null)
             foreach (var connection in _connections) connection?.Stop();
@@ -301,11 +301,13 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             // Never interpret an unread upload as a new request.
             request.KeepAlive = RequestLimits.CanReuse(request.KeepAlive, _stopped,
                 request.Body is not Http11.RequestBody { Finished: false });
+            if (result is IStreamingResult streaming) streaming.Execute(context);
             context.Response.Finish();
             if (!context.Response.HasStarted) Http11.Write(stream, context, result);
         });
         // The server owns upgrade cleanup even if a throw skipped the
         // handler's using statement. Join pending I/O before closing its scope.
+        connection.CancelStream = null;
         connection.Upgrade?.Dispose();
         connection.Upgrade = null;
         // Once a streaming response has started, only close the connection.

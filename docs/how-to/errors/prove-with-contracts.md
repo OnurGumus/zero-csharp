@@ -403,6 +403,8 @@ the runtime guards.
 | `ChunkBudget` | Two chunks fit exactly when their combined length fits the body budget. Accepted lengths and remaining space sum to the original limit. |
 | `ChunkReuse` | A payload read alone cannot enable reuse. A completed upload permits reuse only if the connection is persistent and the server is running. |
 | `ChunkRoundTrip` | Decoding one emitted hexadecimal digit recovers the chunk size or rejects it above the remaining budget. Each nonzero size shrinks as digits are emitted. |
+| `EventTextFits` | Each UTF-16 slice advances and fits the UTF-8 buffer, including when a trailing high surrogate is held back. |
+| `EventLineAdvance` | Skipping a CR, LF or CRLF always advances without stepping past the end of the data. |
 | `AllowedOpcode` | Continuations require an open message. Control frames must be final and carry at most 125 bytes. |
 | `WebSocketClientWrite` | Each masked write fits the staging buffer and advances through the payload. An empty message still sends its header and mask. |
 | `WebSocketReadAhead` | Both masked and unmasked headers and every complete control frame fit in the read buffer. A partial prefix leaves room for more bytes. |

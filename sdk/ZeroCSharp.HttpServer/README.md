@@ -72,6 +72,29 @@ chunked encoding and sends the final zero chunk on success. Otherwise
 closing the connection ends the body. Once streaming starts, the returned
 result cannot change the response and a later error closes the connection.
 
+## Server-sent events
+
+Push text updates to a browser's `EventSource` with
+`Results.ServerSentEvents`. Use `System.Threading.Channels` to supply a
+stream of strings and an optional event type.
+
+    app.MapGet("/events", () =>
+    {
+        var updates = Channel.CreateBounded<string>(1);
+        updates.Writer.TryWrite("ready");
+        updates.Writer.Complete();
+        return Results.ServerSentEvents(updates.Reader.ReadAllAsync(), "progress");
+    });
+
+For a long-lived feed, supply events from another fiber. Use one channel
+per subscriber for broadcasts. The server sends headers immediately and
+flushes each UTF-8 event. A disconnect or shutdown cancels the enumerator's
+token. Each subscription occupies one worker until its source finishes.
+
+Use `System.Net.ServerSentEvents.SseItem<string>` for per-event names,
+`EventId` and `ReconnectionInterval`. To resume a feed, read the browser's
+`Last-Event-ID` request header and supply the appropriate events.
+
 ## WebSockets
 
 For outgoing connections use `ClientWebSocket` from the `ZeroCSharp.Http`

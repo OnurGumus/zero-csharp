@@ -3,6 +3,8 @@ module Program
 open System
 open System.Net.Http
 open System.Net.WebSockets
+open System.Net.ServerSentEvents
+open System.Threading.Channels
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
 
@@ -13,6 +15,18 @@ let main (args: string[]) =
     app.MapGet("/", fun () -> "Hello!") |> ignore
     app.MapGet("/hello/{name}", fun (ctx: HttpContext) ->
         Results.Text("Hello " + ctx.Request.RouteValues.["name"]))
+    |> ignore
+    // docs:end
+    // docs:sse
+    app.MapGet("/events", fun () ->
+        let updates = Channel.CreateBounded<SseItem<string>>(1)
+        let item = SseItem<string>("ready", "progress",
+                                   EventId = "1",
+                                   ReconnectionInterval =
+                                       Nullable(TimeSpan.FromSeconds(1.0)))
+        updates.Writer.TryWrite(item) |> ignore
+        updates.Writer.Complete()
+        Results.ServerSentEvents(updates.Reader.ReadAllAsync()))
     |> ignore
     // docs:end
     // docs:websocket
@@ -40,6 +54,9 @@ let main (args: string[]) =
         let url = "http://127.0.0.1:" + string app.Port
         if client.GetStringAsync(url + "/hello/F%23").Result <> "Hello F#" then
             failwith "route"
+        let events = client.GetStringAsync(url + "/events").Result
+        if events <> "event: progress\ndata: ready\nid: 1\nretry: 1000\n\n" then
+            failwith "server-sent events"
         let endpoint = "ws://127.0.0.1:" + string app.Port + "/ws"
         // docs:wsclient
         use socket = new ClientWebSocket()

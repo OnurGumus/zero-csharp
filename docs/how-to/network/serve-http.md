@@ -146,6 +146,77 @@ The server sends the final zero chunk only after the handler succeeds.
 A later error closes the connection. On a nonpersistent connection the
 end of the stream marks the end of the body.
 
+## Stream server-sent events
+
+Use server-sent events (SSE) to push progress or notifications to a browser
+over one HTTP response. For two-way messages, see
+[WebSockets](#exchange-websocket-messages).
+
+Build `ZeroCSharp.HttpServer` from this checkout. Import
+`System.Threading.Channels` and `System.Net.ServerSentEvents`. This example
+sends one named event and finishes. The channel belongs to this request.
+
+<!-- sample: sdk/test/fixtures/sse/Program.cs sse -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/events", () =>
+{
+    var updates = Channel.CreateBounded<SseItem<string>>(1);
+    updates.Writer.TryWrite(new SseItem<string>("ready", "progress")
+    {
+        EventId = "1",
+        ReconnectionInterval = TimeSpan.FromSeconds(1)
+    });
+    updates.Writer.Complete();
+    return Results.ServerSentEvents(updates.Reader.ReadAllAsync());
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs sse -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/events", fun () ->
+    let updates = Channel.CreateBounded<SseItem<string>>(1)
+    let item = SseItem<string>("ready", "progress",
+                               EventId = "1",
+                               ReconnectionInterval =
+                                   Nullable(TimeSpan.FromSeconds(1.0)))
+    updates.Writer.TryWrite(item) |> ignore
+    updates.Writer.Complete()
+    Results.ServerSentEvents(updates.Reader.ReadAllAsync()))
+|> ignore
+```
+
+From a page on the same origin, listen for the named event. Close the
+subscription after the expected message so the browser won't reconnect.
+
+```javascript
+const events = new EventSource("/events");
+events.addEventListener("progress", event => {
+    console.log(event.lastEventId, event.data);
+    events.close();
+});
+```
+
+For a live feed, return the result while another fiber supplies the channel.
+Complete the writer when the feed ends. Use a separate bounded channel for
+each subscriber when broadcasting. Readers sharing one channel take turns
+consuming items. Keep each item alive until the server has written it.
+
+`Results.ServerSentEvents` accepts an `IAsyncEnumerable<string>` with an
+optional event type, or an `IAsyncEnumerable<SseItem<string>>` for per-event
+metadata. The server sends `text/event-stream` headers immediately and flushes
+each event as UTF-8. Data can span lines. Event types and IDs cannot contain
+CR or LF. A retry interval sets the browser's reconnect delay in milliseconds.
+For replay, read `Last-Event-ID` from `ctx.Request.Headers` and choose which
+items to send. The server keeps no event history.
+
+Each open stream occupies one worker. A disconnect or `app.Stop()` signals
+the cancellation token passed to the async enumerator. A custom source must
+honor that token while waiting. Channel readers do this automatically.
+For manual testing use `curl -N http://127.0.0.1:5080/events`. The native
+`HttpClient` buffers the whole response, so use it only for finite feeds.
+
 ## Exchange WebSocket messages
 
 For two-way communication over a single connection, use the server package

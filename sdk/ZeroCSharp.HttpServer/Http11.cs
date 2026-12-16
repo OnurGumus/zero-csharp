@@ -136,13 +136,15 @@ internal static class Http11
         internal readonly PipeReader Input;
         internal bool ReadingHeaders, Stopping;
         internal IWebSocketUpgrade Upgrade;
+        internal Action CancelStream;
         internal int Timeout => _timeout;
 
         internal void Stop()
         {
             Stopping = true;
             if (ReadingHeaders) Stream.Socket.Close();
-            else Upgrade?.Stop();
+            else if (Upgrade != null) Upgrade.Stop();
+            else CancelStream?.Invoke();
         }
 
         internal Connection(NetworkStream stream, int timeout)
