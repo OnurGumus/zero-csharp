@@ -6,49 +6,125 @@ index: 6
 # Limits
 
 Will my .NET code port? Most of the C# language does: classes, structs, generics, interfaces,
-records, pattern matching, lambdas, spans, `async` and `await`. What's gone is the runtime under it
-and most of the base class library. This page lists what doesn't work and what to use instead, then
-the known issues. [What works as in .NET](what-works.html) shows the parts that work with details
-worth knowing, and [What to use instead](../from-dotnet/what-to-use-instead.html) maps .NET's
-libraries to `lib/`'s.
+records, pattern matching, lambdas, spans, `async` and `await`. What's gone is the .NET runtime
+under it, and most of the base class library. [Zero mode](zero-mode.html) explains why, and is
+worth reading first.
 
-## What doesn't work
+This page starts with the four limits every program meets. Then it lists every limit, grouped by
+what you were trying to do, each with what to do instead, and ends with the limits of each
+target. [What works as in .NET](what-works.html) shows the parts that work, with details worth
+knowing, and [What to use instead](../from-dotnet/what-to-use-instead.html) maps .NET's
+libraries to this one's.
+
+## The four limits every program meets
+
+**Nothing is freed for you.** There is no garbage collector, so what `new`, boxing and string
+`+` make stays until the program ends. That is fine for a short program; for a long one,
+[Memory without a GC](memory.html) shows how arenas free memory in groups.
+
+**catch blocks don't run.** A `throw` ends the program, unless
+[`Catch.Run`](glossary.html#catch.run) is waiting for it. `try` and `catch` compile, and
+[Recover from errors](../how-to/errors/recover-from-errors.html) shows how to use `Catch.Run`
+instead.
+
+**There is no reflection.** Nothing at run time knows your types' names or members. Code that
+reflects in .NET, such as `JsonSerializer`, uses a source generator here
+([Turn objects into JSON and back](../how-to/text/serialize-json.html)).
+
+**Not all of the base class library is here.** The common `System` types are, with .NET's
+names and results ([what works](#what-works)). For the rest, the library has its own types,
+which [What to use instead](../from-dotnet/what-to-use-instead.html) lists.
+
+<a id="what-doesnt-work"></a>
+
+## Every limit, by what you were doing
+
+Each row is one thing you would write in .NET, what happens here, and what to do instead.
+
+### The language
 
 | In .NET | Here | Instead |
 |---|---|---|
-| The garbage collector | Nothing allocated with `new`, boxing or `+` is freed: the program leaks | Fine for a short program; [arenas](memory.html) when it matters, or [`NativeMemory`](#nativememory) for a block you free yourself |
-| `try`/`catch` | A `throw` is caught only by [`Catch.Run`](../how-to/errors/recover-from-errors.html); `catch` blocks never run, nor the `finally` blocks and `using` disposals between the `throw` and `Catch.Run` | `Catch.Run`, or errors returned as values ([unions](what-works.html#unions)) |
-| Reflection, `Type.Name`, `Activator` | A `Type` only compares; a class without its own `ToString` prints `object` | Source generators: `JsonSerializer`'s and `XmlSerializer`'s work that way ([Turn objects into JSON and back](../how-to/text/serialize-json.html)) |
-| `Thread`, `Thread.Sleep` | No `Thread` class | [`Parallel.For`](../how-to/concurrency/run-in-parallel.html), `Task.RunOnThread`, and `Fiber.Sleep` or `await Task.Delay` on [fibers](../how-to/concurrency/use-fibers.html) |
-| The thread pool | `Task.Run` starts a fiber on the same thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
-| Generic variance | Implicit interface calls work by default except on C64, Commander X16 and Uno R4. Runtime casts that need variance still stop the program. | [Enable variant dispatch](what-works.html#casts-and-variance), use the exact type or call `list.Cast<object>()` |
+| Reflection, `Type.Name`, `Activator` | A `Type` can only be compared with another | Source generators: `JsonSerializer`'s and `XmlSerializer`'s work that way ([Turn objects into JSON and back](../how-to/text/serialize-json.html)) |
+| Printing a class that has no `ToString` of its own | It prints `object` | Give the class its own `ToString` |
+| An implicit conversion that needs generic variance, such as `IEnumerable<string>` to `IEnumerable<object>` | Interface calls through it work by default, except on the C64, the Commander X16 and the Uno R4 | On those three, [enable variant dispatch](what-works.html#casts-and-variance), use the exact type, or call `list.Cast<object>()` |
+| A run-time cast that needs generic variance | Stops the program: not supported | Use the exact type, or `list.Cast<object>()` |
 | Boxing a `Nullable<T>` (`object o = (int?)5`) | Stops the program | Keep it unboxed; test `HasValue` |
-| `HttpClient` | Buffered requests and responses, up to four idle native connections per handler | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) or [`SslStream`](../how-to/network/use-https.html) |
-| `PriorityQueue`, `LinkedList`, `SortedDictionary` | Not there; `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` are | `ArenaPriorityQueue`, `ArenaLinkedList` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
-| `Avx2.IsSupported` checked at run time | A constant, decided when building | `ZeroInstructionSet` (`-m`): [Use SIMD](../how-to/speed/use-simd.html) |
-| Time zones other than the system's | No time zone database | UTC and the local zone ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
+| A struct that overrides `Equals(object)` but doesn't implement `IEquatable<T>` | Each comparison makes a real box, which nothing frees outside an [object scope](glossary.html#object-scope) | Implement `IEquatable<T>` |
+
+A struct's default `Equals` compares field by field, as in .NET. `EqualityComparer<T>`, and so
+the keys of `Dict` and `ArenaHashSet`, uses a struct's own `Equals` and `GetHashCode` without
+boxing.
+
+### Memory
+
+| In .NET | Here | Instead |
+|---|---|---|
+| The garbage collector frees what `new`, boxing and `+` make | Nothing is freed: the program leaks | Fine for a short program. [Arenas](memory.html) when it matters, or [`NativeMemory`](#nativememory) for a block you free yourself |
+
+### Errors
+
+| In .NET | Here | Instead |
+|---|---|---|
+| `try`/`catch` | A `throw` is caught only by [`Catch.Run`](../how-to/errors/recover-from-errors.html); `catch` blocks never run | `Catch.Run`, or errors returned as values ([unions](what-works.html#unions)) |
+| `finally` blocks and `using` disposals between the `throw` and the handler | They don't run either | [Recover from errors](../how-to/errors/recover-from-errors.html) says what is skipped |
+| A null dereference throws `NullReferenceException` | Throws, as in .NET, on Linux, macOS, Android and Windows, once a `Catch.Run` has run. WebAssembly checks in generated code. UEFI has no fault handler | On UEFI, check for null yourself ([Recover from errors](../how-to/errors/recover-from-errors.html#null-references-and-division-by-zero)) |
+| An integer division by zero throws `DivideByZeroException` | The same as a null dereference, but on those four systems only on x64 | The same page |
+| Misusing a library type, such as restoring an arena's mark out of order | The library stops the program | Fix the code: it is a bug ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) |
+| A failure of the outside world, such as a missing file | The library throws, as .NET does | `Catch.Run` |
+
+### Text, numbers and dates
+
+| In .NET | Here | Instead |
+|---|---|---|
+| `"n=" + 5`, `ToString()` and `string.Format` | Each allocates a string that's never freed. Fine once; not in a loop | `Console.WriteLine($"n={5}")` writes without a string, and `Str.Format(arena, $"...")` makes one in an arena ([Format text](../how-to/text/format-text.html)) |
 | `Console.ForegroundColor`, cursor positions | Not there | Escape sequences, or the screen APIs of DOS, UEFI and the C64 |
+| Time zones other than the system's | No time zone database | UTC and the local zone ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
+| `Avx2.IsSupported` checked at run time | A constant, decided when building: instruction sets beyond the baseline (AVX2, FMA, dotprod) report `false` | Name them in `ZeroInstructionSet` (`-m x86-64-v3` or `-m dotprod`): [Use SIMD](../how-to/speed/use-simd.html) |
+
+### Files and the network
+
+| In .NET | Here | Instead |
+|---|---|---|
+| `HttpClient` | Buffered requests and responses, up to four idle native connections per handler | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) or [`SslStream`](../how-to/network/use-https.html) |
+
+Files and sockets don't exist on every target: see [Targets](targets.html#what-works-where).
+
+### Threads and async
+
+| In .NET | Here | Instead |
+|---|---|---|
+| `new Thread(...)` | No `Thread` class | [`Parallel.For`](../how-to/concurrency/run-in-parallel.html) or `Task.RunOnThread` |
+| `Thread.Sleep` | No `Thread` class | `Fiber.Sleep` or `await Task.Delay` on [fibers](../how-to/concurrency/use-fibers.html) |
+| The thread pool | `Task.Run` starts a [fiber](glossary.html#fiber) on the same thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
+
+### Collections and libraries
+
+| In .NET | Here | Instead |
+|---|---|---|
+| `PriorityQueue`, `LinkedList`, `SortedDictionary` | Not there. `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` are | `ArenaPriorityQueue`, `ArenaLinkedList` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
 | NuGet packages for .NET | Refused: they need .NET's libraries | Zero libraries ([Create a library](../how-to/libraries/create-a-library.html)), or C libraries ([Call C libraries](../how-to/platforms/call-c-libraries.html)) |
 
-Some things compile and run, but differently:
+<a id="known-issues-and-workarounds"></a>
 
-- **A struct of your own that overrides only `Equals(object)` allocates when compared.** A struct's
-  default `Equals` compares field by field, as in .NET, and `EqualityComparer<T>` (so `Dict` and
-  `ArenaHashSet` keys) uses a struct's own `Equals` and `GetHashCode`, without boxing. But a struct
-  that overrides `Equals(object)` without implementing `IEquatable<T>` is handed a real box each
-  time, which nothing frees outside an object scope. Implement `IEquatable<T>`.
-- **`"n=" + 5`, `ToString()` and `string.Format` allocate a string that's never freed.** Fine once;
-  in a loop, `Console.WriteLine($"n={5}")` writes without a string, and `Str.Format(arena, $"...")`
-  makes one in an arena ([Format text](../how-to/text/format-text.html)).
-- **A null dereference or an integer division by zero** throws, as in .NET, on Linux, macOS, Android
-  and Windows once a `Catch.Run` has run (a division by zero only on x64). WebAssembly
-  checks in generated code. UEFI has no fault handler ([Recover from errors](../how-to/errors/recover-from-errors.html#null-references-and-division-by-zero)).
-- **`lib/` stops the program for a mistake in its use**, such as a mark restored out of order, and
-  throws for a failure of the outside world, such as a missing file
-  ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).
+## Limits of each target
 
-Each target adds limits of its own: one thread and no fibers on WebAssembly, one thread on DOS and
-UEFI, 50 KB for everything on the C64. [Targets](targets.html) says which.
+| Target | Limit | What to do |
+|---|---|---|
+| WebAssembly | One thread, no fibers | [Build for WebAssembly](../how-to/web/build-for-webassembly.html) has the full list |
+| DOS | One thread | |
+| DOS | Needs the repository: the SDK doesn't build for it | [Build for DOS](../how-to/retro/build-for-dos.html) |
+| UEFI | One thread; fibers work | |
+| UEFI | No fault handler: a null dereference isn't caught | Check for null yourself |
+| Commodore 64 | 50 KB for program, heap and stack together | [Fit in 50 KB](../how-to/retro/fit-in-50-kb.html) |
+| C64, Commander X16, Uno R4 | Variant interface calls are off by default | [Enable variant dispatch](what-works.html#casts-and-variance) |
+| macOS | Apple Silicon only; Intel Macs can't build programs | Build for `osx-arm64` on any machine |
+| iOS | The simulator only, as console programs (no app bundle, no device) | [Build for Android and the iOS simulator](../how-to/platforms/build-for-android-and-ios.html) |
+| Android | arm64 command-line programs only (no app) | The same page |
+| Windows arm64 | Can't host a build; it runs programs built elsewhere | Build on Linux, Windows x64 or a Mac |
+| RISC-V | Needs the repository | [Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html#risc-v) |
+
+[Targets](targets.html) has what works on each target, and how each is tested.
 
 ## What works
 
@@ -87,33 +163,6 @@ These work as in .NET, with .NET's names and results:
   [`NativeMemory`](#nativememory).
 - **Diagnostics:** caller information and `Debug.Assert`
   ([Caller information](what-works.html#caller-information-and-debug.assert)).
-
-## Known issues and workarounds
-
-| Issue | Workaround |
-|---|---|
-| Non-baseline instruction sets (AVX2, FMA, dotprod) report `IsSupported == false` | Build with `ZeroInstructionSet` (`-m x86-64-v3` or `-m dotprod`) |
-| Runtime casts that need generic variance stop the program | Not supported |
-| macOS: Apple Silicon only; Intel Macs can't build programs | Build for `osx-arm64` on any machine |
-| iOS: the simulator only, as console programs (no app bundle, no device) | [Build for Android and the iOS simulator](../how-to/platforms/build-for-android-and-ios.html) |
-| Android: arm64 command-line programs only (no app) | The same page |
-| Windows arm64 can't host a build; it runs programs built elsewhere | Build on Linux, Windows x64 or a Mac |
-| The repository's `build.sh` runs on Linux and macOS; `build.ps1`, for Windows, is untested and uses bflat's zerolib | Use the SDK on Windows |
-| DOS and RISC-V need the repository | `./build.sh --dos`, `./build.sh --riscv` |
-
-## Errors from the compiler
-
-Most of zerocore is a contract with the compiler, which looks types, methods and fields up by name
-(`System.Runtime.TypeCast.CheckCastClass`, `String._stringLength`, ...). When one it needs is missing,
-the build fails with "Expected type ... not found" or "Failed to load type ...", not with a C# error.
-Those names can't be changed.
-
-The SDK and `build.sh` pass bflat what zerocore needs. Calling bflat by hand, pass `--no-reflection`
-(without it: "Failed to load type 'Internal.Metadata.NativeFormat.TypeDefinition'", because bflat
-takes a library named `System.Private.CoreLib` for .NET's and looks for its reflection support) and
-`-i <library>` for each library a `[DllImport]` names (without it: "Expected type
-'Internal.Runtime.CompilerHelpers.InteropHelpers' not found", because bflat would bind the function
-when it's first called, which needs runtime support zerocore doesn't have).
 
 ## Library details
 
@@ -160,18 +209,19 @@ They differ from .NET in three ways:
 
 - **They are plain structs.** .NET hands the vectors to the processor's SIMD registers; zero mode's
   compiler does that only for types marked `[Intrinsic]`, so here each operation is scalar code,
-  which works on every target. Use `Vector128<T>` or `lib/Kernels.cs` for SIMD loops
+  which works on every target. Use `Vector128<T>` or the library's `Kernels` for SIMD loops
   ([Use SIMD](../how-to/speed/use-simd.html)).
 - **`Complex.Tan`, `Tanh` and `Atan` are more accurate.** .NET's formulas cancel near `Tan`'s poles
-  (where its results are off in the fourth digit) and for `Atan` of small values; zerocore's don't,
-  and agree with a 40-digit reference. Elsewhere the results agree with .NET's to within a few units
-  in the last place. At infinity `Atan` gives the limit, (±π/2, 0), where .NET 10 gives NaN.
+  (where its results are off in the fourth digit) and for `Atan` of small values; the library's
+  don't, and agree with a 40-digit reference. Elsewhere the results agree with .NET's to within a
+  few units in the last place. At infinity `Atan` gives the limit, (±π/2, 0), where .NET 10 gives
+  NaN.
 - **`ToString` uses the invariant culture**, as everything in zero mode does: `<1, 2.5>`, never `<1; 2,5>`.
 
 `Math` also gained `Asin`, `Acos`, `Atan`, the hyperbolic functions and their inverses, `Cbrt`,
 `Log(a, newBase)`, `IEEERemainder`, `Sign` and `CopySign`. They are built on the C math functions
 every target already has (`atan2`, `exp`, `log`, `sqrt`, `pow`), to within 3 units in the last place
-of .NET's. `scripts/numerics-fuzz` compares all of it with .NET on random values.
+of .NET's.
 
 ### TensorPrimitives
 
@@ -204,14 +254,20 @@ Check("in place", v[0] == 10 && v[4] == 50);
 ```
 
 Element-wise arithmetic, the sums and the functions neural networks spend their time in (`Exp`,
-`Sigmoid`, `Tanh` and `SoftMax`) work on 4 or 8 values at once: with NEON on arm64, and on x64 with
-SSE2, which every x64 processor has, or AVX in a program built for it. On WebAssembly they run
-simd128 code from `wasm/simd.c` that does what the SSE2 code does, so the results have the same bits
-as an x64 build without `-m`. DOS and the microcontrollers run a scalar loop. Run on 1M floats, the four functions take 1.0–1.5× the time of
-.NET's on arm64, and 1.2–1.7× with SSE2 (an x64 build under Rosetta, against .NET's own SSE code).
+`Sigmoid`, `Tanh` and `SoftMax`) work on 4 or 8 values at once:
+
+| Target | How |
+|---|---|
+| arm64 | NEON, always there |
+| x64 | SSE2, which every x64 processor has, or AVX in a program built for it |
+| WebAssembly | SIMD code written in C that does what the SSE2 code does, so the results have the same bits as an x64 build without `-m` |
+| DOS, the microcontrollers | a scalar loop |
+
+Run on 1M floats, the four functions take 1.0–1.5× the time of .NET's on arm64, and 1.2–1.7× with
+SSE2 (an x64 build under Rosetta, against .NET's own SSE code).
 
 **On x64, AVX doubles the width.** Zero mode doesn't check the processor at run time, so it uses AVX
-only in a program built for it: `-m x86-64-v3` with bflat, or with the SDK
+only in a program built for it, with `-m x86-64-v3`. With the SDK:
 
 ```xml
 <ZeroInstructionSet Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'">x86-64-v3</ZeroInstructionSet>
@@ -219,6 +275,8 @@ only in a program built for it: `-m x86-64-v3` with bflat, or with the SDK
 
 Such a program needs AVX2 and FMA (Haswell, 2013, or newer); see [Use SIMD](../how-to/speed/use-simd.html).
 Without it, the SSE2 code runs. arm64 needs nothing: NEON is always there.
+
+How the results compare with .NET's:
 
 - **Arithmetic gives the same bits** as .NET's and the plain loop's: each element is still one IEEE
   operation. Sums can differ in the last digits, since they add in another order, as .NET's do from
@@ -246,8 +304,6 @@ Check("SoftMax", Near(p[0], 0.09003057f) && Near(p[2], 0.66524096f)
     && Near(TensorPrimitives.Sum(p), 1));
 ```
 
-`scripts/tensor-fuzz` compares all of it with .NET's package, on spans of every length up to 70.
-
 The rest of .NET's float functions are there too, one element at a time with float's own formulas:
 `SinPi`, `CosPi`, `TanPi`, `AcosPi` and the other `Pi` forms, `Exp2`, `Exp10`, `ExpM1`, `LogP1` and
 their variants, `DegreesToRadians`, `Ieee754Remainder`, `ILogB`, `RootN`, `Average`, and
@@ -261,3 +317,30 @@ their variants, `DegreesToRadians`, `Ieee754Remainder`, `ILogB`, `RootN`, `Avera
 
 `NativeMemory` works as in .NET, on every target; what differs is in
 [Free memory yourself](../how-to/memory/free-memory-yourself.html#what-differs-from.net).
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- **Building:** the repository's `build.sh` runs on Linux and macOS; `build.ps1`, for Windows, is
+  untested and uses bflat's zerolib. Use the SDK on Windows. DOS and RISC-V build with
+  `./build.sh --dos` and `./build.sh --riscv`.
+- **Checks against .NET:** `scripts/numerics-fuzz` compares `System.Numerics` and the new `Math`
+  functions with .NET on random values. `scripts/tensor-fuzz` compares `TensorPrimitives` with
+  .NET's package, on spans of every length up to 70.
+- **Where the SIMD code is:** the library's `Kernels` is `lib/Kernels.cs`, and the WebAssembly
+  simd128 kernels `TensorPrimitives` uses are in `wasm/simd.c`. With bflat, AVX is `-m x86-64-v3`.
+
+### Errors from the compiler
+
+Most of zerocore is a contract with the compiler, which looks types, methods and fields up by name
+(`System.Runtime.TypeCast.CheckCastClass`, `String._stringLength`, ...). When one it needs is missing,
+the build fails with "Expected type ... not found" or "Failed to load type ...", not with a C# error.
+Those names can't be changed.
+
+The SDK and `build.sh` pass bflat what zerocore needs. Calling bflat by hand, pass `--no-reflection`
+(without it: "Failed to load type 'Internal.Metadata.NativeFormat.TypeDefinition'", because bflat
+takes a library named `System.Private.CoreLib` for .NET's and looks for its reflection support) and
+`-i <library>` for each library a `[DllImport]` names (without it: "Expected type
+'Internal.Runtime.CompilerHelpers.InteropHelpers' not found", because bflat would bind the function
+when it's first called, which needs runtime support zerocore doesn't have).
