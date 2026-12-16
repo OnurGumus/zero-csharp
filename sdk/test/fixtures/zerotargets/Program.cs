@@ -4,8 +4,15 @@
 #if !ZERO
 #error ZERO isn't defined in a ZeroCSharp.Sdk build
 #endif
+System.Console.WriteLine(Target.Name());
+
+static class Target
+{
+    [NoThrow]
+    public static string Name() =>
 #if ZERO_DOTNET
-System.Console.WriteLine("on .NET");
+        "on .NET";
 #else
-System.Console.WriteLine("on zero");
+        "on zero";
 #endif
+}

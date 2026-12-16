@@ -353,6 +353,114 @@ taken as not null, since F# can't make them null (but with `Unchecked.defaultof`
 - **The rest of the program.** Only what a spec or a contract reaches is proved, and only against
   what it says. A contract that says too little proves too little.
 
+## Check for exceptions with `NoThrow`
+
+The Zero SDK supplies `[NoThrow]` for C# methods and constructors and
+`[<NoThrow>]` for F# functions. Run DotNetProve separately to check that no
+modeled exception escapes on inputs allowed by the method's preconditions.
+For example, `100 / n` fails at `n = 0`. Returning zero when `n` is zero
+makes the division safe for every `int`.
+
+When the prover relies on a helper's contract, mark the helper too. The
+prover checks its promise separately. The proof excludes resource exhaustion
+and leaves unsupported exception handlers unresolved.
+
+The `dotnet` target can prove that a C# `catch` or F# `with` handler
+handles a modeled exception. Native Zero [does not run ordinary catch
+handlers](recover-from-errors.html), so DotNetProve skips these checks
+on ZeroCore. A proof on `dotnet` alone leaves native recovery unverified.
+
+The pinned DotNetProve 0.1.3 tool ignores `NoThrow`, `Throws` and `MustThrow`.
+Set `DOTNET_PROVE_DLL` to a build that supports them before running the
+examples below.
+
+### Check recovery with `Catch.Run`
+
+With a prover build that understands [synchronous recovery](recover-from-errors.html),
+you can check code that catches an exception and returns a fallback. For
+example, `Catch.Run(() => 100 / divisor, out int result)` returns null on
+success. On a target that supports recovery, a zero divisor gives a
+`DivideByZeroException` and sets `result` to zero. If you use the `ref`
+overload, changes made before a throw survive.
+
+Use `NoThrow` to check whether an exception escapes. Check the fallback
+value separately in a [Boolean spec](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#recovering-with-zero-catchrun).
+Throwing the returned error again makes it visible to the caller.
+
+Run the proof on each target. On WebAssembly, SDK 0.25.0 and earlier
+end the program when the callback throws. The repository build supports
+[recovery](recover-from-errors.md) on hosts with WebAssembly exception
+handling. The prover reads this capability from the selected core library.
+Raw WebAssembly traps still escape.
+The prover leaves potential processor faults on UEFI unresolved. It
+requires a known synchronous callback and scalar state or results.
+The check leaves deferred cleanup unresolved.
+
+### Check recovery with `Catch.RunAsync`
+
+Use a [Boolean task spec](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#awaiting-zero-catchrunasync)
+and await `Catch.RunAsync` directly. Check both a callback that throws
+before returning a task and one that throws after `Task.Yield()`.
+The prover follows a single chain of known tasks in C# or Zero F#.
+A synchronous wrapper that reads the result immediately can also check
+whether throwing the returned error again violates `NoThrow`.
+
+A completed task can succeed on WebAssembly. A callback that needs to
+suspend fails at the first suspension, even if its next step would return
+normally.
+
+For [cancellation](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-cancellation),
+pass a Boolean input to `new CancellationToken(cancel)` and check both
+outcomes of `ThrowIfCancellationRequested()`. A requested token throws
+`OperationCanceledException`.
+
+Returning `Task.FromCanceled(new CancellationToken(true))` from the
+callback lets `Catch.RunAsync` read a `TaskCanceledException` even on
+WebAssembly. Awaiting that task inside the callback throws, so recovery
+requires a runtime that supports it. Use the exact exception type if a wrapper
+rethrows the error. The proof leaves live cancellation sources, timers,
+registrations, overlapping tasks and scheduling unresolved.
+
+## Limit the exceptions that can escape
+
+Use `[Throws(typeof(ArgumentNullException))]` in C# or
+`[<Throws(typeof<ArgumentNullException>)>]` in F# to permit normal returns and
+one exact exception type. Repeat the attribute for each additional type.
+DotNetProve executes the guard when checking the list.
+
+Run **DotNetProve: Discover Contracts** in VS Code with a build that supports
+exception discovery. For an unannotated method the extension can offer
+`NoThrow` or a `Throws` list when the selected targets agree. Review all
+the types together. For example, signed integer division can fail on a zero
+divisor or when dividing the minimum integer by −1. Select the complete
+list to check the edit across the project's targets.
+
+The `InitialExceptions` spec calls `GuardedNames.Initial` with any string,
+including null. It permits `ArgumentNullException` for null and
+`ArgumentException` for an empty name. The helper returns the first
+character for a nonempty name. Removing `ArgumentException` from the list
+gives the empty string as a counterexample.
+
+```bash
+scripts/prove/check.sh InitialExceptions
+```
+
+## Check which exception an invalid input triggers
+
+Use `[MustThrow(typeof(ArgumentNullException))]` in C# or
+`[<MustThrow(typeof<ArgumentNullException>)>]` in F# to check that every
+allowed input throws exactly that type. A normal return, a different
+exception or a call to `FailFast` fails the check. DotNetProve checks
+the compiled IL. A native Zero program may terminate on a throw.
+
+The `ClearRejectsNull` spec calls `Array.Clear(null!, index, length)`
+with every pair of `int` values. Even a negative index must produce
+`ArgumentNullException` because the null check comes first.
+
+```bash
+scripts/prove/check.sh ClearRejectsNull
+```
+
 ## Check the size of a joined path
 
 `Path.Join` allocates one string for up to three parts. The length calculation
@@ -361,7 +469,8 @@ must include the separators it inserts and reject lengths that would overflow.
 length or `-1` if the string would be too long. `PathJoinFits` checks two
 successive calls against a 64-bit sum for every nonnegative combination of
 three `int` lengths and both separator decisions. It also verifies that the
-calculation allocates nothing.
+calculation allocates nothing. Both methods carry `[NoThrow]` so the prover
+can check for exceptions across the calls.
 
 ```bash
 scripts/prove/check.sh PathJoinFits

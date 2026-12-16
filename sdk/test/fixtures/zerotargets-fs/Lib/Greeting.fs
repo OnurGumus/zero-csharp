@@ -6,9 +6,12 @@ module Greeting
 let private zeroMissing : int = "ZERO isn't defined in a ZeroCSharp.Sdk build"
 #endif
 
-let hello (name: string) =
+[<NoThrow>]
+let private targetName () =
 #if ZERO_DOTNET
-    "hello " + name + " on .NET"
+    "on .NET"
 #else
-    "hello " + name + " on zero"
+    "on zero"
 #endif
+
+let hello (name: string) = "hello " + name + " " + targetName ()

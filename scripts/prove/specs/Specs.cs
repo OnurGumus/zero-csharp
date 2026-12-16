@@ -165,6 +165,13 @@ static class Specs
     [Prove] static bool RotateRoundTrip32(uint v, int k) => BitOperations.RotateRight(BitOperations.RotateLeft(v, k), k) == v;
     [Prove] static bool RotateRoundTrip64(ulong v, int k) => BitOperations.RotateRight(BitOperations.RotateLeft(v, k), k) == v;
 
+    // ---- System.Array
+
+    // The null check must come before checking the range.
+    [MustThrow(typeof(ArgumentNullException))]
+    static void ClearRejectsNull(int index, int length) =>
+        Array.Clear(null!, index, length);
+
     // ---- The check itself: checked arithmetic and conversions
 
     // Checked 64-bit arithmetic works at 128 bits: -1 must stay -1 there.

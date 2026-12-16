@@ -53,6 +53,11 @@ namespace System.Runtime
 
     internal static unsafe class CatchFrames
     {
+#if WASI
+        // The IL for Run also exists in SDKs whose native jump cannot unwind
+        // on WebAssembly. Let proof tools identify the wasm/catch.s runtime.
+        internal static bool SupportsWasmExceptions() => true;
+#endif
 #if WASM && INTERRUPTS
         // The microcontrollers: one thread, but the Pico 2 has two cores,
         // which run at once. With one chain for both, a throw on one core
