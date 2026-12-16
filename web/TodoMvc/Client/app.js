@@ -64,6 +64,8 @@ class TodoList extends LitElement {
       if (revealNew && saved && currentTab() === 2) location.hash = routes[0];
       const next = await readView(this.wasm);
       const update = () => {
+        // A filter can remove the input while the same edit is active.
+        if (next.edit === -1 || next.edit !== this.view?.edit) this.draft = null;
         this.view = next;
         if (adding && saved) this.querySelector('.new-todo').value = '';
         return this.updateComplete;
@@ -131,8 +133,12 @@ class TodoList extends LitElement {
           @change=${e => this.run(m => m.todo_toggle(task.row, Number(e.target.checked)))}>
         ${editing ? html`
           <input class="edit" aria-label="Edit task" maxlength=${this.limit}
-            .value=${task.title} ?readonly=${this.busy}
-            @blur=${e => this.finish(task, e.target)}
+            .value=${this.draft?.id === task.id ? this.draft.text : task.title}
+            ?readonly=${this.busy}
+            @input=${e => { this.draft = {id: task.id, text: e.target.value}; }}
+            @blur=${e => {
+              if (!e.relatedTarget?.classList?.contains('refresh')) this.finish(task, e.target);
+            }}
             @keydown=${e => {
               if (e.isComposing) return;
               if (e.key === 'Escape') this.cancelEdit();
@@ -152,8 +158,11 @@ class TodoList extends LitElement {
 
   render() {
     const error = this.failure || this.view?.error;
+    // Keep pointer activation from blurring the editor before Refresh.
+    // The blur handler also recognizes keyboard focus on the button.
     const alert = error ? html`<p role="alert">${error}
-      <button @click=${() => this.refresh()}>Refresh</button></p>` : nothing;
+      <button class="refresh" @pointerdown=${e => e.preventDefault()}
+        @click=${() => this.refresh()}>Refresh</button></p>` : nothing;
     if (!this.view?.loaded || this.failure) return error ? alert : html`<p role="status">Opening your list…</p>`;
     const { visible, counts, tab } = this.view;
     const [total, active, done] = counts;

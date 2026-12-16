@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using static TodoMvc.Rules;
 #if REFERENCE
+using System.Text;
 using Microsoft.AspNetCore.Hosting;
 #endif
 
@@ -93,7 +94,10 @@ static class Program
 #if REFERENCE
         app.MapMethods(route, new[] { method }, async (HttpContext ctx) =>
         {
-            using var reader = new StreamReader(ctx.Request.Body);
+            // Match ReadAsString on the native host. A leading U+FEFF
+            // is title data, even when it is the only character.
+            using var reader = new StreamReader(ctx.Request.Body,
+                new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false);
             return Apply(ctx.Request, await reader.ReadToEndAsync());
         });
 #else

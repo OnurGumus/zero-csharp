@@ -45,7 +45,7 @@ async function checkModule(browser, url) {
   const page = await browser.newPage();
   await page.route(url + '/', r => r.fulfill({contentType:'text/html', body:'<main></main>'}));
   await page.goto(url);
-  const result = await page.evaluate(async () => {
+  const stable = await page.evaluate(async () => {
     const { load } = await import('/zero-dom.js');
     const { http } = await import('/zero-http.js');
     const m = await load('/TodoMvc.wasm', { http });
@@ -58,7 +58,7 @@ async function checkModule(browser, url) {
       calls++;
       if (url !== '/api/todos' || init.method !== 'GET' || init.headers.get('X-Todo') !== '1')
         throw Error('Unexpected request');
-      return Response.json(response);
+      return Array.isArray(response) ? Response.json(response) : new Response(response);
     };
     const view = async tab => {
       const n = await m.todo_view(tab);
@@ -110,30 +110,45 @@ async function checkModule(browser, url) {
     await m.todo_begin(rows.length - 1);
     const confirmed = await view(0);
     const first = {id:'2', title:'Unconfirmed', done:true};
-    for (const invalid of [
+    const badUtf8 = new TextEncoder().encode(JSON.stringify([first]));
+    badUtf8[badUtf8.indexOf('U'.charCodeAt(0))] = 0xff;
+    const invalidReplies = [
+      '', '[', '[]x', '[{},]', '[' + JSON.stringify(first) + ',',
+      '[{"id":"2","title":"bad\\q","done":false}]',
+      '[{"id":"2","title":"\\uD800","done":false}]',
+      '[{"id":"2","title":"\\uDC00","done":false}]',
+      '[{"id":"2","title":"\\u00g0","done":false}]',
+      badUtf8,
+      '[{"id":"2","title":"a","title":"b","done":true}]',
+      [{...first, unexpected:true}],
       [...rows, {id:'9999999999999999', title:'Overflow', done:false}],
       [{...first, id:'0'}],
       [first, {...first, id:'1'}],
       [first, {...first}],
       [first, {...first, id:'3', title:'x'.repeat(201)}],
       [first, {...first, id:'3', done:1}]
-    ]) {
+    ];
+    const beforeInvalid = calls;
+    for (const invalid of invalidReplies) {
       response = invalid;
       if (await m.todo_load()) throw Error('Accepted invalid snapshot');
       const after = await view(0);
       if (!after.error || JSON.stringify({...after, error:''}) !== JSON.stringify(confirmed))
         throw Error('Rejected snapshot changed confirmed tasks or selection');
     }
-    response = [first];
+    // A literal replacement character is valid, unlike malformed UTF-8.
+    response = ' [ { "done":true, "title":"\\uD83C\\uDF75\\t\\n\\"\\\\\\/�", "id":"2" } ] ';
     if (!await m.todo_load()) throw Error('Refresh after rejection failed');
     const fresh = await view(0);
     if (fresh.edit !== -1 || fresh.error || fresh.counts.join() !== '1,0,1' ||
-        fresh.visible[0].title !== first.title)
+        fresh.visible[0].title !== '🍵\t\n"\\/�')
       throw Error('Successful refresh did not reset editor and error');
-    return {stable, calls};
+    if (calls !== beforeInvalid + invalidReplies.length + 1)
+      throw Error('Expected one request per load during rejection and recovery');
+    return stable;
   });
   await page.close();
-  assert.deepEqual(result, {stable:true, calls:51});
+  assert.equal(stable, true, 'WASM memory grew after warmup');
 }
 
 async function checkApi(url) {
@@ -155,6 +170,10 @@ async function checkApi(url) {
   assert.equal(title.length, 200);
   const [row] = await send('POST', '', '  ' + title + ' ');
   assert.deepEqual(row, {id:'1', title, done:false});
+  for (const text of ['\uFEFF', '\uFEFFtitle']) {
+    assert.deepEqual(await send('PUT', '/1', text), [{...row, title:text}]);
+  }
+  await send('PATCH', '/1', '\uFEFF1', 400);
   assert.deepEqual(await send('PUT', '/1', '   '), []);
   assert.equal((await fetch(url + '/todos.db')).status, 404);
 }
@@ -397,6 +416,63 @@ async function checkPage(browser, url) {
   await find('.toggle').click();
   await wait('.empty');
   await tab('All');
+  await titles('Get tea 🍵');
+
+  // History changes do not focus a link. The edited row disappears
+  // when filtered out and must get its draft back on return.
+  await tab('Completed');
+  await wait('.empty');
+  await tab('All');
+  await find('.rename').click();
+  await edit.fill('Unsaved rename');
+  await page.goBack();
+  await wait('.empty');
+  await page.goForward();
+  assert.equal(await edit.inputValue(), 'Unsaved rename');
+  await edit.press('Escape');
+  await titles('Get tea 🍵');
+
+  // Refresh must not resubmit a failed PUT or DELETE on blur.
+  const requests = [];
+  const record = req => {
+    if (req.url().startsWith(url + '/api/todos')) requests.push(req.method());
+  };
+  page.on('request', record);
+  for (const [draft, method, keyboard] of [
+    ['New title', 'PUT', false], ['', 'DELETE', false], ['Keyboard', 'PUT', true]
+  ]) {
+    requests.length = 0;
+    await page.route('**/api/todos/*', r => r.abort(), {times: 1});
+    await find('.rename').click();
+    assert.equal(await edit.inputValue(), 'Get tea 🍵');
+    await edit.fill(draft);
+    await edit.press('Enter');
+    await wait('[role=alert]');
+    assert.equal(await edit.inputValue(), draft);
+    const refresh = find('[role=alert] button');
+    if (keyboard) {
+      await refresh.focus();
+      await refresh.press('Enter');
+    } else {
+      await refresh.click();
+    }
+    await find('[role=alert]').waitFor({state:'hidden'});
+    assert.deepEqual(requests, [method, 'GET']);
+    await titles('Get tea 🍵');
+  }
+  page.off('request', record);
+
+  await page.route('**/api/todos/*', r => r.fulfill({status:200, body:'['}), {times: 1});
+  await find('.rename').click();
+  await edit.fill('Keep this edit');
+  await edit.press('Enter');
+  await wait('[role=alert]');
+  await page.goBack();
+  await wait('.empty');
+  await page.goForward();
+  assert.equal(await edit.inputValue(), 'Keep this edit');
+  await find('[role=alert] button').click();
+  await find('[role=alert]').waitFor({state:'hidden'});
   await titles('Get tea 🍵');
 
   await page.route('**/api/todos/*', r => r.fulfill({status:404}), {times: 1});

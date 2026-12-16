@@ -206,40 +206,24 @@ sealed class TodoViewModel
     // Validate the entire response before replacing any confirmed rows.
     bool ReadList(byte[] bytes)
     {
-        using var doc = JsonDocument.Parse(bytes);
-        var list = doc.RootElement;
-        if (list.ValueKind != JsonValueKind.Array) return false;
-        int count = list.GetArrayLength();
-        if (!ValidCount(count)) return false;
-        var ids = new long[count];
-        var titles = new string[count];
-        var done = new bool[count];
-        int i = 0;
-        foreach (var task in list.EnumerateArray())
-        {
-            if (task.ValueKind != JsonValueKind.Object ||
-                !task.TryGetProperty("id", out var id) ||
-                id.ValueKind != JsonValueKind.String ||
-                !long.TryParse(id.GetString(), out ids[i]) ||
-                !task.TryGetProperty("title", out var title) ||
-                title.ValueKind != JsonValueKind.String ||
-                !task.TryGetProperty("done", out var flag) ||
-                flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                return false;
-            titles[i] = title.GetString();
-            if (!ValidTask(i == 0 ? 0 : ids[i - 1], ids[i], titles[i].Length))
-                return false;
-            done[i++] = flag.GetBoolean();
-        }
-        Contract.Assert(i == count);
+        var rows = new Rules.Item[Rules.Capacity];
+        if (!SnapshotReader.TryRead(bytes, rows, out int count) ||
+            !ValidCount(count)) return false;
         int capacity = ViewHeader;
-        ids.AsSpan().CopyTo(_ids);
-        done.AsSpan().CopyTo(_done);
-        for (i = 0; i < count; i++)
+        for (int i = 0; i < count; i++)
         {
-            _lengths[i] = titles[i].Length;
-            capacity = IncludeTitle(i, capacity, _lengths[i]);
-            titles[i].AsSpan().CopyTo(_titles.AsSpan(TitleOffset(i)));
+            var row = rows[i];
+            if (!ValidTask(i == 0 ? 0 : rows[i - 1].Id, row.Id, row.Title.Length))
+                return false;
+            capacity = IncludeTitle(i, capacity, row.Title.Length);
+        }
+        Contract.Assert(count >= 0 && count <= rows.Length);
+        for (int i = 0; i < count; i++)
+        {
+            _ids[i] = rows[i].Id;
+            _done[i] = rows[i].Done;
+            _lengths[i] = rows[i].Title.Length;
+            rows[i].Title.AsSpan().CopyTo(_titles.AsSpan(TitleOffset(i)));
         }
         Confirm(count, capacity);
         return true;
