@@ -9,6 +9,11 @@ namespace System.Net.WebSockets;
 
 internal static class WebSocketHandshake
 {
+    internal const string ProtocolHeader = "Sec-WebSocket-Protocol";
+
+    internal static string ProtocolLine(string value) =>
+        value == null ? "" : ProtocolHeader + ": " + value + "\r\n";
+
     internal static bool ContainsToken(string list, string token)
     {
         foreach (string part in list.Split(','))

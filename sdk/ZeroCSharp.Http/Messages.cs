@@ -29,11 +29,12 @@ namespace System.Net.Http.Headers
 
         readonly Dictionary<string, List<string>> _fields = new(StringComparer.OrdinalIgnoreCase);
 
+        [NoAlloc, NoLock]
         internal static bool Token(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
             foreach (char c in text)
-                if (!char.IsAsciiLetterOrDigit(c) && "!#$%&'*+-.^_`|~".IndexOf(c) < 0) return false;
+                if (!HttpToken.Allowed(c)) return false;
             return true;
         }
 

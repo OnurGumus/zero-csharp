@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -140,7 +141,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     public WebApplication Map(string method, string pattern, Func<HttpContext, IResult> handler)
     {
         Configuring();
-        if (!Http11.Token(method)) throw new ArgumentException("Invalid HTTP method.");
+        if (!HttpHeaders.Token(method)) throw new ArgumentException("Invalid HTTP method.");
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         // Route retains the method and freshly split segments. The

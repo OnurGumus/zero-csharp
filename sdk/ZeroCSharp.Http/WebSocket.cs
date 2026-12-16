@@ -105,6 +105,8 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
         Aborted => WebSocketState.Aborted,
         _ => Initial
     };
+    /// <summary>The agreed subprotocol, or null if none was selected.</summary>
+    public string SubProtocol { get; internal set; }
     public WebSocketCloseStatus? CloseStatus { get; private set; }
     public string CloseStatusDescription { get; private set; }
 

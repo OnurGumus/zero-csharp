@@ -230,7 +230,9 @@ using one receive buffer, even when a message spans several frames.
 app.MapGet("/ws", async ctx =>
 {
     if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
-    using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+    var offers = ctx.WebSockets.WebSocketRequestedProtocols;
+    string selected = offers.Contains("echo.v1") ? "echo.v1" : null;
+    using var socket = await ctx.WebSockets.AcceptWebSocketAsync(selected);
     var buffer = new byte[1023];
     while (true)
     {
@@ -250,7 +252,9 @@ app.MapGet("/ws", async ctx =>
 app.MapGet("/ws", fun (ctx: HttpContext) ->
     if not ctx.WebSockets.IsWebSocketRequest then Results.BadRequest()
     else
-        use socket = ctx.WebSockets.AcceptWebSocketAsync().Result
+        let offers = ctx.WebSockets.WebSocketRequestedProtocols
+        let selected = if offers.Contains("echo.v1") then "echo.v1" else null
+        use socket = ctx.WebSockets.AcceptWebSocketAsync(selected).Result
         let buffer = Array.zeroCreate<byte> 1023
         let mutable reading = true
         while reading do
@@ -271,7 +275,17 @@ or a browser that supports WebSocket version 13. The upgrade
 requires an HTTP/1.1 GET without a body. Check any application requirements,
 including allowed browser origins, before calling `AcceptWebSocketAsync`.
 Accepting sends the 101 response. From then on use the socket exclusively.
-The server does not negotiate compression or subprotocols.
+The server does not negotiate compression.
+
+The example accepts `echo.v1` when offered. The names `echo.v1` and `echo.v2`
+are examples of application protocols. `WebSocketRequestedProtocols` lists
+the client's offers in preference order. Pass one exact name to
+`AcceptWebSocketAsync` to select it, or pass `null` to omit the selection.
+An unoffered name fails the handshake with HTTP 400. If the application
+requires a particular protocol, return `Results.BadRequest()` when it is
+absent. After the upgrade, `socket.SubProtocol` holds the agreed name or
+`null`. You can combine selection and heartbeat checks with
+`AcceptWebSocketAsync("echo.v1", keepAliveMilliseconds: 5000)`.
 
 A receive can return part of a frame. Only the first `Count` bytes belong to
 this read. Use `EndOfMessage` to find the message boundary. A UTF-8 character
@@ -353,8 +367,10 @@ The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
 with `/`. For uploads send either `Content-Length` or, on HTTP/1.1,
 `Transfer-Encoding: chunked`. HTTP/1.1 requires a single `Host` field with an ASCII name or
 bracketed IPv6 address and an optional decimal port from 0 to 65535.
-The server rejects duplicate headers, conflicting framing, transfer
-codings other than chunked and `Expect`. The request line and up to 100 header fields must fit in 16 KiB.
+The server combines repeated `Sec-WebSocket-Protocol` offers in wire order.
+It rejects other duplicate headers, conflicting framing, transfer codings
+other than chunked and `Expect`. The request line and up to 100 header fields
+must fit in 16 KiB.
 An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.

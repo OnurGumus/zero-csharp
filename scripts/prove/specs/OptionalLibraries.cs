@@ -99,6 +99,16 @@ static class OptionalLibraries
             next - index == (crlf ? 2 : 1);
     }
 
+    // RFC 6455 section 4.1 specifies visible ASCII minus HTTP separators.
+    [Prove, NoAlloc]
+    static bool WebSocketProtocolToken(char c)
+    {
+        bool separator = c == '(' || c == ')' || c == '<' || c == '>' || c == '@' ||
+            c == ',' || c == ';' || c == ':' || c == '\\' || c == '"' || c == '/' ||
+            c == '[' || c == ']' || c == '?' || c == '=' || c == '{' || c == '}';
+        return HttpToken.Allowed(c) == (c >= 33 && c <= 126 && !separator);
+    }
+
     [Prove, NoAlloc]
     static bool WebSocketDuplex(int busy, int direction)
     {

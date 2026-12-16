@@ -33,7 +33,9 @@ let main (args: string[]) =
     app.MapGet("/ws", fun (ctx: HttpContext) ->
         if not ctx.WebSockets.IsWebSocketRequest then Results.BadRequest()
         else
-            use socket = ctx.WebSockets.AcceptWebSocketAsync().Result
+            let offers = ctx.WebSockets.WebSocketRequestedProtocols
+            let selected = if offers.Contains("echo.v1") then "echo.v1" else null
+            use socket = ctx.WebSockets.AcceptWebSocketAsync(selected).Result
             let buffer = Array.zeroCreate<byte> 1023
             let mutable reading = true
             while reading do
@@ -70,7 +72,10 @@ let main (args: string[]) =
         let endpoint = "ws://127.0.0.1:" + string app.Port + "/ws"
         // docs:wsclient
         use socket = new ClientWebSocket()
+        socket.Options.AddSubProtocol("echo.v2")
+        socket.Options.AddSubProtocol("echo.v1")
         socket.ConnectAsync(endpoint).Wait()
+        if socket.SubProtocol = null then failwith "No echo protocol selected."
         let message = Text.Encoding.UTF8.GetBytes("hello")
         socket.SendAsync(ReadOnlyMemory<byte>(message),
                          WebSocketMessageType.Text, true).GetAwaiter().GetResult()
@@ -87,6 +92,7 @@ let main (args: string[]) =
         let reply = Text.Encoding.UTF8.GetString(buffer, 0, used)
         socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye").Wait()
         // docs:end
+        if socket.SubProtocol <> "echo.v1" then failwith "selected second offer"
         if reply <> "hello" then failwith "client echo"
         app.Stop()
         running.Wait()

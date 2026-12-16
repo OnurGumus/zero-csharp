@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
@@ -14,39 +16,73 @@ public readonly struct WebSocketManager
     readonly HttpContext _context;
     internal WebSocketManager(HttpContext context) => _context = context;
 
-    public bool IsWebSocketRequest
+    /// <summary>The client's offers in preference order. The handler may
+    /// select one of these names or accept without a subprotocol.</summary>
+    public IList<string> WebSocketRequestedProtocols =>
+        TryProtocols(out var offers) ? offers : Array.Empty<string>();
+
+    bool TryProtocols(out string[] offers)
     {
-        get
+        offers = Array.Empty<string>();
+        if (!_context.Request.Headers.TryGetValue(ProtocolHeader, out string value)) return true;
+        if (string.IsNullOrEmpty(value)) return false;
+        offers = value.Split(',');
+        var seen = offers.Length > 1 ? new HashSet<string>() : null;
+        for (int i = 0; i < offers.Length; i++)
         {
-            var request = _context.Request;
-            var fields = request.Headers;
-            Span<byte> nonce = stackalloc byte[16];
-            // KeepAlive excludes HTTP/1.0 and Connection: close.
-            return request.Method == "GET" && request.KeepAlive &&
-                request.ContentLength.GetValueOrDefault() == 0 && !fields.ContainsKey("Transfer-Encoding") &&
-                fields.TryGetValue("Connection", out string options) && ContainsToken(options, "Upgrade") &&
-                fields.TryGetValue("Upgrade", out string upgrade) && ContainsToken(upgrade, "websocket") &&
-                fields.TryGetValue("Sec-WebSocket-Version", out string version) && version == "13" &&
-                fields.TryGetValue("Sec-WebSocket-Key", out string key) && key.Length == 24 &&
-                Convert.TryFromBase64String(key, nonce, out int count) && count == 16;
+            string token = offers[i].Trim(' ', '\t');
+            if (!HttpHeaders.Token(token) || (seen != null && !seen.Add(token))) return false;
+            offers[i] = token;
         }
+        return true;
     }
 
-    public Task<WebSocket> AcceptWebSocketAsync(int keepAliveMilliseconds = 0)
+    public bool IsWebSocketRequest => TryUpgrade(out _);
+
+    bool TryUpgrade(out string[] protocols)
+    {
+        protocols = null;
+        var request = _context.Request;
+        var fields = request.Headers;
+        Span<byte> nonce = stackalloc byte[16];
+        // KeepAlive excludes HTTP/1.0 and Connection: close.
+        return request.Method == "GET" && request.KeepAlive &&
+            request.ContentLength.GetValueOrDefault() == 0 && !fields.ContainsKey("Transfer-Encoding") &&
+            fields.TryGetValue("Connection", out string options) && ContainsToken(options, "Upgrade") &&
+            fields.TryGetValue("Upgrade", out string upgrade) && ContainsToken(upgrade, "websocket") &&
+            fields.TryGetValue("Sec-WebSocket-Version", out string version) && version == "13" &&
+            fields.TryGetValue("Sec-WebSocket-Key", out string key) && key.Length == 24 &&
+            Convert.TryFromBase64String(key, nonce, out int count) && count == 16 &&
+            TryProtocols(out protocols);
+    }
+
+    public Task<WebSocket> AcceptWebSocketAsync(int keepAliveMilliseconds = 0) =>
+        AcceptWebSocketAsync(null, keepAliveMilliseconds);
+
+    public Task<WebSocket> AcceptWebSocketAsync(string subProtocol, int keepAliveMilliseconds = 0)
     {
         var response = _context.Response;
         if (keepAliveMilliseconds < 0 || keepAliveMilliseconds >= response.Connection.Timeout)
             throw new ArgumentOutOfRangeException(nameof(keepAliveMilliseconds));
         if (response.Connection.Stopping) throw new InvalidOperationException("Server is stopping.");
         if (!response.CanStart) throw new InvalidOperationException("HTTP response already in use.");
-        if (!IsWebSocketRequest) throw new BadRequest(400);
+        if (!TryUpgrade(out var offers)) throw new BadRequest(400);
+        if (subProtocol != null)
+        {
+            if (!HttpHeaders.Token(subProtocol)) throw new ArgumentException("Invalid WebSocket subprotocol.");
+            if (!((IList<string>)offers).Contains(subProtocol)) throw new BadRequest(400);
+        }
         string key = _context.Request.Headers["Sec-WebSocket-Key"];
         byte[] headers = Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
-            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + AcceptKey(key) + "\r\n\r\n");
+            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + AcceptKey(key) + "\r\n" +
+            ProtocolLine(subProtocol) + "\r\n");
         // The server retains the upgrade until handler cleanup, even if
         // the call originated in a temporary application scope.
         using var home = response.Home.Enter();
-        var socket = new WebSocket();
+        var socket = new WebSocket
+        {
+            SubProtocol = home.Changed && subProtocol != null ? new string(subProtocol.AsSpan()) : subProtocol
+        };
         // Take ownership before the first write. Even a failed handshake
         // must never be followed by a second HTTP response or request.
         _context.Request.KeepAlive = false;

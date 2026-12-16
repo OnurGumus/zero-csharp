@@ -12,12 +12,29 @@ static class Program
         if (!ok) throw new Exception(message);
     }
 
-    static async Task Exchange(string url)
+    static void Offer(ClientWebSocket socket)
+    {
+        var arena = Arena.Create();
+        unsafe
+        {
+            // SAFETY: Options and both strings must belong to the client.
+            using (arena.OpenObjectScope())
+            {
+                socket.Options.AddSubProtocol(new string("echo.v2".AsSpan()));
+                socket.Options.AddSubProtocol(new string("echo.v1".AsSpan()));
+            }
+            arena.Destroy();
+        }
+    }
+
+    static async Task Exchange(string url, bool negotiate)
     {
         using var socket = new ClientWebSocket();
         using var timeout = new CancellationTokenSource(15000);
         var token = timeout.Token;
+        if (negotiate) Offer(socket);
         await socket.ConnectAsync(url, token);
+        Check(socket.SubProtocol == (negotiate ? "echo.v1" : null), "negotiated name");
         Check(socket.State == WebSocketState.Open, "open");
         var buffer = new byte[777];
         var pending = socket.ReceiveAsync(buffer, token);
@@ -54,6 +71,17 @@ static class Program
 
     static async Task Main(string[] args)
     {
+        if (args.Length == 2 && args[1] == "reject")
+        {
+            using var socket = new ClientWebSocket();
+            Offer(socket);
+            var task = socket.ConnectAsync(args[0]);
+            await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Check(task.Exception is WebSocketException && socket.State == WebSocketState.Closed &&
+                socket.SubProtocol == null, "invalid protocol response");
+            Console.WriteLine("Selection rejected");
+            return;
+        }
         if (args.Length == 2 && args[1] == "masked")
         {
             using var socket = new ClientWebSocket();
@@ -66,7 +94,7 @@ static class Program
         }
         if (args.Length > 0)
         {
-            await Exchange(args[0]);
+            await Exchange(args[0], args.Length == 2 && args[1] == "protocol");
             Console.WriteLine("WebSocket exchange passed");
             return;
         }
@@ -74,10 +102,18 @@ static class Program
         listener.Start();
         var url = "ws://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/ws";
         using var rejected = new ClientWebSocket();
-        Check(rejected.State == WebSocketState.None, "initial");
+        Check(rejected.State == WebSocketState.None && rejected.SubProtocol == null, "initial");
+        var options = rejected.Options;
+        Check(Catch.Run(() => options.AddSubProtocol(null)) is ArgumentNullException, "null name");
+        foreach (var name in new[] { "", " ", "a b", "a,b", "x:y", "x\r\ny", "a/b", "🌕" })
+            Check(Catch.Run(() => options.AddSubProtocol(name)) is ArgumentException, "invalid name");
+        options.AddSubProtocol("echo.v1");
+        Check(Catch.Run(() => options.AddSubProtocol("ECHO.V1")) is ArgumentException, "duplicate");
+        options.AddSubProtocol("!#$%&'*+-.^_`|~");
         Check(Catch.Run(() => rejected.ConnectAsync("http://localhost/")) is ArgumentException, "scheme");
         var connecting = rejected.ConnectAsync(url);
         Check(rejected.State == WebSocketState.Connecting, "connecting");
+        Check(Catch.Run(() => options.AddSubProtocol("late")) is InvalidOperationException, "frozen");
         Check(Catch.Run(() => rejected.ConnectAsync(url)) is InvalidOperationException, "second connect");
         using (var peer = await listener.AcceptTcpClientAsync())
         {

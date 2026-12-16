@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
@@ -15,15 +16,6 @@ namespace Microsoft.AspNetCore.Http;
 internal static class Http11
 {
     const int MaxHeaders = 16 * 1024;
-
-    [NoAlloc, NoLock]
-    internal static bool Token(string name)
-    {
-        if (string.IsNullOrEmpty(name)) return false;
-        foreach (char c in name)
-            if (!char.IsAsciiLetterOrDigit(c) && "!#$%&'*+-.^_`|~".IndexOf(c) < 0) return false;
-        return true;
-    }
 
     [NoAlloc, NoLock]
     static bool FieldValue(string value)
@@ -67,7 +59,7 @@ internal static class Http11
     static HttpRequest RequestLine(string line, out bool requireHost)
     {
         string[] words = line.Split(' ', 3);
-        if (words.Length != 3 || !Token(words[0]) || !words[1].StartsWith('/'))
+        if (words.Length != 3 || !HttpHeaders.Token(words[0]) || !words[1].StartsWith('/'))
             throw new BadRequest(400);
         requireHost = words[2] == "HTTP/1.1";
         if (!requireHost && words[2] != "HTTP/1.0") throw new BadRequest(400);
@@ -262,7 +254,7 @@ internal static class Http11
         foreach (string option in value.Split(','))
         {
             string name = option.Trim(' ', '\t');
-            if (!Token(name) || name.Equals("close", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!HttpHeaders.Token(name) || name.Equals("close", StringComparison.OrdinalIgnoreCase)) return false;
         }
         return true;
     }
@@ -275,15 +267,22 @@ internal static class Http11
         if (lines.Length > 101) throw new BadRequest(431);
         var request = RequestLine(lines[0], out bool requireHost);
         var fields = request.Headers;
+        StringBuilder protocols = null;
         for (int i = 1; i < lines.Length; i++)
         {
             int colon = lines[i].IndexOf(':');
             if (colon <= 0) throw new BadRequest(400);
             string name = lines[i].Substring(0, colon);
             string value = lines[i].Substring(colon + 1).Trim(' ', '\t');
-            if (!Token(name) || !FieldValue(value) || !fields.TryAdd(name, value))
+            if (!HttpHeaders.Token(name) || !FieldValue(value)) throw new BadRequest(400);
+            if (fields.TryAdd(name, value)) continue;
+            // RFC 6455 section 11.3.4 permits several offer fields, in order.
+            if (!name.Equals(WebSocketHandshake.ProtocolHeader, StringComparison.OrdinalIgnoreCase))
                 throw new BadRequest(400);
+            protocols ??= new StringBuilder().Append(fields[name]);
+            protocols.Append(',').Append(value);
         }
+        if (protocols != null) fields[WebSocketHandshake.ProtocolHeader] = protocols.ToString();
         if (fields.TryGetValue("Host", out string host) ? !ValidHost(host) : requireHost)
             throw new BadRequest(400);
         bool chunked = fields.TryGetValue("Transfer-Encoding", out string coding);
@@ -352,7 +351,7 @@ internal static class Http11
         if (context != null)
             foreach (var field in context.Response.Headers)
             {
-                if (!Token(field.Key) || !FieldValue(field.Value) || Reserved(field.Key))
+                if (!HttpHeaders.Token(field.Key) || !FieldValue(field.Value) || Reserved(field.Key))
                     throw new InvalidOperationException("Invalid HTTP response header.");
                 head.Append(field.Key).Append(": ").Append(field.Value).Append("\r\n");
             }

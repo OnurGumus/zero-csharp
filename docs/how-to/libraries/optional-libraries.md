@@ -259,7 +259,11 @@ can span reads. Import `System.Text` for `Encoding` in C#.
 <!-- sample: sdk/test/fixtures/websocket/Program.cs wsclient -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
 using var socket = new ClientWebSocket();
+socket.Options.AddSubProtocol("echo.v2");
+socket.Options.AddSubProtocol("echo.v1");
 await socket.ConnectAsync(url);
+if (socket.SubProtocol == null)
+    throw new Exception("No echo protocol selected.");
 byte[] message = Encoding.UTF8.GetBytes("hello");
 await socket.SendAsync(message, WebSocketMessageType.Text, true);
 var buffer = new byte[128];
@@ -282,7 +286,10 @@ await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye");
 <!-- sample: sdk/test/fixtures/httpserverfs/Program.fs wsclient -->
 ```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
 use socket = new ClientWebSocket()
+socket.Options.AddSubProtocol("echo.v2")
+socket.Options.AddSubProtocol("echo.v1")
 socket.ConnectAsync(endpoint).Wait()
+if socket.SubProtocol = null then failwith "No echo protocol selected."
 let message = Text.Encoding.UTF8.GetBytes("hello")
 socket.SendAsync(ReadOnlyMemory<byte>(message),
                  WebSocketMessageType.Text, true).GetAwaiter().GetResult()
@@ -303,8 +310,16 @@ socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye").Wait()
 Use `wss://` for [TLS 1.3](../network/use-https.html). The client checks the
 certificate chain and host name. It supports HTTP/1.1 upgrades, text and
 binary messages, fragmentation and ping/pong. It does not follow redirects
-or negotiate compression or subprotocols. For a .NET build use the platform
-client and pass a `Uri` and a cancellation token to `ConnectAsync`.
+or negotiate compression. For a .NET build use the platform client and
+pass a `Uri` and a cancellation token to `ConnectAsync`.
+
+Call `Options.AddSubProtocol` in preference order before connecting. Each
+name must be a single HTTP token. The client compares names without regard
+to ASCII case, including when checking for duplicates. The example offers
+two versions. The linked echo server selects `echo.v1`. Check
+`socket.SubProtocol` before sending protocol-specific messages. If the
+server chooses nothing, the connection opens with `SubProtocol` set to
+`null`. An empty, repeated or unoffered selection fails the handshake.
 
 A receive may wait while a send is in progress. Keep each buffer alive
 and untouched until its operation finishes. Supply a cancellation token to

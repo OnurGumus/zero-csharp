@@ -87,6 +87,12 @@ host name checks. The `ws://` scheme uses plain TCP.
     await socket.SendAsync(text, WebSocketMessageType.Text, true, token);
     await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", token);
 
+For a service with subprotocols, call `socket.Options.AddSubProtocol` once
+per name in preference order before connecting. Names must be unique HTTP
+tokens. Check `socket.SubProtocol` after connecting. It is `null` when
+the server declines all offers. The client rejects an empty selection,
+more than one selection or a name it did not offer.
+
 One send and one receive can be pending together. Keep their buffers
 separate. `ReceiveAsync` returns up to the supplied buffer length. Process
 `Count` bytes at a time until `EndOfMessage`. A receive also answers pings.
@@ -94,5 +100,5 @@ On a peer close inspect `CloseStatus` and reply with `CloseOutputAsync`.
 
 Use a cancellation token to bound waits. Cancellation during an operation
 ends the connection. Dispose the client before releasing its scope and
-create a new one to reconnect. Redirects, extensions, subprotocols and
-browser WebSockets are unsupported.
+create a new one to reconnect. Redirects, extensions and browser
+WebSockets are unsupported.

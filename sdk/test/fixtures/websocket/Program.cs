@@ -70,8 +70,29 @@ static class Program
         Check(stream.ReadByte() == -1, "error after upgrade must close TCP");
     }
 
+    static void Protocols(int port)
+    {
+        const string name = "Sec-WebSocket-Protocol: ";
+        string required = Request.Replace("/ws", "/required");
+        foreach (string malformed in new[] { "", "alpha,", "alpha, ,beta", "bad name", "alpha,alpha", "a/b" })
+            Reject(port, Request.Replace("Host:", name + malformed + "\r\nHost:"));
+        Reject(port, required);
+        Reject(port, required.Replace("Host:", name + "ECHO.V1\r\nHost:"));
+        Reject(port, required.Replace("Host:", name + "echo.v10\r\nHost:"));
+
+        using var peer = new TcpClient("127.0.0.1", port);
+        peer.ReceiveTimeout = 5000;
+        var stream = peer.GetStream();
+        stream.Write(Encoding.ASCII.GetBytes(required.Replace("Host:", name +
+            "echo.v3 ,\techo.v2\r\nsec-websocket-protocol: echo.v1\r\nHost:")));
+        Expect(stream, Encoding.ASCII.GetBytes(Response.Replace("\r\n\r\n", "\r\n" + name + "echo.v1\r\n\r\n")));
+        stream.Write(Frame(0x88, []));
+        Expect(stream, [0x88, 0]);
+    }
+
     static void Exercise(int port)
     {
+        Protocols(port);
         Reject(port, Request.Replace("HTTP/1.1", "HTTP/1.0"));
         Reject(port, Request.Replace("13", "12"));
         Reject(port, Request.Replace("UpGrAdE", "xupgrade"));
@@ -220,7 +241,11 @@ static class Program
     {
         // docs:wsclient
         using var socket = new ClientWebSocket();
+        socket.Options.AddSubProtocol("echo.v2");
+        socket.Options.AddSubProtocol("echo.v1");
         await socket.ConnectAsync(url);
+        if (socket.SubProtocol == null)
+            throw new Exception("No echo protocol selected.");
         byte[] message = Encoding.UTF8.GetBytes("hello");
         await socket.SendAsync(message, WebSocketMessageType.Text, true);
         var buffer = new byte[128];
@@ -237,6 +262,7 @@ static class Program
         string reply = Encoding.UTF8.GetString(buffer.AsSpan(0, used));
         await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye");
         // docs:end
+        Check(socket.SubProtocol == "echo.v1", "selected second offer");
         Check(reply == "hello" && socket.State == WebSocketState.Closed, "client echo");
         Check(socket.CloseStatusDescription == "bye", "client close");
     }
@@ -248,7 +274,9 @@ static class Program
         app.MapGet("/ws", async ctx =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
-            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            var offers = ctx.WebSockets.WebSocketRequestedProtocols;
+            string selected = offers.Contains("echo.v1") ? "echo.v1" : null;
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync(selected);
             var buffer = new byte[1023];
             while (true)
             {
@@ -260,6 +288,20 @@ static class Program
             return Results.Ok();
         });
         // docs:end
+        app.MapGet("/required", async ctx =>
+        {
+            var offers = ctx.WebSockets.WebSocketRequestedProtocols;
+            if (offers.Count > 0) offers[0] = "echo.v1"; // cannot change what was offered
+            Check(Catch.Run(() => ctx.WebSockets.AcceptWebSocketAsync("bad\r\nname")) is ArgumentException,
+                "invalid selection");
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync("echo.v1", 1000);
+            Check(socket.SubProtocol == "echo.v1", "server subprotocol");
+            var requested = ctx.WebSockets.WebSocketRequestedProtocols;
+            Check(requested.Count == 3 && requested[0] == "echo.v3" && requested[1] == "echo.v2"
+                && requested[2] == "echo.v1", "offer order");
+            await socket.ReceiveAsync(new byte[8]);
+            return Results.Ok();
+        });
         app.MapGet("/push", async ctx =>
         {
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
@@ -321,7 +363,9 @@ static class Program
         await Client("ws://127.0.0.1:" + app.Port + "/ws?q=a%20b");
         using (var pushed = new ClientWebSocket())
         {
+            pushed.Options.AddSubProtocol("optional");
             await pushed.ConnectAsync("ws://127.0.0.1:" + app.Port + "/push");
+            Check(pushed.SubProtocol == null, "server declined");
             var block = new byte[8192];
             int total = 0;
             while (true)

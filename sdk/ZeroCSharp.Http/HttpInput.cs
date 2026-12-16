@@ -58,10 +58,6 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
         if (_metadata < 0) throw Invalid();
     }
 
-    static bool Token(byte c) =>
-        (uint)(c - '0') < 10 || (uint)((c | 32) - 'a') < 26 ||
-        "!#$%&'*+-.^_`|~"u8.IndexOf(c) >= 0;
-
     static void Space(ReadOnlySpan<byte> line, ref int at)
     {
         while (at < line.Length && line[at] is 32 or 9) at++;
@@ -70,7 +66,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     void Name(ReadOnlySpan<byte> line, ref int at)
     {
         int start = at;
-        while (at < line.Length && Token(line[at])) at++;
+        while (at < line.Length && HttpToken.Allowed(line[at])) at++;
         if (start == at) throw Invalid();
     }
 

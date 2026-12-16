@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Net.Http;
@@ -14,6 +15,36 @@ namespace System.Net.WebSockets;
 
 public sealed class WebSocketException(string message) : IOException(message) { }
 
+/// <summary>Configure protocol preferences before the handshake starts.</summary>
+public sealed class ClientWebSocketOptions
+{
+    readonly ClientWebSocket _owner;
+    readonly List<string> _protocols = new();
+
+    internal ClientWebSocketOptions(ClientWebSocket owner) => _owner = owner;
+
+    public void AddSubProtocol(string subProtocol)
+    {
+        if (_owner.State != WebSocketState.None)
+            throw new InvalidOperationException("The WebSocket has already started.");
+        ArgumentNullException.ThrowIfNull(subProtocol);
+        if (!HttpHeaders.Token(subProtocol) || Match(subProtocol) != null)
+            throw new ArgumentException("Expected a unique WebSocket subprotocol token.");
+        using var home = _owner._home.Enter();
+        _protocols.Add(home.Changed ? new string(subProtocol.AsSpan()) : subProtocol);
+    }
+
+    internal string Offers => _protocols.Count == 0 ? null : string.Join(", ", _protocols);
+
+    // Like ClientWebSocket on .NET, report the client's original spelling.
+    internal string Match(string value)
+    {
+        foreach (string offered in _protocols)
+            if (offered.Equals(value, StringComparison.OrdinalIgnoreCase)) return offered;
+        return null;
+    }
+}
+
 /// <summary>One HTTP/1.1 WebSocket connection on the cooperative scheduler.
 /// Use an absolute escaped ws:// or wss:// URL. Dispose after use.</summary>
 public sealed class ClientWebSocket : WebSocket
@@ -24,9 +55,20 @@ public sealed class ClientWebSocket : WebSocket
     SslStream _tls;
     PipeReader _input;
     Task _connecting;
+    ClientWebSocketOptions _options;
     bool _disposed;
 
     public ClientWebSocket() : base(true) { }
+
+    public ClientWebSocketOptions Options
+    {
+        get
+        {
+            if (_options != null) return _options;
+            using var home = _home.Enter();
+            return _options = new ClientWebSocketOptions(this);
+        }
+    }
 
     public Task ConnectAsync(string uri, CancellationToken cancellationToken = default)
     {
@@ -100,14 +142,16 @@ public sealed class ClientWebSocket : WebSocket
         string key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         wire.Write(Encoding.ASCII.GetBytes("GET " + endpoint.Path + " HTTP/1.1\r\nHost: " +
             endpoint.Authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n\r\n"));
+            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n" +
+            ProtocolLine(_options?.Offers) + "\r\n"));
         if (network.Error != SocketError.Success) throw new IOException("Upgrade write failed.");
         _input = PipeReader.Create(wire, new StreamPipeReaderOptions(leaveOpen: true));
-        new UpgradeReader(_input).Validate(AcceptKey(key));
+        string selected = new UpgradeReader(_input).Validate(AcceptKey(key), _options);
         CheckConnecting();
         // An idle socket stays open until the application cancels a read.
         _tcp.ReceiveTimeout = _tcp.SendTimeout = 0;
         Catch.Keep(_tcp.Client);
+        SubProtocol = selected;
         Start(network, wire, _input, null, 0);
     }
 
@@ -117,8 +161,9 @@ public sealed class ClientWebSocket : WebSocket
         protected override Exception Incomplete() => Invalid();
         protected override Exception TooLarge() => Invalid();
 
-        internal void Validate(string expected)
+        internal string Validate(string expected, ClientWebSocketOptions options)
         {
+            string selected = null;
             string status = Encoding.Latin1.GetString(Line());
             if (status != "HTTP/1.1 101" && !status.StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal))
                 throw Invalid();
@@ -147,10 +192,15 @@ public sealed class ClientWebSocket : WebSocket
                     if (accepted || value != expected) throw Invalid();
                     accepted = true;
                 }
-                else if (name.Equals("Sec-WebSocket-Extensions", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase)) throw Invalid();
+                else if (name.Equals(ProtocolHeader, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (selected != null || !HttpHeaders.Token(value)) throw Invalid();
+                    selected = options?.Match(value) ?? throw Invalid();
+                }
+                else if (name.Equals("Sec-WebSocket-Extensions", StringComparison.OrdinalIgnoreCase)) throw Invalid();
             }
             if (!connection || !upgrade || !accepted) throw Invalid();
+            return selected;
         }
     }
 

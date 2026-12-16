@@ -23,7 +23,7 @@ def frame(stream):
     return header, bytes(b ^ mask[i % 4] for i, b in enumerate(stream.read(size)))
 
 
-def exchange(conn, address, masked):
+def exchange(conn, address, mode, selection):
     conn.settimeout(15)
     with conn.makefile('rb') as stream:
         assert stream.readline() == b'GET /echo?q=a%20b HTTP/1.1\r\n'
@@ -33,20 +33,27 @@ def exchange(conn, address, masked):
             if line == b'\r\n':
                 break
             name, value = line.split(b':', 1)
+            assert name.lower() not in fields
             fields[name.lower()] = value.strip()
         assert fields[b'host'] == address.encode()
         assert fields[b'upgrade'].lower() == b'websocket'
         assert fields[b'connection'].lower() == b'upgrade'
         assert fields[b'sec-websocket-version'] == b'13'
+        if mode in ('protocol', 'reject'):
+            assert fields[b'sec-websocket-protocol'] == b'echo.v2, echo.v1'
+        else:
+            assert b'sec-websocket-protocol' not in fields
         key = fields[b'sec-websocket-key']
         assert len(base64.b64decode(key, validate=True)) == 16
         accept = hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest()
         # The upgrade reader may already hold the first frame.
-        first = b'\x82\x80abcd' if masked else b'\x89\x02hi'
+        first = b'\x82\x80abcd' if mode == 'masked' else b'\x89\x02hi'
         conn.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\n'
                      b'Connection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: ' +
-                     base64.b64encode(accept) + b'\r\n\r\n' + first)
-        if masked:
+                     base64.b64encode(accept) + b'\r\n' + selection + b'\r\n' + first)
+        if mode == 'reject':
+            return
+        if mode == 'masked':
             assert frame(stream) == (0x88, b'\x03\xea')  # protocol error
             return
         data = bytes(range(256)) * 256
@@ -62,7 +69,7 @@ def exchange(conn, address, masked):
         conn.sendall(b'\x88\x05\x03\xe8bye')
 
 
-def test(client, secure, masked=False):
+def test(client, secure, mode='', selection=b''):
     with socket.socket() as listener:
         listener.settimeout(15)
         listener.bind(('127.0.0.1', 0))
@@ -70,7 +77,7 @@ def test(client, secure, masked=False):
         address = '127.0.0.1:' + str(listener.getsockname()[1])
         url = ('wss://' if secure else 'ws://') + address + '/echo?q=a%20b'
         env = dict(os.environ, SSL_CERT_FILE=str(Path('root.pem').resolve()))
-        args = [client, url, 'masked'] if masked else [client, url]
+        args = [client, url, mode] if mode else [client, url]
         with subprocess.Popen(args, env=env) as app:
             try:
                 conn, _ = listener.accept()
@@ -81,9 +88,9 @@ def test(client, secure, masked=False):
                         context.load_cert_chain('server.pem', 'server.key')
                         conn.settimeout(15)
                         with context.wrap_socket(conn, server_side=True) as tls:
-                            exchange(tls, address, masked)
+                            exchange(tls, address, mode, selection)
                     else:
-                        exchange(conn, address, masked)
+                        exchange(conn, address, mode, selection)
                 if app.wait(timeout=15):
                     raise RuntimeError('WebSocket client failed')
             finally:
@@ -98,4 +105,9 @@ if __name__ == '__main__':
         create_certificate()
         test(exe, False)
         test(exe, True)
-        test(exe, False, masked=True)
+        test(exe, False, 'masked')
+        header = b'Sec-WebSocket-Protocol: '
+        test(exe, False, 'protocol', header + b'ECHO.V1\r\n')
+        test(exe, True, 'protocol', header + b'echo.v1\r\n')
+        for value in (b'', b'other', b'echo.v2, echo.v1', b'echo.v1\r\n' + header + b'echo.v1'):
+            test(exe, False, 'reject', header + value + b'\r\n')
