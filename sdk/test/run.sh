@@ -557,6 +557,23 @@ test_optional_libraries() {
     fi
 }
 
+test_logging() {
+    test_package_apps "JSON Lines logging in C# and F#" logging loggingfs
+
+    local app dir name="logging on .NET 11"
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then
+        skip "$name" "needs the .NET SDK 11 on macOS or Linux"; return
+    fi
+    for app in logging loggingfs; do
+        dir=$(fixture "$app" "$app-net")
+        if ! run_in "$dir" "$app-net" run -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net ||
+            ! grep -q 'logging passed' "$LOG"; then
+            fail "$name" "$app failed"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_script() {
     test_package_apps "ZeroScript package" script
 
@@ -4552,7 +4569,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
-    pipelines http_server script
+    pipelines http_server script logging
     database
     fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental

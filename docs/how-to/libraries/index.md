@@ -8,6 +8,7 @@ index: 12
 - [Layer application settings](configuration.html) from JSON, environment variables and arguments.
 - [SQLite and PostgreSQL](databases.html) with parameters and transactions.
 - [Compression, caching and HTTP](optional-libraries.html) in C# and F# with optional NuGet packages.
+- [Write structured logs](structured-logging.html) as JSON Lines from C# and F#.
 - [Run rules with ZeroScript](run-zeroscript.html) with a fuel budget,
   explicit permissions and asynchronous host functions.
 - [Create a reusable library](create-a-library.html): a folder in `libs/` that every program can use,
