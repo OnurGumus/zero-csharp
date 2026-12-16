@@ -393,18 +393,32 @@ static class Program
             }
             return Results.Ok();
         });
-        bool canceledClose = false;
+        var closeResult = new TaskCompletionSource<string>();
         app.MapGet("/cancel-close", async ctx =>
         {
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
             using var source = new CancellationTokenSource();
-            var send = socket.SendAsync(new byte[8 * 1024 * 1024], WebSocketMessageType.Binary, true).AsTask();
+            // Winsock may accept an entire large write. Keep sending small
+            // frames until one actually has to wait for the peer to read.
+            var block = new byte[65536];
+            var send = socket.SendAsync(block, WebSocketMessageType.Binary, true);
+            for (int i = 1; i < 512 && send.IsCompletedSuccessfully; i++)
+                send = socket.SendAsync(block, WebSocketMessageType.Binary, true);
+            if (send.IsCompleted)
+            {
+                closeResult.SetResult("could not queue a send");
+                return Results.Ok();
+            }
+            var pending = send.AsTask();
             var close = socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, source.Token);
-            Check(!send.IsCompleted && !close.IsCompleted, "close must wait for the sender");
+            bool queued = !pending.IsCompleted && !close.IsCompleted;
             source.Cancel();
             await close.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            await send.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            canceledClose = close.IsCanceled && send.IsFaulted && socket.State == WebSocketState.Aborted;
+            await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            closeResult.SetResult(!queued ? "close did not wait for the sender" :
+                !close.IsCanceled ? "queued close ignored cancellation" :
+                !pending.IsFaulted ? "blocked send did not fault" :
+                socket.State != WebSocketState.Aborted ? "socket was not aborted" : null);
             return Results.Ok();
         });
         app.MapGet("/large", async ctx =>
@@ -467,8 +481,9 @@ static class Program
             using (var peer = new TcpClient("127.0.0.1", app.Port))
             {
                 Open(peer, [], "/cancel-close");
-                for (int i = 0; i < 100 && !canceledClose; i++) Task.Delay(10).Wait();
-                Check(canceledClose, "queued close ignored cancellation");
+                using var timeout = new CancellationTokenSource(5000);
+                string error = closeResult.Task.WaitAsync(timeout.Token).Result;
+                Check(error == null, error);
             }
             var clients = new TcpClient[70];
             for (int i = 0; i < clients.Length; i++)
