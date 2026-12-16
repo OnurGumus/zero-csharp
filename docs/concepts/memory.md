@@ -461,7 +461,7 @@ using such a collection after the `Restore` stops the program
 By default, out of memory is a value you check: null from an allocation, false from `Add`. Where
 the code couldn't carry on anyway, create the arena with `throwOnOutOfMemory: true`. It then throws
 an `OutOfMemoryException` instead, so nothing built on that arena has to check.
-[`Catch.Run`](glossary.html#catchrun) can get the exception back
+[`Catch.Run`](glossary.html#catch.run) can get the exception back
 ([Out of memory](../how-to/errors/recover-from-errors.html#out-of-memory)), and with none waiting
 the program ends with a message. That matters most on DOS and WebAssembly, where memory really
 does run out.
