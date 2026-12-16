@@ -1,0 +1,37 @@
+<Project>
+  <Import Project="Sdk.props" Sdk="ZeroCSharp.Sdk" Version="0.25.0" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Rules.cs" />
+    <PackageReference Include="ZeroCSharp.Http" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+  <Target Name="InstallClientPackages"
+          Inputs="../package.json;../package-lock.json"
+          Outputs="../node_modules/.package-lock.json">
+    <Exec WorkingDirectory=".." Command="npm ci --prefer-offline --no-audit --no-fund" />
+  </Target>
+  <Target Name="BundleClient" AfterTargets="ZeroWasmPage"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(OutputType)' == 'Exe'"
+          DependsOnTargets="InstallClientPackages"
+          Inputs="app.js;../package.json;../package-lock.json;../node_modules/.package-lock.json"
+          Outputs="$(TargetDir)wasm/app.js">
+    <Exec WorkingDirectory=".." Command="npm run bundle -- --outfile=&quot;$(TargetDir)wasm/app.js&quot;" />
+  </Target>
+
+  <!-- 0.25.0 predates WASM symbols. Use the worktree's targets and tool
+       for the debug page until the next SDK release. -->
+  <PropertyGroup>
+    <ZeroWasmDebug Condition="'$(Configuration)' == 'Debug'">true</ZeroWasmDebug>
+    <ZeroWasmTool Condition="'$(ZeroWasmDebug)' == 'true'">$(MSBuildProjectDirectory)/../../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</ZeroWasmTool>
+  </PropertyGroup>
+  <Target Name="BuildWasmTool" BeforeTargets="ZeroWasmBuild"
+          Condition="'$(ZeroWasmDebug)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="dotnet build ../../../sdk/ZeroCSharp.Bitcode -c Release --nologo" />
+  </Target>
+  <Import Project="../../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" Condition="'$(ZeroWasmDebug)' == 'true'" />
+  <Import Project="Sdk.targets" Sdk="ZeroCSharp.Sdk" Version="0.25.0" Condition="'$(ZeroWasmDebug)' != 'true'" />
+</Project>

@@ -1,0 +1,16 @@
+<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TodoPageConfiguration Condition="'$(TodoPageConfiguration)' == ''">Release</TodoPageConfiguration>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ZeroLibraryPath Condition="'$(ZeroLibraryPath)' == '' and Exists('/opt/homebrew/opt/sqlite/lib')">/opt/homebrew/opt/sqlite/lib</ZeroLibraryPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Rules.cs;Server/Program.cs" />
+    <ProjectReference Include="Client/TodoMvc.csproj" ReferenceOutputAssembly="false"
+                      Condition="'$(Configuration)' != 'Proof'"
+                      AdditionalProperties="Configuration=$(TodoPageConfiguration)" />
+    <PackageReference Include="ZeroCSharp.HttpServer" Version="$(ZeroSdkVersion)" />
+    <PackageReference Include="ZeroCSharp.Data.Sqlite" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

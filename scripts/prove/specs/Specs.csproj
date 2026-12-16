@@ -29,6 +29,8 @@
     <Compile Include="../../../lib/WorkBounds.cs" Link="WorkBounds.cs" />
     <Compile Include="../../../lib/DictStorage.cs" Link="DictStorage.cs" />
     <Compile Include="OptionalLibraries.cs" />
+    <Compile Include="TodoMvc.cs" />
+    <Compile Include="../../../web/TodoMvc/Rules.cs" Link="TodoRules.cs" />
     <Compile Include="Layouts.cs" />
     <!-- The same boundary checks the zero03 packages compile, with CONTRACTS_FULL. -->
     <Compile Include="../../../sdk/ZeroCSharp.*/*.Contracts.cs" />

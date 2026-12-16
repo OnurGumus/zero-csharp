@@ -55,5 +55,6 @@ sdk/trimmed/
 # Programs other repositories build here (a folder per program under web/,
 # copied in by their build scripts; see check_sample in build.sh)
 web/*/
-# except this repository's own: the Kanban page (Lit and a C# module).
+# except the pages in this repository.
 !web/Kanban/
+!web/TodoMvc/

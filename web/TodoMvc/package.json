@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "esbuild Client/app.js --bundle --format=esm --external:./zero-dom.js --external:./zero-http.js",
+    "test": "node test.mjs"
+  },
+  "dependencies": { "lit": "3.3.3" },
+  "devDependencies": { "esbuild": "0.28.1", "playwright": "1.63.0" }
+}

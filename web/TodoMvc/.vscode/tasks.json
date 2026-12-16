@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build native server and page",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "Server.csproj", "-c", "Debug"],
+      "problemMatcher": "$msCompile",
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "Build WASM page",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "Client/TodoMvc.csproj", "-c", "Release"],
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Build .NET server and page",
+      "dependsOn": "Build WASM page",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "Reference/Reference.csproj", "-c", "Debug"],
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Build native server and WASM with symbols",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "Server.csproj", "-c", "Debug", "-p:TodoPageConfiguration=Debug"],
+      "problemMatcher": "$msCompile"
+    }
+  ]
+}
