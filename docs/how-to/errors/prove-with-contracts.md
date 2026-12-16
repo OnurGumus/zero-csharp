@@ -5,35 +5,401 @@ index: 5
 
 # State and prove contracts
 
-Tests and fuzzing try a sample of inputs. A bit trick, an overflow check or a bounds check that is
-wrong for one input in four billion passes them all, and the code paths that only the C64, DOS or
-WebAssembly take are never tried on the machine you test on. What you want to know is whether there
-is *any* input that breaks the code.
+Tests try the inputs someone thought of. A sum that overflows for one input in four billion
+passes them all. What you want to know is whether there is *any* input that breaks the code.
 
-.NET had an answer once. Code Contracts let a method say what it needs (`Contract.Requires`) and what
-it promises (`Contract.Ensures`), and its static checker, `cccheck`, tried to prove those for every
-input. The tools stopped with .NET Framework; the `System.Diagnostics.Contracts` API is still in
-.NET 11. Here the same API is in zerocore. The repository uses
-[DotNetProve](https://github.com/OnurGumus/DotNetProve) to read the compiled IL, turn it into
-a formula and ask Z3 for an input that breaks the contract. When there is one, it names it.
+A contract says that in the code. `Contract.Requires` states what a method needs from its
+caller, `Contract.Ensures` what it promises when it returns, and `Contract.Invariant` what is
+always true of an object. These are .NET's own `System.Diagnostics.Contracts` calls, and the
+SDK has them from version 0.22.0. A separate tool,
+[DotNetProve](../../concepts/glossary.html#dotnetprove), reads the compiled program and
+checks each contract for every possible input, without running anything. When an input breaks
+a contract, it names that input.
 
 ```text
-  tests and fuzzing                     scripts/prove
-  -----------------                     -------------
-  run the code on inputs   ---------->  turn the IL into a formula over
-  someone picked: a sample              all inputs at once, and ask Z3:
-                                        "is there an input where this fails?"
-  passes, or names a                    "proved", or names the input,
-  failing input it tried                e.g. v = 2147483648 (0x80000000)
+  a test                                DotNetProve
+  ------                                -----------
+  runs the code on inputs   --------->  checks the compiled code for all
+  someone picked                        inputs at once: "is there one where
+                                        this contract fails?"
+  passes, or shows a                    "proved", or names the input,
+  failing input it tried                e.g. amount = 2147483417 (0x7FFFFF19)
 ```
 
-The `Contract` API comes with SDK 0.22.0. The repository's
-[`check.sh` script](#run-it) builds the prover separately.
+## Find a bug a test misses
 
-## Write a contract
+An account holds a balance that must stay between zero and the account's limit. The two
+`Contract.Invariant` lines say so; the method marked `[ContractInvariantMethod]` only holds
+them and is never called. `DepositUnchecked` only asks for a positive amount:
 
-A contract sits at the top of a method, before the code it describes. This chain is from the
-prover's own specs: a rate exists for levels 3 to 5, and every caller must make sure it passes one.
+```csharp no-sample
+using System.Diagnostics.Contracts;
+
+public sealed class Account
+{
+    public int Balance { get; private set; }
+    public int Limit { get; }
+
+    [ContractInvariantMethod]
+    void ObjectInvariant()
+    {
+        Contract.Invariant(Balance >= 0);
+        Contract.Invariant(Balance <= Limit);
+    }
+
+    public Account(int limit)
+    {
+        Contract.Requires(limit >= 0);
+        Contract.Ensures(Balance == 0 && Limit == limit);
+        Limit = limit;
+    }
+
+    public void DepositUnchecked(int amount)
+    {
+        Contract.Requires(amount > 0);
+        Balance += amount;
+    }
+}
+```
+
+A test that deposits 50 into an account with a limit of 100 passes. Ask the prover instead.
+For a project called `Bank`, install the tool, build the project with the contracts kept
+in, then run the tool on the DLL ([Set up a project](#set-up-a-project) says what each part
+does):
+
+```bash
+dotnet new tool-manifest
+dotnet tool install DotNetProve --version 0.1.3
+ref=$(dotnet build -c Proof -t:Build -v:q -p:OutputType=Library \
+    -p:Optimize=true -p:DefineConstants=CONTRACTS_FULL -getProperty:ZeroRefDir)
+dotnet tool run dotnet-prove -- --no-neighbours --widths 32,64 \
+    --corelib "$ref/System.Private.CoreLib.dll" --ref "$ref/BflatLib.dll" \
+    bin/Proof/zero03/Bank.dll
+```
+
+With `Deposit`, the fixed method shown below, also in the class, it prints:
+
+```text
+ok   .ctor (nint 32): proved [99 ms]
+ok   .ctor (nint 64): proved [24 ms]
+FAIL DepositUnchecked (nint 32): breaks the invariant of Account (IL_000d) at Account::DepositUnchecked when amount = 2147483417 (0x7FFFFF19), this = { Balance = 519, Limit = 262144 }
+       breaks the invariant of Account (IL_0024) at Account::DepositUnchecked when amount = 1073709052 (0x3FFF7FFC), this = { Balance = 65541, Limit = 1073774591 } [33 ms]
+FAIL DepositUnchecked (nint 64): breaks the invariant of Account (IL_000d) at Account::DepositUnchecked when amount = 2147483417 (0x7FFFFF19), this = { Balance = 519, Limit = 262144 }
+       breaks the invariant of Account (IL_0024) at Account::DepositUnchecked when amount = 1073709052 (0x3FFF7FFC), this = { Balance = 65541, Limit = 1073774591 } [26 ms]
+ok   Deposit (nint 32): proved [76 ms]
+ok   Deposit (nint 64): proved [71 ms]
+```
+
+Every method is checked twice, once with 32-bit native integers (`nint 32`) and once with
+64-bit ones, because `--widths 32,64` asked for both. The tool exits with code 1 when anything
+fails.
+
+Each problem reads as: which rule broke, where, and the inputs that break it.
+
+| Part | Means |
+|---|---|
+| `FAIL DepositUnchecked (nint 64)` | the method, checked with 64-bit native integers |
+| `breaks the invariant of Account` | after the method, one of the `Invariant` lines is false |
+| `(IL_000d)`, `(IL_0024)` | which of the two lines: the first is `Balance >= 0`, the second `Balance <= Limit` |
+| `when amount = ..., this = { ... }` | the counterexample: the argument and the object's fields |
+
+The first input is the bug the test missed. 519 + 2147483417 is larger than `int.MaxValue`,
+so the sum wraps to a negative balance. The second goes past the limit.
+
+The fix is a `Requires` that states what the method really needs:
+
+```csharp no-sample
+public void Deposit(int amount)
+{
+    Contract.Requires(amount > 0 && amount <= Limit - Balance);
+    Contract.Ensures(Balance == Contract.OldValue(Balance) + amount);
+    Balance += amount;
+}
+```
+
+`Limit - Balance` can't overflow, because the invariant keeps the balance between 0 and the
+limit. That is why the run above says `proved` for `Deposit`. Remove `DepositUnchecked`, and
+the tool reports no failure and exits with code 0.
+
+The prover now also checks every caller of `Deposit`: each one must make its `Requires` true,
+or it fails in turn. The rest of the page goes through each kind of contract.
+
+## The kinds of contract
+
+### Requires: what the caller must make true
+
+A `Requires` sits at the top of a method. The method is proved as if it were true, and every
+call to the method must make it true. `Withdraw` needs an amount the balance covers:
+
+```csharp no-sample
+public void Withdraw(int amount)
+{
+    Contract.Requires(amount > 0 && amount <= Balance);
+    Contract.Ensures(Balance == Contract.OldValue(Balance) - amount);
+    Balance -= amount;
+}
+```
+
+A caller that deposits `a` and withdraws `b`, with no check that `b <= a`, fails at the
+call. The prover's own test reports it like this (`IL_0022` is the call):
+
+```text
+breaks the Requires of Account::Withdraw at Account::Overdraw IL_0022 when a = 2 (0x2), b = 3 (0x3)
+```
+
+A requirement moves up the calls until it reaches the code that reads the input. A method
+with no `Requires` of its own can check instead, and the path after the check knows the
+result. `TryWithdraw` has no `Requires` about the balance and is proved:
+
+```csharp no-sample
+public bool TryWithdraw(int amount)
+{
+    Contract.Requires(amount > 0);
+    if (amount > Balance)
+        return false;
+    Withdraw(amount);
+    return true;
+}
+```
+
+```text
+ok   TryWithdraw (nint 64): proved (with the contracts of Account::Withdraw)
+```
+
+A .NET argument check at the start of a method counts as a `Requires` too. `Initial` has
+no contract, only `ThrowIfNullOrEmpty`:
+
+<!-- sample: scripts/prove/specs/Contracts.cs guard-initial -->
+```csharp
+static char Initial(string? name)
+{
+    ArgumentException.ThrowIfNullOrEmpty(name);
+    return name[0];
+}
+```
+
+A call `Initial("")` fails with "breaks the Requires of GuardedNames::Initial", and a caller
+that checks first is proved:
+
+<!-- sample: scripts/prove/specs/Contracts.cs guard-checked -->
+```csharp
+// The branch establishes both conditions needed to read name[0].
+[Prove]
+static void CheckedName(string? name)
+{
+    if (!string.IsNullOrEmpty(name))
+        Initial(name);
+}
+```
+
+Write a bound so that it can't overflow itself. `amount <= Limit - Balance` is safe in
+`Deposit` because of the invariant; `Balance + amount <= Limit` is not. Where no safe form
+exists, widen to `long`: `amount <= (long)Balance + Limit`. An earlier version of this page
+had the `int` sum in a `Requires`, and the prover found an account near `int.MaxValue` for
+which a caller that checked the balance still broke it.
+
+### Ensures: what the method promises
+
+An `Ensures` also sits at the top, but it is checked at every `return`. Two helpers can
+appear in it:
+
+- `Contract.Result<T>()` is the value the method returns.
+- `Contract.OldValue(x)` is `x` as it was when the method started, as in `Deposit` above.
+
+A promise the body doesn't keep fails with "breaks its Ensures". This `Half` promises that
+twice its result is `x` again:
+
+```csharp no-sample
+public static int Half(int x)
+{
+    Contract.Requires(x >= 0);
+    Contract.Ensures(Contract.Result<int>() * 2 == x);
+    return x / 2;
+}
+```
+
+```text
+FAIL Half (nint 64): breaks its Ensures (IL_0016) at D::Half when x = 1440954945 (0x55E33A41)
+```
+
+Any odd `x` breaks it; the prover names one.
+
+A caller never sees a method's body, only its contract. After a call, the method's
+`Ensures` are all the caller knows of the result. So give a method the `Ensures` its
+callers need, often the exact result (`Contract.Result<int>() == ...`).
+[Contracts across calls](#contracts-across-calls) shows what happens when it says too
+little.
+
+### Object invariants: what is always true of an object
+
+The `Contract.Invariant` lines in a `[ContractInvariantMethod]` hold of every object of the
+class between calls from outside, as in the [first example](#find-a-bug-a-test-misses):
+
+- A public constructor must make them true. Each method that isn't private and changes the
+  object must leave them true, or it fails with "breaks the invariant of Account".
+  A private method may run while they are broken.
+- A method may break them for a moment, but not when it calls another method of the object.
+  This one sets the balance to -1 and then calls `Deposit`:
+
+  ```text
+  breaks the invariant of Account before calling Account::Deposit (IL_000c) at Account::Refill IL_0021 when amount = 1 (0x1), this = { Balance = 0, Limit = 2147483391 }
+  ```
+
+- Code that receives an `Account` may take the invariants as true. A check that any account
+  passed in keeps its balance in range after `TryWithdraw` is proved without any `Requires`
+  on the balance.
+- A base class's invariant isn't inherited, and fields must be changed only by the class's
+  own methods.
+
+### Loop invariants: what each turn of a loop keeps
+
+Without help the prover unrolls a loop, which only works for short loops (see
+[What it can and can't prove](#what-it-can-and-cant-prove)). A loop invariant lets it check
+the loop once for any number of turns. Put two calls first in the loop body:
+
+- `Prove.Invariant(c)`: `c` is true before every test of the loop condition, the last one
+  included.
+- `Prove.Decreases(m)`: a value that is never negative and gets smaller on every turn, so
+  the loop ends.
+
+```csharp no-sample
+public static int CountTo(int n)
+{
+    Contract.Requires(n >= 0);
+    Contract.Ensures(Contract.Result<int>() == n);
+    int i = 0;
+    while (i < n)
+    {
+        Prove.Invariant(0 <= i && i <= n);
+        Prove.Decreases((long)n - i);
+        i++;
+    }
+    return i;
+}
+```
+
+```text
+ok   CountTo (nint 64): proved
+```
+
+`Prove` is a class you declare yourself (see [Specs](#specs-prove-a-property-for-every-input)).
+What the prover says when a loop annotation is wrong:
+
+| Message | Means |
+|---|---|
+| `loop invariant fails on entry` | the invariant is false before the first turn |
+| `loop invariant is not preserved` | one turn starts with the invariant true and ends with it false |
+| `loop measure does not decrease` | a turn leaves the `Decreases` value where it was |
+| `negative loop measure` | the `Decreases` value can be below zero |
+| `skipped: a loop invariant without Prove.Decreases` | an invariant needs a measure |
+
+### Assert and Assume
+
+`Contract.Assert(c)` says `c` is true at that point; the prover checks it. `Contract.Assume(c)`
+says to take `c` as true without proof. In a contract block, the calls at the start of a
+method, both apply on entry as `Requires` does. A failed `Debug.Assert` counts as a failure
+too.
+
+### Specs: prove a property for every input
+
+A contract describes one method. A spec is a property you want to check that involves
+several: a static method marked `[Prove]`. It fails if, for some arguments, it returns
+`false`, fails an assert, or does anything else in the
+[table below](#what-it-can-and-cant-prove). `Prove.Assume(c)` limits the arguments, as a
+`Requires` would.
+
+This one says that `BinaryPrimitives.WriteInt32BigEndian` writes exactly four bytes, for
+every span long enough and every value, and nothing outside the span:
+
+<!-- sample: scripts/prove/specs/Specs.cs prove-write -->
+```csharp
+// Writes exactly the four bytes, for every span that has room: no write
+// outside the span (Store is an unchecked Unsafe.WriteUnaligned).
+[Prove]
+static bool WriteInt32BigEndian(Span<byte> s, int v)
+{
+    Prove.Assume(s.Length >= 4);
+    BinaryPrimitives.WriteInt32BigEndian(s, v);
+    return BigEndian32(s) == v;
+}
+```
+
+`BigEndian32` is the reference, written the plain way, a byte at a time. That is the pattern:
+the plain version is the specification, and the clever one is what gets proved against it.
+A run prints one line per native integer width, with the time it took:
+
+```text
+ok   WriteInt32BigEndian (nint 32): proved [458 ms]
+ok   WriteInt32BigEndian (nint 64): proved [41 ms]
+```
+
+A method marked `[ProveFails("reason")]` must fail instead, with a message that contains the
+reason. It keeps a known mistake under test:
+
+<!-- sample: scripts/prove/specs/Specs.cs prove-fails -->
+```csharp
+[ProveFails("calls FailFast")]
+static bool WriteInt32BigEndianTooShort(Span<byte> s, int v)
+{
+    Prove.Assume(s.Length < 4);
+    BinaryPrimitives.WriteInt32BigEndian(s, v);
+    return true;
+}
+```
+
+When it fails as it should, the line starts with `ok` and says "fails, as it must:" before
+the problem. Had it been marked `[Prove]`, the line would be:
+
+```text
+FAIL WriteInt32BigEndianTooShort (nint 32): calls FailFast at System.Buffers.Binary.BinaryPrimitives::TooShort IL_0005 when v = 0 (0x0), s = 0 items [] [3426 ms]
+```
+
+A reason that starts with `skipped:`, such as `[ProveFails("skipped: a type test (Car)")]`,
+marks something the prover can't decide: the spec must be skipped for that reason.
+
+`[Prove]`, `[ProveFails]` and `Prove` are not in the SDK. Declare them in your own project;
+the prover knows them by name. The repository's
+[specs file](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/specs/Specs.cs)
+has the full declarations, with `Prove.UpTo`. The ones this page uses:
+
+```csharp no-sample
+sealed class ProveAttribute : Attribute;
+
+static class Prove
+{
+    public static void Assume(bool c) { }
+    public static void Invariant(bool condition) { }
+    public static void Decreases(long measure) { }
+}
+```
+
+### Reading a counterexample
+
+The inputs at the end of a message are written by their type:
+
+| Input | Shown as |
+|---|---|
+| a number | `v = 2147483648 (0x80000000)` |
+| a span or array | its length and first bytes, `s = 3 items [00 7F 00]` |
+| an object | its fields, `this = { Balance = 519, Limit = 262144 }` |
+| an enum | its name |
+| an object met in a field | its type and a number, `Link#1 = { Value = 0, Next = null }` |
+
+The problem is named in words ("returns false", "writes outside its memory", "breaks the
+Requires of Rates::RateFor"), with the method and IL offset where it happens.
+
+## Contracts across calls
+
+A method with `Requires` or `Ensures` is proved on its own, the way .NET's old Code Contracts
+checker did. Its callers never see its body. At a call:
+
+- its `Requires` must follow from what the caller knows, or the caller fails with "breaks the
+  Requires of X";
+- after the call, its `Ensures` are all the caller learns. Memory the method could write is
+  forgotten, unless the method and everything it calls write none.
+
+This chain is from the prover's own specs. A rate exists for levels 3 to 5, and every caller
+must make sure it passes one:
 
 ```csharp no-sample
 using System.Diagnostics.Contracts;
@@ -61,156 +427,11 @@ static class Rates
 }
 ```
 
-The calls are .NET's, with .NET's meaning:
+`Parse` checks the range before it calls `RateFor`, and is proved. A version that forgets
+the check fails, and so does one that checks one too far (`input <= 6`):
 
-| Call | Says |
-|---|---|
-| `Contract.Requires(c)` | the caller must make `c` true before the call |
-| `Contract.Ensures(c)` | the method makes `c` true when it returns |
-| `Contract.Result<T>()` | in an `Ensures`, the value the method returns |
-| `Contract.OldValue(x)` | in an `Ensures`, `x` as it was when the method started |
-| `Contract.Assert(c)` | `c` is true here |
-| `Contract.Assume(c)` | take `c` as true here (the checker doesn't try to prove it) |
-| `Contract.ForAll`, `Exists` | a condition over a range or a collection |
-| `Invariant`, `EnsuresOnThrow`, `ValueAtReturn`, `EndContractBlock`, `[Pure]`, `[ContractClass]` | there, as in .NET |
-
-`ContractFailureKind` and the contract attributes are there too. The `ContractFailed` event,
-`ContractFailedEventArgs` and `ContractHelper` aren't: only code the old rewriter wrote called them.
-
-## What a contract does when the program runs
-
-Every check is `[Conditional("CONTRACTS_FULL")]`, as in .NET, and `Assert` and `Assume` also
-`[Conditional("DEBUG")]`. Where the symbol isn't defined, the compiler drops the calls with their
-arguments, so a contract costs the program nothing. C# and F# both honour this. Define
-`CONTRACTS_FULL` in the build the prover reads, not in the program you ship.
-
-Where it is defined, the two differ:
-
-| | .NET 11 | here |
-|---|---|---|
-| `Requires`, `Assert`, `Assume` | `Requires` ends the process, true or not, unless the old Code Contracts rewriter ran; `Assert` and `Assume` check the condition | check the condition; false stops the program, as `Debug.Assert` does |
-| `Ensures`, `Invariant`, `EnsuresOnThrow` | end the process, true or not, without the rewriter | check nothing at run time; only the prover reads them |
-| `Result`, `OldValue`, `ValueAtReturn` | `default(T)` | `default(T)` |
-| `Requires<TException>` | not conditional: ends the process in every build | a compile error (`CS0619`) |
-| `ForAll`, `Exists` | ordinary methods | the same, with .NET's exceptions and messages |
-
-A false `Requires` stops the program with the expression, your message and where it was, as
-`samples/Guards.cs` checks:
-
-```text
-Contract.Requires failed: count > 0: the queue is empty
-  in ContractRequires at Guards.cs:877
-```
-
-Two things follow from the table. An `Ensures` that dereferences the result, such as
-`Contract.Result<string>().Length`, fails on null at run time where `CONTRACTS_FULL` is defined,
-since `Result` is `default`: keep such an `Ensures` to values, or define the symbol only for the
-prover. And `Contract.Requires<ArgumentException>(...)`, which would end every .NET run, doesn't
-build: use `Contract.Requires`, or check and throw yourself. A program built for .NET
-(`ZeroTarget=dotnet`) compiles against .NET's own `Contract` and gets .NET's behaviour; see
-[Build for .NET](../platforms/build-for-dotnet.html).
-
-`lib/` and zerocore are compiled once, without `CONTRACTS_FULL`, so a contract inside them never
-runs, not even in your program's Debug build. They keep their own checks, which stop the program
-whatever the build; a `Requires` there only adds something to prove.
-
-## Prove a property for every input
-
-The prover's unit is a spec: a static method marked `[Prove]` that returns `bool`. The prover runs
-the method's IL, and the IL of everything it calls, on symbolic arguments that stand for every
-value at once, and asks Z3 for arguments that make it:
-
-- return `false`;
-- fail a `Debug.Assert` or a `Contract.Assert`, in the spec or in anything it calls;
-- throw, or call `Environment.FailFast`;
-- divide by zero, or divide `MinValue` by -1;
-- shift by the width of the type or more;
-- index or slice a span or an array out of range;
-- read or write outside the memory a ref points into, including through `Unsafe.Add`,
-  `Unsafe.ReadUnaligned` and `MemoryMarshal.GetReference`, which nothing checks at run time.
-
-This one says that `BinaryPrimitives.WriteInt32BigEndian` writes exactly four bytes, for every span
-long enough and every value, and nothing outside the span:
-
-<!-- sample: scripts/prove/specs/Specs.cs prove-write -->
+<!-- sample: scripts/prove/specs/Contracts.cs rates-unchecked -->
 ```csharp
-// Writes exactly the four bytes, for every span that has room: no write
-// outside the span (Store is an unchecked Unsafe.WriteUnaligned).
-[Prove]
-static bool WriteInt32BigEndian(Span<byte> s, int v)
-{
-    Prove.Assume(s.Length >= 4);
-    BinaryPrimitives.WriteInt32BigEndian(s, v);
-    return BigEndian32(s) == v;
-}
-```
-
-`BigEndian32` is the reference, written the plain way, a byte at a time. That is the pattern: the
-plain version is the specification, and the clever one is what gets proved against it.
-
-`Prove.Assume(c)` limits the inputs, as a precondition: here, spans of four bytes or more. A span
-argument is any length and any contents, in memory of its own. A loop is unrolled, so a spec with a
-loop over a span bounds the length with `Prove.UpTo(span.Length, n)`, and the result then says
-"proved for spans up to n items": nothing longer is proved. Each instruction of a spec can run
-160 times at most; a loop that runs on past that is reported.
-
-A method marked `[ProveFails]` must fail instead, and with a reason, for that reason. These keep the
-prover honest: a mistake planted on purpose that the prover stops finding means the prover broke.
-A reason that starts with `skipped:`, such as `[ProveFails("skipped: a type test (Car)")]`, marks
-something the prover can't decide: the spec must be skipped for it, and is never proved.
-
-<!-- sample: scripts/prove/specs/Specs.cs prove-fails -->
-```csharp
-[ProveFails("calls FailFast")]
-static bool WriteInt32BigEndianTooShort(Span<byte> s, int v)
-{
-    Prove.Assume(s.Length < 4);
-    BinaryPrimitives.WriteInt32BigEndian(s, v);
-    return true;
-}
-```
-
-`[Prove]`, `[ProveFails]` and `Prove` are declared in the specs file itself; the prover knows them
-by name.
-
-### What a result looks like
-
-Each spec gets one line per native integer width it is proved for, 32 and 64 bits on the host:
-
-```text
-ok   WriteInt32BigEndian (nint 32): proved [458 ms]
-ok   WriteInt32BigEndian (nint 64): proved [41 ms]
-```
-
-Had the second spec above been marked `[Prove]` instead of `[ProveFails]`, its lines would name
-the failure and the inputs that cause it:
-
-```text
-FAIL WriteInt32BigEndianTooShort (nint 32): calls FailFast at System.Buffers.Binary.BinaryPrimitives::TooShort IL_0005 when v = 0 (0x0), s = 0 items [] [3426 ms]
-```
-
-The problem is one of the list above in words ("returns false", "writes outside its memory",
-"breaks the Requires of Rates::RateFor"), at the method and IL offset where it happens. The inputs
-are the counterexample: a number as `v = 2147483648 (0x80000000)`, a span as its length and first
-bytes, `s = 3 items [00 7F 00]`, an object as its fields, an enum by its name. A `[ProveFails]` spec
-that fails as it should prints `ok` and "fails, as it must:" before the problem.
-
-## Contracts across calls
-
-A method with `Requires` or `Ensures` is proved on its own, the way Code Contracts' checker did:
-its `Requires` are assumed at the start, and each return must make its `Ensures` true. Its callers
-never see its body. At a call:
-
-- its `Requires` must follow from what the caller knows, or the caller fails with "breaks the
-  Requires of X";
-- after the call, its `Ensures` are all the caller learns. Memory the method could write is
-  forgotten, unless the method and everything it calls write none.
-
-So a requirement moves up the calls until it reaches the code that reads the input. In the chain
-above, `Parse` checks the range before it calls `RateFor`, and is proved. A version that forgets
-the check fails, and so does one that checks one too far:
-
-```csharp no-sample
 // Forgets the check: input 6 reaches RateFor.
 [ProveFails("breaks the Requires of Rates::RateFor")]
 static int ParseUnchecked(int input)
@@ -218,7 +439,13 @@ static int ParseUnchecked(int input)
     Contract.Ensures(Contract.Result<int>() >= 0);
     return RateFor(input);
 }
+```
 
+A caller can't promise more than the contracts it calls give it, even when the body would
+allow it:
+
+<!-- sample: scripts/prove/specs/Contracts.cs rates-discounted -->
+```csharp
 // Promises more than RateFor does: RateFor(5) is 50. Only RateFor's
 // contract is known here, not its body.
 [ProveFails("breaks its Ensures")]
@@ -230,66 +457,37 @@ static int Discounted(int level)
 }
 ```
 
-Because a contract stands in for the body, a caller's proof is only as good as the contract. The
-prover proves every contract a proof relied on, and a proof that relied on one that fails is
-reported as "relies on the contract of X", not as proved. Give a method the `Ensures` its callers
-need, often the exact result (`Contract.Result<int>() == ...`).
-
-The prover checks `Contract.Assert` and assumes `Contract.Assume`. In a contract block both
-apply on entry, as `Requires` does. A proof that reaches an unsupported contract member
-reports the reason it was skipped.
+Because a contract stands in for the body, a caller's proof is only as good as the contract.
+The prover proves every contract a proof relied on. A proof that relied on one that fails is
+reported as "relies on the contract of X", not as proved. A proof that relied on contracts
+that hold says so: "proved (with the contracts of Account::Withdraw)".
 
 ## Objects, arrays, records and null
 
-Arrays of numbers are proved as spans are, and `new T[n]` is checked against a negative `n`. A
-struct is its bytes, and an object is memory of its own with its fields in order, so records work,
-C#'s and F#'s. An instance call is followed when nothing can override the method (not virtual, or
-sealed).
-
-A caller that uses a method's contract keeps what it knew of memory only when nothing the method
-runs writes memory. A virtual call counts as a write, unless nothing can override it or every
-override of a closed hierarchy (see below) reads only. A record's `o != null` is a null test,
-and doesn't count as a write when the record's fields are numbers, enums or strings.
-
-`Contract.OldValue` lets an `Ensures` speak of a field before and after:
-
-```csharp no-sample
-sealed class Account
-{
-    public int Balance;
-    public int Limit;  // how far below zero it may go
-
-    public void Withdraw(int amount)
-    {
-        Contract.Requires(amount > 0);
-        Contract.Requires(Limit >= 0 && Balance >= -Limit);
-        Contract.Requires(amount <= (long)Balance + Limit);
-        Contract.Ensures(Balance == Contract.OldValue(Balance) - amount);
-        Contract.Ensures(Limit == Contract.OldValue(Limit));
-        Contract.Ensures(Balance >= -Limit);
-        Balance -= amount;
-    }
-}
-```
-
-The `(long)` is there because the first version didn't have it: with `amount <= Balance + Limit` in
-`int`, the sum overflows for an account near `int.MaxValue`, and a caller that checks
-`rent <= a.Balance` before withdrawing still breaks the `Requires`. The prover found that with a
-concrete account; the fixed version is proved.
-
-An array or object argument can be null, so using one (a field, its length, an element, a call on
-it) fails with "... of null" unless the code or a `Requires` rules null out (`o != null`,
-`o is null`); the path that checked goes on knowing it. `this` is never null, so a call on an
-argument that may be null fails at the call ("calls Add of null"). A null array turned into a span
-is an empty span.
+- **Arrays of numbers** are proved as spans are. `new T[n]` fails for a negative `n` ("makes
+  an array of negative length") and for one longer than `Array.MaxLength`.
+- **A struct** is its bytes. **An object** is memory of its own with its fields in order, so
+  records work, C#'s and F#'s.
+- **An instance call** is followed when nothing can override the method (it is not virtual,
+  or it is sealed).
+- **Null.** An array or object argument can be null. Using one (a field, its length, an
+  element, a call on it) fails with "... of null" unless the code or a `Requires` rules null
+  out (`o != null`, `o is null`); the path that checked goes on knowing it. `this` is never
+  null, so a call on an argument that may be null fails at the call ("calls Add of null"). A
+  null array turned into a span is an empty span.
+- **Memory after a call.** A caller that uses a method's contract keeps what it knew of
+  memory only when nothing the method runs writes memory. A virtual call counts as a write,
+  unless nothing can override it or every override of a closed hierarchy (below) only reads.
+  A record's `o != null` is a null test, and doesn't count as a write when the record's
+  fields are numbers, enums or strings.
 
 ### Objects that hold objects
 
-A field can hold another object: a list's `Next`, an order's customer. Reading one gives null, an
-object the proof already knows (an input, one it read before, one the code made and stored), or one
-it hasn't seen yet. Code that needs to know which (a field read, a type test, a virtual call) is
-proved for each. So the prover finds the case a test rarely builds, a link that points back at its
-own node:
+A field can hold another object: a list's `Next`, an order's customer. Reading one gives
+null, an object the proof already knows (an input, one it read before, one the code made and
+stored), or one it hasn't seen yet. Code that needs to know which (a field read, a type test,
+a virtual call) is proved for each. So the prover finds the case a test rarely builds, a link
+that points back at its own node:
 
 ```csharp no-sample
 sealed class Link { public int Value; public Link Next; }
@@ -305,189 +503,370 @@ static bool WriteThroughNext(Link a)
 }
 ```
 
-The counterexample names the objects: `a = { Value = 0, Next = a }`. One the proof met in a field is
-shown by its type and a number, `Link#1 = { Value = 0, Next = null }`.
+The counterexample names the objects: `a = { Value = 0, Next = a }`.
 
-At most 4 objects of a type that the code didn't make are modelled. A path that needs a 5th fails
-with "reaches more Link objects than the 4 modelled". Nothing passes because of the limit, but a
-proof that walks a list it was given fails, because the list can be longer than that, or go round
-in a circle.
+At most 4 objects of a type that the code didn't make are modelled. A path that needs a 5th
+fails with "reaches more Link objects than the 4 modelled". Nothing passes because of the
+limit, but a proof that walks a list it was given fails, because the list can be longer than
+that, or go round in a circle.
+
+### Class hierarchies
 
 A hierarchy is closed when only its own assembly can derive from it: the type isn't visible
 outside it, or it has no public or protected constructor, and every class in it is sealed or
-closed too. An argument or a field of a closed type is one of its classes that aren't abstract, or
-null. Type tests (`is`, `as`, casts, F#'s `:?` and `:?>`) and virtual calls are then answered for
-each: the override of the object's own class runs, and a cast that can fail fails ("casts a Rect
-to Square"). A method with a contract can return an object; its callers learn what its `Ensures`
-say about it, not which object it is.
+closed too. An argument or a field of a closed type is one of its classes that aren't
+abstract, or null. Type tests (`is`, `as`, casts, F#'s `:?` and `:?>`) and virtual calls are
+then answered for each: the override of the object's own class runs, and a cast that can fail
+fails ("casts a Rect to Square"). A method with a contract can return an object; its callers
+learn what its `Ensures` say about it, not which object it is.
 
-An open hierarchy can have classes in assemblies the proof doesn't read. A type test or a virtual
-call that depends on the object's real class is skipped there.
+An open hierarchy can have classes in assemblies the proof doesn't read. A type test or a
+virtual call that depends on the object's real class is skipped there.
 
-With zerocore, the prover can also follow a call through an internal interface when it knows
-all the implementations. Public interfaces stay open. On .NET, dynamic casts and COM can
-supply implementations at runtime, so even internal interfaces stay open.
+The prover can also follow a call through an internal interface when it knows all the
+implementations, in a program built for the SDK's own runtime. Public interfaces stay open.
+On .NET, dynamic casts and COM can supply implementations at run time, so even internal
+interfaces stay open.
 
 ## In F#
 
-The same contracts work from F#: `[Conditional]` applies to F# calls too. The prover's F# specs
-define small inline wrappers, such as `let inline requires c = Contract.Requires c`, to keep the
-code short; being inline, they put the `Contract` call itself in the caller, so it is still dropped
-without `CONTRACTS_FULL`.
+The same contracts work from F#: `[Conditional]` applies to F# calls too, so they are dropped
+from builds without `CONTRACTS_FULL` (see [below](#what-a-contract-does-when-the-program-runs)).
+The prover's F# specs define small inline wrappers, such as
+`let inline requires c = Contract.Requires c`, to keep the code short. Being inline, they put
+the `Contract` call itself in the caller, so it is still dropped.
 
-The prover reads F#'s IL as it reads C#'s. In an F# assembly, arguments of F# types and arrays are
-taken as not null, since F# can't make them null (but with `Unchecked.defaultof`); a class marked
-`[<AllowNullLiteral>]` can be. A record field of an F# type isn't null either.
-
-## What it can't prove
-
-- **Unsupported operations.** These include arrays of objects and virtual calls that need an
-  unknown implementation. See [DotNetProve's support guide](https://github.com/OnurGumus/DotNetProve/blob/main/docs/support.md)
-  for the limits on strings, arrays, floating point and other types.
-- **Linked data passed in.** At most 4 objects of a type are modelled (above), so walking a list a
-  proof is given fails.
-- **Long loops.** Loops are unrolled up to 160 visits of each instruction, and loops over a span
-  need `Prove.UpTo`: what is proved for spans up to 9 items says nothing about longer ones.
-- **Hardware paths.** `IsSupported` of every hardware intrinsic is taken as false: what is proved is
-  the software path, the one the 8-, 16- and 32-bit targets run, not the `popcnt` the host uses.
-- **The rest of the program.** Only what a spec or a contract reaches is proved, and only against
-  what it says. A contract that says too little proves too little.
+The prover reads F#'s compiled code as it reads C#'s. In an F# assembly, arguments of F#
+types and arrays are taken as not null, since F# can't make them null (except with
+`Unchecked.defaultof`); a class marked `[<AllowNullLiteral>]` can be null. A record field of
+an F# type isn't null either.
 
 ## Check for exceptions with `NoThrow`
 
-The Zero SDK supplies `[NoThrow]` for C# methods and constructors and
-`[<NoThrow>]` for F# functions. Run DotNetProve separately to check that no
-modeled exception escapes on inputs allowed by the method's preconditions.
-For example, `100 / n` fails at `n = 0`. Returning zero when `n` is zero
-makes the division safe for every `int`.
+Mark a C# method or constructor `[NoThrow]`, or an F# function `[<NoThrow>]`, and DotNetProve
+checks that no exception it models escapes, for any input the method's `Requires` allow. The
+SDK supplies the attribute. For example, `100 / n` fails at `n = 0`. Returning zero when `n`
+is zero makes the division safe for every `int`.
 
-When the prover relies on a helper's contract, mark the helper too. The
-prover checks its promise separately. The proof excludes resource exhaustion
-and leaves unsupported exception handlers unresolved.
+- When the proof relies on a helper's contract, mark the helper too. The prover checks its
+  promise separately.
+- The proof doesn't cover running out of resources, and leaves exception handlers it can't
+  model unresolved.
+- The pinned DotNetProve 0.1.3 ignores `NoThrow`, `Throws` and `MustThrow`. Set
+  `DOTNET_PROVE_DLL` to a build of the prover that supports them (see
+  [Set up a project](#set-up-a-project)).
 
-The `dotnet` target can prove that a C# `catch` or F# `with` handler
-handles a modeled exception. Native Zero [does not run ordinary catch
-handlers](recover-from-errors.html), so DotNetProve skips these checks
-on ZeroCore. A proof on `dotnet` alone leaves native recovery unverified.
-
-The pinned DotNetProve 0.1.3 tool ignores `NoThrow`, `Throws` and `MustThrow`.
-Set `DOTNET_PROVE_DLL` to a build that supports them before running the
-examples below.
+On the `dotnet` target the prover can prove that a C# `catch` or F# `with` handler handles
+an exception. Programs built for the SDK's own runtime
+[don't run ordinary catch handlers](recover-from-errors.html), so DotNetProve skips these
+checks there. A proof on `dotnet` alone leaves native recovery unverified.
 
 ### Check recovery with `Catch.Run`
 
-With a prover build that understands [synchronous recovery](recover-from-errors.html),
-you can check code that catches an exception and returns a fallback. For
-example, `Catch.Run(() => 100 / divisor, out int result)` returns null on
-success. On a target that supports recovery, a zero divisor gives a
-`DivideByZeroException` and sets `result` to zero. If you use the `ref`
-overload, changes made before a throw survive.
+[`Catch.Run`](../../concepts/glossary.html#catch.run) is how a program built for the SDK's
+runtime [recovers from a throw](recover-from-errors.html). With a prover build that
+understands it, you can check code that catches an exception and returns a fallback.
+`Catch.Run(() => 100 / divisor, out int result)` returns null on success. On a target that
+supports recovery, a zero divisor gives a `DivideByZeroException` and sets `result` to zero.
+With the `ref` overload, changes made before a throw survive.
 
-Use `NoThrow` to check whether an exception escapes. Check the fallback
-value separately in a [Boolean spec](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#recovering-with-zero-catchrun).
+Use `NoThrow` to check whether an exception escapes. Check the fallback value separately in a
+[Boolean spec](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#recovering-with-zero-catchrun).
 Throwing the returned error again makes it visible to the caller.
 
-Run the proof on each target. On WebAssembly, SDK 0.25.0 and earlier
-end the program when the callback throws. The repository build supports
-[recovery](recover-from-errors.html) on hosts with WebAssembly exception
-handling. The prover reads this capability from the selected core library.
-Raw WebAssembly traps still escape.
-The prover leaves potential processor faults on UEFI unresolved. It
-requires a known synchronous callback and scalar state or results.
-The check leaves deferred cleanup unresolved.
+Run the proof for each target. What it covers:
+
+- On WebAssembly, SDK 0.25.0 and earlier end the program when the callback throws. The
+  repository build supports recovery on hosts with WebAssembly exception handling, and the
+  prover reads this from the target's core library. Raw WebAssembly traps still escape.
+- On UEFI, possible processor faults are left unresolved.
+- The callback must be known and synchronous, and its state and result plain values.
+- Deferred cleanup is left unresolved.
 
 ### Check recovery with `Catch.RunAsync`
 
-Use a [Boolean task spec](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#awaiting-zero-catchrunasync)
-and await `Catch.RunAsync` directly. Check both a callback that throws
-before returning a task and one that throws after `Task.Yield()`.
-The prover follows a single chain of known tasks in C# or Zero F#.
-A synchronous wrapper that reads the result immediately can also check
-whether throwing the returned error again violates `NoThrow`.
-
-A completed task can succeed on WebAssembly. A callback that needs to
-suspend fails at the first suspension, even if its next step would return
-normally.
+Use a
+[Boolean task spec](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#awaiting-zero-catchrunasync)
+and await `Catch.RunAsync` directly. Check both a callback that throws before returning a
+task and one that throws after `Task.Yield()`. The prover follows a single chain of known
+tasks in C# or F#. A synchronous wrapper that reads the result at once can also check whether
+throwing the returned error again breaks `NoThrow`.
 
 For [cancellation](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-cancellation),
-pass a Boolean input to `new CancellationToken(cancel)` and check both
-outcomes of `ThrowIfCancellationRequested()`. A requested token throws
-`OperationCanceledException`.
+pass a Boolean input to `new CancellationToken(cancel)` and check both outcomes of
+`ThrowIfCancellationRequested()`. A requested token throws `OperationCanceledException`.
 
-Returning `Task.FromCanceled(new CancellationToken(true))` from the
-callback lets `Catch.RunAsync` read a `TaskCanceledException` even on
-WebAssembly. Awaiting that task inside the callback throws, so recovery
-requires a runtime that supports it. Use the exact exception type if a wrapper
-rethrows the error. The proof leaves live cancellation sources, timers,
-registrations, overlapping tasks and scheduling unresolved.
+- On WebAssembly a completed task can succeed. A callback that needs to suspend fails at the
+  first suspension, even if its next step would return normally.
+- Returning `Task.FromCanceled(new CancellationToken(true))` from the callback lets
+  `Catch.RunAsync` read a `TaskCanceledException`, even on WebAssembly. Awaiting that task
+  inside the callback throws, so that needs a runtime with recovery.
+- Use the exact exception type if a wrapper throws the error again.
+- Live cancellation sources, timers, registrations, overlapping tasks and scheduling are left
+  unresolved.
 
 ## Limit the exceptions that can escape
 
-Use `[Throws(typeof(ArgumentNullException))]` in C# or
-`[<Throws(typeof<ArgumentNullException>)>]` in F# to permit normal returns and
-one exact exception type. Repeat the attribute for each additional type.
-DotNetProve executes the guard when checking the list.
+`[Throws(typeof(ArgumentNullException))]` in C#, or
+`[<Throws(typeof<ArgumentNullException>)>]` in F#, allows normal returns and that one exact
+exception type. Repeat the attribute for each other type. The prover runs the method's own
+argument checks when it checks the list.
 
-Run **DotNetProve: Discover Contracts** in VS Code with a build that supports
-exception discovery. For an unannotated method the extension can offer
-`NoThrow` or a `Throws` list when the selected targets agree. Review all
-the types together. For example, signed integer division can fail on a zero
-divisor or when dividing the minimum integer by −1. Select the complete
-list to check the edit across the project's targets.
+`Initial` above throws `ArgumentNullException` for null and `ArgumentException` for an empty
+name, and returns the first character otherwise. This spec calls it with any string, null
+included:
 
-The `InitialExceptions` spec calls `GuardedNames.Initial` with any string,
-including null. It permits `ArgumentNullException` for null and
-`ArgumentException` for an empty name. The helper returns the first
-character for a nonempty name. Removing `ArgumentException` from the list
-gives the empty string as a counterexample.
-
-```bash
-scripts/prove/check.sh InitialExceptions
+<!-- sample: scripts/prove/specs/Contracts.cs guard-throws -->
+```csharp
+[Throws(typeof(ArgumentNullException)), Throws(typeof(ArgumentException))]
+static char InitialExceptions(string? name) => Initial(name);
 ```
+
+Removing `ArgumentException` from the list gives the empty string as a counterexample.
+
+The DotNetProve extension for VS Code can suggest the list: run **DotNetProve: Discover
+Contracts** with a prover build that supports exception discovery. For a method with no such
+attribute it can offer `NoThrow` or a `Throws` list when the selected targets agree. Review
+all the types together. Signed integer division, for example, can fail on a zero divisor or
+when dividing the smallest integer by -1. Select the complete list to check the edit across
+the project's targets.
 
 ## Check which exception an invalid input triggers
 
-Use `[MustThrow(typeof(ArgumentNullException))]` in C# or
-`[<MustThrow(typeof<ArgumentNullException>)>]` in F# to check that every
-allowed input throws exactly that type. A normal return, a different
-exception or a call to `FailFast` fails the check. DotNetProve checks
-the compiled IL. A native Zero program may terminate on a throw.
+`[MustThrow(typeof(ArgumentNullException))]` in C#, or
+`[<MustThrow(typeof<ArgumentNullException>)>]` in F#, checks that every allowed input throws
+exactly that type. A normal return, a different exception or a call to `FailFast` fails the
+check. The prover checks the compiled code; a native program may end on a throw instead.
 
-The `ClearRejectsNull` spec calls `Array.Clear(null!, index, length)`
-with every pair of `int` values. Even a negative index must produce
-`ArgumentNullException` because the null check comes first.
+The prover's `ClearRejectsNull` spec calls `Array.Clear(null!, index, length)` with every pair
+of `int` values. Even a negative index must give `ArgumentNullException`, because the null
+check comes first.
 
-```bash
-scripts/prove/check.sh ClearRejectsNull
+<a id="check-row-lifetimes"></a>
+
+## Check row lifetimes with `NoEscape`
+
+A database reader can allocate a string for each row in an
+[object scope](../../concepts/glossary.html#object-scope), and free it when the scope closes.
+If a helper saves the string in a static field, the field points to freed memory after that.
+Mark the method that opens the scope **`[NoEscape]`** and run DotNetProve on the compiled
+assembly. It follows supported helper calls without needing a database. The attribute comes
+with the arena library. An ordinary SDK build leaves the check to you.
+
+A length can leave the scope directly. To keep a string, call `CopyOut` while the scope is
+live. Here `Name(reader)` calls `reader.GetString(0)`. The copy belongs to the previous
+allocator, which must outlive the row and use storage outside the region being freed.
+
+<!-- sample: scripts/prove/rows/Rows.cs row-copy -->
+```csharp
+[NoEscape]
+static string ArenaRowCopy(Arena arena, DbDataReader reader)
+{
+    // SAFETY: the previous allocator outlives this row.
+    unsafe
+    {
+        using var row = arena.OpenObjectScope();
+        return row.CopyOut(Name(reader));
+    }
+}
 ```
 
-## Check the size of a joined path
+<div class="fs-alt"></div>
 
-`Path.Join` allocates one string for up to three parts. The length calculation
-must include the separators it inserts and reject lengths that would overflow.
-`PathBounds.JoinedLength` requires nonnegative lengths and promises the exact
-length or `-1` if the string would be too long. `PathJoinFits` checks two
-successive calls against a 64-bit sum for every nonnegative combination of
-three `int` lengths and both separator decisions. It also verifies that the
-calculation allocates nothing. Both methods carry `[NoThrow]` so the prover
-can check for exceptions across the calls.
-
-```bash
-scripts/prove/check.sh PathJoinFits
+<!-- sample: scripts/prove/rows/Rows.fs row-copy -->
+```fsharp no-check reason="compiled against ZeroCSharp.Data and checked with DotNetProve"
+[<NoEscape; Safety "Only the copy leaves the row scope">]
+let keepCopy (arena: Arena) (reader: DbDataReader) =
+    use row = arena.OpenObjectScope()
+    row.CopyOut(reader.GetString(0))
 ```
 
-## Prove the optional libraries' size checks
+Run it as in [Set up a project](#set-up-a-project), with `--only ArenaRowCopy`, and `--ref`
+for each library that holds a helper. The results:
 
-A ZIP writer can start at a position supplied by a stream. Adding the next
-write's byte count to a position near `long.MaxValue` can wrap to a negative
-number and pass a naive upper-bound check. `ZipUncheckedEnd` keeps that
-mistake as a counterexample. The writer now compares the position with the
-space left before the ZIP64 marker.
+| Result | Means |
+|---|---|
+| **Proved** | no modelled reference outlives the scope on normal paths. Allocations inside the scope are allowed; [NoAlloc](check-at-build-time.html) checks that instead. |
+| **Possible escape or use after disposal** | a path may return, store or use a reference beyond its lifetime. Look at the named method. The check rejects every field and array store, even when the destination is short-lived too. |
+| **Skipped** | the method is not checked. Missing helper bodies, nested scopes and async state machines can prevent it. |
 
-The [optional packages](../libraries/optional-libraries.html) keep their size
-checks in `*.Contracts.cs`. The proof project compiles those same files with
-`CONTRACTS_FULL`. A normal package build drops the contract calls and keeps
-the runtime guards.
+Keep the `unsafe` block and the [run-time checks](../memory/catch-arena-mistakes.html). The
+proof relies on the
+[modelled APIs](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-arena-lifetimes)
+and leaves out exception paths and native buffering.
+
+## What it can and can't prove
+
+What a contract or a spec fails on, for some input:
+
+| Fails when the code can | Message, in part |
+|---|---|
+| break a `Requires`, `Ensures` or invariant | "breaks the Requires of X", "breaks its Ensures", "breaks the invariant of X" |
+| return `false` from a spec | "returns false" |
+| fail a `Debug.Assert` or `Contract.Assert`, in the spec or in anything it calls | "fails a Contract.Assert" |
+| throw, or call `Environment.FailFast` | "calls FailFast" |
+| divide by zero, or divide `MinValue` by -1 | |
+| shift by the width of the type or more | |
+| index or slice a span or an array out of range | "reads an array out of range" |
+| read or write outside the memory a ref points into, also through `Unsafe.Add`, `Unsafe.ReadUnaligned` and `MemoryMarshal.GetReference`, which nothing checks at run time | "reads outside its memory", "writes outside its memory" |
+| use null | "calls Add of null" |
+| make an array of negative length | "makes an array of negative length" |
+
+What it can't prove:
+
+| Limit | What happens |
+|---|---|
+| Unsupported operations, such as arrays of objects and virtual calls that need an unknown implementation | the method is skipped with the reason. [DotNetProve's support guide](https://github.com/OnurGumus/DotNetProve/blob/main/docs/support.md) lists the limits on strings, arrays, floating point and other types. |
+| Linked data passed in | at most 4 objects of a type are modelled, so walking a list the proof is given fails |
+| Long loops without an invariant | a loop is unrolled; each instruction can run 160 times at most, and a loop that runs past that is reported. A loop over a span needs `Prove.UpTo(span.Length, n)`, and the result then says "proved for spans up to n items": nothing longer is proved. |
+| Hardware paths | `IsSupported` of every hardware intrinsic is taken as false, so what is proved is the software path (the one 8-, 16- and 32-bit targets run), not the `popcnt` the host uses |
+| Open class hierarchies, public interfaces | a type test or virtual call that depends on the real class is skipped |
+| The rest of the program | only what a spec or a contract reaches is proved, and only against what it says. A contract that says too little proves too little. |
+
+## Set up a project
+
+The prover is the NuGet tool
+[DotNetProve 0.1.3](https://www.nuget.org/packages/DotNetProve/0.1.3); its packages for
+Windows, macOS and Linux, on x64 and Arm64, include the Z3 solver it asks. You need no global
+install. A tool manifest in `.config/dotnet-tools.json` pins it, as the TodoMvc template's
+does:
+
+```json
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "dotnetprove": {
+      "version": "0.1.3",
+      "commands": ["dotnet-prove"],
+      "rollForward": false
+    }
+  }
+}
+```
+
+`dotnet tool restore` installs it.
+
+**Build what the prover reads.** Contracts are dropped unless `CONTRACTS_FULL` is defined, so
+build a separate configuration with it, as a library:
+
+```bash
+ref=$(dotnet build MyApp.csproj -c Proof -t:Build -v:q -p:OutputType=Library \
+    -p:Optimize=true -p:DefineConstants=CONTRACTS_FULL -getProperty:ZeroRefDir)
+```
+
+The DLL lands in `bin/Proof/zero03/`. `-getProperty:ZeroRefDir` prints the folder of the
+SDK's reference libraries, which the prover needs.
+
+**Run the prover** on the DLL:
+
+```bash
+dotnet tool run dotnet-prove -- --no-neighbours --widths 32,64 \
+    --corelib "$ref/System.Private.CoreLib.dll" --ref "$ref/BflatLib.dll" \
+    bin/Proof/zero03/MyApp.dll
+```
+
+| Option | Does |
+|---|---|
+| `--corelib` | the core library the program is built against |
+| `--ref a.dll` | another assembly to read: the SDK library (`BflatLib.dll`), and each optional package the code calls, such as `bin/Proof/zero03/ZeroCSharp.Http.dll` |
+| `--no-neighbours` | read only what you name, not every DLL beside the input |
+| `--widths 32,64` | check with 32-bit and 64-bit native integers; the default is the host's only |
+| `--only Name` | check one method and the contracts it relies on |
+| `--timeout s` | seconds Z3 gets per question, 300 by default |
+| `--report msbuild` | print each problem as a compiler error at its source line |
+
+For F#, pass `--corelib "$ref/fsharp/System.Runtime.dll"` and add
+`--ref "$ref/fsharp/FSharp.Core.dll"` before the `BflatLib.dll` reference.
+
+With `--report msbuild` a problem shows in the editor at its line: a broken invariant or
+`Ensures` at its own line, a broken `Requires` at the call. From the prover's tests:
+
+```text
+tests/diagnostics/Failures.cs(51,38): error PROVE001: CallsBadly (nint 64): breaks the Requires of D::Half at D::CallsBadly IL_0003 when x = 0 (0x0)
+```
+
+To try another build of the prover, set `DOTNET_PROVE_DLL` to the path of its
+`DotNetProve.dll`. For a build without a bundled solver, put `z3` on `PATH` or set `Z3` to its
+path. `Z3` also overrides the bundled solver.
+
+The `prove.sh` of a project made from the TodoMvc template runs these steps for its
+client and server; see [TodoMvc](../web/todomvc.html).
+
+## The Contract calls
+
+The calls are .NET's, with .NET's meaning:
+
+| Call | Says |
+|---|---|
+| `Contract.Requires(c)` | the caller must make `c` true before the call |
+| `Contract.Ensures(c)` | the method makes `c` true when it returns |
+| `Contract.Result<T>()` | in an `Ensures`, the value the method returns |
+| `Contract.OldValue(x)` | in an `Ensures`, `x` as it was when the method started |
+| `Contract.Invariant(c)` | in a `[ContractInvariantMethod]`, `c` is true of the object between calls |
+| `Contract.Assert(c)` | `c` is true here |
+| `Contract.Assume(c)` | take `c` as true here (the checker doesn't try to prove it) |
+| `Contract.ForAll`, `Exists` | a condition over a range or a collection |
+| `EnsuresOnThrow`, `ValueAtReturn`, `EndContractBlock`, `[Pure]`, `[ContractClass]` | there, as in .NET |
+
+`ContractFailureKind` and the contract attributes are there too. The `ContractFailed` event,
+`ContractFailedEventArgs` and `ContractHelper` aren't: only code the old rewriter wrote called
+them. A proof that reaches a contract member the prover doesn't support reports why it was
+skipped.
+
+## What a contract does when the program runs
+
+Every check is `[Conditional("CONTRACTS_FULL")]`, as in .NET, and `Assert` and `Assume` are
+also `[Conditional("DEBUG")]`. Where the symbol isn't defined, the compiler drops the calls
+with their arguments, so a contract costs the program nothing. C# and F# both honour this.
+Define `CONTRACTS_FULL` in the build the prover reads, not in the program you ship.
+
+Where it is defined, .NET and the SDK differ:
+
+| | .NET 11 | the SDK |
+|---|---|---|
+| `Requires`, `Assert`, `Assume` | `Requires` ends the process, true or not, unless the old Code Contracts rewriter ran; `Assert` and `Assume` check the condition | check the condition; false stops the program, as `Debug.Assert` does |
+| `Ensures`, `Invariant`, `EnsuresOnThrow` | end the process, true or not, without the rewriter | check nothing at run time; only the prover reads them |
+| `Result`, `OldValue`, `ValueAtReturn` | `default(T)` | `default(T)` |
+| `Requires<TException>` | not conditional: ends the process in every build | a compile error (`CS0619`) |
+| `ForAll`, `Exists` | ordinary methods | the same, with .NET's exceptions and messages |
+
+A false `Requires` stops the program with the expression, your message and where it was:
+
+```text
+Contract.Requires failed: count > 0: the queue is empty
+  in ContractRequires at Guards.cs:963
+```
+
+Two things follow from the table:
+
+- An `Ensures` that dereferences the result, such as `Contract.Result<string>().Length`,
+  fails on null at run time where `CONTRACTS_FULL` is defined, since `Result` is `default`.
+  Keep such an `Ensures` to values, or define the symbol only for the prover.
+- `Contract.Requires<ArgumentException>(...)`, which would end every .NET run, doesn't build.
+  Use `Contract.Requires`, or check and throw yourself.
+
+A program built for .NET ([`ZeroTarget=dotnet`](../../concepts/glossary.html#zerotargetdotnet))
+compiles against .NET's own `Contract` and gets .NET's behaviour; see
+[Build for .NET](../platforms/build-for-dotnet.html).
+
+The SDK's own library is compiled once, without `CONTRACTS_FULL`, so a contract inside it
+never runs, not even in your program's Debug build. The library keeps its own checks, which
+stop the program whatever the build; a `Requires` there only adds something to prove.
+
+<a id="prove-the-optional-libraries-size-checks"></a>
+
+## What the library's proofs cover
+
+The library's size and overflow checks are proved with contracts in the repository. A ZIP
+writer, for example, can start at a position supplied by a stream. Adding the next write's
+byte count to a position near `long.MaxValue` can wrap to a negative number and pass a naive
+upper-bound check. The writer instead compares the position with the space left before the
+ZIP64 marker, and the proof checks that.
+
+The [optional packages](../libraries/optional-libraries.html) keep their size checks in
+`*.Contracts.cs` files. The proof compiles those same files with `CONTRACTS_FULL`; a normal
+package build drops the contract calls and keeps the run-time guards.
 
 | Spec | What follows from the contract |
 |---|---|
@@ -517,101 +896,28 @@ the runtime guards.
 | `ChunkReuse` | A payload read alone cannot enable reuse. A completed upload permits reuse only if the connection is persistent and the server is running. |
 | `ChunkRoundTrip` | Decoding one emitted hexadecimal digit recovers the chunk size or rejects it above the remaining budget. Each nonzero size shrinks as digits are emitted. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
+| `PathJoinFits` | `Path.Join`'s length calculation, which allocates one string for up to three parts, counts the separators it inserts and rejects lengths that would overflow. Checked against a 64-bit sum for every nonnegative combination of three `int` lengths and both separator decisions, and it allocates nothing. |
 
-These proofs check arithmetic and ownership flags in the runtime helpers.
-The SDK tests exercise actual buffer lifetimes, pool returns and request
-boundaries on a TCP connection.
+These proofs check arithmetic and ownership flags in the run-time helpers. The SDK's tests
+exercise the real buffer lifetimes, pool returns and request boundaries on a TCP connection,
+and [transactions](../libraries/databases.html) on separate connections against the native
+database engines.
 
 The [HTTP server](../network/serve-http.html) marks its numeric checks
-`[Pure, NoAlloc, NoLock]`. DotNetProve verifies purity and allocation freedom
-along with the contracts. The SDK [checks for allocations and waits](check-at-build-time.html)
-when packing the library. `RequestLengthUnchecked` requires a counterexample
-to the version that multiplies first and checks the result afterwards.
+`[Pure, NoAlloc, NoLock]`. DotNetProve checks purity and that they allocate nothing, along
+with the contracts. The SDK also [checks for allocations and waits](check-at-build-time.html)
+when the library is packed.
 
-The database specs cover the managed checks. The SDK tests exercise
-[transactions](../libraries/databases.html) on separate connections to
-verify the behavior of the native engines.
+For the checks that run in every build, without Z3, see
+[Let the build check your code](check-at-build-time.html).
 
-<a id="check-row-lifetimes"></a>
+## In the zero-csharp repository
 
-## Check row lifetimes with `NoEscape`
+This section is for people working on zero-csharp itself, with a clone of the repository.
 
-A database reader can allocate a string for each row. If a helper saves the
-string in a static field, the field points to freed memory after the row's
-object scope closes. Mark the method that opens the scope with **`[NoEscape]`**
-and run DotNetProve on the compiled assembly. It follows supported helper calls
-without needing a database. The attribute comes with the arena library.
-An ordinary SDK build leaves the check to you.
+<a id="run-it"></a>
 
-A length can leave the scope directly. To keep a string, call `CopyOut` while
-the scope is live. Here `Name(reader)` calls `reader.GetString(0)`. The copy
-belongs to the previous allocator, which must outlive the row and use storage
-outside the region being freed.
-
-<!-- sample: scripts/prove/rows/Rows.cs row-copy -->
-```csharp
-[NoEscape]
-static string ArenaRowCopy(Arena arena, DbDataReader reader)
-{
-    // SAFETY: the previous allocator outlives this row.
-    unsafe
-    {
-        using var row = arena.OpenObjectScope();
-        return row.CopyOut(Name(reader));
-    }
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: scripts/prove/rows/Rows.fs row-copy -->
-```fsharp no-check reason="compiled against ZeroCSharp.Data and checked with DotNetProve"
-[<NoEscape; Safety "Only the copy leaves the row scope">]
-let keepCopy (arena: Arena) (reader: DbDataReader) =
-    use row = arena.OpenObjectScope()
-    row.CopyOut(reader.GetString(0))
-```
-
-Run the [row examples](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/rows/Rows.cs)
-from the repository root with the .NET 11 SDK. Each command checks both 32-bit and
-64-bit native integers.
-
-```bash
-PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowLengths
-PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowCopy
-PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowEscape
-PROVE_VARIANTS=fsharp scripts/prove/check.sh keepCopy
-```
-
-The length and copy examples must be proved. `ArenaRowEscape` deliberately
-passes the row string to `Retain`, which saves it in a static field. The script succeeds only if the
-checker identifies that store on both widths.
-
-For your own assembly, run the following from `scripts/prove`. Replace the paths
-and method name with yours. Supply implementation assemblies from the same
-build, adding `--ref` for each library containing a helper.
-
-```bash
-dotnet tool restore
-dotnet tool run dotnet-prove -- --corelib /path/to/System.Private.CoreLib.dll \
-    --ref /path/to/BflatLib.dll --only ArenaRowCopy /path/to/YourLibrary.dll
-```
-
-- **Proved** covers modeled references on normal paths. It allows allocations
-  inside the scope. [NoAlloc](check-at-build-time.html) checks a different
-  requirement.
-- **Possible escape or use after disposal** means a path may return, store or
-  use a reference beyond its lifetime. Inspect the named method. The check
-  conservatively rejects field and array stores even when the destination
-  is also short-lived.
-- **Skipped** leaves the method unverified. Missing helper bodies, nested
-  scopes and async state machines can prevent analysis.
-
-Keep the unsafe block and [runtime checks](../memory/catch-arena-mistakes.html).
-The proof relies on the [modeled APIs](https://github.com/OnurGumus/DotNetProve/blob/main/docs/specs.md#checking-arena-lifetimes)
-and excludes exception paths and native buffering.
-
-## Run it
+### Run the repository's proofs
 
 ```bash
 scripts/prove/check.sh                       # every spec, every build
@@ -621,27 +927,71 @@ PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 PROVE_VARIANTS=host scripts/prove/check.sh PipeRetainedBytes
 ```
 
-Use the .NET 11 SDK. The script restores [DotNetProve 0.1.3](https://www.nuget.org/packages/DotNetProve/0.1.3)
-from NuGet using `scripts/prove/.config/dotnet-tools.json`. Local runs and CI use the
-same version. The Windows, macOS and Linux packages for x64 and Arm64 include Z3.
-You can run the checks without a global tool installation or a DotNetProve checkout.
+Use the .NET 11 SDK. The script restores DotNetProve 0.1.3 from NuGet using
+`scripts/prove/.config/dotnet-tools.json`; local runs and CI use the same version, and need no
+global install or DotNetProve checkout. `DOTNET_PROVE_DLL` and `Z3` work as in
+[Set up a project](#set-up-a-project).
 
-To try a local build, set `DOTNET_PROVE_DLL` to the path of its `DotNetProve.dll`.
-This skips the tool restore. For a build without a bundled solver, put `z3` on
-`PATH` or set `Z3` to its path. `Z3` also overrides the bundled solver.
+zerocore is built once per way `build.sh` builds it, because the fallbacks live under
+`#if WASM`, `C64` and the rest: `host` (with 32- and 64-bit native integers), `llp64`, `wasm`,
+`dos`, `c64`, `arm`, `cx16`, and `fsharp` for the F# specs.
 
-zerocore is built once per way
-`build.sh` builds it, because the fallbacks live under `#if WASM`, `C64` and the rest: `host` (with
-32- and 64-bit native integers), `llp64`, `wasm`, `dos`, `c64`, `arm`, `cx16`, and `fsharp` for the
-F# specs. `PROVE_VARIANTS` picks some of them, a spec name as the argument picks one spec (and the
-contracts it relies on), and `PROVE_TIMEOUT` sets the seconds Z3 gets per question (300 by default;
-out of time counts as a failure). An unexpected failure or skip exits with code 1.
+| Setting | Does |
+|---|---|
+| `PROVE_VARIANTS` | picks some of those builds |
+| a spec name as the argument | picks one spec, and the contracts it relies on |
+| `PROVE_TIMEOUT` | seconds Z3 gets per question, 300 by default; out of time counts as a failure |
 
-CI runs the same script for each variant. Add your own specs to `scripts/prove/specs/` (C#)
-or `scripts/prove/specs-fs/` (F#). The script builds them against zerocore with
-`CONTRACTS_FULL` defined. It selects the target's zerocore with `--corelib`, supplies
-the F# dependencies with `--ref` and uses `--no-neighbours` to keep unrelated assemblies
-out of the proof.
+An unexpected failure or skip exits with code 1. CI runs the same script for each variant.
 
-For the checks that run in every build, without Z3, see
-[Let the build check your code](check-at-build-time.html).
+Add specs to `scripts/prove/specs/` (C#) or `scripts/prove/specs-fs/` (F#). The script builds
+them against zerocore with `CONTRACTS_FULL` defined. It selects the target's zerocore with
+`--corelib`, supplies the F# dependencies with `--ref` and uses `--no-neighbours` to keep
+unrelated assemblies out of the proof. `[ProveFails]` specs keep the prover honest: a mistake
+planted on purpose that the prover stops finding means the prover broke.
+
+### The specs this page names
+
+| Command | Checks |
+|---|---|
+| `scripts/prove/check.sh InitialExceptions` | the `Throws` list of `Initial`; removing `ArgumentException` gives the empty string |
+| `scripts/prove/check.sh ClearRejectsNull` | `Array.Clear(null!, ...)` throws `ArgumentNullException` for every index and length |
+| `scripts/prove/check.sh PathJoinFits` | `PathBounds.JoinedLength` (nonnegative lengths in, the exact length or `-1` out), over two calls; both carry `[NoThrow]` so exceptions are checked across the calls |
+
+`ZipUncheckedEnd` keeps the ZIP writer's old overflow as a counterexample, and
+`RequestLengthUnchecked` requires one for the version that multiplies first and checks the
+result afterwards.
+
+### Row lifetime examples
+
+Run the [row examples](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/rows/Rows.cs)
+from the repository root with the .NET 11 SDK. Each command checks both 32-bit and 64-bit
+native integers.
+
+```bash
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowLengths
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowCopy
+PROVE_VARIANTS=host scripts/prove/check.sh ArenaRowEscape
+PROVE_VARIANTS=fsharp scripts/prove/check.sh keepCopy
+```
+
+The length and copy examples must be proved. `ArenaRowEscape` passes the row string to
+`Retain`, which saves it in a static field, on purpose. The script succeeds only if the
+checker finds that store on both widths.
+
+To check another assembly with the repository's pinned tool, run this from `scripts/prove`,
+with your paths and method name. Supply implementation assemblies from the same build, adding
+`--ref` for each library that holds a helper.
+
+```bash
+dotnet tool restore
+dotnet tool run dotnet-prove -- --corelib /path/to/System.Private.CoreLib.dll \
+    --ref /path/to/BflatLib.dll --only ArenaRowCopy /path/to/YourLibrary.dll
+```
+
+### Where the examples come from
+
+The `Rates` and `GuardedNames` examples are in `scripts/prove/specs/Contracts.cs`. The
+`Account`, `Half`, `CountTo` examples and their messages come from DotNetProve's own tests
+(`tests/csharp/Account.cs`, `Loops.cs`, `tests/diagnostics/Failures.cs`), where the failing
+methods carry `[ProveFails]`.
