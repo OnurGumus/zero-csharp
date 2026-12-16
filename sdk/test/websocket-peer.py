@@ -48,9 +48,21 @@ def exchange(conn, address, mode, selection):
         accept = hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest()
         # The upgrade reader may already hold the first frame.
         first = b'\x82\x80abcd' if mode == 'masked' else b'\x89\x02hi'
+        if mode == 'duplex':
+            first = b''
         conn.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\n'
                      b'Connection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: ' +
                      base64.b64encode(accept) + b'\r\n' + selection + b'\r\n' + first)
+        if mode == 'duplex':
+            size = 8 * 1024 * 1024
+            conn.sendall(b'\x82\x7f' + size.to_bytes(8, 'big') + bytes(size))
+            assert stream.read(2) == b'\x82\xff'
+            assert int.from_bytes(stream.read(8), 'big') == size
+            mask = stream.read(4)
+            assert stream.read(size) == mask * (size // 4)
+            assert frame(stream) == (0x88, b'\x03\xe8')
+            conn.sendall(b'\x88\x02\x03\xe8')
+            return
         if mode == 'reject':
             return
         if mode == 'masked':
@@ -105,6 +117,7 @@ if __name__ == '__main__':
         create_certificate()
         test(exe, False)
         test(exe, True)
+        test(exe, True, 'duplex')
         test(exe, False, 'masked')
         header = b'Sec-WebSocket-Protocol: '
         test(exe, False, 'protocol', header + b'ECHO.V1\r\n')

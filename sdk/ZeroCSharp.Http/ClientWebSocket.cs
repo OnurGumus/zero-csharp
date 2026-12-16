@@ -96,7 +96,7 @@ public sealed class ClientWebSocket : WebSocket
     {
         using var home = _home.Enter();
         var registration = token.Register(s_cancel, this);
-        var error = Catch.Run(() => Open(endpoint));
+        var error = Catch.Run(() => Open(endpoint, token));
         registration.Dispose();
         if (error == null) return;
         Initial = WebSocketState.Closed;
@@ -110,10 +110,10 @@ public sealed class ClientWebSocket : WebSocket
         if (State != WebSocketState.Connecting) throw new OperationCanceledException();
     }
 
-    void Open(Endpoint endpoint)
+    void Open(Endpoint endpoint, CancellationToken token)
     {
         CheckConnecting();
-        var addresses = Dns.GetHostAddresses(endpoint.Host);
+        var addresses = Dns.GetHostAddressesAsync(endpoint.Host, token).GetAwaiter().GetResult();
         SocketError failure = SocketError.HostNotFound;
         foreach (var address in addresses)
         {
@@ -206,8 +206,24 @@ public sealed class ClientWebSocket : WebSocket
 
     // Every frame, including a pong or close, gets its own random mask.
     // Keep the caller's memory immutable and carry the phase across writes.
-    internal override async Task WritePacket(byte[] header, int size, ReadOnlyMemory<byte> data,
-        CancellationToken token)
+    internal override Task WritePacket(byte[] header, int size, ReadOnlyMemory<byte> data,
+        CancellationToken token) =>
+        _tls == null ? WriteMasked(header, size, data, token) : WriteTls(header, size, data, token);
+
+    // SslStream.WriteAsync calls synchronous Write. Run the entire frame
+    // on one fiber so the caller can start receiving before the peer reads.
+    // WriteFrame keeps the gate until this worker finishes.
+    Task WriteTls(byte[] header, int size, ReadOnlyMemory<byte> data, CancellationToken token)
+    {
+        var home = CollectionHome.Here();
+        return Task.Run(() =>
+        {
+            using var scope = home.Enter();
+            return WriteMasked(header, size, data, token);
+        }, token);
+    }
+
+    async Task WriteMasked(byte[] header, int size, ReadOnlyMemory<byte> data, CancellationToken token)
     {
         header[1] |= 128;
         RandomNumberGenerator.Fill(header.AsSpan(size, 4));

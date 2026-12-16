@@ -69,8 +69,53 @@ static class Program
         Check(socket.State == WebSocketState.Closed && socket.CloseStatusDescription == "bye", "close");
     }
 
+    static void CancelHostLookup(int port)
+    {
+        var arena = Arena.Create();
+        unsafe
+        {
+            // SAFETY: the connection task is joined before releasing the
+            // client, even when the resolver thread has not returned.
+            using (arena.OpenObjectScope())
+            {
+                using var socket = new ClientWebSocket();
+                using var source = new CancellationTokenSource();
+                var attempt = socket.ConnectAsync("ws://localhost:" + port + "/ws", source.Token);
+                Fiber.Yield(); // let the handshake start resolving the name
+                source.Cancel();
+                attempt.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+                Check(attempt.IsCanceled && socket.State == WebSocketState.Closed, "cancel hostname");
+            }
+            arena.Destroy();
+        }
+    }
+
     static async Task Main(string[] args)
     {
+        if (args.Length == 2 && args[1] == "duplex")
+        {
+            using var socket = new ClientWebSocket();
+            using var deadline = new CancellationTokenSource(15000);
+            await socket.ConnectAsync(args[0], deadline.Token);
+            // Both peers start by writing more than the socket can buffer.
+            const int size = 8 * 1024 * 1024;
+            var send = socket.SendAsync(new byte[size], WebSocketMessageType.Binary, true, deadline.Token);
+            Check(!send.IsCompleted, "TLS send blocked the caller");
+            var block = new byte[65536];
+            int total = 0;
+            while (true)
+            {
+                var part = await socket.ReceiveAsync(block, deadline.Token);
+                Check(part.MessageType == WebSocketMessageType.Binary, "duplex type");
+                total += part.Count;
+                if (part.EndOfMessage) break;
+            }
+            Check(total == size, "duplex length");
+            await send;
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, deadline.Token);
+            Console.WriteLine("TLS duplex passed");
+            return;
+        }
         if (args.Length == 2 && args[1] == "reject")
         {
             using var socket = new ClientWebSocket();
@@ -135,6 +180,7 @@ static class Program
         }
         using var before = new ClientWebSocket();
         Check(before.ConnectAsync(url, source.Token).IsCanceled && before.State == WebSocketState.Closed, "pre-canceled");
+        await Task.Run(() => CancelHostLookup(((IPEndPoint)listener.LocalEndpoint).Port));
         listener.Stop();
         Console.WriteLine("WebSocket client passed");
     }

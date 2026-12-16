@@ -1,6 +1,7 @@
 using System;
-using System.IO;
 using System.Buffers;
+using System.Collections.Generic;
+using System.IO;
 using System.IO.Pipelines;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
@@ -129,8 +130,20 @@ public sealed class HttpClient : IDisposable
         return response.Content.ReadAsStream();
     }
 
+    // A new fiber starts with its own allocator. Responses, stream leases
+    // and buffered results belong to the request scope that awaits them.
+    internal static Task<T> RunInCallerScope<T>(Func<T> work)
+    {
+        var home = CollectionHome.Here();
+        return Task.Run(() =>
+        {
+            using var scope = home.Enter();
+            return work();
+        });
+    }
+
     public Task<Stream> GetStreamAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetStream(requestUri)) : Task.Run(() => GetStream(requestUri));
+        OperatingSystem.IsWasi() ? Task.FromResult(GetStream(requestUri)) : RunInCallerScope(() => GetStream(requestUri));
 
     public HttpResponseMessage Get(string requestUri) => Send(new HttpRequestMessage(HttpMethod.Get, requestUri));
 
@@ -138,11 +151,11 @@ public sealed class HttpClient : IDisposable
         Send(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
 
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(Send(request)) : Task.Run(() => Send(request));
+        SendAsync(request, HttpCompletionOption.ResponseContentRead);
 
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption) =>
         OperatingSystem.IsWasi() ? Task.FromResult(Send(request, completionOption)) :
-            Task.Run(() => Send(request, completionOption));
+            RunInCallerScope(() => Send(request, completionOption));
 
     public Task<HttpResponseMessage> GetAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri));
 
@@ -158,10 +171,10 @@ public sealed class HttpClient : IDisposable
         SendAsync(new HttpRequestMessage(HttpMethod.Put, requestUri) { Content = content });
 
     public Task<string> GetStringAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetString(requestUri)) : Task.Run(() => GetString(requestUri));
+        OperatingSystem.IsWasi() ? Task.FromResult(GetString(requestUri)) : RunInCallerScope(() => GetString(requestUri));
 
     public Task<byte[]> GetByteArrayAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetByteArray(requestUri)) : Task.Run(() => GetByteArray(requestUri));
+        OperatingSystem.IsWasi() ? Task.FromResult(GetByteArray(requestUri)) : RunInCallerScope(() => GetByteArray(requestUri));
 
     public void Dispose()
     {

@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 #if PAGE
@@ -152,6 +153,11 @@ static class Program
             resume.Reader.Read(out _);
             wire.Write("\r\n3\r\ncde\r\n0\r\nX-End: 1\r\n\r\n"u8);
             Respond(wire, "HEAD /head-stream", "HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n");
+            for (int i = 0; i < 3; i++)
+            {
+                Respond(wire, "GET /scoped-response", Ok);
+                Respond(wire, "GET /scoped-stream", Ok);
+            }
             Respond(wire, "GET /buffer", Ok);
             Respond(wire, "GET /limit", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc");
             Respond(wire, "GET /large", "HTTP/1.1 200 OK\r\nContent-Length: 16777216\r\n\r\n");
@@ -199,6 +205,39 @@ static class Program
         Check(total == 16777216, "large body");
     }
 
+    static bool InScope(Arena arena, object value)
+    {
+        // SAFETY: compare the address without dereferencing it.
+        unsafe { return arena.IsLive((void*)Unsafe.As<object, nint>(ref value)); }
+    }
+
+    static void ScopedDownloads(HttpClient client, string url)
+    {
+        var arena = Arena.Create();
+        unsafe
+        {
+            // SAFETY: only the pooled connection outlives each request.
+            for (int i = 0; i < 3; i++)
+            {
+                using (arena.OpenObjectScope())
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, url + "/scoped-response");
+                    using var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).Result;
+                    var body = response.Content.ReadAsByteArrayAsync().Result;
+                    Check(InScope(arena, response) && InScope(arena, response.Content) &&
+                        InScope(arena, body) && body.AsSpan().SequenceEqual("ok"u8), "response allocator");
+                }
+                using (arena.OpenObjectScope())
+                {
+                    using var stream = client.GetStreamAsync(url + "/scoped-stream").Result;
+                    Check(InScope(arena, stream) && stream.ReadByte() == 'o' && stream.ReadByte() == 'k'
+                        && stream.ReadByte() == -1, "stream allocator");
+                }
+            }
+            arena.Destroy();
+        }
+    }
+
     static async Task Streaming(TcpListener listener, string url)
     {
         var resume = Channel.CreateBounded<bool>(1);
@@ -224,6 +263,7 @@ static class Program
         using (var head = new HttpRequestMessage(HttpMethod.Head, url + "/head-stream"))
         using (var reply = await client.SendAsync(head, HttpCompletionOption.ResponseHeadersRead))
             Check(reply.Content.ReadAsStream().ReadByte() == -1, "streaming HEAD");
+        ScopedDownloads(client, url);
         using (var response = client.Get(url + "/buffer", HttpCompletionOption.ResponseHeadersRead))
             Check(await response.Content.ReadAsStringAsync() == "ok" && response.Content.ReadAsString() == "ok", "buffer on demand");
         using (var response = client.Get(url + "/limit", HttpCompletionOption.ResponseHeadersRead))

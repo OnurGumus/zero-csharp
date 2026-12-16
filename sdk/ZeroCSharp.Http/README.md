@@ -56,7 +56,9 @@ Browser Fetch always buffers the response.
 Use `GetStreamAsync` for a large download or live feed. To inspect the
 status and headers, pass `HttpCompletionOption.ResponseHeadersRead` to
 `GetAsync` or `SendAsync` and open `response.Content.ReadAsStreamAsync()`.
-These calls return after the headers. Pass a cancellation token to
+These calls return after the headers. Keep the request's allocation scope
+open until you dispose the response or stream. For repeated downloads or
+reconnections, open a fresh scope per request. Pass a cancellation token to
 `ReadAsync` to bound the body wait. Read through EOF for connection reuse.
 Disposing an unfinished response or canceling a pending read closes it.
 

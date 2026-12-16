@@ -66,14 +66,7 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
     {
         if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<int>(cancellationToken);
         if (!Begin(buffer.Length)) return new ValueTask<int>(0);
-        // Task.Run starts a fresh fiber. Keep transient read allocations
-        // in the caller's scope, which must stay alive until completion.
-        var home = CollectionHome.Here();
-        return new ValueTask<int>(Task.Run(() =>
-        {
-            using var scope = home.Enter();
-            return Receive(buffer.Span, cancellationToken);
-        }));
+        return new ValueTask<int>(HttpClient.RunInCallerScope(() => Receive(buffer.Span, cancellationToken)));
     }
 
     ref struct ReadState(ResponseReader parser, Span<byte> destination)
@@ -159,8 +152,8 @@ internal sealed class StreamingContent(SocketsHttpHandler handler, int limit) : 
         return _stream;
     }
 
-    public override Task<string> ReadAsStringAsync() => Task.Run(ReadAsString);
-    public override Task<byte[]> ReadAsByteArrayAsync() => Task.Run(ReadAsByteArray);
+    public override Task<string> ReadAsStringAsync() => HttpClient.RunInCallerScope(ReadAsString);
+    public override Task<byte[]> ReadAsByteArrayAsync() => HttpClient.RunInCallerScope(ReadAsByteArray);
     public override void Dispose()
     {
         _disposed = true;

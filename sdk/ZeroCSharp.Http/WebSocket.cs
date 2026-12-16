@@ -154,14 +154,18 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
 
     async Task Heartbeat()
     {
+        var interval = _timer.Period;
         var nonce = new byte[4];
         while (await _timer.WaitForNextTickAsync())
         {
             if (_close != 0) return;
             if (_awaitingPong) { Abort(); return; }
             BinaryPrimitives.WriteInt32BigEndian(nonce, ++_pingId);
-            _awaitingPong = true;
             await WriteFrame(Ping, nonce, true, default);
+            // Discard ticks missed behind a blocked writer. The peer gets
+            // a full interval from transmission, even after a long wait.
+            if (_close != 0) return;
+            _timer.Period = interval;
         }
     }
 
@@ -196,6 +200,8 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
                 BinaryPrimitives.WriteUInt64BigEndian(_header.AsSpan(2), (ulong)data.Length);
                 size = 10;
             }
+            // A prompt reply may arrive before the write continuation runs.
+            if (opcode == Ping) _awaitingPong = true;
             var send = WritePacket(_header, size, data, token);
             await send.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             failed = !send.IsCompletedSuccessfully || Network.Error != SocketError.Success;

@@ -125,10 +125,11 @@ receive or queued close aborts the socket.
 
 For heartbeat checks, keep receiving and pass an interval in milliseconds
 to `AcceptWebSocketAsync`. Use zero (the default) to disable checks, or a
-positive interval shorter than `IoTimeoutMilliseconds`. Each ping requires
-a matching pong by the next tick. The I/O timeout applies per incoming
-frame and per write. Applications buffering whole messages must set their
-own size limit.
+positive interval shorter than `IoTimeoutMilliseconds`. The peer has one
+full interval to return a matching pong after the server sends the ping.
+Time spent waiting behind another write does not count. The I/O timeout
+applies per incoming frame and per write. Applications buffering whole
+messages must set their own size limit.
 
 Call `CloseAsync` to initiate a close, or `CloseOutputAsync` when another
 operation is already receiving the reply. `Stop()` sends code 1001 and

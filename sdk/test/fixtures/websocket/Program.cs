@@ -223,6 +223,21 @@ static class Program
         }
 
         using (var client = new TcpClient("127.0.0.1", port))
+        using (var stream = Open(client, [], "/slow-heartbeat"))
+        {
+            // Hold the data frame across two ticks, then drain it. A pong
+            // sent after the queued ping must still count as on time.
+            Task.Delay(550).Wait();
+            Expect(stream, [0x82, 127, 0, 0, 0, 0, 0, 128, 0, 0]);
+            var block = new byte[65536];
+            for (int i = 0; i < 128; i++) stream.ReadExactly(block);
+            Expect(stream, [0x89, 4, 0, 0, 0, 1]);
+            stream.Write(Frame(0x8a, [0, 0, 0, 1]));
+            Expect(stream, [0x89, 4, 0, 0, 0, 2]);
+            stream.Write(Frame(0x88, []));
+            Expect(stream, [0x88, 0]);
+        }
+        using (var client = new TcpClient("127.0.0.1", port))
         using (var stream = Open(client, [], "/heartbeat"))
         {
             Expect(stream, [0x89, 4, 0, 0, 0, 1]);
@@ -403,6 +418,14 @@ static class Program
                     is InvalidOperationException, "two writers");
             await sent;
             await read;
+            return Results.Ok();
+        });
+        app.MapGet("/slow-heartbeat", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync(200);
+            var pending = socket.ReceiveAsync(new byte[8]);
+            await socket.SendAsync(new byte[8 * 1024 * 1024], WebSocketMessageType.Binary, true);
+            await pending;
             return Results.Ok();
         });
         app.MapGet("/heartbeat", async ctx =>
