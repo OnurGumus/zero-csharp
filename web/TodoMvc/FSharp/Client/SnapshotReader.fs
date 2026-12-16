@@ -44,9 +44,11 @@ let private read (bytes: byte[]) =
             | ValueNone -> valid <- false
         if valid then ValueSome rows else ValueNone
 
+// docs:try-read
 let tryRead bytes =
     match Catch.result (fun () -> read bytes) with
     | Ok rows -> rows
     | Error (:? JsonException)
     | Error (:? InvalidOperationException) -> ValueNone
     | Error ex -> raise ex
+// docs:end

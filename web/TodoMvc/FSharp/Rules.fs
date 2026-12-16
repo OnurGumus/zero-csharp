@@ -28,11 +28,13 @@ let validTitle length =
     Contract.Ensures(length <= 0 || length > MaxTitle || Contract.Result<bool>())
     length > 0 && length <= MaxTitle
 
+// docs:title-rule
 let titleChange editing (title: string) =
     if editing && title.Length = 0 then Delete
     elif not (validTitle title.Length) || title.Contains('\000') then Reject
     elif editing then Rename title
     else Add title
+// docs:end
 
 let completion all value =
     if value <> 0 && value <> 1 then Reject

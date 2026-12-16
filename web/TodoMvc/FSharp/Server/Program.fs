@@ -96,6 +96,7 @@ let private update (cmd: SqliteCommand) (rows: ResizeArray<Item>) target change 
                 raise (InvalidOperationException("Expected one changed task."))
     updatedCount target found kept
 
+// docs:transaction
 let private write target change =
     use db = openDb ()
     // Acquire the SQLite writer before checking the last free slot.
@@ -109,9 +110,11 @@ let private write target change =
             let next = appendCount rows.Count
             if next = rows.Count then -2
             else
-                cmd.CommandText <- "INSERT INTO todos(title) VALUES (@title) RETURNING id"
+                cmd.CommandText <-
+                    "INSERT INTO todos(title) VALUES (@title) RETURNING id"
                 cmd.Parameters.AddWithValue("@title", box title) |> ignore
-                rows.Add { Id = unbox<int64> (cmd.ExecuteScalar()); Title = title; Completed = false }
+                let added = unbox<int64> (cmd.ExecuteScalar())
+                rows.Add { Id = added; Title = title; Completed = false }
                 next
         | _ -> update cmd rows target change
     match count with
@@ -120,6 +123,7 @@ let private write target change =
     | _ ->
         tx.Commit()
         snapshot rows count
+// docs:end
 
 [<Pure>]
 let private target hasId parsed id =
