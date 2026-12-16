@@ -4,7 +4,7 @@ using System.Diagnostics.Contracts;
 // Reserve space for the UTF-16 result before appending either piece.
 internal static class PathBounds
 {
-    [NoAlloc]
+    [NoAlloc, NoThrow]
     internal static int JoinedLength(int left, int right, bool separator)
     {
         Contract.Requires(left >= 0 && right >= 0);

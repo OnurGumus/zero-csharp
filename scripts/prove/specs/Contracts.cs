@@ -344,6 +344,11 @@ static class GuardedNames
         return name[0];
     }
 
+    // Check the guard itself, including which exceptions can escape
+    // before the first character is read.
+    [Throws(typeof(ArgumentNullException)), Throws(typeof(ArgumentException))]
+    static char InitialExceptions(string? name) => Initial(name);
+
     // The branch establishes both conditions needed to read name[0].
     [Prove]
     static void CheckedName(string? name)

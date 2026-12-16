@@ -31,6 +31,31 @@ public sealed class NoAllocAttribute : Attribute { }
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class NoLockAttribute : Attribute { }
 
+/// <summary>
+/// Ask DotNetProve to check that no modeled exception escapes the method
+/// or constructor on allowed inputs. Run the prover on the compiled IL.
+/// The attribute alone performs no runtime or SDK build check.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
+public sealed class NoThrowAttribute : Attribute { }
+
+/// <summary>
+/// Ask DotNetProve to check that every allowed input throws exactly
+/// the specified exception type in the compiled IL.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
+public sealed class MustThrowAttribute : Attribute
+{
+    public MustThrowAttribute(Type exceptionType) { }
+}
+
+/// <summary>Allows normal returns and the listed exact exception types. Repeat to allow more types.</summary>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, AllowMultiple = true)]
+public sealed class ThrowsAttribute : Attribute
+{
+    public ThrowsAttribute(Type exceptionType) { }
+}
+
 // lib/'s own methods that allocate only the first time and keep what they
 // made (zerocore has its copy): scripts/no-alloc reports what reaches one
 // as allocating on its first use, not on every call. The mark is taken on

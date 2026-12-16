@@ -2,7 +2,7 @@ static class PathSpecs
 {
     // Joining any three parts either rejects an oversize result before
     // allocation or leaves exactly enough room for both separators and names.
-    [Prove, NoAlloc]
+    [Prove, NoAlloc, NoThrow]
     static bool PathJoinFits(int a, int b, int c, bool first, bool second)
     {
         Prove.Assume(a >= 0 && b >= 0 && c >= 0);

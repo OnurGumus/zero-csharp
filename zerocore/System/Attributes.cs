@@ -301,6 +301,28 @@ namespace System.Runtime.CompilerServices
     [AttributeUsage(AttributeTargets.Method)]
     internal sealed class NoLockAttribute : Attribute { }
 
+    // DotNetProve checks escaping exceptions on allowed inputs. Programs
+    // and lib/ use the public marker in lib/NoAlloc.cs.
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
+    internal sealed class NoThrowAttribute : Attribute { }
+
+    /// <summary>
+    /// Ask DotNetProve to check that every allowed input throws exactly
+    /// the specified exception type in the compiled IL.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
+    internal sealed class MustThrowAttribute : Attribute
+    {
+        public MustThrowAttribute(Type exceptionType) { }
+    }
+
+    /// <summary>Allows normal returns and the listed exact exception types. Repeat to allow more types.</summary>
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, AllowMultiple = true)]
+    internal sealed class ThrowsAttribute : Attribute
+    {
+        public ThrowsAttribute(Type exceptionType) { }
+    }
+
     // A method that allocates only the first time (per program, thread or
     // type) and keeps what it made: scripts/no-alloc reports what reaches it
     // as allocating "on its first use", not on every call. A static

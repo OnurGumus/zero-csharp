@@ -32,8 +32,9 @@ hides one, and `<WarningsAsErrors>ZERO025</WarningsAsErrors>` makes it stop the 
 the property in the last column skips the check itself, and the time it takes.
 
 For references that might outlive an object scope, see
-[NoEscape](prove-with-contracts.html#check-row-lifetimes-with-noescape). Run that check separately
-with DotNetProve.
+[NoEscape](prove-with-contracts.html#check-row-lifetimes-with-noescape). To check for exceptions
+on valid inputs, see [NoThrow](prove-with-contracts.html#check-for-exceptions-with-nothrow).
+Run both checks separately with DotNetProve.
 
 ## A static filled on first use (ZERO025)
 
