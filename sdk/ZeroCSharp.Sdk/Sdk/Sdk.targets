@@ -801,7 +801,7 @@
            __mulsi3). -->
       <_ZeroC64LinkOptions Condition="'$(ZeroC64FastMultiply)' == 'true' and '$(ZeroTarget)' == 'c64'">$(_ZeroC64LinkOptions) --fast-multiply</_ZeroC64LinkOptions>
       <!-- WASI commands and page modules share an output path. -->
-      <_ZeroWasmOptions Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroWasmModule)</_ZeroWasmOptions>
+      <_ZeroWasmOptions Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroWasmModule);$(ZeroWasmDebug)</_ZeroWasmOptions>
       <ZeroBitcodeOptionsFile>$(ZeroBitcodeDir)options</ZeroBitcodeOptionsFile>
     </PropertyGroup>
     <MakeDir Directories="$(ZeroBitcodeDir)" />
@@ -940,10 +940,14 @@
     methods are its exports, and ZeroWasmPage copies zero-dom.js, the page's
     half, and the project's page (wwwroot/) next to it.
   -->
+  <PropertyGroup Condition="'$(ZeroTarget)' == 'wasm'">
+    <ZeroWasmTool Condition="'$(ZeroWasmTool)' == ''">$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll</ZeroWasmTool>
+    <_ZeroWasmDebug Condition="'$(ZeroWasmDebug)' == 'true'">--debug</_ZeroWasmDebug>
+  </PropertyGroup>
   <Target Name="ZeroWasmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm'"
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroBitcodeOptions"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroBitcodeOptionsFile)"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroBitcodeOptionsFile);$(ZeroWasmTool)"
           Outputs="$(ZeroNativeOutput)">
     <Error Condition="'$(ZeroWasmModule)' != '' and '$(ZeroWasmModule)' != 'page'"
            Text="ZeroWasmModule is page (a module for a web page) or empty (a WASI program), not '$(ZeroWasmModule)'." />
@@ -952,7 +956,7 @@
     <PropertyGroup>
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
-      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroWasmTool)&quot;</_ZeroBitcode>
       <!-- NativeAOT-LLVM can use fsc's executable directly. For a page it
            finds exports only in the input assembly. The usual C# wrapper
            contains Main but none of the F# callbacks. -->
@@ -963,7 +967,7 @@
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
     <Message Condition="'$(ZeroLanguage)' == 'CSharp'" Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Condition="'$(ZeroLanguage)' == 'CSharp'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage) $(_ZeroWasmDebug)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
     </Exec>
@@ -976,7 +980,7 @@
     </ItemGroup>
     <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
     <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode wasm-bitcode exited with code $(_ZeroIlcExitCode)." />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroWasmPage)" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroWasmPage) $(_ZeroWasmDebug)" />
     <!-- (No [Comptime] check, ZERO017, here yet: it reads the static
          constructors left in the program from its ELF symbols, and a module
          has none.) -->
@@ -1483,7 +1487,9 @@
       <_ZeroArg Include="-r &quot;%(Reference.Identity)&quot;" Condition="'%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'System.Private.CoreLib'" />
       <_ZeroArg Include="@(ZeroLibraryReference->'-r &quot;%(FullPath)&quot;')" />
       <_ZeroArg Include="--stdlib:none --no-reflection" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
-      <_ZeroArg Include="--stdlib:none -O -o &quot;$(ZeroBitcodeIl)&quot;" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
+      <_ZeroArg Include="--stdlib:none" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
+      <_ZeroArg Include="-O" Condition="'$(_ZeroBitcodeTarget)' == 'true' and '$(_ZeroWasmDebug)' == ''" />
+      <_ZeroArg Include="-o &quot;$(ZeroBitcodeIl)&quot;" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
       <!-- The language as the project sets it for the C# compiler. -->
       <_ZeroArg Include="--langversion $(LangVersion)" Condition="'$(LangVersion)' != '' and '$(ZeroLanguage)' == 'CSharp'" />
       <_ZeroArg Include="$(Features.Split(';'))" Condition="'$(Features)' != '' and '$(ZeroLanguage)' == 'CSharp'">

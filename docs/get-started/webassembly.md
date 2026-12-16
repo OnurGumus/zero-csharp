@@ -31,6 +31,19 @@ shows how to build the F# counter.
 The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime, and on a Mac it needs Docker
 ([Targets that download tools](install-with-dotnet.html#targets-that-download-tools)).
 
+## Debug a page in VS Code
+
+With the SDK built from this repository (after 0.25.0), build a C# page with
+`dotnet build -p:ZeroWasmDebug=true`. Serve the resulting folder locally.
+Install Microsoft's WebAssembly DWARF Debugging extension in VS Code and
+launch the page with the Chrome debugger (`"type": "chrome"`,
+`"enableDWARF": true`). Set a breakpoint inside a C# method called from
+JavaScript. The breakpoint binds when the browser loads the module.
+
+This option disables optimization of the C# code and embeds DWARF, including
+local source paths. Leave it off for deployment. The default build strips
+symbols even in the Debug configuration.
+
 ## With the repository
 
 The shell scripts build the C# sample. For `samples/Hello.fs`, use the SDK commands above.

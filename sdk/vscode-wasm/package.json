@@ -1,0 +1,39 @@
+{
+  "name": "zero-wasm-previews",
+  "displayName": "Zero C# WASM Previews",
+  "description": "Inspect C# spans and arrays while paused in a ZeroCSharp WebAssembly page.",
+  "version": "0.1.0",
+  "publisher": "zero-csharp",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onDebug"
+  ],
+  "categories": [
+    "Debuggers"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Zero C# WASM",
+      "properties": {
+        "zeroWasm.previews": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show span and array previews for ZeroCSharp WebAssembly in the Run and Debug sidebar."
+        }
+      }
+    },
+    "views": {
+      "debug": [
+        {
+          "id": "zeroWasm.values",
+          "name": "WASM Values",
+          "when": "zeroWasm.hasPreviews && config.zeroWasm.previews"
+        }
+      ]
+    }
+  }
+}

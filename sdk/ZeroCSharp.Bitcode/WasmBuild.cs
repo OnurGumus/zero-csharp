@@ -1,20 +1,24 @@
 // A WebAssembly module from IL (ZeroTarget=wasm), as ./build.sh --wasm builds
 // one:
 //
-//   zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]
+//   zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]
 //       NativeAOT-LLVM, as for the C64 (C64.cs) but optimized for speed.
 //       CORE.dll is zerocore's WebAssembly build (-d WASM -d WASI -d WASM_SIMD). On a
 //       Mac it runs in a Linux container. --page: a page module (below): IN.dll's
 //       [UnmanagedCallersOnly(EntryPoint = ...)] methods are compiled and
 //       their names written to OUTDIR/exports.txt.
 //
-//   zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]
+//   zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--debug] [--wasi-sdk DIR]
 //       The WASI SDK's clang: the bitcode in OBJDIR -> OUT.wasm, linked with
 //       RUNTIMEDIR's runtime.c (zerocore's native half) and simd.c (simd128
 //       kernels) and WASI's C library. --page links a WASI reactor instead of
 //       a command: RUNTIMEDIR's reactor.c is its zero_start, which runs Main,
 //       and the module stays loaded after Main returns, for a web page to call
 //       its exports (web/zero-dom.js); each name in exports.txt is exported.
+//
+//   --debug on both steps keeps the source locations from the input PDB
+//   as DWARF in the module. Skip loop rewriting and optimization so that
+//   source breakpoints and stepping follow the original code.
 //
 //   zero-bitcode wasm-run PROGRAM.wasm [-- ARG...]
 //       Runs a module with wasmtime, which may read and write the current
@@ -23,6 +27,10 @@
 // The WASI SDK and wasmtime come from the cache (Tools.cs), downloaded on the
 // first build; NativeAOT-LLVM too.
 using System.Diagnostics;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ZeroBitcode;
 
@@ -33,42 +41,116 @@ static class WasmBuild
     public static void Bitcode(string[] args)
     {
         bool page = args.Contains("--page");
-        string[] rest = args.Where(a => a != "--page").ToArray();
+        bool debug = args.Contains("--debug");
+        string[] rest = args.Where(a => a != "--page" && a != "--debug").ToArray();
         if (rest.Length < 3)
-            throw Fail("usage: zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page]");
+            throw Fail("usage: zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]");
         string name = Path.GetFileNameWithoutExtension(rest[0]);
         string outDir = Path.GetFullPath(rest[1]);
         string[] extra = page
             ? [$"--generateunmanagedentrypoints:{name}", $"--exportsfile:{Path.Combine(outDir, "exports.txt")}", "--export-unmanaged-entrypoints"]
             : [];
-        C64.Bitcode(rest, "wasm-bitcode", "-O", extra: extra);
-        WasmLoops.Plan(outDir, rest.Skip(3).Where(p => !p.StartsWith("--feature:")).Prepend(rest[0]));
+        C64.Bitcode(rest, "wasm-bitcode", debug ? "-g" : "-O", extra: extra);
+        if (debug)
+            SaveTypeNames(outDir, rest.Skip(2).Where(p => !p.StartsWith("--feature:")).Prepend(rest[0]));
+        else
+            WasmLoops.Plan(outDir, rest.Skip(3).Where(p => !p.StartsWith("--feature:")).Prepend(rest[0]));
+    }
+
+    // Use the same ILC name rules as debug-statics. Guessing where to
+    // split a symbol on '_' loses underscores in user-defined type names.
+    static void SaveTypeNames(string directory, IEnumerable<string> assemblies)
+    {
+        var candidates = new List<(string Symbol, string Name)>();
+        foreach (string path in assemblies)
+        {
+            using var pe = new PEReader(File.OpenRead(path));
+            var md = pe.GetMetadataReader();
+            string module = Assemblies.ModuleName(md.GetString(md.GetAssemblyDefinition().Name));
+            foreach (var handle in md.TypeDefinitions)
+            {
+                var type = md.GetTypeDefinition(handle);
+                string name = md.GetString(type.Name);
+                if (!Regex.IsMatch(name, @"^[A-Za-z_]\w*$")) continue;
+                string symbol = Assemblies.Mangled(md, handle, module);
+                candidates.Add((symbol, name));
+            }
+        }
+        // Two distinct DWARF types with the same name could resolve to
+        // each other's definitions. Leave ambiguous names qualified.
+        var names = candidates.GroupBy(t => t.Name).Where(g => g.Count() == 1)
+            .Select(g => g.Single()).GroupBy(t => t.Symbol).Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.Single().Name);
+        names["System_String"] = "string";
+        names["System_Object"] = "object";
+        File.WriteAllText(Path.Combine(directory, "debug-types.json"), JsonSerializer.Serialize(names));
+    }
+
+    static string DisplayType(string name, Dictionary<string, string> names)
+    {
+        var match = Regex.Match(name, @"^(S_P_CoreLib_System_(ReadOnlySpan|Span)_1|__Array)<(\w+)>$");
+        if (!match.Success) return names.GetValueOrDefault(name, name);
+        string arg = match.Groups[3].Value;
+        string element = arg switch
+        {
+            "Bool" or "Boolean" => "bool", "Char" => "char",
+            "UInt8" or "Byte" => "byte", "Int8" or "SByte" => "sbyte",
+            "Int16" => "short", "UInt16" => "ushort", "Int32" => "int", "UInt32" => "uint",
+            "Int64" => "long", "UInt64" => "ulong", "Single" => "float", "Double" => "double",
+            "IntPtr" => "nint", "UIntPtr" => "nuint", "String" => "string", "Object" => "object",
+            _ => names.GetValueOrDefault(arg, arg)
+        };
+        return match.Groups[1].Value == "__Array" ? element + "[]" : $"{match.Groups[2].Value}<{element}>";
+    }
+
+    // Apply the same names to forward declarations and definitions. Only
+    // edit DWARF display names, never symbols, linkage names or offsets.
+    static string DebugSource(string clang, string bc, Dictionary<string, string> names)
+    {
+        string ir = bc + ".debug.ll";
+        Tools.Run(clang, [bc, "-target", "wasm32-unknown-wasip2", "-S", "-emit-llvm", "-o", ir],
+            "reading WebAssembly debug types");
+        string source = File.ReadAllText(ir);
+        const string type = """(?<=!DICompositeType\(tag: DW_TAG_(?:structure|enumeration)_type, name: ")[^"]+(?=")""";
+        const string property = """(?<=!DIDerivedType\(tag: DW_TAG_member, name: ")<([^"<>]+)>k__BackingField(?=")""";
+        string updated = Regex.Replace(source, type, m => DisplayType(m.Value, names));
+        updated = Regex.Replace(updated, property, "$1");
+        if (updated == source)
+            return bc;
+        File.WriteAllText(ir, updated);
+        return ir;
     }
 
     public static void Link(string[] args)
     {
-        bool page = false;
+        bool page = false, debug = false;
         string? wasiSdk = null;
         var positional = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--page")
                 page = true;
+            else if (args[i] == "--debug")
+                debug = true;
             else if (args[i] == "--wasi-sdk" && i + 1 < args.Length)
                 wasiSdk = args[++i];
             else
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail("usage: zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--wasi-sdk DIR]");
+            throw Fail("usage: zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--debug] [--wasi-sdk DIR]");
         string objDir = Path.GetFullPath(positional[0]);
         string name = positional[1];
         string runtimeDir = Path.GetFullPath(positional[2]);
         string output = Path.GetFullPath(positional[3]);
         string clang = Path.Combine(wasiSdk ?? Tools.WasiSdkFolder(), "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
 
+        string map = Path.Combine(objDir, "debug-types.json");
+        var names = debug && File.Exists(map)
+            ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(map))!
+            : new Dictionary<string, string>();
         string[] parts = Directory.GetFiles(objDir, name + ".*.bc");
-        if (File.Exists(Path.Combine(objDir, "array-loops")))
+        if (!debug && File.Exists(Path.Combine(objDir, "array-loops")))
         {
             foreach (string part in parts)
             {
@@ -85,6 +167,12 @@ static class WasmBuild
         // array (#407) makes a loop look bigger than it is.
         foreach (string bc in parts)
         {
+            if (debug)
+            {
+                Tools.Run(clang, [DebugSource(clang, bc, names), "-c", "-o", Path.ChangeExtension(bc, ".o"),
+                    "-target", "wasm32-unknown-wasip2", "-O0", "-g"], "compiling the program with debug information");
+                continue;
+            }
             if (File.Exists(bc + ".simd.ll"))
             {
                 string[] flags = ["-target", "wasm32-unknown-wasip2", "-O3", "-msimd128", "-ffp-contract=off",
@@ -135,7 +223,7 @@ static class WasmBuild
         // runtime.c that no longer matches what NativeAOT-LLVM's code calls
         // would otherwise only be a warning, and a trap when it runs.
         link.AddRange(["-lm", "-o", output, "-Wl,--no-stack-first", "-Wl,--global-base=1024", "-Wl,-z,stack-size=1048576",
-            "-Wl,--strip-all", "-Wl,--gc-sections", "-Wl,--fatal-warnings"]);
+            debug ? "-g" : "-Wl,--strip-all", "-Wl,--gc-sections", "-Wl,--fatal-warnings"]);
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         Tools.Run(clang, link, "linking the module");
     }

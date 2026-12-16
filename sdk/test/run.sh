@@ -659,9 +659,27 @@ test_optional_wasm() {
     if ! run_in "$dir" http-page build -p:ZeroTarget=wasm; then fail "$name" "HTTP page build failed"; return; fi
     out=$dir/bin/Debug/$TFM/wasm
     if [ ! -s "$out/zero-http.js" ]; then fail "$name" "the package did not supply zero-http.js"; return; fi
+    local jspi=0
     if node -e 'process.exit(typeof WebAssembly.Suspending === "function" ? 0 : 1)' > /dev/null 2>&1; then
         LOG=$WORK/http-page-node.log
         if ! run_limited 60 "$LOG" node "$dir/check.mjs" "$out"; then fail "$name" "Fetch failed"; return; fi
+        jspi=1
+    fi
+    # The browser reads DWARF directly, including members of referenced
+    # libraries. Check the names used by Variables and reply.StatusCode.
+    local dwarfdump
+    dwarfdump=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools wasi-sdk)/bin/llvm-dwarfdump
+    if ! run_in "$dir" http-page-debug build -p:ZeroTarget=wasm -p:ZeroWasmDebug=true ||
+        ! "$dwarfdump" --debug-info "$out/http.wasm" > "$dir/types.txt" ||
+        ! grep -Fq '("HttpResponseMessage")' "$dir/types.txt" ||
+        ! grep -Fq '("StatusCode")' "$dir/types.txt" ||
+        ! grep -Fq '("ReasonPhrase")' "$dir/types.txt" ||
+        grep -Fq '>k__BackingField"' "$dir/types.txt"; then
+        fail "$name" "missing C# types or property names in HTTP page DWARF"; return
+    fi
+    if [ "$jspi" = 1 ]; then
+        LOG=$WORK/http-page-debug-node.log
+        if ! run_limited 60 "$LOG" node "$dir/check.mjs" "$out"; then fail "$name" "debug Fetch failed"; return; fi
         pass "$name"
     else
         pass "$name (HTTP built only, no Node with JSPI)"
@@ -737,6 +755,19 @@ test_wasm_target() {
     if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
     if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
     if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
+    # Toggle symbols in the same configuration to exercise incremental builds.
+    local dwarfdump=${objdump%/*}/llvm-dwarfdump
+    if ! run_in "$page" wasm-page-debug build -p:ZeroWasmDebug=true ||
+        ! "$dwarfdump" --debug-line "$wasm" > "$page/lines.txt" ||
+        ! grep -Fq 'ZeroCounter.cs' "$page/lines.txt" ||
+        ! "$dwarfdump" --debug-info "$wasm" > "$page/types.txt" ||
+        ! grep -Fq '("Span<char>")' "$page/types.txt" ||
+        grep -Fq '("S_P_CoreLib_System_Span_1<Char>")' "$page/types.txt"; then
+        fail "$name" "missing C# source locations or span names in debug module"; return
+    fi
+    if ! run_in "$page" wasm-page-stripped build || grep -aq '.debug_line' "$wasm"; then
+        fail "$name" "the default build didn't strip DWARF"; return
+    fi
     check_counter_page "$name" "$page" "$wasm"
 }
 
@@ -1952,6 +1983,31 @@ test_windows_debugger() {
         -c ".nvload $natvis;bp \`debugme!Program.cs:$line\`;g;dv;dx word;q" "bin\\Debug\\$TFM\\debugme.exe")
     if ! grep -qE 'total = (0n)?45' "$LOG"; then fail "$name" "cdb didn't show total = 45 at Program.cs:$line"; return; fi
     if ! grep -q 'word *: *"zero" length=4' "$LOG"; then fail "$name" "with zero.natvis, cdb didn't show word as \"zero\""; return; fi
+    pass "$name"
+}
+
+# The same breakpoint in LLDB. Test both expansion (Variables) and
+# lookup by property name (Watch), alongside an ordinary field.
+test_lldb_properties() {
+    local name="LLDB properties" dir line formatter
+    if [ "$HOST_OS" = Windows ] || ! command -v lldb >/dev/null ||
+        ! lldb -b -o 'help type synthetic add' 2>/dev/null | grep -q -- '--recognizer-function'; then
+        skip "$name" "needs LLDB with type recognizers"; return
+    fi
+    dir=$(fixture debugme debug-properties)
+    line=$(grep -n 'the breakpoint' "$dir/Program.cs" | cut -d: -f1)
+    if ! run_in "$dir" debug-properties build; then fail "$name" "dotnet build failed"; return; fi
+    formatter="$ROOT/sdk/ZeroCSharp.Templates/vscode/zero_lldb.py"
+    LOG=$WORK/debug-properties-lldb.log
+    if ! (cd "$dir" && run_limited 60 "$LOG" lldb -b "bin/Debug/$TFM/debugme" \
+        -o "command script import \"$formatter\"" -o "breakpoint set -f Program.cs -l $line" \
+        -o run -o 'frame variable -D 2 item' -o 'frame variable item.Title' -o continue); then
+        fail "$name" "could not inspect item"; return
+    fi
+    if grep -q 'k__BackingField' "$LOG" || ! grep -q 'Title = .*"zero"' "$LOG" ||
+        ! grep -q 'item.Title = .*"zero"' "$LOG" || ! grep -q 'Count = 45' "$LOG"; then
+        fail "$name" "missing property, string summary or original field"; return
+    fi
     pass "$name"
 }
 
@@ -4392,7 +4448,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     database
     fsharp_wasm
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
