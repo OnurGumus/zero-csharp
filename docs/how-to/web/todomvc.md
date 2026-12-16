@@ -193,6 +193,14 @@ public static Operation Title(int trimmedLength, bool editing)
 
 <!-- sample: web/TodoMvc/FSharp/Rules.fs title-rule -->
 ```fsharp no-check reason="the TodoMvc tests build and run the F# page and server"
+[<Pure>]
+let validTitle length =
+    Contract.Ensures(
+        not (Contract.Result<bool>()) || (length > 0 && length <= MaxTitle))
+    Contract.Ensures(
+        length <= 0 || length > MaxTitle || Contract.Result<bool>())
+    length > 0 && length <= MaxTitle
+
 let titleChange editing (title: string) =
     if editing && title.Length = 0 then Delete
     elif not (validTitle title.Length) || title.Contains('\000') then Reject
@@ -200,11 +208,28 @@ let titleChange editing (title: string) =
     else Add title
 ```
 
+<div class="lang-text" data-lang="csharp">
+
 The three `if` lines are the code. The `Contract.Ensures` call above them says what the
 answer must be for every possible input, and the prover checks the code against it
 ([Check it](#check-it), below). In a normal build that call is left out, so it costs nothing.
 
 In the page, the list's own class calls the rule and turns the answer into an HTTP request:
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+In the F# version the shared part is `validTitle`, the length check. Its two
+`Contract.Ensures` calls say what the answer must be for every possible length, and the
+prover checks the code against them ([Check it](#check-it), below). In a normal build those
+calls are left out, so they cost nothing.
+
+The server decides with `titleChange`, which calls `validTitle` on the string it received.
+The page has the input as a span, not a string, so its class calls `validTitle` itself and
+makes the same decision in its own `Change`:
+
+</div>
 
 <!-- sample: web/TodoMvc/Client/TodoViewModel.cs change -->
 ```csharp
