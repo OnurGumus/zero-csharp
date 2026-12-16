@@ -404,7 +404,8 @@ the runtime guards.
 | `ChunkReuse` | A payload read alone cannot enable reuse. A completed upload permits reuse only if the connection is persistent and the server is running. |
 | `ChunkRoundTrip` | Decoding one emitted hexadecimal digit recovers the chunk size or rejects it above the remaining budget. Each nonzero size shrinks as digits are emitted. |
 | `AllowedOpcode` | Continuations require an open message. Control frames must be final and carry at most 125 bytes. |
-| `WebSocketReadAhead` | Each masked header and every complete control frame fit in the read buffer. A partial prefix leaves room for more bytes. |
+| `WebSocketClientWrite` | Each masked write fits the staging buffer and advances through the payload. An empty message still sends its header and mask. |
+| `WebSocketReadAhead` | Both masked and unmasked headers and every complete control frame fit in the read buffer. A partial prefix leaves room for more bytes. |
 | `WebSocketReadFits` | Frame lengths use the shortest encoding. Each positive read fits the caller's buffer and reduces the remaining length. |
 | `WebSocketDuplex` | Starting a read or write excludes a second in that direction while leaving the opposite direction available if idle. |
 | `WebSocketCloseOrder` | Sending and receiving close frames in either order reaches closed. Closed and aborted states are terminal. |

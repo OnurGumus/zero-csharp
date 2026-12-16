@@ -93,16 +93,13 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
-# Pack Pipelines before both HTTP packages and Data before its providers.
+# Pack Pipelines before Http, Http before HttpServer and Data before its providers.
 for library in Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"
     sed "s/@ZERO_SDK_VERSION@/$version/g" "sdk/$id/$id.csproj" > "$dest/$id.csproj"
     cp sdk/"$id"/*.cs "sdk/$id/README.md" "$stage/nuget.config" "$dest/"
-    if [ "$library" = Http ] || [ "$library" = HttpServer ]; then
-        cp sdk/ZeroCSharp.Http.Shared/*.cs "$dest/"
-    fi
     if [ "$library" = Http ]; then
         cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
     fi

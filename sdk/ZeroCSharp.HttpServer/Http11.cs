@@ -6,6 +6,7 @@ using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 
 namespace Microsoft.AspNetCore.Http;
@@ -122,14 +123,9 @@ internal static class Http11
         return true;
     }
 
-    internal interface IUpgrade : IDisposable
-    {
-        void Stop();
-    }
-
     // NetworkStream's synchronous Read yields the worker fiber. The pipe
     // owns the blocks across requests, including any bytes read ahead.
-    internal sealed class Connection : BodyStream
+    internal sealed class Connection : BodyStream, IWebSocketDeadline
     {
         readonly CollectionHome _home = CollectionHome.Here();
         byte[] _chunkLine;
@@ -139,7 +135,7 @@ internal static class Http11
         internal readonly NetworkStream Stream;
         internal readonly PipeReader Input;
         internal bool ReadingHeaders, Stopping;
-        internal IUpgrade Upgrade;
+        internal IWebSocketUpgrade Upgrade;
         internal int Timeout => _timeout;
 
         internal void Stop()
@@ -165,8 +161,8 @@ internal static class Http11
             return _chunkLine = new byte[HttpInput.MaxLine];
         }
 
-        internal void BeginRequest() => _started = Clock.Monotonic;
-        internal int Remaining() => RequestLimits.RemainingMilliseconds(
+        public void BeginRequest() => _started = Clock.Monotonic;
+        public int Remaining() => RequestLimits.RemainingMilliseconds(
             _timeout, (Clock.Monotonic - _started) / 1_000_000);
 
         public override int Read(Span<byte> buffer)

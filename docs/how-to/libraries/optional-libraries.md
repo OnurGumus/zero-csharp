@@ -183,6 +183,76 @@ infinite lifetime. Zero for either setting disables reuse. The handler
 checks expiry when taking and returning connections. Without further
 requests, idle sockets can stay open until disposal.
 
+## Connect to a WebSocket
+
+For a native program that sends and receives messages over one connection,
+use `ClientWebSocket` from `System.Net.WebSockets`. Build `ZeroCSharp.Http`
+from this checkout. The client opens a dedicated connection for each
+WebSocket. It does not borrow an idle connection from `HttpClient`.
+
+Pass an absolute escaped URL such as `ws://127.0.0.1:5080/ws` as `url`
+in C# or `endpoint` in F#. This example talks to the
+[echo route](../network/serve-http.html#exchange-websocket-messages).
+It collects at most 128 bytes before decoding the text so a UTF-8 character
+can span reads. Import `System.Text` for `Encoding` in C#.
+
+<!-- sample: sdk/test/fixtures/websocket/Program.cs wsclient -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+using var socket = new ClientWebSocket();
+await socket.ConnectAsync(url);
+byte[] message = Encoding.UTF8.GetBytes("hello");
+await socket.SendAsync(message, WebSocketMessageType.Text, true);
+var buffer = new byte[128];
+int used = 0;
+while (true)
+{
+    var part = await socket.ReceiveAsync(buffer.AsMemory(used));
+    if (part.MessageType != WebSocketMessageType.Text)
+        throw new Exception("Expected a text reply.");
+    used += part.Count;
+    if (part.EndOfMessage) break;
+    if (used == buffer.Length) throw new Exception("Reply too long.");
+}
+string reply = Encoding.UTF8.GetString(buffer.AsSpan(0, used));
+await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs wsclient -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+use socket = new ClientWebSocket()
+socket.ConnectAsync(endpoint).Wait()
+let message = Text.Encoding.UTF8.GetBytes("hello")
+socket.SendAsync(ReadOnlyMemory<byte>(message),
+                 WebSocketMessageType.Text, true).GetAwaiter().GetResult()
+let buffer = Array.zeroCreate<byte> 128
+let mutable used = 0
+let mutable reading = true
+while reading do
+    let part = socket.ReceiveAsync(Memory<byte>(buffer).Slice(used)).Result
+    if part.MessageType <> WebSocketMessageType.Text then
+        failwith "Expected a text reply."
+    used <- used + part.Count
+    reading <- not part.EndOfMessage
+    if reading && used = buffer.Length then failwith "Reply too long."
+let reply = Text.Encoding.UTF8.GetString(buffer, 0, used)
+socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye").Wait()
+```
+
+Use `wss://` for [TLS 1.3](../network/use-https.html). The client checks the
+certificate chain and host name. It supports HTTP/1.1 upgrades, text and
+binary messages, fragmentation and ping/pong. It does not follow redirects
+or negotiate compression or subprotocols. For a .NET build use the platform
+client and pass a `Uri` and a cancellation token to `ConnectAsync`.
+
+A receive may wait while a send is in progress. Keep each buffer alive
+and untouched until its operation finishes. Supply a cancellation token to
+bound the wait. Canceling an active exchange aborts the socket. If a receive
+reports `WebSocketMessageType.Close`, inspect `CloseStatus` and reply with
+`CloseOutputAsync`. Dispose the client before its allocation scope ends.
+Create a new client to reconnect.
+
 ## WebAssembly pages
 
 Set `ZeroTarget` to `wasm` and `ZeroWasmModule` to `page` in the project.

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net.Http;
+using System.Net.WebSockets;
 
 static class OptionalLibraries
 {
@@ -82,16 +83,31 @@ static class OptionalLibraries
             WebSocketFrame.FragmentType(active, 0, final) == (final ? 0 : opcode);
     }
 
+    [Prove, NoAlloc]
+    static bool WebSocketClientWrite(int length, int offset, byte second)
+    {
+        Prove.Assume(length >= 0 && offset >= 0 && offset <= length);
+        int header = WebSocketFrame.HeaderSize(second & 127, true);
+        int prefix = offset == 0 ? header : 0;
+        int n = WebSocketFrame.SendChunk(length, offset, prefix);
+        int end = checked(offset + n);
+        return checked(prefix + n) <= WebSocketFrame.PacketSize &&
+            end <= length && (end == length || n > 0) &&
+            (length != 0 || prefix >= 6);
+    }
+
     // A partial prefix always leaves room to read at least one more byte.
     [Prove, NoAlloc]
-    static bool WebSocketReadAhead(byte second, int opcode, int buffered)
+    static bool WebSocketReadAhead(byte second, int opcode, int buffered, bool masked)
     {
         Prove.Assume((uint)opcode < 16 && buffered >= 0);
         int marker = second & 127;
         if (!WebSocketFrame.AllowedOpcode(opcode, opcode == 0, true, marker)) return true;
-        int header = WebSocketFrame.HeaderSize(marker);
+        int header = WebSocketFrame.HeaderSize(marker, masked);
+        int plain = WebSocketFrame.HeaderSize(marker, false);
+        if (header != plain + (masked ? 4 : 0)) return false;
         int required = checked(header + (opcode >= 8 ? marker : 0));
-        return header >= 6 && required <= WebSocketFrame.ReadAhead &&
+        return plain >= 2 && plain <= 10 && required <= WebSocketFrame.ReadAhead &&
             (buffered >= required || checked(WebSocketFrame.ReadAhead - buffered) > 0);
     }
 

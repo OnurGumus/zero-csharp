@@ -216,6 +216,31 @@ static class Program
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "canceled receive");
     }
 
+    static async Task Client(string url)
+    {
+        // docs:wsclient
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(url);
+        byte[] message = Encoding.UTF8.GetBytes("hello");
+        await socket.SendAsync(message, WebSocketMessageType.Text, true);
+        var buffer = new byte[128];
+        int used = 0;
+        while (true)
+        {
+            var part = await socket.ReceiveAsync(buffer.AsMemory(used));
+            if (part.MessageType != WebSocketMessageType.Text)
+                throw new Exception("Expected a text reply.");
+            used += part.Count;
+            if (part.EndOfMessage) break;
+            if (used == buffer.Length) throw new Exception("Reply too long.");
+        }
+        string reply = Encoding.UTF8.GetString(buffer.AsSpan(0, used));
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye");
+        // docs:end
+        Check(reply == "hello" && socket.State == WebSocketState.Closed, "client echo");
+        Check(socket.CloseStatusDescription == "bye", "client close");
+    }
+
     static async Task Main(string[] args)
     {
         using var app = WebApplication.Create();
@@ -293,6 +318,22 @@ static class Program
         }
         app.MaxConcurrentRequests = 80;
         var running = app.RunAsync(0);
+        await Client("ws://127.0.0.1:" + app.Port + "/ws?q=a%20b");
+        using (var pushed = new ClientWebSocket())
+        {
+            await pushed.ConnectAsync("ws://127.0.0.1:" + app.Port + "/push");
+            var block = new byte[8192];
+            int total = 0;
+            while (true)
+            {
+                var part = await pushed.ReceiveAsync(block);
+                if (part.MessageType == WebSocketMessageType.Close) break;
+                total += part.Count;
+            }
+            Check(total == 65536 && pushed.State == WebSocketState.CloseReceived, "server close");
+            await pushed.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "ack");
+            Check(pushed.State == WebSocketState.Closed, "client close reply");
+        }
         await Task.Run(() => Exercise(app.Port));
         await Task.Run(() =>
         {

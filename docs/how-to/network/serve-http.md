@@ -193,7 +193,9 @@ app.MapGet("/ws", fun (ctx: HttpContext) ->
 |> ignore
 ```
 
-Connect to `ws://127.0.0.1:5080/ws` with a version 13 client. The upgrade
+Connect to `ws://127.0.0.1:5080/ws` with a
+[native WebSocket client](../libraries/optional-libraries.html#connect-to-a-websocket)
+or a browser that supports WebSocket version 13. The upgrade
 requires an HTTP/1.1 GET without a body. Check any application requirements,
 including allowed browser origins, before calling `AcceptWebSocketAsync`.
 Accepting sends the 101 response. From then on use the socket exclusively.

@@ -7,8 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Http;
-using static Microsoft.AspNetCore.Http.WebSocketFrame;
+using System.IO.Pipelines;
+using static System.Net.WebSockets.WebSocketFrame;
 
 namespace System.Net.WebSockets;
 
@@ -29,19 +29,37 @@ public readonly struct ValueWebSocketReceiveResult(int count, WebSocketMessageTy
     public bool EndOfMessage { get; } = endOfMessage;
 }
 
-/// <summary>One send and one receive may be pending together. All operations
-/// belong to the request's cooperative scheduler.</summary>
-public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
+// The server supplies its per-frame deadline and owns upgrade shutdown.
+// Plain HTTP programs need no reference to the concrete WebSocket type.
+internal interface IWebSocketDeadline
 {
-    CollectionHome _home = CollectionHome.Here();
+    void BeginRequest();
+    int Remaining();
+}
+
+internal interface IWebSocketUpgrade : IDisposable
+{
+    void Stop();
+}
+
+/// <summary>One send and one receive may be pending together. All operations
+/// belong to the same cooperative scheduler.</summary>
+public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
+{
+    internal CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
     const int Text = 1, Binary = 2, Close = 8, Ping = 9, Pong = 10;
-    readonly Http11.Connection _connection;
+    internal NetworkStream Network;
+    internal Stream Wire;
+    PipeReader _prefetched;
+    IWebSocketDeadline _deadline;
+    internal WebSocketState Initial;
+    readonly bool _client;
     // Enough for a complete masked control frame. Large data payloads
     // can go straight from the socket into the caller's buffer.
     readonly byte[] _input = new byte[ReadAhead];
-    readonly byte[] _mask = new byte[4], _header = new byte[10];
+    readonly byte[] _mask = new byte[4], _header;
     readonly SemaphoreSlim _output = new(1, 1);
     readonly Channel<Memory<byte>> _buffers = Channel.CreateBounded<Memory<byte>>(1);
     readonly Channel<ValueWebSocketReceiveResult> _results = Channel.CreateBounded<ValueWebSocketReceiveResult>(1);
@@ -57,13 +75,20 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     bool _final, _disposed, _awaitingPong;
     Utf8State _received, _sent;
 
-    internal WebSocket(Http11.Connection connection)
+    internal WebSocket(bool client = false)
     {
-        _connection = connection;
+        _client = client;
+        _header = new byte[HeaderSize(127, client)];
     }
 
-    internal void Start(int keepAliveMilliseconds)
+    internal void Start(NetworkStream network, Stream wire, PipeReader prefetched,
+        IWebSocketDeadline deadline, int keepAliveMilliseconds)
     {
+        Network = network;
+        Wire = wire;
+        _prefetched = prefetched;
+        _deadline = deadline;
+        Initial = WebSocketState.Open;
         _reader = ReadLoop();
         if (keepAliveMilliseconds > 0)
         {
@@ -78,7 +103,7 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         Received => WebSocketState.CloseReceived,
         Closed => WebSocketState.Closed,
         Aborted => WebSocketState.Aborted,
-        _ => WebSocketState.Open
+        _ => Initial
     };
     public WebSocketCloseStatus? CloseStatus { get; private set; }
     public string CloseStatusDescription { get; private set; }
@@ -90,16 +115,16 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         _busy = next;
     }
 
-    public void Abort()
+    public virtual void Abort()
     {
         if (_close == Aborted) return;
         _close = AdvanceClose(_close, Aborted);
         _timer?.Dispose();
         _buffers.Writer.TryComplete();
-        _connection.Stream.Socket.Close();
+        Network?.Socket.Close();
     }
 
-    void Http11.IUpgrade.Stop()
+    void IWebSocketUpgrade.Stop()
     {
         if (_disposed || _stop != null || _close >= Closed) return;
         using var home = _home.Enter();
@@ -108,12 +133,12 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         if (_close == 0) CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, null);
     }
 
-    static void Join(Task task)
+    internal static void Join(Task task)
     {
         if (task != null) task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
     }
 
-    public void Dispose()
+    public virtual void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
@@ -139,8 +164,9 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     }
 
     // All writers, including control replies, share one frame boundary.
-    // NetworkStream reports errors through Error. Release the gate before
-    // throwing since a throw skips finally blocks in zero mode.
+    // NetworkStream reports errors through Error. TLS and the random
+    // generator can throw. Observe either failure before releasing the
+    // gate because a throw skips finally blocks in zero mode.
     async Task WriteFrame(int opcode, ReadOnlyMemory<byte> data, bool final, CancellationToken token)
     {
         await _output.WaitAsync();
@@ -162,11 +188,12 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
                 BinaryPrimitives.WriteUInt64BigEndian(_header.AsSpan(2), (ulong)data.Length);
                 size = 10;
             }
-            var stream = _connection.Stream;
-            await stream.WriteAsync(_header.AsMemory(0, size), token);
-            if (stream.Error == SocketError.Success && !data.IsEmpty)
-                await stream.WriteAsync(data, token);
-            failed = stream.Error != SocketError.Success;
+            // SslStream checks the token only before its synchronous write.
+            var cancel = Wire == Network ? default : token.Register(s_abort, this);
+            var send = WritePacket(_header, size, data, token);
+            await send.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            cancel.Dispose();
+            failed = !send.IsCompletedSuccessfully || Network.Error != SocketError.Success;
         }
         if (opcode < Close) _busy &= ~Writing;
         if (failed) Abort();
@@ -178,10 +205,19 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         }
     }
 
+    // Only client programs link the masking writer and random generator.
+    internal virtual async Task WritePacket(byte[] header, int size, ReadOnlyMemory<byte> data,
+        CancellationToken token)
+    {
+        await Network.WriteAsync(header.AsMemory(0, size), token);
+        if (Network.Error == SocketError.Success && !data.IsEmpty)
+            await Network.WriteAsync(data, token);
+    }
+
     public ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType,
         bool endOfMessage, CancellationToken cancellationToken = default)
     {
-        if (_close != 0) throw new InvalidOperationException("Socket is closing.");
+        if (State != WebSocketState.Open) throw new InvalidOperationException("Socket is not open.");
         if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled(cancellationToken);
         int opcode = messageType switch
         {
@@ -209,7 +245,8 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     public Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string statusDescription,
         CancellationToken cancellationToken = default)
     {
-        if (_close != 0) throw new InvalidOperationException("Socket is closing.");
+        if (State != WebSocketState.Open && State != WebSocketState.CloseReceived)
+            throw new InvalidOperationException("Socket is not open.");
         if (cancellationToken.IsCancellationRequested) return Task.FromCanceled(cancellationToken);
         byte[] data = new byte[125];
         int size = 0;
@@ -236,7 +273,8 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     {
         if ((_busy & Reading) != 0)
             throw new InvalidOperationException("Use CloseOutputAsync while a receive is pending.");
-        if (_close == 0) await CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
+        if (_close == 0 || _close == Received)
+            await CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
         if (_close == Sent)
         {
             byte[] discard = new byte[1024];
@@ -254,7 +292,7 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     public ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer,
         CancellationToken cancellationToken = default)
     {
-        if (_close != 0 && _close != Sent) throw new InvalidOperationException("Socket is closed.");
+        if (State != WebSocketState.Open && State != WebSocketState.CloseSent) throw new InvalidOperationException("Socket is closed.");
         if (buffer.Length == 0) throw new ArgumentException("Expected a nonempty receive buffer.");
         if (cancellationToken.IsCancellationRequested)
             return ValueTask.FromCanceled<ValueWebSocketReceiveResult>(cancellationToken);
@@ -292,8 +330,8 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
     // first. After that, wait on the socket without parking a reader fiber.
     ValueTask<int> Read(Memory<byte> target)
     {
-        var input = _connection.Input;
-        if (input.TryRead(out var read))
+        var input = _prefetched;
+        if (input != null && input.TryRead(out var read))
         {
             var bytes = read.Buffer;
             int n = PayloadSlice(bytes.Length, target.Length);
@@ -301,17 +339,21 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
             input.AdvanceTo(bytes.GetPosition(n));
             return new ValueTask<int>(n);
         }
-        int remaining = _connection.Remaining();
-        if (remaining == 0) throw new IOException("WebSocket frame timed out.");
-        var stream = _connection.Stream;
-        stream.ReadTimeout = remaining;
-        return stream.ReadAsync(target);
+        // After the upgrade only this reader consumes the transport.
+        _prefetched = null;
+        if (_deadline != null)
+        {
+            int remaining = _deadline.Remaining();
+            if (remaining == 0) throw new IOException("WebSocket frame timed out.");
+            Network.ReadTimeout = remaining;
+        }
+        return Wire.ReadAsync(target);
     }
 
     void CheckRead(int count)
     {
         if (count == 0 || _close == Aborted) throw new EndOfStreamException();
-        if (_connection.Remaining() == 0) throw new IOException("WebSocket frame timed out.");
+        if (_deadline != null && _deadline.Remaining() == 0) throw new IOException("WebSocket frame timed out.");
     }
 
     async Task ReadFrames()
@@ -323,7 +365,7 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
             if (_close == Aborted) throw new EndOfStreamException();
             while (_remaining == 0)
             {
-                _connection.BeginRequest();
+                _deadline?.BeginRequest();
                 int opcode, size;
                 while (!TryHeader(_input.AsSpan(start, end - start), out opcode, out size))
                 {
@@ -348,7 +390,7 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
             }
 
             ValueWebSocketReceiveResult result;
-            if (_close == Closed)
+            if (_close == Closed || _close == Received)
                 result = new(0, WebSocketMessageType.Close, true);
             else
             {
@@ -375,6 +417,7 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
 
     void Unmask(Span<byte> data)
     {
+        if (_client) return;
         for (int i = 0; i < data.Length; i++)
             data[i] ^= _mask[WebSocketFrame.MaskIndex(_phase, i)];
         _phase = WebSocketFrame.MaskIndex(_phase, data.Length);
@@ -389,18 +432,19 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         opcode = bytes[0] & 15;
         bool final = (bytes[0] & 128) != 0;
         int marker = bytes[1] & 127;
-        if ((bytes[0] & 112) != 0 || (bytes[1] & 128) == 0) Fail();
+        bool masked = (bytes[1] & 128) != 0;
+        if ((bytes[0] & 112) != 0 || masked == _client) Fail();
         if (!AllowedOpcode(opcode, _incoming != 0, final, marker)) Fail();
 
-        size = HeaderSize(marker);
-        if (bytes.Length < size - 4) return false;
+        size = HeaderSize(marker, masked);
+        if (bytes.Length < HeaderSize(marker, false)) return false;
         long extended = marker == 126 ? BinaryPrimitives.ReadUInt16BigEndian(bytes.Slice(2)) :
             marker == 127 ? BinaryPrimitives.ReadInt64BigEndian(bytes.Slice(2)) : 0;
         long length = PayloadLength(marker, extended);
         if (length < 0) Fail();
         if (bytes.Length < size || (opcode >= Close && bytes.Length < size + marker)) return false;
 
-        bytes.Slice(size - 4, 4).CopyTo(_mask);
+        if (masked) bytes.Slice(size - 4, 4).CopyTo(_mask);
         _phase = 0;
         _remaining = length;
         _final = final;
@@ -430,6 +474,9 @@ public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
         }
         _close = AdvanceClose(_close, Received);
         _timer?.Dispose();
+        // The server echoes a peer close automatically. A client can
+        // inspect the status and choose its own CloseOutputAsync reply.
+        if (_client && _close == Received) return;
         if (_close == Received)
         {
             await WriteFrame(Close, payload, true, default);

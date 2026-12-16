@@ -51,3 +51,26 @@ Supply an escaped absolute HTTP(S) URL or, on a page, a root-relative path.
 Responses are buffered, including streams. The body limit defaults to
 16 MiB and is configurable through MaxResponseContentBufferSize. Text
 responses are decoded as UTF-8.
+
+## WebSocket client
+
+Use `System.Net.WebSockets.ClientWebSocket` to open a dedicated connection
+to an HTTP/1.1 WebSocket endpoint from a native program. Pass an escaped
+absolute URL. The `wss://` scheme uses the SDK's TLS 1.3 certificate and
+host name checks. The `ws://` scheme uses plain TCP.
+
+    using var socket = new ClientWebSocket();
+    await socket.ConnectAsync("ws://127.0.0.1:5080/ws", token);
+    byte[] text = Encoding.UTF8.GetBytes("hello");
+    await socket.SendAsync(text, WebSocketMessageType.Text, true, token);
+    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", token);
+
+One send and one receive can be pending together. Keep their buffers
+separate. `ReceiveAsync` returns up to the supplied buffer length. Process
+`Count` bytes at a time until `EndOfMessage`. A receive also answers pings.
+On a peer close inspect `CloseStatus` and reply with `CloseOutputAsync`.
+
+Use a cancellation token to bound waits. Cancellation during an operation
+ends the connection. Dispose the client before releasing its scope and
+create a new one to reconnect. Redirects, extensions, subprotocols and
+browser WebSockets are unsupported.

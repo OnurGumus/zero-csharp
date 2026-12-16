@@ -1,6 +1,6 @@
 using System.Diagnostics.Contracts;
 
-namespace Microsoft.AspNetCore.Http;
+namespace System.Net.WebSockets;
 
 internal static class WebSocketFrame
 {
@@ -53,15 +53,33 @@ internal static class WebSocketFrame
         return end ? 0 : opcode == 0 ? active : opcode;
     }
 
+    internal const int PacketSize = 4096;
+
+    // Only the first write carries the header and mask. An empty message
+    // still writes that prefix once.
+    [Pure, NoAlloc, NoLock]
+    internal static int SendChunk(int length, int offset, int prefix)
+    {
+        Contract.Requires(length >= 0 && offset >= 0 && offset <= length);
+        Contract.Requires(prefix >= 0 && prefix <= 14);
+        Contract.Ensures(Contract.Result<int>() >= 0 && Contract.Result<int>() <= length - offset);
+        Contract.Ensures(Contract.Result<int>() <= PacketSize - prefix);
+        Contract.Ensures(Contract.Result<int>() == length - offset ||
+            Contract.Result<int>() == PacketSize - prefix);
+        int available = PacketSize - prefix;
+        return length - offset < available ? length - offset : available;
+    }
+
     internal const int ReadAhead = 256;
 
-    // Two base bytes, an optional extended length and a four-byte mask.
+    // Only client-to-server frames have a four-byte mask after the length.
     [Pure, NoAlloc, NoLock]
-    internal static int HeaderSize(int marker)
+    internal static int HeaderSize(int marker, bool masked)
     {
         Contract.Requires(marker >= 0 && marker <= 127);
-        Contract.Ensures(Contract.Result<int>() == (marker < 126 ? 6 : marker == 126 ? 8 : 14));
-        return 6 + (marker == 127 ? 8 : marker == 126 ? 2 : 0);
+        Contract.Ensures(Contract.Result<int>() ==
+            (marker < 126 ? 2 : marker == 126 ? 4 : 10) + (masked ? 4 : 0));
+        return (masked ? 6 : 2) + (marker == 127 ? 8 : marker == 126 ? 2 : 0);
     }
 
     // Read the eight-byte field as signed big endian. A set high bit is

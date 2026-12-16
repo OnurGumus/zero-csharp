@@ -53,7 +53,7 @@ order. The deadline resets for each request and includes the idle wait.
 
 ## Streaming
 
-The server depends on `ZeroCSharp.Pipelines`. Set
+The server uses `ZeroCSharp.Pipelines` through `ZeroCSharp.Http`. Set
 `app.StreamRequestBodies = true` before starting to dispatch as soon as
 the headers are valid. Use either `Request.BodyReader` or `Request.Body`.
 The string and JSON helpers buffer the bytes left in `Body` on first use.
@@ -73,6 +73,9 @@ closing the connection ends the body. Once streaming starts, the returned
 result cannot change the response and a later error closes the connection.
 
 ## WebSockets
+
+For outgoing connections use `ClientWebSocket` from the `ZeroCSharp.Http`
+dependency. A client-only program can reference that package directly.
 
 For a bodyless HTTP/1.1 GET, check `ctx.WebSockets.IsWebSocketRequest` and
 call `await ctx.WebSockets.AcceptWebSocketAsync()` before using the response
