@@ -8,6 +8,12 @@ const help = {
   var: 'Bind a mutable value. Assignments must keep the original type.',
   fn: 'Declare a function before the main rule. Takes up to four integers and returns an integer.',
   array: 'array(n) creates n zeroed integers. Its header costs one extra heap word.',
+  Where: 'Where(x => x > 0) keeps matching integers. Finish the query with Sum, Count, Any or All.',
+  Select: 'Select(x => x * 2) maps each integer to another integer in the same pass.',
+  Sum: 'Sum() adds the integers with 32-bit wraparound. Sum(x => x * 2) sums a projection.',
+  Count: 'Count() counts all remaining elements. Count(x => x > 0) counts matches.',
+  Any: 'Any() tests for remaining elements. Any(x => x > 0) stops on the first match.',
+  All: 'All(x => x > 0) stops on the first failure. An empty sequence returns true.',
   while: 'Repeat a block while its boolean condition is true. Each iteration consumes fuel.',
   return: 'End the rule with an integer or string. Functions must return an integer.',
   await: 'Wait for an async function registered by an embedding application. Unavailable in standalone rules.'

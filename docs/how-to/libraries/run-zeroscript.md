@@ -138,15 +138,31 @@ before the lookup runs. The verifier includes calls in untaken branches
 and unused functions in `RequiredPermissions`. Check that mask against your
 own policy before deciding which bits to grant.
 
+## Query data and call a named method
+
+With a source build newer than preview.9, use `ScriptInput<T>.TryAddArray`
+to expose an integer array. `StartWith` copies it into the script heap
+once, charging one fuel unit per word including the length header, plus
+the reader's cost. A script can query the copy in one pass.
+
+```text
+return order.ids.Where(id => id > 0).Sum(id => await api.price(id));
+```
+
+Use `host.Bind("api", client)` to bind an application-owned client and
+`TryAddAsync` on that binding to register `price`. The rule can only call
+the registered operations. See the [HttpClient example](https://github.com/OnurGumus/zero-csharp/blob/master/libs/Script/README.md#bind-a-typed-host-object)
+and the [array query reference](../../zeroscript/language.html#query-integer-arrays).
+
 ## Choose the limits
 
-The example spends one unit loading `input`, five on the lookup and one
+The earlier `price(input)` example spends one unit loading `input`, five on the lookup and one
 returning the result. With six units the lookup can still run, but the
 return fails with `FuelExhausted`. A failed rule cannot undo a host action.
 
 | Limit | Default | What it covers |
 |---|---|---|
-| `fuel` | 100,000 | Instructions, clearing arrays, copying text and host call costs |
+| `fuel` | 100,000 | Instructions, clearing arrays, copying inputs and host call costs |
 | `heapWords` | 1,024 | Array and string storage in 32-bit words, including headers |
 | `stackSlots` | 64 | Intermediate values shared by all active calls |
 | `callDepth` | 16 | Active script function calls. Set it to zero to disable them |

@@ -35,7 +35,13 @@ def check_sandbox(cli, tfm, work, source):
                             encoding='utf-8', capture_output=True, timeout=300)
     if result.returncode or result.stdout != '42\n':
         raise RuntimeError(f'Sandbox startup failed: {result}')
+    filtered = 'var a=array(32); return a.Where(x => x > 0).Count();'
+    total = 'var a=array(3); a[1]=21; return a.Where(x => x > 0).Select(x => x * 2).Sum();'
+    check(cli, 'run', '-', '--fuel', '90', stdin=filtered, code=1, err='FuelExhausted\n')
+    check(cli, 'run', '-', stdin=total, out='42\n')
     for rule, options in [
+        (filtered, ['--fuel', '90']),
+        (total, []),
         ('return input;', ['--input', '-2147483648']),
         ('return text + "😀";', ['--text', 'blå\n" & $1']),
         ('return "";', []),
@@ -115,6 +121,7 @@ with tempfile.TemporaryDirectory() as directory:
                '--tool-path', work / tfm, '--framework', tfm)
         cli = work / tfm / 'zeroscript'
         check(cli, 'eval', 'return input * 2;', '--input', '-21', out='-42\n')
+        check(cli, 'eval', 'var a=array(3); a[1]=21; return a.Sum(x => x * 2);', out='42\n')
         check(cli, 'run', '-', '--text', 'gold', stdin='return text + "!";', out='gold!\n')
         check(cli, 'eval', 'while (true) {} return 0;', '--fuel', '10',
               code=1, err='FuelExhausted\n')

@@ -1,7 +1,7 @@
 # ZeroScript for VS Code
 
 Open a `.zs` file or select **ZeroScript** as the language of an untitled
-editor. Type `zsprice`, `zsfn` or `zssum` and select a snippet. Hover over
+editor. Type `zsprice`, `zsfn`, `zsquery` or `zssum` and select a snippet. Hover over
 `input`, `text`, `array` or `fn` for help.
 
 ```text

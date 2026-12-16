@@ -18,6 +18,6 @@
     { "name": "entity.name.function.zeroscript", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
     { "name": "variable.other.property.zeroscript", "match": "(?<=\\.)[A-Za-z_][A-Za-z_0-9]*" },
     { "name": "constant.numeric.integer.zeroscript", "match": "\\b[0-9]+\\b" },
-    { "name": "keyword.operator.zeroscript", "match": "->|[!=<>]=|[-+*/%=!<>]" }
+    { "name": "keyword.operator.zeroscript", "match": "->|=>|[!=<>]=|[-+*/%=!<>]" }
   ]
 }

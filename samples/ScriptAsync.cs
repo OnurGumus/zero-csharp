@@ -61,6 +61,9 @@ public static class Program
         Func<int, CancellationToken, Task<int>> twice =
             static (x, _) => Task.FromResult(x * 2);
         ScriptHost.BinaryAsync add = static (x, y, _) => Task.FromResult(x + y);
+        var catalog = host.Bind("catalog", new int[] { 21 });
+        ScriptHost.Members<int[]>.UnaryAsync price =
+            static (items, id, _) => Task.FromResult(id == 0 ? items[0] : 0);
 
         var temporary = Arena.Create(4096);
         Arena.ObjectScope scope;
@@ -79,6 +82,7 @@ public static class Program
             Check("scope async", host.TryAddAsync("two", 1, 1, two) &&
                   host.TryAddAsync("twice", 1, 1, twice) &&
                   host.TryAddAsync("add", 1, 1, add));
+            Check("scope member", catalog.TryAddAsync("price", 1, 1, price));
             Check("registration storage", temporary.Used == before);
         }
         unsafe { temporary.Destroy(); } // SAFETY: no temporary data was retained.
@@ -103,6 +107,12 @@ public static class Program
         Check("scope compile", scoped.Compile(lookup) == ScriptStatus.Ready);
         Check("scope snapshot", scoped.StartWith(19, permissions: 1) == ScriptStatus.Running);
         Check("scope dispatch", await scoped.RunAsync() == ScriptStatus.Completed &&
+              scoped.Value == 42);
+        Check("member compile", scoped.Compile(
+            "let ids=array(2); return ids.Sum(i=>await catalog.price(i));")
+              == ScriptStatus.Ready);
+        scoped.Start(permissions: 1);
+        Check("member dispatch", await scoped.RunAsync() == ScriptStatus.Completed &&
               scoped.Value == 42);
 
         // Two immediately completed calls share one 1024-unit slice.

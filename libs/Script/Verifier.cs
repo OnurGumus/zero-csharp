@@ -72,9 +72,12 @@ public sealed partial class ScriptEngine
                     if (!Produce(ref sp, Kind.String)) return false;
                     break;
                 case Op.Length:
+                    if (sp == 0 || _types[sp - 1] is not (Kind.Array or Kind.String)) return false;
+                    _types[sp - 1] = Kind.Int;
+                    break;
                 case Op.CharAt:
-                    if (ins.Op == Op.CharAt && !Consume(ref sp, Kind.Int)) return false;
-                    if (!Consume(ref sp, Kind.String) || !Produce(ref sp, Kind.Int)) return false;
+                    if (!Consume(ref sp, Kind.Int) || !Consume(ref sp, Kind.String) ||
+                        !Produce(ref sp, Kind.Int)) return false;
                     break;
                 case Op.TextEqual:
                 case Op.TextNotEqual:

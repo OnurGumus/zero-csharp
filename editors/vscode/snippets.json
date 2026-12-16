@@ -19,6 +19,16 @@
     ],
     "description": "Declare a function before the main rule and call it"
   },
+  "Array query": {
+    "prefix": "zsquery",
+    "body": [
+      "var values = array(3);",
+      "values[0] = input;",
+      "values[1] = 1;",
+      "return values.Where(x => x > ${1:0}).Select(x => x * ${2:2}).Sum();$0"
+    ],
+    "description": "Filter, double and sum positive integers in one pass"
+  },
   "Sum loop": {
     "prefix": "zssum",
     "body": [

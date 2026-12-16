@@ -33,7 +33,7 @@ public sealed partial class ScriptEngine
     static async Task<Completion> InvokeAsync(ScriptHost.Entry fn, int a, int b,
                                                CancellationToken token)
     {
-        var task = fn.Arity switch
+        var task = fn.Receiver != null ? fn.Receiver.InvokeAsync(fn, a, b, token) : fn.Arity switch
         {
             0 => ((Func<CancellationToken, Task<int>>)fn.Callback)(token),
             1 => ((Func<int, CancellationToken, Task<int>>)fn.Callback)(a, token),

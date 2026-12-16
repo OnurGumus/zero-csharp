@@ -26,7 +26,7 @@ test('diagnostics use UTF-16 offsets, even after an emoji and CRLF', async () =>
 });
 
 test('snippet defaults are complete, executable rules', async () => {
-  const expected = { zsprice: 16, zsfn: 40, zssum: 210 };
+  const expected = { zsprice: 16, zsfn: 40, zssum: 210, zsquery: 42 };
   for (const { prefix, body } of Object.values(snippets)) {
     const defaults = { 0: '' };
     const source = body.join('\n').replace(/\$\{(\d+):([^}]+)\}/g, (_, id, value) =>

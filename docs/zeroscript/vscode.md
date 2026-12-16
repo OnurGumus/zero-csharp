@@ -36,8 +36,9 @@ code --install-extension bin/packages/zeroscript.vsix
 
 The play button runs with `input` set to zero and `text` empty.
 **ZeroScript: Check Rule** compiles without running. The snippets
-`zsfn` and `zssum` insert a function and a loop. Hover over `array` or
-`input` for a reminder of its meaning.
+`zsfn` and `zssum` insert a function and a loop. In a source build,
+`zsquery` inserts an [array query](language.html#query-integer-arrays).
+Hover over `Where`, `Select` or `Sum` for a reminder of its meaning.
 
 ## Settings and limits
 
