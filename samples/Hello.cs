@@ -4,6 +4,7 @@
 // lib/ puts Console in zero mode: Console.WriteLine buffers its text and
 // writes it out as UTF-8, without the .NET runtime behind it.
 
+// docs:program
 using System;
 
 namespace HelloSample;
@@ -15,3 +16,4 @@ public static class Program
         Console.WriteLine("Hello from zero-mode!");
     }
 }
+// docs:end

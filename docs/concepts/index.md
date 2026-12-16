@@ -45,8 +45,8 @@ with a link to the page that explains it.
 
 ## The pages
 
-- [Zero mode](zero-mode.html): what zero mode is, what bflat and the fork are, and how the core
-  library `zerocore/` differs from the library `lib/`.
+- [Zero mode](zero-mode.html): what a program gives up without the .NET runtime, shown in code,
+  what it keeps, and how it is built.
 - [Memory without a GC](memory.html): why `new` never frees, how arenas give memory a lifetime, and the
   tools that catch arena mistakes.
 - [Strings without a GC](strings.html): what the core library's `string` can do, how spans and `Console`
