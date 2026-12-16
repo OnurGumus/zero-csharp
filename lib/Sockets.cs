@@ -2101,18 +2101,42 @@ static class SocketNative
         return EndLookup(lookup, thread, out addresses, out error);
     }
 
-    // Resolve for Dns.GetHostAddressesAsync: the lookup's thread runs while
-    // this waits on Task.Delay, which takes no fiber. Failing ends the program.
-    internal static async System.Threading.Tasks.Task<IPAddress[]> ResolveAsync(string host)
+    // Cancel the wait inside the resolver so its task and delays finish
+    // before the caller can release their object scope.
+    internal static async System.Threading.Tasks.Task<IPAddress[]> ResolveAsync(string host, CancellationToken token)
     {
         nint lookup = BeginLookup(host, true, out nint thread, out SocketError error);
         if (lookup == 0)
             throw new SocketException((int)error);
         while (!LookupDone(lookup))
+        {
             await System.Threading.Tasks.Task.Delay(1);
+            if (token.IsCancellationRequested)
+            {
+                // getaddrinfo cannot be canceled. Only the native handles
+                // outlive this call, with no caller objects or async locals.
+                Fiber.SpawnDetached((lookup, thread), AbandonedLookup.Finish, Fiber.MinStackSize);
+                token.ThrowIfCancellationRequested();
+            }
+        }
         if (!EndLookup(lookup, thread, out IPAddress[]? addresses, out error))
             throw new SocketException((int)error);
         return addresses;
+    }
+
+    static class AbandonedLookup
+    {
+        internal static readonly Action<(nint Lookup, nint Thread)> Finish = static pending =>
+        {
+            while (!LookupDone(pending.Lookup))
+                Fiber.Sleep(1);
+            unsafe
+            {
+                // SAFETY: the canceled call handed us sole ownership.
+                if (JoinLookup(pending.Lookup, pending.Thread, out byte* list) == 0)
+                    freeaddrinfo(list);
+            }
+        };
     }
 
     // Starts looking the name up: on a thread of its own if `threaded` (and
@@ -2152,11 +2176,14 @@ static class SocketNative
 
     static bool LookupDone(nint lookup)
     {
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.HoldLookup) return false;
+#endif
         unsafe { return Volatile.Read(ref ((Lookup*)lookup)->Done) != 0; } // SAFETY: BeginLookup's, not yet freed
     }
 
-    // The answer, once LookupDone; frees the lookup and joins its thread.
-    static bool EndLookup(nint handle, nint thread, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress[]? addresses, out SocketError error)
+    // Once LookupDone, join the thread and transfer its answer to the caller.
+    static int JoinLookup(nint handle, nint thread, out byte* list)
     {
         unsafe
         {
@@ -2164,10 +2191,20 @@ static class SocketNative
             Lookup* lookup = (Lookup*)handle;
             if (thread != 0)
                 pthread_join(thread, null);
-            addresses = null;
             int result = lookup->Result;
-            byte* list = lookup->List;
+            list = lookup->List;
             free(lookup);
+            return result;
+        }
+    }
+
+    static bool EndLookup(nint handle, nint thread, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress[]? addresses, out SocketError error)
+    {
+        unsafe
+        {
+            // SAFETY: the list belongs to this call until freeaddrinfo.
+            addresses = null;
+            int result = JoinLookup(handle, thread, out byte* list);
             if (result != 0)
             {
                 error = LookupError(result);
