@@ -1,5 +1,5 @@
-# lldb summaries for zero-mode C#: shows String, Span<char> and
-# ReadOnlySpan<char> as text. Loaded by launch.json (initCommands), or by hand:
+# LLDB formatters for zero-mode C#: readable strings, character spans and
+# auto-property names. Loaded by launch.json (initCommands), or by hand:
 #   command script import .vscode/zero_lldb.py
 import lldb
 
@@ -50,7 +50,43 @@ def string_summary(valobj, internal_dict):
     return text if text is not None else "<unreadable string>"
 
 
+def _property_name(name):
+    suffix = ">k__BackingField"
+    if name and name.startswith("<") and name.endswith(suffix):
+        return name[1:-len(suffix)]
+    return None
+
+
+def has_properties(sbtype, internal_dict):
+    # Leave unrelated types to LLDB and other formatters.
+    return any(_property_name(field.name) for field in sbtype.fields)
+
+
+class Properties:
+    """Show compiler storage under its C# name without executing getters."""
+
+    def __init__(self, value, internal_dict):
+        self.value = value.GetNonSyntheticValue()
+
+    def num_children(self):
+        return self.value.GetNumChildren()
+
+    def get_child_at_index(self, index):
+        child = self.value.GetChildAtIndex(index)
+        name = _property_name(child.GetName())
+        return child.Clone(name) if name else child
+
+    def get_child_index(self, name):
+        index = self.value.GetIndexOfChildWithName(name)
+        if index == lldb.LLDB_INVALID_INDEX32:
+            index = self.value.GetIndexOfChildWithName("<" + name + ">k__BackingField")
+        return index if index != lldb.LLDB_INVALID_INDEX32 else -1
+
+
 def __lldb_init_module(debugger, internal_dict):
+    debugger.HandleCommand(
+        "type synthetic add --recognizer-function zero_lldb.has_properties "
+        "-l zero_lldb.Properties -w zero")
     debugger.HandleCommand(
         'type summary add -x "^S_P_CoreLib_System_(ReadOnly)?Span_1<Char>$" '
         "-F zero_lldb.char_span_summary -w zero")

@@ -14,9 +14,9 @@
 // any other: it returns once, with the registers and the stack as a call
 // leaves them. In assembly next to ZeroFiberSwitch on x64 and arm64
 // (native/*.S), with setjmp in C on DOS, microcontrollers and the C64
-// (dos, arm and c64/runtime.c). WebAssembly has neither: there ZeroCatchJump
-// returns, and a `throw` ends the program as before. It also returns on a
-// microcontroller when the throw is in an interrupt handler and the mark in
+// (dos, arm and c64/runtime.c). WebAssembly uses a private exception tag
+// and restores the linear stack pointer (wasm/catch.s). ZeroCatchJump
+// returns on a microcontroller if the throw is in an interrupt and the mark in
 // the code it interrupted (arm/runtime.c).
 //
 // They're runtime imports rather than P/Invokes so that on the targets that

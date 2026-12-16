@@ -1,0 +1,21 @@
+<Project>
+  <!-- SDK 0.25.0 predates WASM symbols and Catch.Run. Until the next
+       release, stage the worktree runtime beside the SDK's core library. -->
+  <PropertyGroup>
+    <ZeroWasmTool>$(TodoRoot)../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</ZeroWasmTool>
+  </PropertyGroup>
+  <Target Name="BuildWasmTool" BeforeTargets="ZeroWasmBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroBitcodeDir)' != ''">
+    <Exec Command="dotnet build &quot;$(TodoRoot)../../sdk/ZeroCSharp.Bitcode&quot; -c Release --nologo" />
+    <ItemGroup>
+      <_WasmRuntime Include="$(TodoRoot)../../wasm/runtime.c;$(TodoRoot)../../wasm/catch.s" />
+      <ZeroNativeInput Include="@(_WasmRuntime)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WasmRuntime);$(ZeroNativeDir)System.Private.CoreLib.dll;$(ZeroNativeDir)simd.c;$(ZeroNativeDir)reactor.c;$(ZeroNativeDir)zero-dom.js"
+          DestinationFolder="$(ZeroBitcodeDir)runtime/" SkipUnchangedFiles="true" />
+    <PropertyGroup>
+      <ZeroNativeDir>$(ZeroBitcodeDir)runtime/</ZeroNativeDir>
+    </PropertyGroup>
+  </Target>
+  <Import Project="$(TodoRoot)../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" />
+</Project>

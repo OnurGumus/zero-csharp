@@ -1,0 +1,6 @@
+<!-- Standalone SDK projects, independent of the editor-only root props. -->
+<Project>
+  <PropertyGroup>
+    <TodoRoot>$(MSBuildThisFileDirectory)</TodoRoot>
+  </PropertyGroup>
+</Project>

@@ -41,8 +41,8 @@ Some things compile and run, but differently:
   in a loop, `Console.WriteLine($"n={5}")` writes without a string, and `Str.Format(arena, $"...")`
   makes one in an arena ([Format text](../how-to/text/format-text.html)).
 - **A null dereference or an integer division by zero** throws, as in .NET, on Linux, macOS, Android
-  and Windows once a `Catch.Run` has run (a division by zero only on x64); before that, and on UEFI
-  and WebAssembly, it ends the program ([Recover from errors](../how-to/errors/recover-from-errors.html#null-references-and-division-by-zero)).
+  and Windows once a `Catch.Run` has run (a division by zero only on x64). WebAssembly
+  checks in generated code. UEFI has no fault handler ([Recover from errors](../how-to/errors/recover-from-errors.html#null-references-and-division-by-zero)).
 - **`lib/` stops the program for a mistake in its use**, such as a mark restored out of order, and
   throws for a failure of the outside world, such as a missing file
   ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).

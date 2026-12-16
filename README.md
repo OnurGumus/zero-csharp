@@ -46,6 +46,10 @@ Console.WriteLine("!");
 
 For F#, `dotnet new zero -lang F# -o Hello` makes the same kind of program in `Program.fs`.
 
+For a full-stack example, [TodoMVC](web/TodoMvc/README.md) pairs a Lit and WebAssembly page
+with a native HTTP server and SQLite. The repository build includes `dotnet new zerotodo`
+for C# and `dotnet new zerotodo -lang F#` for F#.
+
 Add `-p:ZeroTarget=win-x64` (or `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `uefi-x64`, `uefi-arm64`) to
 build for another system, or `c64`, `pico2` (Raspberry Pi Pico 2) or `r4` (Arduino Uno R4) for a
 machine without one; `dotnet new zeropico` starts a microcontroller project. `-p:ZeroTarget=dotnet`

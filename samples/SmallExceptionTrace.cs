@@ -2,7 +2,7 @@
 // first Run and on an allocator different from the throw's. Exit code =
 // number of failed checks.
 //
-// Where there is no walker (DOS, the microcontrollers, the C64, UEFI) or
+// Where there is no walker (WebAssembly, DOS, microcontrollers, C64, UEFI) or
 // tracing is off (ExceptionTraceOff is this sample built with
 // Zero.Diagnostics.CrashTrace=false), StackTrace must stay null. There
 // TraceSupported is false at build time on the small targets, so the checks

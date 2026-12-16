@@ -50,11 +50,9 @@ public static class Program
     static void Bits(string text, Half value, ushort expected) =>
         Check($"{text} is 0x{expected:X4}, got 0x{BitConverter.HalfToUInt16Bits(value):X4}", BitConverter.HalfToUInt16Bits(value) == expected);
 
-    // Whether body throws a TException with this message. WebAssembly can't
-    // catch a throw (Catch.Run, as test.sh's NOT_WASM says), so there these
-    // checks pass without running.
+    // Whether body throws a TException with this message.
     static bool Throws<TException>(Action body, string message) where TException : Exception =>
-        OperatingSystem.IsWasi() || Catch.Run(body) is TException e && e.Message == message;
+        Catch.Run(body) is TException e && e.Message == message;
 
     // Text the optimizer can't see through.
     static bool s_never;

@@ -2,7 +2,7 @@
 // Catch.Run: each exception's type and message, as .NET 11's, printed so that
 // dotnet/test.sh can run this same file against the real System.Linq. Also
 // when it throws: a missing argument at once, a bad item only when the query
-// is read. Not on WebAssembly: Catch.Run can't jump back there.
+// is read.
 // Build: ./build.sh LinqErrors
 
 using System;

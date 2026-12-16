@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);REFERENCE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Rules.fs" />
+    <Compile Include="../Server/Program.fs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+  </ItemGroup>
+</Project>

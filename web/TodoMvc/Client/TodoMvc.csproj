@@ -1,0 +1,8 @@
+<Project>
+  <Import Project="Sdk.props" Sdk="ZeroCSharp.Sdk" Version="0.25.0" />
+  <ItemGroup>
+    <Compile Include="../Rules.cs" />
+  </ItemGroup>
+  <Import Project="$(TodoRoot)Client.targets" />
+  <Import Project="$(TodoRoot)Worktree.targets" />
+</Project>

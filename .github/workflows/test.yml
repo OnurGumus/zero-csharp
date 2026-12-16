@@ -90,6 +90,7 @@ jobs:
           # Include the arithmetic helpers, their callers and the row checks.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
                     r"lib/NoAlloc\.cs", r"lib/Path(Bounds)?\.cs",
+                    r"web/TodoMvc/Rules\.cs",
                     r"sdk/ZeroCSharp\.Data/[^/]+\.cs",
                     r"lib/List(Storage)?\.cs", r"lib/Str(Bounds|Builder)?\.cs",
                     r"lib/(Dict(Storage)?|StrDict)\.cs",
@@ -725,7 +726,13 @@ jobs:
       # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      # TodoMVC uses node:sqlite and Playwright with a .NET 11 reference host.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Restore the WebAssembly tools
         id: wasm-tools
         uses: actions/cache@v4
@@ -733,7 +740,7 @@ jobs:
           path: zero-csharp/tools/wasm
           key: wasm-tools-${{ hashFiles('zero-csharp/env.sh') }}
       - name: Install what bflat and the build need
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils libsqlite3-dev
       - name: Download the WebAssembly tools
         if: steps.wasm-tools.outputs.cache-hit != 'true'
         working-directory: zero-csharp

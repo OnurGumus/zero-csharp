@@ -1,4 +1,4 @@
-<!-- Packs dotnet new zero, zerolib, zerollama, zerosdl, zeropico and zerogpu (content/), with the SDK
+<!-- Packs dotnet new zero, zerolib, zerollama, zerosdl, zeropico, zerotodo and zerogpu (content/), with the SDK
      version filled in (obj/content). zerollama's Program.cs is samples/Llama.cs
      (sdk/pack.sh puts it in obj/zerollama). The program templates also get
      vscode/ as their .vscode folder, for debugging in VS Code. -->
@@ -15,11 +15,11 @@
     <Version>$(ZeroSdkVersion)</Version>
     <PackageType>Template</PackageType>
     <Authors>Zero C# contributors</Authors>
-    <Description>dotnet new zero (a native program), zerolib (a library), zerollama (a storyteller with a small language model), zerosdl (a game window with SDL 3), zeropico (a Raspberry Pi Pico 2 program) and zerogpu (C# kernels on an Apple Silicon Mac's GPU) for zero-mode C#: C# compiled to small native programs with no .NET runtime.</Description>
+    <Description>dotnet new zero (a native program), zerolib (a library), zerollama (a storyteller with a small language model), zerosdl (a game window with SDL 3), zeropico (a Raspberry Pi Pico 2 program), zerotodo (a C# or F# WebAssembly client with a native SQLite server) and zerogpu (C# kernels on an Apple Silicon Mac's GPU) for zero-mode C#: C# compiled to small native programs with no .NET runtime.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
-    <PackageTags>dotnet-new;templates;csharp;native;zero</PackageTags>
+    <PackageTags>dotnet-new;templates;csharp;fsharp;native;wasm;zero</PackageTags>
     <ZeroContent>$(BaseIntermediateOutputPath)content/</ZeroContent>
   </PropertyGroup>
   <!-- The content with the SDK version filled in. -->
@@ -38,6 +38,13 @@
     <Error Condition="!Exists('$(BaseIntermediateOutputPath)zerollama/Program.cs')"
            Text="No $(BaseIntermediateOutputPath)zerollama/Program.cs: pack the templates with sdk/pack.sh." />
     <Copy SourceFiles="$(BaseIntermediateOutputPath)zerollama/Program.cs" DestinationFolder="$(ZeroContent)zerollama" />
+    <!-- The same code tested under web/TodoMvc, staged by sdk/pack.sh. -->
+    <Error Condition="!Exists('$(BaseIntermediateOutputPath)todo/zerotodo/Server.csproj') or !Exists('$(BaseIntermediateOutputPath)todo/zerotodo-fs/Server.fsproj')"
+           Text="Stage the TodoMVC templates with sdk/pack.sh." />
+    <ItemGroup>
+      <_TodoFile Include="$(BaseIntermediateOutputPath)todo/**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_TodoFile)" DestinationFiles="@(_TodoFile->'$(ZeroContent)%(RecursiveDir)%(Filename)%(Extension)')" />
     <!-- VS Code debugging (vscode/) in each program template's .vscode, with
          the template's project name (dotnet new renames it) and the framework,
          which names the output folder, filled in. -->
