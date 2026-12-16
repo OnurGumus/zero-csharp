@@ -27,6 +27,9 @@ another port or `./run.sh --reference 5081` for the .NET 11 host.
 
 Press Enter to add a task. Double-click its title or use the pencil to edit.
 Enter or moving focus saves, Escape cancels, and an empty edit deletes.
+Browser history keeps the draft if the new filter hides the task. After a
+failed edit, Refresh reloads the list and discards the draft on success
+without retrying the write.
 Filters are bookmarkable. Complete all and Clear completed act on the whole
 list, even when a filter hides some rows.
 
@@ -100,10 +103,13 @@ command and both server-only profiles still serve the optimized Release page.
    POST creates a task, PUT renames one, PATCH sets completion to 0 or 1,
    and DELETE removes a task. Append `/{id}` for one task. Without an ID,
    PATCH sets all tasks and DELETE clears completed tasks.
-3. C# parses and validates the complete response before copying IDs,
-   completion flags and titles into persistent arrays. A request arena
-   releases the temporary objects after each call. A failed request
-   leaves the previous list available and reports an error to Lit.
+3. [SnapshotReader](Client/SnapshotReader.cs) reads the fixed JSON format
+   in C# without throwing on malformed input. It accepts exactly one each
+   of `id`, `title` and `done` in any order. The client validates the
+   complete response before copying IDs, completion flags and titles into
+   persistent arrays. A request arena releases the temporary objects after
+   each call. A failed request leaves the previous list available and
+   reports an error to Lit.
 4. C# writes the selected rows and counts into a separate render arena.
    Lit decodes the UTF-8 bytes before the next view resets the arena and
    reuses its memory. Lit renders rows keyed by SQLite ID and handles
@@ -114,12 +120,18 @@ command and both server-only profiles still serve the optimized Release page.
 Run these commands from the repository root.
 
 ```sh
-web/TodoMvc/run.sh --test
+./build.sh --wasm TodoMvc
+./test.sh --wasm TodoMvc
 web/TodoMvc/prove.sh
 ```
 
-The first command uses Playwright Chromium, installing its headless shell
-if needed. Set CHROMIUM to an existing executable to use that instead.
+The build stages the page in `bin/wasm/TodoMvc/`. The test command builds
+it and runs `web/TodoMvc/run.sh --test`, installing Playwright Chromium's
+headless shell if needed. Set `CHROMIUM` to use an existing executable.
+The full `./test.sh --wasm` suite includes these tests. If tools are missing,
+a local run of the full suite can skip TodoMVC. CI and explicit TodoMVC
+runs treat missing tools as a failure.
+
 [The tests](test.mjs) run both hosts on ephemeral ports in temporary
 directories with separate databases. They cover the WASM exports, API,
 browser interactions, failed writes, a restart, a full list and switching

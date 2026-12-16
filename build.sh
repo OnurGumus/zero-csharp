@@ -53,6 +53,7 @@
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
 # Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+#         ./build.sh --wasm TodoMvc          SDK page (.NET 11, Node 24 and npm)
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
@@ -670,6 +671,11 @@ check_sample() {
     # build_wasm_ir know its references.
     if [ "${TARGET:-}" = wasm ] && [[ "$WEB_SAMPLES" == *" $1 "* ]]; then
         return 0
+    fi
+    if [ "$1" = TodoMvc ]; then
+        if [ "${TARGET:-}" = wasm ]; then return 0; fi
+        echo "Use ./build.sh --wasm TodoMvc or dotnet run --project web/TodoMvc" >&2
+        return 1
     fi
     if [ -d "web/$1" ]; then
         case "${TARGET:-native}" in
@@ -2616,6 +2622,21 @@ for name in "$@"; do
         check_sample "$name"
     fi
 done
+
+# TodoMVC needs the SDK's HTTP package and Lit bundler. Run on the host
+# before dispatching any other requested modules to the bflat toolchain.
+if [ "$TARGET" = wasm ] && [[ " $* " == *" TodoMvc "* ]]; then
+    dotnet build web/TodoMvc/Client/TodoMvc.csproj -c Release
+    page=bin/wasm/TodoMvc
+    mkdir -p "$page"
+    cp -R web/TodoMvc/Client/bin/Release/zero03/wasm/. "$page/"
+    cp "$page/TodoMvc.wasm" bin/wasm/
+    for name in "$@"; do
+        shift
+        if [ "$name" != TodoMvc ]; then set -- "$@" "$name"; fi
+    done
+    if [ $# -eq 0 ]; then exit 0; fi
+fi
 
 # (Not where the macos job links objects built elsewhere: they were built
 # with the generated sources already.)

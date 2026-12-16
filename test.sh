@@ -13,6 +13,8 @@
 #
 # Usage:  ./test.sh            native, for this machine (or BFLAT_ARCH)
 #         ./test.sh --wasm     WebAssembly (needs ./setup.sh --wasm)
+#         ./test.sh --wasm TodoMvc  only the SDK page and both SQLite hosts
+#                              (.NET 11, Node 24, npm, SQLite 3.37+, optional CHROMIUM)
 #         ./test.sh --dos      DOS, on an emulated 386 with 4 MB (needs ./setup.sh --dos)
 #         ./test.sh --c64      Commodore 64, in VICE (needs ./setup.sh --c64): the
 #                              samples that fit in it, which the Small ones are made to
@@ -1347,6 +1349,32 @@ test_wasm() {
     else
         echo "(skipping the browser page and web components: no node)"
     fi
+    test_todomvc
+}
+
+# Keep the standalone WASM suite usable with the smaller toolchain.
+# Explicit TodoMVC runs and CI must fail if prerequisites are missing.
+test_todomvc() {
+    if ! command -v node >/dev/null || ! command -v npm >/dev/null ||
+        ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' ||
+        ! dotnet --version 2>/dev/null | grep -Eq '^(1[1-9]|[2-9][0-9]+)[.]' ||
+        { [ "$(uname -s)" = Linux ] && [ ! -f /usr/include/sqlite3.h ] &&
+          [ -z "${ZeroLibraryPath:-}" ]; }; then
+        echo "TodoMvc needs .NET SDK 11, Node 24, npm and SQLite 3.37+ (libsqlite3-dev on Linux)"
+        if [ -n "${CI:-}" ] || [ "${1:-}" = required ]; then
+            failures=$((failures + 1))
+        else
+            echo "(skipping TodoMvc)"
+        fi
+        return
+    fi
+    echo "== TodoMvc (WebAssembly, native and ASP.NET Core)"
+    if ./build.sh --wasm TodoMvc && web/TodoMvc/run.sh --test; then
+        echo "ok   TodoMvc"
+    else
+        echo "FAIL TodoMvc"
+        failures=$((failures + 1))
+    fi
 }
 
 # <zero-counter> and the Kanban page: modules for a page (WEB_SAMPLES and
@@ -1601,7 +1629,10 @@ test_r4() {
 case "${1:-}" in
     "")       test_native ;;
     --update) test_native update ;;
-    --wasm)   test_wasm ;;
+    --wasm)
+        if [ "${2:-}" = TodoMvc ]; then test_todomvc required
+        else test_wasm
+        fi ;;
     --dos)    test_dos ;;
     --c64)    test_c64 ;;
     --cx16)   test_cx16 ;;
