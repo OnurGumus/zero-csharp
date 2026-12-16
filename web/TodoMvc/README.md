@@ -12,8 +12,9 @@ Use .NET SDK 11, Node 24 with npm, and the ZeroCSharp.Sdk prerequisites
 3.37 or newer. Install Homebrew sqlite on macOS or libsqlite3-dev on Linux.
 For another library location set ZeroLibraryPath. The first build downloads
 the SDK, its WASM tools and npm dependencies. Lit is bundled locally.
-Use a browser with WebAssembly JavaScript Promise Integration (JSPI),
-such as the Chrome used by the VS Code profile.
+Use a browser with WebAssembly JavaScript Promise Integration (JSPI) and
+standard exception handling (`try_table`), such as the Chrome used by
+the VS Code profile.
 
 In the `web/TodoMvc` folder, run the native server with the following command.
 
@@ -82,9 +83,10 @@ For the HTTP response, break on `if (!reply.IsSuccessStatusCode)` in
 symbols use auto-property names such as `StatusCode` and `Headers`.
 Computed properties still require stepping through their code.
 
-The Debug client builds the compiler tool from this worktree because
-ZeroCSharp.Sdk 0.25.0 predates `ZeroWasmDebug`. The regular `dotnet run`
-command and both server-only profiles still serve the optimized Release page.
+Both client configurations use the compiler tool and WASM runtime from
+this worktree because ZeroCSharp.Sdk 0.25.0 predates `ZeroWasmDebug` and
+WASM support for `Catch.Run`. The regular `dotnet run` command and both
+server-only profiles serve the optimized Release page.
 
 ## Follow a change
 
@@ -103,8 +105,9 @@ command and both server-only profiles still serve the optimized Release page.
    POST creates a task, PUT renames one, PATCH sets completion to 0 or 1,
    and DELETE removes a task. Append `/{id}` for one task. Without an ID,
    PATCH sets all tasks and DELETE clears completed tasks.
-3. [SnapshotReader](Client/SnapshotReader.cs) reads the fixed JSON format
-   in C# without throwing on malformed input. It accepts exactly one each
+3. [SnapshotReader](Client/SnapshotReader.cs) runs `JsonDocument.Parse`
+   and string decoding inside `Catch.Run` so a malformed response leaves
+   the WASM instance usable. It accepts exactly one each
    of `id`, `title` and `done` in any order. The client validates the
    complete response before copying IDs, completion flags and titles into
    persistent arrays. A request arena releases the temporary objects after

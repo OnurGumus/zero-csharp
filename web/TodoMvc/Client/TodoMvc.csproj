@@ -22,16 +22,24 @@
     <Exec WorkingDirectory=".." Command="npm run bundle -- --outfile=&quot;$(TargetDir)wasm/app.js&quot;" />
   </Target>
 
-  <!-- 0.25.0 predates WASM symbols. Use the worktree's targets and tool
-       for the debug page until the next SDK release. -->
+  <!-- SDK 0.25.0 predates WASM symbols and Catch.Run. Until the next
+       release, stage the worktree runtime beside the SDK's core library. -->
   <PropertyGroup>
     <ZeroWasmDebug Condition="'$(Configuration)' == 'Debug'">true</ZeroWasmDebug>
-    <ZeroWasmTool Condition="'$(ZeroWasmDebug)' == 'true'">$(MSBuildProjectDirectory)/../../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</ZeroWasmTool>
+    <ZeroWasmTool>$(MSBuildProjectDirectory)/../../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</ZeroWasmTool>
   </PropertyGroup>
   <Target Name="BuildWasmTool" BeforeTargets="ZeroWasmBuild"
-          Condition="'$(ZeroWasmDebug)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroBitcodeDir)' != ''">
     <Exec Command="dotnet build ../../../sdk/ZeroCSharp.Bitcode -c Release --nologo" />
+    <ItemGroup>
+      <_WasmRuntime Include="../../../wasm/runtime.c;../../../wasm/catch.s" />
+      <ZeroNativeInput Include="@(_WasmRuntime)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WasmRuntime);$(ZeroNativeDir)System.Private.CoreLib.dll;$(ZeroNativeDir)simd.c;$(ZeroNativeDir)reactor.c;$(ZeroNativeDir)zero-dom.js"
+          DestinationFolder="$(ZeroBitcodeDir)runtime/" SkipUnchangedFiles="true" />
+    <PropertyGroup>
+      <ZeroNativeDir>$(ZeroBitcodeDir)runtime/</ZeroNativeDir>
+    </PropertyGroup>
   </Target>
-  <Import Project="../../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" Condition="'$(ZeroWasmDebug)' == 'true'" />
-  <Import Project="Sdk.targets" Sdk="ZeroCSharp.Sdk" Version="0.25.0" Condition="'$(ZeroWasmDebug)' != 'true'" />
+  <Import Project="../../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" />
 </Project>
