@@ -5,7 +5,6 @@
 // order mark; and the exceptions for what isn't well formed. The expected
 // output is .NET 11's; scripts/xml-check compares far more over random
 // documents.
-// Not on WebAssembly: the errors are caught with Catch.Run.
 // Build: ./build.sh XmlReading
 
 using System;

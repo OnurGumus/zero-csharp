@@ -86,7 +86,7 @@ for target in "${targets[@]}"; do
                 --libs android/sysroot/system/lib64/libc.so android/sysroot/system/lib64/libm.so android/sysroot/system/lib64/libdl.so ;;
         wasm)
             if [ -z "$wasi" ]; then skip wasm "no WASI SDK: ./setup.sh --wasm"; continue; fi
-            check wasm 4 4 4 - bin/wasm/System.Private.CoreLib.dll --sources wasm/*.c --libs "$wasi/libc.a" ;;
+            check wasm 4 4 4 - bin/wasm/System.Private.CoreLib.dll --sources wasm/*.c wasm/*.s --libs "$wasi/libc.a" ;;
         dos)
             check dos 4 4 4 - bin/dos/System.Private.CoreLib.dll --sources dos/runtime.c ;;
         uefi)

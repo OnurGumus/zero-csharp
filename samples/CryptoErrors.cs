@@ -3,7 +3,7 @@
 // nonce or associated data; records changed, cut short, reordered or under
 // a wrong key; wrong argument sizes; certificates and keys that aren't
 // (lib/CryptoX509.cs, lib/CryptoRsa.cs, lib/CryptoEcdsa.cs). Each throw comes back through
-// Catch.Run, which WebAssembly doesn't have, so this runs everywhere else.
+// Catch.Run.
 // Crypto checks the results that should come out.
 // Exit code = number of failed checks.
 // Build: ./build.sh CryptoErrors

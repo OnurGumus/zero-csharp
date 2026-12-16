@@ -146,7 +146,7 @@ every sample check that comes out differently, and why.
   problem. Check memory on the native targets, not here.
 - **A throw unwinds.** `catch` and `finally` blocks and `using` disposals between a throw and
   `Catch.Run` run on .NET; zero mode jumps over them. A null dereference comes back to `Catch.Run`
-  in both, except in zero mode on UEFI and WebAssembly (see
+  in both, except in zero mode on UEFI (see
   [Null references and division by zero](../errors/recover-from-errors.html#null-references-and-division-by-zero)).
 - **Fibers are threads.** Each fiber is a system thread, and only one runs at a time, so the
   program behaves the same. A switch costs about a microsecond, and a call that blocks in .NET or the

@@ -143,8 +143,12 @@ under `wasmtime run --dir=. ...`, and fails with the file not found without it.
   managed code keeps the locals WebAssembly's own stack can't address.
 - **No fibers.** An async method can await completed tasks. Waiting on an incomplete task,
   running a fiber, and using the timers and channels that depend on fibers are unsupported.
-- **`Catch.Run` can't catch.** Nothing can jump back up the stack, so a `throw` ends the program as
-  if there were no [`Catch.Run`](../errors/recover-from-errors.html).
+- **Exceptions.** In builds from this repository after SDK 0.25.0,
+  [`Catch.Run`](../errors/recover-from-errors.html) uses standard WebAssembly exception handling
+  (`try_table`). On older Node versions you may need `--experimental-wasm-exnref`. The linker
+  drops the helper and its private tag when unused. A managed `throw` returns to the nearest
+  `Catch.Run`, skipping intermediate `finally` blocks and `using` disposals. Host exceptions
+  and WebAssembly traps still escape.
 - **Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
   the entry point returns. A callback into a running module would overwrite the caller's frames
   on the one shadow stack. The page loader queues custom element lifecycle callbacks and

@@ -10,8 +10,8 @@
 //
 //   zero-bitcode wasm-link OBJDIR NAME RUNTIMEDIR OUT.wasm [--page] [--debug] [--wasi-sdk DIR]
 //       The WASI SDK's clang: the bitcode in OBJDIR -> OUT.wasm, linked with
-//       RUNTIMEDIR's runtime.c (zerocore's native half) and simd.c (simd128
-//       kernels) and WASI's C library. --page links a WASI reactor instead of
+//       RUNTIMEDIR's runtime.c and catch.s (zerocore's native half), simd.c
+//       (simd128 kernels) and WASI's C library. --page links a WASI reactor instead of
 //       a command: RUNTIMEDIR's reactor.c is its zero_start, which runs Main,
 //       and the module stays loaded after Main returns, for a web page to call
 //       its exports (web/zero-dom.js); each name in exports.txt is exported.
@@ -194,6 +194,11 @@ static class WasmBuild
         // Firefox 89, Safari 16.4, wasmtime, Node 16.4).
         Tools.Run(clang, ["-target", "wasm32-wasip1", "-O2", "-msimd128", "-c", Path.Combine(runtimeDir, "simd.c"),
             "-o", Path.Combine(objDir, "simd.o")], "compiling simd.c");
+
+        // Assemble separately. With the debug link's -g, clang tries to emit
+        // line information for the tag section and fails in the assembler.
+        Tools.Run(clang, ["-target", "wasm32-wasip1", "-mexception-handling", "-c", Path.Combine(runtimeDir, "catch.s"),
+            "-o", Path.Combine(objDir, "zero-catch.o")], "assembling catch.s");
 
         // The program's code is compiled for wasip2, the triple NativeAOT-LLVM
         // generated it for; simd.c and the link are wasip1, as in build.sh: a

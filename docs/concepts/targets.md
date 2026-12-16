@@ -146,8 +146,8 @@ NativeAOT-LLVM compiles the program to bitcode, and the WASI SDK's clang links i
 - **SIMD:** `Vector128<T>` code works, each operation running its C# body element by element; C# gets
   no simd128 instructions. `TensorPrimitives` and `lib/Kernels.cs` call simd128 kernels written in C
   (`wasm/simd.c`) instead, behind `PackedSimd.IsSupported`, which is true in this build.
-- **One thread, no fibers, and `Catch.Run` can't catch**: nothing can switch stacks or jump back up
-  one.
+- **One thread, no fibers.** Modules using `Catch.Run` require standard WebAssembly exception
+  handling (`try_table`).
 - **Callbacks into C# or F#.** A page can call the module's `UnmanagedCallersOnly` exports
   once its entry point has returned. The module has one shadow stack, so a C function it
   calls can't call back into the module while it runs.

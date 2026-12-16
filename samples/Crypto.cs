@@ -5,7 +5,7 @@
 // RFC 4231, 5869, 8439, 7748, the GCM specification's, and RFC 8448's TLS
 // 1.3 handshake, whose client Finished record it decrypts). Nothing here
 // needs random bytes, so it runs on every target; CryptoRandom checks the system's random source, and CryptoErrors that
-// changed data is refused (it needs Catch.Run, which WebAssembly lacks).
+// changed data is refused.
 // Exit code = number of failed checks.
 // Build: ./build.sh Crypto
 

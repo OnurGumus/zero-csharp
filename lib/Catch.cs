@@ -60,10 +60,10 @@
 // the callback) and Reset it after Run, or it grows with every failure.
 //
 // Catch.Run is for failures that come as exceptions, from the world outside:
-// a missing file, a dropped connection, text that doesn't parse. A program's
-// bugs (an index out of range, a failed cast, a null dereference) still stop
-// it, and so does a throw out of a static constructor, out of a
-// Parallel.For iteration, or out of a microcontroller's interrupt handler
+// a missing file, a dropped connection, text that doesn't parse. Compiler
+// checks such as an index out of range or a failed cast can throw too.
+// A throw still stops the program if it escapes a static constructor, a
+// Parallel.For iteration, or a microcontroller's interrupt handler
 // (Board.StartTicks) into the code it interrupted.
 //
 // Async code: each step of an async method runs as a Catch.Run of its own
@@ -71,8 +71,8 @@
 // the task throws again. In async code, Catch.RunAsync awaits and gives the
 // exception back.
 //
-// On WebAssembly nothing can jump back up the stack: there a `throw` still
-// ends the program.
+// On WebAssembly this needs a host with standard exception handling
+// (try_table). A WebAssembly trap still ends the call.
 //
 // To pass data in and out without a closure (which allocates), use the
 // overload with a state passed by ref and a static lambda:

@@ -34,9 +34,8 @@ public static class Program
         }
     }
 
-    // WASI cannot jump back from a throw. It still runs all the FileError cases.
     static bool Throws<T>(Action operation) where T : Exception
-        => OperatingSystem.IsWasi() || Catch.Run(operation) is T;
+        => Catch.Run(operation) is T;
 
     static void Is(string name, FileError actual, FileError expected)
     {
@@ -244,7 +243,6 @@ public static class Program
         Check("missing source", Throws<FileNotFoundException>(() => File.Move("dirs.tmp/none", "dirs.tmp/x")));
         Check("missing target parent", Throws<DirectoryNotFoundException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/none/x")));
         // The span overload passes the two spellings straight to the system.
-        // Check the file identity even on WASI, where we cannot catch a throw.
         Check("copy onto self", File.Copy("dirs.tmp/notes.txt".AsSpan(), "dirs.tmp/./notes.txt", true) == FileError.AlreadyExists
             && Throws<IOException>(() => File.Copy("dirs.tmp/notes.txt", "dirs.tmp/./notes.txt", true))
             && Holds("dirs.tmp/notes.txt", "x"));

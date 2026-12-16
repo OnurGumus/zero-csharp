@@ -16,8 +16,8 @@ returns what a `throw` inside it threw, or `null` if the callback returned. It's
 program should get past, such as a file that isn't there or a connection that drops, and not for a
 program's own bugs. `samples/Catches.cs` and `samples/Network.cs` run the examples below.
 
-On WebAssembly nothing can jump back up the stack, so there a `throw` ends the program even inside
-`Catch.Run`. On every other target it works as this page says.
+On WebAssembly a module that uses `Catch.Run` needs a host with standard WebAssembly exception
+handling (`try_table`). This is available in the repository build after SDK 0.25.0.
 
 ## From try/catch to Catch.Run
 
@@ -689,7 +689,7 @@ it takes.
 
 ## Bad indexes, casts and overflow
 
-The other checks the compiler makes throw, as on .NET, and come back on every target but WebAssembly: an array or
+The other checks the compiler makes throw, as on .NET. These include an array or
 span index out of range (`IndexOutOfRangeException`), a failed cast (`InvalidCastException`), an
 overflow in `checked` code (`OverflowException`) and a store of the wrong type into an array
 (`ArrayTypeMismatchException`). So do a slice or range that doesn't fit its span or array
@@ -731,8 +731,8 @@ parameter as .NET's do, in the message and in `ParamName`.
 - **A throw in an interrupt handler** (a microcontroller's `Board.StartTicks`) ends the program,
   also when the code it interrupted is inside `Catch.Run`. A `Catch.Run` in the handler itself
   works.
-- **WebAssembly.** Nothing can jump back up the stack there, so a `throw` ends the program even
-  inside `Catch.Run`.
+- **WebAssembly traps** such as an out-of-bounds linear memory access still escape the module.
+  `Catch.Run` handles only exceptions raised through the zero runtime.
 - **C code.** A `throw` from a C# callback that C code called (`[UnmanagedCallersOnly]`) jumps over
   the C code too, which then never finishes what it was doing.
 

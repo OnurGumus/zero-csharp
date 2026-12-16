@@ -328,7 +328,7 @@ test_payload_complete() {
              native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
-             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/zero-dom.js \
+             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/catch.s native/wasm/zero-dom.js \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
@@ -739,6 +739,51 @@ test_wasm_target() {
     if [ "$wasm" -nt "$WORK/wasm.stamp" ]; then fail "$name" "the second build compiled again"; return; fi
     if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
     if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
+    # A program without Catch.Run needs no exception handling from the host.
+    if ! "$objdump" -h "$wasm" > "$dir/sections.txt" || grep -qw TAG "$dir/sections.txt"; then
+        fail "$name" "unexpected exception tag in the hello program"; return
+    fi
+    dir=$(fixture native wasm-catch)
+    cat > "$dir/Program.cs" <<'CS'
+using System;
+using System.Runtime.CompilerServices;
+
+public static class Program
+{
+    static readonly Exception Error = new Exception("test");
+    static int InnerCatches;
+
+    // Leave a frame in linear memory. Without restoring __stack_pointer
+    // after a throw, repeated calls would run off the end of the stack.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Fail()
+    {
+        Span<byte> frame = stackalloc byte[4096];
+        frame.Fill(42);
+        if (frame[0] == 42) throw Error;
+    }
+
+    static void Nested()
+    {
+        var caught = Catch.Run(Fail);
+        if (caught != Error) return;
+        InnerCatches++;
+        throw caught;
+    }
+
+    public static int Main()
+    {
+        for (int i = 0; i < 4096; i++)
+            if (Catch.Run(Nested) != Error || InnerCatches != i + 1) return 1;
+        if (Catch.Run(static () => { }) != null) return 2;
+        Out.Line("recovered");
+        return 0;
+    }
+}
+CS
+    if ! run_in "$dir" wasm-catch run -p:ZeroTarget=wasm || ! grep -qx recovered "$LOG"; then
+        fail "$name" "nested throws or stack restoration failed"; return
+    fi
     page=$(fixture wasmpage)
     cp "$ROOT/samples/ZeroCounter.cs" "$page/"
     if ! run_in "$page" wasm-page build; then fail "$name" "the page module's build failed"; return; fi

@@ -217,11 +217,9 @@ SAMPLES=(
     SmallMathFunctions
 )
 
-# Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors, Cultures, JsonErrors, LinqErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions, which Catch.Run can't do there.
-# SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
-# needs a stack walk, which WebAssembly and UEFI don't have.
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors LinqErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
+# As in build.sh: several exception tests also need fibers. The pure
+# Catch.Run tests work on both WASI and the browser page.
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches SortingRoot Leaks "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
@@ -567,7 +565,12 @@ run_all() {
     fi
     # The same modules, run the way the docs site's browser page runs them.
     if [ "$target" = page ]; then
-        run=(node scripts/run-in-page.mjs)
+        # Earlier Node versions gate standard try_table behind this flag.
+        run=(node)
+        if node --experimental-wasm-exnref -e '' >/dev/null 2>&1; then
+            run+=(--experimental-wasm-exnref)
+        fi
+        run+=(scripts/run-in-page.mjs)
         samples=()
         for name in "${SAMPLES[@]}"; do
             [[ "$NOT_WASM$NOT_PAGE" == *" $name "* ]] || samples+=("$name")

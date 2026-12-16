@@ -56,8 +56,7 @@
 //   parses it, and an entity it doesn't declare is an error, where .NET's
 //   XmlTextReader leaves it alone.
 // - Errors come back wrapped in InvalidOperationException as on .NET, with
-//   lib's Catch.Run; on WebAssembly, where nothing can be caught, the first
-//   throw ends the program.
+//   lib's Catch.Run.
 // - The registrations are a [ModuleInitializer], which zerocore doesn't run
 //   on the 6502 (its C64 build, which the SDK's microcontroller targets
 //   share): there a serializer has no code and throws when made.
