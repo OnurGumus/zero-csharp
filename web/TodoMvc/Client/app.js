@@ -64,8 +64,8 @@ class TodoList extends LitElement {
       if (revealNew && saved && currentTab() === 2) location.hash = routes[0];
       const next = await readView(this.wasm);
       const update = () => {
-        // A filter can remove the input while the same edit is active.
-        if (next.edit === -1 || next.edit !== this.view?.edit) this.draft = null;
+        // An unrelated write can change the row number of the same task.
+        if (next.edit === -1) this.draft = null;
         this.view = next;
         if (adding && saved) this.querySelector('.new-todo').value = '';
         return this.updateComplete;
@@ -94,8 +94,7 @@ class TodoList extends LitElement {
     }
   }
 
-  change(input, row) {
-    const text = input.value;
+  change(text, row) {
     return this.run(async m => {
       const start = await m.todo_title();
       const buffer = new Uint16Array(m.memory.buffer, start, this.limit);
@@ -108,19 +107,26 @@ class TodoList extends LitElement {
   async add(event) {
     event.preventDefault();
     const input = this.querySelector('.new-todo');
-    await this.change(input, -1);
+    await this.change(input.value, -1);
     input.focus();
   }
 
   async begin(task) {
-    await this.run(m => m.todo_begin(task.row));
+    await this.run(m => {
+      this.draft = null;
+      return m.todo_begin(task.row);
+    });
     if (this.view.edit === task.row) this.querySelector('.edit')?.select();
   }
 
   cancelEdit() { this.run(m => m.todo_cancel()); }
 
   finish(task, input) {
-    if (this.view.edit === task.row) this.change(input, task.row);
+    if (this.view.edit !== task.row) return;
+    // Textareas expose CR and CRLF as LF. Give WASM the exact original
+    // title when the editor still shows the same text.
+    const unchanged = input.value === task.title.replace(/\r\n?/g, '\n');
+    this.change(unchanged ? task.title : input.value, task.row);
   }
 
   row(task) {
@@ -132,7 +138,7 @@ class TodoList extends LitElement {
           .checked=${live(task.done)} ?disabled=${this.busy}
           @change=${e => this.run(m => m.todo_toggle(task.row, Number(e.target.checked)))}>
         ${editing ? html`
-          <input class="edit" aria-label="Edit task" maxlength=${this.limit}
+          <textarea rows="1" class="edit" aria-label="Edit task" maxlength=${this.limit}
             .value=${this.draft?.id === task.id ? this.draft.text : task.title}
             ?readonly=${this.busy}
             @input=${e => { this.draft = {id: task.id, text: e.target.value}; }}
@@ -142,8 +148,11 @@ class TodoList extends LitElement {
             @keydown=${e => {
               if (e.isComposing) return;
               if (e.key === 'Escape') this.cancelEdit();
-              if (e.key === 'Enter') this.finish(task, e.target);
-            }}>` : html`
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                this.finish(task, e.target);
+              }
+            }}></textarea>` : html`
           <span class="title" @dblclick=${() => this.begin(task)}>${task.title}</span>
           <button class="icon rename" aria-label=${'Edit ' + task.title}
             @click=${() => this.begin(task)}>

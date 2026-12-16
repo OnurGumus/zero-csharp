@@ -36,8 +36,8 @@ h1 span { color: #ed5637; }
   background: #fffef9;
 }
 .sheet::after { inset: 24px 12px -11px; z-index: -2; }
-input, button { font: inherit; color: inherit; }
-input { min-width: 0; margin: 0; }
+input, textarea, button { font: inherit; color: inherit; }
+input, textarea { min-width: 0; margin: 0; }
 button, label, [type=checkbox] { cursor: pointer; }
 button { border: 0; background: none; padding: 0; }
 button:disabled { cursor: default; }
@@ -113,7 +113,11 @@ li + li { border-top: var(--rule); }
   transform: rotate(-45deg);
 }
 .title, .edit { flex: 1; font-size: 17px; overflow-wrap: anywhere; }
-.edit { border: 0; padding: 4px; border-radius: 3px; }
+.title { white-space: pre-wrap; }
+.edit {
+  border: 0; padding: 4px; border-radius: 3px;
+  field-sizing: content; resize: vertical; max-height: 12em;
+}
 .completed .title { color: #85827b; text-decoration: line-through; }
 .icon { display: grid; place-items: center; width: 34px; height: 36px; flex: none; color: #85827b; }
 .rename:hover { color: var(--green); }

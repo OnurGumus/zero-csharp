@@ -36,8 +36,9 @@ WASM page and bundles Lit automatically. Use `dotnet run -- 5081` for
 another port or `./run.sh --reference 5081` for the .NET 11 host.
 
 Press Enter to add a task. Double-click its title or use the pencil to edit.
-Enter or moving focus saves, Escape cancels, and an empty edit deletes.
-Browser history keeps the draft if the new filter hides the task. After a
+Enter or moving focus saves, Shift+Enter inserts a line break, Escape
+cancels, and an empty edit deletes. If browser history hides the task,
+the draft follows its ID even when you add or remove other tasks. After a
 failed edit, Refresh reloads the list and discards the draft on success
 without retrying the write.
 Filters are bookmarkable. Complete all and Clear completed act on the whole
@@ -188,7 +189,7 @@ selection when asked to edit a missing row.
 | `Valid`, `Begin`, `Cancel`, `CanChange` | Row bounds, edit selection, cancellation, and which row may be saved |
 | `ValidCount`, `ValidTask` | List size, strictly increasing positive IDs and title lengths |
 | `TitleOffset`, `IncludeTitle` | Title slots fit the fixed array and each step of the view size calculation stays within its bound |
-| `Confirm`, `Reject` | A successful refresh publishes the count and clears the editor and error. Recording an error preserves the count, editor, load state and view capacity. |
+| `Confirm`, `Reject` | Confirmation publishes the count and chosen editor row (or -1) and clears the error. Recording an error preserves the count, editor, load state and view capacity. |
 
 The proofs cover these methods under their stated preconditions. Debug
 assertions check request indices, parsed row counts and displayed counts.

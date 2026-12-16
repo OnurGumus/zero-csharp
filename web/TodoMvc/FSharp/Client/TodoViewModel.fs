@@ -47,10 +47,12 @@ type TodoViewModel() =
         failure <- reason
         false
 
-    let confirm (rows: Item[]) =
+    let confirm editId (rows: Item[]) =
+        let mutable nextEdit = -1
         let mutable size = header
         for i = 0 to rows.Length - 1 do
             let task = rows[i]
+            if task.Id = editId then nextEdit <- i
             ids[i] <- task.Id
             completed[i] <- task.Completed
             lengths[i] <- task.Title.Length
@@ -58,7 +60,7 @@ type TodoViewModel() =
             size <- size + overhead + 6 * lengths[i]
         viewCapacity <- size
         count <- rows.Length
-        editing <- -1
+        editing <- nextEdit
         loaded <- true
         failure <- 0
         true
@@ -80,7 +82,14 @@ type TodoViewModel() =
             else
                 match SnapshotReader.tryRead (reply.Content.ReadAsByteArray()) with
                 | ValueNone -> reject -2
-                | ValueSome rows -> confirm rows
+                | ValueSome rows ->
+                    // Only refresh and rename explicitly end an edit. Other
+                    // writes may move or remove the task in the new list.
+                    let editId =
+                        if editing < 0 || obj.ReferenceEquals(method, HttpMethod.Get)
+                           || obj.ReferenceEquals(method, HttpMethod.Put) then 0L
+                        else ids[editing]
+                    confirm editId rows
 
     member _.ViewCapacity = viewCapacity
     member _.Begin row = if valid row then editing <- row

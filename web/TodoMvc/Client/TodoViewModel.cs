@@ -135,7 +135,11 @@ sealed class TodoViewModel
             using (reply)
             {
                 if (!reply.IsSuccessStatusCode) return Reject((int)reply.StatusCode);
-                if (!ReadList(reply.Content.ReadAsByteArray())) return Reject(-2);
+                // Refresh and rename finish the edit. Other writes can move
+                // the edited task to a different row or remove it entirely.
+                long editId = _editing >= 0 && method != HttpMethod.Get &&
+                    method != HttpMethod.Put ? _ids[_editing] : 0;
+                if (!ReadList(reply.Content.ReadAsByteArray(), editId)) return Reject(-2);
                 return true;
             }
         }
@@ -187,29 +191,31 @@ sealed class TodoViewModel
 
     // Publish only after every row has been validated and copied.
     [NoAlloc]
-    void Confirm(int count, int capacity)
+    void Confirm(int count, int capacity, int editing)
     {
         Contract.Requires(count >= 0 && count <= Rules.Capacity);
         Contract.Requires(capacity >= ViewHeader &&
             capacity <= ViewHeader + MaxResponse);
-        Contract.Ensures(_count == count && _editing == -1);
+        Contract.Requires(editing == -1 || (editing >= 0 && editing < count));
+        Contract.Ensures(_count == count && _editing == editing);
         Contract.Ensures(_loaded && _failure == 0);
         Contract.Ensures(ViewCapacity == capacity);
 
         _count = count;
-        _editing = -1;
+        _editing = editing;
         _loaded = true;
         _failure = 0;
         ViewCapacity = capacity;
     }
 
     // Validate the entire response before replacing any confirmed rows.
-    bool ReadList(byte[] bytes)
+    bool ReadList(byte[] bytes, long editId)
     {
         var rows = new Rules.Item[Rules.Capacity];
         if (!SnapshotReader.TryRead(bytes, rows, out int count) ||
             !ValidCount(count)) return false;
         int capacity = ViewHeader;
+        int editing = -1;
         for (int i = 0; i < count; i++)
         {
             var row = rows[i];
@@ -220,12 +226,13 @@ sealed class TodoViewModel
         Contract.Assert(count >= 0 && count <= rows.Length);
         for (int i = 0; i < count; i++)
         {
+            if (rows[i].Id == editId) editing = i;
             _ids[i] = rows[i].Id;
             _done[i] = rows[i].Done;
             _lengths[i] = rows[i].Title.Length;
             rows[i].Title.AsSpan().CopyTo(_titles.AsSpan(TitleOffset(i)));
         }
-        Confirm(count, capacity);
+        Confirm(count, capacity, editing);
         return true;
     }
 

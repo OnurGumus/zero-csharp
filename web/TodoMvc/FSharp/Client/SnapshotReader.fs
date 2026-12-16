@@ -16,7 +16,8 @@ let private readItem (task: JsonElement) previous =
        && task.TryGetProperty("done", &flag)
        && (flag.ValueKind = JsonValueKind.True || flag.ValueKind = JsonValueKind.False) then
         let text = title.GetString()
-        if validTitle text.Length then
+        if validTitle text.Length && text.AsSpan().Trim().Length = text.Length
+           && not (text.Contains('\000')) then
             ValueSome { Id = number; Title = text; Completed = flag.GetBoolean() }
         else ValueNone
     else ValueNone

@@ -50,7 +50,10 @@ ref struct SnapshotReader
                 !task.TryGetProperty("done", out var done) ||
                 done.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return false;
-            _rows[_count++] = new(number, title.GetString(), done.GetBoolean());
+            var text = title.GetString();
+            if (text.AsSpan().Trim().Length != text.Length || text.Contains('\0'))
+                return false;
+            _rows[_count++] = new(number, text, done.GetBoolean());
         }
         return true;
     }

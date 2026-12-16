@@ -126,6 +126,9 @@ async function checkModule(browser, url) {
       [first, {...first, id:'1'}],
       [first, {...first}],
       [first, {...first, id:'3', title:'x'.repeat(201)}],
+      [first, {...first, id:'3', title:' \t \u2003 '}],
+      [first, {...first, id:'3', title:'bad\0text'}],
+      [first, {...first, id:'3', title:' padded '}],
       [first, {...first, id:'3', done:1}]
     ];
     const beforeInvalid = calls;
@@ -495,6 +498,64 @@ async function checkPage(browser, url) {
   assert.equal(await newTask.inputValue(), 'Keep this draft');
   await find('[role=alert] button').click();
   await find('[role=alert]').waitFor({state: 'hidden'});
+  await titles('Get tea 🍵');
+  // Keep an active task's draft through writes on the Completed tab,
+  // including deletion of a task that precedes it in the full list.
+  await add('Earlier');
+  await add('Another');
+  await add('Original');
+  await find('.toggle').nth(1).click();
+  await wait('.completed');
+  await find('.toggle').nth(2).click();
+  await tab('Completed');
+  await titles('Earlier', 'Another');
+  await tab('All');
+  await titles('Get tea 🍵', 'Earlier', 'Another', 'Original');
+  await find('.rename').last().click();
+  await edit.fill('Hidden draft');
+  await page.goBack();
+  await titles('Earlier', 'Another');
+  await find('.toggle').last().click();
+  await titles('Earlier');
+  await find('.destroy').click();
+  await wait('.empty');
+  await add('Later');
+  await titles('Get tea 🍵', 'Another', 'Later');
+  assert.equal(await edit.inputValue(), 'Hidden draft');
+  await edit.press('Enter');
+  await titles('Get tea 🍵', 'Another', 'Hidden draft', 'Later');
+  await find('.destroy').last().click();
+  await titles('Get tea 🍵', 'Another', 'Hidden draft');
+  await find('.destroy').last().click();
+  await titles('Get tea 🍵', 'Another');
+  await find('.destroy').last().click();
+  await titles('Get tea 🍵');
+
+  // The API accepts all three line endings. Opening the editor and
+  // leaving it untouched must preserve the stored text byte for byte.
+  const multiline = 'first\r\nsecond\rthird\nfourth';
+  const created = await fetch(url + '/api/todos', {
+    method: 'POST', headers: {'X-Todo':'1'}, body: multiline
+  });
+  assert.equal((await created.json()).at(-1).title, multiline);
+  await page.reload();
+  await titles('Get tea 🍵', multiline);
+  requests.length = 0;
+  page.on('request', record);
+  await find('.rename').last().click();
+  assert.equal(await edit.inputValue(), 'first\nsecond\nthird\nfourth');
+  await newTask.focus();
+  await titles('Get tea 🍵', multiline);
+  assert.deepEqual(requests, []);
+  page.off('request', record);
+  await find('.rename').last().click();
+  await edit.fill('Edited');
+  await edit.press('End');
+  await edit.press('Shift+Enter');
+  await edit.pressSequentially('title');
+  await edit.press('Enter');
+  await titles('Get tea 🍵', 'Edited\ntitle');
+  await find('.destroy').last().click();
   await titles('Get tea 🍵');
   assert.deepEqual(errors, []);
   await page.close();
