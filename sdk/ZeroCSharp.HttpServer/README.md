@@ -36,7 +36,7 @@ serves plain HTTP/1.0 and HTTP/1.1. The server buffers bodies by default.
 Supply `Content-Length` or, on HTTP/1.1, `Transfer-Encoding: chunked`.
 The server rejects both fields together, duplicate headers, other transfer
 codings and `Expect`. The request line and up to 100 fields
-must fit in 16 KiB. Defaults are four cooperative workers, a 1 MiB body limit
+must fit in 16 KiB. Defaults are up to four cooperative workers, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
 Each response write has its own timeout. Configure `MaxConcurrentRequests`,
 `MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS,
@@ -83,7 +83,21 @@ It does not negotiate extensions or subprotocols.
 
 Use a nonempty buffer with `ReceiveAsync`. Process `Count` bytes at a time
 until `EndOfMessage`. During receives the server answers pings and echoes
-the peer's close. Call `CloseAsync` to initiate the close yourself. Await
-each operation before the next. One worker stays with each socket until
-the handler returns. The I/O timeout applies per incoming frame and per
-write. Applications buffering whole messages must set their own limit.
+the peer's close. One send and one receive may run concurrently on the
+same scheduler. Use separate buffers and await each operation once.
+Canceling an in-flight send or receive aborts the socket.
+
+For heartbeat checks, keep receiving and pass an interval in milliseconds
+to `AcceptWebSocketAsync`. Use zero (the default) to disable checks, or a
+positive interval shorter than `IoTimeoutMilliseconds`. Each ping requires
+a matching pong by the next tick. The I/O timeout applies per incoming
+frame and per write. Applications buffering whole messages must set their
+own size limit.
+
+Call `CloseAsync` to initiate a close, or `CloseOutputAsync` when another
+operation is already receiving the reply. `Stop()` sends code 1001 and
+aborts sockets still waiting for a reply one second later.
+
+One worker stays with each socket until its handler returns. The pool grows
+on demand up to `MaxConcurrentRequests` (1 to 4096) and retains workers for
+reuse. Allow enough memory and file descriptors for that many connections.

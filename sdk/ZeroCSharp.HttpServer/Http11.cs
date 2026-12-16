@@ -122,6 +122,11 @@ internal static class Http11
         return true;
     }
 
+    internal interface IUpgrade : IDisposable
+    {
+        void Stop();
+    }
+
     // NetworkStream's synchronous Read yields the worker fiber. The pipe
     // owns the blocks across requests, including any bytes read ahead.
     internal sealed class Connection : BodyStream
@@ -133,6 +138,16 @@ internal static class Http11
         readonly int _timeout;
         internal readonly NetworkStream Stream;
         internal readonly PipeReader Input;
+        internal bool ReadingHeaders, Stopping;
+        internal IUpgrade Upgrade;
+        internal int Timeout => _timeout;
+
+        internal void Stop()
+        {
+            Stopping = true;
+            if (ReadingHeaders) Stream.Socket.Close();
+            else Upgrade?.Stop();
+        }
 
         internal Connection(NetworkStream stream, int timeout)
         {

@@ -46,6 +46,42 @@ static class OptionalLibraries
         return expected > remaining ? length == -1 : length == expected;
     }
 
+    [Prove, NoAlloc]
+    static bool WebSocketDuplex(int busy, int direction)
+    {
+        Prove.Assume((uint)busy <= 3 && (direction == 1 || direction == 2));
+        int entered = WebSocketFrame.BeginOperation(busy, direction);
+        if (entered < 0) return (busy & direction) != 0;
+        int other = 3 - direction;
+        return (busy & direction) == 0 &&
+            WebSocketFrame.BeginOperation(entered, direction) == -1 &&
+            (WebSocketFrame.BeginOperation(entered, other) == 3) == ((busy & other) == 0) &&
+            (entered & ~direction) == busy;
+    }
+
+    [Prove, NoAlloc]
+    static bool WebSocketCloseOrder(int state, int signal)
+    {
+        Prove.Assume((uint)state <= 4 && (signal == 1 || signal == 2 || signal == 4));
+        int next = WebSocketFrame.AdvanceClose(state, signal);
+        if (state >= 3) return state == next;
+        if (signal == 4) return next == 4;
+        return next != 0 && WebSocketFrame.AdvanceClose(next, signal) == next &&
+            WebSocketFrame.AdvanceClose(next, 3 - signal) == 3;
+    }
+
+    [Prove, NoAlloc]
+    static bool WebSocketFragments(int opcode, int control, bool final)
+    {
+        Prove.Assume(opcode == 1 || opcode == 2);
+        Prove.Assume(control >= 8 && control <= 10);
+        int active = WebSocketFrame.FragmentType(0, opcode, false);
+        return WebSocketFrame.AllowedOpcode(control, active != 0, true, 125) &&
+            !WebSocketFrame.AllowedOpcode(opcode, active != 0, final, 0) &&
+            WebSocketFrame.AllowedOpcode(0, active != 0, final, 0) &&
+            WebSocketFrame.FragmentType(active, 0, final) == (final ? 0 : opcode);
+    }
+
     // Even a 63-bit frame can be consumed one bounded read at a time.
     [Prove, NoAlloc]
     static bool WebSocketReadFits(byte second, long extended, int capacity, int read)

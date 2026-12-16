@@ -40,14 +40,20 @@ public readonly struct WebSocketManager
         }
     }
 
-    public Task<WebSocket> AcceptWebSocketAsync()
+    public Task<WebSocket> AcceptWebSocketAsync(int keepAliveMilliseconds = 0)
     {
         var response = _context.Response;
+        if (keepAliveMilliseconds < 0 || keepAliveMilliseconds >= response.Connection.Timeout)
+            throw new ArgumentOutOfRangeException(nameof(keepAliveMilliseconds));
+        if (response.Connection.Stopping) throw new InvalidOperationException("Server is stopping.");
         if (!response.CanUpgrade) throw new InvalidOperationException("HTTP response already in use.");
         if (!IsWebSocketRequest) throw new BadRequest(400);
         string key = _context.Request.Headers["Sec-WebSocket-Key"];
         byte[] headers = Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
             "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + AcceptKey(key) + "\r\n\r\n");
+        // The server retains the upgrade until handler cleanup, even if
+        // the call originated in a temporary application scope.
+        using var home = response.Home.Enter();
         var socket = new WebSocket(response.Connection);
         // Take ownership before the first write. Even a failed handshake
         // must never be followed by a second HTTP response or request.
@@ -55,8 +61,12 @@ public readonly struct WebSocketManager
         response.StatusCode = 101;
         response.HasStarted = true;
         var stream = response.Connection.Stream;
+        stream.Socket.NoDelay = true;
         stream.Write(headers);
         if (stream.Error != SocketError.Success) throw new IOException("WebSocket upgrade failed.");
+        response.Connection.Upgrade = socket;
+        socket.Start(keepAliveMilliseconds);
+        if (response.Connection.Stopping) response.Connection.Upgrade.Stop();
         return Task.FromResult(socket);
     }
 

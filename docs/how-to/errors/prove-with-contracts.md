@@ -405,6 +405,9 @@ the runtime guards.
 | `ChunkRoundTrip` | Decoding one emitted hexadecimal digit recovers the chunk size or rejects it above the remaining budget. Each nonzero size shrinks as digits are emitted. |
 | `AllowedOpcode` | Continuations require an open message. Control frames must be final and carry at most 125 bytes. |
 | `WebSocketReadFits` | Frame lengths use the shortest encoding. Each positive read fits the caller's buffer and reduces the remaining length. |
+| `WebSocketDuplex` | Starting a read or write excludes a second in that direction while leaving the opposite direction available if idle. |
+| `WebSocketCloseOrder` | Sending and receiving close frames in either order reaches closed. Closed and aborted states are terminal. |
+| `WebSocketFragments` | A fragmented message keeps its original type until the last continuation. A control frame may intervene. |
 | `WebSocketMaskSplit` | Splitting a payload across reads preserves the four-byte mask position. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
 

@@ -121,6 +121,7 @@ public sealed class HttpResponse : IHasCollectionHome
             return _writer = PipeWriter.Create(new ResponseBody(_context, Connection.Stream));
         }
     }
+    internal CollectionHome Home => _home;
     internal bool CanUpgrade => !HasStarted && _writer == null;
     internal bool Chunked;
     internal void Finish()

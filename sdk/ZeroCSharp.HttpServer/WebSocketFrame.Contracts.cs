@@ -17,6 +17,42 @@ internal static class WebSocketFrame
         return fragmented ? opcode == 0 : opcode == 1 || opcode == 2;
     }
 
+    // One cooperative scheduler owns the socket. No yield occurs between
+    // testing the operation mask and storing the returned mask.
+    internal const int Reading = 1, Writing = 2;
+
+    [Pure, NoAlloc, NoLock]
+    internal static int BeginOperation(int busy, int direction)
+    {
+        Contract.Requires((uint)busy <= 3 && (direction == Reading || direction == Writing));
+        Contract.Ensures(Contract.Result<int>() ==
+            ((busy & direction) == 0 ? busy + direction : -1));
+        return (busy & direction) != 0 ? -1 : busy | direction;
+    }
+
+    internal const int Sent = 1, Received = 2, Closed = 3, Aborted = 4;
+
+    [Pure, NoAlloc, NoLock]
+    internal static int AdvanceClose(int state, int signal)
+    {
+        Contract.Requires((uint)state <= Aborted);
+        Contract.Requires(signal == Sent || signal == Received || signal == Aborted);
+        Contract.Ensures(Contract.Result<int>() == (state >= Closed ? state :
+            signal == Aborted ? Aborted : (state | signal)));
+        if (state == Closed || state == Aborted) return state;
+        return signal == Aborted ? Aborted : state | signal;
+    }
+
+    // A partial read of a final frame still belongs to the active message.
+    [Pure, NoAlloc, NoLock]
+    internal static int FragmentType(int active, int opcode, bool end)
+    {
+        Contract.Requires((uint)active <= 2 && (uint)opcode <= 2);
+        Contract.Requires((active == 0) != (opcode == 0));
+        Contract.Ensures(Contract.Result<int>() == (end ? 0 : active + opcode));
+        return end ? 0 : opcode == 0 ? active : opcode;
+    }
+
     // Read the eight-byte field as signed big endian. A set high bit is
     // invalid, as is a longer form than needed.
     [Pure, NoAlloc, NoLock]

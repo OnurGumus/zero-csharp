@@ -204,12 +204,37 @@ this read. Use `EndOfMessage` to find the message boundary. A UTF-8 character
 can span reads. If you assemble whole messages, enforce your own size limit.
 `MaxRequestBodySize` applies only to HTTP.
 
-The socket occupies one worker until the handler returns. Complete each
-operation before starting the next. The worker yields while waiting for I/O,
-including in the F# example. `IoTimeoutMilliseconds` applies to each incoming
-frame and each write. While receiving, the server answers pings and replies
-to a peer's close automatically. To initiate a close, call `CloseAsync` and
-wait for the reply. Returning from the handler ends the connection.
+### Send while waiting for a message
+
+Start `ReceiveAsync`, keep the returned value, send a message with a separate
+buffer, then await the receive. One send and one receive can be in flight
+together on the server's cooperative scheduler. A second operation in the
+same direction throws. Keep each buffer alive and untouched until that
+operation finishes. Consume each returned `ValueTask` once.
+
+Use `CloseOutputAsync` to initiate a close while a receive is pending.
+Keep receiving until the peer replies. With no pending receive, `CloseAsync`
+handles both steps. A peer's close gets an automatic reply. The server
+serializes control frames with application writes. Returning from the
+handler ends the connection.
+
+### Detect disconnects and shut down
+
+Keep a receive pending to process pings, pongs and close frames. To check a
+quiet peer, pass a positive interval to `AcceptWebSocketAsync`, for example
+`AcceptWebSocketAsync(5000)`. The server sends a numbered ping each interval.
+A missing matching pong by the next tick aborts the socket. The default
+interval is zero, which disables pings. Choose an interval shorter than
+`IoTimeoutMilliseconds`, which limits each incoming frame and each write.
+
+A token canceled before a send or receive starts leaves the socket usable.
+Canceling an in-flight operation aborts the connection because part of the
+frame may already have crossed the wire. `Abort()` interrupts I/O immediately.
+
+Each connection occupies one worker until its handler returns. `app.Stop()`
+stops accepting connections, sends close code 1001 to open WebSockets and
+gives peers one second to reply before aborting their sockets. Handlers
+waiting for unrelated application work still need to finish that work.
 
 ## Reuse a connection
 
@@ -239,12 +264,14 @@ context, its strings, or a deserialized object in a field or background task
 would leave a dangling reference. Copy any data you need to keep into
 longer-lived storage.
 
-Set these properties before starting the listener.
+The server starts one worker and grows the pool on demand. Workers reuse
+their arenas until shutdown. Size the pool for the memory and file descriptors
+available on the host. Set these properties before starting the listener.
 
 | Property | Default | Meaning |
 |---|---|---|
 | `StreamRequestBodies` | false | Dispatch after headers and read the body on demand |
-| `MaxConcurrentRequests` | 4 | Number of workers, from 1 to 64 |
+| `MaxConcurrentRequests` | 4 | Maximum workers, from 1 to 4096 |
 | `MaxRequestBodySize` | 1 MiB | Maximum decoded body size in bytes, from 0 to 16 MiB |
 | `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 

@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using static Microsoft.AspNetCore.Http.WebSocketFrame;
 
 namespace System.Net.WebSockets;
 
@@ -25,9 +28,9 @@ public readonly struct ValueWebSocketReceiveResult(int count, WebSocketMessageTy
     public bool EndOfMessage { get; } = endOfMessage;
 }
 
-/// <summary>A server socket scoped to the upgraded request. I/O yields the
-/// worker fiber. Await each operation before starting the next.</summary>
-public sealed class WebSocket : IDisposable, IHasCollectionHome
+/// <summary>One send and one receive may be pending together. All operations
+/// belong to the request's cooperative scheduler.</summary>
+public sealed class WebSocket : Http11.IUpgrade, IHasCollectionHome
 {
     CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
@@ -35,60 +38,150 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
     const int Text = 1, Binary = 2, Close = 8, Ping = 9, Pong = 10;
     readonly Http11.Connection _connection;
     readonly Stream _input;
-    readonly byte[] _mask = new byte[4];
-    int _phase, _incoming, _outgoing;
+    readonly byte[] _mask = new byte[4], _header = new byte[10], _control = new byte[125];
+    readonly SemaphoreSlim _output = new(1, 1);
+    readonly FiberChannel<Memory<byte>> _buffers = new(1);
+    readonly Channel<ValueWebSocketReceiveResult> _results = Channel.CreateBounded<ValueWebSocketReceiveResult>(1);
+    static readonly Action<object> s_abort = static o => ((WebSocket)o).Abort();
+    CancellationToken _readToken;
+    CancellationTokenRegistration _cancelRead;
+    CancellationTokenSource _stop;
+    Task _reader, _sending, _closing, _heartbeat;
+    PeriodicTimer _timer;
+    int _phase, _incoming, _outgoing, _busy, _close;
+    Memory<byte> _destination;
+    int _pingId;
     long _remaining;
-    bool _final;
+    bool _final, _disposed, _awaitingPong;
     Utf8State _received, _sent;
 
     internal WebSocket(Http11.Connection connection)
     {
         _connection = connection;
-        // Retain bytes already read past the HTTP header terminator.
         _input = connection.Input.AsStream(leaveOpen: true);
     }
 
-    public WebSocketState State { get; private set; } = WebSocketState.Open;
+    internal void Start(int keepAliveMilliseconds)
+    {
+        _reader = Task.Run(ReadLoop);
+        if (keepAliveMilliseconds > 0)
+        {
+            _timer = new PeriodicTimer(TimeSpan.FromMilliseconds(keepAliveMilliseconds));
+            _heartbeat = Heartbeat();
+        }
+    }
+
+    public WebSocketState State => _close switch
+    {
+        Sent => WebSocketState.CloseSent,
+        Received => WebSocketState.CloseReceived,
+        Closed => WebSocketState.Closed,
+        Aborted => WebSocketState.Aborted,
+        _ => WebSocketState.Open
+    };
     public WebSocketCloseStatus? CloseStatus { get; private set; }
     public string CloseStatusDescription { get; private set; }
 
-    public void Dispose()
+    void Enter(int operation)
     {
-        if (State != WebSocketState.Closed) State = WebSocketState.Aborted;
-        _connection.Stream.Close();
+        int next = BeginOperation(_busy, operation);
+        if (next < 0) throw new InvalidOperationException("A WebSocket operation of this kind is already pending.");
+        _busy = next;
     }
 
-    void WriteFrame(int opcode, ReadOnlySpan<byte> data, bool final)
+    public void Abort()
     {
-        Span<byte> header = stackalloc byte[10];
-        header[0] = (byte)(opcode | (final ? 128 : 0));
-        int size = 2;
-        if (data.Length <= 125) header[1] = (byte)data.Length;
-        else if (data.Length <= 65535)
+        if (_close == Aborted) return;
+        _close = AdvanceClose(_close, Aborted);
+        _timer?.Dispose();
+        _buffers.Close();
+        _connection.Stream.Socket.Close();
+    }
+
+    void Http11.IUpgrade.Stop()
+    {
+        if (_disposed || _stop != null || _close >= Closed) return;
+        using var home = _home.Enter();
+        _stop = new CancellationTokenSource(1000);
+        _stop.Token.Register(s_abort, this);
+        if (_close == 0) CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, null);
+    }
+
+    static void Join(Task task)
+    {
+        if (task != null) task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _stop?.Dispose();
+        Abort();
+        Join(_reader);
+        Join(_heartbeat);
+        Join(_sending);
+        Join(_closing);
+    }
+
+    async Task Heartbeat()
+    {
+        var nonce = new byte[4];
+        while (await _timer.WaitForNextTickAsync())
         {
-            header[1] = 126;
-            BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), (ushort)data.Length);
-            size = 4;
+            if (_close != 0) return;
+            if (_awaitingPong) { Abort(); return; }
+            BinaryPrimitives.WriteInt32BigEndian(nonce, ++_pingId);
+            _awaitingPong = true;
+            await WriteFrame(Ping, nonce, true, default);
         }
-        else
+    }
+
+    // All writers, including control replies, share one frame boundary.
+    // NetworkStream reports errors through Error. Release the gate before
+    // throwing since a throw skips finally blocks in zero mode.
+    async Task WriteFrame(int opcode, ReadOnlyMemory<byte> data, bool final, CancellationToken token)
+    {
+        await _output.WaitAsync();
+        bool failed = _close == Aborted || token.IsCancellationRequested;
+        if (!failed)
         {
-            header[1] = 127;
-            BinaryPrimitives.WriteUInt64BigEndian(header.Slice(2), (ulong)data.Length);
-            size = 10;
+            _header[0] = (byte)(opcode | (final ? 128 : 0));
+            int size = 2;
+            if (data.Length <= 125) _header[1] = (byte)data.Length;
+            else if (data.Length <= 65535)
+            {
+                _header[1] = 126;
+                BinaryPrimitives.WriteUInt16BigEndian(_header.AsSpan(2), (ushort)data.Length);
+                size = 4;
+            }
+            else
+            {
+                _header[1] = 127;
+                BinaryPrimitives.WriteUInt64BigEndian(_header.AsSpan(2), (ulong)data.Length);
+                size = 10;
+            }
+            var stream = _connection.Stream;
+            await stream.WriteAsync(_header.AsMemory(0, size), token);
+            if (stream.Error == SocketError.Success && !data.IsEmpty)
+                await stream.WriteAsync(data, token);
+            failed = stream.Error != SocketError.Success;
         }
-        var stream = _connection.Stream;
-        stream.Write(header.Slice(0, size));
-        if (stream.Error == SocketError.Success && !data.IsEmpty) stream.Write(data);
-        if (stream.Error != SocketError.Success)
+        if (opcode < Close) _busy &= ~Writing;
+        if (failed) Abort();
+        _output.Release();
+        if (failed)
         {
-            State = WebSocketState.Aborted;
+            token.ThrowIfCancellationRequested();
             throw new IOException("WebSocket write failed.");
         }
     }
 
-    public ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage)
+    public ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType,
+        bool endOfMessage, CancellationToken cancellationToken = default)
     {
-        if (State != WebSocketState.Open) throw new InvalidOperationException("Socket is closing.");
+        if (_close != 0) throw new InvalidOperationException("Socket is closing.");
+        if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled(cancellationToken);
         int opcode = messageType switch
         {
             WebSocketMessageType.Text => Text,
@@ -100,19 +193,24 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
         var next = _sent;
         if (opcode == Text && !next.Valid(buffer.Span, endOfMessage))
             throw new ArgumentException("Invalid UTF-8.");
-        WriteFrame(_outgoing == 0 ? opcode : 0, buffer.Span, endOfMessage);
-        _outgoing = endOfMessage ? 0 : opcode;
+        Enter(Writing);
+        int wire = _outgoing == 0 ? opcode : 0;
+        _outgoing = FragmentType(_outgoing, wire, endOfMessage);
         _sent = next;
-        return ValueTask.CompletedTask;
+        using var home = _home.Enter();
+        _sending = WriteFrame(wire, buffer, endOfMessage, cancellationToken);
+        return new ValueTask(_sending);
     }
 
     static bool ValidStatus(int code) => code is >= 1000 and <= 1003 or >= 1007 and <= 1014
         or >= 3000 and <= 4999;
 
-    public Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string statusDescription)
+    public Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string statusDescription,
+        CancellationToken cancellationToken = default)
     {
-        if (State != WebSocketState.Open) throw new InvalidOperationException("Socket is closing.");
-        Span<byte> data = stackalloc byte[125];
+        if (_close != 0) throw new InvalidOperationException("Socket is closing.");
+        if (cancellationToken.IsCancellationRequested) return Task.FromCanceled(cancellationToken);
+        byte[] data = new byte[125];
         int size = 0;
         if (closeStatus != WebSocketCloseStatus.Empty)
         {
@@ -122,32 +220,76 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
         }
         if (!string.IsNullOrEmpty(statusDescription))
         {
-            if (size == 0 || !Encoding.UTF8.TryGetBytes(statusDescription.AsSpan(), data.Slice(2), out int n))
+            if (size == 0 || !Encoding.UTF8.TryGetBytes(statusDescription.AsSpan(), data.AsSpan(2), out int n))
                 throw new ArgumentException("Invalid close reason.");
             size += n;
         }
-        WriteFrame(Close, data.Slice(0, size), true);
-        State = WebSocketState.CloseSent;
-        return Task.CompletedTask;
+        using var home = _home.Enter();
+        _close = AdvanceClose(_close, Sent);
+        _timer?.Dispose();
+        return _closing = WriteFrame(Close, data.AsMemory(0, size), true, cancellationToken);
     }
 
-    /// <summary>Send a close and consume input until the peer replies.</summary>
-    public Task CloseAsync(WebSocketCloseStatus closeStatus, string statusDescription)
+    public async Task CloseAsync(WebSocketCloseStatus closeStatus, string statusDescription,
+        CancellationToken cancellationToken = default)
     {
-        if (State == WebSocketState.Open) CloseOutputAsync(closeStatus, statusDescription);
-        if (State == WebSocketState.CloseSent)
+        if ((_busy & Reading) != 0)
+            throw new InvalidOperationException("Use CloseOutputAsync while a receive is pending.");
+        if (_close == 0) await CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
+        if (_close == Sent)
         {
             byte[] discard = new byte[1024];
-            while (State == WebSocketState.CloseSent) ReceiveAsync(discard).GetAwaiter().GetResult();
+            while (_close == Sent) await ReceiveAsync(discard, cancellationToken);
         }
-        return Task.CompletedTask;
     }
 
     void Fail(WebSocketCloseStatus code = WebSocketCloseStatus.ProtocolError)
     {
-        if (State == WebSocketState.Open) CloseOutputAsync(code, null);
-        State = WebSocketState.Aborted;
+        if (_close == 0) CloseOutputAsync(code, null).Wait();
+        Abort();
         throw new IOException("Invalid WebSocket frame.");
+    }
+
+    public ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer,
+        CancellationToken cancellationToken = default)
+    {
+        if (_close != 0 && _close != Sent) throw new InvalidOperationException("Socket is closed.");
+        if (buffer.Length == 0) throw new ArgumentException("Expected a nonempty receive buffer.");
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled<ValueWebSocketReceiveResult>(cancellationToken);
+        Enter(Reading);
+        // Unregister only after the reader has stopped using the buffer.
+        // Publishing cancellation earlier would let the caller reuse it.
+        _readToken = cancellationToken;
+        _cancelRead = cancellationToken.Register(s_abort, this);
+        _buffers.Send(buffer);
+        return _results.Reader.ReadAsync();
+    }
+
+    // One parked reader per socket, with reusable channel waits. Starting
+    // a receive returns to the handler even when no bytes are available.
+    void ReadLoop()
+    {
+        using var home = _home.Enter();
+        Func<ValueWebSocketReceiveResult> read = ReadPart;
+        while (_buffers.Receive(out _destination))
+        {
+            var error = Catch.Run(read, out var result);
+            _destination = default;
+            bool canceled = _readToken.IsCancellationRequested;
+            _readToken = default;
+            _cancelRead.Dispose();
+            _cancelRead = default;
+            _busy &= ~Reading;
+            if (error != null || canceled)
+            {
+                Abort();
+                _results.Writer.TryComplete(canceled ? new OperationCanceledException() : error);
+                return;
+            }
+            _results.Writer.TryWrite(result);
+            if (result.MessageType == WebSocketMessageType.Close) return;
+        }
     }
 
     void Unmask(Span<byte> data)
@@ -161,7 +303,7 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
     // message's opcode or incremental UTF-8 state.
     bool NextFrame()
     {
-        Span<byte> scratch = stackalloc byte[125];
+        Span<byte> scratch = _control;
         while (true)
         {
             _connection.BeginRequest();
@@ -185,7 +327,7 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
             _phase = 0;
             if (opcode < Close)
             {
-                if (opcode != 0) _incoming = opcode;
+                _incoming = FragmentType(_incoming, opcode, false);
                 return true;
             }
 
@@ -193,7 +335,10 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
             _input.ReadExactly(payload);
             Unmask(payload);
             _remaining = 0;
-            if (opcode == Ping) WriteFrame(Pong, payload, true);
+            if (opcode == Ping && _close == 0)
+                WriteFrame(Pong, _control.AsMemory(0, marker), true, default).Wait();
+            if (opcode == Pong && marker == 4 && BinaryPrimitives.ReadInt32BigEndian(payload) == _pingId)
+                _awaitingPong = false;
             if (opcode != Close) continue;
 
             if (marker == 1) Fail();
@@ -207,25 +352,29 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
                 CloseStatus = (WebSocketCloseStatus)code;
                 using (_home.Enter()) CloseStatusDescription = Encoding.UTF8.GetString(reason);
             }
-            if (State == WebSocketState.Open) WriteFrame(Close, payload, true);
-            State = WebSocketState.Closed;
+            _close = AdvanceClose(_close, Received);
+            _timer?.Dispose();
+            if (_close == Received)
+            {
+                WriteFrame(Close, _control.AsMemory(0, marker), true, default).Wait();
+                _close = AdvanceClose(_close, Sent);
+            }
+            else _closing?.Wait();
             return false;
         }
     }
 
-    public ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer)
+    ValueWebSocketReceiveResult ReadPart()
     {
-        if (State != WebSocketState.Open && State != WebSocketState.CloseSent)
-            throw new InvalidOperationException("Socket is closed.");
-        if (buffer.Length == 0) throw new ArgumentException("Expected a nonempty receive buffer.");
+        var buffer = _destination;
         if (_remaining == 0 && !NextFrame())
-            return new(new ValueWebSocketReceiveResult(0, WebSocketMessageType.Close, true));
+            return new(0, WebSocketMessageType.Close, true);
 
         int take = WebSocketFrame.PayloadSlice(_remaining, buffer.Length);
         int n = take == 0 ? 0 : _input.Read(buffer.Span.Slice(0, take));
         if (n == 0 && take != 0)
         {
-            State = WebSocketState.Aborted;
+            Abort();
             throw new EndOfStreamException();
         }
         var data = buffer.Span.Slice(0, n);
@@ -234,14 +383,14 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
         bool end = _final && _remaining == 0;
         var type = _incoming == Text ? WebSocketMessageType.Text : WebSocketMessageType.Binary;
         if (_incoming == Text && !_received.Valid(data, end)) Fail(WebSocketCloseStatus.InvalidPayloadData);
-        if (end) _incoming = 0;
-        return new(new ValueWebSocketReceiveResult(n, type, end));
+        _incoming = FragmentType(_incoming, 0, end);
+        return new(n, type, end);
     }
 
     // A scalar can cross both frame and caller-buffer boundaries.
     struct Utf8State
     {
-        int _pending, _scalar, _minimum;
+        int _pending, _low, _high;
 
         internal bool Valid(ReadOnlySpan<byte> data, bool final)
         {
@@ -249,16 +398,19 @@ public sealed class WebSocket : IDisposable, IHasCollectionHome
             {
                 if (_pending != 0)
                 {
-                    if ((b & 0xc0) != 0x80) return false;
-                    _scalar = (_scalar << 6) | (b & 63);
-                    if (--_pending == 0 && (_scalar < _minimum || !Rune.IsValid(_scalar))) return false;
+                    if (b < _low || b > _high) return false;
+                    _pending--;
+                    _low = 0x80;
+                    _high = 0xbf;
                 }
                 else if (b >= 128)
                 {
                     if (b < 0xc2 || b > 0xf4) return false;
                     _pending = b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
-                    _minimum = _pending == 1 ? 128 : _pending == 2 ? 2048 : 65536;
-                    _scalar = b & (63 >> _pending);
+                    // Reject overlong encodings, surrogates and values above
+                    // U+10FFFF as soon as the second byte makes them inevitable.
+                    _low = b == 0xe0 ? 0xa0 : b == 0xf0 ? 0x90 : 0x80;
+                    _high = b == 0xed ? 0x9f : b == 0xf4 ? 0x8f : 0xbf;
                 }
             }
             return !final || _pending == 0;

@@ -2,6 +2,7 @@ using System;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -39,13 +40,14 @@ static class Program
         Check(actual.AsSpan().SequenceEqual(expected), "unexpected response");
     }
 
-    static NetworkStream Open(TcpClient client, byte[] first)
+    static NetworkStream Open(TcpClient client, byte[] first, string path = "/ws")
     {
         client.ReceiveTimeout = 5000;
         var stream = client.GetStream();
-        var bytes = new byte[Request.Length + first.Length];
-        Encoding.ASCII.GetBytes(Request.AsSpan(), bytes);
-        first.AsSpan().CopyTo(bytes.AsSpan(Request.Length));
+        var request = Request.Replace("/ws", path);
+        var bytes = new byte[request.Length + first.Length];
+        Encoding.ASCII.GetBytes(request.AsSpan(), bytes);
+        first.AsSpan().CopyTo(bytes.AsSpan(request.Length));
         stream.Write(bytes);
         Expect(stream, Encoding.ASCII.GetBytes(Response));
         return stream;
@@ -141,6 +143,53 @@ static class Program
         Invalid(port, Frame(0x88, [3, 232, 0xff]), 7);
         Invalid(port, Frame(0x81, [0xed, 0xa0, 0x80]), 7);
         Invalid(port, Frame(0x81, [0xf0, 0x90]), 7);
+        // Invalid before either scalar or message is complete.
+        Invalid(port, Frame(1, [0xed, 0xa0]), 7);
+        Invalid(port, Frame(1, [0xf4, 0x90]), 7);
+
+        using (var client = new TcpClient("127.0.0.1", port))
+        using (var stream = Open(client, [], "/duplex"))
+        {
+            Expect(stream, [0x81, 1, 65]); // the receive is still waiting
+            stream.Write(Frame(0x89, [66]));
+            Expect(stream, [0x8a, 1, 66]);
+            stream.Write(Frame(0x82, [67]));
+            Expect(stream, [0x82, 1, 67]);
+            stream.Write(Frame(0x88, []));
+            Expect(stream, [0x88, 0]);
+        }
+
+        // Keep the receive pending while the response fills the send buffer.
+        // A pong must follow the complete binary frame, never split it.
+        using (var client = new TcpClient("127.0.0.1", port))
+        using (var stream = Open(client, [], "/large"))
+        {
+            stream.Write(Frame(0x89, [42]));
+            Expect(stream, [0x82, 127, 0, 0, 0, 0, 0, 128, 0, 0]);
+            byte[] block = new byte[8192];
+            for (int i = 0; i < 1024; i++)
+            {
+                stream.ReadExactly(block);
+                foreach (byte b in block) Check(b == 0, "interleaved frame");
+            }
+            Expect(stream, [0x8a, 1, 42]);
+            stream.Write(Frame(0x88, []));
+            Expect(stream, [0x88, 0]);
+        }
+
+        using (var client = new TcpClient("127.0.0.1", port))
+        using (var stream = Open(client, [], "/heartbeat"))
+        {
+            Expect(stream, [0x89, 4, 0, 0, 0, 1]);
+            stream.Write(Frame(0x8a, [0, 0, 0, 1]));
+            Expect(stream, [0x89, 4, 0, 0, 0, 2]);
+            // A stale pong cannot satisfy the second ping.
+            stream.Write(Frame(0x8a, [0, 0, 0, 1]));
+            Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "missed heartbeat");
+        }
+        using (var client = new TcpClient("127.0.0.1", port))
+        using (var stream = Open(client, [], "/cancel"))
+            Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "canceled receive");
     }
 
     static async Task Main(string[] args)
@@ -169,14 +218,79 @@ static class Program
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye");
             return Results.Ok();
         });
+        bool canceled = false;
+        app.MapGet("/cancel", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            using var source = new CancellationTokenSource();
+            var receive = socket.ReceiveAsync(new byte[1], source.Token).AsTask();
+            await Task.Delay(15);
+            source.Cancel();
+            await ((Task)receive).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            canceled = receive.IsCanceled && socket.State == WebSocketState.Aborted;
+            return Results.Ok();
+        });
+        app.MapGet("/duplex", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            var bytes = new byte[16];
+            var pending = socket.ReceiveAsync(bytes);
+            Check(!pending.IsCompleted, "receive returned early");
+            Check(Catch.Run(() => socket.ReceiveAsync(bytes)) is InvalidOperationException, "two readers");
+            await socket.SendAsync(new byte[] { 65 }, WebSocketMessageType.Text, true);
+            var read = await pending;
+            await socket.SendAsync(bytes.AsMemory(0, read.Count), read.MessageType, read.EndOfMessage);
+            await socket.ReceiveAsync(bytes);
+            return Results.Ok();
+        });
+        app.MapGet("/large", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            var read = socket.ReceiveAsync(new byte[1]);
+            var large = new byte[8 * 1024 * 1024];
+            var sent = socket.SendAsync(large, WebSocketMessageType.Binary, true);
+            if (!sent.IsCompleted)
+                Check(Catch.Run(() => socket.SendAsync(large, WebSocketMessageType.Binary, true))
+                    is InvalidOperationException, "two writers");
+            await sent;
+            await read;
+            return Results.Ok();
+        });
+        app.MapGet("/heartbeat", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync(200);
+            await socket.ReceiveAsync(new byte[8]);
+            return Results.Ok();
+        });
         if (args.Length > 0)
         {
             app.Run(int.Parse(args[0]));
             return;
         }
+        app.MaxConcurrentRequests = 80;
         var running = app.RunAsync(0);
         await Task.Run(() => Exercise(app.Port));
-        app.Stop();
+        await Task.Run(() =>
+        {
+            var clients = new TcpClient[70];
+            for (int i = 0; i < clients.Length; i++)
+            {
+                clients[i] = new TcpClient("127.0.0.1", app.Port);
+                Open(clients[i], []);
+            }
+            Check(canceled, "receive task was not canceled");
+            app.Stop();
+            for (int i = 0; i < clients.Length; i++)
+            {
+                var stream = clients[i].GetStream();
+                Expect(stream, [0x88, 2, 3, 233]); // 1001 going away
+                if (i != 0) stream.Write(Frame(0x88, [3, 233]));
+            }
+            // One silent peer must not hold up server shutdown.
+            var silent = clients[0].GetStream();
+            Check(silent.ReadByte() == -1 && silent.Error != SocketError.TimedOut, "shutdown deadline");
+            foreach (var client in clients) client.Dispose();
+        });
         await running;
         Console.WriteLine("WebSocket server passed");
     }
