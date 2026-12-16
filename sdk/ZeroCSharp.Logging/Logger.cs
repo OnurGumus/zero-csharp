@@ -88,8 +88,7 @@ public sealed class Logger
                     (char.IsLowSurrogate(c) &&
                     (i == 0 || !char.IsHighSurrogate(text[i - 1]))))
                     c = '\uFFFD';
-                int pos = Reserve(6);
-                if (pos >= 0) LogBuffer.Escape(_buffer.AsSpan(pos, 6), c);
+                _used = LogBuffer.Escape(_buffer, _used, c);
             }
         }
         Ascii("\"");

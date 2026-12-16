@@ -21,14 +21,17 @@ internal static class LogBuffer
     }
 
     [NoAlloc, NoLock]
-    internal static void Escape(Span<byte> output, char c)
+    internal static int Escape(Span<byte> output, int used, char c)
     {
-        output[0] = (byte)'\\';
-        output[1] = (byte)'u';
-        output[2] = Hex(c >> 12);
-        output[3] = Hex((c >> 8) & 15);
-        output[4] = Hex((c >> 4) & 15);
-        output[5] = Hex(c & 15);
+        int end = Advance(used, 6, output.Length);
+        if (end < 0) return -1;
+        output[used] = (byte)'\\';
+        output[used + 1] = (byte)'u';
+        output[used + 2] = Hex(c >> 12);
+        output[used + 3] = Hex((c >> 8) & 15);
+        output[used + 4] = Hex((c >> 4) & 15);
+        output[used + 5] = Hex(c & 15);
+        return end;
     }
 
     static byte Hex(int n) => (byte)(n < 10 ? '0' + n : 'A' + n - 10);

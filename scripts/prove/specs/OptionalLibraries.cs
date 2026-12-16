@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Http;
-using Zero.Logging;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net.Http;
+using Zero.Logging;
 
 static class OptionalLibraries
 {
@@ -23,13 +23,14 @@ static class OptionalLibraries
         c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 
     [Prove, NoAlloc]
-    static bool LogEscapeRoundTrip(System.Span<byte> output, char c)
+    static bool LogEscapeRoundTrip(System.Span<byte> output, int used, char c)
     {
-        Prove.Assume(output.Length >= 6);
-        LogBuffer.Escape(output, c);
-        int a = HexDigit(output[2]), b = HexDigit(output[3]);
-        int d = HexDigit(output[4]), e = HexDigit(output[5]);
-        return output[0] == '\\' && output[1] == 'u' &&
+        int end = LogBuffer.Escape(output, used, c);
+        if (used < 0 || (long)used + 8 > output.Length) return end == -1;
+        if (end != checked(used + 6)) return false;
+        int a = HexDigit(output[used + 2]), b = HexDigit(output[used + 3]);
+        int d = HexDigit(output[used + 4]), e = HexDigit(output[used + 5]);
+        return output[used] == '\\' && output[used + 1] == 'u' &&
             (a | b | d | e) >= 0 && (a << 12 | b << 8 | d << 4 | e) == c;
     }
 
