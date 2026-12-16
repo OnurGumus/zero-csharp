@@ -515,15 +515,20 @@ namespace Microsoft.FSharp.Core
                 let mutable n = 0
                 match prefix with
                 | 'x' | 'X' -> n <- Int32.Parse(digits, Globalization.NumberStyles.AllowHexSpecifier)
-                | 'b' | 'B' -> n <- Int32.Parse(digits, Globalization.NumberStyles.AllowBinarySpecifier)
                 | _ ->
+                    // F# rejects trailing NULs in binary and octal literals.
+                    // Int32.Parse with AllowBinarySpecifier accepts them.
+                    let binary = prefix = 'b' || prefix = 'B'
+                    let last = if binary then '1' else '7'
+                    let shift = if binary then 1 else 3
+                    let limit = if binary then 0x7fffffff else 0x1fffffff
                     if digits.Length = 0 then raise (FormatException())
                     let mutable i = 0
                     while i < digits.Length do
                         let c = digits.[i]
-                        if c < '0' || c > '7' then raise (FormatException())
-                        if n < 0 || n > 0x1fffffff then raise (OverflowException())
-                        n <- (n <<< 3) + ((# "" c : int32 #) - 48)
+                        if c < '0' || c > last then raise (FormatException())
+                        if n < 0 || n > limit then raise (OverflowException())
+                        n <- (n <<< shift) + ((# "" c : int32 #) - 48)
                         i <- i + 1
                 if start = 1 then -n else n
             | _ -> Int32.Parse(s, Globalization.NumberFormatInfo.InvariantInfo)
