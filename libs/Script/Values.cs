@@ -51,7 +51,8 @@ public sealed partial class ScriptEngine
 
         bool Member()
         {
-            if (_values == 0 || _vm._types[_values - 1] != Kind.String) return TypeError();
+            if (_values == 0 || _vm._types[_values - 1] is not (Kind.String or Kind.Array))
+                return TypeError();
             Next();
             if (!Need("length")) return false;
             _vm._types[_values - 1] = Kind.Int;

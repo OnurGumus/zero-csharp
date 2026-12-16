@@ -157,6 +157,7 @@ public static class Program
         CheckHost();
         CheckValues(vm);
         CheckInput();
+        CheckQuery();
         Console.WriteLine(s_failures == 0 ? "PASS ZeroScript" : "FAIL ZeroScript");
         return s_failures;
     }
@@ -167,6 +168,31 @@ public static class Program
         public string Tier = "";
         public bool Paid;
         public int Reads;
+    }
+
+    static void CheckQuery()
+    {
+        const uint Read = 1, Price = 2;
+        var fields = new ScriptInput<int[]>("order");
+        Check("array field", fields.TryAddArray("ids", Read, static ids => ids));
+        var host = new ScriptHost();
+        var catalog = host.Bind("catalog", new Order { Total = 14 });
+        Check("member", catalog.TryAdd("price", Price, 5,
+            static (row, id) => row.Total * id));
+        var vm = new ScriptEngine(fields, host);
+        const string rule = """
+            return order.ids.Where(id => id > 0)
+                            .Select(id => catalog.price(id)).Sum();
+            """;
+        var ids = new int[] { 1, -1, 2 };
+        Check("query", vm.Compile(rule) == ScriptStatus.Ready);
+        Check("member permission", vm.StartWith(ids, permissions: Read)
+              == ScriptStatus.PermissionDenied);
+        vm.StartWith(ids, permissions: Read | Price, heapWords: 4);
+        ids[0] = 0;
+        while (vm.Step(1) == ScriptStatus.Running) { }
+        Check("sliced query", vm.Status == ScriptStatus.Completed &&
+              vm.Value == 42 && vm.HeapWordsUsed == 4);
     }
 
     static void CheckInput()

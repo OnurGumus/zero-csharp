@@ -52,6 +52,9 @@ public sealed class ScriptInput<T>(string name) : ScriptInput(name)
 
     public bool TryAddString(string field, uint required, Func<T, string> read, int cost = 1)
         => Register(field, required, cost, ScriptEngine.Kind.String, read);
+
+    public bool TryAddArray(string field, uint required, Func<T, int[]> read, int cost = 1)
+        => Register(field, required, cost, ScriptEngine.Kind.Array, read);
 }
 
 public sealed partial class ScriptEngine
@@ -92,6 +95,19 @@ public sealed partial class ScriptEngine
                     if (field is null) return Status = ScriptStatus.InvalidInput;
                     value = SnapshotString(field);
                     if (value < 0) return Status;
+                }
+                else if (reader.Type == Kind.Array)
+                {
+                    int[] items = ((Func<T, int[]>)reader.Read)(source);
+                    if (items is null) return Status = ScriptStatus.InvalidInput;
+                    value = HeapWordsUsed;
+                    int first = Bounds.Reserve(value, 1, _heapLimit);
+                    int end = Bounds.Reserve(first, items.Length, _heapLimit);
+                    if (end < 0) return Status = ScriptStatus.MemoryLimitExceeded;
+                    if (!ChargeInput(end - value)) return Status;
+                    _heap[value] = items.Length;
+                    for (int j = 0; j < items.Length; j++) _heap[first + j] = items[j];
+                    _clear = HeapWordsUsed = end;
                 }
                 else if (reader.Type == Kind.Bool)
                     value = ((Func<T, bool>)reader.Read)(source) ? 1 : 0;

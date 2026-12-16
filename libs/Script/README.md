@@ -57,6 +57,29 @@ Arrays hold integers, start zeroed and share storage when assigned. Writes
 require a mutable binding. Scripts cannot import modules. By default there
 are no host functions or I/O operations.
 
+## Bounded array queries
+
+```text
+var ids = array(3);
+ids[0] = 7;
+ids[2] = 14;
+return ids.Where(id => id > 0).Select(id => id * 2).Sum();
+```
+
+The result is 42. Use `Where` and `Select` on a named integer array or
+a registered array field. Finish with `Sum`, `Count`, `Any` or `All`.
+Each terminal operation accepts a lambda. Only `All` requires one.
+Predicates return booleans and selectors return integers. `Any` and
+`All` short-circuit. `Sum` uses ZeroScript's wrapping 32-bit arithmetic.
+Read the original length with `ids.length`.
+
+Use a query as a complete variable initializer, variable assignment value,
+integer return value or boolean condition. Lambdas can read outer values
+and call functions. Nested queries and passing lambdas as values are
+unsupported. Each query uses three local slots and ordinary verified loop
+instructions, including when every item fails the filter. `Step` can pause
+inside the loop. No host iterator or intermediate collection is created.
+
 ## Records and strings
 
 A rule can combine a customer's tier and an order total and return a label.
@@ -201,7 +224,8 @@ if registered && vm.Compile(rule.AsSpan()) = ScriptStatus.Ready &&
     printfn "%d" vm.Value
 ```
 
-- Register up to 16 fields with `TryAddInt`, `TryAddBool` or `TryAddString`.
+- Register up to 16 fields with `TryAddInt`, `TryAddBool`, `TryAddString`
+  or `TryAddArray` (an `int[]` reader).
   Each takes a nonzero permission mask and a trusted reader. Its optional
   `cost` must be positive and defaults to one fuel unit. Check each return
   value. Names must be valid, nonreserved identifiers and fields must be
@@ -210,7 +234,7 @@ if registered && vm.Compile(rule.AsSpan()) = ScriptStatus.Ready &&
   `new ScriptEngine(fields, host)`. The record name must be distinct from
   functions and local bindings. `Compile` rejects unknown fields, writes and
   type mismatches. Use the same type `T` for registration and `StartWith`.
-  Missing, mismatched or null objects and null string fields give
+  Missing, mismatched or null objects and null string or array fields give
   `InvalidInput`. Plain `Start` works for rules that use no structured fields.
 - `RequiredPermissions` includes every field and function mentioned in the
   program. Both start methods default to zero grants. They check the full
@@ -218,8 +242,9 @@ if registered && vm.Compile(rule.AsSpan()) = ScriptStatus.Ready &&
   branch requires permission and is read at startup.
 - `StartWith` copies the ordinary `text` input first if used. It then reads
   each referenced field once in registration order. Each reader's cost is
-  deducted before invocation. String copies also consume one heap word and
-  one fuel unit per code unit plus the header. Subsequent field loads cost
+  deducted before invocation. String and array copies consume one
+  heap word and one fuel unit per element or code unit plus the header.
+  A mutable array alias can only change the copy. Subsequent field loads cost
   one instruction each. The source object is never stored in the VM.
 - Keep readers fast, bounded and free of side effects. A later failure
   cannot undo an earlier read. The callback rules below also apply to
@@ -281,6 +306,60 @@ inside a callback. Calls back into the same engine return `InHostCall`.
 On .NET a callback exception propagates and leaves the engine in `HostError`
 until restarted or recompiled. In zero mode callbacks must avoid throwing.
 The command-line runner registers no host functions or object fields.
+
+## Bind a typed host object
+
+A host can keep a configured `HttpClient` and let rules ask for a price by
+item ID. In this .NET example the host sets the base address, disables
+redirects and limits the buffered response. Replace the example address
+with your service. Reuse the client across calls.
+
+```csharp
+using System;
+using System.Net.Http;
+using ZeroScript;
+
+using var client = new HttpClient(
+    new HttpClientHandler { AllowAutoRedirect = false })
+{
+    BaseAddress = new Uri("https://shop.example/"),
+    MaxResponseContentBufferSize = 64
+};
+const uint ReadOrder = 1, ReadPrice = 2;
+var fields = new ScriptInput<int[]>("order");
+var host = new ScriptHost();
+var api = host.Bind("api", client);
+if (!fields.TryAddArray("ids", ReadOrder, static ids => ids) ||
+    !api.TryAddAsync("price", ReadPrice, 10, static async (http, id, ct) =>
+    {
+        if (id < 1 || id > 1000) throw new ArgumentOutOfRangeException();
+        return int.Parse(await http.GetStringAsync($"price/{id}", ct));
+    })) return;
+
+var vm = new ScriptEngine(fields, host);
+const string rule = """
+    return order.ids.Where(id => id > 0).Sum(id => await api.price(id));
+    """;
+if (vm.Compile(rule) == ScriptStatus.Ready &&
+    vm.StartWith(new[] { 7, 0, 8 }, permissions: ReadOrder | ReadPrice)
+        == ScriptStatus.Running &&
+    await vm.RunAsync(timeoutMilliseconds: 1500, maxAsyncCalls: 2)
+        == ScriptStatus.Completed)
+    Console.WriteLine(vm.Value);
+```
+
+`Bind<T>` creates a binding for one object. Its `TryAdd`,
+`TryAddPredicate` and `TryAddAsync` delegates receive the typed target
+first, followed by the usual arguments. A value-type target is copied.
+Only registered names compile. The rule cannot inspect the target, change
+client settings or choose a URL. Each operation uses one of the host's
+16 entries, with the same permission and fuel checks as a plain function.
+Keep the binding and target alive alongside the host in zero mode.
+
+The application owns the client, endpoint policy, request validation and
+response limits. VM fuel pays the declared call cost. The work performed
+by the callback is outside the VM budget. The standalone CLI and browser
+playground have no registered objects.
 
 ## Waiting for host work
 
@@ -385,7 +464,8 @@ A later script failure does not roll back actions already taken.
 lifetime management. Neither runtime promises real-time deadlines.
 For hostile input, put compilation and execution together in a separate
 isolation boundary with its own resource limits. The .NET library and
-CLI do not create that boundary.
+default CLI run in process. The CLI offers an explicit `--sandbox` option
+for standalone rules.
 
 ## Limits and isolation
 

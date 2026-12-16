@@ -95,6 +95,8 @@ public sealed partial class ScriptEngine
     {
         CheckVerifier();
         CheckHost();
+        CheckQueries();
+        await CheckMembers();
         await CheckAsync();
         CheckInputs();
         CheckInputSnapshots();
@@ -144,6 +146,6 @@ public sealed partial class ScriptEngine
             if (vm.Run() != ScriptStatus.CallDepthExceeded)
                 throw new Exception($"Case {i} exceeded depth");
         }
-        Console.WriteLine("PASS verifier and limit checks, 1000 async runs, 1000 input snapshots, 3000 string rules, 1000 sliced calls and 10000 recursive programs");
+        Console.WriteLine("PASS verifier, limits, member bindings, 300 LINQ comparisons, 1000 async runs, 1000 input snapshots, 3000 string rules, 1000 sliced calls and 10000 recursive programs");
     }
 }

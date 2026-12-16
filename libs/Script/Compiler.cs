@@ -46,7 +46,7 @@ public sealed partial class ScriptEngine
             if (!ValidHostName(fields.Name)) return Status = ScriptStatus.InvalidInput;
             if (Host is ScriptHost host)
                 for (int i = 0; i < host.Count; i++)
-                    if (host[i].Name == fields.Name) return Status = ScriptStatus.InvalidInput;
+                    if (host[i].Root == fields.Name) return Status = ScriptStatus.InvalidInput;
         }
         _strings = StringOperations.Instance;
         ScriptStatus result = parser.Compile();
@@ -149,7 +149,7 @@ public sealed partial class ScriptEngine
                 while (_end < _source.Length && Digit(_source[_end]))
                     _end++;
             }
-            else if (c == '-' && _end < _source.Length && _source[_end] == '>')
+            else if (c is '-' or '=' && _end < _source.Length && _source[_end] == '>')
                 _end++;
             else if (c is '=' or '<' or '>' or '!' &&
                      _end < _source.Length && _source[_end] == '=')
@@ -216,8 +216,26 @@ public sealed partial class ScriptEngine
             var host = _vm.Host;
             if (host != null)
                 for (int i = 0; i < host.Count; i++)
-                    if (Is(host[i].Name)) return i;
+                    if (Is(host[i].Root)) return i;
             return -1;
+        }
+
+        // Resolve a registered member to the same fixed table index as a
+        // plain function. No receiver or member name enters the VM stack.
+        bool HostCall(int id, bool awaited, ref bool wantAtom)
+        {
+            var host = _vm.Host!;
+            var receiver = host[id].Receiver;
+            if (receiver != null)
+            {
+                Next();
+                if (!Need(".")) return false;
+                while (id < host.Count && (host[id].Receiver != receiver || !Is(host[id].Name)))
+                    id++;
+                if (id == host.Count) return Fail();
+            }
+            if (host[id].IsAsync != awaited) return TypeError();
+            return BeginCall(awaited ? Op.Await : Op.HostCall, id, out wantAtom);
         }
 
         bool Available() => Letter(Current) && Find() < 0 && FindFunction() < 0 &&
@@ -295,7 +313,7 @@ public sealed partial class ScriptEngine
                 Next();
                 int begin = _pc;
                 if (loop && !Emit(Op.Label)) return false;
-                if (!Need("(") || !Expression(out Kind condition) || !Need(")") ||
+                if (!Need("(") || !StatementValue(out Kind condition) || !Need(")") ||
                     !Need("{")) return false;
                 if (condition != Kind.Bool) return TypeError();
                 _vm._blocks[_depth++] = new Block {
@@ -306,7 +324,7 @@ public sealed partial class ScriptEngine
             }
             if (Take("return"))
             {
-                if (!Expression(out Kind result) || !Need(";")) return false;
+                if (!StatementValue(out Kind result) || !Need(";")) return false;
                 if (!function && result == Kind.String) return Emit(Op.ReturnText);
                 return result == Kind.Int ? Emit(Op.Return) : TypeError();
             }
@@ -322,7 +340,8 @@ public sealed partial class ScriptEngine
                 Next();
                 if (!Need("=")) return false;
                 if (Take("{")) return Record(local);
-                if (!Expression(out local.Type) || !Need(";")) return false;
+                if (!StatementValue(out local.Type) || !Need(";")) return false;
+                if (_nextSlot == _vm._names.Length) return Limit();
                 local.Slot = _nextSlot++;
                 _vm._names[_locals++] = local;
                 return Emit(Op.Store, local.Slot);
@@ -344,7 +363,7 @@ public sealed partial class ScriptEngine
                 if (index != Kind.Int) return TypeError();
                 _reserved = 2; // Keep both the reference and the index.
             }
-            if (!Need("=") || !Expression(out Kind value) || !Need(";")) return false;
+            if (!Need("=") || !StatementValue(out Kind value) || !Need(";")) return false;
             _reserved = 0;
             if (value != (element ? Kind.Int : target.Type)) return TypeError();
             return element ? Emit(Op.Write) : Emit(Op.Store, slot);
@@ -448,18 +467,13 @@ public sealed partial class ScriptEngine
             {
                 int target = FindHost();
                 if (target < 0) return Fail();
-                if (!_vm.Host![target].IsAsync) return TypeError();
-                return BeginCall(Op.Await, target, out wantAtom);
+                return HostCall(target, true, ref wantAtom);
             }
             if (IsInputRecord()) return InputField();
             int id = FindFunction();
             if (id >= 0) return BeginCall(Op.Call, id, out wantAtom);
             id = FindHost();
-            if (id >= 0)
-            {
-                if (_vm.Host![id].IsAsync) return TypeError();
-                return BeginCall(Op.HostCall, id, out wantAtom);
-            }
+            if (id >= 0) return HostCall(id, false, ref wantAtom);
             int slot = Find();
             if (slot < 0) return Fail();
             Next();

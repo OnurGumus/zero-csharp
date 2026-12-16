@@ -75,6 +75,52 @@ A negative index or an index past the last element stops execution with
 Each allocation uses a header word plus one word per element or UTF-16
 unit. Space is reclaimed at the next start.
 
+## Query integer arrays
+
+In a [source build](index.html#build-from-source), use a LINQ-style query
+to filter and transform values in one pass. With `input` set to 20 this
+returns 42. These operations are newer than preview.9.
+
+```text
+var values = array(3);
+values[0] = input;
+values[1] = 1;
+return values.Where(x => x > 0).Select(x => x * 2).Sum();
+```
+
+Start with a named integer array or an array field from the host.
+Use zero or more `Where` and `Select` calls and finish with one of the
+last four operations below. Use `values.length` for the original size.
+
+| Operation | Result |
+|---|---|
+| `Where(x => x > 0)` | Keep items for which the condition is true. |
+| `Select(x => x * 2)` | Map each current item to an integer. |
+| `Sum()` or `Sum(x => x * 2)` | Add integers, wrapping at 32 bits. Empty input gives zero. |
+| `Count()` or `Count(x => x > 0)` | Count all remaining items or only matches. |
+| `Any()` or `Any(x => x > 0)` | Stop at the first match. Empty input gives false. |
+| `All(x => x > 0)` | Stop at the first failure. Empty input gives true. |
+
+A lambda has one integer parameter and an expression body. It can read
+outer bindings and call available functions. Its parameter cannot shadow
+another binding. Lambdas cannot escape the query or contain another query.
+
+Use the query as the entire initializer of a variable, the right side of
+a variable assignment, an integer return value or a boolean condition in
+`if` or `while`. To use the result in arithmetic, bind it first.
+
+```text
+let a = array(3);
+let total = a.Sum();
+if (a.Any(x => x < 0)) { return -1; }
+return total + input;
+```
+
+Each query compiles to one loop and uses three local slots. The loop
+spends fuel even on rejected items. It creates no intermediate arrays.
+Ordinary costs and limits apply to the lambda body, including allocations
+and host calls. A host can pause between instructions with `Step(1)`.
+
 ## Records
 
 A record groups integer, boolean and string fields. Fields have unique
@@ -111,8 +157,8 @@ limit returns `CompileLimitExceeded`.
 
 ## Embedded rules
 
-Standalone rules can only call script functions and use the built-in
-array constructor. An application can register extra fields or functions.
+Standalone rules have script functions, arrays and queries. An embedding
+application can register fields, functions and named host methods.
 The keyword `await` precedes a call to a registered asynchronous function.
 The [embedding guide](../how-to/libraries/run-zeroscript.html) covers
 permissions, timeouts and how to resume a paused rule.

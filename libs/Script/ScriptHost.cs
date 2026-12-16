@@ -17,7 +17,7 @@ public sealed partial class ScriptHost
     // Entries live inline in the table allocated with the host. Registering
     // a callback must not retain a wrapper made in the caller's object scope.
     internal readonly struct Entry(string name, uint required, int cost, int arity,
-                                   Delegate callback, bool predicate, bool isAsync)
+                                   Delegate callback, bool predicate, bool isAsync, IReceiver? receiver)
     {
         internal readonly string Name = name;
         internal readonly uint Required = required;
@@ -26,9 +26,12 @@ public sealed partial class ScriptHost
         internal readonly Delegate Callback = callback;
         internal readonly bool Predicate = predicate;
         internal readonly bool IsAsync = isAsync;
+        internal readonly IReceiver? Receiver = receiver;
+        internal string Root => Receiver?.Name ?? Name;
 
         internal int Invoke(int a, int b)
         {
+            if (Receiver != null) return Receiver.Invoke(this, a, b);
             if (Predicate) return ((Func<int, bool>)Callback)(a) ? 1 : 0;
             if (Arity == 0) return ((Func<int>)Callback)();
             if (Arity == 1) return ((Func<int, int>)Callback)(a);
@@ -37,13 +40,19 @@ public sealed partial class ScriptHost
     }
 
     bool Register(string name, uint required, int cost, int arity, Delegate callback,
-                  bool predicate = false, bool isAsync = false)
+                  bool predicate = false, bool isAsync = false, IReceiver? receiver = null)
     {
         if (_frozen || Count == MaxFunctions || required == 0 || cost <= 0 ||
             callback is null || name is null || !ScriptEngine.ValidHostName(name)) return false;
+        if (receiver != null && (receiver.Name is null || !ScriptEngine.ValidHostName(receiver.Name)))
+            return false;
         for (int i = 0; i < Count; i++)
-            if (_entries[i].Name == name) return false;
-        _entries[Count++] = new Entry(name, required, cost, arity, callback, predicate, isAsync);
+        {
+            var other = _entries[i];
+            if (other.Root != (receiver?.Name ?? name)) continue;
+            if (receiver != other.Receiver || other.Name == name) return false;
+        }
+        _entries[Count++] = new Entry(name, required, cost, arity, callback, predicate, isAsync, receiver);
         return true;
     }
 

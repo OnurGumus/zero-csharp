@@ -7,6 +7,7 @@ const page = readFileSync('output/how-to/libraries/run-zeroscript.html', 'utf8')
 assert.match(page, /data-exercise="ZeroScriptRunner"/);
 const wasm = readFileSync('output/wasm/ZeroScriptRunner.wasm');
 for (const [stdin, output, exitCode] of [
+  ['var a=array(3); a[1]=21; return a.Where(x=>x>0).Select(x=>x*2).Sum();', '42', 0],
   ['let tier = "gold"; if (tier == "gold") { return 2000; } return 2500;', '2000', 0],
   ['return "blå 😀";', 'blå 😀', 0],
   ['return 1 / 0;', 'ArithmeticError', 1],
