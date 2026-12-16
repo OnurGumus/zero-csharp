@@ -63,8 +63,14 @@ async function previews(request, frameId) {
   const { scopes } = await request('scopes', { frameId });
   const results = [];
   for (const scope of scopes) {
-    if (scope.name !== 'Locals' && scope.name !== 'Parameters') continue;
-    const { variables } = await request('variables', { variablesReference: scope.variablesReference });
+    // Adapters localize scope names. Let preview select supported values.
+    let variables;
+    try {
+      ({ variables } = await request('variables', { variablesReference: scope.variablesReference }));
+    } catch {
+      // One unavailable scope must not hide the remaining values.
+      continue;
+    }
     for (const variable of variables) {
       try {
         const row = await preview(request, frameId, variable);

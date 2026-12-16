@@ -56,6 +56,23 @@ test('only reads a bounded prefix and skips invalid lengths', async () => {
   assert.equal(await preview(memory(-1, Buffer.alloc(0)), 42, variable('int[]')), undefined);
 });
 
+test('localized scope names and unavailable scopes do not hide WASM values', async () => {
+  const read = memory(2, Buffer.from([1, 2]));
+  const results = await previews((command, args) => {
+    if (command === 'scopes') return {scopes: [
+      {name:'Parameter', variablesReference: 1},
+      {name:'Global', variablesReference: 2},
+      {name:'Lokale Variablen', variablesReference: 3}
+    ]};
+    if (command === 'variables') {
+      if (args.variablesReference === 2) throw Error('Scope unavailable');
+      return {variables: [{...variable('byte[]'), name:'data' + args.variablesReference}]};
+    }
+    return read(command, args);
+  }, 42);
+  assert.deepEqual(results.map(row => row.name), ['data1', 'data3']);
+});
+
 test('unreadable, unsupported and partially available locals leave other previews intact', async () => {
   const read = memory(2, Buffer.from([1, 2]));
   const results = await previews((command, args) => {
