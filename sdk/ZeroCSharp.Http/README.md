@@ -16,11 +16,10 @@ Use `TrySend(request, out var response, out string error)` to handle a
 transport failure directly, especially on WebAssembly.
 
 Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. The package
-brings in `ZeroCSharp.Pipelines` to write
-requests and parse replies, including chunked responses. The body limit
-applies to the combined payload of all chunks. The client discards trailers.
-The timeout applies to socket reads and writes. There is no automatic
-redirection, cookie jar or decompression.
+brings in `ZeroCSharp.Pipelines` to write requests and parse replies,
+including chunked responses. For buffered responses the limit applies to
+the combined payload of all chunks. The client discards trailers. There
+is no automatic redirection, cookie jar or decompression.
 
 Reuse a client for requests to the same server. Its handler retains up to
 four idle connections across all origins. Each connection owns its buffers
@@ -48,9 +47,32 @@ The timeout covers Fetch, including reading the response. A plain WASI
 command has no Fetch host.
 
 Supply an escaped absolute HTTP(S) URL or, on a page, a root-relative path.
-Responses are buffered, including streams. The body limit defaults to
-16 MiB and is configurable through MaxResponseContentBufferSize. Text
-responses are decoded as UTF-8.
+The limit for a buffered body defaults to 16 MiB and is configurable
+through `MaxResponseContentBufferSize`. Text is decoded as UTF-8.
+Browser Fetch always buffers the response.
+
+## Native streaming and server-sent events
+
+Use `GetStreamAsync` for a large download or live feed. To inspect the
+status and headers, pass `HttpCompletionOption.ResponseHeadersRead` to
+`GetAsync` or `SendAsync` and open `response.Content.ReadAsStreamAsync()`.
+These calls return after the headers. Pass a cancellation token to
+`ReadAsync` to bound the body wait. Read through EOF for connection reuse.
+Disposing an unfinished response or canceling a pending read closes it.
+
+For server-sent events, import `System.Net.ServerSentEvents`.
+
+    using var client = new HttpClient();
+    using var stream = await client.GetStreamAsync(url);
+    var parser = SseParser.Create(stream);
+    await foreach (var item in parser.EnumerateAsync(token))
+        Console.WriteLine(item.EventType + " " + item.Data);
+
+Enumerate once, synchronously or asynchronously. Keep the stream alive
+through enumeration. Scope each item separately for long feeds. A line
+and the joined data of each event are each limited to 16 MiB of UTF-8.
+To reconnect, use `parser.ReconnectionInterval` and send a nonempty
+`parser.LastEventId` in the next request's `Last-Event-ID` header.
 
 ## WebSocket client
 

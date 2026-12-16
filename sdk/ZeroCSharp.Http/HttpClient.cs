@@ -9,6 +9,8 @@ using System.Threading.Tasks;
 
 namespace System.Net.Http;
 
+public enum HttpCompletionOption { ResponseContentRead, ResponseHeadersRead }
+
 public sealed class HttpClient : IDisposable
 {
     readonly SocketsHttpHandler _handler;
@@ -52,7 +54,7 @@ public sealed class HttpClient : IDisposable
     {
         if (OperatingSystem.IsWasi())
         {
-            response = SendCore(request);
+            response = SendCore(request, null);
             error = response == null ? FetchError : null;
             return response != null;
         }
@@ -62,9 +64,18 @@ public sealed class HttpClient : IDisposable
     }
 
     public HttpResponseMessage Send(HttpRequestMessage request) =>
-        SendCore(request) ?? throw new HttpRequestException(FetchError);
+        SendCore(request, null) ?? throw new HttpRequestException(FetchError);
 
-    HttpResponseMessage SendCore(HttpRequestMessage request)
+    public HttpResponseMessage Send(HttpRequestMessage request, HttpCompletionOption completionOption)
+    {
+        if (completionOption == HttpCompletionOption.ResponseContentRead) return Send(request);
+        if (completionOption != HttpCompletionOption.ResponseHeadersRead)
+            throw new ArgumentOutOfRangeException(nameof(completionOption));
+        if (OperatingSystem.IsWasi()) return Send(request);
+        return SendCore(request, new StreamingContent(_handler, (int)_limit));
+    }
+
+    HttpResponseMessage SendCore(HttpRequestMessage request, StreamLease lease)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(HttpClient));
         ArgumentNullException.ThrowIfNull(request);
@@ -91,7 +102,7 @@ public sealed class HttpClient : IDisposable
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ||
             OperatingSystem.IsWindows() || OperatingSystem.IsAndroid())
         {
-            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout),
+            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout, lease),
                 out HttpResponseMessage response);
             if (failure == null) return response;
             if (failure is Sockets.SocketException or IOException)
@@ -107,18 +118,36 @@ public sealed class HttpClient : IDisposable
     public byte[] GetByteArray(string requestUri) =>
         Get(requestUri).EnsureSuccessStatusCode().Content.Bytes;
 
-    public Stream GetStream(string requestUri) =>
-        Get(requestUri).EnsureSuccessStatusCode().Content.ReadAsStream();
+    public Stream GetStream(string requestUri)
+    {
+        var response = Get(requestUri, HttpCompletionOption.ResponseHeadersRead);
+        if (!response.IsSuccessStatusCode)
+        {
+            response.Dispose();
+            response.EnsureSuccessStatusCode();
+        }
+        return response.Content.ReadAsStream();
+    }
 
     public Task<Stream> GetStreamAsync(string requestUri) =>
         OperatingSystem.IsWasi() ? Task.FromResult(GetStream(requestUri)) : Task.Run(() => GetStream(requestUri));
 
     public HttpResponseMessage Get(string requestUri) => Send(new HttpRequestMessage(HttpMethod.Get, requestUri));
 
+    public HttpResponseMessage Get(string requestUri, HttpCompletionOption completionOption) =>
+        Send(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
+
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) =>
         OperatingSystem.IsWasi() ? Task.FromResult(Send(request)) : Task.Run(() => Send(request));
 
+    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption) =>
+        OperatingSystem.IsWasi() ? Task.FromResult(Send(request, completionOption)) :
+            Task.Run(() => Send(request, completionOption));
+
     public Task<HttpResponseMessage> GetAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri));
+
+    public Task<HttpResponseMessage> GetAsync(string requestUri, HttpCompletionOption completionOption) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
 
     public Task<HttpResponseMessage> DeleteAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Delete, requestUri));
 

@@ -50,6 +50,10 @@ def test(client):
         send(server, b'K\n')
         until(server, b'KeyUpdate')
         send(app, b'continue\n')
+        until(server, b'GET /stream HTTP/1.1')
+        send(server, b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n')
+        until(app, b'first chunk')
+        send(server, b'1\r\nb\r\n0\r\n\r\n')
         until(server, b'GET /first HTTP/1.1')
         # Fill the pipe block exactly. Extra plaintext stays inside SslStream.
         pad = b'X-Pad: '

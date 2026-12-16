@@ -214,8 +214,9 @@ items to send. The server keeps no event history.
 Each open stream occupies one worker. A disconnect or `app.Stop()` signals
 the cancellation token passed to the async enumerator. A custom source must
 honor that token while waiting. Channel readers do this automatically.
-For manual testing use `curl -N http://127.0.0.1:5080/events`. The native
-`HttpClient` buffers the whole response, so use it only for finite feeds.
+For manual testing use `curl -N http://127.0.0.1:5080/events`. A native
+client can [read the feed](../libraries/optional-libraries.html#read-server-sent-events)
+with `GetStreamAsync` and `SseParser` from `ZeroCSharp.Http`.
 
 ## Exchange WebSocket messages
 

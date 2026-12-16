@@ -4,6 +4,16 @@ namespace System.Net.Http;
 
 internal static class ChunkSize
 {
+    // A length may exceed the largest buffer. -1 means read to EOF.
+    [Pure, NoAlloc, NoLock]
+    internal static int ReadSize(long remaining, int available)
+    {
+        Contract.Requires(remaining >= -1 && available >= 0);
+        Contract.Ensures(Contract.Result<int>() ==
+            (remaining < 0 || remaining > available ? available : (int)remaining));
+        return remaining < 0 || remaining >= available ? available : (int)remaining;
+    }
+
     // One step of HTTP/1.1's hexadecimal chunk length parser. A negative
     // result rejects the chunk before the multiply can overflow.
     [Pure, NoAlloc, NoLock]

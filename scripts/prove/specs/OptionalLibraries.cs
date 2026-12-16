@@ -4,6 +4,7 @@ using Microsoft.Extensions.Caching.Memory;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net.Http;
+using System.Net.ServerSentEvents;
 using System.Net.WebSockets;
 
 static class OptionalLibraries
@@ -45,6 +46,36 @@ static class OptionalLibraries
         int length = high < 0 ? -1 : ChunkSize.AppendChunkDigit(high, next & 15, remaining);
         long expected = (long)prefix * 256 + next;
         return expected > remaining ? length == -1 : length == expected;
+    }
+
+    [Prove, NoAlloc]
+    static bool ResponseReadFits(long remaining, int available, int count)
+    {
+        Prove.Assume(remaining >= -1 && available > 0);
+        int size = ChunkSize.ReadSize(remaining, available);
+        if (remaining == -1) return size == available;
+        if (remaining == 0) return size == 0;
+        return size > 0 && size <= available && size <= remaining &&
+            (count <= 0 || count > size || checked(remaining - count) >= 0);
+    }
+
+    [Prove, NoAlloc]
+    static bool EventRetryFits(long prefix, int digit)
+    {
+        Prove.Assume(prefix >= 0 && prefix <= EventParserBounds.MaxMilliseconds);
+        Prove.Assume((uint)digit < 10);
+        long ms = EventParserBounds.RetryDigit(prefix, digit);
+        if (ms < 0) return checked(prefix * 10 + digit) > EventParserBounds.MaxMilliseconds;
+        return checked(ms * 10000) >= 0 && ms == prefix * 10 + digit;
+    }
+
+    [Prove, NoAlloc]
+    static bool EventBufferFits(int used, int count)
+    {
+        Prove.Assume(used >= 0 && used <= EventParserBounds.MaxBytes && count >= 0);
+        int next = EventParserBounds.AppendSize(used, count);
+        if (next < 0) return (long)used + count > EventParserBounds.MaxBytes;
+        return next <= EventParserBounds.MaxBytes && next >= used && checked(next - used) == count;
     }
 
     // One UTF-16 slice makes progress and fits even at three bytes per

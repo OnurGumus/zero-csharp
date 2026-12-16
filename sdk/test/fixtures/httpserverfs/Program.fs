@@ -57,6 +57,16 @@ let main (args: string[]) =
         let events = client.GetStringAsync(url + "/events").Result
         if events <> "event: progress\ndata: ready\nid: 1\nretry: 1000\n\n" then
             failwith "server-sent events"
+        do
+            let url = url + "/events"
+            // docs:sseclient
+            use client = new HttpClient()
+            use stream = client.GetStreamAsync(url).Result
+            let parser = SseParser.Create(stream)
+            for item in parser.Enumerate() do
+                Console.WriteLine(item.EventType + " " + item.Data)
+            // docs:end
+            if parser.LastEventId <> "1" then failwith "event ID"
         let endpoint = "ws://127.0.0.1:" + string app.Port + "/ws"
         // docs:wsclient
         use socket = new ClientWebSocket()

@@ -150,14 +150,28 @@ On Linux, macOS, Windows and Android the client uses TCP with
 socket reads and writes. There is no native redirect handling, cookie
 jar or automatic decompression. The client
 accepts HTTP/1.1 responses framed by length, chunks or connection close.
-From SDK 0.25.0, the HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
-share a chunk decoder that counts the total payload against the body limit
-and discards trailers.
+The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
+share a chunk decoder that checks the framing and discards trailers.
 
-Both transports buffer the response, including `ReadAsStream`. Use
-`MaxResponseContentBufferSize` to change the default body limit of 16 MiB.
-Text is read as UTF-8. In a long-running program, scope each request's
-allocations to the lifetime of its data.
+### Stream a native response
+
+For a large download, use `await client.GetStreamAsync(url)` and read into
+a reusable buffer. The call checks for a successful status and returns as
+soon as the headers arrive. To inspect the status or send a POST, pass
+`HttpCompletionOption.ResponseHeadersRead` to `GetAsync` or `SendAsync`,
+then call `await response.Content.ReadAsStreamAsync()`.
+
+Read one block at a time. Pass a cancellation token to `ReadAsync` to bound
+the wait for data. The client timeout stops applying after the headers.
+Dispose the stream or response when finished. Reading through the end lets
+the client reuse a healthy connection. Canceling a pending read or disposing
+a partially read body closes the connection.
+
+By default, `GetAsync` and `SendAsync` buffer the entire body, including all
+chunks. `MaxResponseContentBufferSize` sets the limit, initially 16 MiB.
+Reading a streamed body as a string or byte array also uses that limit.
+Choose one way to consume the body before opening the stream. WebAssembly
+pages always buffer Fetch responses. Text is decoded as UTF-8.
 
 ### Reuse native connections
 
@@ -182,6 +196,52 @@ handler before the first send. The defaults are one minute idle and an
 infinite lifetime. Zero for either setting disables reuse. The handler
 checks expiry when taking and returning connections. Without further
 requests, idle sockets can stay open until disposal.
+
+## Read server-sent events
+
+To consume a live feed as each update arrives, import
+`System.Net.ServerSentEvents` and open a native response stream. The
+`ZeroCSharp.Http` package contains the parser. On .NET 11 use the same
+code with the platform types. Set `url` to the
+[server's event endpoint](../network/serve-http.html).
+
+<!-- sample: sdk/test/fixtures/sse/Program.cs sseclient -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+using var client = new HttpClient();
+using var stream = await client.GetStreamAsync(url);
+var parser = SseParser.Create(stream);
+await foreach (var item in parser.EnumerateAsync())
+    Console.WriteLine(item.EventType + " " + item.Data);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs sseclient -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+use client = new HttpClient()
+use stream = client.GetStreamAsync(url).Result
+let parser = SseParser.Create(stream)
+for item in parser.Enumerate() do
+    Console.WriteLine(item.EventType + " " + item.Data)
+```
+
+Each blank line completes an event if it has at least one `data` field.
+The parser joins data lines with LF, ignores comments and skips an unfinished
+event at EOF. The default event type is `message`. A line or the joined data
+of one event can occupy up to 16 MiB of UTF-8. To decode the data directly,
+pass an `SseItemParser<T>` to `SseParser.Create`. Its byte span is valid
+only during the callback.
+
+Enumerate once. For a long feed, keep the parser and enumerator in the
+connection scope. Open a fresh object scope around each `MoveNext` and the
+work that uses `Current` so the event's strings can be released. For async
+reads, keep the scope alive until `MoveNextAsync` finishes and pass a token
+to `EnumerateAsync` to cancel an idle wait. Dispose the stream on exit.
+
+Your program decides when to reconnect. Read `parser.ReconnectionInterval`
+for the last valid retry delay and send a nonempty `parser.LastEventId` in
+the next request's `Last-Event-ID` header. The server decides which events
+to replay.
 
 ## Connect to a WebSocket
 

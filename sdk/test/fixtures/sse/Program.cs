@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Threading;
 using System.Net.Http;
 using System.Net.ServerSentEvents;
 using System.Net.Sockets;
@@ -41,6 +43,98 @@ static class Program
     static void Chunk(NetworkStream stream, string expected)
     {
         Expect(stream, Encoding.UTF8.GetByteCount(expected).ToString("x") + "\r\n" + expected + "\r\n");
+    }
+
+    sealed class Split(byte[] bytes) : MemoryStream(bytes, false)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(1, count));
+    }
+
+    static void Parser()
+    {
+        const string text = "\uFEFF: comment\r\nid: 4\nretry: 00123\revent: update\n\n" +
+            "id: bad\0id\r\nunknown: 1\ndata: 🌕\rdata:  界\r\r" +
+            "retry: +4\nretry: 922337203685478\ndata\n\nevent:\nid:\ndata:\n\n" +
+            "retry: 922337203685477\ndata: tail\n\ndata: incomplete\n";
+        using var stream = new Split(Encoding.UTF8.GetBytes(text));
+        var parser = SseParser.Create(stream);
+        Check(parser.LastEventId == "" && parser.ReconnectionInterval == Timeout.InfiniteTimeSpan, "defaults");
+        using var items = parser.Enumerate().GetEnumerator();
+        Check(items.MoveNext() && items.Current.Data == "🌕\n 界" && items.Current.EventType == "update" &&
+            items.Current.EventId == "4" && items.Current.ReconnectionInterval == TimeSpan.FromMilliseconds(123), "split fields");
+        Check(items.MoveNext() && items.Current.Data == "" && items.Current.EventType == "message" &&
+            items.Current.EventId == null && items.Current.ReconnectionInterval == null &&
+            parser.LastEventId == "4" && parser.ReconnectionInterval == TimeSpan.FromMilliseconds(123), "persistent state");
+        Check(items.MoveNext() && items.Current.EventType == "" && items.Current.EventId == "" &&
+            parser.LastEventId == "", "clear id");
+        Check(items.MoveNext() && items.Current.ReconnectionInterval == TimeSpan.MaxValue &&
+            !items.MoveNext(), "last event");
+        Check(Catch.Run(() => parser.Enumerate().GetEnumerator()) is InvalidOperationException, "single pass");
+    }
+
+    static readonly SseItemParser<int> s_size = static (type, bytes) =>
+        type == "message" ? bytes.Length : -1;
+
+    static void RepeatedEvents()
+    {
+        using var input = new MemoryStream();
+        for (int i = 0; i < 10000; i++) input.Write("id: 7\ndata: 🌕\n\n"u8);
+        input.Position = 0;
+        var owner = Arena.Create();
+        var scratch = Arena.Create();
+        unsafe
+        {
+            // SAFETY: item strings expire after each iteration. Only the
+            // reusable buffers and the parser outlive the item scope.
+            using (owner.OpenObjectScope())
+            {
+                var parser = SseParser.Create(input, s_size);
+                using var items = parser.Enumerate().GetEnumerator();
+                nuint warm = 0;
+                for (int i = 0; i < 10000; i++)
+                {
+                    using (scratch.OpenObjectScope())
+                        Check(items.MoveNext() && items.Current.Data == 4 && items.Current.EventId == "7", "typed event");
+                    if (i == 0) warm = owner.Used;
+                }
+                Check(owner.Used == warm && !items.MoveNext() && parser.LastEventId == "7", "reused event buffers");
+            }
+            scratch.Destroy();
+            owner.Destroy();
+        }
+    }
+
+    static async Task ReadEvents(string url)
+    {
+        // docs:sseclient
+        using var client = new HttpClient();
+        using var stream = await client.GetStreamAsync(url);
+        var parser = SseParser.Create(stream);
+        await foreach (var item in parser.EnumerateAsync())
+            Console.WriteLine(item.EventType + " " + item.Data);
+        // docs:end
+        Check(parser.LastEventId == "1" && parser.ReconnectionInterval == TimeSpan.FromSeconds(1), "event state");
+    }
+
+    static async Task Live(string url, Channel<string> feed, string large)
+    {
+        using var client = new HttpClient { MaxResponseContentBufferSize = 1 };
+        using var stop = new CancellationTokenSource();
+        using var stream = await client.GetStreamAsync(url + "/feed");
+        var parser = SseParser.Create(stream);
+        var items = parser.EnumerateAsync(stop.Token).GetAsyncEnumerator();
+        var first = items.MoveNextAsync();
+        Check(!first.IsCompleted, "waiting for first event");
+        feed.Writer.Write("first\nsecond");
+        Check(await first && items.Current.Data == "first\nsecond", "before EOF");
+        feed.Writer.Write(large);
+        Check(await items.MoveNextAsync() && items.Current.Data == large, "multiple HTTP chunks");
+        var pending = items.MoveNextAsync().AsTask();
+        await Task.Delay(10);
+        stop.Cancel();
+        Check(Catch.Run(() => pending.Wait()) is OperationCanceledException, "cancel idle feed");
+        await items.DisposeAsync();
     }
 
     static void Exercise(WebApplication app, Channel<SseItem<string>> live, string large)
@@ -126,6 +220,8 @@ static class Program
             return Results.ServerSentEvents(updates.Reader.ReadAllAsync());
         });
         // docs:end
+        var feed = Channel.CreateBounded<string>(1);
+        app.MapGet("/feed", () => Results.ServerSentEvents(feed.Reader.ReadAllAsync()));
         var live = Channel.CreateBounded<SseItem<string>>(1);
         app.MapGet("/live", () => Results.ServerSentEvents(live.Reader.ReadAllAsync()));
         app.MapGet("/idle", () => Results.ServerSentEvents(Channel.CreateBounded<string>(1).Reader.ReadAllAsync()));
@@ -157,6 +253,11 @@ static class Program
             source.Writer.Complete();
             return Results.ServerSentEvents(source.Reader.ReadAllAsync());
         });
+        if (args.Length == 1 && args[0].StartsWith("http", StringComparison.Ordinal))
+        {
+            await ReadEvents(args[0]);
+            return;
+        }
         if (args.Length > 0)
         {
             app.Run(int.Parse(args[0]));
@@ -164,6 +265,11 @@ static class Program
         }
         app.MaxConcurrentRequests = 1;
         var running = app.RunAsync(0);
+        Parser();
+        RepeatedEvents();
+        string url = "http://127.0.0.1:" + app.Port;
+        await ReadEvents(url + "/events");
+        await Live(url, feed, large);
         await Task.Run(() => Exercise(app, live, large));
         await running;
         Console.WriteLine("Server-sent events passed");
