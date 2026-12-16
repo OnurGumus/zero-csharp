@@ -499,6 +499,38 @@ async function checkPage(browser, url) {
   await find('[role=alert] button').click();
   await find('[role=alert]').waitFor({state: 'hidden'});
   await titles('Get tea 🍵');
+
+  // A pointer activation should finish the focused edit first, then
+  // act on the original target even if an empty edit removed a row.
+  await add('Earlier');
+  await newTask.fill('Toggle me');
+  await find('.rename').last().click();
+  await edit.fill('Renamed');
+  await find('.add').click();
+  await titles('Get tea 🍵', 'Renamed', 'Toggle me');
+  await find('.rename').nth(1).click();
+  await edit.fill('');
+  await find('.toggle').last().click();
+  await titles('Get tea 🍵', 'Toggle me');
+  await wait('.completed .title:text("Toggle me")');
+
+  // A failed rename leaves the draft in place and cancels the deletion.
+  await find('.rename').first().click();
+  await edit.fill('Tea');
+  await page.route('**/api/todos/*', route => route.abort(), {times: 1});
+  await find('.destroy').click();
+  await wait('[role=alert]');
+  assert.equal(await edit.inputValue(), 'Tea');
+  await titles('Toggle me');
+  await find('.destroy').click();
+  await titles('Tea');
+  await find('.rename').click();
+  await edit.fill('Get tea 🍵');
+  await find('.toggle-all').click();
+  await wait('.completed .title:text("Get tea 🍵")');
+  await find('.toggle-all').click();
+  await wait('footer :text("1 item left")');
+
   // Keep an active task's draft through writes on the Completed tab,
   // including deletion of a task that precedes it in the full list.
   await add('Earlier');

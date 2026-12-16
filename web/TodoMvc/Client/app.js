@@ -104,11 +104,42 @@ class TodoList extends LitElement {
     }, row === -1);
   }
 
-  async add(event) {
+  // Keep focus until click/change so blur cannot disable the control
+  // between pointerdown and activation. Keyboard navigation still blurs.
+  keepEditorFocus(event) {
+    if (event.target.closest('button, label, .toggle') && this.querySelector('.edit:focus'))
+      event.preventDefault();
+  }
+
+  async afterEdit(task, action) {
+    if (this.busy) return;
+    const editor = this.querySelector('.edit:focus');
+    if (editor) {
+      const current = this.view.visible.find(item => item.row === this.view.edit);
+      await this.finish(current, editor);
+      if (this.failure || this.view.edit !== -1) return;
+      // An empty edit may have deleted a row and shifted the target.
+      if (task) {
+        const target = this.view.visible.find(item => item.id === task.id);
+        if (target) return action(target);
+        return;
+      }
+    }
+    return action(task);
+  }
+
+  toggle(task, checked) {
+    return this.afterEdit(task, target =>
+      this.run(m => m.todo_toggle(target?.row ?? -1, Number(checked))));
+  }
+
+  add(event) {
     event.preventDefault();
-    const input = this.querySelector('.new-todo');
-    await this.change(input.value, -1);
-    input.focus();
+    return this.afterEdit(null, async () => {
+      const input = this.querySelector('.new-todo');
+      await this.change(input.value, -1);
+      input.focus();
+    });
   }
 
   async begin(task) {
@@ -126,7 +157,7 @@ class TodoList extends LitElement {
     // Textareas expose CR and CRLF as LF. Give WASM the exact original
     // title when the editor still shows the same text.
     const unchanged = input.value === task.title.replace(/\r\n?/g, '\n');
-    this.change(unchanged ? task.title : input.value, task.row);
+    return this.change(unchanged ? task.title : input.value, task.row);
   }
 
   row(task) {
@@ -136,7 +167,7 @@ class TodoList extends LitElement {
           style="view-transition-name: task-${task.id}">
         <input type="checkbox" class="toggle" aria-label=${'Complete ' + task.title}
           .checked=${live(task.done)} ?disabled=${this.busy}
-          @change=${e => this.run(m => m.todo_toggle(task.row, Number(e.target.checked)))}>
+          @change=${e => this.toggle(task, e.target.checked)}>
         ${editing ? html`
           <textarea rows="1" class="edit" aria-label="Edit task" maxlength=${this.limit}
             .value=${this.draft?.id === task.id ? this.draft.text : task.title}
@@ -155,11 +186,11 @@ class TodoList extends LitElement {
             }}></textarea>` : html`
           <span class="title" @dblclick=${() => this.begin(task)}>${task.title}</span>
           <button class="icon rename" aria-label=${'Edit ' + task.title}
-            @click=${() => this.begin(task)}>
+            @click=${() => this.afterEdit(task, target => this.begin(target))}>
             <svg viewBox="0 0 24 24"><path d="m4 16 12-12q1-1 2 0l2 2q1 1 0 2L8 20l-5 1zM14 6l4 4"/></svg>
           </button>
           <button class="icon destroy" aria-label=${'Delete ' + task.title}
-            ?disabled=${this.busy} @click=${() => this.run(m => m.todo_delete(task.row))}>
+            ?disabled=${this.busy} @click=${() => this.afterEdit(task, target => this.run(m => m.todo_delete(target.row)))}>
             <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
           </button>`}
       </li>`;
@@ -176,7 +207,7 @@ class TodoList extends LitElement {
     const { visible, counts, tab } = this.view;
     const [total, active, done] = counts;
     return html`
-      <section class="sheet" aria-label="Todo list">
+      <section class="sheet" aria-label="Todo list" @pointerdown=${this.keepEditorFocus}>
         <form @submit=${this.add}>
           <input class="new-todo" aria-label="New task" placeholder="What needs to be done?"
             maxlength=${this.limit} ?readonly=${this.busy} autocomplete="off">
@@ -208,11 +239,11 @@ class TodoList extends LitElement {
             <label><input type="checkbox" class="toggle-all"
               .checked=${live(!active)} .indeterminate=${live(!!active && !!done)}
               ?disabled=${this.busy}
-              @change=${e => this.run(m => m.todo_toggle(-1, Number(e.target.checked)))}>
+              @change=${e => this.toggle(null, e.target.checked)}>
               ${active ? 'Complete all' : 'Uncheck all'}</label>
             <span aria-live="polite">${active} ${active === 1 ? 'item' : 'items'} left</span>
             <button class="clear" ?disabled=${!done || this.busy}
-              @click=${() => this.run(m => m.todo_clear())}>Clear completed</button>
+              @click=${() => this.afterEdit(null, () => this.run(m => m.todo_clear()))}>Clear completed</button>
           </footer>` : nothing}
       </section>
       ${total ? html`<p class="hint">Double-click a task to edit it</p>` : nothing}`;

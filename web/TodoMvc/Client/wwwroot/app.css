@@ -54,7 +54,7 @@ form {
 }
 form:focus-within { border-color: #de5639; box-shadow: 0 0 0 3px #fbe1da; }
 .new-todo { flex: 1; outline: none; border: none; font-size: 18px; }
-.new-todo::placeholder { color: #807d75; }
+.new-todo::placeholder { color: var(--muted); opacity: 1; }
 .add {
   display: inline-flex;
   align-items: center;
@@ -118,7 +118,7 @@ li + li { border-top: var(--rule); }
   border: 0; padding: 4px; border-radius: 3px;
   field-sizing: content; resize: vertical; max-height: 12em;
 }
-.completed .title { color: #85827b; text-decoration: line-through; }
+.completed .title { color: var(--muted); text-decoration: line-through; }
 .icon { display: grid; place-items: center; width: 34px; height: 36px; flex: none; color: #85827b; }
 .rename:hover { color: var(--green); }
 @media (hover: hover) {
