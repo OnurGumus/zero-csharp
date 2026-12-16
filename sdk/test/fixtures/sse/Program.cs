@@ -157,6 +157,7 @@ static class Program
             Chunk(stream, "data: \nid: \nretry: 0\n\n");
             // The disconnect watch must leave a pipelined request intact.
             stream = Open(peer, "/resume", "Last-Event-ID: 42\r\n");
+            Task.Delay(20).Wait(); // let the watcher see the next request
             live.Writer.Complete();
             Expect(stream, "0\r\n\r\n");
             Headers(stream);
@@ -190,10 +191,25 @@ static class Program
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "close delimited");
         }
 
+        // At the read-ahead limit, end the idle stream and let the HTTP
+        // parser reject the oversized request in the usual response order.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            Headers(Open(peer, "/idle"));
+            var stream = Open(peer, "/resume", "X-Pad: " + new string('a', 16384) + "\r\n");
+            Expect(stream, "0\r\n\r\nHTTP/1.1 431 ");
+        }
+
         // Only one worker. Dropping an idle stream must release it without
         // needing an event, and Stop must wake the next idle stream.
         using (var peer = new TcpClient("127.0.0.1", port))
             Headers(Open(peer, "/idle"));
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            Headers(Open(peer, "/idle"));
+            Open(peer, "/resume", "Last-Event-ID: 42\r\n");
+            Task.Delay(20).Wait();
+        }
         using (var peer = new TcpClient("127.0.0.1", port))
         {
             var stream = Open(peer, "/idle");

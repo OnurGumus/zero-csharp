@@ -171,7 +171,13 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
     // gate because a throw skips finally blocks in zero mode.
     async Task WriteFrame(int opcode, ReadOnlyMemory<byte> data, bool final, CancellationToken token)
     {
+        // A queued close can be stuck behind a write with no timeout.
+        // Abort wakes that write. Still take the gate to finish cleanup in
+        // order, then let NetworkStream handle cancellation during I/O.
+        bool tls = Wire != Network;
+        var cancel = tls || _output.CurrentCount == 0 ? token.Register(s_abort, this) : default;
         await _output.WaitAsync();
+        if (!tls) cancel.Dispose();
         bool failed = _close == Aborted || token.IsCancellationRequested;
         if (!failed)
         {
@@ -190,14 +196,17 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
                 BinaryPrimitives.WriteUInt64BigEndian(_header.AsSpan(2), (ulong)data.Length);
                 size = 10;
             }
-            // SslStream checks the token only before its synchronous write.
-            var cancel = Wire == Network ? default : token.Register(s_abort, this);
             var send = WritePacket(_header, size, data, token);
             await send.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            cancel.Dispose();
             failed = !send.IsCompletedSuccessfully || Network.Error != SocketError.Success;
         }
-        if (opcode < Close) _busy &= ~Writing;
+        // TLS only checks its token before the synchronous write.
+        if (tls) cancel.Dispose();
+        if (opcode < Close)
+        {
+            _sending = null;
+            _busy &= ~Writing;
+        }
         if (failed) Abort();
         _output.Release();
         if (failed)
@@ -236,9 +245,12 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
         int wire = _outgoing == 0 ? opcode : 0;
         _outgoing = FragmentType(_outgoing, wire, endOfMessage);
         _sent = next;
-        using var home = _home.Enter();
-        _sending = WriteFrame(wire, buffer, endOfMessage, cancellationToken);
-        return new ValueTask(_sending);
+        // The caller keeps the message scope alive until the send ends.
+        // Allocate suspended writes there and borrow the task for Dispose
+        // only while pending. A synchronous write already ran its cleanup.
+        var send = WriteFrame(wire, buffer, endOfMessage, cancellationToken);
+        if (!send.IsCompleted) _sending = send;
+        return new ValueTask(send);
     }
 
     static bool ValidStatus(int code) => code is >= 1000 and <= 1003 or >= 1007 and <= 1014

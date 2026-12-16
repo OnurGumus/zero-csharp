@@ -93,7 +93,7 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
-# Pack Pipelines before Http, Http before HttpServer and Data before its providers.
+# Pack Pipelines before both HTTP packages and Data before its providers.
 for library in Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage

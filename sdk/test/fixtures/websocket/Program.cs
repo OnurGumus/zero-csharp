@@ -237,6 +237,39 @@ static class Program
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "canceled receive");
     }
 
+    static void RepeatedSends(string url)
+    {
+        var owner = Arena.Create();
+        var message = Arena.Create();
+        unsafe
+        {
+            // SAFETY: join each send before releasing its message scope.
+            // The socket and its reusable buffers outlive all four scopes.
+            using (owner.OpenObjectScope())
+            {
+                using var client = new ClientWebSocket();
+                client.ConnectAsync(url).Wait();
+                var data = new byte[8 * 1024 * 1024];
+                nuint warm = 0;
+                int blocked = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    using (message.OpenObjectScope())
+                    {
+                        var send = client.SendAsync(data, WebSocketMessageType.Binary, true);
+                        if (!send.IsCompleted) blocked++;
+                        send.GetAwaiter().GetResult();
+                    }
+                    if (i == 0) warm = owner.Used;
+                }
+                Check(blocked > 1, "expected repeated backpressure");
+                Check(owner.Used == warm, "scoped sends retained socket memory");
+            }
+            message.Destroy();
+            owner.Destroy();
+        }
+    }
+
     static async Task Client(string url)
     {
         // docs:wsclient
@@ -334,6 +367,31 @@ static class Program
             await socket.ReceiveAsync(bytes);
             return Results.Ok();
         });
+        app.MapGet("/drain", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            var block = new byte[65536];
+            for (int i = 0; i < 4; i++)
+            {
+                await Task.Delay(10);
+                while (!(await socket.ReceiveAsync(block)).EndOfMessage) { }
+            }
+            return Results.Ok();
+        });
+        bool canceledClose = false;
+        app.MapGet("/cancel-close", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            using var source = new CancellationTokenSource();
+            var send = socket.SendAsync(new byte[8 * 1024 * 1024], WebSocketMessageType.Binary, true).AsTask();
+            var close = socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, source.Token);
+            Check(!send.IsCompleted && !close.IsCompleted, "close must wait for the sender");
+            source.Cancel();
+            await close.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await send.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            canceledClose = close.IsCanceled && send.IsFaulted && socket.State == WebSocketState.Aborted;
+            return Results.Ok();
+        });
         app.MapGet("/large", async ctx =>
         {
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
@@ -378,9 +436,17 @@ static class Program
             await pushed.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "ack");
             Check(pushed.State == WebSocketState.Closed, "client close reply");
         }
+        await Task.Run(() => RepeatedSends("ws://127.0.0.1:" + app.Port + "/drain"));
         await Task.Run(() => Exercise(app.Port));
         await Task.Run(() =>
         {
+            // Leave the peer's receive buffer full until cancellation wins.
+            using (var peer = new TcpClient("127.0.0.1", app.Port))
+            {
+                Open(peer, [], "/cancel-close");
+                for (int i = 0; i < 100 && !canceledClose; i++) Task.Delay(10).Wait();
+                Check(canceledClose, "queued close ignored cancellation");
+            }
             var clients = new TcpClient[70];
             for (int i = 0; i < clients.Length; i++)
             {

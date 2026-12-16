@@ -91,6 +91,8 @@ For a long-lived feed, supply events from another fiber. Use one channel
 per subscriber for broadcasts. The server sends headers immediately and
 flushes each UTF-8 event. A disconnect or shutdown cancels the enumerator's
 token. Each subscription occupies one worker until its source finishes.
+If the client pipelines more than 16 KiB while the feed is open, the
+server ends the feed and processes the buffered requests in order.
 
 Use `System.Net.ServerSentEvents.SseItem<string>` for per-event names,
 `EventId` and `ReconnectionInterval`. To resume a feed, read the browser's
@@ -118,7 +120,8 @@ Use a nonempty buffer with `ReceiveAsync`. Process `Count` bytes at a time
 until `EndOfMessage`. During receives the server answers pings and echoes
 the peer's close. One send and one receive may run concurrently on the
 same scheduler. Use separate buffers and await each operation once.
-Canceling an in-flight send or receive aborts the socket.
+Keep the message scope open until the send completes. Canceling a send,
+receive or queued close aborts the socket.
 
 For heartbeat checks, keep receiving and pass an interval in milliseconds
 to `AcceptWebSocketAsync`. Use zero (the default) to disable checks, or a

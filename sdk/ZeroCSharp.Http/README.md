@@ -94,7 +94,8 @@ the server declines all offers. The client rejects an empty selection,
 more than one selection or a name it did not offer.
 
 One send and one receive can be pending together. Keep their buffers
-separate. `ReceiveAsync` returns up to the supplied buffer length. Process
+separate and keep each message scope open until its send completes.
+`ReceiveAsync` returns up to the supplied buffer length. Process
 `Count` bytes at a time until `EndOfMessage`. A receive also answers pings.
 On a peer close inspect `CloseStatus` and reply with `CloseOutputAsync`.
 

@@ -15,7 +15,7 @@ namespace Microsoft.AspNetCore.Http;
 // One reader per connection. Each parse consumes exactly one message.
 internal static class Http11
 {
-    const int MaxHeaders = 16 * 1024;
+    internal const int MaxHeaders = 16 * 1024;
 
     [NoAlloc, NoLock]
     static bool FieldValue(string value)
@@ -125,7 +125,7 @@ internal static class Http11
         public override bool CanRead => true;
         readonly int _timeout;
         internal readonly NetworkStream Stream;
-        internal readonly PipeReader Input;
+        internal readonly StreamReaderPipe Input;
         internal bool ReadingHeaders, Stopping;
         internal IWebSocketUpgrade Upgrade;
         internal Action CancelStream;
@@ -143,7 +143,7 @@ internal static class Http11
         {
             Stream = stream;
             _timeout = timeout;
-            Input = PipeReader.Create(this);
+            Input = new StreamReaderPipe(this, new StreamPipeReaderOptions());
         }
 
         // Fixed-length uploads never need a line buffer. The first chunked

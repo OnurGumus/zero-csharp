@@ -67,7 +67,7 @@ public static partial class Results
                 if (writing) connection.Stream.Socket.Close();
                 stop.Cancel();
             };
-            var watch = WatchDisconnect(connection.Stream.Socket, stop, done.Token);
+            var watch = WatchDisconnect(connection, stop, done.Token);
             IAsyncEnumerator<T> items = null;
             Exception error = Catch.Run(() =>
             {
@@ -96,13 +96,30 @@ public static partial class Results
     }
 
     // An idle source may never produce another write to reveal a lost peer.
-    // Peek leaves the next HTTP request untouched on persistent connections.
-    static async Task WatchDisconnect(Socket socket, CancellationTokenSource stop, CancellationToken done)
+    // A peek would keep returning the first pipelined byte. Save arrivals
+    // in the connection's HTTP pipe and wait for more data or EOF. If the
+    // next request exceeds the header budget, finish the stream so the
+    // normal request parser can take over without unbounded buffering.
+    static async Task WatchDisconnect(Http11.Connection connection, CancellationTokenSource stop, CancellationToken done)
     {
-        var read = socket.ReceiveAsync(new byte[1], SocketFlags.Peek, done).AsTask();
-        await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        if (!done.IsCancellationRequested && (!read.IsCompletedSuccessfully || read.Result == 0))
-            stop.Cancel();
+        var input = connection.Input;
+        var socket = connection.Stream.Socket;
+        while (!done.IsCancellationRequested)
+        {
+            var space = input.ReserveReadAhead(Http11.MaxHeaders);
+            var read = space.IsEmpty
+                ? socket.ReceiveAsync(new byte[1], SocketFlags.Peek, done).AsTask()
+                : socket.ReceiveAsync(space, done).AsTask();
+            await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            int count = read.IsCompletedSuccessfully ? read.Result : 0;
+            // A successful receive can race completion of the event source.
+            if (!space.IsEmpty) input.CommitReadAhead(count);
+            if (count == 0 || space.IsEmpty)
+            {
+                if (!done.IsCancellationRequested) stop.Cancel();
+                return;
+            }
+        }
     }
 
     // The HTTP response stream handles chunk boundaries. Never accumulate a
