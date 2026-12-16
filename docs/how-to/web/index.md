@@ -9,3 +9,5 @@ index: 9
   and a Kanban board with Lit for the view and C# for the state.
 - [Build for WebAssembly](build-for-webassembly.html) runs a C# or F# word counter with wasmtime
   and explains how WASI differs from a native build.
+- [Build a full-stack todo list](todomvc.html) connects Lit and WebAssembly to a native
+  HTTP server and SQLite in C# or F#.

@@ -1,0 +1,64 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "TodoMVC Server (native)",
+      "type": "lldb",
+      "request": "launch",
+      "preLaunchTask": "Build native server and page",
+      "program": "${workspaceFolder}/bin/Debug/zero03/Server",
+      "cwd": "${workspaceFolder}",
+      "args": ["5081"],
+      "initCommands": [
+        "command script import \"${workspaceFolder}/../../sdk/ZeroCSharp.Templates/vscode/zero_lldb.py\""
+      ],
+      "terminal": "console",
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "(http://127[.]0[.]0[.]1:5081)"
+      }
+    },
+    {
+      "name": "TodoMVC Server (.NET 11)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "Build .NET server and page",
+      "program": "${workspaceFolder}/Reference/bin/Debug/net11.0/Reference.dll",
+      "cwd": "${workspaceFolder}",
+      "args": ["5081"],
+      "console": "internalConsole",
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "Now listening on: (http://127[.]0[.]0[.]1:5081)"
+      }
+    },
+    {
+      "name": "TodoMVC Client (WASM + native server)",
+      "type": "lldb",
+      "request": "launch",
+      "preLaunchTask": "Build native server and WASM with symbols",
+      "program": "${workspaceFolder}/bin/Debug/zero03/Server",
+      "cwd": "${workspaceFolder}",
+      "args": ["5082", "--debug-page"],
+      "initCommands": [
+        "command script import \"${workspaceFolder}/../../sdk/ZeroCSharp.Templates/vscode/zero_lldb.py\""
+      ],
+      "terminal": "console",
+      "serverReadyAction": {
+        "action": "startDebugging",
+        "pattern": "(http://127[.]0[.]0[.]1:5082)",
+        "name": "TodoMVC browser",
+        "killOnServerStop": true
+      }
+    },
+    {
+      "name": "TodoMVC browser",
+      "presentation": { "hidden": true },
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://127.0.0.1:5082",
+      "webRoot": "${workspaceFolder}",
+      "enableDWARF": true
+    }
+  ]
+}

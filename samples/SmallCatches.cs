@@ -1,9 +1,8 @@
 // Test: Catch.Run (lib/Catch.cs) sized for a small machine: a throw comes
 // back, nested ones, state by ref, and one per fiber. Catches.cs checks
 // more, with files and scratch memory, and doesn't fit in a Commodore 64
-// (./build.sh --c64). It runs on every target with fibers: not WebAssembly,
-// where nothing can jump back up the stack. Exit code = number of failed
-// checks.
+// (./build.sh --c64). The last check needs fibers, unavailable on
+// WebAssembly. Exit code = number of failed checks.
 // Build: ./build.sh SmallCatches
 
 using System;

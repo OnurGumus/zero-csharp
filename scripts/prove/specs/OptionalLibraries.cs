@@ -1,14 +1,68 @@
 using Microsoft.AspNetCore.Http;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net.Http;
 using System.Net.ServerSentEvents;
 using System.Net.WebSockets;
+using Zero.Logging;
 
 static class OptionalLibraries
 {
+    [Prove, NoAlloc]
+    static bool ConfigurationChildOrder(int a, int b, int c)
+    {
+        int ab = ConfigurationKeys.CompareNumbers(a, b);
+        int bc = ConfigurationKeys.CompareNumbers(b, c);
+        long difference = (long)a - b;
+        return (ab < 0) == (difference < 0) && (ab == 0) == (a == b) &&
+            ab == -ConfigurationKeys.CompareNumbers(b, a) &&
+            (ab > 0 || bc > 0 || ConfigurationKeys.CompareNumbers(a, c) <= 0);
+    }
+
+    // The slices consume the token exactly, including an empty key or value.
+    [Prove, NoAlloc]
+    static bool ConfigurationArgumentSlices(int length, int prefix, int equals)
+    {
+        Prove.Assume(length >= 0 && prefix >= 0 && prefix <= length);
+        Prove.Assume(equals == -1 || (equals >= prefix && equals < length));
+        int key = ConfigurationKeys.KeyLength(length, prefix, equals);
+        if (key < 0) return prefix == 0 && equals == -1;
+        int end = checked(prefix + key);
+        if (equals == -1) return prefix > 0 && end == length;
+        int value = checked(end + 1);
+        return end == equals && value <= length &&
+            checked(value + (length - value)) == length;
+    }
+
+    [Prove, NoAlloc]
+    static bool LogRecordFits(int used, int count, int capacity)
+    {
+        Prove.Assume(capacity >= 0);
+        int end = LogBuffer.Advance(used, count, capacity);
+        if (end < 0)
+            return end == -1 && (used < 0 || count < 0 || (long)used + count + 2 > capacity);
+        return used >= 0 && count >= 0 && end == checked(used + count) &&
+            checked(end + 2) <= capacity;
+    }
+
+    static int HexDigit(byte c) => c >= '0' && c <= '9' ? c - '0' :
+        c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+
+    [Prove, NoAlloc]
+    static bool LogEscapeRoundTrip(System.Span<byte> output, int used, char c)
+    {
+        int end = LogBuffer.Escape(output, used, c);
+        if (used < 0 || (long)used + 8 > output.Length) return end == -1;
+        if (end != checked(used + 6)) return false;
+        int a = HexDigit(output[used + 2]), b = HexDigit(output[used + 3]);
+        int d = HexDigit(output[used + 4]), e = HexDigit(output[used + 5]);
+        return output[used] == '\\' && output[used + 1] == 'u' &&
+            (a | b | d | e) >= 0 && (a << 12 | b << 8 | d << 4 | e) == c;
+    }
+
     // After an accepted write the updated position fits in a classic ZIP
     // directory field and cannot be mistaken for a ZIP64 marker.
     [Prove]

@@ -8,7 +8,7 @@
 // throw out of F#'s printf scope (Arena.OpenFormatScope) in a fiber that
 // then ends: the exception made in the fiber's format buffer must outlive
 // it. Small, but Catch.Run and Scratch together don't fit in a Commodore
-// 64; not WebAssembly, where nothing can jump back up the stack. Exit code
+// 64. The fiber checks cannot run on WebAssembly. Exit code
 // = number of failed checks.
 // Build: ./build.sh ScratchCatches
 

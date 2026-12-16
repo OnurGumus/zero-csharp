@@ -3,7 +3,6 @@
 // comments, CDATA, values, output to a StringBuilder and to a stream in
 // UTF-8, and the exceptions for what wouldn't be well formed. The expected
 // output is .NET 11's; scripts/xml-check compares far more over random calls.
-// Not on WebAssembly: the errors are caught with Catch.Run.
 // Build: ./build.sh XmlWriting
 
 using System;

@@ -177,7 +177,7 @@ sealed class Assemblies
     }
 
     // ILC's symbol prefix for an assembly: System.Private.CoreLib is S_P_CoreLib.
-    static string ModuleName(string assembly)
+    internal static string ModuleName(string assembly)
     {
         if (assembly.StartsWith("System.Private.", StringComparison.Ordinal))
             assembly = "S_P_" + assembly["System.Private.".Length..];
@@ -213,7 +213,7 @@ sealed class Assemblies
 
     // ILC's symbol name for a class: the module, then the namespace and the
     // classes it's nested in, anything but letters and digits made _.
-    static string Mangled(MetadataReader md, TypeDefinitionHandle handle, string module)
+    internal static string Mangled(MetadataReader md, TypeDefinitionHandle handle, string module)
     {
         TypeDefinition type = md.GetTypeDefinition(handle);
         TypeDefinitionHandle outer = type.GetDeclaringType();

@@ -46,8 +46,8 @@ public sealed class HttpClient : IDisposable
             ? value : throw new ArgumentOutOfRangeException(nameof(value));
     }
 
-    // WASM has no exception recovery. A failed Fetch can still be handled
-    // explicitly, including timeouts, CORS failures and response size limits.
+    // Fetch reports timeouts, CORS failures and response size limits
+    // through the same failure result.
     const string FetchError = "Fetch failed or exceeded the configured limit.";
 
     public bool TrySend(HttpRequestMessage request, out HttpResponseMessage response, out string error)

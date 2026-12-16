@@ -2,7 +2,7 @@
 // wrong kind (with the JSONPath of where, and the line and position), text
 // that isn't JSON, required members missing, numbers JSON can't hold, and
 // options set to what they can't be. The expected output is .NET 11's, with
-// its own generator. Not on WebAssembly: Catch.Run can't jump back there.
+// its own generator.
 // Build: ./build.sh JsonSerializationErrors
 
 using System;

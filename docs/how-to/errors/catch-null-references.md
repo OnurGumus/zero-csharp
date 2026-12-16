@@ -85,5 +85,5 @@ the order they first ran `Catch.Run` in. Windows keeps a list, and any order wor
 UEFI has no fault handlers, and memory at address 0 reads there: a null reference's field reads as
 whatever is at that address. Check for null yourself in code meant for UEFI.
 
-On WebAssembly nothing can jump back up the stack, so a null reference, like any `throw`, ends the
-program even inside `Catch.Run`.
+On WebAssembly, `Catch.Run` can recover from a compiler-generated null check.
+A raw WebAssembly trap still ends the call.

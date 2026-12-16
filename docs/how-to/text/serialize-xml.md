@@ -286,8 +286,7 @@ an enum value that has no name, a character XML can't hold, a circular reference
 the serializer doesn't know.
 
 A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
-`XmlSerializer` uses `Catch.Run` itself to wrap what went wrong, as .NET does with try/catch; on
-WebAssembly, which can't jump back to one, the first error ends the program.
+`XmlSerializer` uses `Catch.Run` itself to wrap what went wrong, as .NET does with try/catch.
 
 ## Building it
 
@@ -323,6 +322,5 @@ F# compilers don't run source generators, so F# has no zero-mode `XmlSerializer`
 - An object to `Serialize` that isn't of the serializer's type throws `InvalidCastException` without
   its type's name, and a derived type the serializer doesn't know is named only if the program
   declares it.
-- On WebAssembly an error ends the program instead of coming back as an exception.
 - Not on the C64, the Commander X16 or the microcontrollers: the serializers are registered by a
   `[ModuleInitializer]`, which doesn't run there, so making one throws `InvalidOperationException`.

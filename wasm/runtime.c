@@ -77,17 +77,7 @@ void *ZeroGetModuleHeader(void *shadowStack)
     return __ReadyToRunHeader;
 }
 
-// Catch.Run (zerocore/Runtime/Catch.cs). WebAssembly can't jump back up
-// the stack without exception handling or JavaScript's help, so here the
-// callback just runs, and ZeroCatchJump returns: RhpThrowEx goes on to print
-// the exception and end the program, as with no Catch.Run at all.
-void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
-{
-    (void)saved;
-    body(shadowStack, argument);
-}
-
-void ZeroCatchJump(void *shadowStack, void *saved) { (void)shadowStack; (void)saved; }
+// Catch.Run uses a private WebAssembly exception tag in catch.s.
 
 // ---- transitions between native and managed code --------------------------
 
@@ -120,8 +110,8 @@ void *RhpReversePInvoke(int frame)
 void RhpReversePInvokeReturn(void *shadowStack) { (void)shadowStack; }
 
 // A method with a catch or fault block registers itself here, so the
-// exception dispatcher could find its handlers. `throw` never unwinds in zero
-// mode (it prints and aborts, in zerocore's RhpThrowEx), so nothing reads it.
+// exception dispatcher could find its handlers. Catch.Run goes straight
+// to its own mark, skipping managed handlers, so nothing reads this.
 void RhpPushSparseVirtualUnwindFrame(void *frame, void *table, unsigned index)
 {
     (void)frame;
@@ -136,7 +126,7 @@ int RhpTrapThreads; // 0: never stop for a GC
 void RhpPInvoke(void *frame) { (void)frame; }
 void RhpPInvokeReturn(void *frame) { (void)frame; }
 
-// ---- exceptions: zero mode has none, so these only report and stop ----------
+// ---- NativeAOT handler stubs (separate from Catch.Run) ---------------------
 
 int RhpExceptionThrown; // the flag NativeAOT-LLVM's emulated exceptions check after calls
 

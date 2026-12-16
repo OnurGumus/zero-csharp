@@ -327,7 +327,7 @@ control, returning `Result` yourself works in both builds.
 
 A throw jumps back to `Catch.Run`. Intervening `finally` blocks and `using` or `use` disposals
 are skipped. Put cleanup that must run after `Catch.Run`. Files and sockets opened inside
-are closed by `Catch.Run`. WebAssembly cannot jump back, so a throw ends the program there.
+are closed by `Catch.Run`.
 Inside F# `async { }` and `task { }`, the builders handle `try/with` themselves.
 [Recover from errors](../how-to/errors/recover-from-errors.html) covers these cases.
 
