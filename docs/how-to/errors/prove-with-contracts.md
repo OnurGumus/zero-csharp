@@ -383,6 +383,8 @@ the runtime guards.
 | Spec | What follows from the contract |
 |---|---|
 | `ZipPositionFits` | An accepted write ends at a position representable in ZIP32, below the reserved marker. |
+| `ConfigurationChildOrder` | Comparing signed numeric section keys gives the correct order, including at the limits of a 32-bit integer. |
+| `ConfigurationArgumentSlices` | Given a valid prefix and separator position, the key and value slices stay inside the argument. |
 | `CacheAdditionFits` | Admitting a nonnegative entry size cannot overflow the total or exceed the configured limit. |
 | `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
 | `DatabaseTerminatorFits` | A UTF-8 buffer has room for the final zero byte or its size is rejected. |
