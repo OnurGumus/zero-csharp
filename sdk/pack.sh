@@ -7,6 +7,7 @@
 #                                Windows sdk/trim-windows-layout.sh from the linux-x64 one)
 #   ZeroCSharp.Stories260K       the Llama sample's model, as a zero library
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
+#   ZeroCSharp.Configuration   layered settings from memory, JSON, the environment and arguments
 #   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines and ZeroCSharp.HttpServer
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
 #   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
@@ -94,7 +95,7 @@ EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
 # Pack Pipelines before both HTTP packages and Data before its providers.
-for library in Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
+for library in Configuration Compression MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"

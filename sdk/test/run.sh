@@ -582,6 +582,32 @@ EOF
     fi
 }
 
+test_configuration() {
+    local dir name="configuration on .NET 11"
+    local -x ZERO_CONFIG_TEST_Server__Port=3000 ZERO_CONFIG_TEST_Nested__Value=a=b
+    test_package_apps "Configuration package" configuration configurationfs
+
+    # Run the same assertions against Microsoft's providers.
+    if has_dotnet_11; then
+        dir=$(fixture configuration configuration-net)
+        cat > "$dir/configuration.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>
+EOF
+        if ! run_in "$dir" configuration-net run || ! grep -q "configuration passed" "$LOG"; then
+            fail "$name" "the reference program failed"; return
+        fi
+        pass "$name"
+    fi
+}
+
 test_pipelines() {
     test_package_apps "Pipelines package" pipelines
 }
@@ -4387,7 +4413,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    optional_libraries optional_wasm
+    optional_libraries optional_wasm configuration
     pipelines http_server script
     database
     fsharp_wasm

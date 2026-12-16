@@ -1,12 +1,39 @@
 using Microsoft.AspNetCore.Http;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net.Http;
 
 static class OptionalLibraries
 {
+    [Prove, NoAlloc]
+    static bool ConfigurationChildOrder(int a, int b, int c)
+    {
+        int ab = ConfigurationKeys.CompareNumbers(a, b);
+        int bc = ConfigurationKeys.CompareNumbers(b, c);
+        long difference = (long)a - b;
+        return (ab < 0) == (difference < 0) && (ab == 0) == (a == b) &&
+            ab == -ConfigurationKeys.CompareNumbers(b, a) &&
+            (ab > 0 || bc > 0 || ConfigurationKeys.CompareNumbers(a, c) <= 0);
+    }
+
+    // The slices consume the token exactly, including an empty key or value.
+    [Prove, NoAlloc]
+    static bool ConfigurationArgumentSlices(int length, int prefix, int equals)
+    {
+        Prove.Assume(length >= 0 && prefix >= 0 && prefix <= length);
+        Prove.Assume(equals == -1 || (equals >= prefix && equals < length));
+        int key = ConfigurationKeys.KeyLength(length, prefix, equals);
+        if (key < 0) return prefix == 0 && equals == -1;
+        int end = checked(prefix + key);
+        if (equals == -1) return prefix > 0 && end == length;
+        int value = checked(end + 1);
+        return end == equals && value <= length &&
+            checked(value + (length - value)) == length;
+    }
+
     // After an accepted write the updated position fits in a classic ZIP
     // directory field and cannot be mistaken for a ZIP64 marker.
     [Prove]
