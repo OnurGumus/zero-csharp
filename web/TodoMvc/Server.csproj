@@ -1,4 +1,5 @@
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project>
+  <Import Project="Sdk.props" Sdk="ZeroCSharp.Sdk" Version="0.25.0" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TodoPageConfiguration Condition="'$(TodoPageConfiguration)' == ''">Release</TodoPageConfiguration>
@@ -13,4 +14,5 @@
     <PackageReference Include="ZeroCSharp.HttpServer" Version="$(ZeroSdkVersion)" />
     <PackageReference Include="ZeroCSharp.Data.Sqlite" Version="$(ZeroSdkVersion)" />
   </ItemGroup>
+  <Import Project="$(TodoRoot)../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" />
 </Project>

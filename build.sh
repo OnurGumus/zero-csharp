@@ -2626,8 +2626,10 @@ done
 # before dispatching any other requested modules to the bflat toolchain.
 if [ "$TARGET" = wasm ] && [[ " $* " == *" TodoMvc "* ]]; then
     dotnet build web/TodoMvc/Client/TodoMvc.csproj -c Release
+    dotnet build web/TodoMvc/FSharp/Client/TodoMvc.fsproj -c Release
     page=bin/wasm/TodoMvc
-    mkdir -p "$page"
+    mkdir -p "$page" "$page-FSharp"
+    cp -R web/TodoMvc/FSharp/Client/bin/Release/zero03/wasm/. "$page-FSharp/"
     cp -R web/TodoMvc/Client/bin/Release/zero03/wasm/. "$page/"
     cp "$page/TodoMvc.wasm" bin/wasm/
     for name in "$@"; do

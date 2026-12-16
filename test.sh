@@ -13,7 +13,7 @@
 #
 # Usage:  ./test.sh            native, for this machine (or BFLAT_ARCH)
 #         ./test.sh --wasm     WebAssembly (needs ./setup.sh --wasm)
-#         ./test.sh --wasm TodoMvc  only the SDK page and both SQLite hosts
+#         ./test.sh --wasm TodoMvc  C# and F# pages with both SQLite hosts
 #                              (.NET 11, Node 24, npm, SQLite 3.37+, optional CHROMIUM)
 #         ./test.sh --dos      DOS, on an emulated 386 with 4 MB (needs ./setup.sh --dos)
 #         ./test.sh --c64      Commodore 64, in VICE (needs ./setup.sh --c64): the
@@ -1371,8 +1371,9 @@ test_todomvc() {
         fi
         return
     fi
-    echo "== TodoMvc (WebAssembly, native and ASP.NET Core)"
-    if ./build.sh --wasm TodoMvc && web/TodoMvc/run.sh --test; then
+    echo "== TodoMvc (C# and F#, WebAssembly, native and ASP.NET Core)"
+    if ./build.sh --wasm TodoMvc && web/TodoMvc/run.sh --test &&
+        web/TodoMvc/run.sh --fsharp --test; then
         echo "ok   TodoMvc"
     else
         echo "FAIL TodoMvc"

@@ -1,45 +1,8 @@
 <Project>
   <Import Project="Sdk.props" Sdk="ZeroCSharp.Sdk" Version="0.25.0" />
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <ZeroTarget>wasm</ZeroTarget>
-    <ZeroWasmModule>page</ZeroWasmModule>
-  </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Rules.cs" />
-    <PackageReference Include="ZeroCSharp.Http" Version="$(ZeroSdkVersion)" />
   </ItemGroup>
-  <Target Name="InstallClientPackages"
-          Inputs="../package.json;../package-lock.json"
-          Outputs="../node_modules/.package-lock.json">
-    <Exec WorkingDirectory=".." Command="npm ci --prefer-offline --no-audit --no-fund" />
-  </Target>
-  <Target Name="BundleClient" AfterTargets="ZeroWasmPage"
-          Condition="'$(DesignTimeBuild)' != 'true' and '$(OutputType)' == 'Exe'"
-          DependsOnTargets="InstallClientPackages"
-          Inputs="app.js;../package.json;../package-lock.json;../node_modules/.package-lock.json"
-          Outputs="$(TargetDir)wasm/app.js">
-    <Exec WorkingDirectory=".." Command="npm run bundle -- --outfile=&quot;$(TargetDir)wasm/app.js&quot;" />
-  </Target>
-
-  <!-- SDK 0.25.0 predates WASM symbols and Catch.Run. Until the next
-       release, stage the worktree runtime beside the SDK's core library. -->
-  <PropertyGroup>
-    <ZeroWasmDebug Condition="'$(Configuration)' == 'Debug'">true</ZeroWasmDebug>
-    <ZeroWasmTool>$(MSBuildProjectDirectory)/../../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</ZeroWasmTool>
-  </PropertyGroup>
-  <Target Name="BuildWasmTool" BeforeTargets="ZeroWasmBuild"
-          Condition="'$(DesignTimeBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroBitcodeDir)' != ''">
-    <Exec Command="dotnet build ../../../sdk/ZeroCSharp.Bitcode -c Release --nologo" />
-    <ItemGroup>
-      <_WasmRuntime Include="../../../wasm/runtime.c;../../../wasm/catch.s" />
-      <ZeroNativeInput Include="@(_WasmRuntime)" />
-    </ItemGroup>
-    <Copy SourceFiles="@(_WasmRuntime);$(ZeroNativeDir)System.Private.CoreLib.dll;$(ZeroNativeDir)simd.c;$(ZeroNativeDir)reactor.c;$(ZeroNativeDir)zero-dom.js"
-          DestinationFolder="$(ZeroBitcodeDir)runtime/" SkipUnchangedFiles="true" />
-    <PropertyGroup>
-      <ZeroNativeDir>$(ZeroBitcodeDir)runtime/</ZeroNativeDir>
-    </PropertyGroup>
-  </Target>
-  <Import Project="../../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" />
+  <Import Project="$(TodoRoot)Client.targets" />
+  <Import Project="$(TodoRoot)Worktree.targets" />
 </Project>

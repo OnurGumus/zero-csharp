@@ -1,10 +1,6 @@
 <!-- Standalone SDK projects, independent of the editor-only root props. -->
 <Project>
-  <!-- ZeroCSharp.Sdk 0.25.0 runs these IL checks even when the editor
-       only requests compiler arguments and no assembly is produced. -->
-  <PropertyGroup Condition="'$(DesignTimeBuild)' == 'true'">
-    <ZeroStaticsCheck>false</ZeroStaticsCheck>
-    <ZeroHandlersCheck>false</ZeroHandlersCheck>
-    <ZeroThreadCaptureCheck>false</ZeroThreadCaptureCheck>
+  <PropertyGroup>
+    <TodoRoot>$(MSBuildThisFileDirectory)</TodoRoot>
   </PropertyGroup>
 </Project>
