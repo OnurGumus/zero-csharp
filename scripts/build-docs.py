@@ -143,6 +143,44 @@ def prepare():
     return pages
 
 
+# An F# block FsLiveDocs couldn't type-check is coloured by spelling: every capitalised name is a
+# "type". So in ctx.WebSockets.IsWebSocketRequest or part.Count the members came out in the type
+# colour, and half of each line was brown. Two kinds of name become plain ones, as highlight.js
+# leaves them in the C# next to it:
+# - a capitalised name after the dot of a value (a name that starts in lower case, a closing
+#   bracket, a string, or a line that starts with the dot);
+# - a method called on a type: the BadRequest of Results.BadRequest(), a name before "(" or the
+#   "<" of its type arguments.
+# A name after a type or a namespace otherwise stays as it is (System.Text, Color.Red).
+LEXICAL_BLOCK = re.compile(r'<div class="livedocs-code livedocs-lexical-code\b.*?</code>', re.S)
+TOKEN = re.compile(r'<span class="tok-([a-z-]+)">([^<]*)</span>')
+# true, false and null are keywords to FsLiveDocs and literals, in the numbers' colour, to
+# highlight.js: the F# takes the C#'s colour.
+LITERAL = re.compile(r'<span class="tok-keyword">(true|false|null)</span>')
+
+
+def members_as_names(block):
+    tokens = [[m[1], m[2], m.start(), m.end()] for m in TOKEN.finditer(block)]
+    previous, after_dot = 'plain', ''   # after_dot: 'value', 'type' or ''
+    for n, token in enumerate(tokens):
+        kind, text = token[0], token[1]
+        if kind == 'type' and after_dot:
+            call = n + 1 < len(tokens) and tokens[n + 1][1] in ('(', '&lt;')
+            if after_dot == 'value' or call:
+                kind = token[0] = 'identifier'
+        after_dot = ''
+        if kind == 'operator' and text == '.':
+            after_dot = 'type' if previous in ('type', 'module', 'namespace') else \
+                        '' if previous == 'operator' else 'value'
+        # A member of a value is a value: in a.B.C, C follows B as B follows a.
+        previous = 'identifier' if token[0] == 'identifier' else kind
+    out, at = [], 0
+    for kind, text, start, end in tokens:
+        out += [block[at:start], f'<span class="tok-{kind}">{text}</span>']
+        at = end
+    return ''.join(out) + block[at:]
+
+
 def social_tags(title, address):
     """The meta tags link previews read, for a guide page."""
     tags = [
@@ -218,6 +256,9 @@ def finish(pages):
         if 'content/csharp.js' not in text:
             text = text.replace('</body>', f'<script src="{up}content/highlight.min.js" defer></script>'
                                            f'<script src="{up}content/csharp.js" defer></script></body>')
+        # F# blocks that FsLiveDocs colours by spelling alone: a member of a value isn't a type.
+        text = LEXICAL_BLOCK.sub(lambda m: members_as_names(m[0]), text)
+        text = LITERAL.sub(r'<span class="tok-number">\1</span>', text)
         # Drop what FsLiveDocs adds for the (removed) API pages: links to them (relative ones only, so a
         # link to someone else's api/ survives), the list items they leave empty, and the sidebar's
         # empty "API Reference" section.

@@ -41,25 +41,42 @@ main.prose pre,
 main.prose pre code { font-size: 0.8125rem !important; line-height: 1.65 !important; }
 
 /* highlight.js colours C#, shell and C (content/csharp.js). Those blocks lack FsLiveDocs's
-   .code-frame palette, so define one for both themes. */
+   .code-frame palette, so define one for both themes. Strings are green: Primer's own string
+   colour (#0a3069, #a5d6ff in the dark) is a navy next to the text's near-black, and a string
+   didn't look coloured at all. */
 main pre {
   --livedocs-code-foreground: #24292f;
   --livedocs-code-comment: #59636e;
   --livedocs-code-function: #8250df;
   --livedocs-code-keyword: #cf222e;
   --livedocs-code-number: #0550ae;
-  --livedocs-code-string: #0a3069;
+  --livedocs-code-string: #116329;
   --livedocs-code-type: #953800;
 }
-/* FsLiveDocs's own frame sets Primer's #6e7781 for comments, 4.3 to 1 on its light background. */
-main pre.code-frame { --livedocs-code-comment: #59636e; }
+/* FsLiveDocs's own frame (F#) sets its palette on pre.code-frame, so the changes to it go there:
+   - comments: Primer's #6e7781 is 4.3 to 1 on the light background;
+   - strings: as above; union cases, which had the green, become teal;
+   - operators: it makes them the keywords' red, every dot of a.B.C included, which with a type
+     colour on each capitalised name left little of a line uncoloured. They take the text's colour,
+     as in the C# blocks. */
+main pre.code-frame {
+  --livedocs-code-comment: #59636e;
+  --livedocs-code-string: #116329;
+  --livedocs-code-union-case: #0c6b73;
+  --livedocs-code-operator: var(--livedocs-code-foreground);
+}
+html[data-theme="dark"] main pre.code-frame {
+  --livedocs-code-string: #7ee787;
+  --livedocs-code-union-case: #76e3ea;
+  --livedocs-code-operator: var(--livedocs-code-foreground);
+}
 html[data-theme="dark"] main pre {
   --livedocs-code-foreground: #c9d1d9;
   --livedocs-code-comment: #8b949e;
   --livedocs-code-function: #d2a8ff;
   --livedocs-code-keyword: #ff7b72;
   --livedocs-code-number: #79c0ff;
-  --livedocs-code-string: #a5d6ff;
+  --livedocs-code-string: #7ee787;
   --livedocs-code-type: #ffa657;
 }
 :is(.language-csharp, .language-c, .language-bash) .hljs-keyword,
