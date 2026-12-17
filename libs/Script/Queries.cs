@@ -50,7 +50,7 @@ public sealed partial class ScriptEngine
             if (!Emit(Op.Constant) || !Emit(Op.Store, result) ||
                 !Emit(Op.Constant) || !Emit(Op.Store, index)) return false;
             int loop = _pc;
-            if (!Emit(Op.Label) || !Emit(Op.Load, index) || !Emit(load, slot) ||
+            if (!Label() || !Emit(Op.Load, index) || !Emit(load, slot) ||
                 !Emit(Op.Length) || !Emit(Op.Less)) return false;
             int done = _pc;
             if (!Emit(Op.JumpFalse) || !Emit(load, slot) || !Emit(Op.Load, index) ||
@@ -92,7 +92,7 @@ public sealed partial class ScriptEngine
                 if (!Emit(Op.Boolean, all ? 0 : 1) || !Emit(Op.Store, result)) return false;
             }
             _vm._code[done].Arg = _pc;
-            return Emit(Op.Label) && Emit(Op.Load, result);
+            return Label() && Emit(Op.Load, result);
         }
 
         bool Lambda(int item, Kind expected)

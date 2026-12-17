@@ -10,7 +10,7 @@ public sealed partial class ScriptEngine
     {
         public int Start, Length, Slot;
         public Kind Type;
-        public bool Mutable;
+        public bool Mutable, Pending;
     }
 
     struct CallSite
@@ -20,10 +20,14 @@ public sealed partial class ScriptEngine
 
     readonly CallSite[] _callSites;
 
+    enum ScopeForm : byte { None, Statement, Declare, Assign }
+
     struct Block
     {
         public int Locals, Branch, Loop;
         public bool AllowElse;
+        public ScopeForm Scope;
+        public byte ScopeId, Target;
     }
 
     // All compiler scratch space is reusable. Neither nested blocks nor
@@ -48,7 +52,7 @@ public sealed partial class ScriptEngine
                 for (int i = 0; i < host.Count; i++)
                     if (host[i].Root == fields.Name) return Status = ScriptStatus.InvalidInput;
         }
-        _strings = StringOperations.Instance;
+        _statements = StatementOperations.Instance;
         ScriptStatus result = parser.Compile();
         return FinishCompile(result, result == ScriptStatus.Ready && Verify(parser.Count));
     }
@@ -103,7 +107,8 @@ public sealed partial class ScriptEngine
 
     static bool Reserved(ReadOnlySpan<char> name) => name is
         "input" or "text" or "true" or "false" or "array" or "if" or "else" or
-        "while" or "return" or "var" or "let" or "fn" or "int" or "await";
+        "while" or "return" or "var" or "let" or "fn" or "int" or "await" or
+        "scope" or "yield";
 
     ref partial struct Parser
     {
@@ -195,6 +200,7 @@ public sealed partial class ScriptEngine
             for (int i = 0; i < _locals; i++)
             {
                 Local name = _vm._names[i];
+                if (name.Pending) continue;
                 if (Is(_source.Slice(name.Start, name.Length))) return i;
                 if (name.Type == Kind.Record) i += name.Slot; // Skip private fields.
             }
@@ -306,24 +312,28 @@ public sealed partial class ScriptEngine
         bool Statement(bool function)
         {
             if (Take("}")) return CloseBlock();
+            if (Take("scope")) return OpenScope(ScopeForm.Statement);
+            if (Take("yield")) return Yield();
             if (Is("while") || Is("if"))
             {
                 if (_depth == _vm._blocks.Length) return Limit();
                 bool loop = Is("while");
                 Next();
                 int begin = _pc;
-                if (loop && !Emit(Op.Label)) return false;
+                if (loop && !Label()) return false;
                 if (!Need("(") || !StatementValue(out Kind condition) || !Need(")") ||
                     !Need("{")) return false;
                 if (condition != Kind.Bool) return TypeError();
-                _vm._blocks[_depth++] = new Block {
+                _vm._blocks[_depth] = new Block {
                     Locals = _locals, Branch = _pc, Loop = loop ? begin : -1,
-                    AllowElse = !loop
+                    AllowElse = !loop, ScopeId = ScopeId
                 };
+                _depth++;
                 return Emit(Op.JumpFalse);
             }
             if (Take("return"))
             {
+                if (ScopeId != 0) return Fail();
                 if (!StatementValue(out Kind result) || !Need(";")) return false;
                 if (!function && result == Kind.String) return Emit(Op.ReturnText);
                 return result == Kind.Int ? Emit(Op.Return) : TypeError();
@@ -339,6 +349,13 @@ public sealed partial class ScriptEngine
                 };
                 Next();
                 if (!Need("=")) return false;
+                if (Take("scope"))
+                {
+                    // Reserve the result name without exposing it to its initializer.
+                    local.Pending = true;
+                    _vm._names[_locals] = local;
+                    return OpenScope(ScopeForm.Declare, _locals++);
+                }
                 if (Take("{")) return Record(local);
                 if (!StatementValue(out local.Type) || !Need(";")) return false;
                 if (_nextSlot == _vm._names.Length) return Limit();
@@ -347,10 +364,10 @@ public sealed partial class ScriptEngine
                 return Emit(Op.Store, local.Slot);
             }
 
-            int slot = Find();
-            if (slot < 0) return Fail();
-            Local target = _vm._names[slot];
-            slot = target.Slot;
+            int name = Find();
+            if (name < 0) return Fail();
+            Local target = _vm._names[name];
+            int slot = target.Slot;
             if (!target.Mutable) return TypeError();
             Next();
             bool element = Take("[");
@@ -363,7 +380,13 @@ public sealed partial class ScriptEngine
                 if (index != Kind.Int) return TypeError();
                 _reserved = 2; // Keep both the reference and the index.
             }
-            if (!Need("=") || !StatementValue(out Kind value) || !Need(";")) return false;
+            // Only integer elements can be written through an array alias.
+            // A reference assigned to an older slot could outlive its storage.
+            if (!element && slot < ScopeId && target.Type is Kind.Array or Kind.String)
+                return TypeError();
+            if (!Need("=")) return false;
+            if (!element && Take("scope")) return OpenScope(ScopeForm.Assign, name);
+            if (!StatementValue(out Kind value) || !Need(";")) return false;
             _reserved = 0;
             if (value != (element ? Kind.Int : target.Type)) return TypeError();
             return element ? Emit(Op.Write) : Emit(Op.Store, slot);
@@ -374,6 +397,8 @@ public sealed partial class ScriptEngine
             if (_depth == 0) return Fail();
             Block block = _vm._blocks[--_depth];
             _locals = block.Locals;
+            if (block.Scope != ScopeForm.None)
+                return block.Scope == ScopeForm.Statement ? ExitScope(block, Op.Rewind) : Fail();
             if (block.Loop >= 0 && !Emit(Op.Jump, block.Loop)) return false;
             int branch = block.Branch;
             if (block.AllowElse && Take("else"))
@@ -384,7 +409,7 @@ public sealed partial class ScriptEngine
                 _vm._blocks[_depth++] = block;
             }
             _vm._code[branch].Arg = _pc;
-            return Emit(Op.Label);
+            return Label();
         }
 
         static int Precedence(Op op) => op switch

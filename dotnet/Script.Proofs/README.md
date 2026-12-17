@@ -4,10 +4,13 @@ The specs link the VM's bounds helpers and compare their arithmetic with wider
 calculations over signed 32-bit inputs and their permissions over unsigned
 32-bit masks. They cover these helpers only.
 
-The twelve properties cover single and header-plus-payload reservations, array
+The fourteen properties cover single and header-plus-payload reservations, array
 indices, execution slices, local-frame placement, call-stack indices,
 permission masks, host-call payments, input charges, string reservation and copy
-addresses. The string checks cover the combined length, header, shared
+addresses, and scope exits. The scope checks cover the restored cursor for
+borrowed and local rows, rejection of rows crossing a checkpoint, and the
+source and destination of each forward copy, including the header.
+The string checks cover the combined length, header, shared
 heap limit and the destination of every payload write.
 Frame placement checks that the complete next row fits and that subtracting
 the row size restores the caller's base. The call check covers every signed

@@ -12,7 +12,7 @@ public sealed partial class ScriptEngine
     readonly int _literalCapacity;
     int _literalCount, _position, _resultLength;
     bool _usesText;
-    StringRuntime? _strings;
+    StatementRuntime? _statements;
 
     public bool HasTextValue => Status == ScriptStatus.Completed && _resultLength >= 0;
 
@@ -39,15 +39,15 @@ public sealed partial class ScriptEngine
 
     // Only the statement compiler binds these operations. This keeps the
     // standalone formula evaluator small enough for constrained targets.
-    abstract class StringRuntime
+    abstract class StatementRuntime
     {
         internal abstract bool Prepare(ScriptEngine vm, string text);
         internal abstract void Execute(ScriptEngine vm, Op op, int arg);
     }
 
-    sealed class StringOperations : StringRuntime
+    sealed class StatementOperations : StatementRuntime
     {
-        internal static readonly StringOperations Instance = new StringOperations();
+        internal static readonly StatementOperations Instance = new StatementOperations();
 
         // Snapshot text once at Start. Never retain a caller-owned reference
         // across slices. All TextInput instructions refer to the first header.
@@ -66,6 +66,12 @@ public sealed partial class ScriptEngine
         // Keep the operands in place until the last unit, even across Step.
         internal override void Execute(ScriptEngine vm, Op op, int arg)
         {
+            if (op == Op.Scope) { vm._locals[vm._base + arg] = vm.HeapWordsUsed; return; }
+            if (op is Op.Rewind or Op.Promote)
+            {
+                vm.LeaveScope(vm._locals[vm._base + arg], op == Op.Promote);
+                return;
+            }
             int[] heap = vm._heap;
             if (op == Op.TextInput) { vm.Push(0); return; }
             if (op == Op.Length) { vm.Push(heap[vm.Pop()]); return; }

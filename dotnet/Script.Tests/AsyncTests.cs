@@ -88,6 +88,20 @@ public sealed partial class ScriptEngine
         vm.Start(3, permissions: All, stackSlots: 3);
         Check(await vm.RunAsync() == ScriptStatus.StackLimitExceeded, "stack");
 
+        const string scoped = """
+            let result = scope {
+                let scratch = array(0);
+                var data = array(1);
+                data[0] = await one();
+                yield data;
+            };
+            return result[0];
+            """;
+        Check(vm.Compile(scoped) == ScriptStatus.Ready &&
+              vm.Start(permissions: Read, heapWords: 3) == ScriptStatus.Running &&
+              vm.Run() == ScriptStatus.AwaitingHost && vm.HeapWordsUsed == 3 &&
+              await vm.RunAsync() == ScriptStatus.Completed &&
+              vm.HeapWordsUsed == 2 && vm.Value == 1, "scope survives await");
         Check(vm.Compile("return await lookup(input);") == ScriptStatus.Ready, "lookup rule");
         calls = 0;
         vm.Start(permissions: Read);

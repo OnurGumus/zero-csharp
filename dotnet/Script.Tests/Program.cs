@@ -94,6 +94,7 @@ public sealed partial class ScriptEngine
     static async System.Threading.Tasks.Task Main()
     {
         CheckVerifier();
+        CheckScopes();
         CheckHost();
         CheckQueries();
         await CheckMembers();

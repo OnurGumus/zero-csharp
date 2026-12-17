@@ -29,7 +29,7 @@ public sealed partial class ScriptEngine
 
     bool VerifyBody(int first, int end, int arity, int visible)
     {
-        int sp = 0;
+        int sp = 0, scope = 0, depth = 0;
         uint assigned = (1u << arity) - 1, seen = assigned;
         for (int i = 0; i < arity; i++) _localTypes[i] = Kind.Int;
         for (int pc = first; pc < end; pc++)
@@ -38,15 +38,34 @@ public sealed partial class ScriptEngine
             int arg = ins.Arg;
             switch (ins.Op)
             {
+                case Op.Scope:
+                    // The marker and every inner slot must be fresh. No
+                    // instruction can load or replace a live checkpoint.
+                    if (sp != 0 || depth == _blocks.Length ||
+                        (uint)arg >= (uint)_localTypes.Length ||
+                        (seen >> arg) != 0) return false;
+                    _blocks[depth++].ScopeId = (byte)scope;
+                    scope = arg + 1;
+                    seen |= 1u << arg;
+                    break;
+                case Op.Promote:
+                case Op.Rewind:
+                    if (depth == 0 || arg != scope - 1 || sp > 1) return false;
+                    bool reference = sp == 1 && _types[0] is Kind.Array or Kind.String;
+                    if (reference != (ins.Op == Op.Promote)) return false;
+                    assigned &= (1u << arg) - 1;
+                    scope = _blocks[--depth].ScopeId;
+                    break;
                 case Op.Label:
-                    if (sp != 0) return false;
+                    if (sp != 0 || arg != scope) return false;
                     assigned &= _incoming[pc];
                     _incoming[pc] = assigned;
                     break;
                 case Op.JumpFalse:
                 case Op.Jump:
                     if (ins.Op == Op.JumpFalse && !Consume(ref sp, Kind.Bool)) return false;
-                    if (sp != 0 || arg < first || arg >= end || _code[arg].Op != Op.Label)
+                    if (sp != 0 || arg < first || arg >= end ||
+                        _code[arg].Op != Op.Label || _code[arg].Arg != scope)
                         return false;
                     // Intersect forward paths. A back edge must preserve all
                     // assumptions already used at the loop header. Keeping
@@ -56,10 +75,11 @@ public sealed partial class ScriptEngine
                     _incoming[arg] &= assigned;
                     break;
                 case Op.Return:
-                    if (sp != 1 || !Consume(ref sp, Kind.Int)) return false;
+                    if (scope != 0 || sp != 1 || !Consume(ref sp, Kind.Int)) return false;
                     break;
                 case Op.ReturnText:
-                    if (first != _main || sp != 1 || !Consume(ref sp, Kind.String)) return false;
+                    if (scope != 0 || first != _main || sp != 1 ||
+                        !Consume(ref sp, Kind.String)) return false;
                     break;
                 case Op.Literal:
                     int length = arg & 65535;
@@ -117,6 +137,8 @@ public sealed partial class ScriptEngine
                     if (sp != 1 || (uint)arg >= (uint)_localTypes.Length) return false;
                     Kind type = _types[--sp];
                     uint bit = 1u << arg;
+                    if (arg < scope && (type is Kind.Array or Kind.String ||
+                        (assigned & bit) == 0)) return false;
                     if ((seen & bit) != 0 && _localTypes[arg] != type) return false;
                     seen |= bit;
                     assigned |= bit;

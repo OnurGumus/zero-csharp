@@ -57,6 +57,42 @@ Arrays hold integers, start zeroed and share storage when assigned. Writes
 require a mutable binding. Scripts cannot import modules. By default there
 are no host functions or I/O operations.
 
+## Temporary storage
+
+A loop can exhaust the heap even when each iteration needs very little
+storage. Use `scope { ... }` to release temporary allocations when the
+block ends. To keep one value, use a scope as a complete initializer or
+assignment to a variable and finish with a single top-level `yield`.
+
+```text
+let summary = scope {
+    var sales = array(3);
+    sales[0] = 10;
+    sales[1] = 12;
+    sales[2] = 20;
+    let total = sales.Sum();
+    var row = array(2);
+    row[0] = sales.length;
+    row[1] = total;
+    yield row;
+};
+return summary[1];
+```
+
+This returns 42, needs seven heap words at peak and leaves three. `HeapWordsUsed` reports
+the current cursor. Entering a scope costs one instruction and uses one
+hidden local slot in the current frame. Exiting costs one instruction.
+For a new array or string that needs moving, that instruction copies the
+header and each payload word costs one more fuel unit. `Step` can pause
+during the move. Older references keep their identity. Integers and
+booleans need no heap storage. Scopes can nest.
+
+The compiler rejects `return` inside a scope and assignments to outer
+array or string bindings, including assignments through another scope.
+Writes to integer array elements and outer scalar bindings persist.
+Ordinary blocks and function returns do not reclaim storage. Replacing
+a variable with a new result also leaves its old allocation in place.
+
 ## Bounded array queries
 
 ```text
@@ -136,7 +172,7 @@ an integer. The engine owns the `ReadOnlySpan<char>` returned by
   limit while compiling returns `CompileLimitExceeded`.
 - The input, each execution of a literal, and each concatenation consume one
   header word plus one word per code unit from the same heap as arrays.
-  Space is reclaimed on the next start. A runtime string over the length
+  Space is reclaimed on scope exit or the next start. A runtime string over the length
   limit or an allocation over the heap budget returns `MemoryLimitExceeded`.
 - If the program references `text`, even in an untaken branch, `Start` copies
   it once after checking permissions. It charges one fuel unit per word,
@@ -487,7 +523,7 @@ Parsing, verification and execution are iterative. The default fuel budget is 10
 units. Each ordinary instruction and each array element cleared costs one
 unit. Host calls cost the registered amount instead.
 Execution allows up to 64 operand slots and 1024 heap words. Arrays consume
-one 32-bit word per element plus one header word until the next run.
+one 32-bit word per element plus one header word until reclaimed.
 The heap limit covers arrays and strings. Compiler buffers, the host's source
 and the engine's fixed storage are separate. The host must limit the number
 of engines, compilations and restarts.

@@ -147,6 +147,26 @@ public static class Program
         vm.Compile("while (true) { let a = array(0); } return 1;");
         vm.Start(heapWords: 2);
         Check("cumulative", vm.Run() == ScriptStatus.MemoryLimitExceeded);
+        const string scoped = """
+            var i = 0;
+            while (i < 100) {
+                scope {
+                    let data = scope {
+                        let scratch = array(0);
+                        var row = array(2);
+                        row[1] = i + 1;
+                        yield row;
+                    };
+                    i = data[1];
+                }
+            }
+            return i;
+            """;
+        Check("compile scope", vm.Compile(scoped) == ScriptStatus.Ready);
+        vm.Start(heapWords: 4);
+        while (vm.Step(1) == ScriptStatus.Running) { }
+        Check("scope", vm.Status == ScriptStatus.Completed && vm.Value == 100 &&
+              vm.HeapWordsUsed == 0);
         vm.Compile("var a = array(2); a[input] = 5; return a[0];");
         vm.Start(2);
         Check("write bounds", vm.Run() == ScriptStatus.IndexOutOfRange);

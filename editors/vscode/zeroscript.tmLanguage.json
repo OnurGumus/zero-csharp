@@ -10,7 +10,7 @@
         { "name": "invalid.illegal.escape.zeroscript", "match": "\\\\." }
       ]
     },
-    { "name": "keyword.control.zeroscript", "match": "\\b(if|else|while|return|await)\\b" },
+    { "name": "keyword.control.zeroscript", "match": "\\b(if|else|while|return|await|scope|yield)\\b" },
     { "name": "storage.type.zeroscript", "match": "\\b(let|var|fn|int)\\b" },
     { "name": "constant.language.zeroscript", "match": "\\b(true|false)\\b" },
     { "name": "variable.language.zeroscript", "match": "\\b(input|text)\\b" },
