@@ -126,7 +126,8 @@ def prepare():
         for source in sorted((DOCS / section).rglob('*.md')):
             # A page that moved can leave a pointer behind for readers of the repository
             # (the Claude Code plugin reads docs/ by path); the site has a redirect instead.
-            if re.match(r'---\n(?:.*\n)*?moved: ', source.read_text(encoding='utf-8')):
+            stub = re.match(r'---\n(.*?)\n---\n', source.read_text(encoding='utf-8'), re.S)
+            if stub and re.search(r'^moved: ', stub[1], re.M):
                 continue
             body, front, order = front_matter(source)
             relative = source.relative_to(DOCS / section)

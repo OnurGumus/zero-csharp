@@ -247,3 +247,24 @@ When you need them later:
   `dotnet new zerollama`, or [build a full-stack todo list](../how-to/web/todomvc.html).
 - [Write programs with Claude Code](../how-to/write-with-claude-code.html), with a plugin that
   knows the rules of zero mode.
+
+<script>
+// Sections that moved off this page: an old link to one of them goes on to its new place.
+(function () {
+  var moved = {
+    'what-you-got': '../concepts/how-a-project-builds.html#what-the-project-holds',
+    'build-for-another-target': '../how-to/platforms/build-for-another-target.html',
+    'targets-that-download-tools': '../how-to/platforms/build-for-another-target.html#targets-that-download-tools',
+    'debug-and-release': '../concepts/how-a-project-builds.html#debug-and-release',
+    'editors': '../concepts/how-a-project-builds.html#editors',
+    'details': '../concepts/how-a-project-builds.html',
+    'what-dotnet-build-does': '../concepts/how-a-project-builds.html#what-dotnet-build-does',
+    'editors-and-the-compiler-version': '../concepts/how-a-project-builds.html#editors',
+    'where-it-is-tested': '../concepts/how-a-project-builds.html#where-it-is-tested',
+    'changes-between-sdk-versions': '../concepts/how-a-project-builds.html#changes-between-sdk-versions',
+    'write-programs-with-claude-code': '../how-to/write-with-claude-code.html'
+  };
+  var target = moved[location.hash.slice(1)];
+  if (target) location.replace(target);
+})();
+</script>
