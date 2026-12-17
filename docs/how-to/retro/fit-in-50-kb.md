@@ -189,7 +189,8 @@ check does that; it is in the repository's scripts only
 ([In the zero-csharp repository](#in-the-zero-csharp-repository)). What it found:
 
 - `SmallStack`, recursing 256 bytes deep, used 447 of 1,180 bytes of soft stack, 104 of 245 of the
-  processor's stack and 60 of 1,024 of shadow stack.
+  processor's stack and 60 bytes of shadow stack (of the 1,024 it has in a build with the check,
+  whose code takes the rest of the 2 KB).
 - In deep recursion the processor's stack runs out first: 700 bytes deep takes 225 of its 245.
 
 A program that does run off a stack corrupts memory, and may crash or hang.

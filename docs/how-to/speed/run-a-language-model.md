@@ -27,8 +27,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 L
 ```
 
-That is 64 tokens (pieces of words) after "Once upon a time". It stops at 64 even in the
-middle of a word, which is the `L` at the end. By default the program always picks the
+That is 64 tokens (pieces of words) in all, "Once upon a time" included. It stops at 64 even in
+the middle of a word, which is the `L` at the end. By default the program always picks the
 likeliest next token, so it tells this same story every run, on every machine.
 
 The program takes these options after `--`:
@@ -37,7 +37,7 @@ The program takes these options after `--`:
 |---|---|---|
 | `-n 200` | how many tokens to make, the prompt's included | 64 |
 | `-i "The dragon"` | the start of the story | `"Once upon a time"` |
-| `-t 0.8` | pick words by chance; higher is more surprising | 0, the likeliest word |
+| `-t 0.8` | pick words by chance; higher is more surprising | 0, the likeliest word (0.8 with `-c`) |
 | `-p 0.9` | with `-t`, pick only among the likeliest words | 0.9 |
 | `-s 7` | the random seed for `-t`, so a story can be repeated | 42 |
 | `-c` | take turns telling a story with it | |

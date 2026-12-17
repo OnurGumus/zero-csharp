@@ -34,7 +34,6 @@ the pins, buses or the second core ([What has been tested where](#what-has-been-
 
    ```csharp no-sample
    using System.Device.Gpio;
-   using System.Runtime.InteropServices;
    using System.Threading;
    using Hardware;
    using Rp2350;
