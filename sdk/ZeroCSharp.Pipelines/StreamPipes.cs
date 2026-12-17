@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ZeroCSharp.HttpServer")]
+
 namespace System.IO.Pipelines;
 
 public sealed class StreamPipeReaderOptions
@@ -88,6 +90,22 @@ internal sealed class StreamReaderPipe(Stream stream, StreamPipeReaderOptions op
     readonly PipeBuffer _buffer = new(options.BufferSize, options.Pool);
     readonly StreamOperation _operation = new();
     bool _closed, _eof;
+
+    // The HTTP disconnect watcher is the sole reader between requests.
+    // Append its read-ahead to the same pipe without examining any of it.
+    internal Memory<byte> ReserveReadAhead(int limit)
+    {
+        if (_closed || _operation.Busy || _buffer.Reading) throw new InvalidOperationException("Reader unavailable.");
+        if (_buffer.Length >= limit) return default;
+        var space = _buffer.Reserve(1);
+        return space.Slice(0, Math.Min(space.Length, limit - (int)_buffer.Length));
+    }
+
+    internal void CommitReadAhead(int count)
+    {
+        _buffer.Advance(count);
+        _buffer.Publish();
+    }
 
     public override bool TryRead(out ReadResult result)
     {

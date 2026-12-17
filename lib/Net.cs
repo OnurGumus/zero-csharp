@@ -674,7 +674,7 @@ public static class Dns
             return System.Threading.Tasks.Task.FromCanceled<IPAddress[]>(cancellationToken);
         if (IPAddress.TryParse(hostNameOrAddress, out IPAddress? literal))
             return System.Threading.Tasks.Task.FromResult(new[] { literal });
-        return SocketNative.ResolveAsync(hostNameOrAddress).WaitAsync(cancellationToken);
+        return SocketNative.ResolveAsync(hostNameOrAddress, cancellationToken);
     }
 
     /// <summary>This machine's host name.</summary>

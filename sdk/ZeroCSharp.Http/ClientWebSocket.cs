@@ -1,0 +1,274 @@
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipelines;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using static System.Net.WebSockets.WebSocketHandshake;
+
+namespace System.Net.WebSockets;
+
+public sealed class WebSocketException(string message) : IOException(message) { }
+
+/// <summary>Configure protocol preferences before the handshake starts.</summary>
+public sealed class ClientWebSocketOptions
+{
+    readonly ClientWebSocket _owner;
+    readonly List<string> _protocols = new();
+
+    internal ClientWebSocketOptions(ClientWebSocket owner) => _owner = owner;
+
+    public void AddSubProtocol(string subProtocol)
+    {
+        if (_owner.State != WebSocketState.None)
+            throw new InvalidOperationException("The WebSocket has already started.");
+        ArgumentNullException.ThrowIfNull(subProtocol);
+        if (!HttpHeaders.Token(subProtocol) || Match(subProtocol) != null)
+            throw new ArgumentException("Expected a unique WebSocket subprotocol token.");
+        using var home = _owner._home.Enter();
+        _protocols.Add(home.Changed ? new string(subProtocol.AsSpan()) : subProtocol);
+    }
+
+    internal string Offers => _protocols.Count == 0 ? null : string.Join(", ", _protocols);
+
+    // Like ClientWebSocket on .NET, report the client's original spelling.
+    internal string Match(string value)
+    {
+        foreach (string offered in _protocols)
+            if (offered.Equals(value, StringComparison.OrdinalIgnoreCase)) return offered;
+        return null;
+    }
+}
+
+/// <summary>One HTTP/1.1 WebSocket connection on the cooperative scheduler.
+/// Use an absolute escaped ws:// or wss:// URL. Dispose after use.</summary>
+public sealed class ClientWebSocket : WebSocket
+{
+    readonly byte[] _send = new byte[WebSocketFrame.PacketSize];
+    static readonly Action<object> s_cancel = static state => ((ClientWebSocket)state).Abort();
+    TcpClient _tcp;
+    SslStream _tls;
+    PipeReader _input;
+    Task _connecting;
+    ClientWebSocketOptions _options;
+    bool _disposed;
+
+    public ClientWebSocket() : base(true) { }
+
+    public ClientWebSocketOptions Options
+    {
+        get
+        {
+            if (_options != null) return _options;
+            using var home = _home.Enter();
+            return _options = new ClientWebSocketOptions(this);
+        }
+    }
+
+    public Task ConnectAsync(string uri, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (!uri.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) &&
+            !uri.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Expected an absolute ws:// or wss:// URL.");
+        if (_disposed || State == WebSocketState.Closed) throw new ObjectDisposedException(nameof(ClientWebSocket));
+        if (State != WebSocketState.None) throw new InvalidOperationException("Already started.");
+        using var home = _home.Enter();
+        // ws and wss use the same authority and default ports as HTTP and HTTPS.
+        var endpoint = new Endpoint("http" + uri.Substring(2));
+        if (cancellationToken.IsCancellationRequested)
+        {
+            Initial = WebSocketState.Closed;
+            return Task.FromCanceled(cancellationToken);
+        }
+        Initial = WebSocketState.Connecting;
+        return _connecting = Task.Run(Handshake(endpoint, cancellationToken));
+    }
+
+    // Allocate the closure in the client's home, even when called from a
+    // shorter scope. Task.Run starts a fiber with its own allocator.
+    Action Handshake(Endpoint endpoint, CancellationToken token) => () =>
+    {
+        using var home = _home.Enter();
+        var registration = token.Register(s_cancel, this);
+        var error = Catch.Run(() => Open(endpoint, token));
+        registration.Dispose();
+        if (error == null) return;
+        Initial = WebSocketState.Closed;
+        Release();
+        token.ThrowIfCancellationRequested();
+        throw new WebSocketException(error.Message);
+    };
+
+    void CheckConnecting()
+    {
+        if (State != WebSocketState.Connecting) throw new OperationCanceledException();
+    }
+
+    void Open(Endpoint endpoint, CancellationToken token)
+    {
+        CheckConnecting();
+        var addresses = Dns.GetHostAddressesAsync(endpoint.Host, token).GetAwaiter().GetResult();
+        SocketError failure = SocketError.HostNotFound;
+        foreach (var address in addresses)
+        {
+            CheckConnecting();
+            _tcp = new TcpClient(address.AddressFamily);
+            if (_tcp.Client.TryConnect(new IPEndPoint(address, endpoint.Port), out failure)) break;
+            _tcp.Dispose();
+        }
+        CheckConnecting();
+        if (failure != SocketError.Success) throw new SocketException((int)failure);
+        _tcp.Client.NoDelay = true;
+        _tcp.ReceiveTimeout = _tcp.SendTimeout = 15000;
+        var network = _tcp.GetStream();
+        Stream wire = network;
+        if (endpoint.Secure)
+        {
+            _tls = new SslStream(network, true);
+            _tls.AuthenticateAsClient(new SslClientAuthenticationOptions
+            {
+                TargetHost = endpoint.Host,
+                ApplicationProtocols = [SslApplicationProtocol.Http11]
+            });
+            wire = _tls;
+        }
+
+        string key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+        wire.Write(Encoding.ASCII.GetBytes("GET " + endpoint.Path + " HTTP/1.1\r\nHost: " +
+            endpoint.Authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n" +
+            ProtocolLine(_options?.Offers) + "\r\n"));
+        if (network.Error != SocketError.Success) throw new IOException("Upgrade write failed.");
+        _input = PipeReader.Create(wire, new StreamPipeReaderOptions(leaveOpen: true));
+        string selected = new UpgradeReader(_input).Validate(AcceptKey(key), _options);
+        CheckConnecting();
+        // An idle socket stays open until the application cancels a read.
+        _tcp.ReceiveTimeout = _tcp.SendTimeout = 0;
+        Catch.Keep(_tcp.Client);
+        SubProtocol = selected;
+        Start(network, wire, _input, null, 0);
+    }
+
+    sealed class UpgradeReader(PipeReader reader) : HttpInput(reader, 0, new byte[HttpInput.MaxLine])
+    {
+        protected override Exception Invalid() => new WebSocketException("Invalid WebSocket upgrade response.");
+        protected override Exception Incomplete() => Invalid();
+        protected override Exception TooLarge() => Invalid();
+
+        internal string Validate(string expected, ClientWebSocketOptions options)
+        {
+            string selected = null;
+            string status = Encoding.Latin1.GetString(Line());
+            if (status != "HTTP/1.1 101" && !status.StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal))
+                throw Invalid();
+            bool connection = false, upgrade = false, accepted = false;
+            while (true)
+            {
+                string line = Encoding.Latin1.GetString(Line());
+                if (line.Length == 0) break;
+                int colon = line.IndexOf(':');
+                if (colon <= 0) throw Invalid();
+                string name = line.Substring(0, colon);
+                if (!HttpHeaders.Token(name)) throw Invalid();
+                string value = line.Substring(colon + 1).Trim(' ', '\t');
+                if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ContainsToken(value, "close")) throw Invalid();
+                    connection |= ContainsToken(value, "upgrade");
+                }
+                else if (name.Equals("Upgrade", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (upgrade || !value.Equals("websocket", StringComparison.OrdinalIgnoreCase)) throw Invalid();
+                    upgrade = true;
+                }
+                else if (name.Equals("Sec-WebSocket-Accept", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (accepted || value != expected) throw Invalid();
+                    accepted = true;
+                }
+                else if (name.Equals(ProtocolHeader, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (selected != null || !HttpHeaders.Token(value)) throw Invalid();
+                    selected = options?.Match(value) ?? throw Invalid();
+                }
+                else if (name.Equals("Sec-WebSocket-Extensions", StringComparison.OrdinalIgnoreCase)) throw Invalid();
+            }
+            if (!connection || !upgrade || !accepted) throw Invalid();
+            return selected;
+        }
+    }
+
+    // Every frame, including a pong or close, gets its own random mask.
+    // Keep the caller's memory immutable and carry the phase across writes.
+    internal override Task WritePacket(byte[] header, int size, ReadOnlyMemory<byte> data,
+        CancellationToken token) =>
+        _tls == null ? WriteMasked(header, size, data, token) : WriteTls(header, size, data, token);
+
+    // SslStream.WriteAsync calls synchronous Write. Run the entire frame
+    // on one fiber so the caller can start receiving before the peer reads.
+    // WriteFrame keeps the gate until this worker finishes.
+    Task WriteTls(byte[] header, int size, ReadOnlyMemory<byte> data, CancellationToken token)
+    {
+        var home = CollectionHome.Here();
+        return Task.Run(() =>
+        {
+            using var scope = home.Enter();
+            return WriteMasked(header, size, data, token);
+        }, token);
+    }
+
+    async Task WriteMasked(byte[] header, int size, ReadOnlyMemory<byte> data, CancellationToken token)
+    {
+        header[1] |= 128;
+        RandomNumberGenerator.Fill(header.AsSpan(size, 4));
+        header.AsSpan(0, size + 4).CopyTo(_send);
+        int prefix = size + 4, offset = 0;
+        do
+        {
+            int n = WebSocketFrame.SendChunk(data.Length, offset, prefix);
+            var source = data.Span.Slice(offset, n);
+            for (int i = 0; i < n; i++)
+            {
+                int phase = WebSocketFrame.MaskIndex(offset & 3, i);
+                _send[prefix + i] = (byte)(source[i] ^ header[size + phase]);
+            }
+            await Wire.WriteAsync(_send.AsMemory(0, prefix + n), token);
+            if (Network.Error != SocketError.Success) return;
+            offset += n;
+            prefix = 0;
+        } while (offset < data.Length);
+    }
+
+    public override void Abort()
+    {
+        if (Initial != WebSocketState.Open)
+        {
+            Initial = WebSocketState.Closed;
+            _tcp?.Client?.Close();
+        }
+        else base.Abort();
+    }
+
+    void Release()
+    {
+        _input?.Complete();
+        _input = null;
+        _tls?.Dispose();
+        _tcp?.Dispose();
+    }
+
+    public override void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        base.Dispose();
+        Join(_connecting);
+        Release();
+    }
+}

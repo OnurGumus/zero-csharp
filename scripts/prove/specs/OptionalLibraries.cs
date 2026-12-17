@@ -5,6 +5,8 @@ using Microsoft.Extensions.Configuration;
 using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net.Http;
+using System.Net.ServerSentEvents;
+using System.Net.WebSockets;
 using Zero.Logging;
 
 static class OptionalLibraries
@@ -98,6 +100,161 @@ static class OptionalLibraries
         int length = high < 0 ? -1 : ChunkSize.AppendChunkDigit(high, next & 15, remaining);
         long expected = (long)prefix * 256 + next;
         return expected > remaining ? length == -1 : length == expected;
+    }
+
+    [Prove, NoAlloc]
+    static bool ResponseReadFits(long remaining, int available, int count)
+    {
+        Prove.Assume(remaining >= -1 && available > 0);
+        int size = ChunkSize.ReadSize(remaining, available);
+        if (remaining == -1) return size == available;
+        if (remaining == 0) return size == 0;
+        return size > 0 && size <= available && size <= remaining &&
+            (count <= 0 || count > size || checked(remaining - count) >= 0);
+    }
+
+    [Prove, NoAlloc]
+    static bool EventRetryFits(long prefix, int digit)
+    {
+        Prove.Assume(prefix >= 0 && prefix <= EventParserBounds.MaxMilliseconds);
+        Prove.Assume((uint)digit < 10);
+        long ms = EventParserBounds.RetryDigit(prefix, digit);
+        if (ms < 0) return checked(prefix * 10 + digit) > EventParserBounds.MaxMilliseconds;
+        return checked(ms * 10000) >= 0 && ms == prefix * 10 + digit;
+    }
+
+    [Prove, NoAlloc]
+    static bool EventBufferFits(int used, int count)
+    {
+        Prove.Assume(used >= 0 && used <= EventParserBounds.MaxBytes && count >= 0);
+        int next = EventParserBounds.AppendSize(used, count);
+        if (next < 0) return (long)used + count > EventParserBounds.MaxBytes;
+        return next <= EventParserBounds.MaxBytes && next >= used && checked(next - used) == count;
+    }
+
+    // One UTF-16 slice makes progress and fits even at three bytes per
+    // code unit. Hold a high surrogate back at a non-final boundary.
+    [Prove, NoAlloc]
+    static bool EventTextFits(int length, int room, bool split)
+    {
+        Prove.Assume(length > 0 && room >= 6);
+        int take = EventStreamBounds.TextCount(length, room, split);
+        return take > 0 && checked(length - take) >= 0 &&
+            checked(3 * take) <= room &&
+            (!split || length <= room / 3 || take < room / 3);
+    }
+
+    [Prove, NoAlloc]
+    static bool EventLineAdvance(int index, int length, bool crlf)
+    {
+        Prove.Assume(index >= 0 && index < length && (!crlf || index < length - 1));
+        int next = EventStreamBounds.AfterBreak(index, length, crlf);
+        return checked(length - next) >= 0 && next > index &&
+            next - index == (crlf ? 2 : 1);
+    }
+
+    // RFC 6455 section 4.1 specifies visible ASCII minus HTTP separators.
+    [Prove, NoAlloc]
+    static bool WebSocketProtocolToken(char c)
+    {
+        bool separator = c == '(' || c == ')' || c == '<' || c == '>' || c == '@' ||
+            c == ',' || c == ';' || c == ':' || c == '\\' || c == '"' || c == '/' ||
+            c == '[' || c == ']' || c == '?' || c == '=' || c == '{' || c == '}';
+        return HttpToken.Allowed(c) == (c >= 33 && c <= 126 && !separator);
+    }
+
+    [Prove, NoAlloc]
+    static bool WebSocketDuplex(int busy, int direction)
+    {
+        Prove.Assume((uint)busy <= 3 && (direction == 1 || direction == 2));
+        int entered = WebSocketFrame.BeginOperation(busy, direction);
+        if (entered < 0) return (busy & direction) != 0;
+        int other = 3 - direction;
+        return (busy & direction) == 0 &&
+            WebSocketFrame.BeginOperation(entered, direction) == -1 &&
+            (WebSocketFrame.BeginOperation(entered, other) == 3) == ((busy & other) == 0) &&
+            (entered & ~direction) == busy;
+    }
+
+    [Prove, NoAlloc]
+    static bool WebSocketCloseOrder(int state, int signal)
+    {
+        Prove.Assume((uint)state <= 4 && (signal == 1 || signal == 2 || signal == 4));
+        int next = WebSocketFrame.AdvanceClose(state, signal);
+        if (state >= 3) return state == next;
+        if (signal == 4) return next == 4;
+        return next != 0 && WebSocketFrame.AdvanceClose(next, signal) == next &&
+            WebSocketFrame.AdvanceClose(next, 3 - signal) == 3;
+    }
+
+    [Prove, NoAlloc]
+    static bool WebSocketFragments(int opcode, int control, bool final)
+    {
+        Prove.Assume(opcode == 1 || opcode == 2);
+        Prove.Assume(control >= 8 && control <= 10);
+        int active = WebSocketFrame.FragmentType(0, opcode, false);
+        return WebSocketFrame.AllowedOpcode(control, active != 0, true, 125) &&
+            !WebSocketFrame.AllowedOpcode(opcode, active != 0, final, 0) &&
+            WebSocketFrame.AllowedOpcode(0, active != 0, final, 0) &&
+            WebSocketFrame.FragmentType(active, 0, final) == (final ? 0 : opcode);
+    }
+
+    [Prove, NoAlloc]
+    static bool WebSocketClientWrite(int length, int offset, byte second)
+    {
+        Prove.Assume(length >= 0 && offset >= 0 && offset <= length);
+        int header = WebSocketFrame.HeaderSize(second & 127, true);
+        int prefix = offset == 0 ? header : 0;
+        int n = WebSocketFrame.SendChunk(length, offset, prefix);
+        int end = checked(offset + n);
+        return checked(prefix + n) <= WebSocketFrame.PacketSize &&
+            end <= length && (end == length || n > 0) &&
+            (length != 0 || prefix >= 6);
+    }
+
+    // A partial prefix always leaves room to read at least one more byte.
+    [Prove, NoAlloc]
+    static bool WebSocketReadAhead(byte second, int opcode, int buffered, bool masked)
+    {
+        Prove.Assume((uint)opcode < 16 && buffered >= 0);
+        int marker = second & 127;
+        if (!WebSocketFrame.AllowedOpcode(opcode, opcode == 0, true, marker)) return true;
+        int header = WebSocketFrame.HeaderSize(marker, masked);
+        int plain = WebSocketFrame.HeaderSize(marker, false);
+        if (header != plain + (masked ? 4 : 0)) return false;
+        int required = checked(header + (opcode >= 8 ? marker : 0));
+        return plain >= 2 && plain <= 10 && required <= WebSocketFrame.ReadAhead &&
+            (buffered >= required || checked(WebSocketFrame.ReadAhead - buffered) > 0);
+    }
+
+    // Even a 63-bit frame can be consumed one bounded read at a time.
+    [Prove, NoAlloc]
+    static bool WebSocketReadFits(byte second, long extended, int capacity, int read)
+    {
+        Prove.Assume(capacity > 0);
+        int marker = second & 127;
+        long length = WebSocketFrame.PayloadLength(marker, extended);
+        if (length < 0)
+            return marker == 126 && (extended < 126 || extended > 65535) ||
+                marker == 127 && extended < 65536;
+        if (marker < 126 ? length != marker : length != extended) return false;
+        int take = WebSocketFrame.PayloadSlice(length, capacity);
+        if (take > capacity || take > length || take < 0) return false;
+        if (length == 0) return take == 0;
+        if (take == 0) return false;
+        if (read <= 0 || read > take) return true;
+        long left = checked(length - read);
+        return left >= 0 && left < length;
+    }
+
+    // Splitting a masked payload at any byte preserves the mask phase.
+    [Prove, NoAlloc]
+    static bool WebSocketMaskSplit(int first, int second)
+    {
+        Prove.Assume(first >= 0 && second >= 0);
+        int phase = WebSocketFrame.MaskIndex(0, first);
+        int index = WebSocketFrame.MaskIndex(phase, second);
+        return (uint)index < 4 && index == (((long)first + second) & 3);
     }
 
     [Prove, NoAlloc]

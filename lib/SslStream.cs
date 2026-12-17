@@ -154,6 +154,7 @@ namespace System.Net.Security
     public class SslStream : Stream
     {
         readonly Stream _inner;
+        readonly SemaphoreSlim _output = new(1, 1);
         readonly bool _leaveOpen;
         readonly RemoteCertificateValidationCallback? _callback;
         TlsRecordLayer? _records;
@@ -364,11 +365,35 @@ namespace System.Net.Security
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
 
-        public override void Flush()
+        // A read may have to send an alert or a KeyUpdate while the
+        // transport is still using the application writer's record buffer.
+        // Keep the reply and its write-key change in the same critical
+        // section. Ordinary reads never wait for the writer.
+        readonly ref struct Output(SslStream stream, ReadOnlySpan<byte> data, byte alert)
         {
-            CheckAuthenticated();
-            _inner.Flush();
+            internal readonly SslStream Stream = stream;
+            internal readonly ReadOnlySpan<byte> Data = data;
+            internal readonly byte Alert = alert;
         }
+
+        void Send(CatchAction<Output> action, ReadOnlySpan<byte> data = default, byte alert = 0)
+        {
+            var output = new Output(this, data, alert);
+            _output.Wait();
+            // A throw skips finally in zero mode. Release even if the
+            // underlying stream threw halfway through a record.
+            Exception? error = Catch.Run(ref output, action);
+            _output.Release();
+            if (error != null) throw error;
+        }
+
+        static readonly CatchAction<Output> s_flush = static (ref Output o) =>
+        {
+            o.Stream.CheckAuthenticated();
+            o.Stream._inner.Flush();
+        };
+
+        public override void Flush() => Send(s_flush);
 
         public override int Read(byte[] buffer, int offset, int count)
         {
@@ -473,25 +498,8 @@ namespace System.Net.Security
                         Fatal(TlsAlert.DecodeError, "a malformed KeyUpdate");
                     bool requested = _handshake[4] == 1;
                     _handshakeLength = 0;
-                    // Set this before any operation can throw: zero mode skips
-                    // catch and finally blocks on a throw caught by Catch.Run.
-                    _failure = "the KeyUpdate didn't complete";
-                    NextSecret(_readSecret!);
-                    Records.SetReadKey(_suite, _readSecret);
-                    if (requested && !_sentClose)
-                    {
-                        Span<byte> update = stackalloc byte[5];
-                        update[0] = 24;
-                        update[1] = 0;
-                        update[2] = 0;
-                        update[3] = 1;
-                        update[4] = 0; // update_not_requested
-                        if (!Records.Write(TlsRecordLayer.Handshake, update))
-                            WriteFailed();
-                        NextSecret(_writeSecret!);
-                        Records.SetWriteKey(_suite, _writeSecret);
-                    }
-                    _failure = null;
+                    if (requested) Send(s_keyUpdate);
+                    else UpdateKeys(false);
                     return;
                 }
                 if (type != 4) // NewSessionTicket
@@ -499,6 +507,25 @@ namespace System.Net.Security
                 _handshake.AsSpan(4 + length, _handshakeLength - 4 - length).CopyTo(_handshake);
                 _handshakeLength -= 4 + length;
             }
+        }
+
+        static readonly CatchAction<Output> s_keyUpdate = static (ref Output o) => o.Stream.UpdateKeys(true);
+
+        void UpdateKeys(bool requested)
+        {
+            CheckAuthenticated();
+            _failure = "the KeyUpdate didn't complete";
+            NextSecret(_readSecret!);
+            Records.SetReadKey(_suite, _readSecret);
+            if (requested && !_sentClose)
+            {
+                ReadOnlySpan<byte> update = [24, 0, 0, 1, 0]; // update_not_requested
+                if (!Records.Write(TlsRecordLayer.Handshake, update))
+                    WriteFailed();
+                NextSecret(_writeSecret!);
+                Records.SetWriteKey(_suite, _writeSecret);
+            }
+            _failure = null;
         }
 
         void NextSecret(byte[] secret)
@@ -509,14 +536,17 @@ namespace System.Net.Security
             CryptographicOperations.ZeroMemory(next);
         }
 
+        static readonly CatchAction<Output> s_alert = static (ref Output o) =>
+        {
+            if (o.Stream._sentClose) return;
+            o.Stream._sentClose = true;
+            o.Stream.Records.SendAlert(o.Alert);
+        };
+
         void Fatal(byte alert, string message)
         {
             _failure = message;
-            if (!_sentClose && alert != 0)
-            {
-                _sentClose = true;
-                Records.SendAlert(alert);
-            }
+            if (alert != 0) Send(s_alert, alert: alert);
             throw new IOException(string.Concat("SslStream: ", message));
         }
 
@@ -533,7 +563,11 @@ namespace System.Net.Security
         /// connection couldn't take (WriteTimeout, a broken connection) throws
         /// IOException and leaves the stream unusable, as in .NET.
         /// </summary>
-        public override void Write(ReadOnlySpan<byte> buffer)
+        public override void Write(ReadOnlySpan<byte> buffer) => Send(s_write, buffer);
+
+        static readonly CatchAction<Output> s_write = static (ref Output o) => o.Stream.WriteData(o.Data);
+
+        void WriteData(ReadOnlySpan<byte> buffer)
         {
             CheckAuthenticated();
             if (_sentClose)
@@ -545,6 +579,14 @@ namespace System.Net.Security
         /// <summary>Sends close_notify: the server's reads end, and writing after it throws.</summary>
         public virtual Task ShutdownAsync()
         {
+            Send(s_shutdown);
+            return Task.CompletedTask;
+        }
+
+        static readonly CatchAction<Output> s_shutdown = static (ref Output o) => o.Stream.Shutdown();
+
+        void Shutdown()
+        {
             CheckAuthenticated();
             if (!_sentClose)
             {
@@ -552,7 +594,6 @@ namespace System.Net.Security
                 if (!Records.SendAlert(TlsAlert.CloseNotify))
                     WriteFailed();
             }
-            return Task.CompletedTask;
         }
 
         protected override void Dispose(bool disposing)

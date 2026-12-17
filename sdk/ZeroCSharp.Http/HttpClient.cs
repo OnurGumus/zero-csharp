@@ -1,6 +1,7 @@
 using System;
-using System.IO;
 using System.Buffers;
+using System.Collections.Generic;
+using System.IO;
 using System.IO.Pipelines;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
@@ -8,6 +9,8 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace System.Net.Http;
+
+public enum HttpCompletionOption { ResponseContentRead, ResponseHeadersRead }
 
 public sealed class HttpClient : IDisposable
 {
@@ -52,7 +55,7 @@ public sealed class HttpClient : IDisposable
     {
         if (OperatingSystem.IsWasi())
         {
-            response = SendCore(request);
+            response = SendCore(request, null);
             error = response == null ? FetchError : null;
             return response != null;
         }
@@ -62,9 +65,18 @@ public sealed class HttpClient : IDisposable
     }
 
     public HttpResponseMessage Send(HttpRequestMessage request) =>
-        SendCore(request) ?? throw new HttpRequestException(FetchError);
+        SendCore(request, null) ?? throw new HttpRequestException(FetchError);
 
-    HttpResponseMessage SendCore(HttpRequestMessage request)
+    public HttpResponseMessage Send(HttpRequestMessage request, HttpCompletionOption completionOption)
+    {
+        if (completionOption == HttpCompletionOption.ResponseContentRead) return Send(request);
+        if (completionOption != HttpCompletionOption.ResponseHeadersRead)
+            throw new ArgumentOutOfRangeException(nameof(completionOption));
+        if (OperatingSystem.IsWasi()) return Send(request);
+        return SendCore(request, new StreamingContent(_handler, (int)_limit));
+    }
+
+    HttpResponseMessage SendCore(HttpRequestMessage request, StreamLease lease)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(HttpClient));
         ArgumentNullException.ThrowIfNull(request);
@@ -91,7 +103,7 @@ public sealed class HttpClient : IDisposable
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ||
             OperatingSystem.IsWindows() || OperatingSystem.IsAndroid())
         {
-            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout),
+            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout, lease),
                 out HttpResponseMessage response);
             if (failure == null) return response;
             if (failure is Sockets.SocketException or IOException)
@@ -107,18 +119,48 @@ public sealed class HttpClient : IDisposable
     public byte[] GetByteArray(string requestUri) =>
         Get(requestUri).EnsureSuccessStatusCode().Content.Bytes;
 
-    public Stream GetStream(string requestUri) =>
-        Get(requestUri).EnsureSuccessStatusCode().Content.ReadAsStream();
+    public Stream GetStream(string requestUri)
+    {
+        var response = Get(requestUri, HttpCompletionOption.ResponseHeadersRead);
+        if (!response.IsSuccessStatusCode)
+        {
+            response.Dispose();
+            response.EnsureSuccessStatusCode();
+        }
+        return response.Content.ReadAsStream();
+    }
+
+    // A new fiber starts with its own allocator. Responses, stream leases
+    // and buffered results belong to the request scope that awaits them.
+    internal static Task<T> RunInCallerScope<T>(Func<T> work)
+    {
+        var home = CollectionHome.Here();
+        return Task.Run(() =>
+        {
+            using var scope = home.Enter();
+            return work();
+        });
+    }
 
     public Task<Stream> GetStreamAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetStream(requestUri)) : Task.Run(() => GetStream(requestUri));
+        OperatingSystem.IsWasi() ? Task.FromResult(GetStream(requestUri)) : RunInCallerScope(() => GetStream(requestUri));
 
     public HttpResponseMessage Get(string requestUri) => Send(new HttpRequestMessage(HttpMethod.Get, requestUri));
 
+    public HttpResponseMessage Get(string requestUri, HttpCompletionOption completionOption) =>
+        Send(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
+
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(Send(request)) : Task.Run(() => Send(request));
+        SendAsync(request, HttpCompletionOption.ResponseContentRead);
+
+    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption) =>
+        OperatingSystem.IsWasi() ? Task.FromResult(Send(request, completionOption)) :
+            RunInCallerScope(() => Send(request, completionOption));
 
     public Task<HttpResponseMessage> GetAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri));
+
+    public Task<HttpResponseMessage> GetAsync(string requestUri, HttpCompletionOption completionOption) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
 
     public Task<HttpResponseMessage> DeleteAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Delete, requestUri));
 
@@ -129,10 +171,10 @@ public sealed class HttpClient : IDisposable
         SendAsync(new HttpRequestMessage(HttpMethod.Put, requestUri) { Content = content });
 
     public Task<string> GetStringAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetString(requestUri)) : Task.Run(() => GetString(requestUri));
+        OperatingSystem.IsWasi() ? Task.FromResult(GetString(requestUri)) : RunInCallerScope(() => GetString(requestUri));
 
     public Task<byte[]> GetByteArrayAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetByteArray(requestUri)) : Task.Run(() => GetByteArray(requestUri));
+        OperatingSystem.IsWasi() ? Task.FromResult(GetByteArray(requestUri)) : RunInCallerScope(() => GetByteArray(requestUri));
 
     public void Dispose()
     {

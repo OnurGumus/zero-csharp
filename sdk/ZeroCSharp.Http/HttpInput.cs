@@ -14,6 +14,9 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     protected int Budget { get; private set; } = limit;
     int _pending = ChunkSize.NeedSize;
 
+    // A streamed response budgets each chunk independently. Request bodies
+    // and buffered responses still charge the sum of the decoded sizes.
+    protected bool Streaming { get; set; }
     internal bool Finished => _pending == ChunkSize.Done;
     protected abstract Exception Invalid();
     protected abstract Exception Incomplete();
@@ -55,10 +58,6 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
         if (_metadata < 0) throw Invalid();
     }
 
-    static bool Token(byte c) =>
-        (uint)(c - '0') < 10 || (uint)((c | 32) - 'a') < 26 ||
-        "!#$%&'*+-.^_`|~"u8.IndexOf(c) >= 0;
-
     static void Space(ReadOnlySpan<byte> line, ref int at)
     {
         while (at < line.Length && line[at] is 32 or 9) at++;
@@ -67,14 +66,15 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     void Name(ReadOnlySpan<byte> line, ref int at)
     {
         int start = at;
-        while (at < line.Length && Token(line[at])) at++;
+        while (at < line.Length && HttpToken.Allowed(line[at])) at++;
         if (start == at) throw Invalid();
     }
 
     // Ignore extensions only after checking token and quoted-string syntax.
     void Extensions(ReadOnlySpan<byte> line, int at)
     {
-        Charge(line.Length - at);
+        // Line() bounds each extension line even on an unending stream.
+        if (!Streaming) Charge(line.Length - at);
         while (at < line.Length)
         {
             Space(line, ref at);
@@ -109,7 +109,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
             int digit = c >= '0' && c <= '9' ? c - '0' :
                 (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
             if (digit < 0) break;
-            n = ChunkSize.AppendChunkDigit(n, digit, Budget);
+            n = ChunkSize.AppendChunkDigit(n, digit, Streaming ? int.MaxValue : Budget);
             if (n < 0) throw TooLarge();
             at++;
         }
@@ -163,7 +163,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
                 _pending = ChunkSize.Done;
                 return false;
             }
-            Budget = ChunkSize.Reserve(Budget, size);
+            if (!Streaming) Budget = ChunkSize.Reserve(Budget, size);
             if (Budget < 0) throw TooLarge();
             _pending = size;
         }

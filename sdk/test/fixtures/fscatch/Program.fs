@@ -40,6 +40,15 @@ let e = Catch.Run(fun () -> raise (InvalidOperationException "direct"))
 check (not (isNull e) && e.Message = "direct") "Catch.Run: the exception"
 check (isNull (Catch.Run(fun () -> ()))) "Catch.Run: null when nothing is raised"
 
+let rejectsBinary (parse: string -> int) (s: string) =
+    match Catch.result (fun () -> parse s) with
+    | Error (:? FormatException) -> true
+    | _ -> false
+
+check (rejectsBinary int "0b101\000" && rejectsBinary Checked.int32 "-0B1_01\000"
+       && int "0B1_01" = 5 && Checked.int "0b11111111111111111111111111111111" = -1)
+    "binary integers reject trailing NULs"
+
 // The implicit rethrow in a typed handler must link. Even a matching
 // handler is skipped on the way to Catch.Run in zero mode.
 let typedHandler n =

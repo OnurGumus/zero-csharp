@@ -12,13 +12,14 @@ namespace Microsoft.AspNetCore.Http;
 /// <summary>Request data is valid until the handler returns.</summary>
 public sealed class HttpContext
 {
-    internal HttpContext(HttpRequest request, NetworkStream stream)
+    internal HttpContext(HttpRequest request, Http11.Connection connection)
     {
         Request = request;
-        Response = new HttpResponse(this, stream);
+        Response = new HttpResponse(this, connection);
     }
     public HttpRequest Request { get; }
     public HttpResponse Response { get; }
+    public WebSocketManager WebSockets => new(this);
 }
 
 public sealed class HttpRequest : IHasCollectionHome
@@ -98,12 +99,12 @@ public sealed class HttpResponse : IHasCollectionHome
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
     readonly HttpContext _context;
-    readonly NetworkStream _stream;
+    internal readonly Http11.Connection Connection;
     PipeWriter _writer;
-    internal HttpResponse(HttpContext context, NetworkStream stream)
+    internal HttpResponse(HttpContext context, Http11.Connection connection)
     {
         _context = context;
-        _stream = stream;
+        Connection = connection;
     }
 
     public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -115,15 +116,28 @@ public sealed class HttpResponse : IHasCollectionHome
         get
         {
             if (_writer != null) return _writer;
+            if (HasStarted) throw new InvalidOperationException("Response already started.");
             using var home = _home.Enter();
-            return _writer = PipeWriter.Create(new ResponseBody(_context, _stream));
+            return _writer = PipeWriter.Create(new ResponseBody(_context, Connection.Stream));
         }
     }
+
+    // Send headers even when the event source has no first item yet.
+    internal Stream StartStream()
+    {
+        if (!CanStart) throw new InvalidOperationException("Response already in use.");
+        var body = new ResponseBody(_context, Connection.Stream);
+        body.Write(ReadOnlySpan<byte>.Empty);
+        return body;
+    }
+
+    internal CollectionHome Home => _home;
+    internal bool CanStart => !HasStarted && _writer == null;
     internal bool Chunked;
     internal void Finish()
     {
         _writer?.Complete();
-        if (Chunked) _stream.Write("0\r\n\r\n"u8);
+        if (Chunked) Connection.Stream.Write("0\r\n\r\n"u8);
     }
 
     sealed class ResponseBody(HttpContext context, NetworkStream stream) : BodyStream
@@ -162,7 +176,12 @@ public interface IResult
     byte[] Content { get; }
 }
 
-public static class Results
+internal interface IStreamingResult : IResult
+{
+    void Execute(HttpContext context);
+}
+
+public static partial class Results
 {
     sealed class Reply(int status, string type, byte[] content) : IResult
     {

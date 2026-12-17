@@ -8,8 +8,8 @@ using System.Text;
 
 namespace System.Net.Http;
 
-// The socket, TLS state and pipe segments live together. Neither the
-// request nor the returned response may refer to this arena.
+// The socket, TLS state and pipe segments live together. A streamed
+// response holds an exclusive lease until the end of the body or disposal.
 internal sealed class HttpConnection
 {
     readonly Arena _arena;
@@ -25,7 +25,9 @@ internal sealed class HttpConnection
 
     internal readonly long Created = Clock.Monotonic / 100;
     internal long Returned;
-    internal bool Reusable { get; private set; }
+    internal bool Healthy => _network.Error == SocketError.Success;
+    internal bool Drained => !_input.TryRead(out _);
+    internal void Abort() => _client.Client.Close();
 
     HttpConnection(Arena arena, Endpoint endpoint)
     {
@@ -168,9 +170,8 @@ internal sealed class HttpConnection
     }
 
     internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, int timeout)
+        byte[] body, int limit, int timeout, StreamLease lease, out bool reusable)
     {
-        Reusable = false;
         _client.SendTimeout = _client.ReceiveTimeout = timeout;
         string length = body != null || method == "POST" || method == "PUT" || method == "PATCH"
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
@@ -200,9 +201,10 @@ internal sealed class HttpConnection
         }
         Flush();
         var parser = new ResponseReader(_input, limit, _line);
-        HttpResponseMessage response = parser.Read(method);
+        HttpResponseMessage response = parser.Read(method, lease, this);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
-        Reusable = parser.CanReuse && !_input.TryRead(out _);
+        reusable = parser.CanReuse;
+        if (response.Content == lease) _client.ReceiveTimeout = 0;
         return response;
     }
 }
@@ -304,7 +306,22 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
         return n;
     }
 
-    internal HttpResponseMessage Read(string method)
+    long _remaining;
+    bool _chunked;
+    internal bool Complete => _chunked ? Finished : _remaining == 0;
+
+    internal int ReadBody(Span<byte> destination)
+    {
+        if (_chunked) return ReadChunk(destination);
+        int size = ChunkSize.ReadSize(_remaining, destination.Length);
+        int count = Data(destination.Slice(0, size), allowEof: _remaining < 0);
+        if (_remaining >= 0) _remaining -= count;
+        else if (count == 0) _remaining = 0;
+        return count;
+    }
+
+    internal HttpResponseMessage Read(string method, StreamLease lease = null,
+        HttpConnection connection = null)
     {
         bool keep = method != "CONNECT";
         for (;;)
@@ -355,10 +372,22 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
             }
             if (code < 200) continue;
             bool noBody = method == "HEAD" || code == 204 || code == 304;
-            byte[] body = noBody ? Array.Empty<byte>() : Body(length, chunked);
             CanReuse = PoolBounds.Reusable(keep, noBody, length >= 0, chunked,
                 code != 204 || (length < 0 && !chunked));
-            result.Content = new ByteArrayContent(body) { Headers = contentHeaders };
+            if (lease != null && !noBody && length != 0)
+            {
+                _remaining = length;
+                _chunked = chunked;
+                Streaming = true;
+                lease.Attach(connection, this);
+                lease.Headers = contentHeaders;
+                result.Content = lease;
+            }
+            else
+            {
+                byte[] body = noBody ? Array.Empty<byte>() : Body(length, chunked);
+                result.Content = new ByteArrayContent(body) { Headers = contentHeaders };
+            }
             return result;
         }
     }

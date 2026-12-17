@@ -146,6 +146,184 @@ The server sends the final zero chunk only after the handler succeeds.
 A later error closes the connection. On a nonpersistent connection the
 end of the stream marks the end of the body.
 
+## Stream server-sent events
+
+Use server-sent events (SSE) to push progress or notifications to a browser
+over one HTTP response. For two-way messages, see
+[WebSockets](#exchange-websocket-messages).
+
+Build `ZeroCSharp.HttpServer` from this checkout. Import
+`System.Threading.Channels` and `System.Net.ServerSentEvents`. This example
+sends one named event and finishes. The channel belongs to this request.
+
+<!-- sample: sdk/test/fixtures/sse/Program.cs sse -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/events", () =>
+{
+    var updates = Channel.CreateBounded<SseItem<string>>(1);
+    updates.Writer.TryWrite(new SseItem<string>("ready", "progress")
+    {
+        EventId = "1",
+        ReconnectionInterval = TimeSpan.FromSeconds(1)
+    });
+    updates.Writer.Complete();
+    return Results.ServerSentEvents(updates.Reader.ReadAllAsync());
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs sse -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/events", fun () ->
+    let updates = Channel.CreateBounded<SseItem<string>>(1)
+    let item = SseItem<string>("ready", "progress",
+                               EventId = "1",
+                               ReconnectionInterval =
+                                   Nullable(TimeSpan.FromSeconds(1.0)))
+    updates.Writer.TryWrite(item) |> ignore
+    updates.Writer.Complete()
+    Results.ServerSentEvents(updates.Reader.ReadAllAsync()))
+|> ignore
+```
+
+From a page on the same origin, listen for the named event. Close the
+subscription after the expected message so the browser won't reconnect.
+
+```javascript
+const events = new EventSource("/events");
+events.addEventListener("progress", event => {
+    console.log(event.lastEventId, event.data);
+    events.close();
+});
+```
+
+For a live feed, return the result while another fiber supplies the channel.
+Complete the writer when the feed ends. Use a separate bounded channel for
+each subscriber when broadcasting. Readers sharing one channel take turns
+consuming items. Keep each item alive until the server has written it.
+
+`Results.ServerSentEvents` accepts an `IAsyncEnumerable<string>` with an
+optional event type, or an `IAsyncEnumerable<SseItem<string>>` for per-event
+metadata. The server sends `text/event-stream` headers immediately and flushes
+each event as UTF-8. Data can span lines. Event types and IDs cannot contain
+CR or LF. A retry interval sets the browser's reconnect delay in milliseconds.
+For replay, read `Last-Event-ID` from `ctx.Request.Headers` and choose which
+items to send. The server keeps no event history.
+
+Each open stream occupies one worker. A disconnect or `app.Stop()` signals
+the cancellation token passed to the async enumerator. A custom source must
+honor that token while waiting. Channel readers do this automatically.
+For manual testing use `curl -N http://127.0.0.1:5080/events`. A native
+client can [read the feed](../libraries/optional-libraries.html#read-server-sent-events)
+with `GetStreamAsync` and `SseParser` from `ZeroCSharp.Http`.
+
+## Exchange WebSocket messages
+
+For two-way communication over a single connection, use the server package
+built from this checkout. Import `System.Net.WebSockets` and register a GET
+route before starting the app. This endpoint echoes text and binary messages
+using one receive buffer, even when a message spans several frames.
+
+<!-- sample: sdk/test/fixtures/websocket/Program.cs websocket -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/ws", async ctx =>
+{
+    if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
+    var offers = ctx.WebSockets.WebSocketRequestedProtocols;
+    string selected = offers.Contains("echo.v1") ? "echo.v1" : null;
+    using var socket = await ctx.WebSockets.AcceptWebSocketAsync(selected);
+    var buffer = new byte[1023];
+    while (true)
+    {
+        var part = await socket.ReceiveAsync(buffer);
+        if (part.MessageType == WebSocketMessageType.Close) break;
+        await socket.SendAsync(buffer.AsMemory(0, part.Count),
+            part.MessageType, part.EndOfMessage);
+    }
+    return Results.Ok();
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs websocket -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.MapGet("/ws", fun (ctx: HttpContext) ->
+    if not ctx.WebSockets.IsWebSocketRequest then Results.BadRequest()
+    else
+        let offers = ctx.WebSockets.WebSocketRequestedProtocols
+        let selected = if offers.Contains("echo.v1") then "echo.v1" else null
+        use socket = ctx.WebSockets.AcceptWebSocketAsync(selected).Result
+        let buffer = Array.zeroCreate<byte> 1023
+        let mutable reading = true
+        while reading do
+            let part = socket.ReceiveAsync(Memory<byte>(buffer)).Result
+            if part.MessageType = WebSocketMessageType.Close then
+                reading <- false
+            else
+                let data = ReadOnlyMemory<byte>(buffer, 0, part.Count)
+                socket.SendAsync(data, part.MessageType, part.EndOfMessage)
+                    .GetAwaiter().GetResult()
+        Results.Ok())
+|> ignore
+```
+
+Connect to `ws://127.0.0.1:5080/ws` with a
+[native WebSocket client](../libraries/optional-libraries.html#connect-to-a-websocket)
+or a browser that supports WebSocket version 13. The upgrade
+requires an HTTP/1.1 GET without a body. Check any application requirements,
+including allowed browser origins, before calling `AcceptWebSocketAsync`.
+Accepting sends the 101 response. From then on use the socket exclusively.
+The server does not negotiate compression.
+
+The example accepts `echo.v1` when offered. The names `echo.v1` and `echo.v2`
+are examples of application protocols. `WebSocketRequestedProtocols` lists
+the client's offers in preference order. Pass one exact name to
+`AcceptWebSocketAsync` to select it, or pass `null` to omit the selection.
+An unoffered name fails the handshake with HTTP 400. If the application
+requires a particular protocol, return `Results.BadRequest()` when it is
+absent. After the upgrade, `socket.SubProtocol` holds the agreed name or
+`null`. You can combine selection and heartbeat checks with
+`AcceptWebSocketAsync("echo.v1", keepAliveMilliseconds: 5000)`.
+
+A receive can return part of a frame. Only the first `Count` bytes belong to
+this read. Use `EndOfMessage` to find the message boundary. A UTF-8 character
+can span reads. If you assemble whole messages, enforce your own size limit.
+`MaxRequestBodySize` applies only to HTTP.
+
+### Send while waiting for a message
+
+Start `ReceiveAsync`, keep the returned value, send a message with a separate
+buffer, then await the receive. One send and one receive can be in flight
+together on the server's cooperative scheduler. A second operation in the
+same direction throws. Keep each buffer alive and untouched until that
+operation finishes. Consume each returned `ValueTask` once.
+
+Use `CloseOutputAsync` to initiate a close while a receive is pending.
+Keep receiving until the peer replies. With no pending receive, `CloseAsync`
+handles both steps. A peer's close gets an automatic reply. The server
+serializes control frames with application writes. Returning from the
+handler ends the connection.
+
+### Detect disconnects and shut down
+
+Keep a receive pending to process pings, pongs and close frames. To check a
+quiet peer, pass a positive interval to `AcceptWebSocketAsync`, for example
+`AcceptWebSocketAsync(5000)`. The server sends a numbered ping each interval.
+A missing matching pong by the next tick aborts the socket. The default
+interval is zero, which disables pings. Choose an interval shorter than
+`IoTimeoutMilliseconds`, which limits each incoming frame and each write.
+
+A token canceled before a send or receive starts leaves the socket usable.
+Canceling an in-flight operation aborts the connection because part of the
+frame may already have crossed the wire. `Abort()` interrupts I/O immediately.
+
+Each connection occupies one worker until its handler returns. `app.Stop()`
+stops accepting connections, sends close code 1001 to open WebSockets and
+gives peers one second to reply before aborting their sockets. Handlers
+waiting for unrelated application work still need to finish that work.
+
 ## Reuse a connection
 
 HTTP/1.1 keeps the connection open by default. Send `Connection: close`
@@ -174,12 +352,14 @@ context, its strings, or a deserialized object in a field or background task
 would leave a dangling reference. Copy any data you need to keep into
 longer-lived storage.
 
-Set these properties before starting the listener.
+The server starts one worker and grows the pool on demand. Workers reuse
+their arenas until shutdown. Size the pool for the memory and file descriptors
+available on the host. Set these properties before starting the listener.
 
 | Property | Default | Meaning |
 |---|---|---|
 | `StreamRequestBodies` | false | Dispatch after headers and read the body on demand |
-| `MaxConcurrentRequests` | 4 | Number of workers, from 1 to 64 |
+| `MaxConcurrentRequests` | 4 | Maximum workers, from 1 to 4096 |
 | `MaxRequestBodySize` | 1 MiB | Maximum decoded body size in bytes, from 0 to 16 MiB |
 | `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 
@@ -187,8 +367,10 @@ The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
 with `/`. For uploads send either `Content-Length` or, on HTTP/1.1,
 `Transfer-Encoding: chunked`. HTTP/1.1 requires a single `Host` field with an ASCII name or
 bracketed IPv6 address and an optional decimal port from 0 to 65535.
-The server rejects duplicate headers, conflicting framing, transfer
-codings other than chunked and `Expect`. The request line and up to 100 header fields must fit in 16 KiB.
+The server combines repeated `Sec-WebSocket-Protocol` offers in wire order.
+It rejects other duplicate headers, conflicting framing, transfer codings
+other than chunked and `Expect`. The request line and up to 100 header fields
+must fit in 16 KiB.
 An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.

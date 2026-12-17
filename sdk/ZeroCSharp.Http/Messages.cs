@@ -29,11 +29,12 @@ namespace System.Net.Http.Headers
 
         readonly Dictionary<string, List<string>> _fields = new(StringComparer.OrdinalIgnoreCase);
 
+        [NoAlloc, NoLock]
         internal static bool Token(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
             foreach (char c in text)
-                if (!char.IsAsciiLetterOrDigit(c) && "!#$%&'*+-.^_`|~".IndexOf(c) < 0) return false;
+                if (!HttpToken.Allowed(c)) return false;
             return true;
         }
 
@@ -130,16 +131,17 @@ namespace System.Net.Http
 
     public abstract class HttpContent : IDisposable
     {
-        internal readonly byte[] Bytes;
-        public HttpHeaders Headers { get; internal init; } = new();
+        internal virtual byte[] Bytes { get; }
+        public HttpHeaders Headers { get; internal set; } = new();
+        internal HttpContent() { }
         internal HttpContent(byte[] bytes) => Bytes = bytes ?? throw new ArgumentNullException(nameof(bytes));
         public string ReadAsString() => Encoding.UTF8.GetString(Bytes);
         public byte[] ReadAsByteArray() => Bytes.AsSpan().ToArray();
-        public Stream ReadAsStream() => new MemoryStream(Bytes, false);
-        public Task<string> ReadAsStringAsync() => Task.FromResult(ReadAsString());
-        public Task<byte[]> ReadAsByteArrayAsync() => Task.FromResult(ReadAsByteArray());
+        public virtual Stream ReadAsStream() => new MemoryStream(Bytes, false);
+        public virtual Task<string> ReadAsStringAsync() => Task.FromResult(ReadAsString());
+        public virtual Task<byte[]> ReadAsByteArrayAsync() => Task.FromResult(ReadAsByteArray());
         public Task<Stream> ReadAsStreamAsync() => Task.FromResult(ReadAsStream());
-        public void Dispose() { }
+        public virtual void Dispose() { }
     }
 
     public class ByteArrayContent(byte[] content) : HttpContent(content);

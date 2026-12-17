@@ -1,7 +1,11 @@
 using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Channels;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 #if PAGE
@@ -134,6 +138,176 @@ static class Program
     static void Closed(NetworkStream stream)
     {
         Check(stream.ReadByte() == -1 && stream.Error == SocketError.Success, "expected client close");
+    }
+
+    static void ServeStreams(TcpListener listener, Channel<bool> resume)
+    {
+        const string chunks = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        using (var peer = listener.AcceptTcpClient())
+        {
+            var wire = peer.GetStream();
+            Respond(wire, "GET /fixed", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab");
+            resume.Reader.Read(out _);
+            wire.Write("cde"u8);
+            Respond(wire, "GET /chunks", chunks + "2;key=x\r\nab");
+            resume.Reader.Read(out _);
+            wire.Write("\r\n3\r\ncde\r\n0\r\nX-End: 1\r\n\r\n"u8);
+            // Each extension fits one line, but together they exceed 64 KiB.
+            Respond(wire, "GET /extensions", chunks);
+            var chunk = Encoding.ASCII.GetBytes("1;x=" + new string('y', 4096) + "\r\na\r\n");
+            for (int i = 0; i < 16; i++) wire.Write(chunk);
+            wire.Write("0\r\nX-End: 1\r\n\r\n"u8);
+            Respond(wire, "HEAD /head-stream", "HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n");
+            for (int i = 0; i < 3; i++)
+            {
+                Respond(wire, "GET /scoped-response", Ok);
+                Respond(wire, "GET /scoped-stream", Ok);
+            }
+            Respond(wire, "GET /buffer", Ok);
+            Respond(wire, "GET /limit", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc");
+            Respond(wire, "GET /large", "HTTP/1.1 200 OK\r\nContent-Length: 16777216\r\n\r\n");
+            var block = new byte[4096];
+            for (int i = 0; i < 4096; i++) wire.Write(block);
+            Respond(wire, "GET /abandon", "HTTP/1.1 200 OK\r\nContent-Length: 4294967296\r\n\r\nx");
+            Closed(wire);
+        }
+        using (var peer = listener.AcceptTcpClient())
+            Respond(peer.GetStream(), "GET /eof", "HTTP/1.0 200 OK\r\n\r\nhello");
+        using (var peer = listener.AcceptTcpClient())
+            Respond(peer.GetStream(), "GET /short", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na");
+        using (var peer = listener.AcceptTcpClient())
+            Respond(peer.GetStream(), "GET /bad", chunks + "1\r\na\r\n0\r\nbad\r\n\r\n");
+        using (var peer = listener.AcceptTcpClient())
+        {
+            Respond(peer.GetStream(), "GET /status", "HTTP/1.1 404 Missing\r\nContent-Length: 3\r\n\r\n");
+            Closed(peer.GetStream());
+        }
+        foreach (var path in new[] { "/cancel", "/dispose" })
+        {
+            using var peer = listener.AcceptTcpClient();
+            Respond(peer.GetStream(), "GET " + path, chunks);
+            Closed(peer.GetStream());
+        }
+    }
+
+    static void ReadLarge(Stream stream)
+    {
+        var block = new byte[8192];
+        int total = 0;
+        var scratch = Arena.Create();
+        unsafe
+        {
+            // SAFETY: no references to the temporary read scope may escape.
+            using (scratch.OpenObjectScope())
+            {
+                int n;
+                while ((n = stream.Read(block)) > 0) total += n;
+                Console.WriteLine("16 MiB read scratch bytes: " + scratch.Used);
+                Check(scratch.Used < 1024 * 1024, "stream memory");
+            }
+            scratch.Destroy();
+        }
+        Check(total == 16777216, "large body");
+    }
+
+    static bool InScope(Arena arena, object value)
+    {
+        // SAFETY: compare the address without dereferencing it.
+        unsafe { return arena.IsLive((void*)Unsafe.As<object, nint>(ref value)); }
+    }
+
+    static void ScopedDownloads(HttpClient client, string url)
+    {
+        var arena = Arena.Create();
+        unsafe
+        {
+            // SAFETY: only the pooled connection outlives each request.
+            for (int i = 0; i < 3; i++)
+            {
+                using (arena.OpenObjectScope())
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, url + "/scoped-response");
+                    using var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).Result;
+                    var body = response.Content.ReadAsByteArrayAsync().Result;
+                    Check(InScope(arena, response) && InScope(arena, response.Content) &&
+                        InScope(arena, body) && body.AsSpan().SequenceEqual("ok"u8), "response allocator");
+                }
+                using (arena.OpenObjectScope())
+                {
+                    using var stream = client.GetStreamAsync(url + "/scoped-stream").Result;
+                    Check(InScope(arena, stream) && stream.ReadByte() == 'o' && stream.ReadByte() == 'k'
+                        && stream.ReadByte() == -1, "stream allocator");
+                }
+            }
+            arena.Destroy();
+        }
+    }
+
+    static async Task Streaming(TcpListener listener, string url)
+    {
+        var resume = Channel.CreateBounded<bool>(1);
+        var peer = Task.Run(() => ServeStreams(listener, resume));
+        using var client = new HttpClient { MaxResponseContentBufferSize = 2 };
+        var buffer = new byte[16];
+        using (var response = await client.GetAsync(url + "/fixed", HttpCompletionOption.ResponseHeadersRead))
+        using (var body = await response.Content.ReadAsStreamAsync())
+        {
+            Check(!body.CanSeek && body.Read(Span<byte>.Empty) == 0, "stream properties");
+            body.ReadExactly(buffer.AsSpan(0, 2));
+            resume.Writer.Write(true);
+            body.ReadExactly(buffer.AsSpan(2, 3));
+            Check(body.ReadByte() == -1 && buffer.AsSpan(0, 5).SequenceEqual("abcde"u8), "fixed stream");
+        }
+        using (var body = await client.GetStreamAsync(url + "/chunks"))
+        {
+            await body.ReadExactlyAsync(buffer.AsMemory(0, 2));
+            resume.Writer.Write(true);
+            await body.ReadExactlyAsync(buffer.AsMemory(2, 3));
+            Check(await body.ReadAsync(buffer) == 0 && buffer.AsSpan(0, 5).SequenceEqual("abcde"u8), "chunk stream");
+        }
+        using (var body = await client.GetStreamAsync(url + "/extensions"))
+        {
+            body.ReadExactly(buffer);
+            Check(buffer.AsSpan().SequenceEqual("aaaaaaaaaaaaaaaa"u8) && body.ReadByte() == -1,
+                "streamed chunk extensions");
+        }
+        using (var head = new HttpRequestMessage(HttpMethod.Head, url + "/head-stream"))
+        using (var reply = await client.SendAsync(head, HttpCompletionOption.ResponseHeadersRead))
+            Check(reply.Content.ReadAsStream().ReadByte() == -1, "streaming HEAD");
+        ScopedDownloads(client, url);
+        using (var response = client.Get(url + "/buffer", HttpCompletionOption.ResponseHeadersRead))
+            Check(await response.Content.ReadAsStringAsync() == "ok" && response.Content.ReadAsString() == "ok", "buffer on demand");
+        using (var response = client.Get(url + "/limit", HttpCompletionOption.ResponseHeadersRead))
+            Check(Catch.Run(() => response.Content.ReadAsByteArray()) is HttpRequestException, "buffer limit");
+        using (var body = client.GetStream(url + "/large")) ReadLarge(body);
+        using (var body = client.GetStream(url + "/abandon")) Check(body.ReadByte() == 'x', "large length");
+        using (var body = client.GetStream(url + "/eof"))
+        {
+            body.ReadExactly(buffer.AsSpan(0, 5));
+            Check(body.ReadByte() == -1 && buffer.AsSpan(0, 5).SequenceEqual("hello"u8), "EOF stream");
+        }
+        foreach (var path in new[] { "/short", "/bad" })
+        {
+            using var body = client.GetStream(url + path);
+            Check(body.ReadByte() == 'a' && Catch.Run(() => body.ReadByte()) is IOException, path);
+        }
+        Check(Catch.Run(() => client.GetStream(url + "/status")) is HttpRequestException, "stream status");
+        using (var body = client.GetStream(url + "/cancel"))
+        using (var stop = new CancellationTokenSource())
+        {
+            var pending = body.ReadAsync(buffer, stop.Token).AsTask();
+            await Task.Delay(10);
+            stop.Cancel();
+            Check(Catch.Run(() => pending.Wait()) is OperationCanceledException, "cancel read");
+        }
+        using (var response = client.Get(url + "/dispose", HttpCompletionOption.ResponseHeadersRead))
+        {
+            var pending = response.Content.ReadAsStream().ReadAsync(buffer).AsTask();
+            await Task.Delay(10);
+            response.Dispose();
+            Check(Catch.Run(() => pending.Wait()) is ObjectDisposedException, "dispose read");
+        }
+        await peer;
     }
 
     static void ServePool(TcpListener first, TcpListener second)
@@ -372,6 +546,12 @@ static class Program
             ScopedRequest(client, args[1]);
             Console.WriteLine("first complete");
             Console.ReadLine();
+            using (var body = await client.GetStreamAsync(args[1] + "/stream"))
+            {
+                Check(body.ReadByte() == 'a', "TLS first chunk");
+                Console.WriteLine("first chunk");
+                Check(body.ReadByte() == 'b' && body.ReadByte() == -1, "TLS second chunk");
+            }
             ScopedRequest(client, args[1]);
             Console.WriteLine("second complete");
             Console.ReadLine();
@@ -425,6 +605,7 @@ static class Program
         Check(Catch.Run(() => client.GetAsync(secure).Wait()) is HttpRequestException, "TLS failure");
         Check(await client.GetStringAsync(url + "/after") == "ok", "after TLS failure");
         server.Wait();
+        await Streaming(listener, url);
         await Pool(listener, url);
         await Expiry(listener, url);
         await LargeHeaders(listener, url);

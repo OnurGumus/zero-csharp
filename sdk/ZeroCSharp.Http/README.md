@@ -16,11 +16,10 @@ Use `TrySend(request, out var response, out string error)` to handle a
 transport failure directly, especially on WebAssembly.
 
 Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. The package
-brings in `ZeroCSharp.Pipelines` to write
-requests and parse replies, including chunked responses. The body limit
-applies to the combined payload of all chunks. The client discards trailers.
-The timeout applies to socket reads and writes. There is no automatic
-redirection, cookie jar or decompression.
+brings in `ZeroCSharp.Pipelines` to write requests and parse replies,
+including chunked responses. For buffered responses the limit applies to
+the combined payload of all chunks. The client discards trailers. There
+is no automatic redirection, cookie jar or decompression.
 
 Reuse a client for requests to the same server. Its handler retains up to
 four idle connections across all origins. Each connection owns its buffers
@@ -48,6 +47,61 @@ The timeout covers Fetch, including reading the response. A plain WASI
 command has no Fetch host.
 
 Supply an escaped absolute HTTP(S) URL or, on a page, a root-relative path.
-Responses are buffered, including streams. The body limit defaults to
-16 MiB and is configurable through MaxResponseContentBufferSize. Text
-responses are decoded as UTF-8.
+The limit for a buffered body defaults to 16 MiB and is configurable
+through `MaxResponseContentBufferSize`. Text is decoded as UTF-8.
+Browser Fetch always buffers the response.
+
+## Native streaming and server-sent events
+
+Use `GetStreamAsync` for a large download or live feed. To inspect the
+status and headers, pass `HttpCompletionOption.ResponseHeadersRead` to
+`GetAsync` or `SendAsync` and open `response.Content.ReadAsStreamAsync()`.
+These calls return after the headers. Keep the request's allocation scope
+open until you dispose the response or stream. For repeated downloads or
+reconnections, open a fresh scope per request. Pass a cancellation token to
+`ReadAsync` to bound the body wait. Read through EOF for connection reuse.
+Disposing an unfinished response or canceling a pending read closes it.
+
+For server-sent events, import `System.Net.ServerSentEvents`.
+
+    using var client = new HttpClient();
+    using var stream = await client.GetStreamAsync(url);
+    var parser = SseParser.Create(stream);
+    await foreach (var item in parser.EnumerateAsync(token))
+        Console.WriteLine(item.EventType + " " + item.Data);
+
+Enumerate once, synchronously or asynchronously. Keep the stream alive
+through enumeration. Scope each item separately for long feeds. A line
+and the joined data of each event are each limited to 16 MiB of UTF-8.
+To reconnect, use `parser.ReconnectionInterval` and send a nonempty
+`parser.LastEventId` in the next request's `Last-Event-ID` header.
+
+## WebSocket client
+
+Use `System.Net.WebSockets.ClientWebSocket` to open a dedicated connection
+to an HTTP/1.1 WebSocket endpoint from a native program. Pass an escaped
+absolute URL. The `wss://` scheme uses the SDK's TLS 1.3 certificate and
+host name checks. The `ws://` scheme uses plain TCP.
+
+    using var socket = new ClientWebSocket();
+    await socket.ConnectAsync("ws://127.0.0.1:5080/ws", token);
+    byte[] text = Encoding.UTF8.GetBytes("hello");
+    await socket.SendAsync(text, WebSocketMessageType.Text, true, token);
+    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", token);
+
+For a service with subprotocols, call `socket.Options.AddSubProtocol` once
+per name in preference order before connecting. Names must be unique HTTP
+tokens. Check `socket.SubProtocol` after connecting. It is `null` when
+the server declines all offers. The client rejects an empty selection,
+more than one selection or a name it did not offer.
+
+One send and one receive can be pending together. Keep their buffers
+separate and keep each message scope open until its send completes.
+`ReceiveAsync` returns up to the supplied buffer length. Process
+`Count` bytes at a time until `EndOfMessage`. A receive also answers pings.
+On a peer close inspect `CloseStatus` and reply with `CloseOutputAsync`.
+
+Use a cancellation token to bound waits. Cancellation during an operation
+ends the connection. Dispose the client before releasing its scope and
+create a new one to reconnect. Redirects, extensions and browser
+WebSockets are unsupported.

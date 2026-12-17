@@ -34,9 +34,10 @@ request. Never keep a request object or its strings in a field or background tas
 This is a subset of ASP.NET Core Minimal APIs for native TCP targets. It
 serves plain HTTP/1.0 and HTTP/1.1. The server buffers bodies by default.
 Supply `Content-Length` or, on HTTP/1.1, `Transfer-Encoding: chunked`.
-The server rejects both fields together, duplicate headers, other transfer
+The server combines repeated `Sec-WebSocket-Protocol` offers in order.
+It rejects other duplicate headers, conflicting framing, other transfer
 codings and `Expect`. The request line and up to 100 fields
-must fit in 16 KiB. Defaults are four cooperative workers, a 1 MiB body limit
+must fit in 16 KiB. Defaults are up to four cooperative workers, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
 Each response write has its own timeout. Configure `MaxConcurrentRequests`,
 `MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS,
@@ -53,7 +54,7 @@ order. The deadline resets for each request and includes the idle wait.
 
 ## Streaming
 
-The server depends on `ZeroCSharp.Pipelines`. Set
+The server uses `ZeroCSharp.Pipelines` through `ZeroCSharp.Http`. Set
 `app.StreamRequestBodies = true` before starting to dispatch as soon as
 the headers are valid. Use either `Request.BodyReader` or `Request.Body`.
 The string and JSON helpers buffer the bytes left in `Body` on first use.
@@ -71,3 +72,69 @@ Set `Response.StatusCode` and `ContentType` before flushing
 chunked encoding and sends the final zero chunk on success. Otherwise
 closing the connection ends the body. Once streaming starts, the returned
 result cannot change the response and a later error closes the connection.
+
+## Server-sent events
+
+Push text updates to a browser's `EventSource` with
+`Results.ServerSentEvents`. Use `System.Threading.Channels` to supply a
+stream of strings and an optional event type.
+
+    app.MapGet("/events", () =>
+    {
+        var updates = Channel.CreateBounded<string>(1);
+        updates.Writer.TryWrite("ready");
+        updates.Writer.Complete();
+        return Results.ServerSentEvents(updates.Reader.ReadAllAsync(), "progress");
+    });
+
+For a long-lived feed, supply events from another fiber. Use one channel
+per subscriber for broadcasts. The server sends headers immediately and
+flushes each UTF-8 event. A disconnect or shutdown cancels the enumerator's
+token. Each subscription occupies one worker until its source finishes.
+If the client pipelines more than 16 KiB while the feed is open, the
+server ends the feed and processes the buffered requests in order.
+
+Use `System.Net.ServerSentEvents.SseItem<string>` for per-event names,
+`EventId` and `ReconnectionInterval`. To resume a feed, read the browser's
+`Last-Event-ID` request header and supply the appropriate events.
+
+## WebSockets
+
+For outgoing connections use `ClientWebSocket` from the `ZeroCSharp.Http`
+dependency. A client-only program can reference that package directly.
+
+For a bodyless HTTP/1.1 GET, check `ctx.WebSockets.IsWebSocketRequest` and
+call `await ctx.WebSockets.AcceptWebSocketAsync()` before using the response
+writer. Check allowed origins and other application requirements first.
+Use `System.Net.WebSockets` for the message types. The server supports
+version 13 text and binary messages, fragmentation, ping/pong and close.
+It does not negotiate extensions.
+
+To select a subprotocol, check `ctx.WebSockets.WebSocketRequestedProtocols`
+and pass one exact offered name to `AcceptWebSocketAsync`. For example,
+`AcceptWebSocketAsync("echo.v1")` selects `echo.v1` if offered and rejects
+the upgrade otherwise. Calling without a name accepts without selecting
+a protocol. Inspect `socket.SubProtocol` for the selected name or `null`.
+
+Use a nonempty buffer with `ReceiveAsync`. Process `Count` bytes at a time
+until `EndOfMessage`. During receives the server answers pings and echoes
+the peer's close. One send and one receive may run concurrently on the
+same scheduler. Use separate buffers and await each operation once.
+Keep the message scope open until the send completes. Canceling a send,
+receive or queued close aborts the socket.
+
+For heartbeat checks, keep receiving and pass an interval in milliseconds
+to `AcceptWebSocketAsync`. Use zero (the default) to disable checks, or a
+positive interval shorter than `IoTimeoutMilliseconds`. The peer has one
+full interval to return a matching pong after the server sends the ping.
+Time spent waiting behind another write does not count. The I/O timeout
+applies per incoming frame and per write. Applications buffering whole
+messages must set their own size limit.
+
+Call `CloseAsync` to initiate a close, or `CloseOutputAsync` when another
+operation is already receiving the reply. `Stop()` sends code 1001 and
+aborts sockets still waiting for a reply one second later.
+
+One worker stays with each socket until its handler returns. The pool grows
+on demand up to `MaxConcurrentRequests` (1 to 4096) and retains workers for
+reuse. Allow enough memory and file descriptors for that many connections.

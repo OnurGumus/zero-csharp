@@ -97,6 +97,8 @@ compiles.
 |---|---|---|
 | `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same, on fibers | [Use the network](../how-to/network/use-the-network.html) |
 | ASP.NET Core Minimal APIs | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html) | Native HTTP listener with explicit routes and JSON metadata |
+| `Results.ServerSentEvents` | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html#stream-server-sent-events) | Stream strings or `SseItem<string>` values over HTTP |
+| `ClientWebSocket` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#connect-to-a-websocket) | Native WebSockets with a string URL for `ws://` or `wss://` |
 | `HttpClient` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) | HTTP/1.1 over sockets or Fetch on a web page |
 | `System.IO.Compression` | [ZeroCSharp.Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) | DEFLATE, gzip, zlib and classic ZIP |
 | `Microsoft.Extensions.Configuration` | [ZeroCSharp.Configuration](../how-to/libraries/configuration.html) | Startup settings from memory, JSON, the environment and arguments |

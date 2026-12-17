@@ -5,7 +5,9 @@ using System.IO;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 
 namespace Microsoft.AspNetCore.Http;
@@ -13,16 +15,7 @@ namespace Microsoft.AspNetCore.Http;
 // One reader per connection. Each parse consumes exactly one message.
 internal static class Http11
 {
-    const int MaxHeaders = 16 * 1024;
-
-    [NoAlloc, NoLock]
-    internal static bool Token(string name)
-    {
-        if (string.IsNullOrEmpty(name)) return false;
-        foreach (char c in name)
-            if (!char.IsAsciiLetterOrDigit(c) && "!#$%&'*+-.^_`|~".IndexOf(c) < 0) return false;
-        return true;
-    }
+    internal const int MaxHeaders = 16 * 1024;
 
     [NoAlloc, NoLock]
     static bool FieldValue(string value)
@@ -66,7 +59,7 @@ internal static class Http11
     static HttpRequest RequestLine(string line, out bool requireHost)
     {
         string[] words = line.Split(' ', 3);
-        if (words.Length != 3 || !Token(words[0]) || !words[1].StartsWith('/'))
+        if (words.Length != 3 || !HttpHeaders.Token(words[0]) || !words[1].StartsWith('/'))
             throw new BadRequest(400);
         requireHost = words[2] == "HTTP/1.1";
         if (!requireHost && words[2] != "HTTP/1.0") throw new BadRequest(400);
@@ -124,13 +117,34 @@ internal static class Http11
 
     // NetworkStream's synchronous Read yields the worker fiber. The pipe
     // owns the blocks across requests, including any bytes read ahead.
-    internal sealed class Connection(NetworkStream stream, int timeout) : BodyStream
+    internal sealed class Connection : BodyStream, IWebSocketDeadline
     {
         readonly CollectionHome _home = CollectionHome.Here();
         byte[] _chunkLine;
         long _started;
         public override bool CanRead => true;
-        internal PipeReader Input { get; private set; }
+        readonly int _timeout;
+        internal readonly NetworkStream Stream;
+        internal readonly StreamReaderPipe Input;
+        internal bool ReadingHeaders, Stopping;
+        internal IWebSocketUpgrade Upgrade;
+        internal Action CancelStream;
+        internal int Timeout => _timeout;
+
+        internal void Stop()
+        {
+            Stopping = true;
+            if (ReadingHeaders) Stream.Socket.Close();
+            else if (Upgrade != null) Upgrade.Stop();
+            else CancelStream?.Invoke();
+        }
+
+        internal Connection(NetworkStream stream, int timeout)
+        {
+            Stream = stream;
+            _timeout = timeout;
+            Input = new StreamReaderPipe(this, new StreamPipeReaderOptions());
+        }
 
         // Fixed-length uploads never need a line buffer. The first chunked
         // request may run in a shorter-lived scope than the connection.
@@ -141,23 +155,22 @@ internal static class Http11
             return _chunkLine = new byte[HttpInput.MaxLine];
         }
 
-        internal void Open() => Input = PipeReader.Create(this);
-        internal void BeginRequest() => _started = Clock.Monotonic;
-        int Remaining() => RequestLimits.RemainingMilliseconds(
-            timeout, (Clock.Monotonic - _started) / 1_000_000);
+        public void BeginRequest() => _started = Clock.Monotonic;
+        public int Remaining() => RequestLimits.RemainingMilliseconds(
+            _timeout, (Clock.Monotonic - _started) / 1_000_000);
 
         public override int Read(Span<byte> buffer)
         {
             int remaining = Remaining();
             if (remaining == 0) throw new BadRequest(408);
-            stream.ReadTimeout = remaining;
-            int n = stream.Read(buffer);
+            Stream.ReadTimeout = remaining;
+            int n = Stream.Read(buffer);
             if (n != 0 && Remaining() == 0) throw new BadRequest(408);
             return n;
         }
 
         internal BadRequest Incomplete() =>
-            new BadRequest(stream.Error == SocketError.TimedOut ? 408 : 400);
+            new BadRequest(Stream.Error == SocketError.TimedOut ? 408 : 400);
     }
 
     internal sealed class Upload(Connection connection, int limit)
@@ -241,7 +254,7 @@ internal static class Http11
         foreach (string option in value.Split(','))
         {
             string name = option.Trim(' ', '\t');
-            if (!Token(name) || name.Equals("close", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!HttpHeaders.Token(name) || name.Equals("close", StringComparison.OrdinalIgnoreCase)) return false;
         }
         return true;
     }
@@ -254,15 +267,22 @@ internal static class Http11
         if (lines.Length > 101) throw new BadRequest(431);
         var request = RequestLine(lines[0], out bool requireHost);
         var fields = request.Headers;
+        StringBuilder protocols = null;
         for (int i = 1; i < lines.Length; i++)
         {
             int colon = lines[i].IndexOf(':');
             if (colon <= 0) throw new BadRequest(400);
             string name = lines[i].Substring(0, colon);
             string value = lines[i].Substring(colon + 1).Trim(' ', '\t');
-            if (!Token(name) || !FieldValue(value) || !fields.TryAdd(name, value))
+            if (!HttpHeaders.Token(name) || !FieldValue(value)) throw new BadRequest(400);
+            if (fields.TryAdd(name, value)) continue;
+            // RFC 6455 section 11.3.4 permits several offer fields, in order.
+            if (!name.Equals(WebSocketHandshake.ProtocolHeader, StringComparison.OrdinalIgnoreCase))
                 throw new BadRequest(400);
+            protocols ??= new StringBuilder().Append(fields[name]);
+            protocols.Append(',').Append(value);
         }
+        if (protocols != null) fields[WebSocketHandshake.ProtocolHeader] = protocols.ToString();
         if (fields.TryGetValue("Host", out string host) ? !ValidHost(host) : requireHost)
             throw new BadRequest(400);
         bool chunked = fields.TryGetValue("Transfer-Encoding", out string coding);
@@ -331,7 +351,7 @@ internal static class Http11
         if (context != null)
             foreach (var field in context.Response.Headers)
             {
-                if (!Token(field.Key) || !FieldValue(field.Value) || Reserved(field.Key))
+                if (!HttpHeaders.Token(field.Key) || !FieldValue(field.Value) || Reserved(field.Key))
                     throw new InvalidOperationException("Invalid HTTP response header.");
                 head.Append(field.Key).Append(": ").Append(field.Value).Append("\r\n");
             }

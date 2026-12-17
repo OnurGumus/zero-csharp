@@ -99,12 +99,14 @@ public sealed class SocketsHttpHandler : IDisposable
     }
 
     internal HttpResponseMessage Send(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, int timeout)
+        byte[] body, int limit, int timeout, StreamLease lease)
     {
         var connection = Rent(endpoint) ?? HttpConnection.Open(endpoint, timeout);
         // zero mode skips finally on a throw. An exchange never gives a
         // partially written or partially parsed connection back to the pool.
-        Exception error = Catch.Run(() => connection.Exchange(endpoint, method, headers, body, limit, timeout),
+        bool reusable = false;
+        Exception error = Catch.Run(() => connection.Exchange(endpoint, method, headers,
+            body, limit, timeout, lease, out reusable),
             out HttpResponseMessage response);
         if (error != null)
         {
@@ -113,9 +115,14 @@ public sealed class SocketsHttpHandler : IDisposable
             connection.Close();
             throw failure;
         }
-        if (connection.Reusable && connection.Quiet()) Return(connection);
-        else connection.Close();
+        if (response.Content != lease) Release(connection, reusable);
         return response;
+    }
+
+    internal void Release(HttpConnection connection, bool reusable)
+    {
+        if (reusable && connection.Drained && connection.Quiet()) Return(connection);
+        else connection.Close();
     }
 
     public void Dispose()

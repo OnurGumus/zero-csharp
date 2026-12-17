@@ -29,6 +29,9 @@ public static class SocketTestHooks
     // and before it takes the Catch.Run's record.
     public static delegate*<void> BetweenCloseSteps;
 
+    // Keep the resolver pending even if the system answers immediately.
+    public static bool HoldLookup;
+
     // What a test may ask of lib/'s internals.
     public static void WakeAll() => Wakes.All();
     public static int WakeFd() => Wakes.Fd();

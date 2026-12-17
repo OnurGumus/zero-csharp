@@ -630,7 +630,17 @@ test_pipelines() {
 }
 
 test_http_server() {
-    test_package_apps "HTTP server packages" httpserver httpserverfs
+    local before=$passed
+    test_package_apps "HTTP server packages" httpserver httpserverfs sse websocket websocketclient
+    if [ "$before" != "$passed" ] && [ "$HOST_OS" != Windows ] &&
+        command -v python3 >/dev/null && openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.'; then
+        LOG=$WORK/websocket-peer.log
+        if python3 sdk/test/websocket-peer.py "$WORK/websocketclient/bin/Debug/$TFM/websocketclient" > "$LOG" 2>&1; then
+            pass "WebSocket client over TCP and TLS"
+        else
+            fail "WebSocket client over TCP and TLS" "loopback exchange failed"
+        fi
+    fi
 }
 
 test_package_apps() {

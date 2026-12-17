@@ -500,6 +500,39 @@ namespace Microsoft.FSharp.Core
              when ^T : byte     = (# "conv.u4" value  : uint32 #)
              when ^T : ^T = (^T : (static member op_Explicit: ^T -> uint32) (value))
 
+        // F# integer strings also allow separators and signed base prefixes.
+        // Prefixed digits describe a 32-bit bit pattern before negation.
+        let inline private parseInt32 (text: string) =
+            if isNull text then nullArg "s"
+            let s = text.Trim().Replace("_", "")
+            let start = if s.StartsWith('-') then 1 else 0
+            let prefix =
+                if s.Length > start + 1 && s.[start] = '0' then s.[start + 1]
+                else ' '
+            match prefix with
+            | 'x' | 'X' | 'b' | 'B' | 'o' | 'O' ->
+                let digits = s.Substring(start + 2)
+                let mutable n = 0
+                match prefix with
+                | 'x' | 'X' -> n <- Int32.Parse(digits, Globalization.NumberStyles.AllowHexSpecifier)
+                | _ ->
+                    // F# rejects trailing NULs in binary and octal literals.
+                    // Int32.Parse with AllowBinarySpecifier accepts them.
+                    let binary = prefix = 'b' || prefix = 'B'
+                    let last = if binary then '1' else '7'
+                    let shift = if binary then 1 else 3
+                    let limit = if binary then 0x7fffffff else 0x1fffffff
+                    if digits.Length = 0 then raise (FormatException())
+                    let mutable i = 0
+                    while i < digits.Length do
+                        let c = digits.[i]
+                        if c < '0' || c > last then raise (FormatException())
+                        if n < 0 || n > limit then raise (OverflowException())
+                        n <- (n <<< shift) + ((# "" c : int32 #) - 48)
+                        i <- i + 1
+                if start = 1 then -n else n
+            | _ -> Int32.Parse(s, Globalization.NumberFormatInfo.InvariantInfo)
+
         [<NoDynamicInvocation(isLegacy=true)>]
         [<CompiledName("ToInt32")>]
         let inline int32 (value: ^T) : int32 =
@@ -519,6 +552,7 @@ namespace Microsoft.FSharp.Core
              when ^T : char      = (# "conv.i4" value  : int32 #)
              when ^T : unativeint = (# "conv.i4" value  : int32 #)
              when ^T : byte     = (# "conv.i4" value  : int32 #)
+             when ^T : string     = parseInt32 (castToString value)
              when ^T : ^T = (^T : (static member op_Explicit: ^T -> int32) (value))
 
         [<NoDynamicInvocation(isLegacy=true)>]
@@ -1060,6 +1094,7 @@ namespace Microsoft.FSharp.Core
                  when ^T : char       = (# "conv.ovf.i4.un" value  : int32 #)
                  when ^T : unativeint = (# "conv.ovf.i4.un" value  : int32 #)
                  when ^T : byte       = (# "conv.ovf.i4.un" value  : int32 #)
+                 when ^T : string     = parseInt32 (castToString value)
                  when ^T : ^T = (^T : (static member op_Explicit: ^T -> int32) (value))
 
             [<CompiledName("ToInt")>]

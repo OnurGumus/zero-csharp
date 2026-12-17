@@ -102,7 +102,7 @@ The server allocates one on the first chunked upload. For a fresh connection
 the line buffer still costs 8 KiB per connection. The request arena counter
 excludes that cost. Pooled requests reuse the same storage.
 
-[HttpInput](../../sdk/ZeroCSharp.Http.Shared/HttpInput.cs) decodes chunked
+[HttpInput](../../sdk/ZeroCSharp.Http/HttpInput.cs) decodes chunked
 bodies directly into blocks up to 4 KiB. A single exact block becomes the
 returned array. A partial block or several blocks require one final copy
 to produce the exact length. Streaming uploads can still read directly

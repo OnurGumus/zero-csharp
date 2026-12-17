@@ -446,6 +446,32 @@ public static class Program
         Section("Renew and the linger time");
     }
 
+    static void CancelLookup()
+    {
+        Arena.PageProtection = PageProtection.UseAfterFree;
+        var arena = Arena.Create();
+        SocketTestHooks.HoldLookup = true;
+        unsafe
+        {
+            // SAFETY: the canceled operation must release all managed state
+            // before its native lookup is allowed to finish.
+            using (arena.OpenObjectScope())
+            {
+                using var source = new CancellationTokenSource();
+                var pending = Dns.GetHostAddressesAsync("localhost", source.Token);
+                Check("lookup pending", !pending.IsCompleted);
+                source.Cancel();
+                ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+                Check("lookup canceled before the answer", pending.IsCanceled);
+            }
+            arena.Destroy();
+        }
+        SocketTestHooks.HoldLookup = false;
+        Fiber.Run();
+        Arena.PageProtection = PageProtection.None;
+        Section("Cancel lookup before releasing its scope");
+    }
+
     public static int Main()
     {
         GuardPagesSetUpOnce(); // first: before anything sets guard pages up
@@ -457,6 +483,7 @@ public static class Program
         RenewWhileClosing();
         RenewKeepsOwnership();
         RenewKeepsLinger();
+        CancelLookup();
         return s_failures;
     }
 }

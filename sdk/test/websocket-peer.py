@@ -1,0 +1,126 @@
+"""Check client wire bytes independently of the SDK's WebSocket server."""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+from tls_certificate import create_certificate
+
+
+def frame(stream):
+    header, size = stream.read(2)
+    assert size & 128, 'unmasked client frame'
+    size &= 127
+    if size >= 126:
+        width = 2 if size == 126 else 8
+        size = int.from_bytes(stream.read(width), 'big')
+        assert (126 <= size < 65536) if width == 2 else size == 65536
+    mask = stream.read(4)
+    return header, bytes(b ^ mask[i % 4] for i, b in enumerate(stream.read(size)))
+
+
+def exchange(conn, address, mode, selection):
+    conn.settimeout(15)
+    with conn.makefile('rb') as stream:
+        assert stream.readline() == b'GET /echo?q=a%20b HTTP/1.1\r\n'
+        fields = {}
+        while True:
+            line = stream.readline()
+            if line == b'\r\n':
+                break
+            name, value = line.split(b':', 1)
+            assert name.lower() not in fields
+            fields[name.lower()] = value.strip()
+        assert fields[b'host'] == address.encode()
+        assert fields[b'upgrade'].lower() == b'websocket'
+        assert fields[b'connection'].lower() == b'upgrade'
+        assert fields[b'sec-websocket-version'] == b'13'
+        if mode in ('protocol', 'reject'):
+            assert fields[b'sec-websocket-protocol'] == b'echo.v2, echo.v1'
+        else:
+            assert b'sec-websocket-protocol' not in fields
+        key = fields[b'sec-websocket-key']
+        assert len(base64.b64decode(key, validate=True)) == 16
+        accept = hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest()
+        # The upgrade reader may already hold the first frame.
+        first = b'\x82\x80abcd' if mode == 'masked' else b'\x89\x02hi'
+        if mode == 'duplex':
+            first = b''
+        conn.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\n'
+                     b'Connection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: ' +
+                     base64.b64encode(accept) + b'\r\n' + selection + b'\r\n' + first)
+        if mode == 'duplex':
+            size = 8 * 1024 * 1024
+            conn.sendall(b'\x82\x7f' + size.to_bytes(8, 'big') + bytes(size))
+            assert stream.read(2) == b'\x82\xff'
+            assert int.from_bytes(stream.read(8), 'big') == size
+            mask = stream.read(4)
+            assert stream.read(size) == mask * (size // 4)
+            assert frame(stream) == (0x88, b'\x03\xe8')
+            conn.sendall(b'\x88\x02\x03\xe8')
+            return
+        if mode == 'reject':
+            return
+        if mode == 'masked':
+            assert frame(stream) == (0x88, b'\x03\xea')  # protocol error
+            return
+        data = bytes(range(256)) * 256
+        expected = {0x8a: b'hi', 0x82: data}
+        for _ in range(2):
+            opcode, payload = frame(stream)
+            assert expected.pop(opcode) == payload
+        conn.sendall(b'\x82\x7f' + len(data).to_bytes(8, 'big') + data)
+        assert frame(stream) == (1, b'\xe2')
+        assert frame(stream) == (128, b'\x82\xac')
+        conn.sendall(b'\x81\x03\xe2\x82\xac')
+        assert frame(stream) == (0x88, b'\x03\xe8bye')
+        conn.sendall(b'\x88\x05\x03\xe8bye')
+
+
+def test(client, secure, mode='', selection=b''):
+    with socket.socket() as listener:
+        listener.settimeout(15)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        address = '127.0.0.1:' + str(listener.getsockname()[1])
+        url = ('wss://' if secure else 'ws://') + address + '/echo?q=a%20b'
+        env = dict(os.environ, SSL_CERT_FILE=str(Path('root.pem').resolve()))
+        args = [client, url, mode] if mode else [client, url]
+        with subprocess.Popen(args, env=env) as app:
+            try:
+                conn, _ = listener.accept()
+                with conn:
+                    if secure:
+                        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                        context.minimum_version = ssl.TLSVersion.TLSv1_3
+                        context.load_cert_chain('server.pem', 'server.key')
+                        conn.settimeout(15)
+                        with context.wrap_socket(conn, server_side=True) as tls:
+                            exchange(tls, address, mode, selection)
+                    else:
+                        exchange(conn, address, mode, selection)
+                if app.wait(timeout=15):
+                    raise RuntimeError('WebSocket client failed')
+            finally:
+                if app.poll() is None:
+                    app.kill()
+
+
+if __name__ == '__main__':
+    exe = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as work:
+        os.chdir(work)
+        create_certificate()
+        test(exe, False)
+        test(exe, True)
+        test(exe, True, 'duplex')
+        test(exe, False, 'masked')
+        header = b'Sec-WebSocket-Protocol: '
+        test(exe, False, 'protocol', header + b'ECHO.V1\r\n')
+        test(exe, True, 'protocol', header + b'echo.v1\r\n')
+        for value in (b'', b'other', b'echo.v2, echo.v1', b'echo.v1\r\n' + header + b'echo.v1'):
+            test(exe, False, 'reject', header + value + b'\r\n')

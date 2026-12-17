@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -16,7 +17,10 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
 
     readonly List<Route> _routes = new();
     Socket _server;
-    Socket[] _idle;
+    Http11.Connection[] _connections;
+    Task[] _tasks;
+    int _started, _active;
+    readonly FiberChannel<bool> _accept = new(1);
     bool _stopped;
     int _limit = 1024 * 1024;
     int _workers = 4;
@@ -51,7 +55,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         set
         {
             Configuring();
-            if (value < 1 || value > 64) throw new ArgumentOutOfRangeException(nameof(value));
+            if (value < 1 || value > 4096) throw new ArgumentOutOfRangeException(nameof(value));
             _workers = value;
         }
     }
@@ -137,7 +141,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     public WebApplication Map(string method, string pattern, Func<HttpContext, IResult> handler)
     {
         Configuring();
-        if (!Http11.Token(method)) throw new ArgumentException("Invalid HTTP method.");
+        if (!HttpHeaders.Token(method)) throw new ArgumentException("Invalid HTTP method.");
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         // Route retains the method and freshly split segments. The
@@ -162,14 +166,34 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         listener.Start();
         _server = listener.Server;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var workers = new Task[_workers];
-        _idle = new Socket[_workers];
-        for (int i = 0; i < workers.Length; i++)
+        _connections = new Http11.Connection[_workers];
+        _tasks = new Task[_workers];
+        _accept.Send(true);
+        StartWorker();
+        return JoinWorkers();
+    }
+
+    void StartWorker()
+    {
+        using var home = _home.Enter();
+        int slot = _started++;
+        _tasks[slot] = Task.Run(Worker(slot));
+    }
+
+    // Create the closure in the application's scope, even when another
+    // worker grows the pool while accepting a connection.
+    Action Worker(int slot) => () => Serve(slot);
+
+    async Task JoinWorkers()
+    {
+        Exception failure = null;
+        for (int i = 0; i < _started; i++)
         {
-            int slot = i;
-            workers[i] = Task.Run(() => Serve(slot));
+            var worker = _tasks[i];
+            await worker.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            failure ??= worker.Exception;
         }
-        return Task.WhenAll(workers);
+        if (failure != null) throw failure;
     }
 
     public void Run(int port = 5000) => RunAsync(port).Wait();
@@ -177,37 +201,48 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
 
     public void Stop()
     {
+        if (_stopped) return;
         _stopped = true;
+        _accept.Close();
         _server?.Close();
         _server = null;
-        // Wake workers waiting for another request. Active handlers finish.
-        if (_idle != null)
-            foreach (var peer in _idle) peer?.Close();
+        // Event sources receive cancellation. Upgrades initiate their own closing
+        // handshake, with a deadline so a silent peer cannot stall shutdown.
+        if (_connections != null)
+            foreach (var connection in _connections) connection?.Stop();
     }
 
     public void Dispose() => Stop();
 
     void Serve(int slot)
     {
-        // A fixed number of fibers and arenas, independent of request count.
+        // Each worker reuses two arenas up to the application high-water mark.
         // A throw skips using disposals in zero mode. Keep both the scope
         // and the socket cleanup boundary outside the handler.
         // Construct the delegate here. A captured lambda cached on its
         // first invocation inside a scope would be freed with that request.
         // Separate allocators let a connection's pipe grow during a
         // request without losing new segments at request scope disposal.
-        Arena requests = Arena.Create(32768);
+        // Start with room for a small HTTP exchange or an upgrade with a
+        // 4 KiB echo buffer. Both arenas grow on demand for larger requests.
+        Arena requests = Arena.Create(10 * 1024);
         Func<SocketError> accept = () => Accept(slot, requests);
-        Arena arena = Arena.Create(16384);
+        Arena arena = Arena.Create(6 * 1024);
         SocketError failure = SocketError.Success;
-        while (!_stopped)
+        // Only one worker polls the listener. Otherwise every connection
+        // wakes every idle worker, including at the configured limit.
+        while (!_stopped && _accept.Receive(out _))
         {
             Arena.ObjectScope scope;
             unsafe { scope = arena.OpenObjectScope(); } // SAFETY: no server state retains a request.
             using (scope)
             {
                 Exception error = Catch.Run(accept, out failure);
-                _idle[slot] = null;
+                if (_connections[slot] != null)
+                {
+                    _connections[slot] = null;
+                    _active--;
+                }
                 // A peer can disappear while its stream is being set up.
                 if (error != null && error is not SocketException)
                     failure = SocketError.SocketError;
@@ -224,13 +259,18 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
 
     SocketError Accept(int slot, Arena requests)
     {
-        if (!_server.TryAccept(out var peer, out var failure))
+        if (_stopped) return SocketError.Success;
+        bool accepted = _server.TryAccept(out var peer, out var failure);
+        if (!_stopped) _accept.Send(true);
+        if (!accepted)
             return failure is SocketError.ConnectionAborted or SocketError.ConnectionReset
                 ? SocketError.Success : failure;
         using var stream = new NetworkStream(peer, true);
         stream.WriteTimeout = _timeout;
         var connection = new Http11.Connection(stream, _timeout);
-        connection.Open();
+        _connections[slot] = connection;
+        _active++;
+        if (_active == _started && _started < _workers && !_stopped) StartWorker();
         bool reused = false;
         while (!_stopped)
         {
@@ -238,7 +278,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             unsafe { request = requests.OpenObjectScope(); } // SAFETY: only the connection retains bytes.
             using (request)
             {
-                if (!Handle(slot, stream, connection, reused)) break;
+                if (!Handle(connection, reused)) break;
             }
             reused = true;
         }
@@ -246,25 +286,31 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         return SocketError.Success;
     }
 
-    bool Handle(int slot, NetworkStream stream, Http11.Connection connection, bool reused)
+    bool Handle(Http11.Connection connection, bool reused)
     {
+        var stream = connection.Stream;
         HttpContext context = null;
         Exception error = Catch.Run(() =>
         {
-            if (reused) _idle[slot] = stream.Socket;
+            connection.ReadingHeaders = true;
             var request = Http11.ReadRequest(connection, _limit, _streamRequestBodies, reused);
-            _idle[slot] = null;
+            connection.ReadingHeaders = false;
             if (request == null || _stopped) return;
-            context = new HttpContext(request, stream);
+            context = new HttpContext(request, connection);
             IResult result = Dispatch(context);
             if (result == null) throw new InvalidOperationException("Handler returned no result.");
             // Never interpret an unread upload as a new request.
             request.KeepAlive = RequestLimits.CanReuse(request.KeepAlive, _stopped,
                 request.Body is not Http11.RequestBody { Finished: false });
+            if (result is IStreamingResult streaming) streaming.Execute(context);
             context.Response.Finish();
             if (!context.Response.HasStarted) Http11.Write(stream, context, result);
         });
-        _idle[slot] = null;
+        // The server owns upgrade cleanup even if a throw skipped the
+        // handler's using statement. Join pending I/O before closing its scope.
+        connection.CancelStream = null;
+        connection.Upgrade?.Dispose();
+        connection.Upgrade = null;
         // Once a streaming response has started, only close the connection.
         if (error != null && context?.Response.HasStarted != true)
         {
