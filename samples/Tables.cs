@@ -8,9 +8,11 @@ static class Program
 {
     static void Main()
     {
+        // docs:use-tables
         Console.WriteLine(Gamma[3]);
         Console.WriteLine(Squares.Table[255]);
         Console.WriteLine(Squares.Table.Length);
+        // docs:end
     }
 
     // docs:span-table
