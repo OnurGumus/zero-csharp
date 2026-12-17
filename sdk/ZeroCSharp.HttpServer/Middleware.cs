@@ -11,6 +11,8 @@ namespace Microsoft.AspNetCore.Http
         CollectionHome _home = CollectionHome.Here();
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         EndpointMetadataCollection _metadata;
+        internal bool RequiresAuthorization;
+        internal EndpointMetadataCollection ExistingMetadata => _metadata;
         internal readonly Func<HttpContext, IResult> Handler;
         internal Endpoint(Func<HttpContext, IResult> handler) => Handler = handler;
         public EndpointMetadataCollection Metadata
@@ -28,6 +30,8 @@ namespace Microsoft.AspNetCore.Http
     {
         readonly List<object> _items = new();
         internal void Add(object item) => _items.Add(item);
+
+        internal List<object> Items => _items;
 
         public T GetMetadata<T>() where T : class
         {
@@ -52,6 +56,8 @@ namespace Microsoft.AspNetCore.Builder
             _endpoint = endpoint;
             _configuring = configuring;
         }
+
+        internal Endpoint Endpoint => _endpoint;
 
         public RouteHandlerBuilder WithMetadata(params object[] items)
         {

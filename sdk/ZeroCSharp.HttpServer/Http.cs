@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Net.Sockets;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ZeroCSharp.Authentication")]
 
 namespace Microsoft.AspNetCore.Http;
 
@@ -22,6 +25,14 @@ public sealed class HttpContext
     internal Endpoint Selected;
     internal string AllowedMethods;
     internal bool Executed, Responded;
+    internal bool Authorized, SessionChanged, BearerEnabled;
+    internal object Sessions;
+    ClaimsPrincipal _user;
+    public ClaimsPrincipal User
+    {
+        get => _user ?? ClaimsPrincipal.Anonymous;
+        internal set => _user = value;
+    }
     public Endpoint GetEndpoint() => Selected;
     public HttpRequest Request { get; }
     public HttpResponse Response { get; }

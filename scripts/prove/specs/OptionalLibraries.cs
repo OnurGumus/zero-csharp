@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
@@ -11,6 +12,31 @@ using Zero.Logging;
 
 static class OptionalLibraries
 {
+    [Prove, NoAlloc]
+    static bool SessionActive(long start, long now, long lifetime)
+    {
+        Prove.Assume(lifetime > 0);
+        bool live = Access.Active(start, now, lifetime);
+        if (start < 0 || now < start) return !live;
+        if (start > long.MaxValue - lifetime) return live;
+        return live == (now < checked(start + lifetime));
+    }
+
+    [Prove, NoAlloc]
+    static bool AuthorizationDecision(bool authenticated, bool allowed)
+    {
+        int code = Access.Decision(authenticated, allowed);
+        return (code == 0) == (authenticated && allowed) &&
+            (code == 401) == !authenticated && (code == 403) == (authenticated && !allowed);
+    }
+
+    [Prove, NoAlloc]
+    static bool SessionOrigin(bool safeMethod, bool upgrade, bool matches)
+    {
+        bool accepted = Access.AcceptOrigin(safeMethod, upgrade, matches);
+        return (!safeMethod || upgrade) ? accepted == matches : accepted;
+    }
+
     [Prove, NoAlloc]
     static bool CookieValueSlice(int length, int equals)
     {

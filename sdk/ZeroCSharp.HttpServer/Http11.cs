@@ -84,7 +84,7 @@ internal static class Http11
 
     // Accept an ASCII host name or a bracketed IPv6 address, optionally
     // followed by a decimal port. Never resolve a name while parsing it.
-    static bool ValidHost(string host)
+    internal static bool ValidHost(string host)
     {
         if (host.Length == 0) return false;
         int end = 0;
@@ -322,7 +322,8 @@ internal static class Http11
         304 => "Not Modified", 400 => "Bad Request", 401 => "Unauthorized",
         403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed",
         408 => "Request Timeout", 413 => "Content Too Large", 417 => "Expectation Failed",
-        431 => "Request Header Fields Too Large", 500 => "Internal Server Error", _ => ""
+        431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
+        503 => "Service Unavailable", _ => ""
     };
 
     static bool Reserved(string name) =>

@@ -40,8 +40,10 @@ codings and `Expect`. The request line and up to 100 fields
 must fit in 16 KiB. Defaults are up to four cooperative workers, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
 Each response write has its own timeout. Configure `MaxConcurrentRequests`,
-`MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS,
-authentication and browser WebAssembly hosting are unsupported.
+`MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS and
+browser WebAssembly hosting are unsupported. Reference the optional
+`ZeroCSharp.Authentication` package for cookie sessions, bearer validation
+callbacks and route authorization.
 
 ## Cookies and middleware
 

@@ -893,6 +893,9 @@ package build drops the contract calls and keeps the run-time guards.
 | `PipeOwnership` | Returning the read lease preserves the writer's reservation. Releasing both allows a fully consumed tail to be recycled. |
 | `RequestBoundary` | Two reads, the first limited by destination space, leave every buffered byte beyond Content-Length for the next request. |
 | `PoolExpiration` | Once a connection expires it stays expired at later timestamps. A zero timeout always expires and an infinite timeout never does. |
+| `SessionActive` | A session expires exactly at its deadline. Earlier clock readings fail closed and the deadline comparison cannot overflow. |
+| `SessionOrigin` | Cookie requests that change state or upgrade the connection require a matching origin. |
+| `AuthorizationDecision` | Only an authenticated user who passes the policy can proceed. Missing credentials give 401 and insufficient permissions give 403. |
 | `CookieValueSlice` | Splitting a cookie at the first equals sign leaves a nonempty name and a value within the field, or rejects the split. |
 | `CookieSlotBounds` | The host, path, partition key and name-value pair fit together in one slot without integer overflow, or the jar rejects them. |
 | `CookieRequirements` | The server and client enforce Secure for Partitioned and SameSite=None, and the required flags for each recognized prefix. |
@@ -942,6 +945,9 @@ scripts/prove/check.sh                       # every spec, every build
 PROVE_VARIANTS=host scripts/prove/check.sh WriteInt32BigEndian
 PROVE_VARIANTS=host scripts/prove/check.sh ChunkLengthFits
 PROVE_VARIANTS=host scripts/prove/check.sh CookieIsolation
+PROVE_VARIANTS=host scripts/prove/check.sh SessionActive
+PROVE_VARIANTS=host scripts/prove/check.sh SessionOrigin
+PROVE_VARIANTS=host scripts/prove/check.sh AuthorizationDecision
 PROVE_VARIANTS=host scripts/prove/check.sh BufferedRequestFits
 PROVE_VARIANTS=host scripts/prove/check.sh PipeRetainedBytes
 ```

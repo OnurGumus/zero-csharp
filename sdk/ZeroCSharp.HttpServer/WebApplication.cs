@@ -364,7 +364,10 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         if (context.Executed || context.Response.HasStarted) throw new InvalidOperationException("Response already started.");
         context.Executed = true;
         IResult result;
-        if (context.Selected != null) result = context.Selected.Handler(context);
+        // A missing authorization middleware must never expose a protected route.
+        if (context.Selected != null && context.Selected.RequiresAuthorization && !context.Authorized)
+            result = Results.StatusCode(403);
+        else if (context.Selected != null) result = context.Selected.Handler(context);
         else if (context.AllowedMethods == null) result = Results.NotFound();
         else
         {

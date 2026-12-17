@@ -135,6 +135,66 @@ metadata with `.WithMetadata(marker)` and read it with
 still go through middleware and have no selected endpoint. After `next`
 returns, the handler may have already sent the response.
 
+## Protect a route
+
+Reference `ZeroCSharp.Authentication` at the same SDK version from the
+local feed. It includes the server dependency. Import
+`Microsoft.AspNetCore.Authentication` and `System.Security.Claims`.
+
+The reports route below requires both the Admin role and a tenant claim.
+The profile route accepts any signed-in user. Register authentication
+before authorization so the policy sees the current user.
+
+<!-- sample: sdk/test/fixtures/authentication/Program.cs protect -->
+```csharp no-check reason="Built by the authentication SDK test"
+app.UseAuthentication(sessions, validate);
+app.UseAuthorization();
+app.MapGet("/me", ctx => ctx.User.Identity.Name).RequireAuthorization();
+app.MapGet("/reports", () => "reports").RequireRole("Admin")
+    .RequireAuthorization(user => user.HasClaim("tenant", "one"));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/authenticationfs/Program.fs protect -->
+```fsharp no-check reason="Built by the authentication SDK test"
+app.UseAuthentication(sessions, validate) |> ignore
+app.UseAuthorization() |> ignore
+app.MapGet("/me", fun (ctx: HttpContext) -> ctx.User.Identity.Name)
+    .RequireAuthorization() |> ignore
+app.MapGet("/reports", fun () -> "reports").RequireRole("Admin")
+    .RequireAuthorization(fun (user: ClaimsPrincipal) ->
+        user.HasClaim("tenant", "one")) |> ignore
+```
+
+Create `sessions` with `new CookieSessions("https://app.example", resolve)`.
+The application supplies two callbacks. `resolve` looks up a user by a
+stable subject ID on every request. `validate` verifies a bearer token.
+Each returns a `ClaimsPrincipal` with a `ClaimsIdentity` whose authentication
+type is nonempty, or null on failure. Use `ClaimTypes.Name` and
+`ClaimTypes.Role` for names and roles. An explicit Authorization header
+takes precedence over cookies even when the token fails validation.
+You can omit either scheme.
+
+For cookie sessions, keep the HTTP listener behind a trusted HTTPS proxy
+that forwards the original Origin header. Use the exact public HTTPS origin
+without a path. Cookie requests other than GET, HEAD and OPTIONS require
+that origin, as do WebSocket upgrades. Keep safe methods read-only.
+
+After verifying credentials in a same-origin POST, call
+`await ctx.SignInAsync(subject)` before writing the response. Use a stable
+ID of 1 to 128 UTF-16 units. If all 64 slots are busy and the caller has
+no session to rotate, the call returns false. Handle that case with 503.
+The browser receives an opaque Secure, HttpOnly, SameSite=Strict cookie.
+Sessions expire after 30 minutes by default or on restart. You can set
+`capacity` and `lifetimeSeconds` in the constructor. In a same-origin
+logout POST call `await ctx.SignOutAsync()` to revoke the session.
+
+Routes are public until protected. `AllowAnonymous()` explicitly skips
+authorization. Missing credentials give 401 and a failed policy gives 403.
+For streams and WebSockets the check happens once, at request entry.
+Recheck permissions in the handler if access can change during a stream.
+
 ## Read and return JSON
 
 For C#, declare a class `Item` with an integer `Count` property and a partial
@@ -441,5 +501,5 @@ An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.
 
-The package does not include TLS, authentication, automatic
+The server package does not include TLS, automatic
 model binding or dependency injection.
