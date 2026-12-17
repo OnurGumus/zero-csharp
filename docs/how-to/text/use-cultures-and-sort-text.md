@@ -221,7 +221,7 @@ Check("its numbers",
 ```
 
 The invariant culture compares by character code, as .NET's invariant mode does (see
-[What differs from .NET](#what-differs-from-net)).
+[What differs from .NET](#what-differs-from.net)).
 
 ## Formats of your own
 

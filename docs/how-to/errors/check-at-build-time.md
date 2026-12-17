@@ -353,7 +353,7 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO005 | an F# function a native library can't export | [Build a native library](../fsharp/write-fsharp.html#build-a-native-library) |
 | ZERO006 | F#: a `ref struct` state passed by `ref` to `Arena.Scratch` | [Use scratch memory](../memory/use-scratch-memory.html#the-smallest-example) |
 | ZERO007 | F#: an `unsafe` call with no `[<Safety>]` mark | [The memory safety rules](#the-memory-safety-rules) |
-| ZERO008 | a native library export that uses a struct from another assembly | [Call it from .NET](../libraries/build-a-native-library.html#call-it-from-net) |
+| ZERO008 | a native library export that uses a struct from another assembly | [Call it from .NET](../libraries/build-a-native-library.html#call-it-from.net) |
 | ZERO010 | a C library to link that isn't found | [Where a library is found](../platforms/make-a-game-window.html#where-a-library-is-found) |
 | ZERO011 | a `ZeroLinkLibrary` file outside the project, which isn't packed | [Linking: ZeroLinkLibrary](../platforms/make-a-game-window.html#linking-zerolinklibrary) |
 | ZERO012, ZERO013 | a `[LibraryImport]` method that can't be made, or needs marshalling | [DllImport and LibraryImport](../platforms/call-c-libraries.html#dllimport-and-libraryimport) |
@@ -367,7 +367,7 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO021 | a `ZeroNativeSource` with a target name that isn't one, or a missing file | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
 | ZERO022 | a struct layout the target's compiler can't lay out | [The imports](../platforms/make-a-game-window.html#the-imports) |
 | ZERO023 | a `ZeroRun` that isn't `board` or `qemu`, or `board` for a target other than the Pico 2; a `[Comptime]` check that could read only part of the program | [Install and watch it run](../platforms/build-for-microcontrollers.html#install-and-watch-it-run), [Build tables at compile time](../libraries/build-tables-at-compile-time.html) |
-| ZERO024 | an F# table that didn't fold at build time; a `[ThreadStatic]` field on .NET that stays each fiber's own | [In F#](../libraries/build-tables-at-compile-time.html#in-f), [What's different on .NET](../platforms/build-for-dotnet.html#whats-different-on-net) |
+| ZERO024 | an F# table that didn't fold at build time; a `[ThreadStatic]` field on .NET that stays each fiber's own | [In F#](../libraries/build-tables-at-compile-time.html#in-f), [What's different on .NET](../platforms/build-for-dotnet.html#whats-different-on.net) |
 | ZERO026 | an F# project's own package with C# generators, not marked as an analyzer | [In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) |
 | ZERO027 | also, for type shapes: a type the build can't write a shape for, or a shape used in the file that declares its type | [In F#](../libraries/walk-a-type-without-reflection.html#in-f) |
 | ZERO029 | a `ZeroNativeSource` `Feature` that names no feature switch | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
