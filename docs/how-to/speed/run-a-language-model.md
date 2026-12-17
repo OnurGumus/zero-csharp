@@ -27,9 +27,10 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 L
 ```
 
-That is 64 tokens (pieces of words) in all, "Once upon a time" included. It stops at 64 even in
-the middle of a word, which is the `L` at the end. By default the program always picks the
-likeliest next token, so it tells this same story every run, on every machine.
+That is 64 tokens (pieces of words) in all, counting "Once upon a time" and a start token that
+isn't printed. It stops at 64 even in the middle of a word, which is the `L` at the end. By
+default the program always picks the likeliest next token, so it tells this same story every run,
+on every machine.
 
 The program takes these options after `--`:
 
