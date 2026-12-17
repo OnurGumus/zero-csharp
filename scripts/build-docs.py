@@ -150,7 +150,7 @@ def prepare():
 # - a capitalised name after the dot of a value (a name that starts in lower case, a closing
 #   bracket, a string, or a line that starts with the dot);
 # - a method called on a type: the BadRequest of Results.BadRequest(), a name before "(" or the
-#   "<" of its type arguments.
+#   "<" of its type arguments, or before an argument on the same line (Out.Line text).
 # A name after a type or a namespace otherwise stays as it is (System.Text, Color.Red).
 LEXICAL_BLOCK = re.compile(r'<div class="livedocs-code livedocs-lexical-code\b.*?</code>', re.S)
 TOKEN = re.compile(r'<span class="tok-([a-z-]+)">([^<]*)</span>')
@@ -166,6 +166,10 @@ def members_as_names(block):
         kind, text = token[0], token[1]
         if kind == 'type' and after_dot:
             call = n + 1 < len(tokens) and tokens[n + 1][1] in ('(', '&lt;')
+            # F#'s call without brackets: File.ReadAllText path, Out.Line "text", Async.Sleep 1.
+            if (not call and n + 2 < len(tokens) and tokens[n + 1][0] == 'plain'
+                    and '\n' not in tokens[n + 1][1]):
+                call = tokens[n + 2][0] in ('identifier', 'string', 'number') or tokens[n + 2][1] == '('
             if after_dot == 'value' or call:
                 kind = token[0] = 'identifier'
         after_dot = ''
