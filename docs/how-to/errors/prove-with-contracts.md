@@ -552,9 +552,8 @@ is zero makes the division safe for every `int`.
   promise separately.
 - The proof doesn't cover running out of resources, and leaves exception handlers it can't
   model unresolved.
-- The pinned DotNetProve 0.1.3 ignores `NoThrow`, `Throws` and `MustThrow`. Set
-  `DOTNET_PROVE_DLL` to a build of the prover that supports them (see
-  [Set up a project](#set-up-a-project)).
+- The pinned DotNetProve 0.1.3 ignores `NoThrow`, `Throws` and `MustThrow`. Run a build of
+  the prover that supports them (see [Set up a project](#set-up-a-project)).
 
 On the `dotnet` target the prover can prove that a C# `catch` or F# `with` handler handles
 an exception. Programs built for the SDK's own runtime
@@ -755,6 +754,10 @@ ref=$(dotnet build MyApp.csproj -c Proof -t:Build -v:q -p:OutputType=Library \
     -p:Optimize=true -p:DefineConstants=CONTRACTS_FULL -getProperty:ZeroRefDir)
 ```
 
+A program written with top-level statements can't be built as a library (error CS8805).
+The `dotnet new zero` template is one. Move the statements into a `static void Main` in a
+class first.
+
 The DLL lands in `bin/Proof/zero03/`. `-getProperty:ZeroRefDir` prints the folder of the
 SDK's reference libraries, which the prover needs.
 
@@ -786,9 +789,10 @@ With `--report msbuild` a problem shows in the editor at its line: a broken inva
 tests/diagnostics/Failures.cs(51,38): error PROVE001: CallsBadly (nint 64): breaks the Requires of D::Half at D::CallsBadly IL_0003 when x = 0 (0x0)
 ```
 
-To try another build of the prover, set `DOTNET_PROVE_DLL` to the path of its
-`DotNetProve.dll`. For a build without a bundled solver, put `z3` on `PATH` or set `Z3` to its
-path. `Z3` also overrides the bundled solver.
+To try another build of the prover, run its DLL in place of the pinned tool: write
+`dotnet path/to/DotNetProve.dll` where the command above has
+`dotnet tool run dotnet-prove --`, with the same options. For a build without a bundled
+solver, put `z3` on `PATH` or set `Z3` to its path. `Z3` also overrides the bundled solver.
 
 The `prove.sh` of a project made from the TodoMvc template runs these steps for its
 client and server; see [TodoMvc](../web/todomvc.html).
@@ -929,7 +933,8 @@ PROVE_VARIANTS=host scripts/prove/check.sh PipeRetainedBytes
 
 Use the .NET 11 SDK. The script restores DotNetProve 0.1.3 from NuGet using
 `scripts/prove/.config/dotnet-tools.json`; local runs and CI use the same version, and need no
-global install or DotNetProve checkout. `DOTNET_PROVE_DLL` and `Z3` work as in
+global install or DotNetProve checkout. Set `DOTNET_PROVE_DLL` to the path of a
+`DotNetProve.dll` and the script runs that build instead; `Z3` works as in
 [Set up a project](#set-up-a-project).
 
 zerocore is built once per way `build.sh` builds it, because the fallbacks live under

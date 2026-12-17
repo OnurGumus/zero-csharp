@@ -31,10 +31,16 @@ how much and where they go.
 
 ## Run it in a browser
 
-A browser can't run a WASI program. It needs a
-[page module](../concepts/glossary.html#page-module): a module that stays loaded while the
-page is open, so the page can call its functions. Set both properties in the project file
-and build with `dotnet build`:
+A browser has no WASI of its own. There are two ways to run a module there:
+
+- **The WASI program as it is**, with JavaScript supplying WASI's functions. The page starts
+  the program, it runs from `Main` to its end, and the page shows what it printed. This
+  site's [sample runner](browser.html) does that, with the same modules wasmtime runs.
+- **A [page module](../concepts/glossary.html#page-module)**: a module that stays loaded
+  while the page is open, so the page can call its functions. This is the way to write a
+  page's own code in C# or F#.
+
+For a page module, set both properties in the project file and build with `dotnet build`:
 
 ```xml
 <ZeroTarget>wasm</ZeroTarget>

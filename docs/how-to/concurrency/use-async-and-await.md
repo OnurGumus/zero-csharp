@@ -123,7 +123,7 @@ The rest of the familiar API works as in .NET:
 |---|---|
 | `await` continues on a thread pool thread | It continues on the same thread, after the async methods ahead of it have waited |
 | `Task.Run(work)` runs `work` on the pool | It runs `work` on a new fiber, on this thread. `Task.RunOnThread` uses another thread ([Run a blocking call](run-in-parallel.html#run-a-blocking-call-on-another-thread)) |
-| `.Result` and `Wait()` can deadlock | They're safe ([Mix with fibers](#mix-with-fibers)) |
+| `.Result` and `Wait()` can deadlock by blocking the thread the task needs | They never block that thread: the other fibers keep running ([Mix with fibers](#mix-with-fibers)) |
 | `catch (OperationCanceledException)` | `catch` blocks don't run in [zero mode](../../concepts/glossary.html#zero-mode): [await with `SuppressThrowing`](#cancel) and look at `IsCanceled` |
 | A throw in an async method is caught with `try`/`catch` around the `await` | It is caught with `Catch.RunAsync` ([Errors in tasks](#errors-in-tasks)) |
 | A faulted task that nothing awaits is ignored | It is reported on stderr when the program ends ([Errors in tasks](#errors-in-tasks)) |
@@ -276,9 +276,11 @@ Check("Task.Run<T>", await run == 42);
 
 `Check` here is the sample's own helper: it records that the condition holds.
 
-`Wait()` and `.Result` block, but unlike in .NET they can't deadlock. Inside a fiber they park
-only that fiber, and the others run. Outside one, as in `Main`, they run the fibers until the
-task is done:
+`Wait()` and `.Result` block, but they don't stop the thread the task needs, which is how
+they deadlock in .NET. Inside a fiber they park only that fiber, and the others run. Outside
+one, as in `Main`, they run the fibers until the task is done. A wait in a circle still never
+ends: a method that holds a semaphore and waits for a task that needs the same semaphore
+waits for ever, here as in .NET.
 
 <!-- sample: samples/Tasks.cs wait -->
 ```csharp

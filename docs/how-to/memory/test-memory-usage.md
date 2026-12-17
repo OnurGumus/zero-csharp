@@ -153,8 +153,10 @@ decide where to open a scope.
 
 ### Limits of both checks
 
-- **The heap count is for the whole program** in zero mode, not one thread. Keep other
-  workers idle while the check runs, or their allocations count too.
+- **`AssertNoGrowth` counts the heap of the whole program** in zero mode, not one thread.
+  Keep other workers idle while the check runs, or their allocations count too.
+  `GuardHeapAllocations` is the other way round: it sees only its own thread or fiber, so
+  it doesn't catch what a worker thread allocates.
 - **Memory taken directly from the system isn't counted,** such as `NativeMemory.Alloc`.
   The checks see only arenas and the heap that `new` uses.
 
