@@ -104,7 +104,7 @@ The project file is short. Its first line names [the SDK](../concepts/glossary.h
 the NuGet package that makes `dotnet build` produce a native program:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

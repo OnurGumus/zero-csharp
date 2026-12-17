@@ -746,9 +746,10 @@ one you have, or let Playwright download its own.
 
 ## Start your own project
 
-The sample is also a template, in C# and F#:
+Install the C# and F# templates from NuGet and create a project in either language.
 
 ```sh
+dotnet new install ZeroCSharp.Templates::0.26.0
 dotnet new zerotodo -o Shopping
 dotnet new zerotodo -lang 'F#' -o Errands
 dotnet run --project Errands
@@ -758,10 +759,7 @@ A generated project stands alone. It has its own copy of the Lit page, the VS Co
 the .NET server, the browser tests and the prover's settings. In it, `bash run.sh --test`
 runs the tests and `bash prove.sh` the proofs.
 
-The templates are newer than SDK 0.25.0, the latest release. Until the next one, they come
-from a build of the repository.
-
-### Use a local build before the release
+### Use a local build
 
 This needs a checkout of the repository that can build the SDK packages:
 [CONTRIBUTING.md](https://github.com/OnurGumus/zero-csharp/blob/master/CONTRIBUTING.md) has
@@ -769,7 +767,7 @@ the setup. From its root, build the packages under a version of your own. Use a 
 for each build, or NuGet reuses the packages it cached.
 
 ```sh
-ZERO_SDK_VERSION=0.25.0-test.local1 sdk/pack.sh
+ZERO_SDK_VERSION=0.26.0-test.local1 sdk/pack.sh
 ```
 
 Then install the template from the folder the packages went to, and make a folder whose

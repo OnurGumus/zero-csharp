@@ -21,7 +21,7 @@ story. There is no .NET equivalent: .NET needs an operating system under it.
 Any project builds for UEFI, for x64 or arm64. Set the target in the project file:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>uefi-x64</ZeroTarget>   <!-- or uefi-arm64 -->

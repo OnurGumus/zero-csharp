@@ -156,7 +156,7 @@ The program's project file is an ordinary .NET one:
 
 A zero program is built by [the SDK](../concepts/glossary.html#the-sdk), `ZeroCSharp.Sdk`, a
 NuGet package that the project file names in its first line. Change `Microsoft.NET.Sdk` to
-`ZeroCSharp.Sdk/0.25.0` and run `dotnet build`. The build stops at once:
+`ZeroCSharp.Sdk/0.26.0` and run `dotnet build`. The build stops at once:
 
 ```text
 error ZERO001: A zero project's target framework is the SDK's (zero03); remove
@@ -169,7 +169,7 @@ The SDK sets the framework itself, to [`zero03`](../concepts/glossary.html#zero0
 `using` lines, so each file names its namespaces at the top, as `FirstPort.cs` does.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -179,7 +179,7 @@ The SDK sets the framework itself, to [`zero03`](../concepts/glossary.html#zero0
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -506,7 +506,7 @@ from `Model.fs`. Adjust both names to the files you moved and remove their old `
 entries from the application.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -518,7 +518,7 @@ entries from the application.
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -572,7 +572,7 @@ component with the same inputs as your application tests. Print the result and m
 program exit with a nonzero code when a check fails. Use the following project file.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -587,7 +587,7 @@ program exit with a nonzero code when a check fails. Use the following project f
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -626,7 +626,7 @@ the application to the zero SDK. Remove `PublishAot` and the old `TargetFramewor
 List the native targets you want and keep `dotnet` for debugging and profiling.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
@@ -641,7 +641,7 @@ List the native targets you want and keep `dotnet` for debugging and profiling.
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
