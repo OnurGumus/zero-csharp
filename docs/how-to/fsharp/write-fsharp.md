@@ -73,7 +73,8 @@ without making a string for the line ([Out and In](../../concepts/glossary.html#
 `printfn` works too ([below](#print-with-printf)).
 
 Or mark a function `[<EntryPoint>]`, which gets the arguments and returns the exit code. Types and
-functions from earlier files in the project work as usual:
+functions from earlier files in the project work as usual. List each file in the project file, in
+order, as in any F# project: `<Compile Include="Shapes.fs" />` before `Program.fs`.
 
 <!-- sample: sdk/test/fixtures/fsapp/Shapes.fs file -->
 ```fsharp no-check reason="a file of a zero project: the SDK tests build and run it"

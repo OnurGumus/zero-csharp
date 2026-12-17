@@ -73,8 +73,9 @@ The program prints with `Console`, as on other targets. For graphics, keys and f
 - a 320x200 picture with 256 colors, scaled up on the real screen;
 - keys with PC scan codes;
 - files on the volume the program was loaded from;
-- the PC speaker, on x64;
-- `Shutdown` and `Reboot`.
+- the PC speaker, on x64.
+
+`Uefi` alone also has `Shutdown` and `Reboot`.
 
 A program written for one runs on the other with one alias. The Vga game, a small game written for
 DOS, does that:

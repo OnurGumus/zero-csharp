@@ -187,8 +187,8 @@ Permissions:
 
 ## Query data and call a named method
 
-With a source build newer than preview.9, use `ScriptInput<T>.TryAddArray`
-to expose an integer array. `StartWith` copies it into the script heap
+With a source build newer than preview.9 and `ZeroCSharp.Script` 0.25.0, use
+`ScriptInput<T>.TryAddArray` to expose an integer array. `StartWith` copies it into the script heap
 once, charging one fuel unit per word including the length header, plus
 the reader's cost. A script can query the copy in one pass.
 
@@ -225,7 +225,7 @@ return total;
 | `let` (read-only) and `var` bindings, `if`/`else`, `while` | imports, comments |
 | arrays of integers, records of named fields | records passed to a function, returned or nested |
 | functions with up to four integer arguments | lambdas outside an array query |
-| `Where`, `Select`, `Sum`, `Count`, `Any`, `All` on integer arrays, in a source build (newer than preview.9) | host functions or I/O, unless your program registers functions |
+| `Where`, `Select`, `Sum`, `Count`, `Any`, `All` on integer arrays, in a source build (newer than preview.9 and `ZeroCSharp.Script` 0.25.0) | host functions or I/O, unless your program registers functions |
 
 Integer arithmetic wraps at 32 bits, and dividing by zero stops the rule with
 `ArithmeticError`. The [language reference](../../zeroscript/language.html) has every rule.
