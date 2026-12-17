@@ -5,30 +5,29 @@ index: 9
 
 # Layer application settings
 
-A service needs a default port, a different one on a deployed host and a
-way to override it for one run. With `ZeroCSharp.Configuration`, each source
-can set just the keys it knows. The last source that sets a key wins.
+A service needs a default port, a different one on the machine it is deployed to, and a way
+to override both for one run. Writing that by hand means reading a file, then the
+environment, then the arguments, and deciding each time which one wins.
 
-## Add the package
+`ZeroCSharp.Configuration` does it with the API of .NET's
+`Microsoft.Extensions.Configuration`. Each source sets only the keys it knows, and a source
+added later wins over the ones before it:
 
-Use the local feed from `sdk/pack.sh` until the package is released. In a
-C# or F# project, add the following reference and import
-`Microsoft.Extensions.Configuration`.
-
-```xml
-<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
-  <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
-</ItemGroup>
+```text
+ settings.json       local.json      environment variable         argument
+ Server:Port=2000    (no file)       ..._Server__Port=3000        --Server:Port=4000
+        │                │                    │                          │
+        └────────────────┴──── later wins ────┴──────────────────────────┘
+                                                              Server:Port is 4000
 ```
 
-For a [build on .NET](../platforms/build-for-dotnet.html), use Microsoft's
-`Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`,
-`.CommandLine` and `.Binder` packages. To pass .NET streams to
-`AddJsonStream`, build with `ZeroDotnetTypes=Net`.
+The package is newer than SDK 0.25.0, the latest release.
+[In the zero-csharp repository](#in-the-zero-csharp-repository), below, says how to get it
+before the next one.
 
-## Choose the order
+## Read a port from four places
 
-Put a file called `settings.json` in the working directory.
+Put a file called `settings.json` in the folder the program runs in:
 
 ```json
 {
@@ -36,11 +35,7 @@ Put a file called `settings.json` in the working directory.
 }
 ```
 
-Here `args` is the argument array passed to the program. The second file is
-optional. If it is missing, earlier settings stay in place. DOS and UEFI
-cannot distinguish a missing file from other open failures, so any failed
-open of an optional file on these targets leaves earlier settings in place.
-Once a file opens, malformed JSON fails `Build()` even for an optional file.
+Then list the sources, least important first. `args` is the array `Main` receives.
 
 <!-- sample: sdk/test/fixtures/configuration/Program.cs configuration -->
 ```csharp no-check reason="Built by the configuration SDK test with the NuGet package"
@@ -69,46 +64,103 @@ let settings =
 let port = settings.GetValue<int>("Server:Port", 8080)
 ```
 
-| Inputs, in addition to the file above | Port | Server name |
-|---|---|---|
-| None | 2000 | demo |
-| `ZERO_CONFIG_TEST_Server__Port=3000` | 3000 | demo |
-| The same variable and `--Server:Port=4000` | 4000 | demo |
+What `port` and the server's name come out as:
 
-The environment source strips the prefix and turns double underscores into
-colons. It reads the process environment on Linux, macOS, Android and Windows.
-It contributes no keys elsewhere. For a program without a filesystem,
-`AddInMemoryCollection` accepts key/value pairs and `AddJsonStream` reads a
-UTF-8 stream. Keep that stream alive until `Build()` consumes it. The
-builder closes it even if reading fails.
+| Besides the file above | Port | Server name |
+|---|---|---|
+| nothing | 2000 | demo |
+| the variable `ZERO_CONFIG_TEST_Server__Port=3000` | 3000 | demo |
+| that variable and the argument `--Server:Port=4000` | 4000 | demo |
+
+The name is `demo` every time: no later source mentions it, so the file's value stays.
+
+## Add the package
+
+Add the reference to a C# or F# project and import `Microsoft.Extensions.Configuration`.
+
+```xml
+<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
+</ItemGroup>
+```
+
+The condition matters only if the project is also
+[built as a .NET program](../platforms/build-for-dotnet.html). There, Microsoft's own packages
+do this job: `Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`,
+`.CommandLine` and `.Binder`.
+
+## The sources
+
+A key is a path with colons, such as `Server:Port`. Keys ignore case.
+
+| Source | Added with | How a key is written there |
+|---|---|---|
+| a JSON file | `AddJsonFile("settings.json")` | nested objects: `{ "Server": { "Port": 2000 } }` |
+| a file that may be missing | `AddJsonFile("local.json", optional: true)` | the same |
+| environment variables | `AddEnvironmentVariables("PREFIX_")` | `PREFIX_Server__Port`: the prefix is removed and `__` becomes `:` |
+| the arguments | `AddCommandLine(args)` | `--Server:Port=4000` |
+| pairs in the program | `AddInMemoryCollection(pairs)` | the key itself |
+| JSON from a stream | `AddJsonStream(stream)` | UTF-8 JSON, as in a file |
+
+The last two are for a program with no file system. Keep a stream open until `Build()` has
+read it. The builder closes it, also when reading fails.
 
 ## Read the result
 
-Keys ignore case. `settings["Server:Name"]` and
-`settings.GetSection("server")["name"]` read the same value in C#.
-`GetChildren()` lists the next level down. The highest-priority source
-that supplies a child determines the spelling of its key. For example,
-adding `SERVER:PORT` after `server:port` gives the path `SERVER:PORT`
-during enumeration. An array's children have numeric
-keys, so item 2 comes before item 10. For a missing section, `GetSection` returns
-a view with a null value and no children. Use `GetRequiredSection` to reject it.
+```csharp no-sample
+string name = settings["Server:Name"];               // "demo"
+string same = settings.GetSection("server")["name"]; // keys ignore case
+int port = settings.GetValue<int>("Server:Port", 8080);  // 8080 if absent
+```
 
-One edge case differs from .NET 11. Zero compares numeric keys without
-subtracting them. When a section contains both `-2147483648` and
-`2147483647`, zero orders the negative key first. .NET 11 can return the
-opposite order. Ordinary JSON array indexes are nonnegative.
+- **`GetValue<T>`** converts the text to strings, booleans, integers, floating-point
+  numbers, decimals, GUIDs and time spans. A key that is missing or null gives the fallback.
+  A value that is there but wrong, such as `eight` for a port, throws
+  `InvalidOperationException`.
+- **`GetSection`** on a section that doesn't exist returns one with a null value and no
+  children. `GetRequiredSection` refuses it instead.
+- **`GetChildren()`** lists the next level down. The children of a JSON array have numeric
+  keys and come in numeric order, so item 2 comes before item 10.
 
-A missing or null port gives the fallback 8080. A present value such as
-`eight` throws `InvalidOperationException`. Use `GetValue` for strings,
-booleans, integers, floating-point numbers, decimals, GUIDs and time spans.
+## Where the settings live
 
-Build once at startup in an [object scope](../../concepts/memory.html)
-that lasts through the final read. The result can outlive the builder.
-If you register in-memory settings or arguments from another allocator,
-the builder copies them at registration. Otherwise it reads them at
-`Build()`. Indexer writes through the root or a section copy temporary
-strings into the root's allocator when the allocator changes.
-There is no file watching, automatic reload or object binding.
+Build the settings once, at startup. They are ordinary objects, so where they are made
+decides how long they live: build them in an
+[object scope](../../concepts/glossary.html#object-scope) that stays open until the last
+read, or outside any scope if they are needed for the whole run. The result doesn't need the
+builder any more once `Build()` has returned.
 
-Run `sdk/test/run.sh configuration` to check the C# and F# examples and,
-with SDK 11 installed, the C# assertions against Microsoft's providers.
+Two details for a program that mixes allocators:
+
+- In-memory pairs and arguments that come from another allocator are copied when they are
+  registered. Otherwise the builder reads them at `Build()`.
+- Writing a setting through the indexer (`settings["key"] = value`) while another allocator
+  is current copies the string into the allocator the settings were built in.
+
+## Limits and differences
+
+- **No file watching, no automatic reload, no binding to objects.** Read values with
+  `GetValue`.
+- **Malformed JSON fails `Build()`**, also in a file marked optional. Optional only covers a
+  file that isn't there.
+- **On DOS and UEFI** a missing file can't be told from any other failure to open it, so
+  every failed open of an optional file leaves the earlier settings in place.
+- **Environment variables** are read on Linux, macOS, Android and Windows. Elsewhere that
+  source adds no keys.
+- **The spelling of a key in `GetChildren()`** is the one from the most important source
+  that has it. Adding `SERVER:PORT` after `server:port` lists the path as `SERVER:PORT`.
+- **One ordering differs from .NET 11.** With both `-2147483648` and `2147483647` as keys in
+  one section, the negative one comes first here, and .NET 11 can return the opposite order.
+  Array indexes are never negative, so ordinary JSON isn't affected.
+- **On .NET**, passing .NET's own streams to `AddJsonStream` needs the project built with
+  [`ZeroDotnetTypes=Net`](../../concepts/glossary.html#zerodotnettypes).
+
+## In the zero-csharp repository
+
+This section is for people with a clone of the repository.
+
+Until the package is released, build it with `sdk/pack.sh` and use the folder it writes,
+`sdk/feed`, as a NuGet source.
+
+`sdk/test/run.sh configuration` builds and runs the C# and F# examples above. With the .NET
+SDK 11 installed it also runs the C# checks against Microsoft's providers.

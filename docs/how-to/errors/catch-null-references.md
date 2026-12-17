@@ -5,32 +5,18 @@ index: 2
 
 # Catch null references and faults
 
-A null dereference is a mistake, but it's one a program can be built to survive: a plugin that
-runs code someone just typed, a server that shouldn't go down for one bad request. On .NET a
-`catch` gets it as a `NullReferenceException`. The compiled code never checks a reference for
-null, there or here: the processor faults on the access, and .NET's runtime turns the fault into
-the exception. Zero mode has no runtime to do that, so the fault would end the program at once,
-even inside `Catch.Run`, with a signal and no message.
+Using a null reference is a mistake, but some programs have to survive it: a plugin host that
+runs code someone has just typed, a server that shouldn't go down for one bad request. In .NET
+a `catch` receives a `NullReferenceException` and the program carries on.
 
-This page is how zero mode turns such faults into exceptions, and where it can't.
-[Recover from errors](recover-from-errors.html) is how to get any exception back with `Catch.Run`;
-start there. Catching faults comes with SDK 0.22.0: in 0.21.0 a null dereference ends
-the program even inside `Catch.Run`.
+Here the same works through [`Catch.Run`](recover-from-errors.html), which takes the place of
+`try` and `catch`. If you haven't used it yet, read [Recover from errors](recover-from-errors.html)
+first: this page only adds what happens to null references and divisions by zero.
 
-## What the first `Catch.Run` sets up
+## Wrap the code in `Catch.Run`
 
-The first `Catch.Run` sets a fault handler that does what .NET's runtime does:
-
-```text
-  text.Length, text null   no Catch.Run yet        after the first Catch.Run
-  ----------------------   ----------------        -------------------------
-  load [text + 8] -------> a fault: the program    NullReferenceException,
-                           ends with a signal      back at the innermost
-                           (exit code 139 on       Catch.Run; with none,
-                           Linux), no message      "Unhandled exception:
-                                                   NullReferenceException"
-                                                   and a trace
-```
+`NoText()` returns null, so reading `.Length` from it is a null dereference. Inside `Catch.Run`
+it comes back as an exception value and the program goes on:
 
 <!-- sample: samples/Faults.cs catch-null -->
 ```csharp
@@ -46,44 +32,103 @@ let length: Result<int, exn> = Catch.result (fun () -> noText().Length)
 // Error (NullReferenceException)
 ```
 
-That handler is for Linux, macOS, Android and Windows, where the processor faults. The targets
-that compile through LLVM bitcode (WebAssembly, DOS, the C64, the microcontrollers) check a
-reference for null in the code before using it, and the check throws: nothing to set up there.
+What comes back is the exception .NET would throw:
 
-An integer division by zero is a fault too on x64, and comes back as `DivideByZeroException`;
-`int.MinValue / -1` comes back as `OverflowException`, as on .NET. arm64 and the bitcode targets
-check in the code instead, and those checks have always thrown.
+| The mistake | What `Catch.Run` returns |
+|---|---|
+| a field, method or element of a null reference | `NullReferenceException` |
+| an integer divided by zero | `DivideByZeroException` |
+| `int.MinValue / -1` | `OverflowException` |
 
-## Which faults it takes
+## Call `Catch.Run` once, early
 
-The handler takes only what it's sure is a null reference:
+Protection starts with the program's first `Catch.Run`. Before it, a null dereference ends the
+program with no message at all:
 
-- a fault in the program's own compiled C# code, at an address below 64 KB, where the fields and
-  elements of a null reference are (the compiler checks a reference itself before reading further
-  into it);
-- and a fault near address 0 in a C function the C# code called directly, before that function
-  called anything else: `memmove`, which the compiler calls to copy a big struct, or a P/Invoke
-  handed a null pointer. Whatever the C function had half done is skipped, as a `throw` skips the
-  rest of a method. On Windows a function with an exception handler of its own (`__try`) keeps
-  its faults: some system functions check their arguments that way.
+```text
+  text.Length, text is null   no Catch.Run yet        after the first Catch.Run
+  -------------------------   ----------------        -------------------------
+  the read fails ---------->  the program ends        NullReferenceException,
+                              with a signal (exit     back at the innermost
+                              code 139 on Linux)      Catch.Run. With none
+                              and no message          around it: "Unhandled
+                                                      exception:
+                                                      NullReferenceException"
+                                                      and a trace
+```
 
-Only faults raised by the processor qualify. A `SIGSEGV` sent with `kill`, a wild
-pointer, a fault in the host's code or a stack overflow goes to the previous
-handler. That might be the .NET host's handler or the one installed by arena
-page protection. These faults usually end the program. A program that never
-calls `Catch.Run` installs no null-reference handler.
+So even a program that doesn't want to recover gains from one `Catch.Run` call at the start
+of `Main`, around anything, such as reading its arguments. The call sets the protection up
+and it stays. A null reference in the work that follows, outside any `Catch.Run`, then ends
+the program with a message and a trace that says where, instead of a bare signal. A program
+that never calls `Catch.Run` gets neither.
+
+Don't put the whole program inside the callback for this. `Catch.Run` returns the exception
+as a value and prints nothing, so a result you don't look at hides the mistake.
+
+This applies to Linux, macOS, Android and Windows. The next section says why the other
+targets differ.
+
+## What differs by target
+
+| Target | A null dereference | An integer division by zero |
+|---|---|---|
+| Linux, macOS, Android, Windows on x64 | caught after the first `Catch.Run` | caught after the first `Catch.Run` |
+| The same on arm64 | caught after the first `Catch.Run` | always throws |
+| WebAssembly, DOS, the C64, microcontrollers | always throws | always throws |
+| UEFI | **not caught**: reads whatever is at address 0 | arm64: always throws; x64: **not caught** |
+
+- **"Always throws"** means the compiled code tests for the mistake itself and throws an
+  ordinary exception. Nothing has to be set up, and `Catch.Run` returns it like any other.
+- **On UEFI** there are no fault handlers, and nothing stops the read. A null reference's
+  field reads as whatever bytes are at that address. Check for null, and for a zero divisor
+  on x64, yourself in code meant for UEFI.
+- **On WebAssembly** `Catch.Run` recovers from the null checks the compiler puts in, in an
+  SDK built from the repository after 0.25.0. In SDK 0.25.0 no throw can be caught there, so
+  the exception ends the program
+  ([Not released yet](../../get-started/webassembly.html#not-released-yet)). A trap raised by
+  the WebAssembly engine itself ends the call in both.
+
+## What it doesn't catch
+
+Only a real null reference is turned into an exception. These still end the program, or go to
+whatever handled them before:
+
+- a wild pointer, one that points at a wrong address instead of at nothing
+- a stack overflow
+- a `SIGSEGV` sent from outside, with `kill`
+- a fault in code that isn't the program's own, such as the host of a native library
+- on Windows, a fault inside a system function that handles its own faults (`__try`)
 
 ## In a native library
 
-A native library (`NativeLib=Shared`) takes its handler away when it unloads, so a host can load
-and unload one again and again. On Linux and macOS each handler passes on what it doesn't take to
-the one set before it, so with two zero libraries in one process, unload them in the reverse of
-the order they first ran `Catch.Run` in. Windows keeps a list, and any order works.
+A [native library](../libraries/build-a-native-library.html) removes its handler when it is
+unloaded, so a host can load and unload one again and again.
 
-## Where it can't
+On Linux and macOS each handler passes what it doesn't take to the handler set before it. With
+two zero libraries in one process, unload them in the reverse of the order in which they
+first ran `Catch.Run`. Windows keeps a list, and any order works.
 
-UEFI has no fault handlers, and memory at address 0 reads there: a null reference's field reads as
-whatever is at that address. Check for null yourself in code meant for UEFI.
+## How it works
 
-On WebAssembly, `Catch.Run` can recover from a compiler-generated null check.
-A raw WebAssembly trap still ends the call.
+.NET's compiled code never tests a reference for null before using it, and neither does the
+code here. The processor faults on the read, and .NET's runtime turns the fault into the
+exception. A zero program has no runtime to do that, so the first `Catch.Run` installs a fault
+handler that does the same job. It takes a fault as a null reference in two cases:
+
+- The fault is in the program's own compiled C#, at an address below 64 KB. That is where
+  the fields and elements of a null reference are. For anything further in, the compiler
+  adds a test of the reference itself.
+- The fault is near address 0 in a C function that the C# code called directly, before that
+  function called anything else. Examples are `memmove`, which the compiler calls to copy a
+  large struct, and a P/Invoke that was handed a null pointer. Whatever the C function had
+  half done is skipped, as a `throw` skips the rest of a method.
+
+Everything else is passed to the handler that was there before. That may be the .NET host's,
+or the one that [page protection](../memory/catch-arena-mistakes.html) installs for arenas.
+
+Integer division is the same story on x64, where the processor faults on a division by zero.
+On arm64 the processor doesn't, so the compiled code tests the divisor.
+
+Catching faults needs SDK 0.22.0 or later. In 0.21.0 a null dereference ends the program even
+inside `Catch.Run`.

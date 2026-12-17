@@ -393,6 +393,7 @@ public static class Program
     static void ScaleAddOnSpans()
     {
         Console.WriteLine("ScaleAdd over 10 floats");
+        // docs:portable-call
         float[] x = new float[10], y = new float[10];
         for (int i = 0; i < x.Length; i++)
         {
@@ -400,6 +401,7 @@ public static class Program
             y[i] = 100 - i;
         }
         ScaleAdd(2, x, y);
+        // docs:end
         Console.Write(" ");
         foreach (float value in y)
         {

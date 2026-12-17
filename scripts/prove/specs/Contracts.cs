@@ -36,6 +36,7 @@ static class Rates
         return RateOf(input);
     }
 
+    // docs:rates-unchecked
     // Forgets the check: input 6 reaches RateFor.
     [ProveFails("breaks the Requires of Rates::RateFor")]
     static int ParseUnchecked(int input)
@@ -43,6 +44,7 @@ static class Rates
         Contract.Ensures(Contract.Result<int>() >= 0);
         return RateFor(input);
     }
+    // docs:end
 
     // Checks, but one too far.
     [ProveFails("breaks the Requires of Rates::RateOf")]
@@ -52,6 +54,7 @@ static class Rates
         return input >= 3 && input <= 6 ? RateOf(input) : 0;
     }
 
+    // docs:rates-discounted
     // Promises more than RateFor does: RateFor(5) is 50. Only RateFor's
     // contract is known here, not its body.
     [ProveFails("breaks its Ensures")]
@@ -61,6 +64,7 @@ static class Rates
         Contract.Ensures(Contract.Result<int>() <= 40);
         return RateFor(level);
     }
+    // docs:end
 
     // A promise its body doesn't keep...
     [ProveFails("breaks its Ensures")]
@@ -338,17 +342,22 @@ static class NoAllocBlocks
 // The runtime guard alone supplies a precondition across the call.
 static class GuardedNames
 {
+    // docs:guard-initial
     static char Initial(string? name)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         return name[0];
     }
+    // docs:end
 
     // Check the guard itself, including which exceptions can escape
     // before the first character is read.
+    // docs:guard-throws
     [Throws(typeof(ArgumentNullException)), Throws(typeof(ArgumentException))]
     static char InitialExceptions(string? name) => Initial(name);
+    // docs:end
 
+    // docs:guard-checked
     // The branch establishes both conditions needed to read name[0].
     [Prove]
     static void CheckedName(string? name)
@@ -356,6 +365,7 @@ static class GuardedNames
         if (!string.IsNullOrEmpty(name))
             Initial(name);
     }
+    // docs:end
 
     // An empty string must fail at the call even without an explicit Contract.Requires.
     [ProveFails("breaks the Requires of GuardedNames::Initial")]

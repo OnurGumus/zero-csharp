@@ -248,12 +248,14 @@ public static class Program
         Check("the LED turns on", Board.LedIsOn);
         Board.Led(false);
 
+        // docs:registers
         // SysTick's control register, the same on every Cortex-M: stopped now,
         // so its enable bit reads 0; its reload register reads back a value.
         const nuint SysTickControl = 0xE000E010, SysTickReload = 0xE000E014;
         Check("SysTick stopped", (Board.Read(SysTickControl) & 1) == 0);
         Board.Write(SysTickReload, 12345);
         Check("a register reads back", Board.Read(SysTickReload) == 12345);
+        // docs:end
 
         Console.WriteLine($"{s_ticks} ticks, {s_toggles} toggles");
 

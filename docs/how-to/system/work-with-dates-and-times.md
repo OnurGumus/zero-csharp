@@ -285,8 +285,8 @@ PC's, which usually keeps local time, so there `UtcNow` is really local time.
   dates before 1970 or after 3000 take the offset at that end.
 - **No `Calendar` overloads** (the calendar is always the Gregorian one), no `IConvertible`, and no
   serialization.
-- **No parsing yet.** `Parse`, `TryParse` and `ParseExact` come next; until then see
-  [Read a date from text](#read-a-date-from-text).
+- **No `ParseExact`, and no `TimeOnly.Parse`.** `Parse` and `TryParse` read the common formats:
+  see [Read a date from text](#read-a-date-from-text).
 - **`Stopwatch` ticks are nanoseconds** on every target, as .NET's are on Linux (on Windows .NET's
   are 100 ns): read `Stopwatch.Frequency` rather than assume either.
 

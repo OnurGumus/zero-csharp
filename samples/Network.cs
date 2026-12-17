@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 
 namespace NetworkSample;
 
+// docs:echo-state
 public sealed class Echo
 {
     public required TcpListener Listener;
@@ -23,6 +24,7 @@ public sealed class Echo
     public int Served;
     public int Correct;     // clients whose echo came back right
 }
+// docs:end
 
 public sealed class Secure
 {

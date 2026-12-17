@@ -298,7 +298,10 @@ constant: the generator has to know them while the program is built. Anything el
 `ZERO020`, and that serializer throws `InvalidOperationException` when made, since there is no code
 for it. A member the generator can't serialize is an error that names it, also `ZERO020`.
 
-F# compilers don't run source generators, so F# has no zero-mode `XmlSerializer`.
+F# has no zero-mode `XmlSerializer`. The generator works from C# code, the
+`new XmlSerializer(typeof(T))` calls, and an F# project has none for it to read
+([In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) says what
+generators can do there).
 
 ## What differs from .NET
 

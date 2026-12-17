@@ -5,27 +5,43 @@ index: 7
 
 # Use random numbers
 
-Use `Random.Shared.Next(1, 7)` for a die roll. The shared generator is safe to call from
-several threads. Use `new Random()` for a separate stream. Both are in `System`.
+`System.Random` is here as in .NET. For a die roll:
 
-| When you need | Use |
+```csharp no-sample
+int roll = Random.Shared.Next(1, 7);   // 1 to 6
+```
+
+`Next(min, max)` excludes `max`, as in .NET, and every number in the range is equally likely.
+`NextDouble`, `NextSingle`, `NextInt64`, `NextBytes` and `Shuffle` work as .NET's do.
+
+## Which one to use
+
+| You want | Use |
 |---|---|
-| A stream shared by workers | `Random.Shared` |
-| A fresh stream | `new Random()` |
-| A repeatable .NET sequence | `new Random(intSeed)` |
-| The original zero-mode xoshiro256** sequence without an allocation | `new SeededRandom(ulongSeed)` |
+| random numbers, anywhere in the program | `Random.Shared` |
+| a generator of your own | `new Random()` |
+| the same numbers on every run, the ones .NET gives for that seed | `new Random(seed)`, with an `int` seed |
+| the same numbers on every run, without allocating | `new SeededRandom(seed)`, with a `ulong` seed |
+| keys, tokens or passwords | [`RandomNumberGenerator`](../network/use-cryptography.html#random-bytes) |
 
-`Random` is a class. Assigning it to a second variable shares the stream. Keep one instance
-for repeated use. As with other objects, an instance allocated in an arena belongs to that arena.
+`Random.Shared` is safe to call from several threads.
 
-The default constructor uses a clock-based starting seed and a counter, so even calls on the
-same clock tick get distinct seeds. On a board without a running clock, two boots can still
+`Random` is a class, so two things follow:
+
+- **Assigning it shares it.** A second variable is the same generator, not a copy.
+- **Each `new Random()` allocates.** Make one and keep it. Like any object, one made inside
+  an [object scope](../../concepts/glossary.html#object-scope) is freed when the scope ends.
+
+`new Random()` picks its own starting point from the clock and a counter, so two generators
+made in the same instant still differ. On a board with no running clock, two boots can
 produce the same sequence.
 
 ## Roll dice
 
-The original rolls in `samples/Dice.cs` use `SeededRandom`. For a given seed they are the same
-on every target.
+A test, a replay or a game level often needs the same "random" numbers every time.
+`SeededRandom` gives them: for a given seed its numbers are the same on every target, from a
+Commodore 64 to a Mac. It is a struct, so making one allocates nothing. The generator behind
+it is xoshiro256**.
 
 <!-- sample: samples/Dice.cs dice -->
 ```csharp
@@ -65,26 +81,27 @@ Ten rolls: 1 3 5 6 6 5 5 6 5 4
 Shuffled: 10 5 9 1 8 3 4 2 6 7
 ```
 
-`Next(min, max)` excludes `max`, as in .NET, and every number in the range is equally likely.
-`NextDouble`, `NextSingle`, `NextInt64`, `NextBytes` and `Shuffle` work as .NET's do.
+## Pass a `SeededRandom` to a method
 
-For keys, tokens and passwords use
-[`RandomNumberGenerator`](../network/use-cryptography.html#random-bytes).
-
-## Port an existing seed
-
-If you relied on the old `new Random(42)` sequence, change it to `new SeededRandom(42)`.
-An integer literal now selects the signed `Random(int)` constructor, which follows .NET's
-sequence. `samples/RandomApi.cs` checks it against .NET.
-
-`SeededRandom` is a mutable struct. Copy it to replay the next numbers or pass it by
-reference to advance the original stream.
+Because `SeededRandom` is a struct, copying it copies its position in the sequence. The copy
+and the original then give the same numbers. That is useful for replaying what comes next,
+and a surprise when a method was meant to advance the caller's generator. For that, pass it
+by `ref`:
 
 ```csharp no-sample
 static int Roll(ref SeededRandom random) => random.Next(1, 7);
 ```
 
-`default(SeededRandom)` starts at seed zero. `default(Random)` is now null.
+`default(SeededRandom)` is a generator with seed zero.
+
+<a id="port-an-existing-seed"></a>
+
+## Coming from an earlier SDK
+
+Earlier versions of the SDK had their own `Random`, whose `new Random(42)` gave the sequence
+that `SeededRandom` gives now. If a program relied on those numbers, change it to
+`new SeededRandom(42)`. `new Random(42)` now follows .NET's sequence for that seed, and
+`default(Random)` is `null`, as for any class.
 
 See the [Random](../../reference/random.html) and
 [SeededRandom](../../reference/seeded-random.html) references.

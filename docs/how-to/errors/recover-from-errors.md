@@ -180,7 +180,7 @@ When a throw skips the code that would release a resource, `Catch.Run` handles t
   holds through nesting: what an inner `Catch.Run` left open when it returned is closed if the one
   around it later catches a throw. So open what should outlive a failure outside any `Catch.Run`,
   or tell `Catch.Run` to leave it alone with `Catch.Keep` (below).
-- **Scratch memory is freed**: that of the [`Arena.Scratch`](../memory/free-memory-yourself.html) calls jumped
+- **Scratch memory is freed**: that of the [`Arena.Scratch`](../memory/use-scratch-memory.html) calls jumped
   out of.
 - **Objects go where they went before**: an `AllocateObjectsHere` scope opened inside is over.
 - **Registered cleanup runs.** Use `Catch.Defer` for a resource that needs its own release operation.
@@ -507,7 +507,7 @@ program with a message, as before:
   `maxCapacity` or the end of its buffer, or the system out of memory.
 - **An arena created with `throwOnOutOfMemory: true`**, and with it `Arena.Scratch` over
   `Arena.ScratchMaxCapacity` or past the end of its buffer
-  ([Catch arena mistakes](../memory/test-memory-usage.html#throw-instead-of-checking-for-null)).
+  ([Throw instead of checking for null](../memory/test-memory-usage.html#throw-instead-of-checking-for-null)).
 - **An array or string longer than any can be**, such as `new byte[int.MaxValue]` or
   `"x".PadLeft(int.MaxValue)`, as in .NET on x64 (.NET 11 on arm64 throws
   `OverflowException` for the string). A negative array length is a bug instead, and throws

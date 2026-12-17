@@ -1535,6 +1535,7 @@ public static class Program
 
     static void CapacityGrowth()
     {
+        // docs:capacity-growth
         Arena arena = Arena.Create(256, "loop");
         using (arena.AssertNoGrowth())
         {
@@ -1542,10 +1543,12 @@ public static class Program
             arena.Alloc(arena.Capacity + 1);
             unsafe { arena.Reset(keepCapacity: true); } // SAFETY: no pointers retained.
         }
+        // docs:end
     }
 
     static void ArenaGrowth(bool heap)
     {
+        // docs:growth
         Arena arena = Arena.Create(256, "loop");
         using (arena.AssertNoGrowth())
         {
@@ -1554,6 +1557,7 @@ public static class Program
             else
                 arena.Alloc<int>();
         }
+        // docs:end
     }
 
     static void PagesArenaAfterDestroy()
