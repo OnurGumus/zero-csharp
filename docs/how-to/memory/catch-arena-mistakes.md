@@ -496,14 +496,16 @@ check can also follow an object through helper methods without running the progr
 
 ## Related checks
 
-These find other kinds of mistake. None of them depends on the settings above.
+These find other kinds of mistake. Only the check on static fields and queued async work
+depends on the settings above: it needs debug checks on in the scope's arena. The others
+work with every setting.
 
 | The problem | Where to look |
 |---|---|
 | Memory keeps growing, or an arena is never destroyed | [Find memory leaks](find-memory-leaks.html) |
 | A loop must allocate nothing, or stay within a budget | [Test memory usage](test-memory-usage.html) |
 | A static field filled the first time it is used, inside a scope (build warning ZERO025) | [Caches filled on first use](run-dotnet-code-in-an-arena.html#caches-filled-on-first-use) |
-| A static field or queued async work still pointing into a scope when it ends (debug checks stop the program) | [What must not outlive the scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope) |
+| A static field or queued async work still pointing into a scope when it ends (with debug checks on, the program stops) | [What must not outlive the scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope) |
 | A fiber that never yields and keeps the others waiting | [Find a fiber that keeps the others waiting](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting) |
 | A stack that runs out on a C64, DOS or a microcontroller | [Fit in 50 KB](../retro/fit-in-50-kb.html) |
 
