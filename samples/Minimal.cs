@@ -10,6 +10,7 @@ namespace MinimalSample;
 
 public static class Program
 {
+    // docs:puts
     [DllImport("libc")]
     static unsafe extern int puts(byte* s);
 
@@ -24,4 +25,5 @@ public static class Program
         unsafe { puts(msg); } // SAFETY: msg is NUL-terminated.
         return 0;
     }
+    // docs:end
 }

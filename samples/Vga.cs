@@ -18,11 +18,13 @@ using System;
 
 // The same game runs under UEFI, where lib/Uefi.cs has the members lib/Dos.cs
 // has. (bflat defines UEFI when it builds for UEFI.)
+// docs:machine
 #if UEFI
 using Machine = Uefi;
 #else
 using Machine = Dos;
 #endif
+// docs:end
 
 namespace VgaSample;
 
