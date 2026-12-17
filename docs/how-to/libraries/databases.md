@@ -5,9 +5,14 @@ index: 7
 
 # SQLite and PostgreSQL
 
-To keep data between runs, use a SQLite file. To share a database across
-processes and machines, connect to PostgreSQL. Both providers offer a subset
-of ADO.NET for C# and F# on native Linux and macOS.
+A program that keeps data between runs needs somewhere to put it. A SQLite file is the
+simplest place: one file, no server. When several processes or machines share the data,
+they connect to a PostgreSQL server instead.
+
+Two packages bring these databases to a [zero program](../../concepts/glossary.html#zero-mode),
+with the classes .NET programs already use: `SqliteConnection` from `Microsoft.Data.Sqlite` and
+`NpgsqlConnection` from `Npgsql`. They cover a subset of ADO.NET (`DbConnection`,
+`DbCommand`, `DbDataReader`, `DbTransaction`), in C# and F#, on native Linux and macOS.
 
 ## Install one provider
 
@@ -20,24 +25,32 @@ same version as the SDK. For SQLite, add this reference to your project.
 </ItemGroup>
 ```
 
-For PostgreSQL, use `ZeroCSharp.Data.PostgreSql` in the same reference.
-Each provider brings in `ZeroCSharp.Data`, which supplies the common types
-in `System.Data` and `System.Data.Common`. The two providers are independent.
+For PostgreSQL, use `ZeroCSharp.Data.PostgreSql` in the same reference. Each provider brings in
+`ZeroCSharp.Data`, which supplies the common types in `System.Data` and `System.Data.Common`.
+The two providers are independent: a program can reference one or both.
+
+The package calls the database's own C client library, so that library has to be installed:
 
 | zero03 package | Linux development package | Homebrew | .NET package and namespace |
 |---|---|---|---|
 | `ZeroCSharp.Data.Sqlite` | `libsqlite3-dev` (SQLite 3.37+) | `sqlite` | `Microsoft.Data.Sqlite` |
 | `ZeroCSharp.Data.PostgreSql` | `libpq-dev` | `libpq` | `Npgsql` |
 
-The SDK links the native client library. Install it on the machine that
-runs the program too. If the linker cannot find the library, set
-`ZeroLibraryPath` to its folder, such as `/opt/homebrew/opt/sqlite/lib`.
-To build the same source for .NET, reference the original provider there.
+- The SDK links the native client library. Install it on the machine that runs the program
+  too.
+- If the linker cannot find the library, set `ZeroLibraryPath` to its folder, such as
+  `/opt/homebrew/opt/sqlite/lib`.
+- The condition on the `ItemGroup` matters only if the project is also
+  [built as a .NET program](../platforms/build-for-dotnet.html). To build the same source for
+  .NET, reference the original provider there (the last column).
 
-## Bind a value
+<a id="bind-a-value"></a>
 
-This example uses an in-memory SQLite database. Replace `:memory:` with a
-file path to persist tables. Import `System.Data` and `Microsoft.Data.Sqlite`.
+## Run a query
+
+This example opens an in-memory SQLite database, binds the value 42 to a parameter, reads it
+back with `SELECT` inside a transaction, and commits. Replace `:memory:` with a file path to
+keep the tables after the program ends. Import `System.Data` and `Microsoft.Data.Sqlite`.
 
 <!-- sample: sdk/test/fixtures/database/Program.cs sqlite -->
 ```csharp no-check reason="Built by the database SDK test"
@@ -68,53 +81,69 @@ if unbox<int64> (cmd.ExecuteScalar()) <> 42L then failwith "scalar"
 tx.Commit()
 ```
 
-For PostgreSQL construct an `NpgsqlConnection` using a connection string
-such as `Host=localhost;Database=example;Username=app`. Use positional
-placeholders (`SELECT $1`) and bind values in order with
-`cmd.Parameters.AddWithValue(42)`. The integer result here is an `int`.
-Use simple unquoted options. The provider accepts Host, Port, Database,
-Username, Password, SSL Mode, Root Certificate and Application Name.
-libpq handles authentication and TLS.
+`answer` is 42. `ExecuteScalar` returns SQLite's integer as a `long`.
 
-Use one statement per command. Bind integers, doubles, booleans, text,
-byte arrays and `DBNull.Value`. Call `Prepare()` to reuse a statement.
-Use `ExecuteNonQuery()` for a write, `ExecuteScalar()` for the first value,
-or `ExecuteReader()` and `Read()` for rows. Column ordinals start at zero.
-Check `IsDBNull(i)` before reading a nullable column.
+The same query on PostgreSQL connects with a connection string, and its parameters are
+numbered (`$1`, `$2`, ...) instead of named. Values are bound in order, without a name. Here
+the result is an `int`:
+
+```csharp no-sample
+using var db = new Npgsql.NpgsqlConnection(
+    "Host=localhost;Database=example;Username=app");
+db.Open();
+using var cmd = db.CreateCommand();
+cmd.CommandText = "SELECT $1";
+cmd.Parameters.AddWithValue(42);
+int answer = (int)cmd.ExecuteScalar();
+```
+
+Use simple unquoted options in the connection string. The provider accepts Host, Port,
+Database, Username, Password, SSL Mode, Root Certificate and Application Name. libpq handles
+authentication and TLS.
+
+## Commands and parameters
+
+| To | Call |
+|---|---|
+| write (`INSERT`, `UPDATE`, `DELETE`, `CREATE`) | `ExecuteNonQuery()` |
+| get the first value of the result | `ExecuteScalar()` |
+| read rows | `ExecuteReader()`, then `Read()` until it returns `false` |
+| run one statement many times with new values | `Prepare()` once, then change the parameters' values |
+
+- Use one statement per command.
+- Bind integers, doubles, booleans, text, byte arrays and `DBNull.Value`.
+- Column ordinals start at zero.
+- Check `IsDBNull(i)` before reading a nullable column.
 
 ## Read many rows without growing the heap
 
-Closing a reader releases its native result. The strings and byte arrays
-you read from it have a separate lifetime. In zero mode, `GetString` and
-`GetValue` allocate copies of text and blobs in the current object scope.
-Without a scope those objects stay on the heap for the life of the program.
-If a request already has an [object scope](../../concepts/memory.html),
-you can use it for the whole query.
+There is no garbage collector in a zero program, so every string a query returns stays in
+memory until something frees it. Closing a reader releases its native result. The strings and
+byte arrays you read from it have a separate lifetime: `GetString` and `GetValue` allocate
+copies of text and blobs in the current
+[object scope](../../concepts/glossary.html#object-scope), the region of memory that objects
+made now go into. Without a scope those objects stay on the heap for the life of the program.
+If a request already has an object scope, you can use it for the whole query.
 
-For a long scan, reuse a buffer or open a scope per row. Both approaches
-work with SQLite and PostgreSQL. PostgreSQL still buffers the complete
-native result. Limit the query or fetch batches to bound that memory too.
+For a long scan, reuse a buffer or open a scope per row. Both approaches work with SQLite and
+PostgreSQL. [Memory](../../concepts/memory.html) explains scopes and
+[arenas](../../concepts/glossary.html#arena).
+
+- PostgreSQL still buffers the complete native result. Limit the query or fetch batches to
+  bound that memory too.
 
 ### Reuse a buffer
 
-These zero03 methods on `DbDataReader` copy into a `Span<byte>` you supply.
-They allocate no managed objects on successful reads or short buffers.
+These two methods copy a column into a `Span<byte>` you supply. They are not in .NET's
+`DbDataReader`. They allocate no managed objects on successful reads or short buffers.
 
 | Method | SQLite | PostgreSQL |
 |---|---|---|
 | `TryCopyUtf8` | TEXT | text, varchar, char and name |
 | `TryCopyBytes` | BLOB | bytea with the default hex output |
 
-The last argument gives the byte count, excluding any terminator. On
-success, read only the first `size` bytes. Those bytes remain valid after
-`Read()` or `Close()` until you overwrite the buffer. If the buffer is
-too small, the method returns `false`, leaves it untouched and reports the
-required size. Retry on the same row. Empty values succeed with zero bytes.
-A SQL NULL or a mismatched type throws `InvalidCastException`.
-
-This example counts names starting with a lowercase `o`. The first column
-contains at most 256 UTF-8 bytes per name. C# puts the buffer on the stack.
-F# allocates one array before the loop.
+This example counts names starting with a lowercase `o`. The first column contains at most 256
+UTF-8 bytes per name. C# puts the buffer on the stack. F# allocates one array before the loop.
 
 <!-- sample: sdk/test/fixtures/database/Program.cs copy-utf8 -->
 ```csharp no-check reason="Built by the database SDK test"
@@ -146,22 +175,42 @@ let countMatches (reader: DbDataReader) =
     matches
 ```
 
-Use `GetInt32`, `GetInt64`, `GetDouble` and `GetBoolean` directly for
-supported numeric and Boolean columns. They avoid boxing. PostgreSQL
-parses these values directly from the result bytes. `GetValue` and
-`ExecuteScalar` return `object` and can box values. Opening a connection,
-executing a command and creating a reader still allocate.
+The last argument gives the byte count, excluding any terminator. On success, read only the
+first `size` bytes.
+
+| Case | What happens |
+|---|---|
+| the value fits | returns `true`; the bytes stay valid after `Read()` or `Close()` until you overwrite the buffer |
+| the buffer is too small | returns `false`, leaves the buffer untouched and reports the required size; retry on the same row |
+| an empty value | succeeds with zero bytes |
+| SQL NULL, or a column of another type | throws `InvalidCastException` |
+
+Numbers and booleans need no buffer:
+
+- `GetInt32`, `GetInt64`, `GetDouble` and `GetBoolean` read supported numeric and Boolean
+  columns directly and avoid boxing. PostgreSQL parses these values directly from the result
+  bytes.
+- `GetValue` and `ExecuteScalar` return `object` and can box values.
+- Opening a connection, executing a command and creating a reader still allocate.
 
 ### Reuse one arena for consecutive scopes
 
-When you need a string, create the arena once. Each iteration opens a
-scope and closes it before the next `Read()`. Closing the scope rewinds
-the arena to its position on entry. Anything allocated earlier survives.
-Destroy the arena once after the loop.
+When you need a string, create the arena once. Each iteration opens a scope and closes it
+before the next `Read()`. Closing the scope rewinds the arena to its position on entry.
+Anything allocated earlier survives. Destroy the arena once after the loop.
 
-Opening the scope is unsafe because the compiler cannot tell whether a
-reference to the string escapes. Storing it in an outer object or passing
-it to unfinished work would leave a reference to memory the next row can
+```text
+ arena "rows"   [ row 1's string ]                 scope 1 open
+                ^ rewound when scope 1 closes
+                [ row 2's string ]                 scope 2 reuses the space
+                ^ rewound when scope 2 closes
+                ...
+ after the loop: rows.Destroy() frees the whole arena
+```
+
+Opening the scope is [unsafe](../../concepts/glossary.html#unsafe-and-safety-comments) because
+the compiler cannot tell whether a reference to the string escapes. Storing it in an outer
+object or passing it to unfinished work would leave a reference to memory the next row can
 reuse. Here the first column is non-null and only a character count survives.
 
 <!-- sample: sdk/test/fixtures/database/Program.cs row-scopes -->
@@ -200,14 +249,23 @@ let countCharacters (reader: DbDataReader) =
 
 If the row processing calls helpers, pass the arena and reader to a method marked
 `[NoEscape]` in C# or `[<NoEscape>]` in F#. [Check row lifetimes](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
-shows how to run DotNetProve on that method and how to keep a string with `CopyOut`.
+shows how to run [DotNetProve](../../concepts/glossary.html#dotnetprove) on that method and how
+to keep a string with `CopyOut`.
 
-## Choose the isolation level
+<a id="choose-the-isolation-level"></a>
 
-Pass an `IsolationLevel` to `BeginTransaction`. Set the command's
-`Transaction` to the returned object. Finish reading and dispose the reader
-before another command or a commit. Commit explicitly. Rollback, disposal
-of an unfinished transaction, or closing the connection discards changes.
+## Transactions
+
+Pass an `IsolationLevel` to `BeginTransaction`, as in [Run a query](#run-a-query). Set each
+command's `Transaction` to the returned object.
+
+- Finish reading and dispose the reader before another command or a commit.
+- Commit explicitly. Rollback, disposal of an unfinished transaction, or closing the
+  connection discards changes.
+- Use the transaction API for transaction control. Nested transactions and savepoints are
+  unsupported.
+
+The two databases treat the levels differently:
 
 | Request | SQLite with private cache | PostgreSQL |
 |---|---|---|
@@ -220,18 +278,55 @@ of an unfinished transaction, or closing the connection discards changes.
 | Chaos or unknown | Rejected | Rejected |
 
 SQLite begins with `BEGIN IMMEDIATE`, which reserves the writer immediately.
-Use the transaction API for transaction control. Nested transactions and
-savepoints are unsupported. The [proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
-check the isolation mapping, column bounds and UTF-8 buffer size.
 
-Keep each connection on one worker and await operations before reusing it.
-A failure in the owning `Catch.Run` or async method releases its open readers
-and rolls back its unfinished transactions. Normal return still needs
-`using` or `use`. SQLite calls can block the scheduler. PostgreSQL uses
-nonblocking libpq with a 30-second wait limit and buffers the result.
-Neither provider pools connections.
+## Async methods
 
-## Run the tests
+Each call has its `async` twin: `OpenAsync`, `ExecuteNonQueryAsync`, `ExecuteScalarAsync`,
+`ExecuteReaderAsync`, `ReadAsync`, `BeginTransactionAsync`, `CommitAsync` and
+`RollbackAsync`.
+
+```csharp no-sample
+await db.OpenAsync();
+using var cmd = db.CreateCommand();
+cmd.CommandText = "SELECT count(*) FROM items";
+long count = (long)await cmd.ExecuteScalarAsync();
+```
+
+- Keep each connection on one worker and await operations before reusing it.
+- SQLite calls can block the scheduler, the part of the library that lets other waiting work
+  run.
+- PostgreSQL uses nonblocking libpq with a 30-second wait limit and buffers the result.
+
+### When a failure stops the work
+
+In zero mode a `catch` block never runs. Instead,
+[`Catch.Run`](../../concepts/glossary.html#catch.run) runs a piece of code and returns the
+exception it threw. A failure in the owning `Catch.Run` or async method releases its open
+readers and rolls back its unfinished transactions. Normal return still needs `using` or
+`use`.
+
+## Limits and differences
+
+| | SQLite | PostgreSQL |
+|---|---|---|
+| Parameters | named: `@answer`, `AddWithValue("@answer", 42)` | numbered: `$1`, `AddWithValue(42)` in order |
+| A bound integer read back with `ExecuteScalar` | `long` | `int` |
+| Default isolation | Serializable | ReadCommitted |
+| Waiting calls | can block the scheduler | nonblocking, 30-second wait limit |
+
+- **Platforms**: native Linux and macOS.
+- **PostgreSQL buffers the complete native result** of each query.
+- **One statement per command.**
+- **No nested transactions or savepoints.**
+- **No connection pooling** in either provider.
+- **Connection-string options**: only the PostgreSQL options listed in
+  [Run a query](#run-a-query), unquoted.
+
+<a id="run-the-tests"></a>
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, with a clone of the repository.
 
 Run `sdk/test/run.sh database` with SQLite installed. To include PostgreSQL,
 set `ZERO_TEST_POSTGRES` to a **disposable test database**. The fixture
@@ -240,3 +335,6 @@ on two connections before and after commit and checks rollback on failure.
 Run the same C# operations against .NET 11 with
 `dotnet run --project sdk/test/database-check` and add
 `-p:TestPostgres=true` for PostgreSQL.
+
+The [proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+check the isolation mapping, column bounds and UTF-8 buffer size.

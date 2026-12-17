@@ -54,11 +54,13 @@ public static class Program
 
     static string Sorted(string culture, CompareOptions options, params string[] words)
     {
+        // docs:sort-copy
         var compare = CultureInfo.GetCultureInfo(culture).CompareInfo;
         string[] sorted = new string[words.Length];
         for (int i = 0; i < words.Length; i++)
             sorted[i] = words[i];
         new Span<string>(sorted).Sort((a, b) => compare.Compare(a, b, options));
+        // docs:end
         string joined = sorted[0];
         for (int i = 1; i < sorted.Length; i++)
             joined = joined + " " + sorted[i];

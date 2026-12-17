@@ -5,13 +5,34 @@ index: 5
 
 # Build tables at compile time
 
-In .NET, `static readonly int[] Table = Make();` runs `Make` once, when the type is first used, and
-the garbage collector owns the array. That works here too, but the array then comes from the heap
-for good and the work is done on every start: on a Commodore 64 or a microcontroller, both count.
+A lookup table (a gamma curve, squares, a font) is the same on every run. In .NET you would
+fill it in a static field:
 
-A lookup table (a gamma curve, squares, a font) is the same on every run. In C you'd write it as
-`static const` data, part of the program file. C# has two ways to get the same result: bytes written
-out in the source, and a table the compiler computes while it builds.
+```csharp no-sample
+static readonly int[] Table = Make();
+```
+
+`Make` runs once, when the type is first used, and the garbage collector owns the array. That
+works here too, but it costs three things on every start:
+
+- the time `Make` takes,
+- the array's memory, taken from the heap for good,
+- the code of `Make` itself, which stays in the program file.
+
+On a desktop none of this matters. On a Commodore 64, with 50 KB for program, heap and stack, or
+on a microcontroller, each one counts.
+
+In C you would write such a table as `static const` data, part of the program file. C# has two
+ways to get the same result: bytes written out in the source, and a table the compiler computes
+while it builds.
+
+```text
+ computed at start-up                     computed while building
+
+ program file: | code of Make |           program file: | table data |
+ heap:         | table        |           heap:         (nothing)
+ at start:     Make runs                  at start:     nothing runs
+```
 
 ## Write the values out
 
@@ -31,38 +52,12 @@ static ReadOnlySpan<byte> Gamma => [0, 1, 4, 9, 16, 25, 36, 49];
 
 ## Let the compiler compute it
 
-A table that is easier to compute than to type can be computed by the compiler. When it optimizes (a
-Release build), the native compiler runs a type's static constructor while compiling, if it can, and
-stores the statics it filled in as data. Loops, calls, arrays of numbers and structs, lambdas and string
-literals are fine. Some things stop it:
+A table that is easier to compute than to type can be computed by the compiler. When it
+optimizes (a Release build), the native compiler runs a type's static constructor while
+compiling, if it can, and stores the statics it filled in as data. The program then starts with
+the table already in place.
 
-- the operators `^`, `>>`, `>>>` and `~`
-- arrays of references, such as `string[]`
-- formatting (`ToString`), native calls (`Math.Sqrt`) and pointers
-- an array element's address: `ref t[i]`, `&t[i]` or `fixed` (index the array, or use a `Span<T>`
-  over it, which works)
-- an array another type's static constructor made: `Other.Table[i]`, `Other.Table.Length` or a span
-  over it (make the other type's data a `ReadOnlySpan<T>` property, which it reads)
-- `try`/`finally` (and so `using`, `lock`, `foreach` over a collection) and methods that call themselves
-- more than 100,000 IL instructions, or an array of more than 8,192 elements. The count is per type
-  and includes the static constructors of the types it reads: the compiler runs them again as part of
-  this one, so two types that each fit can fail together. Each element read from a span is a call,
-  about 35 instructions in a simple loop, so a few thousand reads of a `ReadOnlySpan<T>`, all passes
-  together, run out. Reading an array a method returns new (`static int[] Ids() => [1, 2, 3];`,
-  called once into a local) costs a few, up to the 8,192-element limit; split bigger input over
-  several such methods. When the initializer runs at startup instead, as in a Debug build, that
-  array is allocated then, where a span costs no memory
-
-Then the compiler says nothing and compiles the static constructor, which runs the first time the type
-is used. `[Comptime]` turns that silent fallback into a build error, ZERO017, at the type's first static
-initializer. The error says what stopped the compiler and what to do, then quotes its own words:
-
-```text
-Program.cs(10,9): error ZERO017: Squares is marked [Comptime], but the native
-compiler couldn't work out its statics while compiling, ... Its interpreter has
-no ^, >>, >>> or ~; for an unsigned value, x >> n is x / 2^n, which it runs.
-(ILC stopped at: Method 'Squares.Make()', opcode 'shr'.)
-```
+Put `[Comptime]` on the type to be sure that happened:
 
 <div class="lang-text" data-lang="csharp">
 
@@ -88,21 +83,114 @@ static class Squares
 
 </div>
 
-Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. The
-C64 and the microcontrollers are the exception: NativeAOT-LLVM always optimizes for them, so their
-Debug builds are checked as well. There the SDK looks for the static constructors in the linked
-program's symbols, and takes the reason from NativeAOT-LLVM's output.
+The table is used like any other static field:
+
+<div class="lang-text" data-lang="csharp">
+
+<!-- sample: samples/Tables.cs use-tables -->
+```csharp
+Console.WriteLine(Gamma[3]);
+Console.WriteLine(Squares.Table[255]);
+Console.WriteLine(Squares.Table.Length);
+```
+
+</div>
+
+```text
+9
+65025
+256
+```
+
+### See that it worked
+
+Build for Release:
+
+```bash
+dotnet build -c Release
+```
+
+If the build succeeds, every type marked `[Comptime]` is in the program's data and has no code
+left to run at start-up. (Not every build is checked: see
+[Which builds are checked](#which-builds-are-checked).) If the compiler couldn't compute one,
+the build fails with [error ZERO017](../../concepts/glossary.html#zero-warnings) at the type's first static
+initializer. Without `[Comptime]` the compiler says nothing in that case: it compiles the static
+constructor, which then runs the first time the type is used.
+
+## What the compiler can compute
+
+Loops, calls, arrays of numbers and structs, lambdas and string literals are fine. These stop
+it:
+
+| What | What to do instead |
+|---|---|
+| the operators `^`, `>>`, `>>>` and `~` | for an unsigned value, divide by a power of two instead of shifting: `x / 8` for `x >> 3` |
+| arrays of references, such as `string[]`, or an object with a reference field that isn't `readonly` | store numbers or structs, or make the reference fields `readonly` |
+| formatting (`ToString`), native calls (`Math.Sqrt`) and pointers | work the values out beforehand and [write them out](#write-the-values-out) |
+| an array element's address: `ref t[i]`, `&t[i]` or `fixed` | index the array, or use a `Span<T>` over it, which works |
+| an array another type's static constructor made: `Other.Table[i]`, `Other.Table.Length` or a span over it | make the other type's data a `ReadOnlySpan<T>` property, which it reads |
+| `try`/`finally` (and so `using`, `lock`, `foreach` over a collection) | leave them out of the initializer; a `for` loop over an array works |
+| methods that call themselves | a loop |
+| more than 100,000 IL instructions, or an array of more than 8,192 elements | see [Size limits](#size-limits) |
+
+The error says what stopped the compiler and what to do, then quotes the compiler's own words
+(ILC is the part of the native compiler that runs static constructors):
+
+```text
+Program.cs(10,9): error ZERO017: Squares is marked [Comptime], but the native
+compiler couldn't work out its statics while compiling, so its static
+constructor runs when the program starts. Its interpreter has no ^, >>, >>>
+or ~; for an unsigned value, x >> n is x / 2^n, which it runs.
+(ILC stopped at: Method 'Squares.Make()', opcode 'shr'.)
+```
+
+### Which builds are checked
+
+| Build | Checked |
+|---|---|
+| Release, on the targets [bflat](../../concepts/glossary.html#bflat) compiles (Linux, macOS, Windows, Android, iOS, UEFI) | yes |
+| Debug, on those targets | no: the compiler runs nothing while compiling unoptimized code |
+| Debug and Release, on the C64 and the microcontrollers | yes: NativeAOT-LLVM always optimizes for them |
+| WebAssembly | not yet |
+| [.NET](../platforms/build-for-dotnet.html) | no: the attribute does nothing there |
+
+On the C64 and the microcontrollers the SDK looks for the static constructors in the linked
+program's symbols, and takes the reason from [NativeAOT-LLVM](../../concepts/glossary.html#nativeaot-llvm-and-the-bitcode-targets)'s
+output.
+
+### Size limits
+
+The compiler runs at most 100,000 IL instructions, and makes no array of more than 8,192
+elements.
+
+- **The count is per type** and includes the static constructors of the types it reads: the
+  compiler runs them again as part of this one, so two types that each fit can fail together.
+- **Reading a span is expensive.** Each element read from a span is a call, about 35
+  instructions in a simple loop, so a few thousand reads of a `ReadOnlySpan<T>`, all passes
+  together, run out.
+- **Reading an array is cheap.** Reading an array a method returns new
+  (`static int[] Ids() => [1, 2, 3];`, called once into a local) costs a few, up to the
+  8,192-element limit; split bigger input over several such methods.
+- **In a Debug build** the initializer runs at startup instead, and that array is allocated
+  then, where a span costs no memory.
 
 ## In F#
 
-Plain F# module array literals can fold in optimized builds: their fields are in the file's startup
-class, whose constructor writes its own statics. A type's `static let` instead uses an `init@` guard
-in another type, which ILC cannot write: `[<Comptime>]` reports ZERO017 ("Store into other static").
-Other initialization in the same file can also prevent its module arrays from folding. ZERO024 warns
-about constant module arrays of 64 or more elements in a startup constructor that did not fold.
-Moving the table to a file of its own, with only constant numeric arrays, makes it fold whatever the
-other files do. Or put the finished data in a C# library as a `ReadOnlySpan` literal property.
-Wrapping an F# array in a span still allocates it.
+In F#, write the table as an array of numbers in a module, such as
+`let squares = [| 0; 1; 4; 9; 16; 25 |]`. In an optimized build the compiler stores such an
+array as data, as it does in C#. Where the array is decides whether it can:
+
+| Where the array is | Stored as data? |
+|---|---|
+| a module, in a file that holds only arrays of numbers written out | yes, whatever the other files do |
+| a module, in a file that also has other code that runs at start-up | sometimes: that code can keep the file's arrays from being stored |
+| a type's `static let` | no: with `[<Comptime>]` on the type the build reports ZERO017 ("Store into other static") |
+
+- The build warns with ZERO024 when a module's array of 64 or more constant elements wasn't
+  stored as data. Move it to a file of its own.
+- Or put the finished data in a C# library as a `ReadOnlySpan` property, as
+  [above](#write-the-values-out).
+- Wrapping an F# array in a span doesn't help: the array is still allocated at start-up.
 
 ## When the data comes from a file
 

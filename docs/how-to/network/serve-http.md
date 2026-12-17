@@ -5,16 +5,21 @@ index: 4
 
 # Serve an HTTP API
 
-To give a native C# or F# program a local HTTP endpoint, add
-`ZeroCSharp.HttpServer`. It uses the routing style of ASP.NET Core Minimal
-APIs with [TCP sockets](use-the-network.html) and a small pool of fibers.
-You can host it on Linux, macOS and Windows. A browser WebAssembly program
-can [send requests](../libraries/optional-libraries.html#http-and-https)
-but cannot listen for TCP connections.
+A native program sometimes needs to answer HTTP requests: a small local API, a status page, a
+stream of progress events for a browser. ASP.NET Core needs the .NET runtime, so it isn't there
+for a native program. The `ZeroCSharp.HttpServer` package fills the gap. It uses the routing
+style of ASP.NET Core Minimal APIs (`MapGet`, `Results.Text`).
 
-Use matching SDK and server versions starting with 0.24.0. For a checkout, run
-`sdk/pack.sh` and use `sdk/feed/` as the package source. In a zero03 project,
-add the following reference.
+The server is built on the library's [TCP sockets](use-the-network.html) and serves requests
+on a small pool of [fibers](../../concepts/glossary.html#fiber). You can host it on Linux,
+macOS and Windows. A browser WebAssembly program can
+[send requests](../libraries/optional-libraries.html#http-and-https) but cannot listen for TCP
+connections.
+
+## Add the package
+
+Use matching SDK and server versions starting with 0.24.0. In a zero03 project, add the
+following reference:
 
 ```xml
 <ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
@@ -22,12 +27,14 @@ add the following reference.
 </ItemGroup>
 ```
 
-## Map a route
+`$(ZeroSdkVersion)` keeps the package at the SDK's version. The condition leaves the package out when the project builds for .NET (`ZeroTarget=dotnet`).
 
-Import `Microsoft.AspNetCore.Builder` and `Microsoft.AspNetCore.Http`.
-Register handlers before starting the server. Create the handler delegates
-and any state they capture in storage that lives as long as the app.
-The app owns its route data, adapters and listening socket.
+<a id="map-a-route"></a>
+
+## A first server
+
+Import `Microsoft.AspNetCore.Builder` and `Microsoft.AspNetCore.Http`. Create the app, and map
+each path to a handler:
 
 <!-- sample: sdk/test/fixtures/httpserver/Program.cs server -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
@@ -49,27 +56,52 @@ app.MapGet("/hello/{name}", fun (ctx: HttpContext) ->
 |> ignore
 ```
 
-Call `app.Run(5080)` after mapping the routes. The default address is IPv4
-loopback. From another terminal, try the following request.
+Then call `app.Run(5080)` after mapping the routes. It listens on port 5080 of the IPv4
+loopback address, 127.0.0.1, until the server stops. From another terminal:
 
 ```bash
 curl http://127.0.0.1:5080/hello/Ada
 ```
 
-The response is `Hello Ada`. The parameter `{name}` matches a single nonempty
-segment. A literal such as `/hello/me` wins over `/hello/{name}`, regardless
-of registration order. Matching ignores case and a trailing slash. The server
-decodes percent escapes but leaves `%2F` inside a path segment. In a query,
-`+` means a space and the last value wins for repeated keys.
+The response is `Hello Ada`. `curl http://127.0.0.1:5080/` gets `Hello!`, and
+`curl -d hello http://127.0.0.1:5080/echo` posts `hello` to the C# version's `/echo`, which
+sends it back.
 
-Use `MapGet`, `MapPost`, `MapPut`, `MapPatch` and `MapDelete`, or register a
-method explicitly with `Map`. Register HEAD separately. An unmatched path
-gets 404. A known path with the wrong method gets 405 and an `Allow` header.
-Handlers receive an `HttpContext`. Use `Request.Headers` and `Request.Query`
-to read values and `Response.Headers` to set custom headers. The server
-writes the content type, length and connection headers.
+Two rules for the set-up:
+
+- Register handlers before starting the server.
+- Create the handler delegates and any state they capture in storage that lives as long as the
+  app. The app owns its route data, adapters and listening socket.
+
+## Routes
+
+`MapGet`, `MapPost`, `MapPut`, `MapPatch` and `MapDelete` register a handler for one method.
+`Map` takes the method by name, as in `app.Map("HEAD", "/", handler)`. Register HEAD
+separately.
+
+How a path is matched:
+
+- A parameter such as `{name}` matches a single nonempty segment. Read it from
+  `ctx.Request.RouteValues["name"]`.
+- A literal such as `/hello/me` wins over `/hello/{name}`, regardless of registration order.
+- Matching ignores case and a trailing slash.
+- The server decodes percent escapes, but leaves `%2F` inside a path segment.
+- In a query, `+` means a space, and the last value wins for repeated keys.
+
+What a client gets when no route fits:
+
+| Request | Response |
+|---|---|
+| a path no route has | 404 |
+| a known path with the wrong method | 405, with an `Allow` header naming the methods it has |
+
+Handlers receive an `HttpContext`. Read values from `Request.Headers` and `Request.Query`, and
+set custom headers on `Response.Headers`. The server writes the content type, length and
+connection headers itself.
 
 ## Cookies and middleware
+
+For cookies and middleware, use the [server package built from this checkout](#in-the-zero-csharp-repository).
 
 An embedded widget can keep a different theme for each site that embeds it.
 Set a partitioned cookie (CHIPS) when the user chooses a theme. The browser
@@ -197,10 +229,9 @@ Recheck permissions in the handler if access can change during a stream.
 
 ## Read and return JSON
 
-For C#, declare a class `Item` with an integer `Count` property and a partial
-`AppJson` class derived from `JsonSerializerContext`. Mark `AppJson` with
-`[JsonSerializable(typeof(Item))]` from `System.Text.Json.Serialization`.
-Pass the generated metadata to both operations.
+For C#, declare a class `Item` with an integer `Count` property and a partial `AppJson` class
+derived from `JsonSerializerContext`. Mark `AppJson` with `[JsonSerializable(typeof(Item))]`
+from `System.Text.Json.Serialization`. Pass the generated metadata to both operations:
 
 <!-- sample: sdk/test/fixtures/httpserver/Program.cs json -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
@@ -212,24 +243,26 @@ app.MapPost("/items", ctx =>
 });
 ```
 
-Posting `{"Count":1}` to `/items` returns `{"Count":2}` with status 201.
-Invalid JSON gets 400. To return other data, use `Results.Text` or
-`Results.Bytes`. For a response without a body use `Results.NoContent()`
-or `Results.StatusCode(code)`.
+Posting `{"Count":1}` to `/items` returns `{"Count":2}` with status 201. Invalid JSON gets 400.
+
+The other replies a handler can return:
+
+| Result | Reply |
+|---|---|
+| `Results.Text(text)` | text |
+| `Results.Bytes(bytes)` | bytes |
+| `Results.Json(value, typeInfo)` | JSON, as above |
+| `Results.NoContent()` | no body |
+| `Results.StatusCode(code)` | no body, with that status |
 
 ## Stream an upload and response
 
-To start processing an upload before it has all arrived, enable
-`StreamRequestBodies` before starting the server. It applies to every route.
-The server checks the headers and any declared length before dispatch.
-For chunked uploads it checks each size against the remaining body limit
-as the handler reads. A short upload, oversized chunk or timeout can
-surface while the handler is reading. Finish
-reading before committing changes that depend on the complete upload.
+By default the server reads the whole request body before it calls the handler. To start
+processing an upload before it has all arrived, enable `StreamRequestBodies` before starting
+the server. It applies to every route.
 
 From SDK 0.25.0, the server package brings in `ZeroCSharp.Pipelines`. Import `System.Buffers`
-for the writer's `Write` extension. This route sends each block back as
-it arrives.
+for the writer's `Write` extension. This route sends each block back as it arrives:
 
 <!-- sample: sdk/test/fixtures/httpserver/Program.cs stream -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
@@ -251,36 +284,43 @@ app.MapPost("/copy", async ctx =>
 });
 ```
 
-`AdvanceTo` lets the reader reuse the storage. Discard the previous buffer
-and its slices at that point. For a streaming request,
-use either `BodyReader` or `Body`. The string and JSON helpers buffer
-the bytes left in `Body` on first use. After using `BodyReader`, finish
-reading through that reader.
+`AdvanceTo` lets the reader reuse the storage. Discard the previous buffer and its slices at
+that point.
 
-For a chunked upload, read until the stream ends or the reader reports
-`IsCompleted`. A block can contain part of a chunk. The server consumes the
-final zero chunk and trailers before reusing the connection. It discards
-trailers and extensions. Each framing line is limited to 8 KiB and the
-combined extensions and trailers to 64 KiB. `Request.ContentLength` is
-nullable and reports only the declared length.
+### Reading a streamed upload
 
-Set response headers, `StatusCode` and `ContentType` before the first
-nonempty flush. The server sends pending bytes when the handler returns.
-Once `HasStarted` is true, the returned result cannot replace the response.
-A streamed response on a persistent connection uses chunked encoding.
-The server sends the final zero chunk only after the handler succeeds.
-A later error closes the connection. On a nonpersistent connection the
-end of the stream marks the end of the body.
+- The server checks the headers and any declared length before dispatch. For chunked uploads
+  it checks each size against the remaining body limit as the handler reads.
+- So a short upload, an oversized chunk or a timeout can surface while the handler is reading.
+  Finish reading before committing changes that depend on the complete upload.
+- For a streaming request, use either `BodyReader` or `Body`. The string and JSON helpers
+  buffer the bytes left in `Body` on first use. After using `BodyReader`, finish reading
+  through that reader.
+- For a chunked upload, read until the stream ends or the reader reports `IsCompleted`. A block
+  can contain part of a chunk.
+- The server consumes the final zero chunk and trailers before reusing the connection. It
+  discards trailers and extensions. Each framing line is limited to 8 KiB, and the combined
+  extensions and trailers to 64 KiB.
+- `Request.ContentLength` is nullable and reports only the declared length.
+
+### Writing a streamed response
+
+- Set response headers, `StatusCode` and `ContentType` before the first nonempty flush.
+- The server sends pending bytes when the handler returns.
+- Once `HasStarted` is true, the returned result cannot replace the response.
+- A streamed response on a persistent connection uses chunked encoding. The server sends the
+  final zero chunk only after the handler succeeds. A later error closes the connection.
+- On a nonpersistent connection the end of the stream marks the end of the body.
 
 ## Stream server-sent events
 
-Use server-sent events (SSE) to push progress or notifications to a browser
-over one HTTP response. For two-way messages, see
-[WebSockets](#exchange-websocket-messages).
+Use server-sent events (SSE) to push progress or notifications to a browser over one HTTP
+response. For two-way messages, see [WebSockets](#exchange-websocket-messages).
 
-Build `ZeroCSharp.HttpServer` from this checkout. Import
-`System.Threading.Channels` and `System.Net.ServerSentEvents`. This example
-sends one named event and finishes. The channel belongs to this request.
+Build `ZeroCSharp.HttpServer` from this checkout (see
+[In the zero-csharp repository](#in-the-zero-csharp-repository)). Import
+`System.Threading.Channels` and `System.Net.ServerSentEvents`. This example sends one named
+event and finishes. The channel belongs to this request:
 
 <!-- sample: sdk/test/fixtures/sse/Program.cs sse -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
@@ -313,8 +353,8 @@ app.MapGet("/events", fun () ->
 |> ignore
 ```
 
-From a page on the same origin, listen for the named event. Close the
-subscription after the expected message so the browser won't reconnect.
+From a page on the same origin, listen for the named event. Close the subscription after the
+expected message so the browser won't reconnect:
 
 ```javascript
 const events = new EventSource("/events");
@@ -324,32 +364,42 @@ events.addEventListener("progress", event => {
 });
 ```
 
-For a live feed, return the result while another fiber supplies the channel.
-Complete the writer when the feed ends. Use a separate bounded channel for
-each subscriber when broadcasting. Readers sharing one channel take turns
-consuming items. Keep each item alive until the server has written it.
+To watch the stream by hand, use `curl -N http://127.0.0.1:5080/events`. A native client can
+[read the feed](../libraries/optional-libraries.html#read-server-sent-events) with
+`GetStreamAsync` and `SseParser` from `ZeroCSharp.Http`.
 
-`Results.ServerSentEvents` accepts an `IAsyncEnumerable<string>` with an
-optional event type, or an `IAsyncEnumerable<SseItem<string>>` for per-event
-metadata. The server sends `text/event-stream` headers immediately and flushes
-each event as UTF-8. Data can span lines. Event types and IDs cannot contain
-CR or LF. A retry interval sets the browser's reconnect delay in milliseconds.
-For replay, read `Last-Event-ID` from `ctx.Request.Headers` and choose which
-items to send. The server keeps no event history.
+### A live feed
 
-Each open stream occupies one worker. A disconnect or `app.Stop()` signals
-the cancellation token passed to the async enumerator. A custom source must
-honor that token while waiting. Channel readers do this automatically.
-For manual testing use `curl -N http://127.0.0.1:5080/events`. A native
-client can [read the feed](../libraries/optional-libraries.html#read-server-sent-events)
-with `GetStreamAsync` and `SseParser` from `ZeroCSharp.Http`.
+For a live feed, return the result while another fiber supplies the channel. Complete the
+writer when the feed ends.
+
+- Use a separate bounded channel for each subscriber when broadcasting. Readers sharing one
+  channel take turns consuming items.
+- Keep each item alive until the server has written it.
+
+### What the server sends
+
+`Results.ServerSentEvents` accepts an `IAsyncEnumerable<string>` with an optional event type,
+or an `IAsyncEnumerable<SseItem<string>>` for per-event metadata.
+
+- The server sends `text/event-stream` headers immediately and flushes each event as UTF-8.
+- Data can span lines. Event types and IDs cannot contain CR or LF.
+- A retry interval sets the browser's reconnect delay in milliseconds.
+- For replay, read `Last-Event-ID` from `ctx.Request.Headers` and choose which items to send.
+  The server keeps no event history.
+
+### When the client goes away
+
+Each open stream occupies one worker. A disconnect or `app.Stop()` signals the cancellation
+token passed to the async enumerator. A custom source must honor that token while waiting.
+Channel readers do this automatically.
 
 ## Exchange WebSocket messages
 
-For two-way communication over a single connection, use the server package
-built from this checkout. Import `System.Net.WebSockets` and register a GET
-route before starting the app. This endpoint echoes text and binary messages
-using one receive buffer, even when a message spans several frames.
+For two-way communication over a single connection, use the server package built from this
+checkout (see [In the zero-csharp repository](#in-the-zero-csharp-repository)). Import
+`System.Net.WebSockets` and register a GET route before starting the app. This endpoint echoes
+text and binary messages using one receive buffer, even when a message spans several frames:
 
 <!-- sample: sdk/test/fixtures/websocket/Program.cs websocket -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
@@ -396,91 +446,128 @@ app.MapGet("/ws", fun (ctx: HttpContext) ->
 ```
 
 Connect to `ws://127.0.0.1:5080/ws` with a
-[native WebSocket client](../libraries/optional-libraries.html#connect-to-a-websocket)
-or a browser that supports WebSocket version 13. The upgrade
-requires an HTTP/1.1 GET without a body. Check any application requirements,
-including allowed browser origins, before calling `AcceptWebSocketAsync`.
-Accepting sends the 101 response. From then on use the socket exclusively.
-The server does not negotiate compression.
+[native WebSocket client](../libraries/optional-libraries.html#connect-to-a-websocket) or a
+browser that supports WebSocket version 13.
 
-The example accepts `echo.v1` when offered. The names `echo.v1` and `echo.v2`
-are examples of application protocols. `WebSocketRequestedProtocols` lists
-the client's offers in preference order. Pass one exact name to
-`AcceptWebSocketAsync` to select it, or pass `null` to omit the selection.
-An unoffered name fails the handshake with HTTP 400. If the application
-requires a particular protocol, return `Results.BadRequest()` when it is
-absent. After the upgrade, `socket.SubProtocol` holds the agreed name or
-`null`. You can combine selection and heartbeat checks with
-`AcceptWebSocketAsync("echo.v1", keepAliveMilliseconds: 5000)`.
+- The upgrade requires an HTTP/1.1 GET without a body.
+- Check any application requirements, including allowed browser origins, before calling
+  `AcceptWebSocketAsync`.
+- Accepting sends the 101 response. From then on use the socket exclusively.
+- The server does not negotiate compression.
 
-A receive can return part of a frame. Only the first `Count` bytes belong to
-this read. Use `EndOfMessage` to find the message boundary. A UTF-8 character
-can span reads. If you assemble whole messages, enforce your own size limit.
-`MaxRequestBodySize` applies only to HTTP.
+### Choose a subprotocol
+
+The example accepts `echo.v1` when offered. The names `echo.v1` and `echo.v2` are examples of
+application protocols.
+
+- `WebSocketRequestedProtocols` lists the client's offers in preference order.
+- Pass one exact name to `AcceptWebSocketAsync` to select it, or pass `null` to omit the
+  selection. An unoffered name fails the handshake with HTTP 400.
+- If the application requires a particular protocol, return `Results.BadRequest()` when it is
+  absent.
+- After the upgrade, `socket.SubProtocol` holds the agreed name or `null`.
+- You can combine selection and heartbeat checks with
+  `AcceptWebSocketAsync("echo.v1", keepAliveMilliseconds: 5000)`.
+
+### Receive in parts
+
+A receive can return part of a frame. Only the first `Count` bytes belong to this read. Use
+`EndOfMessage` to find the message boundary. A UTF-8 character can span reads. If you assemble
+whole messages, enforce your own size limit: `MaxRequestBodySize` applies only to HTTP.
 
 ### Send while waiting for a message
 
-Start `ReceiveAsync`, keep the returned value, send a message with a separate
-buffer, then await the receive. One send and one receive can be in flight
-together on the server's cooperative scheduler. A second operation in the
-same direction throws. Keep each buffer alive and untouched until that
-operation finishes. Consume each returned `ValueTask` once.
+Start `ReceiveAsync`, keep the returned value, send a message with a separate buffer, then
+await the receive. One send and one receive can be in flight together on the server's
+cooperative scheduler.
 
-Use `CloseOutputAsync` to initiate a close while a receive is pending.
-Keep receiving until the peer replies. With no pending receive, `CloseAsync`
-handles both steps. A peer's close gets an automatic reply. The server
-serializes control frames with application writes. Returning from the
-handler ends the connection.
+- A second operation in the same direction throws.
+- Keep each buffer alive and untouched until that operation finishes.
+- Consume each returned `ValueTask` once.
+
+Use `CloseOutputAsync` to initiate a close while a receive is pending. Keep receiving until the
+peer replies. With no pending receive, `CloseAsync` handles both steps. A peer's close gets an
+automatic reply. The server serializes control frames with application writes. Returning from
+the handler ends the connection.
 
 ### Detect disconnects and shut down
 
-Keep a receive pending to process pings, pongs and close frames. To check a
-quiet peer, pass a positive interval to `AcceptWebSocketAsync`, for example
-`AcceptWebSocketAsync(5000)`. The server sends a numbered ping each interval.
-A missing matching pong by the next tick aborts the socket. The default
-interval is zero, which disables pings. Choose an interval shorter than
-`IoTimeoutMilliseconds`, which limits each incoming frame and each write.
+Keep a receive pending to process pings, pongs and close frames. To check a quiet peer, pass a
+positive interval to `AcceptWebSocketAsync`, for example `AcceptWebSocketAsync(5000)`:
 
-A token canceled before a send or receive starts leaves the socket usable.
-Canceling an in-flight operation aborts the connection because part of the
-frame may already have crossed the wire. `Abort()` interrupts I/O immediately.
+- The server sends a numbered ping each interval.
+- A missing matching pong by the next tick aborts the socket.
+- The default interval is zero, which disables pings.
+- Choose an interval shorter than `IoTimeoutMilliseconds`, which limits each incoming frame and
+  each write.
 
-Each connection occupies one worker until its handler returns. `app.Stop()`
-stops accepting connections, sends close code 1001 to open WebSockets and
-gives peers one second to reply before aborting their sockets. Handlers
-waiting for unrelated application work still need to finish that work.
+Canceling:
+
+- A token canceled before a send or receive starts leaves the socket usable.
+- Canceling an in-flight operation aborts the connection, because part of the frame may already
+  have crossed the wire.
+- `Abort()` interrupts I/O immediately.
+
+Each connection occupies one worker until its handler returns. `app.Stop()` stops accepting
+connections, sends close code 1001 to open WebSockets and gives peers one second to reply
+before aborting their sockets. Handlers waiting for unrelated application work still need to
+finish that work.
 
 ## Reuse a connection
 
-HTTP/1.1 keeps the connection open by default. Send `Connection: close`
-to finish after a response. HTTP/1.0 always closes. Read each response
-using its `Content-Length` or chunk framing before reading the next one.
+HTTP/1.1 keeps the connection open by default. Send `Connection: close` to finish after a
+response. HTTP/1.0 always closes. A client reads each response using its `Content-Length` or
+chunk framing before reading the next one.
 
-A single `PipeReader` retains bytes across requests, even when a read
-contains the end of an upload and the beginning of the next request.
-The server processes pipelined requests in order. If a streaming handler
-leaves upload bytes on the connection, the server closes it after replying.
+- A single `PipeReader` retains bytes across requests, even when a read contains the end of an
+  upload and the beginning of the next request.
+- The server processes pipelined requests in order.
+- If a streaming handler leaves upload bytes on the connection, the server closes it after
+  replying.
 
-An idle connection occupies one worker. The deadline for the next request
-starts when the previous response finishes. An idle timeout between
-requests closes the socket silently. `Stop()` wakes idle keep-alive workers.
+An idle connection occupies one worker. The deadline for the next request starts when the
+previous response finishes. An idle timeout between requests closes the socket silently.
+`Stop()` wakes idle keep-alive workers.
 
-## Control lifetime and resource use
+<a id="control-lifetime-and-resource-use"></a>
 
-`RunAsync(0)` binds an available port before returning. Read `app.Port`,
-call `app.Stop()` to stop accepting requests, then await the task returned
-by `RunAsync` to finish active requests. Create a new app to start again.
+## Many requests at once
 
-GET and POST handlers can return `Task<IResult>`. The workers run cooperatively
-on one thread. Await all work that uses the request before returning.
-Each worker releases its request scope after sending the response. Storing the
-context, its strings, or a deserialized object in a field or background task
-would leave a dangling reference. Copy any data you need to keep into
-longer-lived storage.
+The server handles requests on workers. Each worker is a [fiber](../../concepts/glossary.html#fiber),
+and the workers run cooperatively on one thread: when one waits for its client, another runs.
+[Use the network](use-the-network.html) shows how sockets wait inside fibers, and
+[Run green threads](../concurrency/use-fibers.html) explains fibers.
 
-The server starts one worker and grows the pool on demand. Workers reuse
-their arenas until shutdown. Size the pool for the memory and file descriptors
-available on the host. Set these properties before starting the listener.
+```text
+ one thread      time ->
+ worker 1    read request  handler  send ... waits for the next request ...
+ worker 2                 ... waits for its client ...  read  handler  send
+ whenever one worker waits for its socket, another one runs
+```
+
+The server starts one worker and grows the pool on demand, up to `MaxConcurrentRequests`.
+
+### Handlers that wait
+
+GET and POST handlers can return `Task<IResult>`. Await all work that uses the request before
+returning.
+
+### What a request may keep
+
+Each request has its own [object scope](../../concepts/glossary.html#object-scope): the objects
+made while handling it live until the response is sent. Each worker releases its request scope
+after sending the response.
+
+- Storing the context, its strings, or a deserialized object in a field or background task
+  would leave a dangling reference.
+- Copy any data you need to keep into longer-lived storage.
+
+Workers reuse their [arenas](../../concepts/glossary.html#arena) until shutdown.
+
+### Settings
+
+Size the pool for the memory and file descriptors available on the host. Set these properties
+before starting the listener:
 
 | Property | Default | Meaning |
 |---|---|---|
@@ -489,17 +576,57 @@ available on the host. Set these properties before starting the listener.
 | `MaxRequestBodySize` | 1 MiB | Maximum decoded body size in bytes, from 0 to 16 MiB |
 | `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 
-The server accepts plain HTTP/1.0 and HTTP/1.1 requests with a path beginning
-with `/`. For uploads send either `Content-Length` or, on HTTP/1.1,
-`Transfer-Encoding: chunked`. HTTP/1.1 requires a single `Host` field with an ASCII name or
-bracketed IPv6 address and an optional decimal port from 0 to 65535.
-The server combines repeated `Sec-WebSocket-Protocol` offers in wire order.
-It rejects other duplicate headers, conflicting framing, transfer codings
-other than chunked and `Expect`. The request line and up to 100 header fields
-must fit in 16 KiB.
-An oversized body gets 413 and oversized headers get 431. The
-[contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+## Start and stop the server
+
+`app.Run(port)` serves until the server stops. To keep going yourself, use `RunAsync`:
+
+1. `RunAsync(0)` binds an available port before returning. Read `app.Port`.
+2. Call `app.Stop()` to stop accepting requests.
+3. Await the task returned by `RunAsync` to finish active requests.
+
+Create a new app to start again.
+
+## Limits
+
+| System | The server |
+|---|---|
+| Linux, macOS, Windows | yes |
+| WebAssembly in a browser | no: it can [send requests](../libraries/optional-libraries.html#http-and-https) but cannot listen for TCP connections |
+
+What the server accepts:
+
+- Plain HTTP/1.0 and HTTP/1.1 requests with a path beginning with `/`.
+- For uploads, either `Content-Length` or, on HTTP/1.1, `Transfer-Encoding: chunked`.
+- On HTTP/1.1, a single `Host` field with an ASCII name or bracketed IPv6 address and an
+  optional decimal port from 0 to 65535.
+- Repeated `Sec-WebSocket-Protocol` offers, which it combines in wire order.
+- A request line and up to 100 header fields that fit in 16 KiB.
+
+What it refuses, and what goes wrong in a handler:
+
+| Request | Response |
+|---|---|
+| other duplicate headers, conflicting framing, transfer codings other than chunked | 400 |
+| an `Expect` header | 417 |
+| invalid JSON for `ReadFromJson` | 400 |
+| a body over `MaxRequestBodySize` | 413 |
+| a request line and headers over 16 KiB | 431 |
+| headers or body not arriving within `IoTimeoutMilliseconds` | 408 |
+| a handler that throws before its response has started | 500, without the exception's message; the server goes on serving other requests |
+
+The [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.
 
-The server package does not include TLS, automatic
-model binding or dependency injection.
+The server package does not include TLS, automatic model binding or dependency injection.
+For [authentication and route policies](#protect-a-route), add `ZeroCSharp.Authentication`.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- To use the server packages from a checkout, run `sdk/pack.sh` and use `sdk/feed/` as the
+  package source. The examples for cookies, middleware, authentication, server-sent events
+  and WebSockets need packages built this way.
+- Run `sdk/test/run.sh http_server authentication` to build and run the examples. The
+  fixtures under `sdk/test/fixtures/` are `httpserver`, `httpserverfs`, `sse`, `websocket`,
+  `authentication` and `authenticationfs`.

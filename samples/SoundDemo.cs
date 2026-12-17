@@ -42,6 +42,7 @@ public static class Program
         CX16.Fm.Reset();
         Wait(30);
 
+        // docs:psg-and-fm
         // 1. The video chip's sound generator: a triangle wave of 440 Hz, voice 0.
         CX16.Print(2, 4, "1. PSG triangle, 440 Hz", CX16.White);
         CX16.Tone(0, 440, 40, CX16.Triangle);
@@ -56,6 +57,7 @@ public static class Program
         Wait(60);
         CX16.Fm.NoteOff(0);
         Wait(30);
+        // docs:end
 
         // 3. An organ an octave and a half lower: A 220 Hz, with partials above it.
         CX16.Print(2, 6, "3. FM organ, A 220 Hz", CX16.White);

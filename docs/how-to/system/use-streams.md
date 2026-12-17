@@ -6,15 +6,78 @@ index: 3
 # Use streams
 
 Code that reads or writes bytes shouldn't care where they go: a file, memory, a network connection,
-an encrypted channel. .NET's answer is `Stream`, and much code (compressors, parsers, `StreamReader`)
-takes one. `lib/Streams.cs` has .NET's `System.IO.Stream`, and the two streams most programs need:
-`MemoryStream` and `FileStream`. Code written against them compiles here with `using System.IO;`. A
-stream's memory is bounded, and it comes from wherever objects come from, which can be an arena.
-`samples/Streams.cs` runs every example below.
+an encrypted channel. .NET's answer is `Stream`, and much code (compressors, parsers,
+`StreamReader`) takes one. The library has .NET's `System.IO.Stream`, and the two streams most
+programs need: `FileStream` and `MemoryStream`. Code written against them compiles here with
+`using System.IO;`. For reading or writing a whole file in one call, see
+[Read and write files](read-and-write-files.html) first.
 
-`File.OpenRead(path)` opens a read-only `FileStream` for a string path
-(see [Read and write files](read-and-write-files.html)). `StreamReader` and `StreamWriter` speak UTF-8
-only, and there is no `BufferedStream`.
+## A stream over a file
+
+This writes ten digits to a file, goes back and overwrites two of them, then reads the start of the
+file back, all through one `FileStream`:
+
+<!-- sample: samples/Streams.cs file-stream -->
+```csharp
+// A FileStream writes through its buffer, and seeks, reads and
+// writes in the same file.
+using (var file = new FileStream(Name, FileMode.Create))
+{
+    file.Write("0123456789"u8);
+    file.Position = 4;
+    file.Write("--"u8);
+    file.Seek(0, SeekOrigin.Begin);
+    Span<byte> start = stackalloc byte[6];
+    file.ReadExactly(start); // "0123--"
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Streams.fs file-stream -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// A FileStream writes through its buffer, and seeks, reads and writes in the
+// same file.
+let start: byte[] = Array.zeroCreate 6
+do
+    use file = new FileStream(Name, FileMode.Create)
+    file.Write(ReadOnlySpan<byte>("0123456789"B))
+    file.Position <- 4L
+    file.Write(ReadOnlySpan<byte>("--"B))
+    file.Seek(0L, SeekOrigin.Begin) |> ignore
+    file.ReadExactly(Span<byte>(start)) // "0123--"
+```
+
+`start` ends up holding `0123--`, and the file holds `0123--6789`. A `FileStream` opens a file with
+a `FileMode` and a `FileAccess`, as in .NET. With a string path, `File.OpenRead(path)` and
+`File.Create(path)` return one too.
+
+## What to do differently from .NET
+
+Most stream code runs as it does on .NET. These are the places where it doesn't:
+
+| On .NET | Here |
+|---|---|
+| A `catch` block handles a file that won't open | A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it. Open with [`TryOpen`](#files) where failing is expected |
+| An `Append` stream can overwrite what it appended | Its writes always go to the end of the file, wherever `Seek` went ([Files](#files)) |
+| `StreamReader` reads any encoding | It reads UTF-8 only ([Text](#text)) |
+| `BufferedStream` adds a buffer | There is none: `FileStream` has a buffer of its own |
+
+And always dispose a `FileStream`, with `using` as in the example above. Its reads and writes go
+through a buffer, and disposing is what writes out the rest of that buffer and closes the file:
+
+```text
+ log.Write("one\n")          buffer: one\n          file on disk: (empty)
+ log.Write("two\n")          buffer: one\ntwo\n     file on disk: (empty)
+ end of using (Dispose)      buffer written out    file on disk: one\ntwo\n
+```
+
+What's still in the buffer is written out when the stream is disposed, and not otherwise:
+
+- A stream that's never disposed loses whatever is still in its buffer.
+- When a `Catch.Run` closes the files opened inside it after a throw, it doesn't write out what
+  their streams still held.
+- `Flush` writes the buffer out without closing, as in .NET.
 
 ## Any stream
 
@@ -50,11 +113,16 @@ let countBytes (stream: Stream) =
     total
 ```
 
-`Read` fills a span and returns how many bytes came, or 0 at the end. `ReadExactly` and `ReadAtLeast`
-keep reading until they have enough. `Write`, `ReadByte`, `WriteByte`, `Seek`, `Position`, `Length`,
-`CopyTo` and `Flush` work as in .NET. `Stream.Null` reads nothing and throws writes away. To write a
-stream of your own, override the `byte[]` `Read` and `Write` and the rest of the abstract members. The
-span forms go through those unless you override them too.
+- `Read` fills a span and returns how many bytes came, or 0 at the end.
+- `ReadExactly` and `ReadAtLeast` keep reading until they have enough.
+- `Write`, `ReadByte`, `WriteByte`, `Seek`, `Position`, `Length`, `CopyTo` and `Flush` work as in
+  .NET.
+- `Stream.Null` reads nothing and throws writes away.
+- Check `CanRead`, `CanWrite` and `CanSeek` before a call that the stream may not support: what
+  .NET would throw for ends the program here, unless a `Catch.Run` is waiting for it.
+
+To write a stream of your own, override the `byte[]` `Read` and `Write` and the rest of the
+abstract members. The span forms go through those unless you override them too.
 
 ## In memory
 
@@ -85,14 +153,16 @@ memory.ReadExactly(Span<byte>(word)) // "world"
 ```
 
 `ToArray` copies the bytes out. `AsSpan`, which .NET doesn't have, looks at them without copying.
-`SetLength`, `Capacity`, `WriteTo` and `GetBuffer` are there too. Made over a `byte[]` you give it, a
-`MemoryStream` never grows. Writing past the end of that array ends the program, as .NET's
-`NotSupportedException` would, so memory can't run away:
+`SetLength`, `Capacity`, `WriteTo` and `GetBuffer` are there too.
+
+Made over a `byte[]` you give it, a `MemoryStream` never grows, so its memory can't run away.
+Writing past the end of that array throws `NotSupportedException`, as in .NET. With no
+`Catch.Run` waiting for it, that ends the program:
 
 <!-- sample: samples/Streams.cs fixed -->
 ```csharp
 // Over a byte[] you give it, a MemoryStream never grows: memory is
-// bounded, and writing past the end ends the program.
+// bounded, and writing past the end throws NotSupportedException.
 byte[] room = new byte[16];
 var bounded = new MemoryStream(room);
 bounded.Write("sixteen bytes!!!"u8); // exactly full
@@ -103,7 +173,7 @@ bounded.Write("sixteen bytes!!!"u8); // exactly full
 <!-- sample: samples/Streams.fs fixed -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 // Over a byte[] you give it, a MemoryStream never grows: memory is bounded,
-// and writing past the end ends the program.
+// and writing past the end throws NotSupportedException.
 let room: byte[] = Array.zeroCreate 16
 let bounded = new MemoryStream(room)
 bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B)) // exactly full
@@ -111,53 +181,10 @@ bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B)) // exactly full
 
 ## Files
 
-A `FileStream` opens a file with a `FileMode` and a `FileAccess`, as in .NET, and can read, write and
-seek in the same file:
-
-<!-- sample: samples/Streams.cs file-stream -->
-```csharp
-// A FileStream writes through its buffer, and seeks, reads and
-// writes in the same file.
-using (var file = new FileStream(Name, FileMode.Create))
-{
-    file.Write("0123456789"u8);
-    file.Position = 4;
-    file.Write("--"u8);
-    file.Seek(0, SeekOrigin.Begin);
-    Span<byte> start = stackalloc byte[6];
-    file.ReadExactly(start); // "0123--"
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Streams.fs file-stream -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A FileStream writes through its buffer, and seeks, reads and writes in the
-// same file.
-let start: byte[] = Array.zeroCreate 6
-do
-    use file = new FileStream(Name, FileMode.Create)
-    file.Write(ReadOnlySpan<byte>("0123456789"B))
-    file.Position <- 4L
-    file.Write(ReadOnlySpan<byte>("--"B))
-    file.Seek(0L, SeekOrigin.Begin) |> ignore
-    file.ReadExactly(Span<byte>(start)) // "0123--"
-```
-
-Reads and writes go through a buffer of 4096 bytes, or whatever size you pass as `bufferSize` (0 for
-none). A read or write bigger than the buffer skips it and goes straight to the file. The buffer is the
-stream's own byte array; the C library's own buffering is turned off. Dispose the stream, with `using`
-as here: that writes out what's still in the buffer and closes the file. A stream that's never
-disposed loses whatever is still in its buffer.
-
 Every `FileMode` works: `Open`, `Create`, `CreateNew`, `OpenOrCreate`, `Truncate` and `Append`.
-An `Append` stream starts at the end of the file and can seek from there, though not back over what
-the file already held. Its writes always go to the end, wherever `Seek` went; .NET's would overwrite
-what the stream itself had appended.
-Opening a file that isn't there, or a `CreateNew` file that is, throws an `IOException`, as in .NET.
-A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it. Where
-failing is expected, `TryOpen` returns the reason as a `FileError` instead:
+Opening a file that isn't there, or a `CreateNew` file that is, throws an `IOException`, as in
+.NET, and that ends the program. Where failing is expected, `TryOpen` returns the reason as a
+`FileError` instead:
 
 <!-- sample: samples/Streams.cs modes -->
 ```csharp
@@ -189,13 +216,33 @@ let opened, _, error =
 // opened is false, and error is FileError.AlreadyExists
 ```
 
-On DOS, UEFI and microcontrollers the reason is always `Other`. `FileShare` is accepted, but no system
-here enforces it. `FileStream.SetLength` isn't there yet.
+After it, the log file holds `one` and `two`, one per line.
+
+An `Append` stream starts at the end of the file and can seek from there, though not back over
+what the file already held. Its writes always go to the end, wherever `Seek` went; .NET's would
+overwrite what the stream itself had appended.
+
+The buffer:
+
+- Reads and writes go through a buffer of 4096 bytes, or whatever size you pass as `bufferSize`
+  (0 or 1 for none).
+- A read or write bigger than the buffer skips it and goes straight to the file.
+- The buffer is the stream's own byte array; the C library's own buffering is turned off.
+
+Limits:
+
+- On DOS, UEFI and microcontrollers the `FileError` reason is always `Other`.
+- `FileShare` is accepted, but no system here enforces it.
+- `FileStream.SetLength` isn't there yet.
 
 ## Memory from an arena
 
-Opened inside an arena's `AllocateObjectsHere` scope, a stream and its buffer come from the arena (in
-F#, `use _ = arena.AllocateObjectsHere()` in a function marked `[<Safety "...">]`):
+A program built with this SDK has no garbage collector
+([Memory without a GC](../../concepts/memory.html)). A stream's memory is its buffer and nothing
+else, so you choose how much. It comes from wherever objects come from. Opened inside an
+[object scope](../../concepts/glossary.html#object-scope), a stream and its buffer come from the
+scope's [arena](../../concepts/glossary.html#arena) (in F#, `use _ = arena.AllocateObjectsHere()`
+in a function marked `[<Safety "...">]`):
 
 <!-- sample: samples/Streams.cs arena -->
 ```csharp
@@ -240,46 +287,67 @@ writeFromArena ()
 let used = streams.Used - before // over 8192: the buffer
 ```
 
-The memory a stream holds is its buffer and nothing else, so you choose how much. Dispose the stream
-before the arena is reset or destroyed. After that the stream's memory is gone, as any object's in
-the arena would be. Because the buffer is the stream's own and no C code holds on to it, an undisposed
-stream only loses its unwritten bytes; it can't corrupt anything.
+Dispose the stream before the arena is reset or destroyed. After that the stream's memory is gone,
+as any object's in the arena would be. Because the buffer is the stream's own and no C code holds
+on to it, an undisposed stream only loses its unwritten bytes; it can't corrupt anything.
 
-## Between fibers
+## Text
 
-`Pipe.AsStream` (see [Run green threads](../concurrency/use-fibers.html)) turns a pipe between fibers into a `Stream`.
-There, `Read` waits for bytes and lets the other fibers run in the meantime.
+`StreamReader` and `StreamWriter` read and write text over any `Stream`, as in .NET: `ReadLine`,
+`ReadToEnd`, `WriteLine`, `AutoFlush`. Dispose (or flush) the writer before reading what it wrote:
+
+```csharp no-sample
+var stream = new MemoryStream();
+using (var writer = new StreamWriter(stream, leaveOpen: true))
+    writer.WriteLine("hello");
+stream.Position = 0;
+using var reader = new StreamReader(stream);
+string? line = reader.ReadLine();   // "hello"
+```
+
+- A reader reads UTF-8 only, and skips a UTF-8 byte order mark at the start.
+- A writer writes UTF-8 without a mark by default, as .NET's does. Given an encoding, it writes in
+  that encoding, starting with that encoding's mark, as on .NET: `Encoding.UTF8` writes the
+  bytes `EF BB BF` first, and `Encoding.Unicode` writes UTF-16.
+
+A program's standard streams are these too (see [Start programs](start-programs.html)).
 
 ## Async methods
 
 `Stream` has .NET's `ReadAsync`, `WriteAsync`, `FlushAsync`, `CopyToAsync`, `ReadExactlyAsync`,
-`ReadAtLeastAsync` and `DisposeAsync`, so `await using` and code written for .NET work. How they wait
-depends on the stream:
+`ReadAtLeastAsync` and `DisposeAsync`, so `await using` and code written for .NET work. How they
+wait depends on the stream:
 
-- **`FileStream`:** the read or write runs on another thread, and the other fibers and tasks run
-  meanwhile (see [Read and write files](read-and-write-files.html#without-blocking)).
-- **`MemoryStream`:** there's nothing to wait for, so they finish at once.
-- **A pipe's stream:** in a fiber, the wait lets the other fibers run.
-- **`NetworkStream`:** the wait blocks nothing at all (see
-  [Use the network](../network/use-the-network.html#async-methods)).
+| Stream | How an async call waits |
+|---|---|
+| `FileStream` | The read or write runs on another thread, and the other [fibers](../../concepts/glossary.html#fiber) and tasks run meanwhile (see [Read and write files](read-and-write-files.html#without-blocking)) |
+| `MemoryStream` | There's nothing to wait for, so they finish at once |
+| A pipe's stream | In a fiber, the wait lets the other fibers run |
+| `NetworkStream` | The wait blocks nothing at all (see [Use the network](../network/use-the-network.html#async-methods)) |
 
 A subclass can override `ReadAsync(Memory<byte>, CancellationToken)` and
 `WriteAsync(ReadOnlyMemory<byte>, CancellationToken)` with ones that truly wait.
 
-## Text
+## Between fibers
 
-`StreamReader` and `StreamWriter` (`lib/TextStreams.cs`) read and write text over any `Stream`, as in
-.NET: `ReadLine`, `ReadToEnd`, `WriteLine`, `AutoFlush`. They work in UTF-8 only. A reader skips a
-UTF-8 byte order mark at the start, and a writer writes none, as .NET's do by default. A program's
-standard streams are these too (see [Start programs](start-programs.html)).
+`Pipe.AsStream` (see [Run green threads](../concurrency/use-fibers.html)) turns a pipe between
+fibers into a `Stream`. There, `Read` waits for bytes and lets the other fibers run in the
+meantime.
 
 ## What isn't here
 
 - **`catch` blocks:** a throw ends the program unless a
-  [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it, and that closes the files opened
-  inside it without writing out what their streams still held. Check `CanRead`, `CanWrite` and
-  `CanSeek`, and open files with `TryOpen`, where failing is expected.
+  [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it, and that closes the files
+  opened inside it without writing out what their streams still held. Check `CanRead`, `CanWrite`
+  and `CanSeek`, and open files with `TryOpen`, where failing is expected.
 - **`BufferedStream`:** `FileStream` has a buffer of its own.
+- **`FileStream.SetLength`:** not there yet.
 
 See also: [Read and write files](read-and-write-files.html), and the
 [`Stream`](../../reference/stream.html) reference.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself. The streams are in `lib/Streams.cs`, the
+readers and writers in `lib/TextStreams.cs`, and `samples/Streams.cs` runs every example on this
+page but the text one.

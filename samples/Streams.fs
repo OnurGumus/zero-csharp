@@ -48,7 +48,7 @@ check "any stream" (countBytes memory = 12L)
 
 // docs:fixed
 // Over a byte[] you give it, a MemoryStream never grows: memory is bounded,
-// and writing past the end ends the program.
+// and writing past the end throws NotSupportedException.
 let room: byte[] = Array.zeroCreate 16
 let bounded = new MemoryStream(room)
 bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B)) // exactly full
