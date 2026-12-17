@@ -222,6 +222,11 @@ static int Allowed(int n)
   allocate, as `Text` above shows.
 - **A `throw`.** The code that makes an exception and throws it isn't counted as allocating,
   and neither is a bounds or null check that fails. On that path only a wait is reported.
+  That is safe in an interrupt handler, where a throw or a failed check ends the program
+  without making the exception. Anywhere else the exception is made as usual, which
+  allocates, and the build doesn't say so. So a method that a signal handler of your own
+  runs must not throw, and its checks must not fail
+  ([Interrupt and signal handlers](#interrupt-and-signal-handlers)).
 
 ## Waiting: `[NoLock]`
 
@@ -357,15 +362,32 @@ a handler calls need marking.
 [Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
 shows handlers in a whole program.
 
-On a desktop, mark the methods that a signal handler of your own calls (one installed with
-`sigaction` through a P/Invoke).
+A signal handler of your own on a desktop (one installed with `sigaction` through a
+P/Invoke) is different in two ways:
+
+- **The build doesn't find it.** Mark the handler itself `[NoAlloc, NoLock]`, and the
+  methods it calls. An unmarked handler isn't checked at all.
+- **A throw allocates there.** The check doesn't count a `throw` or a failed bounds or null
+  check, but outside an interrupt handler they make their exception, on the heap. Write a
+  signal handler so that it can't throw: test an index before using it.
 
 ## Limits
 
-- **Each target is checked on its own.** The library allocates and waits in different places
-  on each target. `lock` waits on a mutex on Linux and holds interrupts off on a Pico 2. A
-  program is checked against the target it is built for.
-- **A library is checked against every target at once**, when the library is built. Its
+- **A program is checked against one of four builds of the library.** The library allocates
+  and waits in different places on each: `lock` waits on a mutex on Linux and holds
+  interrupts off on a Pico 2.
+
+  | The program's target | Checked against the library as built for |
+  |---|---|
+  | Linux, macOS, iOS, Android | the desktops |
+  | Windows, UEFI | Windows |
+  | The Commodore 64, the Commander X16 | the C64 |
+  | Pico 2, Uno R4 | the microcontrollers |
+  | WebAssembly, DOS, RISC-V | the desktops, though they build with another one |
+
+  So on WebAssembly, DOS and RISC-V a warning can name a path the target doesn't have, and
+  the check can miss one that only that target has.
+- **A library is checked against all four at once**, when the library is built. Its
   warnings name the targets a path is for.
 - **A program's check reads the program and the SDK's library.** A call into another library
   is reported as code the check doesn't read. Mark that method in its own library, where

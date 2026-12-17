@@ -336,10 +336,11 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
   F#. Mark the helpers a handler calls.
   [Check that a method never allocates or waits](../memory/check-a-method-never-allocates.html)
   shows what the check reports and what it allows.
-- **Where it runs:** in every build but .NET's, against what the library does on that target
-  (on Linux, `lock` waits on a pthread mutex; on a Pico 2, on interrupts held off). In a library
-  it checks against every target at once, so a library's marked methods are checked where it is
-  built ([Check at build time](../errors/check-at-build-time.html)).
+- **Where it runs:** in every build but .NET's. A program for a Pico 2 or an Uno R4 is
+  checked against what the library does on the microcontrollers (there `lock` holds
+  interrupts off; on Linux it waits on a pthread mutex). A library is checked against all
+  four builds of the library at once, where it is built
+  ([Limits](../memory/check-a-method-never-allocates.html#limits)).
 - **What it can't follow:** calls through a delegate, an interface method, or another library's
   code are reported as such.
 - **What it doesn't see:** shared state. Printing a literal or an interpolated string allocates
