@@ -93,7 +93,8 @@ public sealed class HttpClient : IDisposable
         DefaultRequestHeaders.AppendTo(fields, request.Headers);
         request.Headers.AppendTo(fields);
         request.Content?.Headers.AppendTo(fields);
-        var cookies = _handler?.Cookies;
+        // Fetch owns cookies and accepts page-relative URLs without an endpoint.
+        var cookies = OperatingSystem.IsWasi() ? null : _handler.Cookies;
         string site = request.TopLevelSite;
         if (cookies != null)
         {

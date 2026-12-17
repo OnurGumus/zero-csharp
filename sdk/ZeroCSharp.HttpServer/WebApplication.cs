@@ -326,7 +326,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             {
                 _pipeline(context).Wait();
                 // A short circuit can set just StatusCode or write a body.
-                if (!context.Executed)
+                if (!context.Responded)
                     Respond(context, Results.StatusCode(context.Response.StatusCode));
             }
         });
@@ -389,6 +389,9 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             context.Response.StatusCode = result.StatusCode;
             Http11.Write(context.Response.Connection.Stream, context, result);
         }
+        // Middleware can recover from a throwing endpoint. Entering it
+        // prevents a second invocation, but only a finished reply counts.
+        context.Responded = true;
     }
 
     void SelectEndpoint(HttpContext context)

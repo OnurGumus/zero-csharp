@@ -6,11 +6,22 @@ namespace Microsoft.AspNetCore.Http
 {
     public delegate Task RequestDelegate(HttpContext context);
 
-    public sealed class Endpoint
+    public sealed class Endpoint : IHasCollectionHome
     {
+        CollectionHome _home = CollectionHome.Here();
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+        EndpointMetadataCollection _metadata;
         internal readonly Func<HttpContext, IResult> Handler;
         internal Endpoint(Func<HttpContext, IResult> handler) => Handler = handler;
-        public EndpointMetadataCollection Metadata { get; } = new();
+        public EndpointMetadataCollection Metadata
+        {
+            get
+            {
+                if (_metadata != null) return _metadata;
+                using var home = _home.Enter();
+                return _metadata = new EndpointMetadataCollection();
+            }
+        }
     }
 
     public sealed class EndpointMetadataCollection

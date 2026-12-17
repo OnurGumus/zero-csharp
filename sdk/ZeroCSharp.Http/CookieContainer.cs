@@ -132,7 +132,7 @@ public sealed class CookieContainer : ICookieStore, IHasCollectionHome
                 case "domain": domain = value; break;
                 case "path": path = value; break;
                 case "max-age":
-                    if (long.TryParse(value, out long seconds)) age = seconds;
+                    if (TryAge(value, out long seconds)) age = seconds;
                     break;
                 case "expires":
                     if (TryDate(value, out long ticks)) expires = ticks;
@@ -219,6 +219,24 @@ public sealed class CookieContainer : ICookieStore, IHasCollectionHome
             }
             _slots[index] = slot;
         }
+    }
+
+    // Max-Age uses ASCII digits and an optional minus sign in every locale.
+    // Very large ages saturate. Any negative age expires immediately.
+    static bool TryAge(string value, out long seconds)
+    {
+        seconds = 0;
+        bool negative = value.StartsWith('-');
+        int start = negative ? 1 : 0;
+        if (value.Length == start) return false;
+        for (int i = start; i < value.Length; i++)
+        {
+            int digit = value[i] - '0';
+            if ((uint)digit > 9) return false;
+            seconds = seconds > (long.MaxValue - digit) / 10 ? long.MaxValue : seconds * 10 + digit;
+        }
+        if (negative) seconds = 0;
+        return true;
     }
 
     // IMF-fixdate, the RFC 1123 form emitted by Response.Cookies.

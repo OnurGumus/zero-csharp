@@ -21,7 +21,7 @@ public sealed class HttpContext
     }
     internal Endpoint Selected;
     internal string AllowedMethods;
-    internal bool Executed;
+    internal bool Executed, Responded;
     public Endpoint GetEndpoint() => Selected;
     public HttpRequest Request { get; }
     public HttpResponse Response { get; }

@@ -536,11 +536,13 @@ static class Program
 
     static async Task Main(string[] args)
     {
-        using var client = new HttpClient();
 #if PAGE
+        // Even with a native jar enabled, page-relative requests use Fetch.
+        using var client = new HttpClient(new SocketsHttpHandler { UseCookies = true });
         Dom.Define("http-probe", 1);
         string url = "";
 #else
+        using var client = new HttpClient();
         if (args.Length == 2 && args[0] == "pool-tls")
         {
             using var tlsClient = new HttpClient(new SocketsHttpHandler { UseCookies = true });

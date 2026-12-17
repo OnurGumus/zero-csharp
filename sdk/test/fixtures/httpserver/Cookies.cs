@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
@@ -43,6 +44,15 @@ static partial class Program
         jar.SetCookies(widget, "x=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
         Check(jar.Count == 4, "expires");
 
+        var culture = CultureInfo.CurrentCulture;
+        var custom = new CultureInfo("en-US");
+        custom.NumberFormat.NegativeSign = "\u061c-";
+        CultureInfo.CurrentCulture = custom;
+        jar.SetCookies(widget, "lax=gone; Path=/; Secure; Max-Age=-1");
+        CultureInfo.CurrentCulture = culture;
+        Check(jar.Count == 3, "ASCII negative age");
+        jar.SetCookies(widget, "private=1; Path=/; Secure; Max-Age=+0");
+        Check(jar.Count == 3, "ignore invalid age");
         var small = new CookieContainer(2);
         small.SetCookies(widget, "a=1; Path=/");
         small.SetCookies(widget, "b=2");
@@ -89,6 +99,16 @@ static partial class Program
     {
         PartitionedCookies();
         using var app = WebApplication.Create();
+        app.Use((ctx, next) =>
+        {
+            if (!ctx.Request.Path.StartsWith("/recover/")) return next(ctx);
+            var failure = Catch.Run(() => next(ctx).Wait());
+            if (failure == null) throw new Exception("expected a downstream exception");
+            ctx.Response.StatusCode = 403;
+            return ctx.Request.Path == "/recover/body"
+                ? ctx.Response.WriteAsync("recovered") : Task.CompletedTask;
+        });
+        app.MapGet("/recover/{kind}", () => Fail());
         int order = 0;
         app.Use(async (ctx, next) =>
         {
@@ -206,6 +226,11 @@ static partial class Program
         Check((await client.GetAsync(url + "/invalid")).IsSuccessStatusCode, "invalid cookie accepted");
         Check((int)(await client.GetAsync(url + "/missing")).StatusCode == 404, "pipeline fallback");
         Check((int)(await client.GetAsync(url + "/unreachable")).StatusCode == 403, "empty short circuit");
+        using var empty = await client.GetAsync(url + "/recover/empty");
+        using var body = await client.GetAsync(url + "/recover/body");
+        Check((int)empty.StatusCode == 403 && empty.Content.ReadAsString() == "" &&
+            (int)body.StatusCode == 403 && body.Content.ReadAsString() == "recovered",
+            "middleware finished handled errors");
         await client.GetAsync(url + "/logout");
         Check(handler.CookieContainer.Count == 0 && (int)(await client.GetAsync(url + "/private/1")).StatusCode == 401,
             "cookie deletion");
