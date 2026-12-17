@@ -233,6 +233,7 @@ struct Match
     // docs:end
 }
 
+// docs:joystick
 // W and S, or the joystick in port 2: -1 for up, 1 for down, 0 for neither.
 static class Joystick
 {
@@ -246,6 +247,7 @@ static class Joystick
         return 0;
     }
 }
+// docs:end
 
 // docs:sound
 // One of the SID's three voices. Each has 7 registers from $D400: the
