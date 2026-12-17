@@ -32,6 +32,7 @@ let delete (row: int) = status (model.Delete row)
 [<UnmanagedCallersOnly(EntryPoint = "todo_clear")>]
 let clear () = status (model.Clear())
 
+// docs:change-export
 [<UnmanagedCallersOnly(EntryPoint = "todo_title")>]
 let title () =
     // SAFETY: the fixed-size input buffer lives for the whole module.
@@ -45,7 +46,9 @@ let limit () = input.Length
 let change (length: int) (row: int) =
     if length < 0 || length > input.Length then 0
     else status (model.Change(ReadOnlySpan<char>(input, 0, length), row))
+// docs:end
 
+// docs:view
 [<Safety "Lit consumes the bytes before the next view resets the arena.">]
 let private writeView tab =
     // SAFETY: Lit consumes the previous bytes before requesting a new
@@ -71,6 +74,7 @@ let view (tab: int) =
 
 [<UnmanagedCallersOnly(EntryPoint = "todo_view_at")>]
 let viewAt () = address
+// docs:end
 
 [<EntryPoint>]
 let main _ = 0

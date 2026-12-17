@@ -7,6 +7,9 @@ templates=sdk/ZeroCSharp.Templates
 sample=web/TodoMvc
 stage=$templates/obj/todo
 rm -rf "$stage"
+# The documentation quotes these sources by "// docs:<name>" lines
+# (scripts/check-doc-snippets.py). A generated project has no use for them.
+copy_source() { sed -E '/^[[:space:]]*\/\/ docs:[a-z0-9-]+[[:space:]]*$/d' "$1"; }
 for ext in cs fs; do
     src=$sample
     dest=$stage/zerotodo
@@ -16,10 +19,12 @@ for ext in cs fs; do
     cp "$sample/.gitignore" "$dest/gitignore"
     cp "$sample"/Client/app.js "$dest/Client/"
     cp "$sample"/Client/wwwroot/{app.css,index.html} "$dest/Client/wwwroot/"
-    cp "$src/Rules.$ext" "$dest/"
-    cp "$src"/Client/*."$ext" "$dest/Client/"
+    copy_source "$src/Rules.$ext" > "$dest/Rules.$ext"
+    for file in "$src"/Client/*."$ext"; do
+        copy_source "$file" > "$dest/Client/${file##*/}"
+    done
     # Keep both hosts' preprocessor branches in the generated project.
-    { echo '//-:cnd:noEmit'; cat "$src/Server/Program.$ext"; echo '//+:cnd:noEmit'; } > "$dest/Server/Program.$ext"
+    { echo '//-:cnd:noEmit'; copy_source "$src/Server/Program.$ext"; echo '//+:cnd:noEmit'; } > "$dest/Server/Program.$ext"
     cp scripts/prove/.config/dotnet-tools.json "$dest/.config/"
     # Standalone projects use the packaged SDK and the local tool manifest.
     sed '/^if \[\[ -f Worktree.targets/,/^fi$/d; /^if \[\[ \$# -gt 0 /,$d' "$sample/prove.sh" > "$dest/prove.sh"

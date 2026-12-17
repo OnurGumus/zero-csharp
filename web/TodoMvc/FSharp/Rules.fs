@@ -22,10 +22,13 @@ type Change =
     | SetAll of allCompleted: bool
     | ClearCompleted
 
+// docs:title-rule
 [<Pure>]
 let validTitle length =
-    Contract.Ensures(not (Contract.Result<bool>()) || (length > 0 && length <= MaxTitle))
-    Contract.Ensures(length <= 0 || length > MaxTitle || Contract.Result<bool>())
+    Contract.Ensures(
+        not (Contract.Result<bool>()) || (length > 0 && length <= MaxTitle))
+    Contract.Ensures(
+        length <= 0 || length > MaxTitle || Contract.Result<bool>())
     length > 0 && length <= MaxTitle
 
 let titleChange editing (title: string) =
@@ -33,6 +36,7 @@ let titleChange editing (title: string) =
     elif not (validTitle title.Length) || title.Contains('\000') then Reject
     elif editing then Rename title
     else Add title
+// docs:end
 
 let completion all value =
     if value <> 0 && value <> 1 then Reject

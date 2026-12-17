@@ -32,6 +32,7 @@ static class Rules
         public readonly int Active = active;
     }
 
+    // docs:title-rule
     [Pure, NoAlloc]
     public static Operation Title(int trimmedLength, bool editing)
     {
@@ -44,6 +45,7 @@ static class Rules
         if (trimmedLength <= 0 || trimmedLength > MaxTitle) return Operation.Reject;
         return editing ? Operation.Rename : Operation.Add;
     }
+    // docs:end
 
     [Pure, NoAlloc]
     public static CompletionChange Completion(int value, bool all)

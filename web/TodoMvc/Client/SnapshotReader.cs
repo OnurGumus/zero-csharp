@@ -18,6 +18,7 @@ ref struct SnapshotReader
         _rows = rows;
     }
 
+    // docs:try-read
     static readonly CatchAction<SnapshotReader> Read =
         static (ref SnapshotReader reader) => reader._valid = reader.Parse();
 
@@ -26,11 +27,13 @@ ref struct SnapshotReader
         var reader = new SnapshotReader(bytes, rows);
         var error = Catch.Run(ref reader, Read);
         // String decoding is lazy and can fail after Parse succeeds.
-        if (error != null && error is not (JsonException or InvalidOperationException))
+        if (error != null &&
+            error is not (JsonException or InvalidOperationException))
             throw error;
         count = reader._count;
         return error == null && reader._valid;
     }
+    // docs:end
 
     bool Parse()
     {

@@ -83,6 +83,7 @@ sealed class TodoViewModel
         return row == -1 || (Valid(row) && row == _editing);
     }
 
+    // docs:change
     public bool Change(ReadOnlySpan<char> input, int row)
     {
         if (!CanChange(row)) return false;
@@ -105,6 +106,7 @@ sealed class TodoViewModel
                 return false;
         }
     }
+    // docs:end
 
     public bool Refresh() => Send(HttpMethod.Get);
     public bool Delete(int row) => Valid(row) && Send(HttpMethod.Delete, row);
@@ -117,6 +119,7 @@ sealed class TodoViewModel
             Send(HttpMethod.Patch, row, change.Done ? "1" : "0");
     }
 
+    // docs:send
     bool Send(HttpMethod method, int row = -1,
         ReadOnlySpan<char> body = default)
     {
@@ -130,20 +133,24 @@ sealed class TodoViewModel
             string url = row == -1 ? Api : Api + "/" + _ids[row].ToString();
             using var request = new HttpRequestMessage(method, url);
             request.Headers.Add("X-Todo", "1");
-            if (!body.IsEmpty) request.Content = new StringContent(new string(body));
+            if (!body.IsEmpty)
+                request.Content = new StringContent(new string(body));
             if (!_client.TrySend(request, out var reply, out _)) return Reject(-1);
             using (reply)
             {
-                if (!reply.IsSuccessStatusCode) return Reject((int)reply.StatusCode);
+                if (!reply.IsSuccessStatusCode)
+                    return Reject((int)reply.StatusCode);
                 // Refresh and rename finish the edit. Other writes can move
                 // the edited task to a different row or remove it entirely.
                 long editId = _editing >= 0 && method != HttpMethod.Get &&
                     method != HttpMethod.Put ? _ids[_editing] : 0;
-                if (!ReadList(reply.Content.ReadAsByteArray(), editId)) return Reject(-2);
+                if (!ReadList(reply.Content.ReadAsByteArray(), editId))
+                    return Reject(-2);
                 return true;
             }
         }
     }
+    // docs:end
 
     [NoAlloc]
     bool Reject(int reason)
@@ -208,6 +215,7 @@ sealed class TodoViewModel
         ViewCapacity = capacity;
     }
 
+    // docs:read-list
     // Validate the entire response before replacing any confirmed rows.
     bool ReadList(byte[] bytes, long editId)
     {
@@ -235,6 +243,7 @@ sealed class TodoViewModel
         Confirm(count, capacity, editing);
         return true;
     }
+    // docs:end
 
     string Error => _failure switch
     {

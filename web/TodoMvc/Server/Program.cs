@@ -58,6 +58,7 @@ static class Program
         Asset(app, root, "zero-http.js", "text/javascript");
         Asset(app, root, "TodoMvc.wasm", "application/wasm");
 
+        // docs:routes
         app.MapGet(List, (HttpContext ctx) =>
         {
             ctx.Response.Headers["Cache-Control"] = "no-store";
@@ -72,6 +73,7 @@ static class Program
         Write(app, "PATCH", List);
         Write(app, "DELETE", ItemRoute);
         Write(app, "DELETE", List);
+        // docs:end
 
         string url = $"http://127.0.0.1:{port}";
         Console.WriteLine(url);
@@ -187,6 +189,7 @@ static class Program
         }
         if (op == Operation.Reject) return Results.BadRequest();
 
+        // docs:transaction
         // Acquire the SQLite writer before reading the list. A concurrent
         // add cannot take the last slot between the check and the insert.
         using var db = Open();
@@ -201,7 +204,8 @@ static class Program
             if (count == rows.Count)
                 return Results.Text("List full. Delete a task first.",
                     statusCode: 409);
-            cmd.CommandText = "INSERT INTO todos(title) VALUES (@title) RETURNING id";
+            cmd.CommandText =
+                "INSERT INTO todos(title) VALUES (@title) RETURNING id";
             cmd.Parameters.AddWithValue("@title", title);
             rows.Add(Rules.Create((long)cmd.ExecuteScalar(), title));
         }
@@ -213,6 +217,7 @@ static class Program
         Contract.Assert(count >= 0 && count <= rows.Count && count <= Capacity);
         tx.Commit();
         return Snapshot(rows, count);
+        // docs:end
     }
 
     static List<Item> Read(SqliteCommand cmd)

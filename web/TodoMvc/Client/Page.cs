@@ -33,6 +33,7 @@ static class Page
     [UnmanagedCallersOnly(EntryPoint = "todo_clear")]
     static int Clear() => s_model.Clear() ? 1 : 0;
 
+    // docs:change-export
     // Zero mode has no moving GC. Only the input buffer is writable by
     // the page. Pass -1 for a new task and the original row for an edit.
     [UnmanagedCallersOnly(EntryPoint = "todo_title")]
@@ -50,7 +51,9 @@ static class Page
         if ((uint)length > s_title.Length) return 0;
         return s_model.Change(s_title.AsSpan(0, length), row) ? 1 : 0;
     }
+    // docs:end
 
+    // docs:view
     [UnmanagedCallersOnly(EntryPoint = "todo_view")]
     static int View(int tab)
     {
@@ -82,4 +85,5 @@ static class Page
 
     [UnmanagedCallersOnly(EntryPoint = "todo_view_at")]
     static nint ViewAt() => s_viewAt;
+    // docs:end
 }

@@ -65,6 +65,7 @@ type TodoViewModel() =
         failure <- 0
         true
 
+    // docs:send
     [<Safety "Only IDs, flags and copied title characters outlive this request.">]
     let send (method: HttpMethod) row (body: ReadOnlySpan<char>) =
         // SAFETY: JSPI suspends this scope during Fetch. zero-dom queues
@@ -86,10 +87,12 @@ type TodoViewModel() =
                     // Only refresh and rename explicitly end an edit. Other
                     // writes may move or remove the task in the new list.
                     let editId =
-                        if editing < 0 || obj.ReferenceEquals(method, HttpMethod.Get)
+                        if editing < 0
+                           || obj.ReferenceEquals(method, HttpMethod.Get)
                            || obj.ReferenceEquals(method, HttpMethod.Put) then 0L
                         else ids[editing]
                     confirm editId rows
+    // docs:end
 
     member _.ViewCapacity = viewCapacity
     member _.Begin row = if valid row then editing <- row
@@ -105,6 +108,7 @@ type TodoViewModel() =
             send HttpMethod.Patch row (if value = 1 then "1".AsSpan() else "0".AsSpan())
         | _ -> false
 
+    // docs:change
     member this.Change(input: ReadOnlySpan<char>, row) =
         if not (Editor.canChange count editing row) then false
         elif row <> -1 && input.SequenceEqual(title row) then
@@ -115,6 +119,7 @@ type TodoViewModel() =
             if text.IsEmpty && row <> -1 then this.Delete row
             elif not (validTitle text.Length) then false
             else send (if row < 0 then HttpMethod.Post else HttpMethod.Put) row text
+    // docs:end
 
     member private _.Error =
         match failure with
