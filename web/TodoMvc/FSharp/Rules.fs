@@ -22,6 +22,15 @@ type Change =
     | SetAll of allCompleted: bool
     | ClearCompleted
 
+// What a trimmed title asks for. Its length decides, so the page, which
+// has a span, and the server, which has a string, decide in one place.
+[<Struct>]
+type TitleAction =
+    | RejectTitle
+    | AddTitle
+    | RenameTitle
+    | DeleteTitle
+
 // docs:title-rule
 [<Pure>]
 let validTitle length =
@@ -31,12 +40,19 @@ let validTitle length =
         length <= 0 || length > MaxTitle || Contract.Result<bool>())
     length > 0 && length <= MaxTitle
 
-let titleChange editing (title: string) =
-    if editing && title.Length = 0 then Delete
-    elif not (validTitle title.Length) || title.Contains('\000') then Reject
-    elif editing then Rename title
-    else Add title
+let titleAction editing length =
+    if editing && length = 0 then DeleteTitle
+    elif not (validTitle length) then RejectTitle
+    elif editing then RenameTitle
+    else AddTitle
 // docs:end
+
+let titleChange editing (title: string) =
+    match titleAction editing title.Length with
+    | DeleteTitle -> Delete
+    | RenameTitle when not (title.Contains('\000')) -> Rename title
+    | AddTitle when not (title.Contains('\000')) -> Add title
+    | _ -> Reject
 
 let completion all value =
     if value <> 0 && value <> 1 then Reject

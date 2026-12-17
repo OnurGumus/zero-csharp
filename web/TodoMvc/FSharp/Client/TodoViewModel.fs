@@ -116,9 +116,11 @@ type TodoViewModel() =
             false
         else
             let text = input.Trim()
-            if text.IsEmpty && row <> -1 then this.Delete row
-            elif not (validTitle text.Length) then false
-            else send (if row < 0 then HttpMethod.Post else HttpMethod.Put) row text
+            match titleAction (row <> -1) text.Length with
+            | DeleteTitle -> this.Delete row
+            | RejectTitle -> false
+            | RenameTitle -> send HttpMethod.Put row text
+            | AddTitle -> send HttpMethod.Post row text
     // docs:end
 
     member private _.Error =
