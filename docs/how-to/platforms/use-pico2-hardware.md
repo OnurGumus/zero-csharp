@@ -23,8 +23,14 @@ the pins, buses or the second core ([What has been tested where](#what-has-been-
 
 1. Make a project from the `zeropico` template, as in
    [Run a program in the emulator](build-for-microcontrollers.html#run-a-program-in-the-emulator).
-2. Put the example in its `Program.cs`, inside `Main` (or, for the examples that have methods and
-   fields of their own, beside it in the `Program` class). Add these lines at the top:
+2. In its `Program.cs`, take out what the template's `Program` class holds (`s_ticks`, `OnTick`
+   and the body of `Main`) and put the example there:
+
+   - An example that is only statements goes inside `Main`, before a `return 0;`.
+   - An example with methods and fields of its own (`Button`, `Ring`, `Core1`) goes in the class
+     beside `Main`, and `Main` calls that method: `Button(); return 0;`.
+
+   Add these lines at the top:
 
    ```csharp no-sample
    using System.Device.Gpio;
