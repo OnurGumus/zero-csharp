@@ -16,6 +16,28 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
     readonly List<Route> _routes = new();
+    List<Func<HttpContext, RequestDelegate, Task>> _middleware;
+    RequestDelegate _pipeline;
+
+    public WebApplication Use(Func<HttpContext, RequestDelegate, Task> middleware)
+    {
+        Configuring();
+        ArgumentNullException.ThrowIfNull(middleware);
+        using var home = _home.Enter();
+        (_middleware ??= new()).Add(middleware);
+        return this;
+    }
+
+    static RequestDelegate Wrap(Func<HttpContext, RequestDelegate, Task> middleware, RequestDelegate next) =>
+        context => middleware(context, next);
+
+    void BuildPipeline()
+    {
+        if (_middleware == null) return;
+        _pipeline = Execute;
+        for (int i = _middleware.Count - 1; i >= 0; i--)
+            _pipeline = Wrap(_middleware[i], _pipeline);
+    }
     Socket _server;
     Http11.Connection[] _connections;
     Task[] _tasks;
@@ -88,57 +110,57 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     static Func<HttpContext, IResult> Adapt(Func<HttpContext, Task<IResult>> handler) =>
         context => handler(context).Result;
 
-    public WebApplication MapGet(string pattern, Func<string> handler)
+    public RouteHandlerBuilder MapGet(string pattern, Func<string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         return Map("GET", pattern, Adapt(handler));
     }
 
-    public WebApplication MapGet(string pattern, Func<IResult> handler)
+    public RouteHandlerBuilder MapGet(string pattern, Func<IResult> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         return Map("GET", pattern, Adapt(handler));
     }
 
-    public WebApplication MapGet(string pattern, Func<HttpContext, string> handler)
+    public RouteHandlerBuilder MapGet(string pattern, Func<HttpContext, string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         return Map("GET", pattern, Adapt(handler));
     }
 
-    public WebApplication MapGet(string pattern, Func<HttpContext, IResult> handler) =>
+    public RouteHandlerBuilder MapGet(string pattern, Func<HttpContext, IResult> handler) =>
         Map("GET", pattern, handler);
 
-    public WebApplication MapGet(string pattern, Func<HttpContext, Task<IResult>> handler)
+    public RouteHandlerBuilder MapGet(string pattern, Func<HttpContext, Task<IResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         return Map("GET", pattern, Adapt(handler));
     }
 
-    public WebApplication MapPost(string pattern, Func<HttpContext, IResult> handler) =>
+    public RouteHandlerBuilder MapPost(string pattern, Func<HttpContext, IResult> handler) =>
         Map("POST", pattern, handler);
 
-    public WebApplication MapPost(string pattern, Func<HttpContext, Task<IResult>> handler)
+    public RouteHandlerBuilder MapPost(string pattern, Func<HttpContext, Task<IResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         using var home = _home.Enter();
         return Map("POST", pattern, Adapt(handler));
     }
 
-    public WebApplication MapPut(string pattern, Func<HttpContext, IResult> handler) =>
+    public RouteHandlerBuilder MapPut(string pattern, Func<HttpContext, IResult> handler) =>
         Map("PUT", pattern, handler);
 
-    public WebApplication MapPatch(string pattern, Func<HttpContext, IResult> handler) =>
+    public RouteHandlerBuilder MapPatch(string pattern, Func<HttpContext, IResult> handler) =>
         Map("PATCH", pattern, handler);
 
-    public WebApplication MapDelete(string pattern, Func<HttpContext, IResult> handler) =>
+    public RouteHandlerBuilder MapDelete(string pattern, Func<HttpContext, IResult> handler) =>
         Map("DELETE", pattern, handler);
 
-    public WebApplication Map(string method, string pattern, Func<HttpContext, IResult> handler)
+    public RouteHandlerBuilder Map(string method, string pattern, Func<HttpContext, IResult> handler)
     {
         Configuring();
         if (!HttpHeaders.Token(method)) throw new ArgumentException("Invalid HTTP method.");
@@ -151,7 +173,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         foreach (var other in _routes)
             if (route.ConflictsWith(other)) throw new ArgumentException("Duplicate route.");
         _routes.Add(route);
-        return this;
+        return new RouteHandlerBuilder(route.Endpoint, Configuring);
     }
 
     // Bind synchronously, so port zero is usable immediately by callers.
@@ -161,6 +183,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     {
         Configuring();
         using var home = _home.Enter();
+        BuildPipeline();
         // Retain only the bound socket, never the caller's address.
         var listener = new TcpListener(address, port);
         listener.Start();
@@ -297,14 +320,15 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             connection.ReadingHeaders = false;
             if (request == null || _stopped) return;
             context = new HttpContext(request, connection);
-            IResult result = Dispatch(context);
-            if (result == null) throw new InvalidOperationException("Handler returned no result.");
-            // Never interpret an unread upload as a new request.
-            request.KeepAlive = RequestLimits.CanReuse(request.KeepAlive, _stopped,
-                request.Body is not Http11.RequestBody { Finished: false });
-            if (result is IStreamingResult streaming) streaming.Execute(context);
-            context.Response.Finish();
-            if (!context.Response.HasStarted) Http11.Write(stream, context, result);
+            SelectEndpoint(context);
+            if (_pipeline == null) Execute(context);
+            else
+            {
+                _pipeline(context).Wait();
+                // A short circuit can set just StatusCode or write a body.
+                if (!context.Executed)
+                    Respond(context, Results.StatusCode(context.Response.StatusCode));
+            }
         });
         // The server owns upgrade cleanup even if a throw skipped the
         // handler's using statement. Join pending I/O before closing its scope.
@@ -335,7 +359,39 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             if (stream.Read(discard) == 0) break;
     }
 
-    IResult Dispatch(HttpContext context)
+    Task Execute(HttpContext context)
+    {
+        if (context.Executed || context.Response.HasStarted) throw new InvalidOperationException("Response already started.");
+        context.Executed = true;
+        IResult result;
+        if (context.Selected != null) result = context.Selected.Handler(context);
+        else if (context.AllowedMethods == null) result = Results.NotFound();
+        else
+        {
+            context.Response.Headers["Allow"] = context.AllowedMethods;
+            result = Results.StatusCode(405);
+        }
+        if (result == null) throw new InvalidOperationException("Handler returned no result.");
+        Respond(context, result);
+        return Task.CompletedTask;
+    }
+
+    void Respond(HttpContext context, IResult result)
+    {
+        var request = context.Request;
+        // Never interpret an unread upload as a new request.
+        request.KeepAlive = RequestLimits.CanReuse(request.KeepAlive, _stopped,
+            request.Body is not Http11.RequestBody { Finished: false });
+        if (result is IStreamingResult streaming) streaming.Execute(context);
+        context.Response.Finish();
+        if (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = result.StatusCode;
+            Http11.Write(context.Response.Connection.Stream, context, result);
+        }
+    }
+
+    void SelectEndpoint(HttpContext context)
     {
         var request = context.Request;
         Route best = null;
@@ -353,10 +409,8 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
                 if (!allow.Contains(route.Method)) allow.Add(route.Method);
             }
         }
-        if (best != null) return best.Invoke(context);
-        if (allow == null) return Results.NotFound();
-        context.Response.Headers["Allow"] = string.Join(", ", allow.ToArray());
-        return Results.StatusCode(405);
+        if (best != null) best.Select(context);
+        else if (allow != null) context.AllowedMethods = string.Join(", ", allow.ToArray());
     }
 
     sealed class Route
@@ -364,7 +418,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         internal readonly string Method;
         readonly string[] _parts;
         readonly string[] _names;
-        readonly Func<HttpContext, IResult> _handler;
+        internal readonly Endpoint Endpoint;
 
         internal Route(string method, string pattern, Func<HttpContext, IResult> handler)
         {
@@ -372,7 +426,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
                 pattern.IndexOf('?') >= 0 || pattern.IndexOf('#') >= 0)
                 throw new ArgumentException("Expected a route beginning with /.");
             Method = method;
-            _handler = handler;
+            Endpoint = new Endpoint(handler);
             _parts = Segments(pattern);
             _names = new string[_parts.Length];
             for (int i = 0; i < _parts.Length; i++)
@@ -446,7 +500,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             return false;
         }
 
-        internal IResult Invoke(HttpContext context)
+        internal void Select(HttpContext context)
         {
             string path = context.Request.Path;
             int start = 1;
@@ -457,7 +511,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
                     context.Request.RouteValues.Add(_names[i], path.Substring(start, end - start));
                 start = end + 1;
             }
-            return _handler(context);
+            context.Selected = Endpoint;
         }
     }
 }

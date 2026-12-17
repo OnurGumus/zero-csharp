@@ -1,10 +1,49 @@
+using System.Collections.Generic;
 using System.Threading;
 
 namespace System.Net.Http;
 
 /// <summary>Owns idle native HTTP/1.1 connections. Configure before the first send.</summary>
-public sealed class SocketsHttpHandler : IDisposable
+public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
 {
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+    ICookieStore _cookies;
+    bool _useCookies;
+
+    /// <summary>Opt in before the first request. Assigning a container also enables cookies.</summary>
+    public bool UseCookies
+    {
+        get => _useCookies;
+        set
+        {
+            Configuring();
+            if (value) _ = CookieContainer;
+            _useCookies = value;
+        }
+    }
+
+    public CookieContainer CookieContainer
+    {
+        get
+        {
+            if (_cookies == null)
+            {
+                using var home = _home.Enter();
+                _cookies = new CookieContainer();
+            }
+            return (CookieContainer)_cookies;
+        }
+        set
+        {
+            Configuring();
+            _cookies = value ?? throw new ArgumentNullException(nameof(value));
+            _useCookies = true;
+        }
+    }
+
+    internal ICookieStore Cookies => _useCookies ? _cookies : null;
+
     // Keep a bounded, most-recently-used list across origins. Busy sockets
     // belong to their exchange and are never visible to another caller.
     readonly HttpConnection[] _idle = new HttpConnection[4];
@@ -30,6 +69,11 @@ public sealed class SocketsHttpHandler : IDisposable
     {
         if (value < TimeSpan.Zero && value != Timeout.InfiniteTimeSpan)
             throw new ArgumentOutOfRangeException(nameof(value));
+        Configuring();
+    }
+
+    void Configuring()
+    {
         if (_disposed) throw new ObjectDisposedException(nameof(SocketsHttpHandler));
         if (_started) throw new InvalidOperationException("The handler has already been used.");
     }

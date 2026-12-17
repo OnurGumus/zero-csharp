@@ -19,7 +19,7 @@ Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. The package
 brings in `ZeroCSharp.Pipelines` to write requests and parse replies,
 including chunked responses. For buffered responses the limit applies to
 the combined payload of all chunks. The client discards trailers. There
-is no automatic redirection, cookie jar or decompression.
+is no automatic redirection or decompression.
 
 Reuse a client for requests to the same server. Its handler retains up to
 four idle connections across all origins. Each connection owns its buffers
@@ -50,6 +50,36 @@ Supply an escaped absolute HTTP(S) URL or, on a page, a root-relative path.
 The limit for a buffered body defaults to 16 MiB and is configurable
 through `MaxResponseContentBufferSize`. Text is decoded as UTF-8.
 Browser Fetch always buffers the response.
+
+## Native cookies
+
+    var jar = new System.Net.CookieContainer();
+    using var client = new HttpClient(new SocketsHttpHandler { CookieContainer = jar });
+    using var request = new HttpRequestMessage(HttpMethod.Get, "https://widget.example/");
+    request.TopLevelSite = "https://store.example";
+    using var reply = await client.SendAsync(request);
+
+Assigning a jar or setting `UseCookies = true` enables cookies. They are
+off by default. A manually supplied Cookie field overrides automatic
+sending. Keep a separate container per user and keep it alive for the
+lifetime of the handler. WebSockets can share the jar through
+`ClientWebSocketOptions.Cookies` and `TopLevelSite`. Browser Fetch manages
+its own cookies.
+
+The jar reuses up to 64 slots by default (configurable from 1 to 1024).
+Each slot fits 4096 characters including host, path, partition key and
+name=value. Older entries yield to newer ones when full. It supports
+Max-Age and RFC 1123 Expires. Pass one Set-Cookie field at a time to
+`SetCookies(url, field, topLevelSite)` or inspect the outgoing field with
+`GetCookieHeader(url, topLevelSite)`.
+
+The site defaults to the request site. Set it explicitly on every embedded
+request. Native sites use scheme and exact host, ignoring port and path.
+There is no public suffix database or parent-domain sharing. Treating all
+requests as subrequests keeps Lax, Strict and unspecified cookies on the
+same site. Cross-site cookies need SameSite=None and Secure. Partitioned
+cookies additionally require a matching top-level site, including for
+deletion. The jar never persists to disk.
 
 ## Native streaming and server-sent events
 

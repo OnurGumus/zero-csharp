@@ -23,10 +23,35 @@ public sealed class ClientWebSocketOptions
 
     internal ClientWebSocketOptions(ClientWebSocket owner) => _owner = owner;
 
-    public void AddSubProtocol(string subProtocol)
+    CookieContainer _cookies;
+    string _site;
+
+    public CookieContainer Cookies
+    {
+        get => _cookies;
+        set { Configuring(); _cookies = value; }
+    }
+
+    public string TopLevelSite
+    {
+        get => _site;
+        set
+        {
+            Configuring();
+            using var home = _owner._home.Enter();
+            _site = home.Changed && value != null ? new string(value.AsSpan()) : value;
+        }
+    }
+
+    void Configuring()
     {
         if (_owner.State != WebSocketState.None)
             throw new InvalidOperationException("The WebSocket has already started.");
+    }
+
+    public void AddSubProtocol(string subProtocol)
+    {
+        Configuring();
         ArgumentNullException.ThrowIfNull(subProtocol);
         if (!HttpHeaders.Token(subProtocol) || Match(subProtocol) != null)
             throw new ArgumentException("Expected a unique WebSocket subprotocol token.");
@@ -139,15 +164,23 @@ public sealed class ClientWebSocket : WebSocket
             wire = _tls;
         }
 
+        ICookieStore jar = _options?.Cookies;
+        string cookies = jar?.Header(endpoint, _options.TopLevelSite);
+        string cookieLine = string.IsNullOrEmpty(cookies) ? "" : "Cookie: " + cookies + "\r\n";
         string key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         wire.Write(Encoding.ASCII.GetBytes("GET " + endpoint.Path + " HTTP/1.1\r\nHost: " +
             endpoint.Authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n" +
-            ProtocolLine(_options?.Offers) + "\r\n"));
+            ProtocolLine(_options?.Offers) + cookieLine + "\r\n"));
         if (network.Error != SocketError.Success) throw new IOException("Upgrade write failed.");
         _input = PipeReader.Create(wire, new StreamPipeReaderOptions(leaveOpen: true));
-        string selected = new UpgradeReader(_input).Validate(AcceptKey(key), _options);
+        var upgrade = new UpgradeReader(_input);
+        string selected = upgrade.Validate(AcceptKey(key), _options);
         CheckConnecting();
+        // Apply response cookies only after validating the entire upgrade.
+        if (upgrade.Cookies != null)
+            foreach (string field in upgrade.Cookies)
+                jar.Store(endpoint, field, _options.TopLevelSite);
         // An idle socket stays open until the application cancels a read.
         _tcp.ReceiveTimeout = _tcp.SendTimeout = 0;
         Catch.Keep(_tcp.Client);
@@ -160,6 +193,8 @@ public sealed class ClientWebSocket : WebSocket
         protected override Exception Invalid() => new WebSocketException("Invalid WebSocket upgrade response.");
         protected override Exception Incomplete() => Invalid();
         protected override Exception TooLarge() => Invalid();
+
+        internal List<string> Cookies;
 
         internal string Validate(string expected, ClientWebSocketOptions options)
         {
@@ -198,6 +233,8 @@ public sealed class ClientWebSocket : WebSocket
                     selected = options?.Match(value) ?? throw Invalid();
                 }
                 else if (name.Equals("Sec-WebSocket-Extensions", StringComparison.OrdinalIgnoreCase)) throw Invalid();
+                else if (options?.Cookies != null && name.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+                    (Cookies ??= new()).Add(value);
             }
             if (!connection || !upgrade || !accepted) throw Invalid();
             return selected;

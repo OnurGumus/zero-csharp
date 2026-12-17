@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace Microsoft.AspNetCore.Http
+{
+    public delegate Task RequestDelegate(HttpContext context);
+
+    public sealed class Endpoint
+    {
+        internal readonly Func<HttpContext, IResult> Handler;
+        internal Endpoint(Func<HttpContext, IResult> handler) => Handler = handler;
+        public EndpointMetadataCollection Metadata { get; } = new();
+    }
+
+    public sealed class EndpointMetadataCollection
+    {
+        readonly List<object> _items = new();
+        internal void Add(object item) => _items.Add(item);
+
+        public T GetMetadata<T>() where T : class
+        {
+            for (int i = _items.Count - 1; i >= 0; i--)
+                if (_items[i] is T match) return match;
+            return null;
+        }
+    }
+}
+
+namespace Microsoft.AspNetCore.Builder
+{
+    using Microsoft.AspNetCore.Http;
+
+    public sealed class RouteHandlerBuilder
+    {
+        readonly Endpoint _endpoint;
+        readonly Action _configuring;
+
+        internal RouteHandlerBuilder(Endpoint endpoint, Action configuring)
+        {
+            _endpoint = endpoint;
+            _configuring = configuring;
+        }
+
+        public RouteHandlerBuilder WithMetadata(params object[] items)
+        {
+            _configuring();
+            ArgumentNullException.ThrowIfNull(items);
+            foreach (var item in items) _endpoint.Metadata.Add(item);
+            return this;
+        }
+    }
+}

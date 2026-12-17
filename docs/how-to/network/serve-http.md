@@ -69,6 +69,72 @@ Handlers receive an `HttpContext`. Use `Request.Headers` and `Request.Query`
 to read values and `Response.Headers` to set custom headers. The server
 writes the content type, length and connection headers.
 
+## Cookies and middleware
+
+An embedded widget can keep a different theme for each site that embeds it.
+Set a partitioned cookie (CHIPS) when the user chooses a theme. The browser
+keeps the partitions separate. Serve this example over HTTPS through a
+trusted TLS terminator. The native server itself speaks plain HTTP.
+
+<!-- sample: sdk/test/fixtures/httpserver/Cookies.cs cookie -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.Use((ctx, next) =>
+{
+    ctx.Response.Headers["X-Example"] = "theme";
+    return next(ctx);
+});
+app.MapPost("/theme", ctx =>
+{
+    var options = new CookieOptions
+    {
+        Secure = true, HttpOnly = true,
+        SameSite = SameSiteMode.None, Partitioned = true
+    };
+    ctx.Response.Cookies.Append("__Host-theme", "dark", options);
+    return Results.NoContent();
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs cookie -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.Use(fun (ctx: HttpContext) (next: RequestDelegate) ->
+    ctx.Response.Headers.["X-Example"] <- "theme"
+    next.Invoke(ctx))
+|> ignore
+app.MapPost("/theme", fun (ctx: HttpContext) ->
+    let options = CookieOptions(Secure = true, HttpOnly = true,
+                                SameSite = SameSiteMode.None,
+                                Partitioned = true)
+    ctx.Response.Cookies.Append("__Host-theme", "dark", options)
+    Results.NoContent())
+|> ignore
+```
+
+Read the value with `ctx.Request.Cookies["__Host-theme"]`. A missing value
+returns null. To remove it call `ctx.Response.Cookies.Delete` with the same
+name and options. Each cookie gets its own `Set-Cookie` field. Set cookies
+before the response starts, including before a WebSocket upgrade or the
+first event in a stream.
+
+Use `SameSiteMode.Lax` or `Strict` for same-site features. Cross-site
+embeds need `None` and `Secure`. The server requires `Secure` for both
+`SameSite=None` and `Partitioned`. The `__Host-` prefix also requires
+`Path=/` and no domain. The `__Http-` and `__Host-Http-` prefixes require
+`HttpOnly` and `Secure`. A cookie value comes from the client. Verify it
+before using it to make an authorization decision.
+
+Register middleware with `app.Use` before starting the server. The first
+callback surrounds the second. Call `await next(ctx)` once to continue,
+or set `ctx.Response.StatusCode`, optionally call `Response.WriteAsync`,
+and return to stop. The route and its
+parameters are selected before middleware runs. Attach application-owned
+metadata with `.WithMetadata(marker)` and read it with
+`ctx.GetEndpoint()?.Metadata.GetMetadata<MyMarker>()`. Unmatched requests
+still go through middleware and have no selected endpoint. After `next`
+returns, the handler may have already sent the response.
+
 ## Read and return JSON
 
 For C#, declare a class `Item` with an integer `Count` property and a partial
@@ -375,5 +441,5 @@ An oversized body gets 413 and oversized headers get 431. The
 [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.
 
-The package does not include TLS, authentication, middleware, automatic
+The package does not include TLS, authentication, automatic
 model binding or dependency injection.

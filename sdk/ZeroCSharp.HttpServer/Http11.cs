@@ -331,6 +331,20 @@ internal static class Http11
         name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase);
 
+    internal static void AppendFields(StringBuilder head, HttpResponse response, bool upgrade)
+    {
+        foreach (var field in response.Headers)
+        {
+            string name = field.Key;
+            if (!HttpHeaders.Token(name) || !FieldValue(field.Value) || Reserved(name) ||
+                upgrade && (name.Equals("Upgrade", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Invalid HTTP response header.");
+            head.Append(name).Append(": ").Append(field.Value).Append("\r\n");
+        }
+        response.WriteCookies(head);
+    }
+
     internal static void Write(NetworkStream stream, HttpContext context, IResult result)
     {
         byte[] body = result.Content ?? throw new InvalidOperationException("Invalid HTTP response.");
@@ -348,13 +362,7 @@ internal static class Http11
         bool keep = context?.Request.KeepAlive == true;
         head.Append("HTTP/1.1 ").Append(code).Append(' ').Append(Reason(code))
             .Append(keep ? "\r\nConnection: keep-alive\r\n" : "\r\nConnection: close\r\n");
-        if (context != null)
-            foreach (var field in context.Response.Headers)
-            {
-                if (!HttpHeaders.Token(field.Key) || !FieldValue(field.Value) || Reserved(field.Key))
-                    throw new InvalidOperationException("Invalid HTTP response header.");
-                head.Append(field.Key).Append(": ").Append(field.Value).Append("\r\n");
-            }
+        if (context != null) AppendFields(head, context.Response, false);
         bool content = code != 204 && code != 304 && code != 205;
         if (content)
         {

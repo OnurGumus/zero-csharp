@@ -147,11 +147,29 @@ match client.TrySend(request) with
 
 On Linux, macOS, Windows and Android the client uses TCP with
 [TLS 1.3](../network/use-https.html) for HTTPS. The timeout applies to
-socket reads and writes. There is no native redirect handling, cookie
-jar or automatic decompression. The client
+socket reads and writes. There is no native redirect handling or
+automatic decompression. The client
 accepts HTTP/1.1 responses framed by length, chunks or connection close.
 The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server
 share a chunk decoder that checks the framing and discards trailers.
+
+### Keep cookies across requests
+
+Enable cookies with `new SocketsHttpHandler { UseCookies = true }` and pass
+the handler to `HttpClient`. A handler shares its cookie jar across clients.
+Use a separate jar per user. The jar is disabled by default. To share it
+with a WebSocket, set `socket.Options.Cookies = handler.CookieContainer`
+before connecting. Browser Fetch uses the browser's cookie policy.
+
+For a cross-site embed, set `HttpRequestMessage.TopLevelSite` or
+`ClientWebSocketOptions.TopLevelSite` to the embedding site's absolute
+HTTP(S) URL. Use the same site when storing and sending a
+[partitioned cookie](../network/serve-http.html#cookies-and-middleware).
+Omitting the site means a first-party request. The native client compares
+scheme and exact host, ignoring path and port. It has no public suffix
+database. Subdomains stay separate and parent-domain cookies are ignored.
+It treats requests as subrequests, so only secure `SameSite=None` cookies
+are eligible across sites.
 
 ### Stream a native response
 
