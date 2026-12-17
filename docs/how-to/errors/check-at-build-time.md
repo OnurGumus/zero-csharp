@@ -195,9 +195,9 @@ shows handlers in a whole program.
 ### Mark your own methods
 
 `[NoAlloc]` says a method must not allocate. `[NoLock]` says it must not wait for a lock, a sleep
-or a fiber switch. Both cover its own code and anything it calls. Mark the helpers a handler
-calls, and on a desktop the methods a signal handler of your own calls (one you installed with
-`sigaction` through a P/Invoke). They work in F# too:
+or a fiber switch. Both cover its own code and anything it calls. On a desktop, mark a signal
+handler of your own (one you installed with `sigaction` through a P/Invoke): the build doesn't
+find it as it finds an interrupt handler. They work in F# too:
 
 <!-- sample: sdk/test/fixtures/fshandlers/Program.fs marks -->
 ```fsharp no-check reason="an SDK test fixture: the SDK tests build it"
