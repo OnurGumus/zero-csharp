@@ -135,6 +135,13 @@ for _ in 1 .. 1000 do
 Nothing created inside may be kept past the block. The arena can hold longer-lived data from before
 the scope, and that stays.
 
+**Checking a round.** Marking the whole round `[NoAlloc]` gives warning ZERO027 even for
+opening the scope. Pass a span to the part that should work without allocating and mark
+that method. In a test, put `arena.AssertNoGrowth()` around a warmed-up round. Open the
+scope inside that check so it closes first.
+[Arenas, scopes and collections](check-a-method-never-allocates.html#arenas-scopes-and-collections)
+shows both checks together.
+
 ## Or reset the arena yourself
 
 `AllocateObjectsHere()` sends objects into the arena without freeing anything when it ends. Pair it

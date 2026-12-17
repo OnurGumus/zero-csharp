@@ -70,11 +70,50 @@ let addLocked x = lock gate (fun () -> total <- total + x) // warns
 let addAtomic (x: int) = Interlocked.Add(&total, x) |> ignore
 // docs:end
 
+// docs:frame
+[<Struct>]
+type Particle = { mutable X: int; Dx: int }
+
+// The SDK checks this loop at build time.
+[<NoAlloc>]
+let step (particles: Span<Particle>) =
+    for i in 0 .. particles.Length - 1 do
+        particles[i].X <- particles[i].X + particles[i].Dx
+
+// In a test, check a frame after warming up the list.
+[<Safety "the list and its arena stay intact until step returns">]
+let frame (arena: Arena) (particles: byref<ArenaList<Particle>>) =
+    use _ = arena.AssertNoGrowth()
+    step (particles.AsSpan())
+// docs:end
+
+[<NoAlloc; Safety "nothing is made in the scope">]
+let opensScope (arena: Arena) =
+    use _ = arena.OpenScope() // warns
+    ()
+
+[<NoAlloc; Safety "nothing is made in the scope">]
+let opensObjectScope (arena: Arena) =
+    use _ = arena.OpenObjectScope() // warns
+    ()
+
+[<Safety "the list is used only inside this function">]
+let checkFrame () =
+    let arena = Arena.Create()
+    let mutable particles = ArenaList<Particle>.Create(arena)
+    particles.Add { X = 1; Dx = 2 } |> ignore
+    frame arena &particles
+    total <- total + particles.Get(0).X
+    opensScope arena
+    opensObjectScope arena
+    arena.Destroy()
+
 [<EntryPoint>]
 let main _ =
     samples[0] <- 3
     count <- 1
     keep 2
+    checkFrame ()
     addLocked 1
     addAtomic 2
     let sum =

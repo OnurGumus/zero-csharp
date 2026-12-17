@@ -197,6 +197,12 @@ Console.WriteLine("1000 steps: total " + total.ToString()
 
 Or use the destination forms, which allocate nothing.
 
+To check an inner loop at build time, create the tensors in the caller and pass spans
+of `float` to the loop. A method marked
+[`[NoAlloc]`](../memory/check-a-method-never-allocates.html#other-library-calls)
+can call `TensorPrimitives.Multiply`, `Sum`, `Dot` and `SoftMax` on those spans without a
+warning. Creating a temporary tensor still counts as an allocation inside an object scope.
+
 ## What differs from .NET
 
 - **The math is for `float`.** `Tensor<T>`, `TensorSpan<T>` and the shape operations (`Slice`,

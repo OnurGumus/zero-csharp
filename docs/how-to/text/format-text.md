@@ -319,6 +319,11 @@ as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`, as does
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.
 
+Even when `int.TryFormat` writes into an existing buffer without allocating, a method
+marked [`[NoAlloc]`](../memory/check-a-method-never-allocates.html#other-library-calls)
+can get warning ZERO027. The SDK can't follow the call that looks up the culture's number
+format.
+
 ## Round a value: `Math.Round` and `decimal.Round`
 
 A format rounds only the text; to round the value itself, for a total or a price, use `Math.Round`

@@ -34,15 +34,15 @@ allocates. Each one stops the program with a message.
 These checks don't depend on the [arena checks](catch-arena-mistakes.html) and work with
 them off.
 
-Both run with the program, so they see only the paths a test takes. Where it fits, start
-with `[NoAlloc]` instead: mark a method and the build checks every path of it, with no test
-to write ([Check that a method never allocates or waits](check-a-method-never-allocates.html)).
+Both checks see only the paths a test takes. The zero-mode build can also
+[check an inner loop](check-a-method-never-allocates.html#arenas-scopes-and-collections)
+before the program runs.
 
-| The code | Use |
+| The code | What to check |
 |---|---|
-| A method that works on fixed memory: arrays made beforehand, spans, the stack | `[NoAlloc]` |
-| Code that takes memory from an arena, or adds to a list that may grow | the checks on this page: `[NoAlloc]` reports both |
-| Code that calls a lambda, as [queries](query-data.html) do | the checks on this page: `[NoAlloc]` can't read through a lambda |
+| A loop that works on a span, a stack buffer or an array or `List<T>` by index | Mark the method `[NoAlloc]`. The SDK warns about possible allocations. |
+| A frame that opens a scope or uses scratch memory | Check the warmed-up frame at run time. Put the guard outside the scope so the scope closes first. |
+| A [query](query-data.html) with a `static` lambda | Measure after warm-up. The build can warn about the delegate created on the first call. |
 
 ## Warm up first
 
