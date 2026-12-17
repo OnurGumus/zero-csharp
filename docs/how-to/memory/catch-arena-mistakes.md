@@ -119,8 +119,10 @@ setting does nothing and reads back as `PageProtection.None`.
 ## Turn them on yourself
 
 Set a preset as the first thing in `Main`, before the program creates an arena or starts a
-thread. An arena keeps the memory layout it was created with, so a preset set later applies
-only to arenas made after it.
+thread. An arena keeps the page layout and the fill of freed memory it was created with, so
+for those a preset set later applies only to arenas made after it. The checks that
+collections run on themselves follow the setting at once, for collections that already exist
+too.
 
 <!-- sample: samples/BuildGuards.cs standard -->
 ```csharp
