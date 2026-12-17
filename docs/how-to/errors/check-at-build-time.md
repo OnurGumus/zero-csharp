@@ -251,8 +251,11 @@ mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of f
 - **Shared state.** Printing a literal from a handler allocates nothing, but if the main program
   was in the middle of printing, the handler's text lands inside its line.
 - **A throw's own path** (the code that builds the exception and throws it): only waits count
-  there. A throw in a handler ends the program, so an allocation there does no harm later, but a
-  wait could keep it from ending.
+  there, because the program is ending. That doesn't make a throw safe in a handler:
+  `throw new ...` makes its exception on the heap, and if the handler interrupted an allocation
+  the program can hang or corrupt memory instead of ending with its message. A failed bounds
+  or null check in an interrupt handler makes no exception; in a signal handler of your own it
+  does. So write no `throw` in code a handler runs.
 
 ## An arena or list shared between threads (ZERO028)
 
