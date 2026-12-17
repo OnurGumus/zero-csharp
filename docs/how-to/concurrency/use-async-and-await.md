@@ -17,7 +17,7 @@ thread, and the methods take turns where they wait. They take turns on
 own, and many fibers share one system thread. [Run green threads](use-fibers.html) explains
 fibers in full, but you don't need them to use `async` and `await`.
 
-Async code runs wherever fibers do, so not on WebAssembly ([Limits](#limits)).
+Async code that waits runs wherever fibers do, so not on WebAssembly ([Limits](#limits)).
 
 <a id="write-an-async-method"></a>
 
@@ -133,7 +133,7 @@ The rest of the familiar API works as in .NET:
 | `System.Threading.Channels` | [Bounded and unbounded channels](#await-a-channel), without options or drop modes |
 | `TaskCompletionSource` completed from any thread | Only from its own thread. `ThreadCompletionSource` from any ([Complete a task from another thread](run-in-parallel.html#complete-a-task-from-another-thread)) |
 | The garbage collector frees finished tasks | Zero mode never frees them ([What waiting costs](#what-waiting-costs)) |
-| Runs everywhere .NET runs | Not on WebAssembly ([Limits](#limits)) |
+| Runs everywhere .NET runs | On WebAssembly an `await` can't wait ([Limits](#limits)) |
 
 ## Cancel
 
@@ -725,7 +725,9 @@ freed all at once (see [Memory](../../concepts/memory.html)):
 ## Limits
 
 Async code, channels and timers work wherever fibers do. Fibers need a way to switch stacks,
-so there are none on WebAssembly, and no async code there.
+so there are none on WebAssembly. An async method still runs there while every `await` finds
+its task already complete. One that has to wait, and a `Wait` or `Result` on a task that
+isn't complete, throw a `PlatformNotSupportedException`.
 [Run green threads](use-fibers.html) lists the targets that have fibers.
 
 ## How it works

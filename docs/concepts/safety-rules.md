@@ -97,7 +97,7 @@ are the ones that can make other pointers, spans and collections dangling:
 | `Reset()`, `Destroy()`, `Restore()`, `OpenScope()` | They free memory. Calling one is what turns other pointers, spans and collections into dangling ones. |
 | `OpenObjectScope()`, `AllocateObjectsHere()` | They send ordinary objects into an arena, where the end of the scope or a later `Reset` frees them under any reference still held. |
 | `Arena.AllocSpan`, `File.TryReadAllBytes` into an arena, `ArenaList.AsSpan`, `TryGetSpan` on a query over a list | They hand out a span. A span, unlike a pointer, can be used without an `unsafe` block, so the promise has to be made when it is taken. `AsSpan` and `TryGetSpan` are views of the list's buffer, which moves when the list grows. |
-| `Arena.FromBuffer` | It puts an arena in memory you own, which must not outlive it. |
+| `Arena.FromBuffer` | It puts an arena in memory you own. That memory must stay valid, and be used for nothing else, for as long as the arena and anything allocated from it is in use. |
 | the `Arena.Scratch` overloads that take a buffer | They keep their bookkeeping in your buffer, so nothing may touch it while they run. |
 
 Nothing else can check those promises. An arena doesn't know who still holds a pointer into it,

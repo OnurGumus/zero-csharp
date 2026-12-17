@@ -24,10 +24,10 @@ difference decides how you write code for it:
 
 | | System thread | Fiber | Async method |
 |---|---|---|---|
-| Who switches | The operating system, at any moment | The program, only where the fiber waits, yields or ends | The program, at an `await` that has to wait |
+| Who switches | The operating system, at any moment | The program, only where the fiber waits, yields or ends | The program, at an `await` that has to wait, and at a blocking call such as `Fiber.Sleep` or a channel's `Read` |
 | Runs | On any processor, at the same time as other threads | On the thread that spawned it, one fiber at a time | On the thread that called it, on fibers |
-| Code between two waits | Can be interrupted anywhere | Runs to the next wait without interruption | Runs to the next `await` without interruption |
-| Shared data needs | `lock` or `Interlocked` | Nothing, unless it waits in the middle of an update | Nothing, unless it awaits in the middle of an update |
+| Code between two waits | Can be interrupted anywhere | Runs to the next wait without interruption | Runs to the next `await` or blocking call without interruption |
+| Shared data needs | `lock` or `Interlocked` | Nothing, unless it waits in the middle of an update | Nothing, unless it awaits or makes a blocking call in the middle of an update |
 | Waiting looks like | A blocking call | A blocking call: `Send`, `Receive`, `Sleep` | `await` |
 | A wait costs | A system thread | The fiber's stack (256 KB unless told otherwise, on a desktop) | About a hundred bytes ([What waiting costs](use-async-and-await.html#what-waiting-costs)) |
 
@@ -549,8 +549,9 @@ moves to another thread, and fibers use one processor between them.
 
 ## Where fibers run
 
-Fibers need a way to switch stacks. WebAssembly has none, so it has no fibers, and so no
-async code either.
+Fibers need a way to switch stacks. WebAssembly has none, so it has no fibers. An async
+method still runs there while every `await` finds its task already complete; one that has to
+wait throws a `PlatformNotSupportedException` (`WebAssembly cannot suspend an async method`).
 
 | Target | Fibers |
 |---|---|

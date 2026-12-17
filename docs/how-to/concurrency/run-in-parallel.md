@@ -469,7 +469,7 @@ sample's own helper that starts a system thread.
 | Target | `Parallel.For` and parallel queries | `Task.RunOnThread`, `ThreadCompletionSource` |
 |---|---|---|
 | Linux, macOS, Windows, Android, the iOS simulator | system threads, on every processor | another system thread |
-| WebAssembly | the loop runs on one thread and gives the same answers | no: there is no async code on WebAssembly ([Limits](use-async-and-await.html#limits)) |
+| WebAssembly | the loop runs on one thread and gives the same answers | no: they need fibers, and on WebAssembly a task that isn't complete can't be waited for ([Limits](use-async-and-await.html#limits)) |
 | DOS, microcontrollers | the loop runs on one thread and gives the same answers | the call runs at once, on the calling thread; the task completes at once |
 | UEFI | one thread: a program runs on the one processor the firmware started it on, and `Parallel.ProcessorCount` is 1 | the call runs at once, on the calling thread; the task completes at once |
 | Commodore 64, Commander X16 | `Parallel.For` isn't there; a parallel query runs in one piece on the calling thread | no threads |
