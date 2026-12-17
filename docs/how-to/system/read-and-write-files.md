@@ -8,8 +8,9 @@ index: 1
 Most programs touch a file sooner or later: settings to read, a log to add to, a result to save.
 .NET's `File` and `Directory` classes do that in one call each, and the same calls work here:
 `File.ReadAllText`, `WriteAllText`, `ReadAllLines`, `Directory.GetFiles` and the rest, with .NET's
-names, answers and exceptions. They work on every target but the C64; the
-[table at the end](#on-each-target) says what differs on each.
+names, answers and exceptions. Files work on every target but the C64 and a real Pico 2 board;
+directories don't on DOS, UEFI and the microcontrollers. The
+[table at the end](#on-each-target) has each target.
 
 ## A whole file at once
 
