@@ -5,16 +5,217 @@ index: 1
 
 # Read input from the user
 
-`Console.ReadLine()` works, but it returns a new string each time, and nothing frees it. `lib/In.cs`
-reads a line into a `Span<char>` you pass instead. Nothing is allocated per line, which matters when
-nothing is ever freed. This guide reads answers the way `samples/Quiz.cs` does, and then
-[keys one at a time](#read-keys-one-at-a-time) with `Console.ReadKey`.
+A program asks a question and waits for the answer: a name, a number, or a single key. The .NET
+calls for this work here as they do in .NET: `Console.ReadLine`, `int.TryParse` and
+`Console.ReadKey`. This page shows them first. Then it shows how to read many lines without
+making a string for each one, which matters in a program with no garbage collector (see
+[Strings without a GC](../../concepts/strings.html)).
 
-## Give the line somewhere to go
+## Read a line
 
-A buffer on the stack is enough for short answers. `stackalloc` is safe code under the updated memory
-safety rules; only dereferencing a pointer needs `unsafe`. In F#, make an array once and pass
-`Span<char>(buffer)`: a span can't be a module-level value, and F#'s `stackalloc` gives a pointer.
+`Console.ReadLine()` returns the next line without its line ending, and `Console.Read()` the
+next character:
+
+<!-- sample: samples/Keys.cs read -->
+```csharp
+Console.Write("Your name? ");
+string? name = Console.ReadLine();
+Console.WriteLine($"Hello, {name}.");
+int c = Console.Read();
+Console.WriteLine($"Read: {(char)c}");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Keys.fs read -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+Console.Write("Your name? ")
+let name = Console.ReadLine()
+printfn "Hello, %s." name
+let c = Console.Read()
+printfn "Read: %c" (char c)
+```
+
+With `Ada`, then `x` on the next line, as input, it prints:
+
+```text
+Your name? Hello, Ada.
+Read: x
+```
+
+- At the end of the input, `ReadLine` returns null and `Read` returns -1, as in .NET.
+- `Console.Write` shows the prompt at once, before the program waits.
+- Each `ReadLine` makes a new string, and nothing frees it. For a few answers that doesn't
+  matter. A program that reads lines for hours should read them into a buffer instead (see
+  [Read lines without making strings](#read-lines-without-making-strings)).
+
+## Parse numbers
+
+`int.Parse`, `double.TryParse` and the rest work as in .NET. They work on every integer type,
+`double`, `float`, `Half` and `decimal`, with every overload:
+
+- a `string` or a `ReadOnlySpan<char>`, so a piece of a buffer goes straight in;
+- a `NumberStyles`;
+- an `IFormatProvider`.
+
+By default the culture is the invariant one: the decimal point is `.` and the group separator
+`,`. A `NumberFormatInfo` of your own changes them (see
+[Formats of your own](use-cultures-and-sort-text.html#formats-of-your-own)).
+
+In these excerpts, `Check(name, condition)` is the sample's own helper: it reports whether the
+condition holds (see [Check()](../../concepts/glossary.html#opaque-and-check)). Every check
+passes:
+
+<!-- sample: samples/Parsing.cs integers -->
+```csharp
+int answer = int.Parse("42");
+Check("int.Parse", answer == 42);
+Check("whitespace and a sign", int.Parse(" -17 ") == -17);
+Check("thousands", int.Parse("1,234,567", NumberStyles.Number) == 1234567);
+Check("hex", int.Parse("ff", NumberStyles.HexNumber) == 255);
+Check("hex is the bits", sbyte.Parse("FF", NumberStyles.HexNumber) == -1);
+
+Check("TryParse", int.TryParse("12345", out int parsed) && parsed == 12345);
+Check("not a number", !int.TryParse("12a", out parsed) && parsed == 0);
+Check("too large", !int.TryParse("2147483648", out parsed));
+Check("null", !int.TryParse((string?)null, out parsed));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Parsing.fs integers -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let answer = Int32.Parse("42")
+check "Int32.Parse" (answer = 42)
+check "whitespace and a sign" (Int32.Parse(" -17 ") = -17)
+check "thousands" (Int32.Parse("1,234,567", NumberStyles.Number) = 1234567)
+check "hex" (Int32.Parse("ff", NumberStyles.HexNumber) = 255)
+check "hex is the bits" (SByte.Parse("FF", NumberStyles.HexNumber) = -1y)
+
+// TryParse's out value comes back with the result, as a pair.
+check "TryParse"
+    (match Int32.TryParse("12345") with
+     | true, parsed -> parsed = 12345
+     | false, _ -> false)
+check "not a number" (Int32.TryParse("12a") = (false, 0))
+check "too large" (not (fst (Int32.TryParse("2147483648"))))
+check "null" (not (fst (Int32.TryParse(null: string))))
+```
+
+In F#, `Int32.TryParse("12a")` returns the result and the value as a pair, `(false, 0)`, as it
+does in .NET.
+
+### Bad input
+
+| Input | `Parse` | `TryParse` |
+|---|---|---|
+| a number that fits | returns it | returns `true` and sets the value |
+| text that isn't a number | throws `FormatException` | returns `false`, value 0 |
+| a number too large for the type | throws `OverflowException` | returns `false`, value 0 |
+
+A throw ends the program unless a [`Catch.Run`](../../concepts/glossary.html#catch.run) is
+waiting for it (see [Recover from errors](../errors/recover-from-errors.html)). So for input,
+use `TryParse`. Only a `NumberStyles` .NET refuses, such as `AllowHexSpecifier` for a `double`,
+makes `TryParse` throw.
+
+### Doubles and decimals
+
+`double`, `float` and `Half` are correctly rounded from every digit given, as in .NET, so the
+text `ToString` writes reads back to the same value:
+
+<!-- sample: samples/Parsing.cs doubles -->
+```csharp
+double pi = double.Parse("3.14159");
+Check("double.Parse", pi == 3.14159);
+Check("exponent", double.Parse("6.02e23") == 6.02e23);
+Check("thousands by default", double.Parse("1,000.5") == 1000.5);
+Check("too large is Infinity",
+    double.Parse("1e400") == double.PositiveInfinity);
+Check("too small is 0", double.Parse("1e-400") == 0);
+Check("symbols", double.IsNaN(double.Parse("NaN"))
+    && double.Parse("-Infinity") == double.NegativeInfinity);
+Check("TryParse", double.TryParse("2.5", out double half) && half == 2.5);
+Check("not a number", !double.TryParse("2.5.1", out half));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Parsing.fs doubles -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let pi = Double.Parse("3.14159")
+check "Double.Parse" (pi = 3.14159)
+check "exponent" (Double.Parse("6.02e23") = 6.02e23)
+check "thousands by default" (Double.Parse("1,000.5") = 1000.5)
+check "too large is Infinity" (Double.Parse("1e400") = infinity)
+check "too small is 0" (Double.Parse("1e-400") = 0.0)
+check "symbols"
+    (Double.IsNaN(Double.Parse("NaN"))
+     && Double.Parse("-Infinity") = -infinity)
+check "TryParse" (Double.TryParse("2.5") = (true, 2.5))
+check "not a number" (not (fst (Double.TryParse("2.5.1"))))
+```
+
+`decimal.Parse` reads money as .NET's does, with `NumberStyles.Number` by default:
+
+- group separators and a trailing sign are fine;
+- an exponent isn't (`NumberStyles.Float` allows one);
+- it keeps every digit given, trailing zeros too;
+- it rounds past the 28th place, half to even.
+
+<!-- sample: samples/Parsing.cs decimals -->
+```csharp
+decimal price = decimal.Parse("1,234.50");
+Check("decimal.Parse", price == 1234.50m);
+Check("keeps the scale", price.ToString() == "1234.50");
+Check("trailing sign", decimal.Parse("5-") == -5m);
+Check("no exponent by default", !decimal.TryParse("1e3", out _));
+Check("exponent with Float",
+    decimal.Parse("1e3", NumberStyles.Float) == 1000m);
+// Past 28 places, rounded half to even.
+Check("rounded", decimal.Parse("0.12345678901234567890123456785")
+    == 0.1234567890123456789012345678m);
+Check("too large", !decimal.TryParse("1e29",
+    NumberStyles.Float, null, out _));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Parsing.fs decimals -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let price = Decimal.Parse("1,234.50")
+check "Decimal.Parse" (price = 1234.50M)
+check "keeps the scale" (string price = "1234.50")
+check "trailing sign" (Decimal.Parse("5-") = -5M)
+check "no exponent by default" (not (fst (Decimal.TryParse("1e3"))))
+check "exponent with Float"
+    (Decimal.Parse("1e3", NumberStyles.Float) = 1000M)
+// Past 28 places, rounded half to even.
+check "rounded"
+    (Decimal.Parse("0.12345678901234567890123456785") =
+        0.1234567890123456789012345678M)
+check "too large"
+    (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
+```
+
+### A stricter parser: `Str.TryParse`
+
+The library's `Str.TryParse` reads `int`, `long`, `ulong` and `double`, and accepts less than
+`TryParse` does:
+
+- no whitespace around the number, so call `Trim()` first;
+- no thousands separators.
+
+`Str.TryParseHex` reads hex digits, with an optional `0x`. The quiz below uses `Str.TryParse`.
+
+## Read lines without making strings
+
+The library's `In` class (see [Out and In](../../concepts/glossary.html#out-and-in)) reads a
+line into a `Span<char>` you pass. Nothing is allocated per line, which matters when nothing is
+ever freed. The rest of this section builds the answer loop of the tutorial's quiz this way.
+
+### Give the line somewhere to go
+
+A buffer on the stack is enough for short answers:
 
 <!-- sample: samples/QuizStep2.cs buffer -->
 ```csharp
@@ -32,10 +233,14 @@ int right = 0, asked = 0;
 let buffer: char[] = Array.zeroCreate 32
 ```
 
-The buffer's size is the longest line you accept, in UTF-16 characters. Pick it for your input: the
-quiz takes numbers, so 32 is plenty.
+- The buffer's size is the longest line you accept, in UTF-16 characters. The quiz takes
+  numbers, so 32 is plenty.
+- `stackalloc` is safe code under the updated memory safety rules; only dereferencing a pointer
+  needs `unsafe`.
+- In F#, make an array once and pass `Span<char>(buffer)`: a span can't be a module-level
+  value, and F#'s `stackalloc` gives a pointer.
 
-## Prompt, then read
+### Prompt, then read
 
 <!-- sample: samples/QuizStep2.cs ask -->
 ```csharp
@@ -69,10 +274,6 @@ let ask i a b =
         Some(min length buffer.Length)
 ```
 
-`Console.Write` shows the prompt at once, as in .NET. `Out.Write`, the faster one for output in bulk,
-keeps text in a buffer until a newline, a full buffer or `Out.Flush()`; `In.ReadLine` writes that out
-before it reads too, so a prompt is on the screen before the program waits either way.
-
 `In.ReadLine(buffer)` returns one of three things:
 
 | Return value | Meaning | The buffer holds |
@@ -81,12 +282,17 @@ before it reads too, so a prompt is on the screen before the program waits eithe
 | `0` to `buffer.Length` | a line of that length | the whole line |
 | more than `buffer.Length` | a line too long for the buffer | its first `buffer.Length` characters |
 
-A last line without a newline at the end is still returned as a line; the next call returns `-1`.
+- A last line without a newline at the end is still returned as a line; the next call returns
+  `-1`.
+- `Console.Write` shows the prompt at once, as in .NET. `Out.Write`, the faster one for output
+  in bulk, keeps text in a buffer until a newline, a full buffer or `Out.Flush()`. `In.ReadLine`
+  writes that out before it reads too, so a prompt is on the screen before the program waits
+  either way.
 
-## Handle every case
+### Handle every case
 
-The quiz's final loop asks again when the answer doesn't fit or isn't a number, and lets an empty
-answer skip the question:
+The quiz's final loop asks again when the answer doesn't fit or isn't a number, and lets an
+empty answer skip the question:
 
 <!-- sample: samples/QuizStep3.cs loop -->
 ```csharp
@@ -176,160 +382,16 @@ let rec ask i a b =
             Wrong
 ```
 
-- **Too long:** `In` has already read and dropped the rest of the line, so the next call starts on a
-  fresh line. The return value is the full length, so you can say how long the line was.
-- **The line itself** is `buffer.Slice(0, length)` (`ReadOnlySpan<char>(buffer, 0, length)` in F#). Only slice after checking both `length < 0` and
-  `length > buffer.Length`; the tutorial's step 2 takes `Math.Min(length, buffer.Length)` instead, which
-  accepts the start of a long line.
+- **Too long:** `In` has already read and dropped the rest of the line, so the next call starts
+  on a fresh line. The return value is the full length, so you can say how long the line was.
+- **The line itself** is `buffer.Slice(0, length)` (`ReadOnlySpan<char>(buffer, 0, length)` in
+  F#). Only slice after checking both `length < 0` and `length > buffer.Length`. The tutorial's
+  step 2 takes `Math.Min(length, buffer.Length)` instead, which accepts the start of a long
+  line.
 - **Whitespace:** `Trim()` on a span returns a span; nothing is copied.
 
-## Parse numbers
-
-`int.Parse`, `double.TryParse` and the rest work as in .NET, on every integer type, `double`, `float`,
-`Half` and `decimal`, with every overload: a `string` or a `ReadOnlySpan<char>` (so the slice goes straight in),
-a `NumberStyles`, and an `IFormatProvider`. By default the culture is the invariant one: the decimal
-point is `.` and the group separator `,`. A `NumberFormatInfo` of your own changes them (see
-[Formats of your own](use-cultures-and-sort-text.html#formats-of-your-own)).
-In F#, `Int32.TryParse("12a")` returns the result and the value as a pair, `(false, 0)`, as it does in .NET.
-
-<!-- sample: samples/Parsing.cs integers -->
-```csharp
-int answer = int.Parse("42");
-Check("int.Parse", answer == 42);
-Check("whitespace and a sign", int.Parse(" -17 ") == -17);
-Check("thousands", int.Parse("1,234,567", NumberStyles.Number) == 1234567);
-Check("hex", int.Parse("ff", NumberStyles.HexNumber) == 255);
-Check("hex is the bits", sbyte.Parse("FF", NumberStyles.HexNumber) == -1);
-
-Check("TryParse", int.TryParse("12345", out int parsed) && parsed == 12345);
-Check("not a number", !int.TryParse("12a", out parsed) && parsed == 0);
-Check("too large", !int.TryParse("2147483648", out parsed));
-Check("null", !int.TryParse((string?)null, out parsed));
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Parsing.fs integers -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let answer = Int32.Parse("42")
-check "Int32.Parse" (answer = 42)
-check "whitespace and a sign" (Int32.Parse(" -17 ") = -17)
-check "thousands" (Int32.Parse("1,234,567", NumberStyles.Number) = 1234567)
-check "hex" (Int32.Parse("ff", NumberStyles.HexNumber) = 255)
-check "hex is the bits" (SByte.Parse("FF", NumberStyles.HexNumber) = -1y)
-
-// TryParse's out value comes back with the result, as a pair.
-check "TryParse"
-    (match Int32.TryParse("12345") with
-     | true, parsed -> parsed = 12345
-     | false, _ -> false)
-check "not a number" (Int32.TryParse("12a") = (false, 0))
-check "too large" (not (fst (Int32.TryParse("2147483648"))))
-check "null" (not (fst (Int32.TryParse(null: string))))
-```
-
-`double`, `float` and `Half` are correctly rounded from every digit given, as in .NET, so the text
-`ToString` writes reads back to the same value:
-
-<!-- sample: samples/Parsing.cs doubles -->
-```csharp
-double pi = double.Parse("3.14159");
-Check("double.Parse", pi == 3.14159);
-Check("exponent", double.Parse("6.02e23") == 6.02e23);
-Check("thousands by default", double.Parse("1,000.5") == 1000.5);
-Check("too large is Infinity",
-    double.Parse("1e400") == double.PositiveInfinity);
-Check("too small is 0", double.Parse("1e-400") == 0);
-Check("symbols", double.IsNaN(double.Parse("NaN"))
-    && double.Parse("-Infinity") == double.NegativeInfinity);
-Check("TryParse", double.TryParse("2.5", out double half) && half == 2.5);
-Check("not a number", !double.TryParse("2.5.1", out half));
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Parsing.fs doubles -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let pi = Double.Parse("3.14159")
-check "Double.Parse" (pi = 3.14159)
-check "exponent" (Double.Parse("6.02e23") = 6.02e23)
-check "thousands by default" (Double.Parse("1,000.5") = 1000.5)
-check "too large is Infinity" (Double.Parse("1e400") = infinity)
-check "too small is 0" (Double.Parse("1e-400") = 0.0)
-check "symbols"
-    (Double.IsNaN(Double.Parse("NaN"))
-     && Double.Parse("-Infinity") = -infinity)
-check "TryParse" (Double.TryParse("2.5") = (true, 2.5))
-check "not a number" (not (fst (Double.TryParse("2.5.1"))))
-```
-
-`decimal.Parse` reads money as .NET's does, with `NumberStyles.Number` by default: group separators
-and a trailing sign are fine, an exponent isn't (`NumberStyles.Float` allows one). It keeps every
-digit given, trailing zeros too, and rounds past the 28th place half to even:
-
-<!-- sample: samples/Parsing.cs decimals -->
-```csharp
-decimal price = decimal.Parse("1,234.50");
-Check("decimal.Parse", price == 1234.50m);
-Check("keeps the scale", price.ToString() == "1234.50");
-Check("trailing sign", decimal.Parse("5-") == -5m);
-Check("no exponent by default", !decimal.TryParse("1e3", out _));
-Check("exponent with Float",
-    decimal.Parse("1e3", NumberStyles.Float) == 1000m);
-// Past 28 places, rounded half to even.
-Check("rounded", decimal.Parse("0.12345678901234567890123456785")
-    == 0.1234567890123456789012345678m);
-Check("too large", !decimal.TryParse("1e29",
-    NumberStyles.Float, null, out _));
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Parsing.fs decimals -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let price = Decimal.Parse("1,234.50")
-check "Decimal.Parse" (price = 1234.50M)
-check "keeps the scale" (string price = "1234.50")
-check "trailing sign" (Decimal.Parse("5-") = -5M)
-check "no exponent by default" (not (fst (Decimal.TryParse("1e3"))))
-check "exponent with Float"
-    (Decimal.Parse("1e3", NumberStyles.Float) = 1000M)
-// Past 28 places, rounded half to even.
-check "rounded"
-    (Decimal.Parse("0.12345678901234567890123456785") =
-        0.1234567890123456789012345678M)
-check "too large"
-    (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
-```
-
-Text that isn't a number makes `Parse` throw `FormatException`, and a number too large for the type
-`OverflowException`, which end the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting
-for them. So for input, use `TryParse`: it returns `false` and sets the value to 0. Only a
-`NumberStyles` .NET refuses, such as `AllowHexSpecifier` for a `double`, makes it throw.
-
-`Str.TryParse` is the stricter choice, for `int`, `long`, `ulong` and `double`: no whitespace around
-the number (call `Trim()` first) and no thousands separators. `Str.TryParseHex`
-reads hex digits with an optional `0x`. `scripts/parse-check/check-parsing.sh` compares the parsing
-with .NET's over millions of strings.
-
-## What reaches the program
-
-- **UTF-8.** Input is decoded as UTF-8. An invalid byte becomes U+FFFD (`�`). A character outside the
-  Basic Multilingual Plane, such as an emoji, takes two `char`s in the buffer, so it counts as 2 towards
-  the length.
-- **Line endings.** Both `\n` and `\r\n` end a line, and neither is stored. A file written on Windows
-  reads the same as one written on Linux.
-- **Input from a file.** Every target passes standard input through. A program built with the SDK
-  reads it like any other: `bin/Debug/zero03/Quiz < answers.txt`. In the repository:
-  `./run.sh Quiz < answers.txt`, `./run.sh --wasm Quiz < answers.txt`, and on DOS
-  `./run.sh --dos Quiz < answers.txt` (see [Build for DOS](../retro/build-for-dos.html)).
-
-`test.sh` feeds Quiz `tests/input/Quiz.txt`, which holds a word, bad UTF-8, an over-long line, a CRLF
-line, an empty line and a last line without a newline:
-
-```bash
-./run.sh Quiz < tests/input/Quiz.txt
-```
+Fed a file with a word, bad UTF-8, an over-long line, a CRLF line, an empty line and a last line
+without a newline, the finished quiz prints:
 
 ```text
 6 questions. An empty answer skips one.
@@ -351,12 +413,22 @@ Mistakes:
 
 The answers from the file aren't echoed, which is why each prompt runs into the reply.
 
+## What reaches the program
+
+- **UTF-8.** Input is decoded as UTF-8. An invalid byte becomes U+FFFD (`�`). A character
+  outside the Basic Multilingual Plane, such as an emoji, takes two `char`s in the buffer, so it
+  counts as 2 towards the length.
+- **Line endings.** Both `\n` and `\r\n` end a line, and neither is stored. A file written on
+  Windows reads the same as one written on Linux.
+- **Input from a file.** Every target passes standard input through. A program built with the
+  SDK reads a file like any other input: `bin/Debug/zero03/Quiz < answers.txt`.
+
 ## Read bytes instead of lines
 
-For input that isn't text, or that you decode yourself, `In.Read` fills a `Span<byte>` with the bytes
-as they arrived and returns how many it put there: 0 at the end of input. It may return fewer than the
-span holds before the end, so loop until it returns 0. `samples/Pipe.cs` reads standard input in
-pieces of 7 bytes:
+For input that isn't text, or that you decode yourself, `In.Read` fills a `Span<byte>` with the
+bytes as they arrived. It returns how many it put there, and 0 at the end of input. It may
+return fewer than the span holds before the end, so loop until it returns 0. This reads standard
+input in pieces of 7 bytes:
 
 <!-- sample: samples/Pipe.cs read -->
 ```csharp
@@ -381,20 +453,21 @@ while count > 0 do
     count <- In.Read(Span<byte>(chunk))
 ```
 
-`Out.WriteUtf8` writes bytes out the same way, without encoding them as `Console` does, so a program can sit in a pipe:
-`./run.sh Pipe < tests/input/Pipe.txt`. Nothing is decoded or translated, on any target: a `\r` or a
-NUL byte arrives as it was sent. The one exception is typing into a Windows console, which hands over
-`\r\n` at the end of each line and so has its `\r` dropped; a file or a pipe on Windows is passed
-through untouched.
+`Out.WriteUtf8` writes bytes out the same way, without encoding them as `Console` does, so a
+program can sit in a pipe.
 
-`ReadLine` and `Read` can be mixed: `Read` starts with whatever `ReadLine` had read ahead of the line
-it returned.
+- Nothing is decoded or translated, on any target: a `\r` or a NUL byte arrives as it was sent.
+- The one exception is typing into a Windows console, which hands over `\r\n` at the end of
+  each line and so has its `\r` dropped. A file or a pipe on Windows is passed through
+  untouched.
+- `In.ReadLine` and `In.Read` can be mixed: `Read` starts with whatever `ReadLine` had read
+  ahead of the line it returned.
 
 ## Read keys one at a time
 
 `Console.ReadKey` returns a key as soon as it is pressed, without waiting for Enter, as a
-`ConsoleKeyInfo`: its character, its `ConsoleKey` and its modifiers. `ReadKey(intercept: true)` doesn't
-show the key; `Console.KeyAvailable` says whether one waits, without waiting:
+`ConsoleKeyInfo`: its character, its `ConsoleKey` and its modifiers. `ReadKey(intercept: true)`
+doesn't show the key. `Console.KeyAvailable` says whether one waits, without waiting:
 
 <!-- sample: samples/Keys.cs readkey -->
 ```csharp
@@ -425,28 +498,59 @@ let rec readKeys () =
 readKeys ()
 ```
 
-It works on every target. In a terminal on Linux and macOS it puts the terminal in raw mode for the one
-read; Windows and DOS read the console's key events, UEFI the firmware's keyboard, and the C64 the
-KERNAL's keyboard buffer. Arrows, Home, End, Page Up and Down, Insert, Delete and F1-F12 come as their
-`ConsoleKey`, with Shift, Alt and Control where the system reports them (not on UEFI or the C64).
-On DOS, reading from the keyboard is untested: the tests feed it input from a file, which works as
-below.
+`Has` returns 1 when the key has that modifier. Given Shift+Z, then the Up arrow, then F1, the
+loop prints:
 
-When standard input isn't a terminal (a pipe or a file, as in `./test.sh`), a key is the next character
-of the input, and a terminal's escape sequences in it (`ESC [ A`) are keys too, as on .NET for Unix.
-At the end of that input, `ReadKey` ends the program with `InvalidOperationException`. WebAssembly and
-the microcontrollers have no terminal, so they always read keys this way.
+```text
+key  90 char   90 shift 1 alt 0 ctrl 0
+key  38 char    0 shift 0 alt 0 ctrl 0
+key 112 char    0 shift 0 alt 0 ctrl 0
+```
+
+- `ReadKey` works on every target; the table at the end of the page says how each one reads.
+- Arrows, Home, End, Page Up and Down, Insert, Delete and F1-F12 come as their `ConsoleKey`,
+  with Shift, Alt and Control where the system reports them.
+- When standard input isn't a terminal (a pipe or a file), a key is the next character of the
+  input. A terminal's escape sequences in it (`ESC [ A`) are keys too, as on .NET for Unix.
+- At the end of that input, `ReadKey` ends the program with `InvalidOperationException`.
 
 ## Watch out for
 
-- **The line lives only until the next read.** The next `In.ReadLine` into the same buffer overwrites
-  it. To keep a line, copy it into an arena: `Str.ToArenaString(arena, line)`. See
-  [Keep a string](../memory/keep-a-string.html).
-- **Read standard input only through `In`.** `In` reads it 256 bytes at a time into a buffer of its
-  own, so a direct `read()` call elsewhere would miss the bytes `In` has already taken. For raw
-  bytes, use `In.Read`.
+- **The line lives only until the next read.** The next `In.ReadLine` into the same buffer
+  overwrites it. To keep a line, copy it into an [arena](../../concepts/glossary.html#arena):
+  `Str.ToArenaString(arena, line)`. See [Keep a string](../memory/keep-a-string.html).
+- **Read standard input only through `In` or `Console`.** `In` reads it 256 bytes at a time
+  into a buffer of its own, so a direct `read()` call elsewhere would miss the bytes `In` has
+  already taken. For raw bytes, use `In.Read`.
+
+## How each target reads keys
+
+| Target | `ReadKey` reads | Shift, Alt, Control |
+|---|---|---|
+| Linux, macOS, in a terminal | the terminal, put in raw mode for the one read | yes |
+| Windows | the console's key events | yes |
+| DOS | the console's key events; reading from the keyboard is untested (the tests feed it input from a file, which works as on any target) | yes |
+| UEFI | the firmware's keyboard | no |
+| Commodore 64 | the KERNAL's keyboard buffer | no |
+| WebAssembly, microcontrollers | no terminal: always the next character of standard input | as escape sequences in the input |
+| any target, input from a pipe or a file | the next character of the input | as escape sequences in the input |
 
 See also: [`In` reference](../../reference/in.html), [`Str` reference](../../reference/str.html),
-[Strings without a garbage collector](../../concepts/strings.html), and the tutorial pages
-[Read the answers](../../tutorial/read-answers.html) and
+[Strings without a GC](../../concepts/strings.html), [Build for DOS](../retro/build-for-dos.html),
+and the tutorial pages [Read the answers](../../tutorial/read-answers.html) and
 [Handle bad input](../../tutorial/handle-bad-input.html).
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- `In` is `lib/In.cs`. The quiz is `samples/Quiz.cs`, built up in `samples/QuizStep1.cs` to
+  `QuizStep3.cs`; `samples/Keys.cs`, `samples/Parsing.cs` and `samples/Pipe.cs` hold the other
+  excerpts.
+- Run with input from a file: `./run.sh Quiz < answers.txt`, `./run.sh --wasm Quiz < answers.txt`,
+  and on DOS `./run.sh --dos Quiz < answers.txt`.
+- `test.sh` feeds Quiz `tests/input/Quiz.txt`, the file the output above comes from:
+  `./run.sh Quiz < tests/input/Quiz.txt`. Pipe reads `tests/input/Pipe.txt`
+  (`./run.sh Pipe < tests/input/Pipe.txt`), and Keys reads its keys from `tests/input/Keys.txt`.
+- `scripts/parse-check/check-parsing.sh` compares the parsing with .NET's over millions of
+  strings.

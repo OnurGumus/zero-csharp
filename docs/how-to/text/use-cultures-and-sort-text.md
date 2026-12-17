@@ -5,33 +5,23 @@ index: 9
 
 # Use cultures and sort text
 
-A program that formats a number for a person and the same number for a file has to know which rules
-each one uses: in German, 1234.5 is written `1.234,5`. .NET handles this with cultures, and code
-that must not depend on where it runs passes `CultureInfo.InvariantCulture` everywhere. Zero mode has
-both: the invariant culture, which costs nothing, and about 80 common cultures built from .NET's own
-data, which a program carries only if it asks for one by name.
+A German reader expects 1234.5 written as `1.234,5` and a date as `Donnerstag, 5. März 2026`. A
+Swedish reader expects `öl` after `zon` in a sorted list, where a German one expects it before
+`ost`. .NET handles both with cultures (`CultureInfo`), and so does the library, with .NET's API:
+about 80 common cultures built from .NET's own data, plus the invariant culture for text that
+must not depend on where the program runs.
 
-The invariant culture works as in .NET, and `CurrentCulture` starts as the invariant culture:
+A program carries a culture's data only if it asks for that culture by name. Unlike .NET, a
+program doesn't start in the system's culture: `CultureInfo.CurrentCulture` starts as the
+invariant one.
 
-<!-- sample: samples/Cultures.cs invariant -->
-```csharp
-CultureInfo invariant = CultureInfo.InvariantCulture;
-Check("format", 1234.5.ToString("N1", invariant) == "1,234.5");
-Check("parse", double.Parse("1,234.5", invariant) == 1234.5);
-Check("string.Format",
-    string.Format(invariant, "{0:F2}", 2.5) == "2.50");
-Check("the current culture is the invariant one",
-    CultureInfo.CurrentCulture.Name == ""
-    && CultureInfo.CurrentCulture.Equals(invariant));
-Check("its numbers",
-    NumberFormatInfo.CurrentInfo.NumberDecimalSeparator == "."
-    && invariant.NumberFormat.NumberGroupSeparator == ",");
-```
+<a id="built-in-cultures"></a>
 
-## Built-in cultures
+## Format numbers and dates for a culture
 
-`new CultureInfo("de-DE")` and `CultureInfo.GetCultureInfo("de-DE")` give the culture's numbers,
-dates, names and casing, as .NET gives them with ICU:
+`CultureInfo.GetCultureInfo("de-DE")` or `new CultureInfo("de-DE")` gives a culture: its numbers,
+dates, names and casing, as .NET gives them with ICU. Pass it to `ToString`, `Parse` or
+`string.Format` as the `IFormatProvider`:
 
 <!-- sample: samples/Locales.cs numbers -->
 ```csharp
@@ -43,6 +33,13 @@ Is("Indian grouping", 12345678.ToString("N0", hindi), "1,23,45,678");
 Check("parse German", double.Parse("1.234,5", german) == 1234.5);
 ```
 
+`Is(name, actual, expected)` is the sample's check that `actual` is the text `expected`; that
+text is what the program gets, the same as .NET gives with ICU. So `1234.5m.ToString("C", german)`
+is `1.234,50 €`, and `double.Parse("1.234,5", german)` is 1234.5.
+
+Dates follow the culture too. Here `day` is 5 March 2026, 14:07:09, and `japanese` and `french`
+are `ja-JP` and `fr-FR`:
+
 <!-- sample: samples/Locales.cs dates -->
 ```csharp
 Is("German date", day.ToString("D", german), "Donnerstag, 5. März 2026");
@@ -52,37 +49,14 @@ var american = CultureInfo.GetCultureInfo("en-US");
 Is("US", day.ToString("g", american), "3/5/2026 2:07\u202FPM");
 ```
 
-The table has about 80 cultures: English, German, French, Spanish, Italian, Portuguese, Dutch, the
-Nordic languages, Polish, Czech, Slovak, Hungarian, Romanian, Bulgarian, Greek, Turkish,
-Azerbaijani, Russian, Ukrainian, Hebrew, Arabic (Egypt), Hindi, Japanese, Korean, Chinese,
-Indonesian, Vietnamese and Malay, in their main countries, and their neutral cultures (`de`,
-`zh-Hans`). `CultureInfo.GetCultures` lists them. A name that isn't in the table throws
-`CultureNotFoundException`:
+A culture also brings its names (`EnglishName` is `German (Germany)`) and its casing (see
+[Upper and lower case](#upper-and-lower-case)). [The cultures in the table](#the-cultures-in-the-table)
+lists them.
 
-<!-- sample: samples/Cultures.cs other -->
-```csharp
-CultureInfo german = new CultureInfo("de-DE");
-Check("a culture from the table", german.EnglishName == "German (Germany)"
-    && 1234.5.ToString("N1", german) == "1.234,5");
-string? message = Thrown(() => new CultureInfo("@@"));
-Check("a name it doesn't know throws", message == "Culture is not supported."
-    + " (Parameter 'name')\n@@ is an invalid culture identifier.");
-```
-
-Turkish and Azerbaijani have their own casing: the dotted and dotless i are separate letters, so
-`i` becomes `İ`. Code that lowercases a keyword with the current culture breaks in Turkey for that
-reason, which is why `ToUpperInvariant` exists:
-
-<!-- sample: samples/Locales.cs turkish -->
-```csharp
-var turkish = CultureInfo.GetCultureInfo("tr-TR");
-Is("Turkish upper case", "istanbul".ToUpper(turkish), "İSTANBUL");
-Is("Turkish lower case", "ISPARTA".ToLower(turkish), "ısparta");
-Is("invariant upper case", "istanbul".ToUpperInvariant(), "ISTANBUL");
-```
+## Make a culture the default
 
 Making a culture current makes it the default for `ToString()`, `Parse`, `ToUpper()` and
-`string.Compare`, on that thread:
+`string.Compare`, on that thread. Here `turkish` is `CultureInfo.GetCultureInfo("tr-TR")`:
 
 <!-- sample: samples/Locales.cs current -->
 ```csharp
@@ -94,27 +68,10 @@ Check("and string.Compare", string.Compare("ılık", "ilaç") < 0);
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 ```
 
-```text
-  what you write                      what zero mode does
-  ----------------------------------  ---------------------------------------
-  CultureInfo.InvariantCulture        the invariant culture
-  CultureInfo.CurrentCulture          the invariant culture, until you set it
-                                      (not the system's, as .NET would)
-  new CultureInfo("de-DE")            German, from the table (writable)
-  CultureInfo.GetCultureInfo("de-DE") German, read-only, the same object
-                                      each time
-  new CultureInfo("sw-KE")            CultureNotFoundException: not in the
-                                      table (.NET with ICU knows it)
-  x.ToString(provider)                the provider's formats
-  "i".ToUpper(turkish)                "İ"
-  string.Compare(a, b, turkish)       Turkish order: ı before i
-  string.Compare(a, b, invariant)     by character code (.NET's invariant
-                                      mode)
-```
-
-Only the Gregorian calendar exists, so cultures whose default calendar is another one (Saudi Arabia,
-Thailand, Iran) aren't in the table. `scripts/cultures-check/check-cultures.sh` compares every
-culture in the table with .NET's, and `scripts/gen-cultures` regenerates it.
+`CurrentCulture` and `CurrentUICulture` also follow the
+[async operation](../concurrency/use-async-and-await.html#keep-a-value-across-awaits). A child
+inherits both. Changing either setting in the child leaves the caller's setting alone, even if
+they resume on the same [fiber](../../concepts/glossary.html#fiber).
 
 ## Sorting in a language's order
 
@@ -123,9 +80,19 @@ Sorting by character code puts every capital before every small letter (`"Zebra"
 has a dotless `ı` before `i`, Swedish puts `ö` after `z` where German sorts it with `o`, Czech puts
 `ch` after `h`, and Chinese sorts by pinyin. A list sorted by code looks wrong to all of them.
 
-A culture from the table compares in its own order: `string.Compare(a, b, culture)`, its
-`CompareInfo`, and, once you make it current, `string.Compare(a, b)`, `CompareTo`, `StartsWith` and
-`IndexOf`:
+A culture's `CompareInfo` compares in its order. The sample's `Sorted(culture, words)` sorts a
+copy of the words with it:
+
+<!-- sample: samples/Sorting.cs sort-copy -->
+```csharp
+var compare = CultureInfo.GetCultureInfo(culture).CompareInfo;
+string[] sorted = new string[words.Length];
+for (int i = 0; i < words.Length; i++)
+    sorted[i] = words[i];
+new Span<string>(sorted).Sort((a, b) => compare.Compare(a, b, options));
+```
+
+and joins them with spaces. The same words come out in a different order in each language:
 
 <!-- sample: samples/Sorting.cs sorting -->
 ```csharp
@@ -136,6 +103,11 @@ Is("Swedish", Sorted("sv-SE", "öl", "zon", "ost"), "ost zon öl");
 Is("German", Sorted("de-DE", "öl", "zon", "ost"), "öl ost zon");
 Is("pinyin", Sorted("zh-CN", "中国", "北京", "上海"), "北京 上海 中国");
 ```
+
+`string.Compare(a, b, culture, CompareOptions.None)` compares the same way. Once you make the culture current, so do
+`string.Compare(a, b)`, `CompareTo`, `StartsWith` and `IndexOf`.
+
+### Letters, then accents, then case
 
 The order comes in levels, as in Unicode's collation algorithm, which .NET uses through ICU. Texts
 are compared by their letters first; only if those are the same do the accents decide, and only
@@ -155,7 +127,8 @@ if those are the same too, the case:
 ```
 
 The options leave levels out: `IgnoreNonSpace` the accents, `IgnoreCase` the case, and
-`IgnoreSymbols` the spaces, punctuation and symbols. Ignoring case follows the language too:
+`IgnoreSymbols` the spaces, punctuation and symbols. Ignoring case follows the language too
+(`turkish`, `american` and `french` are `tr-TR`, `en-US` and `fr-FR`):
 
 <!-- sample: samples/Sorting.cs ignorecase -->
 ```csharp
@@ -169,13 +142,15 @@ Check("accents ignored",
     french.CompareInfo.IndexOf("Un résumé", "RESUME", loose) == 3);
 ```
 
-The order is .NET's with ICU, for every character Unicode assigns: each culture's own letters
-(contractions such as Czech `ch` and Danish `aa`), accents compared from the end in French
-(Canada), upper case first in Danish, ideographs by pinyin in Chinese, by strokes in Chinese
-(Taiwan and Hong Kong), in Japan's order in Japanese, and with the Hangul syllable of their reading
-in Korean. The tables come from `scripts/gen-cultures`, which reads them from .NET's own comparisons,
-and `scripts/collation-check/check-collation.sh` compares millions of random texts in every culture
-with .NET's: comparing, `IsPrefix`, `IsSuffix`, `IndexOf` and `LastIndexOf`.
+The order is .NET's with ICU, for every character Unicode assigns:
+
+- each culture's own letters, including contractions such as Czech `ch` and Danish `aa`;
+- accents compared from the end in French (Canada);
+- upper case first in Danish;
+- ideographs by pinyin in Chinese, by strokes in Chinese (Taiwan and Hong Kong), in Japan's
+  order in Japanese, and with the Hangul syllable of their reading in Korean.
+
+### Numbers in text
 
 `NumericOrdering` compares runs of digits by their value, as ICU does: digits of any script,
 leading zeros not counted, a decimal point not part of a number:
@@ -190,6 +165,8 @@ Is("digit by digit", Sorted("en-US", CompareOptions.None, files),
 Check("leading zeros don't count",
     american.CompareInfo.Compare("file02", "file2", numeric) == 0);
 ```
+
+### Japanese kana and full-width letters
 
 `IgnoreKanaType` and `IgnoreWidth` treat hiragana and katakana, and the full and half width forms
 of letters, digits, punctuation, katakana and Hangul, as the same:
@@ -208,48 +185,43 @@ Check("half width katakana found",
     japanese.IndexOf("ファイル名", "ｲﾙ", CompareOptions.IgnoreWidth) == 2);
 ```
 
-```text
-  what costs what
-  ------------------------------------  ----------------------------------
-  a program that never compares with    nothing: the tables aren't linked
-  a culture from the table
-  one that does, or that sets           about 740 KB of tables, read in
-  CurrentCulture to one and calls
-                                        place; the ideograph orders are
-                                        unpacked (up to 0.5 MB) the first
-  string.Compare or CompareTo           time ideographs are compared
-  ZeroIdeographOrders false             about 300 KB less: Chinese,
-                                        Japanese and Korean sort
-                                        ideographs by radical and strokes,
-                                        as the other cultures do
+## Upper and lower case
+
+Turkish and Azerbaijani have their own casing: the dotted and dotless i are separate letters, so
+`i` becomes `İ`. Code that lowercases a keyword with the current culture breaks in Turkey for that
+reason, which is why `ToUpperInvariant` exists:
+
+<!-- sample: samples/Locales.cs turkish -->
+```csharp
+var turkish = CultureInfo.GetCultureInfo("tr-TR");
+Is("Turkish upper case", "istanbul".ToUpper(turkish), "İSTANBUL");
+Is("Turkish lower case", "ISPARTA".ToLower(turkish), "ısparta");
+Is("invariant upper case", "istanbul".ToUpperInvariant(), "ISTANBUL");
 ```
 
-A program that never sorts Chinese, Japanese or Korean text in its own order can leave those
-orders out with a property in its project:
+## The invariant culture
 
-```xml
-<ZeroIdeographOrders>false</ZeroIdeographOrders>
+Text for a file or another program must come out the same wherever the program runs. Pass
+`CultureInfo.InvariantCulture` for it. This is where `CurrentCulture` starts. Using
+`InvariantCulture` alone leaves out the [named culture tables](#what-it-costs).
+
+<!-- sample: samples/Cultures.cs invariant -->
+```csharp
+CultureInfo invariant = CultureInfo.InvariantCulture;
+Check("format", 1234.5.ToString("N1", invariant) == "1,234.5");
+Check("parse", double.Parse("1,234.5", invariant) == 1234.5);
+Check("string.Format",
+    string.Format(invariant, "{0:F2}", 2.5) == "2.50");
+Check("the current culture is the invariant one",
+    CultureInfo.CurrentCulture.Name == ""
+    && CultureInfo.CurrentCulture.Equals(invariant));
+Check("its numbers",
+    NumberFormatInfo.CurrentInfo.NumberDecimalSeparator == "."
+    && invariant.NumberFormat.NumberGroupSeparator == ",");
 ```
 
-(With `./build.sh`, it's bflat's `--feature Zero.Globalization.IdeographOrders=false`.)
-
-Setting `CurrentCulture` only to format numbers and dates still links the tables if the program
-calls `string.Compare`, `CompareTo`, `StartsWith(string)` or `IndexOf(string)`: those follow the
-current culture, as in .NET, so they have to be able to sort in it. Code that wants the order of
-character codes and none of that cost calls `string.CompareOrdinal`, or `==` for equality.
-
-What differs from .NET: the invariant culture still compares by character code, as in .NET's
-invariant mode (with ICU, .NET sorts it in the root order), so programs that don't use cultures
-stay small (and ignores `NumericOrdering`, as .NET's invariant mode does). Unassigned and private-use
-characters sort after all the others. And a few rare runs of combining marks in unusual orders, and
-a few Japanese compatibility characters under `IgnoreCase`, compare differently (the check finds
-about one text in 300,000).
-
-The order is a snapshot of one ICU: the one .NET used on the machine that ran
-`scripts/gen-cultures` (the generated `CollationData.cs` names it). macOS, Linux and Windows ship
-their own ICU, and each version changes some rules, so .NET elsewhere can sort rare characters, new
-emoji or some Asian scripts differently, and running the generator elsewhere can change the tables.
-The cultures' formats are a snapshot in the same way.
+The invariant culture compares by character code, as .NET's invariant mode does (see
+[What differs from .NET](#what-differs-from.net)).
 
 ## Formats of your own
 
@@ -278,10 +250,7 @@ Check("Parse", double.Parse("1.234,5", NumberStyles.Number, turkish) == 1234.5);
 
 A culture you make with `new CultureInfo("")` or `Clone()` has writable formats of its own (a
 `DateTimeFormatInfo` for dates too), and once it is `CurrentCulture`, `ToString()` and `Parse`
-without a provider follow it. `CurrentCulture` and `CurrentUICulture` follow the
-[async operation](../concurrency/use-async-and-await.html#keep-a-value-across-awaits).
-A child inherits both. Changing either setting in the child leaves the caller's
-setting alone, even if they resume on the same fiber.
+without a provider follow it:
 
 <!-- sample: samples/CustomFormats.cs culture -->
 ```csharp
@@ -295,12 +264,119 @@ CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Is("and back", 3.25.ToString(), "3.25");
 ```
 
-A program that never makes a writable `NumberFormatInfo` or `DateTimeFormatInfo` doesn't carry the
-code that reads them: making one is what links it. `Console.WriteLine($"{n}")` with an integer and no
-format writes the digits itself, with `-`, whatever the current culture; give it a format
-(`{n:D}`) or call `n.ToString()` for the culture's negative sign.
-`scripts/culture-check/check-culture.sh` compares formats of your own with .NET's over millions of
-values.
+- A program that never makes a writable `NumberFormatInfo` or `DateTimeFormatInfo` doesn't carry
+  the code that reads them: making one is what links it.
+- `Console.WriteLine($"{n}")` with an integer and no format writes the digits itself, with `-`,
+  whatever the current culture. Give it a format (`{n:D}`) or call `n.ToString()` for the
+  culture's negative sign.
+
+## The cultures in the table
+
+The table has about 80 cultures: English, German, French, Spanish, Italian, Portuguese, Dutch, the
+Nordic languages, Polish, Czech, Slovak, Hungarian, Romanian, Bulgarian, Greek, Turkish,
+Azerbaijani, Russian, Ukrainian, Hebrew, Arabic (Egypt), Hindi, Japanese, Korean, Chinese,
+Indonesian, Vietnamese and Malay, in their main countries, and their neutral cultures (`de`,
+`zh-Hans`). `CultureInfo.GetCultures` lists them. A name that isn't in the table throws
+`CultureNotFoundException`:
+
+<!-- sample: samples/Cultures.cs other -->
+```csharp
+CultureInfo german = new CultureInfo("de-DE");
+Check("a culture from the table", german.EnglishName == "German (Germany)"
+    && 1234.5.ToString("N1", german) == "1.234,5");
+string? message = Thrown(() => new CultureInfo("@@"));
+Check("a name it doesn't know throws", message == "Culture is not supported."
+    + " (Parameter 'name')\n@@ is an invalid culture identifier.");
+```
+
+`Thrown` is the sample's helper: it runs the lambda in a
+[`Catch.Run`](../../concepts/glossary.html#catch.run) and returns the message of what it threw.
+
+Only the Gregorian calendar exists, so cultures whose default calendar is another one (Saudi
+Arabia, Thailand, Iran) aren't in the table.
+
+## What it costs
+
+Looking up even one culture by name or number links the shared table for all 81 cultures.
+That takes about 35 KB before any sorting tables. On a small target, use
+`CultureInfo.InvariantCulture` directly if you only need invariant formatting.
+
+Here are the table sizes in bytes for four small programs built with SDK 0.25.0 in
+Release mode on macOS ARM64. These count the table data in the executable. Code, alignment
+and memory used at run time cost extra. For example, the first comparison that needs
+an ideograph order unpacks it into an array and keeps it for later comparisons.
+
+| What the program does | Culture table | Sorting tables |
+|---|---:|---:|
+| Uses only `CultureInfo.InvariantCulture` | 0 | 0 |
+| Looks up `"de-DE"` and reads its name | 34,697 | 0 |
+| Compares two strings with the German culture's `CompareInfo.Compare` | 34,697 | 798,339 |
+| Makes the same comparison with `ZeroIdeographOrders` set to `false` | 34,697 | 496,413 |
+
+The switch saves 301,926 bytes of sorting data. It leaves the shared culture table intact.
+Chinese, Japanese and Korean then sort ideographs by radical and stroke count.
+
+A program that never sorts Chinese, Japanese or Korean text in its own order can leave those
+orders out with a property in its project:
+
+```xml
+<ZeroIdeographOrders>false</ZeroIdeographOrders>
+```
+
+Even if you set `CurrentCulture` just for formatting, the program can still need the
+sorting tables. Calls to `string.Compare`, `CompareTo`, `StartsWith(string)` or `IndexOf(string)`
+follow the current culture. For ordinal comparisons, use `string.CompareOrdinal` or `==`
+for equality. Those calls alone leave the sorting tables out.
+
+## What differs from .NET
+
+```text
+  what you write                      what zero mode does
+  ----------------------------------  ---------------------------------------
+  CultureInfo.InvariantCulture        the invariant culture
+  CultureInfo.CurrentCulture          the invariant culture, until you set it
+                                      (not the system's, as .NET would)
+  new CultureInfo("de-DE")            German, from the table (writable)
+  CultureInfo.GetCultureInfo("de-DE") German, read-only, the same object
+                                      each time
+  new CultureInfo("sw-KE")            CultureNotFoundException: not in the
+                                      table (.NET with ICU knows it)
+  x.ToString(provider)                the provider's formats
+  "i".ToUpper(turkish)                "İ"
+  string.Compare(a, b, turkish,       Turkish order: ı before i
+      CompareOptions.None)
+  string.Compare(a, b, invariant,     by character code (.NET's invariant
+      CompareOptions.None)            mode)
+```
+
+- **The invariant culture** still compares by character code, as in .NET's invariant mode (with
+  ICU, .NET sorts it in the root order), so programs that don't use cultures stay small. It also
+  ignores `NumericOrdering`, as .NET's invariant mode does.
+- **Unassigned and private-use characters** sort after all the others.
+- **Rare cases:** a few rare runs of combining marks in unusual orders, and a few Japanese
+  compatibility characters under `IgnoreCase`, compare differently (the check against .NET
+  finds about one text in 300,000).
+- **One ICU's snapshot.** The order is a snapshot of one ICU: the one .NET used on the machine
+  that generated the tables. macOS, Linux and Windows ship their own ICU, and each version
+  changes some rules, so .NET elsewhere can sort rare characters, new emoji or some Asian
+  scripts differently. The cultures' formats are a snapshot in the same way.
 
 See also: [Strings without a GC](../../concepts/strings.html) for casing and comparing in the
 invariant culture, and [Format text](format-text.html) for .NET's format strings.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- `samples/Cultures.cs`, `samples/Locales.cs`, `samples/Sorting.cs` and
+  `samples/CustomFormats.cs` run the examples on this page.
+- `scripts/gen-cultures` regenerates the culture table and the sorting tables, reading the
+  orders from .NET's own comparisons. Running it on another machine can change the tables: the
+  generated `CollationData.cs` names the ICU they came from.
+- `scripts/cultures-check/check-cultures.sh` compares every culture in the table with .NET's.
+- `scripts/collation-check/check-collation.sh` compares millions of random texts in every
+  culture with .NET's: comparing, `IsPrefix`, `IsSuffix`, `IndexOf` and `LastIndexOf`.
+- `scripts/culture-check/check-culture.sh` compares formats of your own with .NET's over
+  millions of values.
+- With `./build.sh`, `ZeroIdeographOrders=false` is bflat's
+  `--feature Zero.Globalization.IdeographOrders=false`.

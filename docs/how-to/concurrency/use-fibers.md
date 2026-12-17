@@ -5,31 +5,44 @@ index: 2
 
 # Run green threads
 
-A .NET program that waits on many things at once (connections, timers, a producer and its consumer)
-gets threads from the pool, and the operating system switches between them. Zero mode has no thread
-pool. Instead, `Fiber` from `lib/Fibers.cs` runs many functions on one system thread, each on a stack
-of its own. They take turns: a fiber runs until it yields, sleeps, waits on a channel or a socket, or
-ends, and then the next one in line runs. Switching is cooperative, so fibers need no locks among
-themselves, and waiting costs a stack instead of a thread.
+A program often waits on several things at once: a producer and its consumer, a few timers,
+many connections. A .NET program gets threads from the pool for that, and the operating system
+switches between them. A zero program has no thread pool. It runs on one system thread, and
+fibers share that thread out.
 
-`FiberChannel<T>` passes values between fibers, and `Pipe` streams bytes. `Task`, `async`/`await` and
-the timers run on fibers too ([Use async and await](use-async-and-await.html)); for work on other
-processors, see [Choose threads, fibers or tasks](run-in-parallel.html). `samples/Fibers.cs` runs
-every example below, and `SmallFibers`, `SmallChannels` and `SmallScratch` test the same on machines
-too small for it.
+A fiber is a function with a stack of its own. Many fibers live on one system thread and take
+turns: one runs until it waits for something (a channel, a timer, a socket) or yields, and then
+the next one in line runs. `Task`, `async` and `await` and the timers run on fibers too. If you
+only write async methods, [Use async and await](use-async-and-await.html) is enough. This page
+is for using fibers directly. To use several processors at once, see
+[Choose threads, fibers or tasks](run-in-parallel.html).
 
-Fibers work on Linux (x64 and arm64), macOS, Windows, Android, the iOS simulator, UEFI, DOS, the
-microcontrollers (the Raspberry Pi Pico 2, the Arduino Uno R4 and RISC-V), the Commodore 64 and the
-Commander X16. They need a way to switch stacks, so there are none on WebAssembly. On .NET
-(`ZeroTarget=dotnet`) each fiber is a thread, and they take turns (see
-[Build for .NET](../platforms/build-for-dotnet.html)); from SDK 0.22.0 on, that also works
-in a program published with NativeAOT
-([Publish with NativeAOT](../platforms/build-for-dotnet.html#publish-with-nativeaot)).
+## What a fiber is
 
-## Take turns
+A fiber is a thread that the program switches itself, at points where the code waits. That one
+difference decides how you write code for it:
 
-Spawn a fiber with the state it needs and a `static` lambda, as with `Parallel.For`. `Fiber.Run`
-runs the fibers until every one has ended:
+| | System thread | Fiber | Async method |
+|---|---|---|---|
+| Who switches | The operating system, at any moment | The program, only where the fiber waits, yields or ends | The program, at an `await` that has to wait, and at a blocking call such as `Fiber.Sleep` or a channel's `Read` |
+| Runs | On any processor, at the same time as other threads | On the thread that spawned it, one fiber at a time | On the thread that called it, on fibers |
+| Code between two waits | Can be interrupted anywhere | Runs to the next wait without interruption | Runs to the next `await` or blocking call without interruption |
+| Shared data needs | `lock` or `Interlocked` | Nothing, unless it waits in the middle of an update | Nothing, unless it awaits or makes a blocking call in the middle of an update |
+| Waiting looks like | A blocking call | A blocking call: `Send`, `Receive`, `Sleep` | `await` |
+| A wait costs | A system thread | The fiber's stack (256 KB unless told otherwise, on a desktop) | About a hundred bytes ([What waiting costs](use-async-and-await.html#what-waiting-costs)) |
+
+Async methods let code written for .NET stay as it is. Fibers suit code that reads best as a
+loop of blocking calls, like the pipeline below. A
+program that uses only fibers and `FiberChannel` carries none of the code for tasks, which
+matters on a small machine.
+
+<a id="take-turns"></a>
+
+## Your first fibers
+
+`Fiber.Spawn` creates a fiber from the state it needs and a `static` lambda, as with
+`Parallel.For`. The fiber doesn't run yet. `Fiber.Run` runs the fibers until every one has
+ended. Here three fibers each add their number to a log three times, and yield after each:
 
 <!-- sample: samples/Fibers.cs yield -->
 ```csharp
@@ -63,19 +76,44 @@ for id in 1 .. 3 do
 Fiber.Run()
 ```
 
-Spawn copies the state onto the fiber's stack, so it allocates nothing beyond the stack itself. A
-fiber can spawn more fibers. They join the end of the line.
+When `Run` returns, the log holds `1 2 3 1 2 3 1 2 3`. `Log` is the sample's own class, an
+array with a count. This is who runs when:
+
+```text
+ Fiber.Run, on one system thread; time goes down
+
+ fiber 1           fiber 2           fiber 3            log
+ adds 1, yields                                         1
+                   adds 2, yields                       1 2
+                                     adds 3, yields     1 2 3
+ adds 1, yields                                         1 2 3 1
+                   adds 2, yields                       1 2 3 1 2
+ ...
+ after its third round each fiber ends; when all have, Run returns
+```
+
+`Fiber.Yield` puts the fiber at the end of the line and runs the next one. No fiber runs while
+another is in the middle of a turn, so the three can share `log` without a lock.
+
+- `Spawn` copies the state onto the fiber's stack, so it allocates nothing beyond the stack
+  itself.
+- `Spawn` returns the fiber's id, counted from 1. Messages about a fiber name it by this id.
+- A fiber can spawn more fibers. They join the end of the line.
+- A fiber inherits the caller's async-local values, including the current cultures.
+- `Fiber.Count` is the number of fibers on this thread that haven't ended yet.
+- Outside a fiber, `Fiber.Yield` returns at once and `Fiber.Sleep` sleeps the thread.
 
 ## Pass values through channels
 
-For a pipeline made entirely of fibers, `FiberChannel<T>` keeps the task machinery
-out of the program. To mix fibers with async methods, use
-[`System.Threading.Channels`](use-async-and-await.html#await-a-channel).
+A `FiberChannel<T>` is a queue between fibers. `Send` waits while the channel is full, and
+`Receive` waits while it's empty. `Close` ends the stream: `Receive` drains what's left and
+then returns false. This pipeline has three fibers and two channels:
 
-`Send` waits while a channel is full and `Receive` while it's empty. A channel made with a capacity
-holds that many values before `Send` waits. One made without (`new FiberChannel<int>()`) hands each value
-straight from a sender to a receiver. `Close` ends the stream: `Receive` drains what's left and then
-returns false.
+```text
+ fiber 1                      fiber 2                     fiber 3
+ sends 1..100 --> Numbers --> sends n * n --> Squares --> adds to Total
+                  holds 4                     holds 0
+```
 
 <!-- sample: samples/Fibers.cs pipeline -->
 ```csharp
@@ -129,16 +167,105 @@ Fiber.Spawn((), fun () ->
 Fiber.Run()
 ```
 
-If every fiber left is waiting on a channel, none of them can run again, and `Run` stops the program
-with a message saying so. `Send` and `Receive` wait only inside a fiber. Outside one, a call that would
-wait stops the program.
+`Stages` is the sample's class that holds the two channels and the total: `Numbers` is a
+`new FiberChannel<int>(4)` and `Squares` a `new FiberChannel<int>()`. When `Run` returns,
+`Total` is 338350, the sum of the squares of 1 to 100.
+
+The capacity decides how far a sender can get ahead:
+
+| Channel | `Send` waits |
+|---|---|
+| `new FiberChannel<int>(4)` | when it holds 4 values that no one has received yet |
+| `new FiberChannel<int>()` | until a receiver takes the value: each value goes straight from a sender to a receiver |
+
+- `TryReceive` takes a value if one is ready and returns false if not, without waiting.
+- `Receive(out value, token)` returns false if the token is canceled.
+- `Send` on a closed channel stops the program with `FiberChannel.Send: the channel is closed`.
+- `Send` and `Receive` wait only inside a fiber. Outside one, a call that would wait stops the
+  program, for example with `FiberChannel.Receive: the channel is empty, and only a fiber can wait`.
+- If every fiber left is waiting on a channel, none of them can run again. `Run` then stops the
+  program with `Fiber.Run: every fiber is waiting on a channel or a task, so none can run again`.
+- To mix fibers with async methods, use
+  [`System.Threading.Channels`](use-async-and-await.html#await-a-channel) instead. For a
+  pipeline made entirely of fibers, `FiberChannel<T>` keeps the task code out of the program.
+
+## Sleep
+
+`Fiber.Sleep` lets the other fibers run for at least that many milliseconds. When no fiber is
+ready to run, the thread sleeps until the earliest deadline:
+
+<!-- sample: samples/Fibers.cs sleep -->
+```csharp
+// Each deadline starts at Sleep. The last fiber records when all
+// three sleeps have been scheduled, including any pauses between them.
+var woke = new Log();
+foreach (int ms in (int[])[30, 10, 20])
+    Fiber.Spawn((woke, ms), static s =>
+    {
+        Fiber.Sleep(s.ms);
+        s.woke.Add(s.ms);
+    });
+var registered = new long[1];
+Fiber.Spawn(registered, static stamp => stamp[0] = Clock.Monotonic);
+long start = Clock.Monotonic;
+Fiber.Run();
+long took = (Clock.Monotonic - start) / 1_000_000;
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Fibers.fs sleep -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Each deadline starts at Sleep. The last fiber records when all
+// three sleeps have been scheduled, including any pauses between them.
+let woke = ref ([]: int list)
+for ms in [ 30; 10; 20 ] do
+    Fiber.Spawn(ms, fun ms ->
+        Fiber.Sleep(int64 ms)
+        woke.Value <- ms :: woke.Value) |> ignore
+let registered = ref 0L
+Fiber.Spawn((), fun () -> registered.Value <- Clock.Monotonic) |> ignore
+let start = Clock.Monotonic
+Fiber.Run()
+let took = (Clock.Monotonic - start) / 1_000_000L
+```
+
+The fibers wake in the order of their deadlines, so the 10 ms sleeper comes before the 20 ms
+one, and `took` is 30 or more. `Clock.Monotonic` counts nanoseconds.
+
+- `Fiber.Sleep(ms, token)` ends early if the token is canceled, and then returns false.
+- For work that comes back every so many milliseconds, `System.Timers.Timer`,
+  `System.Threading.Timer` and `PeriodicTimer` run on fibers too
+  ([Fire on a timer](use-async-and-await.html#fire-on-a-timer)).
+
+## What lets the other fibers run
+
+A fiber gives up the thread only in a call that waits through the fibers. A call that blocks
+the thread itself holds up every fiber on it:
+
+| Lets the other fibers run while it waits | Blocks the whole thread |
+|---|---|
+| `Fiber.Yield`, `Fiber.Sleep` | A long loop without `Fiber.Yield` |
+| `FiberChannel` `Send` and `Receive` | Reading a file or standard input |
+| `Pipe` `Read` and `Write` ([below](#stream-bytes-through-a-pipe)) | A C function that sleeps or waits |
+| Sockets ([Use the network](../network/use-the-network.html)) | A fiber that feeds a `Pipe` from a file, while it reads the file |
+| The `Async` file calls ([Read and write files](../system/read-and-write-files.html#without-blocking)) | |
+| Waiting for a program ([Start programs](../system/start-programs.html)) | |
+| `await`, `Wait()` and `.Result` on a task ([Mix with fibers](use-async-and-await.html#mix-with-fibers)) | |
+| `lock` on a lock another fiber holds ([Lock shared data](run-in-parallel.html#lock-shared-data)) | |
+
+A slow call from the right-hand column can move to another thread with
+[`Task.RunOnThread`](run-in-parallel.html#run-a-blocking-call-on-another-thread), and a long
+loop can call `Fiber.Yield` now and then. The
+[watchdog](#find-a-fiber-that-keeps-the-others-waiting) finds the fiber that does this.
 
 ## Stream bytes through a pipe
 
-A `Pipe` carries bytes rather than values, through a buffer of fixed size that it takes from an arena
-once. `Write` copies in what fits and waits for the reader to make room for the rest. `Read` returns
-whatever is there, at least one byte, and waits while the pipe is empty. However far the writer
-runs ahead, the pipe never holds more than its capacity:
+A `Pipe` carries bytes rather than values, through a buffer of fixed size. It takes the buffer
+from an [arena](../../concepts/glossary.html#arena), a block of memory that is freed all at
+once, when it is made. `Write` copies in what fits and waits for the reader to make room for
+the rest. `Read` returns whatever is there, at least one byte, and waits while the pipe is
+empty. However far the writer runs ahead, the pipe never holds more than its capacity:
 
 <!-- sample: samples/Fibers.cs pipe -->
 ```csharp
@@ -205,16 +332,20 @@ Fiber.Spawn((), fun () ->
 Fiber.Run()
 ```
 
-`Close` works from either end. After it, `Read` returns what's left and then 0, and `Write` returns
-false instead of waiting, so a reader that has seen enough can close the pipe to stop the writer.
-`Write` also takes text, which goes in as UTF-8. The arena has to outlive every fiber that uses the
-pipe, so don't take it from a fiber's `Arena.Scratch`, which is freed when that fiber ends. Several
-fibers can write to one pipe, but a write bigger than the room left goes in as room appears, so
-another fiber's bytes can land in the middle of it.
+The reader receives all 10,000 bytes, in order, and the pipe never holds more than 64.
+
+- `Close` works from either end. After it, `Read` returns what's left and then 0, and `Write`
+  returns false instead of waiting. So a reader that has seen enough can close the pipe to stop
+  the writer.
+- `Write` also takes text, which goes in as UTF-8.
+- The arena has to outlive every fiber that uses the pipe. So don't take it from a fiber's
+  `Arena.Scratch`, which is freed when that fiber ends.
+- Several fibers can write to one pipe. But a write bigger than the room left goes in as room
+  appears, so another fiber's bytes can land in the middle of it.
 
 `AsStream` makes the pipe a `System.IO.Stream`, for code that takes one (see
-[Use streams](../system/use-streams.html)). Disposing the writer's stream closes the pipe, which ends the
-reader's `CopyTo`:
+[Use streams](../system/use-streams.html)). Disposing the writer's stream closes the pipe,
+which ends the reader's `CopyTo`:
 
 <!-- sample: samples/Fibers.cs pipe-stream -->
 ```csharp
@@ -251,54 +382,15 @@ Fiber.Spawn((), fun () -> streamed.AsStream().CopyTo(copy)) |> ignore
 Fiber.Run()
 ```
 
-## Sleep
-
-`Fiber.Sleep` lets the other fibers run for at least that many milliseconds. When nothing else is
-ready, the thread sleeps until the earliest deadline:
-
-<!-- sample: samples/Fibers.cs sleep -->
-```csharp
-// Each deadline starts at Sleep. The last fiber records when all
-// three sleeps have been scheduled, including any pauses between them.
-var woke = new Log();
-foreach (int ms in (int[])[30, 10, 20])
-    Fiber.Spawn((woke, ms), static s =>
-    {
-        Fiber.Sleep(s.ms);
-        s.woke.Add(s.ms);
-    });
-var registered = new long[1];
-Fiber.Spawn(registered, static stamp => stamp[0] = Clock.Monotonic);
-long start = Clock.Monotonic;
-Fiber.Run();
-long took = (Clock.Monotonic - start) / 1_000_000;
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Fibers.fs sleep -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Each deadline starts at Sleep. The last fiber records when all
-// three sleeps have been scheduled, including any pauses between them.
-let woke = ref ([]: int list)
-for ms in [ 30; 10; 20 ] do
-    Fiber.Spawn(ms, fun ms ->
-        Fiber.Sleep(int64 ms)
-        woke.Value <- ms :: woke.Value) |> ignore
-let registered = ref 0L
-Fiber.Spawn((), fun () -> registered.Value <- Clock.Monotonic) |> ignore
-let start = Clock.Monotonic
-Fiber.Run()
-let took = (Clock.Monotonic - start) / 1_000_000L
-```
-
-For work that comes back every so many milliseconds, `System.Timers.Timer`, `System.Threading.Timer`
-and `PeriodicTimer` run on fibers too ([Fire on a timer](use-async-and-await.html#fire-on-a-timer)).
+The copy ends up with all 100 bytes.
 
 ## Use scratch memory and arenas
 
-Each fiber has its own `Arena.Scratch` arena, made on its first `Scratch` call and destroyed when the
-fiber ends. A fiber can wait inside `Scratch` without another fiber's scope freeing its memory:
+[Scratch memory](../../concepts/glossary.html#scratch-memory) is memory for the length of one
+call: `Arena.Scratch` gives a lambda a temporary arena and frees it when the lambda returns.
+Each fiber has its own scratch arena, made on its first `Scratch` call and destroyed when the
+fiber ends. So a fiber can wait inside `Scratch` without another fiber's scratch call freeing
+its memory:
 
 <!-- sample: samples/Fibers.cs scratch -->
 ```csharp
@@ -359,70 +451,25 @@ static void FillYieldCheck(
 
 </div>
 
-A fiber can also wait inside a `Scratch` call in a buffer of its own, or inside `ScratchOnStack`, whose
-memory is on the fiber's stack (see [Scratch memory](../../concepts/memory.html)): that memory stands in for
-the fiber's scratch arena until the call returns, so a fiber needs no scratch arena from malloc at all.
+Both fibers find their 256 values still there, and both log their id.
 
-The `ObjectAllocator` setting is per fiber too, and starts with calloc. An `AllocateObjectsHere` scope
-opened in one fiber doesn't send another fiber's objects to its arena.
-
-## Choose a stack size
-
-A fiber's stack is `Fiber.DefaultStackSize` unless `Spawn` is told otherwise
-(`stackSize: 16 * 1024`), and never less than `Fiber.MinStackSize`. Both depend on the machine:
-
-| Machine | `DefaultStackSize` | `MinStackSize` | Reserved below each stack |
-|---|---|---|---|
-| Linux, macOS, Windows, UEFI | 256 KB | 16 KB | a page, 4 KB or more |
-| DOS | 32 KB | 4 KB | 2 KB |
-| Pico 2, Uno R4, RISC-V | 4 KB | 1 KB | 1 KB |
-| Commodore 64, Commander X16 | 2 KB | 512 bytes | 256 bytes |
-
-On Linux, macOS and Windows the page below the stack is a guard page, so a fiber that overflows its
-stack stops the program with a segmentation fault instead of overwriting memory.
-
-UEFI, DOS, the microcontrollers, the C64 and the X16 can't protect a page, so there the memory below the stack is
-only reserved. Each time a fiber switches back, `Run` also checks a
-pattern at the bottom of its stack, and stops the program with `Fiber 1 overflowed its stack` if the
-pattern has changed. That catches the overflow, but only at the next switch. A fiber that goes past
-the reserved memory before switching may already have overwritten other memory, so give fibers there
-room to spare. The Pico 2's processor (a Cortex-M33) does better: it has a register for the
-lowest address the stack may reach, the switch sets it for each fiber, and a fiber that goes past it
-stops the program with a fault at once.
-
-## Fibers on a microcontroller
-
-The Pico 2 has 520 KB of RAM and the Uno R4 32 KB, so count what fibers cost. Each takes its stack,
-the memory reserved below it, and about a hundred bytes for its record and state, all freed when it
-ends. Six fibers at the default size come to about 30 KB, more than an Uno R4 has to spare. Give
-them small stacks there (`stackSize: 1024`), or run fewer at once.
-
-The bottom quarter of a microcontroller fiber's stack holds its shadow stack: there, C# code keeps
-the local variables that refer to objects in a stack of their own, and each fiber needs one. (On DOS
-and the C64 the shadow stack also starts at the bottom of the fiber's stack, without a fixed share.)
-An interrupt that arrives while a fiber runs uses the fiber's stack for its handler, so leave room
-for that too.
-
-## Fibers on a Commodore 64
-
-A program and its heap share 50 KB, and fibers' code takes several of them: `SmallFibers` leaves
-about 7 KB of heap, room for seven fibers on the smallest stacks (900 bytes each, with what's
-reserved below the stack and the fiber's record). Spawn them with `stackSize: Fiber.MinStackSize`,
-and make the objects they're given before spawning: an object made between two spawns stays between
-the memory the fibers free, and can split it into pieces too small for the next ones.
-
-The 6502 keeps return addresses and saved registers on its own stack, which is always the same 256
-bytes of memory. So a switch copies the part of it in use onto the fiber's stack, and the next
-fiber's part back: the deeper the calls when a fiber waits, the slower the switch, and the more of
-its stack the copy takes.
+- A fiber can also wait inside a `Scratch` call in a buffer of its own, or inside
+  `ScratchOnStack`, whose memory is on the fiber's stack (see
+  [Scratch memory](../../concepts/memory.html)). That memory stands in for the fiber's scratch
+  arena until the call returns, so a fiber then needs no scratch arena from malloc at all.
+- The `ObjectAllocator` setting, which says where `new` takes memory from, is per fiber too,
+  and starts with calloc. An [object scope](../../concepts/glossary.html#object-scope)
+  (`AllocateObjectsHere`) opened in one fiber doesn't send another fiber's objects to its
+  arena.
 
 ## Find a fiber that keeps the others waiting
 
-Fibers take turns on one thread, so a fiber that doesn't yield stops all of them: a long loop, or a
-call that blocks (a C function that sleeps, reading a file or standard input). Nothing reports it. Timers fire
-late, sockets go unanswered, and the program just seems slow. While testing, set
-`Fiber.WatchdogMilliseconds`, and a fiber that keeps its thread longer than that between yields stops
-the program, saying which one and for how long:
+Fibers take turns on one thread, so a fiber that doesn't yield stops all of them: a long loop,
+or a call that blocks, such as a C function that sleeps or reading a file or standard input.
+Nothing reports it. Timers fire late, sockets go unanswered, and the program only seems slow.
+
+While testing, set `Fiber.WatchdogMilliseconds`. A fiber that keeps its thread longer than that
+between yields then stops the program, saying which one and for how long:
 
 <!-- sample: samples/Fibers.cs fiber-hog -->
 ```csharp
@@ -432,29 +479,125 @@ Fiber.Spawn(10, static ms => Fiber.Sleep(ms));
 Fiber.Run();
 ```
 
+`Busy` is the sample's own method: it loops on the clock for that many milliseconds without
+yielding. The program stops with:
+
 ```text
 Fiber 1 ran for 200 ms without yielding (Fiber.WatchdogMilliseconds is 50)
 Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking C call, a synchronous read or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.
 ```
 
-An async method is checked from one `await` to the next (the message then says "An async method").
-The fix is the one above: `Fiber.Yield` in a long loop, or the slow call moved to another thread
-with [`Task.RunOnThread`](run-in-parallel.html#run-a-blocking-call-on-another-thread). It is 0, off, by default, and checks a turn when it ends: a fiber that never
-yields at all keeps the thread, the check included. The Commodore 64 doesn't have it (it stays 0
-there): its 8 bytes would come out of every fiber program's heap. In the repository, `ZERO_FIBER_WATCHDOG=1
-./test.sh` runs every sample with it at 200 ms.
+The fix is one of those in [What lets the other fibers run](#what-lets-the-other-fibers-run):
+`Fiber.Yield` in a long loop, or the slow call moved to another thread with
+[`Task.RunOnThread`](run-in-parallel.html#run-a-blocking-call-on-another-thread).
 
-## What to watch out for
+- It is 0, off, by default.
+- An async method is checked from one `await` to the next. The message then says
+  "An async method".
+- It checks a turn when the turn ends. A fiber that never yields at all keeps the thread, and
+  the check with it.
+- The Commodore 64 doesn't have it (it stays 0 there): its 8 bytes would come out of every
+  fiber program's heap.
 
-- A fiber that never yields keeps the others waiting. Long loops should call `Fiber.Yield`;
-  `Fiber.WatchdogMilliseconds` finds them.
-- Fibers spawned on a system thread run on that thread, inside its `Fiber.Run`. To use several
-  processors, give each `Parallel.For` part its own fibers and its own `Run`
+## Choose a stack size
+
+A fiber's stack is `Fiber.DefaultStackSize` unless `Spawn` is told otherwise
+(`stackSize: 16 * 1024`), and never less than `Fiber.MinStackSize`. Both depend on the
+machine:
+
+| Machine | `DefaultStackSize` | `MinStackSize` | Reserved below each stack |
+|---|---|---|---|
+| Linux, macOS, Windows, UEFI | 256 KB | 16 KB | a page, 4 KB or more |
+| DOS | 32 KB | 4 KB | 2 KB |
+| Pico 2, Uno R4, RISC-V | 4 KB | 1 KB | 1 KB |
+| Commodore 64, Commander X16 | 2 KB | 512 bytes | 256 bytes |
+
+What happens when a fiber uses more than its stack:
+
+| Machine | What stops it |
+|---|---|
+| Linux, macOS, Windows | The page below the stack is a guard page. The program stops at once with a segmentation fault instead of overwriting memory. |
+| Pico 2 | Its processor (a Cortex-M33) has a register for the lowest address the stack may reach. The switch sets it for each fiber, and a fiber that goes past it stops the program with a fault at once. |
+| UEFI, DOS, the other microcontrollers, the C64, the X16 | They can't protect a page, so the memory below the stack is only reserved. Each time a fiber switches back, `Run` checks a pattern at the bottom of its stack, and stops the program if it has changed. |
+
+The message of that last check is:
+
+```text
+Fiber 1 overflowed its stack: give it a bigger one (Spawn's stackSize)
+```
+
+It catches the overflow, but only at the next switch. A fiber that goes past the reserved
+memory before switching may already have overwritten other memory, so on those machines give
+fibers room to spare.
+
+## Fibers and other threads
+
+Fibers spawned on a system thread run on that thread, inside its `Fiber.Run`. A fiber never
+moves to another thread, and fibers use one processor between them.
+
+- To use several processors, give each `Parallel.For` part its own fibers and its own `Run`
   ([Choose threads, fibers or tasks](run-in-parallel.html)).
-- Reading a file or standard input blocks the whole thread, every fiber on it included. That holds
-  for a fiber that feeds a `Pipe` from a file too. `Pipe`'s own `Read` and `Write`, sockets
-  (see [Use the network](../network/use-the-network.html)), the `Async` file calls
-  ([Read and write files](../system/read-and-write-files.html#without-blocking)) and waiting for a program
-  ([Start programs](../system/start-programs.html)) let the other fibers run while one waits.
-- A `throw` ends the program, as it does everywhere in zero mode, unless a
+- A `FiberChannel`, a task and a fiber belong to their thread. A result from another thread
+  comes back through a
+  [`ThreadCompletionSource`](run-in-parallel.html#complete-a-task-from-another-thread).
+- A fiber that waits in the middle of an update to shared data needs a `lock`. Between fibers,
+  one that finds the lock taken yields, so the others run
+  ([Lock shared data](run-in-parallel.html#lock-shared-data)).
+- A `throw` ends the program, as it does everywhere in
+  [zero mode](../../concepts/glossary.html#zero-mode), unless a
   [`Catch.Run`](../errors/recover-from-errors.html) on the same fiber is waiting for it.
+
+## Where fibers run
+
+Fibers need a way to switch stacks. WebAssembly has none, so it has no fibers. An async
+method still runs there while every `await` finds its task already complete; one that has to
+wait throws a `PlatformNotSupportedException` (`WebAssembly cannot suspend an async method`).
+
+| Target | Fibers |
+|---|---|
+| Linux (x64 and arm64), macOS, Windows, Android, the iOS simulator | yes |
+| UEFI, DOS | yes |
+| Raspberry Pi Pico 2, Arduino Uno R4, RISC-V | yes ([below](#fibers-on-a-microcontroller)) |
+| Commodore 64, Commander X16 | yes ([below](#fibers-on-a-commodore-64)) |
+| WebAssembly | no |
+| .NET (`ZeroTarget=dotnet`) | each fiber is a thread, and they take turns (see [Build for .NET](../platforms/build-for-dotnet.html)); from SDK 0.22.0 on, that also works in a program published with NativeAOT ([Publish with NativeAOT](../platforms/build-for-dotnet.html#publish-with-nativeaot)) |
+
+### Fibers on a microcontroller
+
+The Pico 2 has 520 KB of RAM and the Uno R4 32 KB, so count what fibers cost. Each takes its
+stack, the memory reserved below it, and about a hundred bytes for its record and state, all
+freed when it ends. Six fibers at the default size come to about 30 KB, more than an Uno R4 has
+to spare. Give them small stacks there (`stackSize: 1024`), or run fewer at once.
+
+- The bottom quarter of a microcontroller fiber's stack holds its
+  [shadow stack](../../concepts/glossary.html#shadow-stack): there, C# code keeps the local
+  variables that refer to objects in a stack of their own, and each fiber needs one. (On DOS
+  and the C64 the shadow stack also starts at the bottom of the fiber's stack, without a fixed
+  share.)
+- An interrupt that arrives while a fiber runs uses the fiber's stack for its handler, so leave
+  room for that too.
+
+### Fibers on a Commodore 64
+
+A program and its heap share 50 KB, and fibers' code takes several of them. A small test
+program of fibers leaves about 7 KB of heap, room for seven fibers on the smallest stacks
+(900 bytes each, with what's reserved below the stack and the fiber's record).
+
+- Spawn them with `stackSize: Fiber.MinStackSize`.
+- Make the objects they're given before spawning. An object made between two spawns stays
+  between the memory the fibers free, and can split it into pieces too small for the next ones.
+- The 6502 keeps return addresses and saved registers on its own stack, which is always the
+  same 256 bytes of memory. So a switch copies the part of it in use onto the fiber's stack,
+  and the next fiber's part back. The deeper the calls when a fiber waits, the slower the
+  switch, and the more of its stack the copy takes.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- Fibers, `FiberChannel` and `Pipe` are in `lib/Fibers.cs`.
+- `samples/Fibers.cs` runs every C# example on this page, and `samples/Fibers.fs` the F# ones.
+  `SmallFibers`, `SmallChannels` and `SmallScratch` test the same on machines too small for it.
+  The C64 figure of about 7 KB of heap is `SmallFibers`'s.
+- `ZERO_FIBER_WATCHDOG=1 ./test.sh` runs every sample with `Fiber.WatchdogMilliseconds` at
+  200 ms.

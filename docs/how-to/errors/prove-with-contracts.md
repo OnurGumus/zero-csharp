@@ -839,7 +839,7 @@ A false `Requires` stops the program with the expression, your message and where
 
 ```text
 Contract.Requires failed: count > 0: the queue is empty
-  in ContractRequires at Guards.cs:963
+  in ContractRequires at Guards.cs:967
 ```
 
 Two things follow from the table:

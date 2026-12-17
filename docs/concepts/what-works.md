@@ -315,7 +315,7 @@ static int DebugAssert(int count)
 
 ```text
 Debug.Assert failed: count > 0: the queue is empty
-  in DebugAssert at Guards.cs:465
+  in DebugAssert at Guards.cs:988
 ```
 
 Where `DEBUG` isn't defined, as in Release builds, the compiler removes each call along with its

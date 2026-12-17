@@ -5,40 +5,24 @@ index: 4
 
 # Let the build check your code
 
-Some mistakes that .NET forgives end a zero-mode program, or corrupt it without a word. They are
-also the hardest to catch with a test, because they show up only with bad timing:
+Some mistakes that .NET forgives end a [zero-mode](../../concepts/glossary.html#zero-mode)
+program, or corrupt it without a word. They are also the hardest to catch with a test, because
+they show up only with bad timing:
 
-- a cache filled the first time it's needed, which happens to be inside an
-  [object scope](../../concepts/memory.html#ordinary-objects-in-an-arena), so the scope frees it;
+- a cache filled the first time it's needed, which happens to be inside a block that frees its
+  objects when it ends;
 - an interrupt or signal handler that allocates while the code it interrupted was inside `malloc`;
 - two threads adding to the same arena or list at once.
 
-.NET has nothing like these. Its garbage collector keeps the cache alive, its heap takes locks, and
-its `List<T>` is just as unsafe across threads, but corrupts only itself. So `ZeroCSharp.Sdk` reads
-the compiled IL of your program after the C# or F# compiler is done and warns where the code can
-make one of these mistakes. The warnings appear in the build output and in the editor's error list,
-with the file and line, like any compiler warning:
+.NET has nothing like these. Its garbage collector keeps the cache alive, its heap takes locks,
+and its `List<T>` is just as unsafe across threads, but corrupts only itself.
 
-| Warning | What it reports | Turn it off with |
-|---|---|---|
-| ZERO025 | a static field filled outside a static constructor | `ZeroStaticsCheck=false` |
-| ZERO027 | a handler or a `[NoAlloc]`/`[NoLock]` method that allocates or may wait | `ZeroHandlersCheck=false` |
-| ZERO028 | an arena, `ArenaList` or `Dict` used by two threads at once | `ZeroThreadCaptureCheck=false` |
+So the SDK reads the compiled code of your program after the C# or F# compiler is done, and warns
+where it can make one of these mistakes. The warnings start with `ZERO` and appear in the build
+output and in the editor's error list, with the file and line, like any compiler warning.
 
-They run for C# and F#, in programs and libraries, on every target except .NET
-(`ZeroTarget=dotnet`), whose runtime isn't zerocore and whose objects the garbage collector keeps. They come with SDK 0.22.0:
-0.21.0 has none of them. Each is a warning, not an error: `<NoWarn>$(NoWarn);ZERO025</NoWarn>`
-hides one, and `<WarningsAsErrors>ZERO025</WarningsAsErrors>` makes it stop the build. Setting
-the property in the last column skips the check itself, and the time it takes.
-
-For references that might outlive an object scope, see
-[NoEscape](prove-with-contracts.html#check-row-lifetimes-with-noescape). To check for exceptions
-on valid inputs, see [NoThrow](prove-with-contracts.html#check-for-exceptions-with-nothrow).
-Run both checks separately with DotNetProve.
-
-## A static filled on first use (ZERO025)
-
-The usual .NET way to make something once is to make it the first time it's needed:
+Here is the most common one. The usual .NET way to make something once is to make it the first
+time it's needed:
 
 ```csharp no-sample
 static string[] s_units;
@@ -51,10 +35,7 @@ public static string Unit(int i)
 }
 ```
 
-In zero mode, `new` puts the array wherever objects are going at that moment. If the first call to
-`Unit` comes inside an object scope (`AllocateObjectsHere`, `OpenObjectScope`), the array lives in
-that scope's arena. When the scope ends, the arena frees it, and `s_units` points at freed memory.
-The next call reads whatever was put there since. The build warns at the store:
+`dotnet build` warns at the store:
 
 ```text
 Program.cs(25,13): warning ZERO025: Caches.Unit fills the static
@@ -66,29 +47,70 @@ Program.cs(25,13): warning ZERO025: Caches.Unit fills the static
   come from a scope, mark the field [ScopeSafe("why", nameof(Unit))].
 ```
 
-There are three ways out, as the warning says:
+In .NET the garbage collector keeps the array alive. Here, `new` puts the array wherever objects
+are going at that moment. If the first call to `Unit` comes inside an
+[object scope](../../concepts/glossary.html#object-scope), a block whose objects are all freed
+when it ends, the array goes with them. `s_units` then points at freed memory, and the next call
+reads whatever was put there since.
+
+The fix is one of those the warning names. `ObjectAllocator.Lasting()` makes what is created
+inside it last for the whole program:
+
+<!-- sample: samples/Arena.cs lasting -->
+```csharp
+// A cache a static fills the first time it's needed. That first time
+// may be inside an object scope, whose arena frees what it made;
+// Lasting() makes the cache with calloc instead, for the whole program.
+static string[]? s_units;
+
+static string Unit(int power)
+{
+    if (s_units == null)
+        using (System.Runtime.ObjectAllocator.Lasting())
+            s_units = new string[] { "B", "KB", "MB", "GB" };
+    return s_units[power];
+}
+```
+
+## The warnings
+
+| Warning | What it reports | Read more | Turn the check off with |
+|---|---|---|---|
+| ZERO025 | a static field filled outside a static constructor | [A static filled on first use](#a-static-filled-on-first-use-zero025) | `ZeroStaticsCheck=false` |
+| ZERO027 | an interrupt handler, or a `[NoAlloc]`/`[NoLock]` method, that allocates or may wait | [Code that runs in an interrupt or a signal](#code-that-runs-in-an-interrupt-or-a-signal-zero027) | `ZeroHandlersCheck=false` |
+| ZERO028 | an arena, `ArenaList` or `Dict` used by two threads at once | [An arena or list shared between threads](#an-arena-or-list-shared-between-threads-zero028) | `ZeroThreadCaptureCheck=false` |
+| ZERO007 | F# code that calls an `unsafe` member without saying why it is safe | [The memory safety rules](#the-memory-safety-rules) | |
+
+Other `ZERO` messages, about the project file, native code and generators, are in
+[Other ZERO messages](#other-zero-messages) at the end.
+
+### Hide a warning, or make it an error
+
+Each is a warning, not an error. In the project file:
+
+| To | Write |
+|---|---|
+| hide one | `<NoWarn>$(NoWarn);ZERO025</NoWarn>` |
+| make it stop the build | `<WarningsAsErrors>ZERO025</WarningsAsErrors>` |
+| skip the check itself, and the time it takes | the property in the last column of the table above, such as `<ZeroStaticsCheck>false</ZeroStaticsCheck>` |
+
+### Where they run
+
+- ZERO025, ZERO027 and ZERO028 run for C# and F#, in programs and libraries, on every target
+  except .NET (`ZeroTarget=dotnet`), whose runtime isn't zerocore and whose objects the garbage
+  collector keeps.
+- They come with SDK 0.22.0: 0.21.0 has none of them.
+
+## A static filled on first use (ZERO025)
+
+The example at the top of the page shows the mistake. There are three ways out, as the warning
+says:
 
 - **A static constructor** (or a field initializer, which is one). What it makes is never in a
   scope. Prefer it when the value can be made at startup.
 - **`ObjectAllocator.Lasting()`** around the store, when the value has to wait for its first use.
-  Objects made inside it go to the heap for the whole program, whatever scope is open:
-
-  <!-- sample: samples/Arena.cs lasting -->
-  ```csharp
-  // A cache a static fills the first time it's needed. That first time
-  // may be inside an object scope, whose arena frees what it made;
-  // Lasting() makes the cache with calloc instead, for the whole program.
-  static string[]? s_units;
-
-  static string Unit(int power)
-  {
-      if (s_units == null)
-          using (System.Runtime.ObjectAllocator.Lasting())
-              s_units = new string[] { "B", "KB", "MB", "GB" };
-      return s_units[power];
-  }
-  ```
-
+  Objects made inside it go to the heap for the whole program, whatever scope is open. The
+  example at the top uses it.
 - **`[ScopeSafe]`** on the field, when what the method stores can't come from a scope, such as an
   object the caller passes in. Give the reason and name each method whose stores it covers:
 
@@ -102,13 +124,18 @@ There are three ways out, as the warning says:
   A store from any other method still warns, and so does a method named that no longer stores to
   the field: the reason stays next to the code it is about.
 
-What doesn't warn: stores of `null`, a literal or another static's value, and the lambdas the C#
-compiler caches in statics, which you can't move (`Arena.DebugChecks` finds those when the program
-runs). A store in a lambda, a local function, an `async` method, an F# closure or a `task { }`
-counts as the function it's written in. In F#, a module's `let mutable` and a type's
-`static let mutable` filled outside the module's or type's own initialization warn the same way.
-[Caches filled on first use](../memory/run-dotnet-code-in-an-arena.html#caches-filled-on-first-use) explains the
-memory side.
+What counts and what doesn't:
+
+- **No warning** for stores of `null`, a literal or another static's value, nor for the lambdas
+  the C# compiler caches in statics, which you can't move. (`Arena.DebugChecks` finds those when
+  the program runs.)
+- **A store in a lambda, a local function, an `async` method, an F# closure or a `task { }`**
+  counts as the function it's written in.
+- **In F#**, a module's `let mutable` and a type's `static let mutable` filled outside the
+  module's or type's own initialization warn the same way.
+
+[Caches filled on first use](../memory/run-dotnet-code-in-an-arena.html#caches-filled-on-first-use)
+explains the memory side.
 
 In SDK 0.22.0 the error for a `ZeroNativeSource` whose `Feature` names no feature switch
 also used ZERO025. That error now has its own code, ZERO029. See
@@ -122,11 +149,11 @@ wrong in ordinary code:
 
 - **Allocating.** If the interrupted code was inside `malloc`, the handler's `malloc` finds the
   heap half changed, and corrupts it.
-- **Waiting for a lock.** If the interrupted code holds the lock, it can't let go until the handler
-  returns, and the handler waits for it forever.
+- **Waiting for a lock.** If the interrupted code holds the lock, it can't let go until the
+  handler returns, and the handler waits for it forever.
 
 Neither is visible in the code: `x.ToString()` allocates, and so does a `$"..."` that is turned
-into a string; `lock` waits. So the build follows every call a handler makes, into `lib/`, zerocore
+into a string; `lock` waits. So the build follows every call a handler makes, into the library
 and FSharp.Core, and warns with the chain of calls that leads to an allocation or a wait:
 
 ```csharp no-sample
@@ -143,7 +170,7 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
 ```
 
 A handler is a method passed to `Interrupts.Attach`, `Board.StartTicks` or `Pin.OnChange`. Keep it
-to counters, flags and pins; `Volatile` and `Interlocked` instead of `lock`. This one from the
+to counters, flags and pins, with `Volatile` and `Interlocked` instead of `lock`. This one from the
 Pico 2 sample passes:
 
 <!-- sample: samples/Blink.cs handler -->
@@ -162,10 +189,15 @@ static void OnTick()
 }
 ```
 
-Mark other methods yourself: `[NoAlloc]` says a method must not allocate, `[NoLock]` that it must
-not wait for a lock, a sleep or a fiber switch, in its own code or anything it calls. Mark the
-helpers a handler calls, and on a desktop the methods a signal handler of your own calls (one you
-installed with `sigaction` through a P/Invoke). They work in F# too:
+[Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
+shows handlers in a whole program.
+
+### Mark your own methods
+
+`[NoAlloc]` says a method must not allocate. `[NoLock]` says it must not wait for a lock, a sleep
+or a fiber switch. Both cover its own code and anything it calls. On a desktop, mark a signal
+handler of your own (one you installed with `sigaction` through a P/Invoke): the build doesn't
+find it as it finds an interrupt handler. They work in F# too:
 
 <!-- sample: sdk/test/fixtures/fshandlers/Program.fs marks -->
 ```fsharp no-check reason="an SDK test fixture: the SDK tests build it"
@@ -188,32 +220,52 @@ warning ZERO027: Program.locks is marked [NoLock] and may wait for a lock:
   Volatile and Interlocked instead.
 ```
 
-**Where it runs.** zerocore allocates and locks in different places on each target (`lock` waits on
-a pthread mutex on Linux and on interrupts held off on a Pico 2), so a program is checked against
-its own target's zerocore: the desktops (Linux, macOS, iOS, Android), Windows and UEFI, the C64 and
-the Commander X16, or the microcontrollers. A library is checked against all four at once, since
-its code can end up in a program for any of them, and a program checks only its own code. A
-warning for a library names the targets its chain is for (`on the microcontrollers: ...`).
+### Which target it checks against
 
-**What it can't see.** A call through a delegate, an interface or a virtual method, or a function
-pointer, could run anything: the check reports it as "calls code the check can't see". Call a
-static method instead, or, if you know the call does neither, suppress ZERO027 there. A method of
-another library passed as a handler is reported too: mark it `[NoAlloc, NoLock]` in its library,
-which is checked where it's built. The check doesn't see shared state: printing a literal from a
-handler allocates nothing, but if the main program was in the middle of printing, the handler's
-text lands inside its line. On a throw's own path (the code that builds the exception and throws
-it) only waits count: a throw in a handler ends the program, so an allocation there does no harm
-later, but a wait could keep it from ending.
+The library allocates and locks in different places on each target. `lock` waits on a pthread
+mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of four groups:
 
-[Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
-shows handlers in a whole program.
+| Targets | A library's warning starts its chain with |
+|---|---|
+| Linux, macOS, iOS, Android | `on Linux, macOS, Android: ...` |
+| Windows, UEFI | `on Windows, UEFI: ...` |
+| the C64, the Commander X16 | `on the C64, the X16: ...` |
+| the microcontrollers | `on the microcontrollers: ...` |
+
+- **A program** is checked against its own target's group, and checks only its own code.
+- **WebAssembly, DOS and RISC-V** have no group of their own: a program for one of them is
+  checked against the first, so a warning can name a path the target doesn't have, and the
+  check can miss one that only that target has.
+- **A library** is checked against all four at once, since its code can end up in a program for
+  any of them. Its warning names the group the chain is for. A native library (`NativeLib`
+  `Shared`), built for one target, is checked as a program is.
+
+### What it can't see
+
+- **A call through a delegate, an interface or a virtual method, or a function pointer** could
+  run anything: the check reports it as "calls code the check can't see". Call a static method
+  instead. The warning can't be hidden for one method: `#pragma warning disable ZERO027` has no
+  effect on it, since the SDK reports it after the compiler is done. `NoWarn` hides it for the
+  whole project.
+- **A method of another library passed as a handler** is reported too. Mark it
+  `[NoAlloc, NoLock]` in its library, which is checked where it's built.
+- **Shared state.** Printing a literal from a handler allocates nothing, but if the main program
+  was in the middle of printing, the handler's text lands inside its line.
+- **A throw's own path** (the code that builds the exception and throws it): only waits count
+  there, because the program is ending. That doesn't make a throw safe in a handler:
+  `throw new ...` makes its exception on the heap, and if the handler interrupted an allocation
+  the program can hang or corrupt memory instead of ending with its message. A failed bounds
+  or null check in an interrupt handler makes no exception; in a signal handler of your own it
+  does. So write no `throw` in code a handler runs.
 
 ## An arena or list shared between threads (ZERO028)
 
-`List<T>` isn't thread-safe in .NET either, but in .NET a race corrupts only that list. An arena,
-an `ArenaList` or a `Dict` shares memory with everything else in the arena, so two threads growing
-one at once can hand out the same bytes twice. `Arena.DebugChecks` stops a Debug program that does
-it, when the timing shows it. The build finds it in the code. Two shapes are reported:
+`List<T>` isn't thread-safe in .NET either, but in .NET a race corrupts only that list. An
+[arena](../../concepts/glossary.html#arena), an `ArenaList` or a `Dict` shares memory with
+everything else in the arena, so two threads growing one at once can hand out the same bytes
+twice. `Arena.DebugChecks` stops a Debug program that does it, when the timing shows it
+([Two threads using one arena](../memory/catch-arena-mistakes.html#two-threads-using-one-arena-or-collection)).
+The build finds it in the code. Two shapes are reported.
 
 **A thread's lambda shares a collection with the method that started it.** The method uses the
 list again before it waits for the thread:
@@ -236,8 +288,8 @@ Program.cs(25,9): warning ZERO028: Program.UsedBeforeWait uses list after
 Moving `t.Wait()` (or `await t`) before `list.Add(2)` fixes it, and the check sees that.
 
 **A parallel loop's body changes one that every thread reaches.** A `Parallel.For` body, or a
-parallel query's `Where` or `Select`, adds to, grows, removes from or allocates in the same arena or
-collection on every thread, outside a `lock`:
+parallel query's `Where` or `Select`, adds to, grows, removes from or allocates in the same arena
+or collection on every thread, outside a `lock`:
 
 ```csharp no-sample
 StrDict<int> names = StrDict<int>.Create(s_arena);
@@ -250,38 +302,104 @@ Program.cs(79,9): warning ZERO028: Program.AddsThroughStrDict the body
   -> Arena::AllocArray), on every thread at once. ...
 ```
 
-It follows the body into what it calls, `lib/` included: above, `StrDict` growing into its arena.
-Reading from every thread is fine, and so is each thread writing its own item in place
-(`list.Set(i, x)`, a span's `[i]`): that is the usual parallel loop, and isn't reported. The fix is
-an arena per part of the loop, as
+It follows the body into what it calls, the library included: above, `StrDict` growing into its
+arena. The fix is an arena per part of the loop, as
 [Give each thread its own arena](../concurrency/run-in-parallel.html#give-each-thread-its-own-arena)
 shows, or a `lock` around the change.
 
-Fibers, `Task.Run` and `async` code all run on the thread that started them, so they don't count.
-The check doesn't follow a delegate or an interface call, a static field only in the body's own
-code (a `[ThreadStatic]` one is each thread's own), nor a use in a method called after
-`Task.RunOnThread`. It takes any `lock` in both places to be the same lock, and doesn't count
-`Monitor.TryEnter` or `SemaphoreSlim` as one.
+What isn't reported:
+
+- **Reading from every thread**, and each thread writing its own item in place
+  (`list.Set(i, x)`, a span's `[i]`). That is the usual parallel loop.
+- **Fibers, `Task.Run` and `async` code**: they all run on the thread that started them.
+
+What the check doesn't follow:
+
+- a delegate or an interface call;
+- a static field, except in the body's own code (a `[ThreadStatic]` one is each thread's own);
+- a use in a method called after `Task.RunOnThread`.
+
+It takes any `lock` in both places to be the same lock, and doesn't count `Monitor.TryEnter` or
+`SemaphoreSlim` as one.
 
 ## The memory safety rules
 
-The C# compiler itself checks more than you may be used to. The samples, `lib/` and new projects
-compile under C# 15's updated memory safety rules: dereferencing a pointer needs an `unsafe` block,
-and so does calling a member marked `unsafe`, such as `Arena.Reset` or `ArenaList.AsSpan`. Those
-are errors, not warnings. [The memory safety rules](../../concepts/safety-rules.html) explains them
-and the errors you'll see. In F#, which has no `unsafe` block, the SDK warns (ZERO007) where a
-function calls an `unsafe` member without a `[<Safety "why">]` mark
+The C# compiler itself checks more than you may be used to. New projects compile under C# 15's
+updated memory safety rules: dereferencing a pointer needs an `unsafe` block, and so does calling
+a member marked `unsafe`, such as `Arena.Reset` or `ArenaList.AsSpan`. Those are errors, not
+warnings. [The memory safety rules](../../concepts/safety-rules.html) explains them and the errors
+you'll see.
+
+F# has no `unsafe` block, so the SDK warns instead (ZERO007) where a function calls an `unsafe`
+member without a `[<Safety "why">]` mark
 ([Say why an unsafe call is safe](../fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
 
-## In this repository
+## Checks that prove
+
+The warnings above look for patterns. [DotNetProve](../../concepts/glossary.html#dotnetprove), a
+separate tool, proves properties of a method for every input:
+
+- [NoEscape](prove-with-contracts.html#check-row-lifetimes-with-noescape) finds references that
+  might outlive an object scope.
+- [NoThrow](prove-with-contracts.html#check-for-exceptions-with-nothrow) checks that a method
+  throws no exception on valid inputs.
+
+Run both separately with DotNetProve; [State and prove contracts](prove-with-contracts.html) shows
+how.
+
+## Other ZERO messages
+
+Other `ZERO` codes are about the project file, native code and code generators. Some stop the
+build and some warn; each message names what to change. The page that explains each:
+
+| Code | What it is about | See |
+|---|---|---|
+| ZERO001 | `TargetFramework` or `TargetFrameworks` in a zero project | [Build errors](../../from-dotnet/port-a-dotnet-program.html#build-errors) |
+| ZERO002 | a library built with a newer SDK than the project's | [Share it as a package](../libraries/create-a-library.html#share-it-as-a-package) |
+| ZERO003 | an F# program with no entry point | [Write F#](../fsharp/write-fsharp.html) |
+| ZERO005 | an F# function a native library can't export | [Build a native library](../fsharp/write-fsharp.html#build-a-native-library) |
+| ZERO006 | F#: a `ref struct` state passed by `ref` to `Arena.Scratch` | [Use scratch memory](../memory/use-scratch-memory.html#the-smallest-example) |
+| ZERO007 | F#: an `unsafe` call with no `[<Safety>]` mark | [The memory safety rules](#the-memory-safety-rules) |
+| ZERO008 | a native library export that uses a struct from another assembly | [Call it from .NET](../libraries/build-a-native-library.html#call-it-from.net) |
+| ZERO010 | a C library to link that isn't found | [Where a library is found](../platforms/make-a-game-window.html#where-a-library-is-found) |
+| ZERO011 | a `ZeroLinkLibrary` file outside the project, which isn't packed | [Linking: ZeroLinkLibrary](../platforms/make-a-game-window.html#linking-zerolinklibrary) |
+| ZERO012, ZERO013 | a `[LibraryImport]` method that can't be made, or needs marshalling | [DllImport and LibraryImport](../platforms/call-c-libraries.html#dllimport-and-libraryimport) |
+| ZERO014 | a .NET SDK older than 10.0.400 | [Build errors](../../from-dotnet/port-a-dotnet-program.html#build-errors) |
+| ZERO015 | IL that isn't valid, such as F# boxing a span | [What's missing](../fsharp/write-fsharp.html#whats-missing) |
+| ZERO016 | a build for .NET that can't go ahead | [Build errors](../../from-dotnet/port-a-dotnet-program.html#build-errors) |
+| ZERO017 | a `[Comptime]` type whose static constructor still runs at startup | [Build tables at compile time](../libraries/build-tables-at-compile-time.html#let-the-compiler-compute-it) |
+| ZERO018 | `dotnet run` or `dotnet publish` with several targets and none picked | [One target at a time](../platforms/build-for-several-targets.html#one-target-at-a-time) |
+| ZERO019 | a member the JSON generator can't serialize | [Serialize JSON](../text/serialize-json.html#options) |
+| ZERO020 | a member or type the XML generator can't serialize | [Serialize XML](../text/serialize-xml.html#building-it) |
+| ZERO021 | a `ZeroNativeSource` with a target name that isn't one, or a missing file | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
+| ZERO022 | a struct layout the target's compiler can't lay out | [The imports](../platforms/make-a-game-window.html#the-imports) |
+| ZERO023 | a `ZeroRun` that isn't `board` or `qemu`, or `board` for a target other than the Pico 2; a `[Comptime]` check that could read only part of the program | [Install and watch it run](../platforms/build-for-microcontrollers.html#install-and-watch-it-run), [Build tables at compile time](../libraries/build-tables-at-compile-time.html) |
+| ZERO024 | an F# table that didn't fold at build time; a `[ThreadStatic]` field on .NET that stays each fiber's own | [In F#](../libraries/build-tables-at-compile-time.html#in-f), [What's different on .NET](../platforms/build-for-dotnet.html#whats-different-on.net) |
+| ZERO026 | an F# project's own package with C# generators, not marked as an analyzer | [In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) |
+| ZERO027 | also, for type shapes: a type the build can't write a shape for, or a shape used in the file that declares its type | [In F#](../libraries/walk-a-type-without-reflection.html#in-f) |
+| ZERO029 | a `ZeroNativeSource` `Feature` that names no feature switch | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
+| ZERO030 | `-r` or `RuntimeIdentifier` given: pick the target with `ZeroTarget` | [Build for another target](../../get-started/install-with-dotnet.html#build-for-another-target) |
+| ZERO031 | an F# feature switch getter that can be inlined | [Call a native source](../fsharp/write-fsharp.html#call-a-native-source) |
+| ZERO032 | `nint`/`nuint` passed by value to a C64 or X16 import | [The function's name](../libraries/write-c-and-assembly.html#the-functions-name) |
+| ZERO033 | a `Marshal.SizeOf` or `OffsetOf` query zero mode can't answer | [The imports](../platforms/make-a-game-window.html#the-imports) |
+
+A few numbers name more than one message: ZERO019 is also a `volatile` field on a target where
+it doesn't work yet, and ZERO022 also comes from naming a crash trace without the files it needs.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
 
 `lib/`, zerocore and the F# libraries get the same checks and more in CI, from `scripts/`. Each
 reads the IL, has a `--self-test` of cases it must and must not report, and an `allowed.txt` that
-says why each remaining report is fine. `no-alloc` checks handlers and `[NoAlloc]`/`[NoLock]`
-methods and writes the summaries ZERO027 reads (inside the library, `[AllocatesOnce]` marks a
-method that allocates only the first time, which it reports as "allocates on its first use");
-`static-stores` checks statics as ZERO025 does, and instance fields filled after construction;
-`thread-capture` is ZERO028's rules; `exclusivity` reports code that keeps a span into a
-collection while it calls code that may grow it. `tests/must-not-compile/` holds programs the
-compiler must refuse. For proving properties of code, rather than finding patterns in it, see
-[State and prove contracts](prove-with-contracts.html).
+says why each remaining report is fine.
+
+| Script | What it checks |
+|---|---|
+| `no-alloc` | handlers and `[NoAlloc]`/`[NoLock]` methods, and writes the summaries ZERO027 reads. Inside the library, `[AllocatesOnce]` marks a method that allocates only the first time, which it reports as "allocates on its first use". |
+| `static-stores` | statics, as ZERO025 does, and instance fields filled after construction |
+| `thread-capture` | ZERO028's rules |
+| `exclusivity` | code that keeps a span into a collection while it calls code that may grow it |
+
+`tests/must-not-compile/` holds programs the compiler must refuse. The samples and `lib/` compile
+under the same memory safety rules as new projects.
