@@ -44,13 +44,15 @@ main.prose pre code { font-size: 0.8125rem !important; line-height: 1.65 !import
    .code-frame palette, so define one for both themes. */
 main pre {
   --livedocs-code-foreground: #24292f;
-  --livedocs-code-comment: #6e7781;
+  --livedocs-code-comment: #59636e;
   --livedocs-code-function: #8250df;
   --livedocs-code-keyword: #cf222e;
   --livedocs-code-number: #0550ae;
   --livedocs-code-string: #0a3069;
   --livedocs-code-type: #953800;
 }
+/* FsLiveDocs's own frame sets Primer's #6e7781 for comments, 4.3 to 1 on its light background. */
+main pre.code-frame { --livedocs-code-comment: #59636e; }
 html[data-theme="dark"] main pre {
   --livedocs-code-foreground: #c9d1d9;
   --livedocs-code-comment: #8b949e;
@@ -75,6 +77,19 @@ html[data-theme="dark"] main pre {
 .language-csharp .hljs-meta,
 .language-c .hljs-title.function_ { color: var(--livedocs-code-function); }
 .language-csharp .hljs-subst { color: var(--livedocs-code-foreground); }
+/* Prism, which FsLiveDocs loads, colours JavaScript, HTML and CSS blocks with a theme made for a
+   dark background: on the light one its punctuation had a contrast of 1.5 to 1. Give its tokens
+   the palette above in both themes. */
+main pre .token { color: var(--livedocs-code-foreground); }
+main pre .token:is(.comment, .prolog, .doctype, .cdata) { color: var(--livedocs-code-comment); font-style: italic; }
+main pre .token:is(.keyword, .atrule, .important, .tag, .deleted) { color: var(--livedocs-code-keyword); }
+main pre .token:is(.string, .char, .attr-value, .regex, .template-string, .inserted) { color: var(--livedocs-code-string); }
+main pre .token:is(.number, .boolean, .constant, .symbol) { color: var(--livedocs-code-number); }
+main pre .token:is(.function, .selector) { color: var(--livedocs-code-function); }
+main pre .token:is(.class-name, .builtin, .attr-name, .property) { color: var(--livedocs-code-type); }
+main pre .token:is(.punctuation, .operator, .parameter, .variable, .interpolation, .namespace, .entity, .url) {
+  color: var(--livedocs-code-foreground); opacity: 1;
+}
 
 /* Reference pages: a member's signature sits close to the text that explains it. */
 main.prose h3 + pre { margin-top: .5rem; }
