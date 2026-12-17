@@ -170,8 +170,8 @@ The same text can mean four things. Typed into the box at the top, it adds a tas
 an existing title, it renames the task, unless it is empty, which deletes it. Too long, or
 empty in the box at the top, it is refused.
 
-That decision is one method in `Rules.cs`, and it is the part that the page and the server
-share:
+That decision is one method in `Rules.cs` (`Rules.fs` in the F# version), and it is the part
+that the page and the server share:
 
 <!-- sample: web/TodoMvc/Rules.cs title-rule -->
 ```csharp
@@ -201,11 +201,11 @@ let validTitle length =
         length <= 0 || length > MaxTitle || Contract.Result<bool>())
     length > 0 && length <= MaxTitle
 
-let titleChange editing (title: string) =
-    if editing && title.Length = 0 then Delete
-    elif not (validTitle title.Length) || title.Contains('\000') then Reject
-    elif editing then Rename title
-    else Add title
+let titleAction editing length =
+    if editing && length = 0 then DeleteTitle
+    elif not (validTitle length) then RejectTitle
+    elif editing then RenameTitle
+    else AddTitle
 ```
 
 <div class="lang-text" data-lang="csharp">
@@ -220,14 +220,14 @@ In the page, the list's own class calls the rule and turns the answer into an HT
 
 <div class="lang-text" data-lang="fsharp">
 
-In the F# version the shared part is `validTitle`, the length check. Its two
-`Contract.Ensures` calls say what the answer must be for every possible length, and the
-prover checks the code against them ([Check it](#check-it), below). In a normal build those
-calls are left out, so they cost nothing.
+`titleAction` is the decision. It needs only the length of the trimmed text, so the server,
+which has a string, and the page, which has a span, both call it. `validTitle` is the
+length check inside it. Its two `Contract.Ensures` calls say what the answer must be for
+every possible length, and the prover checks the code against them
+([Check it](#check-it), below). In a normal build those calls are left out, so they cost
+nothing.
 
-The server decides with `titleChange`, which calls `validTitle` on the string it received.
-The page has the input as a span, not a string, so its class calls `validTitle` itself and
-makes the same decision in its own `Change`:
+In the page, the list's own class calls the rule and turns the answer into an HTTP request:
 
 </div>
 
@@ -268,9 +268,11 @@ member this.Change(input: ReadOnlySpan<char>, row) =
         false
     else
         let text = input.Trim()
-        if text.IsEmpty && row <> -1 then this.Delete row
-        elif not (validTitle text.Length) then false
-        else send (if row < 0 then HttpMethod.Post else HttpMethod.Put) row text
+        match titleAction (row <> -1) text.Length with
+        | DeleteTitle -> this.Delete row
+        | RejectTitle -> false
+        | RenameTitle -> send HttpMethod.Put row text
+        | AddTitle -> send HttpMethod.Post row text
 ```
 
 An edit that leaves the title as it was sends nothing. A refused edit sends nothing either,
