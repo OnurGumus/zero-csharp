@@ -6,6 +6,9 @@
 // Compiled with clang for x86_64-pc-windows-msvc or aarch64-pc-windows-msvc.
 
 #include "efi.h"
+#if defined(__x86_64__)
+#include "tsc.h"
+#endif
 
 Handle efi_image;
 SystemTable *efi_system;
@@ -603,9 +606,7 @@ static u64 counter_frequency(void)
     static u64 frequency;
     if (frequency == 0) {
 #if defined(__x86_64__)
-        u64 start = counter();
-        efi_system->boot_services->stall(20000);
-        frequency = (counter() - start) * 50;
+        frequency = calibrate_tsc(counter, efi_system->boot_services->stall);
 #else
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
 #endif
