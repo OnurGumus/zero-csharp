@@ -158,8 +158,10 @@ Only the scopes' objects freed: True
 ```
 
 A thousand rounds left nothing on the heap, the arena never needed a second block, and the `int`
-made before the scopes still holds 42. In zero mode, `GC.GetTotalAllocatedBytes()` counts the
-memory that is never freed, which is why it measures this.
+made before the scopes still holds 42. In zero mode, `GC.GetTotalAllocatedBytes()` counts every
+byte allocated on the heap so far, outside arenas. So a loop that leaves it unchanged allocated
+nothing there. A count that rises is not always a leak: it also counts the few buffers the
+library frees, such as the array a `List<T>` leaves behind when it grows.
 
 What to know about object scopes:
 
@@ -346,7 +348,7 @@ write.
                                         scratch.Text() ... ToArenaString(arena)
   OutOfMemoryException                  null or false from an arena, or the
                                         exception with throwOnOutOfMemory
-  GC.GetTotalAllocatedBytes()           the bytes never freed (in zero mode)
+  GC.GetTotalAllocatedBytes()           bytes allocated outside arenas so far
 ```
 
 `OpenScope` and `throwOnOutOfMemory` are in the advanced part below. [Strings without a
