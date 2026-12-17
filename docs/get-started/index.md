@@ -15,31 +15,37 @@ fits what that machine offers.
 A program built this way is called a *zero-mode* program. These pages take you from nothing to
 one of your own. You need to know how to write a loop and call a function in C# or F#.
 
-## The one thing that works differently
+## The biggest difference
 
 An ordinary .NET program has a garbage collector: memory your program no longer uses is freed
-for you. A zero-mode program has none. **What `new` makes stays until the program ends**,
-unless you made it inside an arena that you then free.
+for you. A zero-mode program has none. **What your program allocates stays until the program
+ends**: objects made with `new`, and also the strings that `Console.ReadLine()`, `+` or
+`$"..."` make. The exception is memory taken from an arena, a block of memory that frees
+everything in it at once.
 
-Things your program makes once and keeps until the end cost nothing extra. It matters when something is made again
-and again, in a loop. In one test (with SDK 0.17.0), a program that read a million lines with
+Things your program makes once and keeps until the end cost nothing extra. It matters when
+something is made again and again, in a loop. In one test (with SDK 0.17.0), a program that read a million lines with
 `Console.ReadLine()` made a million strings and kept them all: it needed 274 MB. The same task
 written to read each line into one reused buffer needed 1.7 MB.
 
 So the habits to learn are these: reuse a buffer where you can, copy out only what you need to
-keep, and free a whole batch of objects at once when you're done with them (an
-[arena](../concepts/memory.html) does that). The tutorial teaches them one step at a time.
+keep, and free a whole batch of objects at once when you're done with them (with an
+[arena](../concepts/memory.html)). The tutorial teaches them one step at a time.
+
+Two more things differ: `catch` blocks don't run (a `throw` ends the program, unless
+[`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it), and there is no
+reflection. [Zero mode](../concepts/zero-mode.html) shows what changes and what you keep.
 
 ## Your path
 
-You need the .NET SDK 10.0.400 or newer (a .NET 11 SDK works too) on Linux, Windows x64 or a
-Mac with Apple Silicon. Windows on arm64 runs the programs but can't build them yet.
+You need the .NET SDK 10.0.400 or newer (a .NET 11 SDK works too) on Linux (x64 or arm64),
+Windows x64 or a Mac with Apple Silicon. Windows on arm64 runs the programs but can't build them yet.
 
 1. **[Make your first program](install-with-dotnet.html).** Install the templates, build a
    program, change it and run the built file on its own, with no .NET.
 2. **[Build the quiz](../tutorial/index.html).** A five-step tutorial: a quiz that reads
    answers into one buffer and remembers only the mistakes.
-3. **Then go where you need to:** [Coming from .NET](../from-dotnet/index.html) if you're
+3. **Then go where you need to:** [From .NET](../from-dotnet/index.html) if you're
    moving existing code, [Memory without a GC](../concepts/memory.html) for the full picture,
    or the [task guides](../how-to/index.html) for a particular job.
 

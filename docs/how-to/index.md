@@ -158,6 +158,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Platforms](platforms/index.html)
 
+- [Build for another target](platforms/build-for-another-target.html): `ZeroTarget` builds the same
+  project for Windows, WebAssembly, the C64 and the rest, and the tools some targets download.
 - [Build for several targets](platforms/build-for-several-targets.html): `ZeroTargets` builds Linux, Windows,
   the C64 and .NET from one `dotnet build`, compiling once for the native ones; one package for zero
   and .NET programs.
@@ -177,6 +179,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   programs (not MAUI apps) run through adb or `xcrun simctl`, built on any machine.
 - [Call C libraries](platforms/call-c-libraries.html): `[DllImport]` and `[LibraryImport]` bound when
   linking, with no marshalling; linking a library, and macOS's C functions.
+- [Build from the repository](platforms/build-from-the-repository.html): a clone of the repository and
+  its scripts, for DOS and RISC-V or for working on zero-csharp itself.
 
 ## [Retro machines](retro/index.html)
 
@@ -208,3 +212,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   time that print, hash or hand any value to a visitor of your own, in C# and F#.
 - [Build tables at compile time](libraries/build-tables-at-compile-time.html): lookup tables in the
   program's data instead of built at startup, `[Comptime]` and ZERO017, and tables in F#.
+
+## Tools
+
+- [Write programs with Claude Code](write-with-claude-code.html): a plugin that teaches an AI
+  assistant the rules of zero mode, the targets' commands and which page to read first.

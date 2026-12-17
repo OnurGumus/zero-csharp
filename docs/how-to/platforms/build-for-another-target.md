@@ -12,7 +12,9 @@ and the same source builds for it. A few targets need more on the machine you bu
 as Docker on a Mac ([Targets that download tools](#targets-that-download-tools)).
 
 In the project's folder, name the target on the command line. Each target you name gets its
-own folder under `bin/Debug/zero03/`, so programs for several targets sit side by side:
+own folder under `bin/Debug/zero03/`, so programs for several targets sit side by side. The
+`wasm` and `c64` lines download tools on their first build, and on a Mac they need Docker
+running ([below](#targets-that-download-tools)):
 
 ```bash
 dotnet build -p:ZeroTarget=win-x64        # bin/Debug/zero03/win-x64/Hello.exe
@@ -36,13 +38,13 @@ macOS, with the .NET SDK 11.0.100 or newer.
 
 | `ZeroTarget` | Makes | More |
 |---|---|---|
-| `linux-x64`, `linux-arm64` | a Linux program, needing only the C library | [Targets](../../concepts/targets.html#native-linux) |
-| `osx-arm64` | a macOS program for Apple Silicon, macOS 12 or newer; no Mac or Xcode needed to build it | [Call C libraries](call-c-libraries.html#macoss-c-library) |
+| `linux-x64`, `linux-arm64` | a Linux program, needing only the C library (glibc, not musl) | [Targets](../../concepts/targets.html#native-linux) |
+| `osx-arm64` | a macOS program for Apple Silicon, macOS 12 or newer; no Mac or Xcode needed to build it | [Targets](../../concepts/targets.html#macos-on-apple-silicon) |
 | `win-x64`, `win-arm64` | a Windows program | [Targets](../../concepts/targets.html#windows-x64-and-arm64) |
 | `iossimulator-arm64`, `android-arm64` | a command-line program for the iOS simulator or Android | [Build for Android and the iOS simulator](build-for-android-and-ios.html) |
 | `uefi-x64`, `uefi-arm64` | a program the machine's firmware starts, with no operating system | [Build for UEFI](build-for-uefi.html) |
-| `wasm` | a WebAssembly module, for a [WASI](../../concepts/glossary.html#wasi) runtime such as wasmtime, or a web page | [Build for WebAssembly](../web/build-for-webassembly.html) |
-| `c64`, `cx16` | a program for the Commodore 64 or the Commander X16 | [Build for the Commodore 64](../retro/build-for-c64.html), [Build for the Commander X16](../retro/build-for-cx16.html) |
+| `wasm` | a WebAssembly module, for a [WASI](../../concepts/glossary.html#wasi) runtime such as wasmtime, or, with `ZeroWasmModule=page`, for a web page | [Build for WebAssembly](../web/build-for-webassembly.html) |
+| `c64`, `cx16` | a program for the Commodore 64, or the Commander X16 (community-maintained) | [Build for the Commodore 64](../retro/build-for-c64.html), [Build for the Commander X16](../retro/build-for-cx16.html) |
 | `pico2`, `r4` | a program for the Raspberry Pi Pico 2 (in QEMU or on the real board) or the Arduino Uno R4 (in QEMU only); `dotnet run` runs it in QEMU, an emulator you install yourself | [Build for microcontrollers](build-for-microcontrollers.html) |
 | `dotnet` | an ordinary .NET program, run by .NET's runtime | [Build for .NET](build-for-dotnet.html) |
 
@@ -69,22 +71,22 @@ program: the WASI SDK (a C compiler and C library for WASI) for `wasm`, [llvm-mo
 `pico2` and `r4`. Running a `wasm` program with `dotnet run` also downloads wasmtime.
 
 The first build for such a target downloads the tools it needs, from Microsoft's experimental
-.NET package feed (NativeAOT-LLVM) and the other tools' own releases. That can be several
-hundred megabytes, the most on Windows, and more once unpacked. Each tool is checked against
-the hash the SDK names. The tools go in a cache that every project shares, and an SDK update
-that pins a newer version of a tool downloads it beside the old one, which stays until you
-delete it:
+.NET package feed (NativeAOT-LLVM) and the other tools' own releases. That is from about 140 MB
+(`c64` on Linux) to about 700 MB (`wasm`, `pico2` or `r4` on Windows), and more once unpacked.
+Each tool is checked against the hash the SDK names. The tools go in a cache that every
+project shares, and an SDK update that pins a newer version of a tool downloads it beside the
+old one, which stays until you delete it:
 
 | System | Cache folder |
 |---|---|
 | any | the folder in `ZERO_TOOLS_CACHE`, when it is set |
-| Linux, macOS | otherwise `~/.cache/zerocsharp/tools` (or `$XDG_CACHE_HOME/zerocsharp/tools`) |
+| Linux, macOS | otherwise `$XDG_CACHE_HOME/zerocsharp/tools` when `XDG_CACHE_HOME` is set, else `~/.cache/zerocsharp/tools` |
 | Windows | otherwise `%LOCALAPPDATA%\ZeroCSharp\tools` |
 
-- **On a Mac, Docker has to be running.** Microsoft publishes no NativeAOT-LLVM for Apple
-  Silicon, so the build runs its Linux version in a container, and for `pico2` and `r4` Arm's
-  toolchain too. The first time, Docker also pulls the `ubuntu:24.04` image they run in. Docker Desktop works, and so
-  do free alternatives such as [Colima](https://github.com/abiosoft/colima)
-  (`brew install colima docker`, then `colima start`) or Podman with a `docker` link. The
-  project, the NuGet package cache and the tools cache must be in folders the container can
-  mount.
+**On a Mac, Docker has to be running.** Microsoft publishes no NativeAOT-LLVM for Apple
+Silicon, so the build runs its Linux version in a container, and for `pico2` and `r4` Arm's
+toolchain too. The first time, Docker also pulls the `ubuntu:24.04` image they run in, by
+its tag, with no hash check. Docker Desktop works, and so do free alternatives such as
+[Colima](https://github.com/abiosoft/colima) (`brew install colima docker`, then
+`colima start`) or Podman with a `docker` link. The project, the NuGet package cache and the
+tools cache must be in folders the container can mount.

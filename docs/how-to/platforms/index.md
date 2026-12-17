@@ -5,6 +5,9 @@ index: 10
 
 # Platforms
 
+- [Build for another target](build-for-another-target.html): `ZeroTarget` builds the same project
+  for Windows, WebAssembly, the C64 and the rest; which machines build which targets, and the tools
+  some targets download.
 - [Build for several targets](build-for-several-targets.html): `ZeroTargets` builds Linux, Windows,
   the C64 and .NET from one `dotnet build`, compiling once for the native ones; one package for zero
   and .NET programs.
@@ -24,3 +27,5 @@ index: 10
   (not MAUI apps) run through adb or `xcrun simctl`, built on any machine.
 - [Call C libraries](call-c-libraries.html): `[DllImport]` and `[LibraryImport]` bound when linking,
   with no marshalling; linking a library, and macOS's C functions.
+- [Build from the repository](build-from-the-repository.html): a clone of the repository and its
+  scripts, for DOS and RISC-V or for working on zero-csharp itself.

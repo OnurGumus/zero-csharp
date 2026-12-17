@@ -12,7 +12,7 @@ from NuGet, .NET's package site.
 ```text
  1. check the .NET SDK         dotnet --version
  2. make a project             dotnet new install ZeroCSharp.Templates
-                               dotnet new zero -o Hello
+                               dotnet new zero -o Hello   (F#: -lang F#)
                                cd Hello
  3. run it                     dotnet run
  4. read it and change it      one line of Program.cs (or Program.fs)
@@ -23,9 +23,8 @@ from NuGet, .NET's package site.
 
 ## 1. Check the .NET SDK
 
-You need the **.NET SDK, version 10.0.400 or newer** (a .NET 11 SDK works too), on Linux (x64,
-or arm64 with a kernel using 4 KB memory pages, which `getconf PAGESIZE` shows as 4096),
-Windows (x64) or a Mac with Apple Silicon. Check the version:
+You need the **.NET SDK, version 10.0.400 or newer** (a .NET 11 SDK works too), on Linux (x64
+or arm64), Windows (x64) or a Mac with Apple Silicon. Check the version:
 
 ```bash
 dotnet --version
@@ -36,9 +35,11 @@ If it prints 10.0.4xx or higher, go on to step 2.
 If `dotnet` isn't found, install the SDK from [Microsoft's download
 page](https://dotnet.microsoft.com/download) first.
 
-**If it prints 10.0.1xx**, you likely have your Linux distribution's own `dotnet` package
-(`apt install dotnet-sdk-10.0` on Ubuntu, and Fedora's and RHEL's), the older 10.0.1xx line. With them the build stops with error
-`ZERO014`. Install Microsoft's SDK beside it and put it first on `PATH`:
+**If it prints anything older than 10.0.400**, the build stops with error `ZERO014`. On
+Windows or macOS, install the current .NET 10 SDK from the download page above. On Linux it is
+usually the distribution's own package (Ubuntu's `apt install dotnet-sdk-10.0`, or Fedora's or
+RHEL's), which is the older 10.0.1xx line; install Microsoft's SDK beside it and put it first
+on `PATH`:
 
 ```bash
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
@@ -74,13 +75,16 @@ dotnet run
 ```
 
 The first run downloads [the Zero C# SDK](../concepts/glossary.html#the-sdk) (the
-`ZeroCSharp.Sdk` package) and its compiler, bflat, from NuGet, somewhat under 100 MB, so it
-takes longer than the next ones. The program asks for your name and greets you:
+`ZeroCSharp.Sdk` package) and its compiler, bflat, from NuGet, about 100 MB, so it takes
+longer than the next ones. The program asks for your name and greets you:
 
 ```text
 What's your name? Ann
 Hello, Ann!
 ```
+
+On Linux arm64, the program needs a kernel with 4 KB memory pages (`getconf PAGESIZE` prints
+4096); on a kernel with 16 KB or 64 KB pages it doesn't start.
 
 ## 4. Read it and change it
 
@@ -127,7 +131,7 @@ Out.Line "!"
 <div class="lang-text" data-lang="csharp">
 
 In .NET you'd write `string? name = Console.ReadLine();`. That makes a new string, and in zero
-mode [nothing frees it](index.html#the-one-thing-that-works-differently). Once is fine; in a
+mode [nothing frees it](index.html#the-biggest-difference). Once is fine; in a
 loop it adds up. So the template shows the zero-mode habit instead:
 
 - `stackalloc char[64]` makes room for 64 characters on the stack, the memory a method gets
@@ -135,7 +139,8 @@ loop it adds up. So the template shows the zero-mode habit instead:
   program does.
 - `Span<char>` is a view of that room: a [span](../concepts/glossary.html#span) points at
   characters that live somewhere else, so reading into it makes no new string.
-- `In.ReadLine(buffer)` reads a line into the room and returns the line's length, or `-1`
+- `In.ReadLine(buffer)` reads a line into the room (`In` is the library's input class,
+  [Out and In](../concepts/glossary.html#out-and-in)) and returns the line's length, or `-1`
   when there is no more input. A line longer than 64 characters still returns its full
   length; the buffer keeps its first 64, and the rest is skipped.
 - The `switch` picks what to greet: `world` for an empty line or no input (`<= 0`), all 64
@@ -146,7 +151,7 @@ loop it adds up. So the template shows the zero-mode habit instead:
 <div class="lang-text" data-lang="fsharp">
 
 In .NET you'd write `let name = Console.ReadLine()`. That makes a new string, and in zero mode
-[nothing frees it](index.html#the-one-thing-that-works-differently). Once is fine; in a loop it
+[nothing frees it](index.html#the-biggest-difference). Once is fine; in a loop it
 adds up. So the template shows the zero-mode habit instead:
 
 - `Array.zeroCreate<char> 64` makes room for 64 characters. Like any array or object, it stays
@@ -186,9 +191,9 @@ Welcome, Ann!
 .\bin\Debug\zero03\Hello.exe          # Windows PowerShell
 ```
 
-That one file is the whole program. The other files in the folder (`Hello.dll`, `Hello.map`,
-and `Hello.pdb` on Windows) are by-products of the build, for error messages, crash traces
-and the debugger; the program doesn't need them.
+That one file is the whole program. The other files in the folder are by-products of the
+build: `Hello.dll` from the compiler's check, `Hello.map` for naming functions in crash traces,
+and on Windows `Hello.pdb` for the debugger. The program doesn't need them.
 
 This is a Debug build, made for finding mistakes, so it's bigger and slower than it needs to
 be. To share a program, make the Release build:
@@ -200,9 +205,9 @@ dotnet publish                        # bin/Release/zero03/publish/Hello
 Copy that file to another computer with the same operating system and processor, and it runs
 there with no .NET installed, using only the system's own libraries. A few limits apply:
 macOS 12 or newer, a Linux with glibc (not musl, as on Alpine), and on Linux arm64 a kernel
-with 4 KB memory pages. On a Mac, a copy that arrives by download, AirDrop or mail is
-quarantined and blocked; `xattr -d com.apple.quarantine Hello` lets it run.
-[Targets](../concepts/targets.html) has the details for each system, and
+with 4 KB memory pages ([Targets](../concepts/targets.html) has the details for each
+system). On a Mac, a copy that arrives by download, AirDrop or mail is quarantined and
+blocked; `xattr -d com.apple.quarantine Hello` lets it run.
 [How a project builds](../concepts/how-a-project-builds.html#debug-and-release) explains
 Debug and Release.
 
