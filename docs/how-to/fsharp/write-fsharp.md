@@ -5,10 +5,18 @@ index: 1
 
 # Write a program in F#
 
-A zero project can be written in F#. It's an `.fsproj` with the same SDK, and builds the same kind of
-small native program, for the same targets. Records, unions, pattern matching, closures, lists,
-`seq { }`, `Map`, `Set`, `decimal` and `printf` work. The program has no .NET runtime and no garbage collector,
-the same as a C# zero program.
+You know F#, and you want a small native program out of it: one file that starts at once, runs
+with no .NET runtime installed, and builds for Windows, Linux, macOS, WebAssembly or a Commodore 64
+from the same source. ZeroCSharp.Sdk does that for an `.fsproj`, as it does for a C# project. The
+result is a [zero-mode](../../concepts/glossary.html#zero-mode) program: no .NET runtime, no JIT,
+no reflection and no garbage collector.
+
+Most F# works as you know it: records, unions, pattern matching, closures, lists, `seq { }`, `Map`,
+`Set`, `decimal`, `printf`, computation expressions, `task`, `async` and `MailboxProcessor`. What
+differs comes from the missing garbage collector, and [Memory without a
+GC](../../concepts/memory.html) explains that for C# and F# alike. This page shows a first program,
+then what works as in ordinary F#, then what is different here and why, and ends with
+[a table of what isn't supported](#what-isnt-supported) and what the build says for each.
 
 This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)).
 Its code comes from the SDK's tests, which build each program and check what it prints against
@@ -17,17 +25,22 @@ Its code comes from the SDK's tests, which build each program and check what it 
 
 **First F# program?** Make the project, run the greeting below, then
 [build the quiz in F#](../../tutorial/print-questions.html?lang=fsharp).
-If you're porting a program, start with [what's missing](#whats-missing)
-and [which allocations survive a loop](#watch-the-memory).
+If you're porting a program, start with [what isn't supported](#what-isnt-supported)
+and [where F# values go](#watch-the-memory).
 
-## Make a project
+<a id="make-a-project"></a>
+<a id="write-the-program"></a>
 
-The templates make F# projects with `-lang F#`:
+## A first program
+
+Make a project with the template and `-lang F#`. `zerolib` makes a library instead:
 
 ```bash
 dotnet new zero -lang F# -o Hello
 dotnet new zerolib -lang F# -o Shapes
 ```
+
+The project file names the SDK in its first line, and otherwise looks like any F# project:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.25.0">
@@ -40,23 +53,7 @@ dotnet new zerolib -lang F# -o Shapes
 </Project>
 ```
 
-Build and run it as a C# zero project: `dotnet build`, `dotnet run`, `dotnet publish`, and
-`-p:ZeroTarget=win-x64` (or `linux-arm64`, `osx-arm64`, `c64`, any other
-[target](../../concepts/targets.html)) for another target. `ZeroTargets` builds several at once
-([Build for several targets](../platforms/build-for-several-targets.html)), and `ZeroTarget=dotnet` builds an F#
-program or library for .NET's own runtime ([Build for .NET](../platforms/build-for-dotnet.html)). The F# compiler is the
-one in your .NET SDK; the project compiles against the package's own small FSharp.Core, not the
-NuGet one.
-
-For [WebAssembly](../web/build-for-webassembly.html), run either of the programs below
-with `dotnet run -p:ZeroTarget=wasm`. Wasmtime runs the module and passes on the program's
-exit code. For a [web component](../web/make-web-components.html#custom-elements-in-c-or-f),
-also set `ZeroWasmModule` to `page` and use `dotnet build`. To let the page call your F#
-functions after `main` returns, use SDK 0.25.0 or later.
-
-## Write the program
-
-Top-level code is the program, as in a script:
+Top-level code is the program, as in a script. Put this in `Program.fs`:
 
 <!-- sample: sdk/test/fixtures/fstoplevel/Program.fs file -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
@@ -64,6 +61,16 @@ let greet name = "Hello, " + name + "!"
 
 Out.Line(greet "top-level F#")
 ```
+
+`dotnet run` builds a native program and runs it:
+
+```text
+Hello, top-level F#!
+```
+
+`Out.Line` is the library's way to write a line, like `printfn "%s"` or `Console.WriteLine`
+without making a string for the line ([Out and In](../../concepts/glossary.html#out-and-in)).
+`printfn` works too ([below](#print-with-printf)).
 
 Or mark a function `[<EntryPoint>]`, which gets the arguments and returns the exit code. Types and
 functions from earlier files in the project work as usual:
@@ -114,10 +121,38 @@ let main argv =
     7
 ```
 
+`dotnet run -- a b` prints this, and the program exits with 7:
+
+```text
+args: 2
+sum: 100
+records equal
+area: 7
+F# zero
+```
+
 `Out`, `In`, `File` and the rest of the library are there, as in C#. Records and unions compare and
 hash by their contents, as in .NET.
 
-## Print with printf
+### Build and run it elsewhere
+
+Build and run it as a C# zero project: `dotnet build`, `dotnet run`, `dotnet publish`. One
+property picks the [target](../../concepts/targets.html):
+
+| To build for | Add |
+|---|---|
+| Another system | `-p:ZeroTarget=win-x64` (or `linux-arm64`, `osx-arm64`, `c64`, any other target) |
+| Several targets at once | `ZeroTargets` ([Build for several targets](../platforms/build-for-several-targets.html)) |
+| .NET's own runtime, as a program or a library | `ZeroTarget=dotnet` ([Build for .NET](../platforms/build-for-dotnet.html)) |
+| [WebAssembly](../web/build-for-webassembly.html) | `dotnet run -p:ZeroTarget=wasm`: Wasmtime runs the module and passes on the program's exit code. Either program above works |
+| A [web component](../web/make-web-components.html#custom-elements-in-c-or-f) | `ZeroWasmModule` set to `page`, and `dotnet build`. To let the page call your F# functions after `main` returns, use SDK 0.25.0 or later |
+
+The F# compiler is the one in your .NET SDK. The project compiles against the package's own small
+FSharp.Core, not the NuGet one.
+
+## What works as in ordinary F#
+
+### Print with printf
 
 `printf`, `printfn`, `eprintfn`, `sprintf`, `failwithf` and interpolated strings work, with widths,
 flags and precision:
@@ -136,8 +171,20 @@ printfn "%s" s
 printfn $"interpolated {n} and %d{n * 2} and {name}"
 ```
 
-`%A` isn't there: it shows a value by reflection, which zero mode doesn't have, and the compiler
-refuses it. `%O` calls `ToString`.
+It prints what .NET's F# prints:
+
+```text
+Hello, zero! 42
+   42|42   |00042|+42|ff|FF|10|101
+-7 ffffffff 3000000000
+3.141590 2.50 1.234568e+004 0.0001 1e+20
+z true 3 2.5
+a--7
+interpolated 42 and 84 and zero
+```
+
+`%O` calls `ToString`. `%A` isn't there: it shows a value by reflection, which zero mode doesn't
+have, and the compiler refuses it (error FS0741).
 
 A function that takes a format and passes it on must be `inline`, as printf's own functions are.
 The compiler then works out the arguments at each call:
@@ -153,43 +200,14 @@ let inline log format =
 log "%d items, %s" 3 "ok"
 ```
 
-### What printf leaves behind
-
-Formatting a line takes memory: the values boxed, the pieces of text, the line itself. In .NET the
-garbage collector frees it after the call. Zero mode has none, so printf does that work in the
-thread's scratch arena and frees it all as the call returns:
-
 ```text
-printfn "%d + %d" a b
-  call site (heap)       format object + closures     about 100 bytes, kept
-  printf (scratch)       boxes, digits, the line      freed on return
-  Out's buffer           the line's bytes             written out
+length 4
+log: 3 items, ok
 ```
 
-The heap keeps only what the F# compiler makes where printf is called: 40 bytes with no values,
-about 100 with up to three, 200 with four and 600 with eight (a closure per value from the fourth
-on). Building the line as a string, as .NET does, would leave about 2 KB. `sprintf`'s string is copied out of the scratch arena, so it lives
-on the heap for good, as you'd expect. `Console.Write` leaves nothing at all, for a loop that prints
-for hours.
+What a printf call leaves in memory is under [What printf leaves behind](#what-printf-leaves-behind).
 
-A string you mean to keep for a while can go in an arena of yours, which frees it with everything
-else it holds. `Arena.Sprintf` formats as `sprintf` does, into the arena. It's F#'s
-`Str.Format(arena, $"...")`, whose C# interpolated string handler F# can't use:
-
-<!-- sample: sdk/test/fixtures/fsprintf-scope/Program.fs arena-sprintf -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// A string to keep: made in an arena of yours, which frees it with the
-// rest of what it holds, rather than on the heap for good.
-let keep = Arena.Create(4096un)
-let s = keep.Sprintf "%d + %d = %d" 2 3 5
-printfn "%s (%d characters, in the arena)" s s.Length
-```
-
-A value's own `ToString`, for `%O`, `%s` or a `{x}` hole, is your code, so printf runs it outside
-the scratch arena: what it makes goes where it would have without printf, and a `ToString` that
-keeps a cached string keeps a good one.
-
-## Use lists, sequences, maps and sets
+### Use lists, sequences, maps and sets
 
 The `List`, `Array`, `Seq`, `Map`, `Set` and `String` modules have FSharp.Core's functions, with the
 same results. Arrays and strings are sequences too:
@@ -212,6 +230,12 @@ printfn "%s" (String.concat ", " (Map.keys byName))
 match Map.tryFind "pear" byName with
 | Some pear -> printfn "pears: %d" pear.Qty
 | None -> printfn "no pears"
+```
+
+```text
+2 in stock, worth 8.00
+apple, pear, plum
+pears: 4
 ```
 
 Sequence expressions work, lazily, with `yield!`, loops, `use` and `try ... finally`. So do list and
@@ -244,11 +268,14 @@ let numbers = seq {
         printfn "finally" }
 ```
 
+Reading `numbers` to the end gives 1 to 8, and prints `finally` and then `dispose r` as the
+sequence ends. `countdown 3` gives 3, 2, 1.
+
 `ResizeArray` is .NET's `List<T>`, as in FSharp.Core, and `Dictionary` and `HashSet` come from
 `System.Collections.Generic`. From SDK 0.22.0 on, `list.[i]` reads a list's item too, with
 FSharp.Core's errors for an index out of range.
 
-## Read and write JSON with Thoth.Json
+### Read and write JSON with Thoth.Json
 
 C#'s `JsonSerializer` gets its code from a source generator that reads C# `[JsonSerializable]`
 contexts. An F# project can run source generators (from SDK 0.22.0 on; see
@@ -256,8 +283,8 @@ contexts. An F# project can run source generators (from SDK 0.22.0 on; see
 that one never sees F# types, so it has nothing to work on. F# programs use
 [Thoth.Json](https://thoth-org.github.io/Thoth.Json/) instead: decoders and encoders written as
 ordinary functions, with no reflection. `Thoth.Json.dll` comes with the SDK, made from Thoth's own
-source (`fsharp/thoth/`), and a program refers to it as to the packages Thoth.Json.Core and
-Thoth.Json.System.Text.Json, so the same code builds on .NET with those:
+source. A program refers to it as to the packages Thoth.Json.Core and Thoth.Json.System.Text.Json,
+so the same code builds on .NET with those:
 
 <!-- sample: sdk/test/fixtures/fsthoth/Program.fs types -->
 ```fsharp
@@ -299,18 +326,20 @@ Expecting an object with a field named `y` but instead got:
 ```
 
 `Encode.toString 0 (encodePoint p)` writes `{"x":1,"y":2}`; `Encode.toString 2` indents. Decoding
-runs on lib's `JsonDocument`, and encoding writes with its `Utf8JsonWriter`.
+runs on the library's `JsonDocument`, and encoding writes with its `Utf8JsonWriter`.
 
 Use `Codec.guid`, `Codec.datetimeOffset` and `Codec.timespan` to read and write those values.
 `Decode.datetimeUtc` converts a timestamp to UTC. `Decode.datetimeLocal` follows
 [`DateTime.TryParse`](../system/work-with-dates-and-times.html#read-a-date-from-text).
 
-Zero mode leaves out `Uri`, `bigint` and enum codecs. `Decoder<'T>` is an interface over lib's `JsonElement` alone,
-where Thoth's is generic over each backend's JSON type: a call to a generic method through an
-interface needs run-time support zero mode doesn't have. A program that only uses Thoth's functions
-doesn't notice.
+Where it differs from Thoth on .NET:
 
-## Write computation expressions
+- There are no `Uri`, `bigint` or enum codecs.
+- `Decoder<'T>` is an interface over the library's `JsonElement` alone, where Thoth's is generic
+  over each backend's JSON type: a call to a generic method through an interface needs run-time
+  support zero mode doesn't have. A program that only uses Thoth's functions doesn't notice.
+
+### Write computation expressions
 
 Builders you write work as in .NET: `let!`, `and!`, `return`, `yield`, `for`, `while`, `use`,
 `try ... finally` and custom operations become calls to your builder's methods, with no reflection:
@@ -338,15 +367,15 @@ let addDigits a b = option {
 expression to `Bind` as a closure, an object like any other: in a loop that runs for long, open an
 object scope around it ([Free F# values with an arena scope](#free-f-values-with-an-arena-scope)).
 
-## Wait without blocking: task, async and agents
+### Wait without blocking: task, async and agents
 
 `task { }`, `async { }` and `MailboxProcessor` work as in .NET, on the library's fibers and tasks
 rather than a thread pool: `Async.Parallel`, `RunSynchronously`, `PostAndReply`, cancellation and
 `try ... with` inside them included. [F# async, tasks and agents](fsharp-async-and-agents.html) shows
 them, what differs from .NET, and how an agent that runs for days gives each message a scope of its
-own.
+own. `lock` works too, on the library's `Monitor`.
 
-## Delay a value with lazy
+### Delay a value with lazy
 
 `lazy` makes a value the first time it's read, then keeps it. `Force()` and `.Value` read it, and
 `IsValueCreated` says whether it's made yet:
@@ -367,11 +396,26 @@ let useExpensive () =
     printfn "created: %b" expensive.IsValueCreated
 ```
 
-As in .NET, it's safe to read from several threads (`Parallel.For`): the first runs the expression,
-and the others wait for its value. Reading a lazy value from inside its own expression throws
-`InvalidOperationException`. If the expression throws, later reads rethrow the same exception. C# programs have the same `Lazy<T>`.
+`useExpensive ()` prints:
 
-## Count money with decimal
+```text
+created: false
+computing
+value: 42
+again: 42, made 1 time(s)
+created: true
+```
+
+As in .NET:
+
+- It's safe to read from several threads (`Parallel.For`): the first runs the expression, and the
+  others wait for its value.
+- Reading a lazy value from inside its own expression throws `InvalidOperationException`.
+- If the expression throws, later reads rethrow the same exception.
+
+C# programs have the same `Lazy<T>`.
+
+### Count money with decimal
 
 `decimal` works as in .NET, with the same results: 28 digits after the point, rounding half to even,
 and the scale it keeps (`19.99M * 3M` is `59.97`, and `1.0M = 1.00M`). `%M` prints one, `%.2f`
@@ -389,32 +433,173 @@ printfn "%M %b" (List.sum amounts) (List.sum amounts = 0.6M)
 printfn "%M" (List.average [ 1M; 2M; 4M ])
 ```
 
+```text
+59.97 59.97 8.567142857142857142857142857
+0.3333333333333333333333333333 0.6666666666666666666666666667 2.5
+2 4
+0.6 true
+2.3333333333333333333333333333
+```
+
 C# zero programs get the same `decimal`.
 
-## Watch the memory
+### Use libraries
+
+An F# program can reference zero libraries written in C# or F#, with a `<ProjectReference>` or a
+package, as in [Create a library](../libraries/create-a-library.html):
+
+<!-- sample: sdk/test/fixtures/fs-with-libs/App/Program.fs file -->
+```fsharp no-check reason="uses zero libraries: the SDK tests build and run it"
+// An F# program using a C# zero library and an F# one.
+module Program
+
+[<EntryPoint>]
+let main _ =
+    let stack = CsLib.IntStack(4)
+    stack.Push 20
+    stack.Push 22
+    Out.Line("C# library: ", int64 (stack.Pop() + stack.Pop()))
+    let tree = FsLib.Tree.ofList [ 5; 3; 8; 1 ]
+    Out.Line("F# library: ", int64 (FsLib.Tree.sum tree))
+    Out.Line(if FsLib.Tree.contains 8 tree then "found 8" else "no 8")
+    0
+```
+
+Ordinary NuGet packages are a different matter: they're built against .NET's runtime, which a zero
+program doesn't have, and restore refuses them (NU1202), as for C#.
+
+### Use a type provider
+
+A type provider runs inside the F# compiler, on .NET, while the program compiles, so it can read
+files and write types for them as it does for any F# project. What it writes is ordinary code that
+calls the provider's runtime library, and that library ends up in the zero program. So a provider
+works in a zero project when its package has two things:
+
+- **A runtime library built for zero03**, in the package's `lib/zero03/` next to `lib/net10.0/`.
+  ([zero03](../../concepts/glossary.html#zero03) is the target framework of a zero project.)
+  The library is built with ZeroCSharp.Sdk, like any zero library
+  ([Create a library](../libraries/create-a-library.html)), from the same source files: so it can
+  use only what zero mode has. The design-time assembly stays where providers keep it,
+  `typeproviders/fsharp41/netstandard2.0/`, and the compiler finds it from either folder.
+- **A provider that can read zero03's references.** Most providers are written with
+  [FSharp.TypeProviders.SDK](https://github.com/fsprojects/FSharp.TypeProviders.SDK), whose
+  `ProvidedTypes.fs` each provider keeps a copy of. Two places in that file need a change:
+  - The SDK gives the compiler its core library in a file named `System.Runtime.dll`, while the
+    assembly in it is `System.Private.CoreLib`. `ProvidedTypes.fs` finds assemblies by file name,
+    so it must also find them by assembly name.
+  - Its code generator looks up a fixed list of FSharp.Core operators, some of which zero03's
+    FSharp.Core doesn't have (`GetArray2D` and the other multidimensional array ones): it must
+    skip those.
+
+With both, the project names the package in a `<PackageReference>` like any other. This was
+checked with HtmlTypeProvider, whose provided types built and ran on macOS and Linux; the SDK's
+own tests don't build a type provider yet, so another provider may find something it needs that
+zero mode lacks.
+
+### Call a native source
+
+When a [C or assembly file](../libraries/write-c-and-assembly.html) has
+`Feature="Fixture.Answer"`, guard the import with a property of the same switch name.
+
+<!-- sample: sdk/test/fixtures/fsnativefeature/Program.fs switch -->
+```fsharp
+open System.Diagnostics.CodeAnalysis
+
+type Native =
+    [<FeatureSwitchDefinition("Fixture.Answer")>]
+    static member HasAnswer
+        with [<NoCompilerInlining>] get () = false
+```
+
+Put `[<NoCompilerInlining>]` on `get`. Without it, in `if Native.HasAnswer then answer() else 42`
+the F# compiler can replace the whole expression with `42` before the native compiler turns the
+switch on. With it, the native compiler is free to drop the import on targets without the file.
+When an enabled F# switch getter can be inlined, the build warns:
+
+```text
+warning ZERO031: F# can inline the getter for 'Fixture.Answer' before the
+native compiler enables it, leaving the fallback in the program. Put
+[<NoCompilerInlining>] on the getter.
+```
+
+### Build a native library
+
+An F# library with `<NativeLib>Shared</NativeLib>` builds a native library, as a C# one does
+([Build a native library](../libraries/build-a-native-library.html)). Mark each function to export with
+`[<UnmanagedCallersOnly>]` and an `EntryPoint`. It must be public and in a module:
+
+<!-- sample: sdk/test/fixtures/fsnativelib/Exports.fs exports -->
+```fsharp no-check reason="part of a module: the SDK tests build the library and call it"
+[<UnmanagedCallersOnly(EntryPoint = "nl_add")>]
+let add (a: int) (b: int) = a + b
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_mul_long")>]
+let mulLong (a: int64) (b: int64) = a * b
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_scale")>]
+let scale (x: float) (f: float) = x * f
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_sum")>]
+let sum (values: nativeptr<int>) (count: int) : int64 =
+    let mutable total = 0L
+    for i in 0 .. count - 1 do
+        total <- total + int64 (NativePtr.get values i)
+    total
+```
+
+The same types cross the boundary as in C#: numbers, pointers (`nativeptr<'T>`), and structs of
+those, which in F# are `[<Struct>]` types with `val mutable` fields:
+
+<!-- sample: sdk/test/fixtures/fsnativelib/Exports.fs point -->
+```fsharp
+[<Struct>]
+type Point =
+    val mutable X: int
+    val mutable Y: int
+```
+
+`bool` and `char` don't cross. A function the build can't export (a private one, a generic one,
+one with a `bool`) is an error, ZERO005, that names it. For a private one it reads:
+
+```text
+error ZERO005: The export <entry point> (<function>) isn't public: exported
+functions and the modules around them must be public.
+```
+
+<a id="watch-the-memory"></a>
+
+## What is different: no garbage collector
 
 There's no garbage collector: memory a program allocates is never given back. F# allocates more
-than you might think. Each list cell, closure, tuple, option, `seq` enumerator and `Map` update is an
-object, and so is every string `sprintf` and `+` make. Write the program as you would for .NET
-first: it works, it just never frees. A program that runs and ends, as a command-line tool does,
-can usually leave it at that. One that loops for a long time, a game or a server, needs to give its
-memory a lifetime. `[<Struct>]` records, unions and tuples aren't objects, so they need none of it.
+than you might think:
+
+```text
+ F# code                  what it makes                 where it goes
+ [ 1; 2; 3 ]              three list cells              the heap, for good
+ fun x -> x + n           a closure object              the heap, for good
+ Some 5, (a, b)           an option, a tuple            the heap, for good
+ seq { ... }, Map.add     an enumerator, map nodes      the heap, for good
+ sprintf "%d" n, a + b    a string                      the heap, for good
+ [<Struct>] record/union  nothing: it's a value         the stack or its owner
+```
+
+Write the program as you would for .NET first: it works, it just never frees. A program that runs
+and ends, as a command-line tool does, can usually leave it at that. One that loops for a long
+time, a game or a server, needs to give its memory a lifetime. `[<Struct>]` records, unions and
+tuples aren't objects, so they need none of it.
 
 F# gets the same three ways as C#, and [Memory without a GC](../../concepts/memory.html) shows each
 with an F# tab beside the C#:
 
-- **Arenas** free everything made for one lifetime at once, and lib's `ArenaList`, `Dict` and
-  `StrBuilder` live in the arena you give them
-  ([Arenas free by lifetime](../../concepts/memory.html#arenas-free-by-lifetime)).
-- **Scratch memory** for a call, which the compiler keeps from leaving it
-  ([Temporary memory the compiler checks](../memory/use-scratch-memory.html);
-  what F# checks differently is [below](#temporary-memory-f-checks)).
-- **Object scopes**: `OpenObjectScope` sends ordinary `new`, and so every list, closure and option,
-  into an arena until the scope closes, and frees it then
-  ([Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena)).
+| Way | What it does | Read |
+|---|---|---|
+| [Arena](../../concepts/glossary.html#arena) | A block of memory that frees everything made for one lifetime at once. The library's `ArenaList`, `Dict` and `StrBuilder` live in the arena you give them | [Arenas free by lifetime](../../concepts/memory.html#arenas-free-by-lifetime) |
+| [Object scope](../../concepts/glossary.html#object-scope) | `OpenObjectScope` sends ordinary `new`, and so every list, closure and option, into an arena until the scope closes, and frees it then | [Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena) |
+| [Scratch memory](../../concepts/glossary.html#scratch-memory) | Memory for one call, which the compiler keeps from leaving it | [Use scratch memory](../memory/use-scratch-memory.html), and [below](#temporary-memory-f-checks) for what F# checks differently |
 
 What follows is F#'s own: a builder that checks an object scope's rule, the mark F# writes where
-C# writes `unsafe`, and how F#'s rules for scratch memory differ.
+C# writes `unsafe`, how F#'s rules for scratch memory differ, what printf leaves behind, and what
+costs most on the C64.
 
 ### Free F# values with an arena scope
 
@@ -446,14 +631,25 @@ let describe (n: int) =
     }
 ```
 
+```text
+ roundIn 5
+   arena frame {         the scope opens
+     [ 1 .. 100 ]        list cells and closures go into frame
+     return sum + n      the int is copied out
+   }                     the scope closes: frame's part is freed
+```
+
 Returning a list, a record, a closure or a struct with a string in it is a compile error (FS0041).
+
 What the compiler can't see is storing something made inside into something from outside: a ref
 cell, a collection, a mutable field, or a `let mutable` value from outside (which the compiler keeps
 in a ref cell once a closure assigns it). So `arena`, like `OpenObjectScope`, is unsafe to call, and
-the function using it says why it's correct with `[<Safety>]` (next section). Write
-`arena frame { ... }` in one piece: the scope opens when `arena frame` is evaluated, and keeping that
-in a value and using it twice stops the program. Set `Arena.DebugChecks <- true` while testing:
-closing a scope then stops the program if a static field points into the arena.
+the function using it says why it's correct with `[<Safety>]` ([next section](#say-why-an-unsafe-call-is-safe)).
+
+- Write `arena frame { ... }` in one piece: the scope opens when `arena frame` is evaluated, and
+  keeping that in a value and using it twice stops the program.
+- Set `Arena.DebugChecks <- true` while testing: closing a scope then stops the program if a
+  static field points into the arena ([debug checks](../../concepts/glossary.html#debug-checks-and-page-protection)).
 
 An agent can give each message a scope the same way, across its waits:
 [Give each message a scope](fsharp-async-and-agents.html#give-each-message-a-scope).
@@ -465,11 +661,14 @@ When an F# function calls a member C# marks `unsafe`, such as an arena's `Reset`
 the build warns:
 
 ```text
-Program.fs(63,19): warning ZERO007: Program.unmarked calls Arena.Reset, which is unsafe: ...
+Program.fs(63,19): warning ZERO007: Program.unmarked calls Arena.Reset, which is
+unsafe: ...
 ```
 
-Read the member's safety rules (the [Arena reference](../../reference/arena.html) has them), then mark
-the function with `[<Safety "...">]` and the reason this use is correct. It is the
+`unsafe` here means "the compiler can't check this; the caller promises it is right"
+([unsafe and SAFETY comments](../../concepts/glossary.html#unsafe-and-safety-comments)). Read the
+member's safety rules (the [Arena reference](../../reference/arena.html) has them), then mark the
+function with `[<Safety "...">]` and the reason this use is correct. It is the
 [SAFETY comment](../../concepts/safety-rules.html#safety-comments) C# code here writes on an `unsafe`
 block, made part of the code:
 
@@ -519,6 +718,12 @@ As in C#, the mark is a claim: the build checks that it's there, not that it's t
 [Catch arena mistakes](../memory/catch-arena-mistakes.html) shows what catches a wrong one when the program
 runs.
 
+F# functions take the build's other marks too. `[<NoAlloc>]` says a function must not allocate and
+`[<NoLock>]` that it must not wait for a lock, in its own code or anything it calls; the build warns
+(ZERO027) when one does. They are for interrupt and signal handlers and the helpers they call:
+[Code that runs in an interrupt or a signal](../errors/check-at-build-time.html#code-that-runs-in-an-interrupt-or-a-signal-zero027)
+shows them in F#.
+
 ### Temporary memory F# checks
 
 `Arena.Scratch` runs a callback with a scope to allocate from, and frees what it allocated when the
@@ -551,11 +756,15 @@ printfn "median %d, first still %d, never freed: %d bytes"
     (medians / 1000 + firstMedian - 5) values[0] scratchNeverFreed
 ```
 
-That prints `never freed: 0 bytes` after its thousand calls. The scope's spans, lists and text are
-`ref struct`s, and F#'s rules for them keep everything inside the callback: a closure can't capture
-them, a field, a ref cell or a module-level value can't hold them, and the result can't be one.
-`sdk/test/fixtures/fs-must-not-compile/` holds one program per way out, and the SDK's tests check
-that the build refuses each.
+After its thousand calls it prints:
+
+```text
+median 5, first still 5, never freed: 0 bytes
+```
+
+The scope's spans, lists and text are `ref struct`s, and F#'s rules for them keep everything inside
+the callback: a closure can't capture them, a field, a ref cell or a module-level value can't hold
+them, and the result can't be one. The SDK's tests check that the build refuses each way out.
 
 **Make the callback once.** `medianOf` is a module-level value, so its delegate is created when the
 program starts, as a C# `static` lambda's is on its first call. A lambda written at the call also
@@ -574,6 +783,10 @@ for _ in 1 .. 100 do
     lengths <- lengths + length
 let inlineNeverFreed = GC.GetTotalAllocatedBytes() - inlineBefore
 printfn "inline: %d, something never freed: %b" lengths (inlineNeverFreed > 0L)
+```
+
+```text
+inline: 800, something never freed: true
 ```
 
 Several results come back through a state passed by reference, with `&`. That form needs the
@@ -603,170 +816,158 @@ Arena.Scratch(&stats, statsOf)
 printfn "sum %d, largest %d" stats.Sum stats.Largest
 ```
 
+```text
+sum 26, largest 9
+```
+
 Here is the one difference from C#. C# lets that state be a `ref struct` holding spans of yours, and
 its `scoped` keyword stops the callback from storing scratch memory in it. F# ignores `scoped`, so the
 build checks instead: a callback whose by-reference state is a `ref struct` (a `Span`, or a type
-with `[<IsByRefLike>]`) is an error, ZERO006, that names the callback. Pass a `ref struct` by value,
-as above, where a copy can't carry anything out; a state passed by reference is a struct or a record
-of ordinary values.
+with `[<IsByRefLike>]`) is an error, ZERO006, that names the callback:
+
+```text
+error ZERO006: An Arena.Scratch callback (...) has a ref struct, ..., as its
+state. F# doesn't check what the callback stores in it, so a span from the scope
+could outlive the callback. ...
+```
+
+Pass a `ref struct` by value, as above, where a copy can't carry anything out; a state passed by
+reference is a struct or a record of ordinary values.
 
 The scope also gives lists and text that grow, as in C#
 ([Scratch collections](../memory/use-scratch-memory.html#lists-text-and-dictionaries), with F# tabs). C#'s
 `text.Append($"...")`, which formats straight into the text, has no F# counterpart: append the
 pieces. `sprintf` works, but makes a string of its own first.
 
-## Build for the Commodore 64
+### What printf leaves behind
+
+Formatting a line takes memory: the values boxed, the pieces of text, the line itself. In .NET the
+garbage collector frees it after the call. Zero mode has none, so printf does that work in the
+thread's scratch arena and frees it all as the call returns:
+
+```text
+printfn "%d + %d" a b
+  call site (heap)       format object + closures     about 100 bytes, kept
+  printf (scratch)       boxes, digits, the line      freed on return
+  Out's buffer           the line's bytes             written out
+```
+
+The heap keeps only what the F# compiler makes where printf is called:
+
+| Values in the format | Kept on the heap per call |
+|---|---|
+| none | 40 bytes |
+| up to three | about 100 bytes |
+| four | about 200 bytes |
+| eight | about 600 bytes (a closure per value from the fourth on) |
+
+Building the line as a string, as .NET does, would leave about 2 KB. `sprintf`'s string is copied
+out of the scratch arena, so it lives on the heap for good, as you'd expect. `Console.Write` leaves
+nothing at all, for a loop that prints for hours.
+
+A string you mean to keep for a while can go in an arena of yours, which frees it with everything
+else it holds. `Arena.Sprintf` formats as `sprintf` does, into the arena. It's F#'s
+`Str.Format(arena, $"...")`, whose C# interpolated string handler F# can't use:
+
+<!-- sample: sdk/test/fixtures/fsprintf-scope/Program.fs arena-sprintf -->
+```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
+// A string to keep: made in an arena of yours, which frees it with the
+// rest of what it holds, rather than on the heap for good.
+let keep = Arena.Create(4096un)
+let s = keep.Sprintf "%d + %d = %d" 2 3 5
+printfn "%s (%d characters, in the arena)" s s.Length
+```
+
+```text
+2 + 3 = 5 (9 characters, in the arena)
+```
+
+A value's own `ToString`, for `%O`, `%s` or a `{x}` hole, is your code, so printf runs it outside
+the scratch arena: what it makes goes where it would have without printf, and a `ToString` that
+keeps a cached string keeps a good one.
+
+### Exceptions outside async and task
+
+`raise` and `failwith` throw as in .NET, but outside `async { }` and `task { }` the `with` part of
+`try ... with` never runs: a raised exception ends the program with its message, as `throw` does in
+C# zero mode ([Limits](../../concepts/limits.html)). `Catch.result` runs a function and gives back
+what it raised as a `Result`, in place of `try ... with`
+([Catch.Run](../../concepts/glossary.html#catch.run)):
+
+<!-- sample: sdk/test/fixtures/fscatch/Program.fs result -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+match Catch.result (fun () -> download url path) with
+| Ok size -> printfn "%d bytes" size
+| Error (:? IOException as e) -> printfn "couldn't: %s" e.Message
+| Error e -> raise e
+```
+
+- `try ... finally` and `use` work when nothing is raised. After a raise, the program ends, unless
+  a `Catch.result` is waiting for it, which closes the files and sockets opened with `use` inside
+  it.
+- Inside `async` and `task`, `try ... with` and `finally` work as in .NET
+  ([Catch errors](fsharp-async-and-agents.html#catch-errors)).
+
+[Recover from errors](../errors/recover-from-errors.html#in-f) has the rest.
+
+### Build for the Commodore 64
 
 An F# project builds for the C64 as a C# one does, with `-p:ZeroTarget=c64`
-([Build for the Commodore 64](../retro/build-for-c64.html)). `samples/Paddles.fs` is that guide's
-paddle-and-ball game in F#: 38 KB, 2 KB more than the C# one, and it allocates nothing while it
-plays. `[<Struct>]` unions hold each frame's outcome without allocating, and partial active patterns
-marked `[<return: Struct>]` return a `voption` instead of an `option`, so a match on them allocates
+([Build for the Commodore 64](../retro/build-for-c64.html)). That guide's paddle-and-ball game, in
+F#, is 38 KB, 2 KB more than the C# one, and it allocates nothing while it plays. `[<Struct>]`
+unions hold each frame's outcome without allocating, and partial active patterns marked
+`[<return: Struct>]` return a `voption` instead of an `option`, so a match on them allocates
 nothing either.
 
 The C64 has about 50 KB for a program and its memory, and some F# costs more there than it looks:
 
-- **A lambda passed to a library function** (`String.iteri (fun i c -> ...)`) is a closure class:
-  2 KB on the game's title screen alone. A `for` loop costs nothing extra.
-- **`string`, `+` on numbers and `printf`** bring in number formatting. Write with `Out.Write`,
-  piece by piece.
-- **Sorting** adds about 6 KB for numbers, 11 KB when `compare` orders tuples or records. It's a
-  merge sort with a second array, and `sort` and `sortWith` copy their input first; with no
-  garbage collector all of them stay allocated. `Array.sortInPlaceWith` saves the copy.
-- **Comprehensions**: an array one (`[| for ... |]`) adds about 2 KB and leaves every array it
-  outgrew allocated, up to four times the result; a list one adds about 5 KB and one cell per item.
-  A `for` loop filling `Array.zeroCreate` costs neither.
-- **A function inside another that uses its values** is a closure, made each time the outer one
-  runs.
-- **A module-level `let mutable`** keeps a static constructor, and every read checks that it has
-  run: 2.8 KB and 7% of the speed for two such values in `samples/C64Llm`. A
-  `[<DefaultValue>] static val mutable` field in a type holds the same value with nothing to run.
+| F# | What it costs on the C64 | Instead |
+|---|---|---|
+| A lambda passed to a library function (`String.iteri (fun i c -> ...)`) | A closure class: 2 KB on the game's title screen alone | A `for` loop costs nothing extra |
+| `string`, `+` on numbers and `printf` | They bring in number formatting | Write with `Out.Write`, piece by piece |
+| Sorting | About 6 KB for numbers, 11 KB when `compare` orders tuples or records. It's a merge sort with a second array, and `sort` and `sortWith` copy their input first; with no garbage collector all of them stay allocated | `Array.sortInPlaceWith` saves the copy |
+| An array comprehension (`[| for ... |]`) | About 2 KB, and every array it outgrew stays allocated, up to four times the result | A `for` loop filling `Array.zeroCreate` costs neither |
+| A list comprehension | About 5 KB, and one cell per item | The same `for` loop |
+| A function inside another that uses its values | A closure, made each time the outer one runs | |
+| A module-level `let mutable` | A static constructor, and every read checks that it has run: 2.8 KB and 7% of the speed for two such values in the C64 language model sample | A `[<DefaultValue>] static val mutable` field in a type holds the same value with nothing to run |
 
-## Use libraries
+<a id="whats-missing"></a>
 
-An F# program can reference zero libraries written in C# or F#, with a `<ProjectReference>` or a
-package, as in [Create a library](../libraries/create-a-library.html):
+## What isn't supported
 
-<!-- sample: sdk/test/fixtures/fs-with-libs/App/Program.fs file -->
-```fsharp no-check reason="uses zero libraries: the SDK tests build and run it"
-// An F# program using a C# zero library and an F# one.
-module Program
+| What | What happens | Use instead |
+|---|---|---|
+| `%A`, and anything else that needs reflection | The compiler refuses it (FS0741 for `%A`) | `%O` (calls `ToString`), or print the fields with explicit formats |
+| `try ... with` outside `async` and `task` | Compiles, but a raised exception ends the program with its message | `Catch.result` ([above](#exceptions-outside-async-and-task)) |
+| `MailboxProcessor.Error`, `AggregateException`, and the other differences in [F# async, tasks and agents](fsharp-async-and-agents.html#what-differs-from.net) | Not there | Catch inside the agent's loop |
+| `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh` | Not there. The other math functions are | `Math.Asin` and the rest |
+| `dict` | Not there | .NET's `Dictionary` through `System.Collections.Generic`, `List` (`ResizeArray`), `HashSet`, `Map`, `Set`, and the library's `Dict` and `ArenaList` ([Choose a collection](../memory/choose-a-collection.html)) |
+| `Map` as an `IDictionary` | Not there | `Map`'s own functions |
+| Boxing a span, as `span.GetType()` does | The IL isn't valid, and the build stops with ZERO015 rather than build a program that would fail when the method runs: `A method of the program has code the native compiler can't compile (invalid IL), ...` | |
+| Casting an array of arrays to another array type, such as `string[][]` to `obj[][]` | Ends the program. (`string[]` to `obj[]` works, as in .NET.) | |
+| An ordinary NuGet package built for .NET | Restore refuses it (NU1202) | A zero library ([Use libraries](#use-libraries)) |
+| Returning a list, a record, a closure or a struct with a string in it from `arena frame { }` | Compile error (FS0041) | Return a number, a struct of numbers or a string |
+| An `Arena.Scratch` state passed by reference that is a `ref struct` | Error ZERO006, naming the callback | Pass the `ref struct` by value |
+| `[<Safety>]` on an `inline` function | Compile error (FS3151) | Drop `inline` |
+| A call to an `unsafe` member with no mark | Warning ZERO007, in every build | `[<Safety "...">]` or `[<RequiresUnsafe>]` |
+| Exporting a private or generic function, or one with a `bool` or a `char` | Error ZERO005, naming it | Public functions in a module, with numbers, pointers and structs of those |
+| A feature switch getter F# can inline | Warning ZERO031 | `[<NoCompilerInlining>]` on `get` |
+| C#'s interpolated string handlers (`Str.Format(arena, $"...")`, `text.Append($"...")`) | F# can't use them | `Arena.Sprintf`; append the pieces |
+| Thoth.Json's `Uri`, `bigint` and enum codecs | Not there | |
+| `task`, `async` and `MailboxProcessor` on WebAssembly | Not there: WebAssembly has no fibers | |
+| A type provider whose package has no zero03 runtime library | Doesn't work in a zero project | [Use a type provider](#use-a-type-provider) says what it needs |
 
-[<EntryPoint>]
-let main _ =
-    let stack = CsLib.IntStack(4)
-    stack.Push 20
-    stack.Push 22
-    Out.Line("C# library: ", int64 (stack.Pop() + stack.Pop()))
-    let tree = FsLib.Tree.ofList [ 5; 3; 8; 1 ]
-    Out.Line("F# library: ", int64 (FsLib.Tree.sum tree))
-    Out.Line(if FsLib.Tree.contains 8 tree then "found 8" else "no 8")
-    0
-```
+## In the zero-csharp repository
 
-Ordinary NuGet packages are a different matter: they're built against .NET's runtime, which a zero
-program doesn't have, and restore refuses them (NU1202), as for C#.
+This section is for people working on zero-csharp itself, not for SDK projects.
 
-## Use a type provider
-
-A type provider runs inside the F# compiler, on .NET, while the program compiles, so it can read
-files and write types for them as it does for any F# project. What it writes is ordinary code that
-calls the provider's runtime library, and that library ends up in the zero program. So a provider
-works in a zero project when its package has two things:
-
-- **A runtime library built for zero03**, in the package's `lib/zero03/` next to `lib/net10.0/`.
-  The library is built with ZeroCSharp.Sdk, like any zero library
-  ([Create a library](../libraries/create-a-library.html)), from the same source files: so it can use only what
-  zero mode has. The design-time assembly stays where providers keep it,
-  `typeproviders/fsharp41/netstandard2.0/`, and the compiler finds it from either folder.
-- **A provider that can read zero03's references.** Most providers are written with
-  [FSharp.TypeProviders.SDK](https://github.com/fsprojects/FSharp.TypeProviders.SDK), whose
-  `ProvidedTypes.fs` each provider keeps a copy of. Two places in that file need a change. The SDK
-  gives the compiler zerocore in a file named `System.Runtime.dll`, while the assembly in it is
-  `System.Private.CoreLib`: `ProvidedTypes.fs` finds assemblies by file name, so it must also find
-  them by assembly name. And its code generator looks up a fixed list of FSharp.Core operators,
-  some of which zero03's FSharp.Core doesn't have (`GetArray2D` and the other multidimensional
-  array ones): it must skip those.
-
-With both, the project names the package in a `<PackageReference>` like any other. This was
-checked with HtmlTypeProvider, whose provided types built and ran on macOS and Linux; the SDK's
-own tests don't build a type provider yet, so another provider may find something it needs that
-zero mode lacks.
-
-## Call a native source
-
-When a [C or assembly file](../libraries/write-c-and-assembly.html) has
-`Feature="Fixture.Answer"`, guard the import with a property of the same switch name.
-
-<!-- sample: sdk/test/fixtures/fsnativefeature/Program.fs switch -->
-```fsharp
-open System.Diagnostics.CodeAnalysis
-
-type Native =
-    [<FeatureSwitchDefinition("Fixture.Answer")>]
-    static member HasAnswer
-        with [<NoCompilerInlining>] get () = false
-```
-
-In `if Native.HasAnswer then answer() else 42`, the F# compiler can otherwise replace
-the whole expression with `42` before the native compiler turns the switch on. ZERO031
-warns when an enabled F# switch getter can be inlined. Put the attribute on `get`.
-This leaves the native compiler free to drop the import on targets without the file.
-
-## Build a native library
-
-An F# library with `<NativeLib>Shared</NativeLib>` builds a native library, as a C# one does
-([Build a native library](../libraries/build-a-native-library.html)). Mark each function to export with
-`[<UnmanagedCallersOnly>]` and an `EntryPoint`. It must be public and in a module:
-
-<!-- sample: sdk/test/fixtures/fsnativelib/Exports.fs exports -->
-```fsharp no-check reason="part of a module: the SDK tests build the library and call it"
-[<UnmanagedCallersOnly(EntryPoint = "nl_add")>]
-let add (a: int) (b: int) = a + b
-
-[<UnmanagedCallersOnly(EntryPoint = "nl_mul_long")>]
-let mulLong (a: int64) (b: int64) = a * b
-
-[<UnmanagedCallersOnly(EntryPoint = "nl_scale")>]
-let scale (x: float) (f: float) = x * f
-
-[<UnmanagedCallersOnly(EntryPoint = "nl_sum")>]
-let sum (values: nativeptr<int>) (count: int) : int64 =
-    let mutable total = 0L
-    for i in 0 .. count - 1 do
-        total <- total + int64 (NativePtr.get values i)
-    total
-```
-
-The same types cross the boundary as in C#: numbers, pointers (`nativeptr<'T>`), and structs of
-those, which in F# are `[<Struct>]` types with `val mutable` fields:
-
-<!-- sample: sdk/test/fixtures/fsnativelib/Exports.fs point -->
-```fsharp
-[<Struct>]
-type Point =
-    val mutable X: int
-    val mutable Y: int
-```
-
-`bool` and `char` don't cross, and a function the build can't export (a private one, a generic one,
-one with a `bool`) is an error, ZERO005, that names it.
-
-## What's missing
-
-- **`%A`**, as above, and anything else that needs reflection.
-- **`MailboxProcessor.Error` and `AggregateException`**, and the other differences listed in
-  [F# async, tasks and agents](fsharp-async-and-agents.html#what-differs-from.net).
-- **`asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh`.** The other math functions are there, and
-  so are `Math.Asin` and the rest, which can stand in for them.
-- **Catching exceptions outside `async` and `task`.** There, `try ... with` compiles, but a raised
-  exception ends the program with its message, as `throw` does in C# zero mode
-  ([Limits](../../concepts/limits.html)). `Catch.result` gets it back
-  ([Recover from errors](../errors/recover-from-errors.html)). `try ... finally` and `use` work.
-- **`dict`.** .NET's `Dictionary` is there, through `System.Collections.Generic`, as are `List`
-  (`ResizeArray`) and `HashSet`; so are `Map`, `Set`, and the library's `Dict` and `ArenaList`
-  ([Choose a collection](../memory/choose-a-collection.html)).
-- **Boxing a span**, as `span.GetType()` does: the IL isn't valid, and the build stops with ZERO015
-  rather than build a program that would fail when the method runs.
-- **Casting an array of arrays to another array type**, such as `string[][]` to `obj[][]`, ends the
-  program. (`string[]` to `obj[]` works, as in .NET.)
+- The examples on this page are SDK test projects in `sdk/test/fixtures/` (`fstoplevel`, `fsapp`,
+  `fsprintf`, `fsprintf-scope`, `fscollections`, `fsthoth`, `fsbuilders`, `fsdecimal`, `fsmemory`,
+  `fsunsafe`, `fscatch`, `fs-with-libs`, `fsnativefeature`, `fsnativelib`); most have an
+  `expected.txt` with what they print.
+- `sdk/test/fixtures/fs-must-not-compile/` holds one program per way out of a scratch callback, and
+  the SDK's tests check that the build refuses each.
+- `Thoth.Json.dll` is made from Thoth's source in `fsharp/thoth/`.
+- The C64 game is `samples/Paddles.fs`, and the language model that measured `let mutable` is
+  `samples/C64Llm`.
+- `fsharp/README.md` says what the F# libraries are made of and how an F# program is built.
