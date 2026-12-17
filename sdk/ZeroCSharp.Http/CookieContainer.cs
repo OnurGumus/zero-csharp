@@ -179,7 +179,9 @@ public sealed class CookieContainer : ICookieStore, IHasCollectionHome
                 if (!item.Path.SequenceEqual(path.AsSpan())) continue;
                 index = i;
                 replace = true;
-                break;
+                // Longer paths come first. A Secure parent path later in
+                // the jar can still block an HTTP replacement or deletion.
+                if (url.Secure) break;
             }
             if (expires <= now)
             {

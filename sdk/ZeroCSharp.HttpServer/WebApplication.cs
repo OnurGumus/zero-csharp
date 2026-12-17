@@ -15,6 +15,8 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
+    internal RegistrationScope EnterHome() => new(_home);
+
     readonly List<Route> _routes = new();
     List<Func<HttpContext, RequestDelegate, Task>> _middleware;
     RequestDelegate _pipeline;

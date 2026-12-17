@@ -25,6 +25,27 @@ static class Program
         if (!ok) throw new Exception(message);
     }
 
+    static void ConfigureInScratch(WebApplication app, CookieSessions sessions,
+        Func<string, ClaimsPrincipal> validate)
+    {
+        var restricted = app.MapGet("/restricted", ctx => ctx.User.Identity.Name);
+        var open = app.MapGet("/public", () => "public");
+        Func<ClaimsPrincipal, bool> policy = user => user.HasClaim("tenant", "one");
+        var scratch = Arena.Create();
+        unsafe
+        {
+            // SAFETY: the app, routes and caller-supplied callbacks outlive scratch.
+            // Only the role text and the call to register middleware are temporary.
+            using (scratch.OpenObjectScope())
+            {
+                app.UseAuthentication(sessions, validate).UseAuthorization();
+                restricted.RequireRole(new string("Reader".AsSpan())).RequireAuthorization(policy);
+                open.RequireAuthorization().AllowAnonymous();
+            }
+            scratch.Destroy();
+        }
+    }
+
     static async Task Main()
     {
         var identity = Principal("Ada", "Admin", "Cookies");
@@ -39,6 +60,21 @@ static class Program
             Principal("Ada", role, "Cookies") : null, 1, 10, clock);
         Func<string, ClaimsPrincipal> validate = token => token == "test-token"
             ? Principal("Bob", "Reader", "Bearer") : null;
+        // Exercise the first authorization registration in a temporary scope.
+        using (var scoped = WebApplication.Create())
+        {
+            ConfigureInScratch(scoped, sessions, validate);
+            var serving = scoped.RunAsync(0);
+            using var probe = new HttpClient();
+            string address = "http://127.0.0.1:" + scoped.Port;
+            Check(await probe.GetStringAsync(address + "/public") == "public", "scoped anonymous");
+            using var denied = await probe.GetAsync(address + "/restricted");
+            Check((int)denied.StatusCode == 401, "scoped requirement");
+            probe.DefaultRequestHeaders.Add("Authorization", "Bearer test-token");
+            Check(await probe.GetStringAsync(address + "/restricted") == "Bob", "scoped role");
+            scoped.Stop();
+            await serving;
+        }
         // docs:protect
         app.UseAuthentication(sessions, validate);
         app.UseAuthorization();

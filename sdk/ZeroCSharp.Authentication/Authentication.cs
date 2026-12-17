@@ -15,7 +15,15 @@ public static class AuthenticationExtensions
     {
         if (sessions == null && validateBearer == null)
             throw new ArgumentException("Configure a session store or a bearer validator.");
-        return app.Use((context, next) =>
+        using var home = app.EnterHome();
+        return app.Use(Authenticate(sessions, validateBearer));
+    }
+
+    // The compiler can allocate a closure on entry to its enclosing method.
+    // Call the factory only after switching to the application allocator.
+    static Func<HttpContext, RequestDelegate, Task> Authenticate(CookieSessions sessions,
+        Func<string, ClaimsPrincipal> validateBearer) =>
+        (context, next) =>
         {
             if (context.Sessions != null || context.BearerEnabled || context.Authorized)
                 throw new InvalidOperationException("Register authentication once, before authorization.");
@@ -47,10 +55,12 @@ public static class AuthenticationExtensions
                 context.Response.Headers["Cache-Control"] = "no-store";
             }
             return next(context);
-        });
-    }
+        };
 
-    sealed class Anonymous { }
+    sealed class Anonymous
+    {
+        internal static readonly Anonymous Instance = new();
+    }
 
     sealed class Requirement
     {
@@ -68,18 +78,22 @@ public static class AuthenticationExtensions
     public static RouteHandlerBuilder RequireRole(this RouteHandlerBuilder route, string role)
     {
         if (string.IsNullOrEmpty(role)) throw new ArgumentException("Expected a role.", nameof(role));
-        return Require(route, user => user.IsInRole(role));
+        using var home = route.Endpoint.EnterHome();
+        return Require(route, InRole(home.Changed ? new string(role.AsSpan()) : role));
     }
+
+    static Func<ClaimsPrincipal, bool> InRole(string role) => user => user.IsInRole(role);
 
     static RouteHandlerBuilder Require(RouteHandlerBuilder route, Func<ClaimsPrincipal, bool> policy)
     {
+        using var home = route.Endpoint.EnterHome();
         route.WithMetadata(new Requirement(policy));
         route.Endpoint.RequiresAuthorization = true;
         return route;
     }
 
     public static RouteHandlerBuilder AllowAnonymous(this RouteHandlerBuilder route) =>
-        route.WithMetadata(new Anonymous());
+        route.WithMetadata(Anonymous.Instance);
 
     static bool Allowed(EndpointMetadataCollection metadata, ClaimsPrincipal user)
     {
@@ -88,8 +102,11 @@ public static class AuthenticationExtensions
         return true;
     }
 
-    public static WebApplication UseAuthorization(this WebApplication app) =>
-        app.Use((context, next) =>
+    public static WebApplication UseAuthorization(this WebApplication app)
+    {
+        // The compiler caches this stateless delegate in a static field.
+        using var lasting = System.Runtime.ObjectAllocator.Lasting();
+        return app.Use((context, next) =>
         {
             var endpoint = context.GetEndpoint();
             if (endpoint == null || !endpoint.RequiresAuthorization) return next(context);
@@ -110,4 +127,5 @@ public static class AuthenticationExtensions
             context.Authorized = true;
             return next(context);
         });
+    }
 }

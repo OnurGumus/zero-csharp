@@ -53,6 +53,19 @@ static partial class Program
         Check(jar.Count == 3, "ASCII negative age");
         jar.SetCookies(widget, "private=1; Path=/; Secure; Max-Age=+0");
         Check(jar.Count == 3, "ignore invalid age");
+        // The jar orders longer paths first. A later Secure cookie can
+        // still protect a name after the scan has found an exact path.
+        var paths = new CookieContainer(2);
+        paths.SetCookies(widget, "sid=local; Path=/api");
+        paths.SetCookies(widget, "sid=root; Secure; Path=/");
+        const string plain = "http://widget.example/api/item";
+        paths.SetCookies(plain, "sid=changed; Path=/api");
+        Check(paths.GetCookieHeader(widget) == "sid=local; sid=root", "secure parent path");
+        paths.SetCookies(plain, "sid=; Path=/api; Max-Age=0");
+        Check(paths.GetCookieHeader(widget) == "sid=local; sid=root", "secure parent deletion");
+        paths.SetCookies(widget, "sid=updated; Path=/api");
+        Check(paths.GetCookieHeader(widget) == "sid=updated; sid=root", "HTTPS replacement");
+
         var small = new CookieContainer(2);
         small.SetCookies(widget, "a=1; Path=/");
         small.SetCookies(widget, "b=2");

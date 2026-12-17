@@ -6,11 +6,22 @@ namespace Microsoft.AspNetCore.Http
 {
     public delegate Task RequestDelegate(HttpContext context);
 
+    // Let optional middleware construct its own adapters and metadata in
+    // the owner's allocator without exposing zerocore's CollectionHome.
+    internal ref struct RegistrationScope
+    {
+        CollectionHome.Scope _scope;
+        internal RegistrationScope(CollectionHome home) => _scope = home.Enter();
+        internal bool Changed => _scope.Changed;
+        public void Dispose() => _scope.Dispose();
+    }
+
     public sealed class Endpoint : IHasCollectionHome
     {
         CollectionHome _home = CollectionHome.Here();
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         EndpointMetadataCollection _metadata;
+        internal RegistrationScope EnterHome() => new(_home);
         internal bool RequiresAuthorization;
         internal EndpointMetadataCollection ExistingMetadata => _metadata;
         internal readonly Func<HttpContext, IResult> Handler;
