@@ -254,7 +254,9 @@ Board.Write(SysTickReload, 12345);
 Check("a register reads back", Board.Read(SysTickReload) == 12345);
 ```
 
-On a Pico 2, this sets pin GP15 high:
+On a Pico 2, this sets the output bit of pin GP15. The pin itself goes high only if it has
+already been made an output, which takes more register writes; a `Pin` from
+[Use a Pico 2's pins and buses](use-pico2-hardware.html) does all of it:
 
 ```csharp no-sample
 Board.Write(0xd0000018, 1u << 15);   // Pico 2: GP15 high (SIO GPIO_OUT_SET)
