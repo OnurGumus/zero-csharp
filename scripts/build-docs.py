@@ -143,6 +143,65 @@ def prepare():
     return pages
 
 
+# An F# block FsLiveDocs couldn't type-check is coloured by spelling: every capitalised name is a
+# "type". So in ctx.WebSockets.IsWebSocketRequest or part.Count the members came out in the type
+# colour, and half of each line was brown. Two kinds of name become plain ones, as highlight.js
+# leaves them in the C# next to it:
+# - a capitalised name after the dot of a value (a name that starts in lower case, a closing
+#   bracket, a string, or a line that starts with the dot);
+# - a method called on a type: the BadRequest of Results.BadRequest(), a name before "(" or the
+#   "<" of its type arguments, or before an argument on the same line (Out.Line text).
+# A name after a type or a namespace otherwise stays as it is (System.Text, Color.Red).
+LEXICAL_BLOCK = re.compile(r'<div class="livedocs-code livedocs-lexical-code\b.*?</code>', re.S)
+TOKEN = re.compile(r'<span class="tok-([a-z-]+)">([^<]*)</span>')
+# true, false and null are keywords to FsLiveDocs and literals, in the numbers' colour, to
+# highlight.js: the F# takes the C#'s colour.
+LITERAL = re.compile(r'<span class="tok-keyword">(true|false|null)</span>')
+
+
+# In lexical blocks, Foo.Bar x can be either a method or a constructor.
+# Keep the qualified constructors used without "new" in the F# examples.
+def qualified_constructor(owner, name):
+    return ((owner == 'Shapes' and name.endswith('Shape')) or
+            (owner == 'CsLib' and name == 'IntStack'))
+
+
+def members_as_names(block):
+    tokens = [[m[1], m[2], m.start(), m.end()] for m in TOKEN.finditer(block)]
+
+    def same_line(a, b):   # line breaks are between the token spans, not in them
+        return '\n' not in block[tokens[a][3]:tokens[b][2]]
+
+    previous, after_dot = 'plain', ''   # after_dot: 'value', 'type' or ''
+    constructing = False                # in the type's path after new or inherit
+    for n, token in enumerate(tokens):
+        kind, text = token[0], token[1]
+        if kind == 'keyword':
+            constructing = text in ('new', 'inherit')
+        elif kind not in ('type', 'plain') and not (kind == 'operator' and text == '.'):
+            constructing = False
+        if kind == 'type' and after_dot and not constructing:
+            call = (n + 1 < len(tokens) and tokens[n + 1][1] in ('(', '&lt;')
+                    and same_line(n, n + 1))
+            # F#'s call without brackets: File.ReadAllText path, Out.Line "text", Async.Sleep 1.
+            if (not call and n + 2 < len(tokens) and tokens[n + 1][0] == 'plain'
+                    and same_line(n, n + 2)):
+                call = tokens[n + 2][0] in ('identifier', 'string', 'number') or tokens[n + 2][1] == '('
+            if after_dot == 'value' or (call and not qualified_constructor(tokens[n - 2][1], text)):
+                kind = token[0] = 'identifier'
+        after_dot = ''
+        if kind == 'operator' and text == '.':
+            after_dot = 'type' if previous in ('type', 'module', 'namespace') else \
+                        '' if previous == 'operator' else 'value'
+        # A member of a value is a value: in a.B.C, C follows B as B follows a.
+        previous = 'identifier' if token[0] == 'identifier' else kind
+    out, at = [], 0
+    for kind, text, start, end in tokens:
+        out += [block[at:start], f'<span class="tok-{kind}">{text}</span>']
+        at = end
+    return ''.join(out) + block[at:]
+
+
 def social_tags(title, address):
     """The meta tags link previews read, for a guide page."""
     tags = [
@@ -218,6 +277,9 @@ def finish(pages):
         if 'content/csharp.js' not in text:
             text = text.replace('</body>', f'<script src="{up}content/highlight.min.js" defer></script>'
                                            f'<script src="{up}content/csharp.js" defer></script></body>')
+        # F# blocks that FsLiveDocs colours by spelling alone: a member of a value isn't a type.
+        text = LEXICAL_BLOCK.sub(lambda m: members_as_names(m[0]), text)
+        text = LITERAL.sub(r'<span class="tok-number">\1</span>', text)
         # Drop what FsLiveDocs adds for the (removed) API pages: links to them (relative ones only, so a
         # link to someone else's api/ survives), the list items they leave empty, and the sidebar's
         # empty "API Reference" section.
