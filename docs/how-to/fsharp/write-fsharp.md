@@ -146,7 +146,7 @@ property picks the [target](../../concepts/targets.html):
 | Several targets at once | `ZeroTargets` ([Build for several targets](../platforms/build-for-several-targets.html)) |
 | .NET's own runtime, as a program or a library | `ZeroTarget=dotnet` ([Build for .NET](../platforms/build-for-dotnet.html)) |
 | [WebAssembly](../web/build-for-webassembly.html) | `dotnet run -p:ZeroTarget=wasm`: Wasmtime runs the module and passes on the program's exit code. Either program above works |
-| A [web component](../web/make-web-components.html#custom-elements-in-c-or-f) | `ZeroWasmModule` set to `page`, and `dotnet build`. To let the page call your F# functions after `main` returns, use SDK 0.25.0 or later |
+| A [web component](../web/make-web-components.html#custom-elements-in-c-or-f) | `ZeroTarget` set to `wasm` and `ZeroWasmModule` to `page`, and `dotnet build`. To let the page call your F# functions after `main` returns, use SDK 0.25.0 or later |
 
 The F# compiler is the one in your .NET SDK. The project compiles against the package's own small
 FSharp.Core, not the NuGet one.

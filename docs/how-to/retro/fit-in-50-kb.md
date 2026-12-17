@@ -15,8 +15,10 @@ see what a program takes, what each feature costs, and how to make it smaller.
 
 ## See how big a program is
 
-The `.prg` file that `dotnet build -c Release -p:ZeroTarget=c64` makes is the program: its size is
-what it takes of the 50 KB. What is left is for the heap and the stacks. Hello world is 8 KB.
+The `.prg` file that `dotnet build -c Release -p:ZeroTarget=c64` makes is the program's code and
+the data it starts with. Hello world is 8 KB. In memory it takes about 2 KB more: fields that start
+as zero aren't in the file, and the 2 KB shadow stack is one of them. What is left after that is
+for the heap and the soft stack.
 
 A program that doesn't fit stops the build, with how much too big it is:
 
@@ -26,7 +28,9 @@ zero-bitcode: Strings doesn't fit in a C64's memory:
 ```
 
 The build puts the linker's copy of the program, with its symbols, beside it
-(`bin/Release/zero03/c64/Hello.prg.elf`): `llvm-nm -n` on it lists where each method starts.
+(`bin/Release/zero03/c64/Hello.prg.elf`): `llvm-nm -n` on it lists where each method starts. Its
+`__heap_start` is where the program really ends in memory, and the heap begins: `$2F86` for
+Hello world, 10 KB after the program's start at `$0801`.
 
 Much of the space is the library code that each feature brings in: the runtime alone is 7.5 KB.
 The next section has what each feature costs.
