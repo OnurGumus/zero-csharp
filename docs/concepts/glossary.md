@@ -22,7 +22,7 @@ reflection. The compiler turns the program and the library code it uses into one
 
 `ZeroCSharp.Sdk`, the NuGet package a project file names in its first line. With it,
 `dotnet build` and `dotnet run` make and run a zero program.
-[Install with dotnet](../get-started/install-with-dotnet.html) starts there.
+[Your first program](../get-started/install-with-dotnet.html) starts there.
 
 ### the repository
 

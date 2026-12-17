@@ -42,7 +42,7 @@ Hello from zero-mode!
 ```
 
 It looks like any .NET program, and you build it with `dotnet build` and `dotnet run`.
-[Your first program](../get-started/first-program.html) walks you through making and running
+[Your first program](../get-started/install-with-dotnet.html) walks you through making and running
 it.
 
 What changes is underneath. The runtime did three jobs for you, and in zero mode nobody does
@@ -212,7 +212,7 @@ SDK downloads it and runs it; you don't call it yourself.
 - [Memory without a GC](memory.html) explains the biggest change from .NET.
 - [Limits](limits.html) lists what doesn't port, and [What works as in .NET](what-works.html)
   what does.
-- [Your first program](../get-started/first-program.html) builds and runs one.
+- [Your first program](../get-started/install-with-dotnet.html) builds and runs one.
 
 <a id="bflat-and-the-fork"></a>
 
@@ -268,7 +268,7 @@ The `unsafe` block and the `// SAFETY:` comment follow the
 
 The fork also fixes and extends zerolib (strings, arrays, static fields, casts, SIMD). Those
 changes only matter if you build with `--stdlib:zero`. The repository's `build.sh` doesn't: it
-uses its own core library instead. [Install](../get-started/install.html) shows how to get and
+uses its own core library instead. [Build from the repository](../how-to/platforms/build-from-the-repository.html) shows how to get and
 build the fork.
 
 **zerocore.** `zerocore/` replaces zerolib, under the MIT license. The code the compiler calls

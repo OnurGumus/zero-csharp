@@ -378,7 +378,7 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO026 | an F# project's own package with C# generators, not marked as an analyzer | [In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) |
 | ZERO027 | also, for type shapes: a type the build can't write a shape for, or a shape used in the file that declares its type | [In F#](../libraries/walk-a-type-without-reflection.html#in-f) |
 | ZERO029 | a `ZeroNativeSource` `Feature` that names no feature switch | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
-| ZERO030 | `-r` or `RuntimeIdentifier` given: pick the target with `ZeroTarget` | [Build for another target](../../get-started/install-with-dotnet.html#build-for-another-target) |
+| ZERO030 | `-r` or `RuntimeIdentifier` given: pick the target with `ZeroTarget` | [Build for another target](../platforms/build-for-another-target.html) |
 | ZERO031 | an F# feature switch getter that can be inlined | [Call a native source](../fsharp/write-fsharp.html#call-a-native-source) |
 | ZERO032 | `nint`/`nuint` passed by value to a C64 or X16 import | [The function's name](../libraries/write-c-and-assembly.html#the-functions-name) |
 | ZERO033 | a `Marshal.SizeOf` or `OffsetOf` query zero mode can't answer | [The imports](../platforms/make-a-game-window.html#the-imports) |

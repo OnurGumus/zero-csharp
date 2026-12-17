@@ -61,7 +61,7 @@ Some things need no package at all:
   [Serialize XML](../text/serialize-xml.html) and
   [Walk a type without reflection](walk-a-type-without-reflection.html).
 - **Project templates** are a `dotnet new` package, `ZeroCSharp.Templates`
-  ([Install with dotnet](../../get-started/install-with-dotnet.html)).
+  ([Your first program](../../get-started/install-with-dotnet.html)).
 - **The compatibility checker** is a .NET tool, `ZeroCSharp.Check`
   ([Check compatibility](../../from-dotnet/check-compatibility.html)).
 

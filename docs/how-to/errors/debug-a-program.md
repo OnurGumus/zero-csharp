@@ -12,7 +12,7 @@ VS Code's C/C++ extension. The C# debugger that comes with VS Code's C# extensio
 because there is no .NET runtime in the program for it to talk to.
 
 This guide covers projects made with the .NET SDK
-([Install with dotnet](../../get-started/install-with-dotnet.html)). The same project can also be built
+([Your first program](../../get-started/install-with-dotnet.html)). The same project can also be built
 as an ordinary .NET program, `dotnet build -p:ZeroTarget=dotnet`, and debugged with .NET's own
 debugger, with C# names and every .NET tool; [Build for .NET](../platforms/build-for-dotnet.html) says how and
 what differs there. A program on a real Pico 2 is debugged over a Debug Probe, so far from a

@@ -58,6 +58,9 @@ with a link to the page that explains it.
 - [Limits](limits.html): what doesn't port from .NET, what to use instead, and the known issues.
 - [What works as in .NET](what-works.html): records, unions, casts, comparers, binary formats and the
   other parts that work as in .NET, with what they cost here.
+- [How a project builds](how-a-project-builds.html): what `dotnet build` runs, Debug and Release,
+  editors, and what changed between SDK versions.
+- [SDK properties](sdk-properties.html): every property a project can set, with its defaults.
 
 - [Glossary](glossary.html): every word these pages use that .NET doesn't, in a sentence or two.
 

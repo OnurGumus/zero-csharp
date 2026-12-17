@@ -1,13 +1,13 @@
 ---
-title: Run it in your browser
-index: 6
+title: Try the samples in your browser
+index: 2
 ---
 
-# Run it in your browser
+# Try the samples in your browser
 
-The samples run right here, in this page. They are the WebAssembly modules that `./build.sh --wasm`
-makes and that the tests check, built from this site's version of the code: a few dozen kilobytes
-each, and 1.1 MB for the language model, whose weights are inside it.
+Run real zero-mode programs right here, without installing anything. Each one is compiled to
+WebAssembly, so your browser runs it: a few dozen kilobytes each, and 1.1 MB for the language
+model, whose weights are inside it. They are the same programs the project's tests check.
 
 ## Pick a sample and run it
 
@@ -58,5 +58,5 @@ environment variables, so `File.Exists` says no and opening a file fails, as it 
 without them; the samples that write files don't run here.
 
 The programs run as they do under wasmtime, on one thread: WebAssembly here has no threads, so
-`Parallel.For` runs its loop on the calling thread. [Run it on WebAssembly](webassembly.html) shows how
+`Parallel.For` runs its loop on the calling thread. [Build for WebAssembly](../how-to/web/build-for-webassembly.html) shows how
 to build and run the same modules yourself.

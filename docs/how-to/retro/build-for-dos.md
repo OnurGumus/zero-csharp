@@ -8,7 +8,6 @@ index: 1
 `./build.sh --dos` compiles the samples, `lib/` and zerocore to 32-bit DOS programs that run on a 386
 with a 387, under the HX DOS extender. DOS needs this repository: the SDK doesn't build for it.
 [Targets](../../concepts/targets.html#dos-on-a-386) says how the build gets from C# to a 386, and
-[Run it on DOS](../../get-started/dos.html) is the short version of this guide.
 
 ## Get the tools
 

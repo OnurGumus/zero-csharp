@@ -202,7 +202,7 @@ dependency order with the entry point last. Now
 
 The output is the same as on .NET, including the order of the tied words. The SDK needs the
 .NET SDK 10.0.400 or newer. With an older one the build stops with ZERO014, which says where
-to get a newer one ([Install with dotnet](../get-started/install-with-dotnet.html)).
+to get a newer one ([Your first program](../get-started/install-with-dotnet.html)).
 
 ## Step 2: replace what doesn't exist
 

@@ -18,7 +18,7 @@ GC](../../concepts/memory.html) explains that for C# and F# alike. This page sho
 then what works as in ordinary F#, then what is different here and why, and ends with
 [a table of what isn't supported](#what-isnt-supported) and what the build says for each.
 
-This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)).
+This guide uses the .NET SDK packages ([Your first program](../../get-started/install-with-dotnet.html)).
 Its code comes from the SDK's tests, which build each program and check what it prints against
 .NET's F#. `task`, `async` and `MailboxProcessor` have a page of their own:
 [F# async, tasks and agents](fsharp-async-and-agents.html).

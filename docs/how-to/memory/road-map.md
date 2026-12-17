@@ -389,7 +389,7 @@ would be needed.
 
 ## Check the result
 
-In the [repository](../../get-started/install.html), run `./build.sh Links` and
+In the [repository](../platforms/build-from-the-repository.html), run `./build.sh Links` and
 `./run.sh Links`. Look for `PASS a map`. The sample checks both distances.
 Try tracing the same search after removing mill instead of ford. Harbor can
 still reach hill, but neither has a road to lake that avoids mill.

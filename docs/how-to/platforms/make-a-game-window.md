@@ -11,7 +11,7 @@ opens a window, draws on it, and reads the keyboard and mouse with [SDL 3](https
 library many games are built on (and one those bindings can use too). The program is still a small
 native one with no .NET runtime: SDL does the windowing, your C# does the rest.
 
-This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)).
+This guide uses the .NET SDK packages ([Your first program](../../get-started/install-with-dotnet.html)).
 The [last section](#bindings-for-another-c-library) shows how the package is made, for wrapping a C
 library of your own.
 

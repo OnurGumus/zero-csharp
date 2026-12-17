@@ -45,7 +45,7 @@ sudo apt install qemu-system-arm   # Debian, Ubuntu
 ```
 
 On a Mac, Docker has to be running too ([Targets that download
-tools](../../get-started/install-with-dotnet.html#targets-that-download-tools) says why). Then
+tools](build-for-another-target.html#targets-that-download-tools) says why). Then
 make a project from the `zeropico` template, build it and run it:
 
 ```bash

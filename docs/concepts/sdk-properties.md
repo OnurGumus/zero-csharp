@@ -1,22 +1,22 @@
 ---
 title: SDK properties
-index: 7
+index: 10
 ---
 
 # SDK properties
 
 The MSBuild properties a `ZeroCSharp.Sdk` project can set. Set them on the command line with `-p:`,
 or in the project file. `dotnet build -v:n` shows bflat's arguments on a `bflat arguments:` line.
-[Install with dotnet](install-with-dotnet.html) covers making and building a project.
+[How a project builds](how-a-project-builds.html) explains Debug and Release and what the build does.
 
 ## Target
 
 | Property | Values | Default |
 |---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `wasm` (from SDK 0.22.0 on), `c64`, `cx16`, `pico2`, `r4`, `dotnet` ([Targets](../concepts/targets.html)) | the build machine's |
+| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `wasm` (from SDK 0.22.0 on), `c64`, `cx16`, `pico2`, `r4`, `dotnet` ([Targets](targets.html)) | the build machine's |
 | `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/platforms/build-for-several-targets.html)) | none |
 | `ZeroWasmModule` | `page`: a `wasm` module that stays loaded in a web page ([Make web components](../how-to/web/make-web-components.html)); from SDK 0.22.0 on | a WASI program |
-| `ZeroWasmDebug` | `true` keeps DWARF source locations in the module for [browser debugging](webassembly.html#debug-a-page-in-vs-code) (unreleased SDK) | `false` |
+| `ZeroWasmDebug` | `true` keeps DWARF source locations in the module for [browser debugging](../how-to/web/build-for-webassembly.html#debug-a-page-in-vs-code) (unreleased SDK) | `false` |
 | `ZeroGpu` | `Metal` (with `osx-arm64`) or `Cuda` (with `linux-x64` or `linux-arm64`, experimental): the program's `[RuntimeExport]` kernels are compiled for the GPU too ([Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html)) | none |
 | `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
 | `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
@@ -36,7 +36,7 @@ The C64's and the X16's own properties (`ZeroC64ShadowStack`, `ZeroC64StackReser
 | `ZeroInstructionSet` | passed to bflat as `-m`, e.g. `x86-64-v3` or `dotprod` ([Use SIMD](../how-to/speed/use-simd.html)) | none |
 | `ZeroStripSymbols` | `true`: no debug information and no symbol table, about half of a Linux or macOS program; a Linux program also leaves out its section headers (about 2.5 KB), which tools that change a program after it's built (patchelf, objcopy, strip) need, and its unwind tables (see `ZeroUnwindTables`); `false` keeps them all, for a debugger or those tools | `false` in Debug, `true` otherwise |
 | `ZeroUnwindTables` | Linux programs with `ZeroStripSymbols`: `false` leaves out the unwind tables (15 to 20% of a program), which only the crash trace reads; `true` keeps them. Unset, they're left out unless `StackTraceSupport` is `true` or the program links a C library (`ZeroLinkLibrary`), whose C++ code may need its own to throw | unset |
-| `ZeroIdeographOrders` | `false`: leave out Chinese's, Japanese's and Korean's own orders of ideographs (pinyin, strokes, Japan's, hanja by their reading), about 300 KB of a program that compares with those cultures; they then sort ideographs by radical and strokes, as other cultures do ([Strings](../concepts/strings.html)) | `true` |
+| `ZeroIdeographOrders` | `false`: leave out Chinese's, Japanese's and Korean's own orders of ideographs (pinyin, strokes, Japan's, hanja by their reading), about 300 KB of a program that compares with those cultures; they then sort ideographs by radical and strokes, as other cultures do ([Strings](strings.html)) | `true` |
 
 ## C libraries
 

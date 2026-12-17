@@ -29,7 +29,7 @@ NVIDIA GPU.
 - **Docker**, running: Docker Desktop, or a free alternative such as Colima or Podman. The kernels'
   first compiler, NativeAOT-LLVM, has no macOS build, so it runs in a Linux container, as it does for
   [the Commodore 64](../retro/build-for-c64.html). The first build downloads it.
-- **The .NET SDK packages** ([Install with dotnet](../../get-started/install-with-dotnet.html)).
+- **The .NET SDK packages** ([Your first program](../../get-started/install-with-dotnet.html)).
 
 ## Make the program
 

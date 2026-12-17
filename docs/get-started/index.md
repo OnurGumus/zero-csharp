@@ -5,50 +5,74 @@ index: 0
 
 # Get started
 
-You can write a native program in C# or F# that runs without .NET or a garbage collector.
-If you know how to write a loop and call a function in either language, you're ready for the quiz.
+Zero C# turns a C# or F# program into one small executable file, often tens of kilobytes (a
+hello-world program is 12 KB on Linux x64), that runs on a machine of the same kind with no
+.NET installed. You build it with the usual .NET commands, `dotnet build` and `dotnet run`.
+The same project can also become a WebAssembly module for a browser, a program a PC starts
+with no operating system, or a program for a microcontroller or a Commodore 64, as long as it
+fits what that machine offers.
 
-## Start here
+A program built this way is called a *zero-mode* program. These pages take you from nothing to
+one of your own. You need to know how to write a loop and call a function in C# or F#.
 
-1. [Run the first quiz step](../tutorial/print-questions.html). The program runs in
-   your browser. Predict what it will print, then try changing the answers in the next step.
-2. [Build your first program](first-program.html) when you want to change the code.
-   You'll need the [.NET SDK and templates](install-with-dotnet.html) on Linux, Windows
-   or an Apple Silicon Mac.
-3. [Work through the quiz](../tutorial/index.html). Start with six sums and finish with a
-   program that remembers mistakes, prints a report and can play another round.
+## The one thing that works differently
 
-## What changes without a garbage collector?
+An ordinary .NET program has a garbage collector: memory your program no longer uses is freed
+for you. A zero-mode program has none. **What `new` makes stays until the program ends**,
+unless you made it inside an arena that you then free.
 
-Think of a quiz with a million questions. If you read each answer into a fresh string,
-by default those million strings stay in memory. Instead you can reuse one small buffer
-and copy just the answers you want to keep. The tutorial shows both decisions in code.
+Things your program makes once and keeps until the end cost nothing extra. It matters when something is made again
+and again, in a loop. In one test (with SDK 0.17.0), a program that read a million lines with
+`Console.ReadLine()` made a million strings and kept them all: it needed 274 MB. The same task
+written to read each line into one reused buffer needed 1.7 MB.
 
-If you already write .NET programs, [Coming from .NET](../from-dotnet/index.html)
-maps familiar calls to their zero-mode equivalents. The
-[memory guide](../concepts/memory.html) explains when to reuse a buffer, make an object
-or group allocations in an arena.
+So the habits to learn are these: reuse a buffer where you can, copy out only what you need to
+keep, and free a whole batch of objects at once when you're done with them (an
+[arena](../concepts/memory.html) does that). The tutorial teaches them one step at a time.
 
-## Have a particular target in mind?
+## Your path
 
-[Compare the targets](../concepts/targets.html) or [pick a task guide](../how-to/platforms/index.html).
-The SDK can [build for another machine](install-with-dotnet.html#build-for-another-target).
-You can also [build for WebAssembly](webassembly.html) with the SDK. For
-[DOS](dos.html) and RISC-V, [install from the repository](install.html). To try
-other programs without installing anything, [run the samples in your browser](browser.html).
+You need the .NET SDK 10.0.400 or newer (a .NET 11 SDK works too) on Linux, Windows x64 or a
+Mac with Apple Silicon. Windows on arm64 runs the programs but can't build them yet.
+
+1. **[Make your first program](install-with-dotnet.html).** Install the templates, build a
+   program, change it and run the built file on its own, with no .NET.
+2. **[Build the quiz](../tutorial/index.html).** A five-step tutorial: a quiz that reads
+   answers into one buffer and remembers only the mistakes.
+3. **Then go where you need to:** [Coming from .NET](../from-dotnet/index.html) if you're
+   moving existing code, [Memory without a GC](../concepts/memory.html) for the full picture,
+   or the [task guides](../how-to/index.html) for a particular job.
+
+Not ready to install anything? [Try the samples in your browser](browser.html).
+[Steps 1 to 4](../tutorial/print-questions.html) of the quiz tutorial run in the browser too;
+step 5 needs the install.
+
+## Building for another machine
+
+Your first program builds for the computer you're on.
+[Build for another target](../how-to/platforms/build-for-another-target.html) shows how to
+build the same project for Windows, WebAssembly, the Commodore 64 and most other machines,
+and [Targets](../concepts/targets.html) compares them and says what each one needs.
 
 <details class="lesson">
 <summary>Which machines can run a zero-mode program?</summary>
 
 - **Linux** (x64, arm64), **macOS** on Apple Silicon and **Windows** (x64, arm64).
 - **Android** (arm64) and the **iOS simulator**: command-line programs, not apps.
-- **WebAssembly**: WASI programs run with wasmtime, and modules for web pages.
-- **UEFI** (x64, arm64): programs the PC's firmware starts with no operating system.
-- **Microcontrollers**: the Raspberry Pi Pico 2 and the Arduino Uno R4, in QEMU or on a real Pico 2,
-  and 32-bit **RISC-V**.
-- **Retro machines**: DOS on a 386, the **Commodore 64** (50 KB for program, heap and stack) and the
-  **Commander X16** (community-maintained).
-- **GPUs**: a program's kernels on an Apple Silicon Mac's GPU, and, experimentally, NVIDIA's.
+- **WebAssembly**: command-line programs for a WASI runtime such as wasmtime, and modules for
+  web pages.
+- **UEFI** (x64, arm64): programs the machine's firmware starts with no operating system.
+- **Microcontrollers**: the Raspberry Pi Pico 2 and the Arduino Uno R4, in an emulator (QEMU) or on
+  a real Pico 2, and the Pico 2's **RISC-V** cores in QEMU.
+- **Retro machines**: DOS on a 386 with a 387, the **Commodore 64** (50 KB for program, heap and
+  stack; the tests run it in an emulator) and the **Commander X16** (community-maintained; the
+  tests build it but don't run it).
+- **GPUs**: a program's GPU functions (kernels) on an Apple Silicon Mac's GPU; for NVIDIA GPUs,
+  experimental and not yet run on real hardware.
 - **.NET** itself, as an ordinary .NET program, for .NET's debugger and profilers.
+
+DOS and RISC-V are built [from the repository](../how-to/platforms/build-from-the-repository.html);
+everything else with `dotnet build`. Some targets need more, such as Docker on a Mac:
+[Targets](../concepts/targets.html) lists what each one needs.
 
 </details>

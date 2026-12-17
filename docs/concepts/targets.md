@@ -19,7 +19,7 @@ The source stays the same. What changes from machine to machine is what the prog
 there: a file system or none, threads or one processor, 16 GB or 50 KB. This page answers three
 questions in three tables: which targets there are, what works on each, and how far each one is
 tested. A short section per target follows, with what is special about it and a link to the
-page with the commands. [Install with dotnet](../get-started/install-with-dotnet.html#build-for-another-target)
+page with the commands. [Build for another target](../how-to/platforms/build-for-another-target.html)
 shows `ZeroTarget` in a new project, and
 [Build for several targets](../how-to/platforms/build-for-several-targets.html) builds for many
 at once.
@@ -55,7 +55,7 @@ at once.
   for Apple Silicon. On a Mac the SDK runs its Linux build in a container, so Docker (or a
   free alternative) must be running.
 - **Repository only** means the target needs a clone of the zero-csharp repository and its
-  build script ([Install](../get-started/install.html)): the SDK has no `ZeroTarget` for it.
+  build script ([Build from the repository](../how-to/platforms/build-from-the-repository.html)): the SDK has no `ZeroTarget` for it.
 
 ## What works where
 
@@ -133,8 +133,10 @@ prints with what it should print. They run on every pull request.
 
 A Linux program for x64 or arm64 is one executable that links only the system's C library.
 This is the reference target: every other target's output is compared with its output.
-[Your first program](../get-started/first-program.html) builds one.
+[Your first program](../get-started/install-with-dotnet.html) builds one.
 
+- **glibc, not musl.** The program links the GNU C library (glibc), as most Linux
+  distributions have; it doesn't start on musl-based ones such as Alpine.
 - **Instruction sets come only from the build.** The program doesn't ask the processor what it
   supports, so `Avx2.IsSupported` is `false` unless the project names that instruction set in
   `ZeroInstructionSet` ([Use SIMD](../how-to/speed/use-simd.html)).
@@ -195,7 +197,7 @@ A WebAssembly module runs in a WASI runtime such as wasmtime, like a command
   program, `Catch.Run` or not. In an SDK built from the repository after 0.25.0, `Catch.Run`
   catches it, and a module that uses it needs a host with standard WebAssembly exception
   handling (`try_table`)
-  ([Not released yet](../get-started/webassembly.html#not-released-yet)).
+  ([Not released yet](../how-to/web/build-for-webassembly.html#not-released-yet)).
 - **Callbacks into C# or F#.** A page can call the module's `UnmanagedCallersOnly` exports
   once its entry point has returned. The module has one
   [shadow stack](glossary.html#shadow-stack), so a C function it calls can't call back into the

@@ -189,7 +189,7 @@ own goes into the program with a `ZeroNativeSource` item:
   program, for the targets that need it.
 - [Build a native library](../libraries/build-a-native-library.html): the other direction, C
   calling C#, through `[UnmanagedCallersOnly]` methods.
-- [SDK properties](../../get-started/sdk-properties.html#c-libraries): `ZeroDllImports` and
+- [SDK properties](../../concepts/sdk-properties.html#c-libraries): `ZeroDllImports` and
   `ZeroLibraryPath`.
 
 ## In the zero-csharp repository

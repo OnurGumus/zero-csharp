@@ -17,7 +17,7 @@ platform: what works here works on every small machine.
 
 ## Build and run
 
-Make a project with `dotnet new zero` ([Install with dotnet](../../get-started/install-with-dotnet.html)
+Make a project with `dotnet new zero` ([Your first program](../../get-started/install-with-dotnet.html)
 has the first steps), and build it with `ZeroTarget=c64`:
 
 ```bash
@@ -46,7 +46,7 @@ To build for the C64 every time, put the target in the project file instead:
 Before the first build:
 
 - **The first build downloads tools:** NativeAOT-LLVM and [llvm-mos](https://llvm-mos.org/), 150 to
-  250 MB together ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
+  250 MB together ([Targets that download tools](../platforms/build-for-another-target.html#targets-that-download-tools)).
 - **On a Mac it needs Docker.**
 - **Linux arm64 can't build for the C64:** llvm-mos, the compiler for the 6502, has no build for
   it. Linux x64, Windows x64 and an Apple Silicon Mac can.

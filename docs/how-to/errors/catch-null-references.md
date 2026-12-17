@@ -86,7 +86,7 @@ targets differ.
 - **On WebAssembly** `Catch.Run` recovers from the null checks the compiler puts in, in an
   SDK built from the repository after 0.25.0. In SDK 0.25.0 no throw can be caught there, so
   the exception ends the program
-  ([Not released yet](../../get-started/webassembly.html#not-released-yet)). A trap raised by
+  ([Not released yet](../web/build-for-webassembly.html#not-released-yet)). A trap raised by
   the WebAssembly engine itself ends the call in both.
 
 ## What it doesn't catch

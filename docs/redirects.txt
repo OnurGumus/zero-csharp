@@ -51,3 +51,8 @@ how-to/work-with-dates-and-times.html how-to/system/work-with-dates-and-times.ht
 how-to/work-with-paths-and-directories.html how-to/system/work-with-paths-and-directories.html
 how-to/write-c-and-assembly.html how-to/libraries/write-c-and-assembly.html
 how-to/write-fsharp.html how-to/fsharp/write-fsharp.html
+get-started/dos.html how-to/retro/build-for-dos.html
+get-started/first-program.html get-started/install-with-dotnet.html
+get-started/install.html how-to/platforms/build-from-the-repository.html
+get-started/sdk-properties.html concepts/sdk-properties.html
+get-started/webassembly.html how-to/web/build-for-webassembly.html

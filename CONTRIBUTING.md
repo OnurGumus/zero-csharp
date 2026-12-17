@@ -7,7 +7,7 @@ packages instead, see the [README](README.md).
 
 You need the bflat fork, [OnurGumus/bflat](https://github.com/OnurGumus/bflat) (branch `master`),
 built next to this repository. It has no release to download; the
-[Install](https://onurgumus.github.io/zero-csharp/get-started/install.html) page shows how to build it.
+[Build from the repository](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-from-the-repository.html) page shows how to build it.
 `build.sh` looks for it in `../bflat/layouts/linux-glibc-<arch>`, or wherever `BFLAT_DIR` points.
 
 - **macOS:** Docker. bflat is a Linux program, so it runs in a Linux container of your Mac's own
