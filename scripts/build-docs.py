@@ -161,14 +161,24 @@ LITERAL = re.compile(r'<span class="tok-keyword">(true|false|null)</span>')
 
 def members_as_names(block):
     tokens = [[m[1], m[2], m.start(), m.end()] for m in TOKEN.finditer(block)]
+
+    def same_line(a, b):   # line breaks are between the token spans, not in them
+        return '\n' not in block[tokens[a][3]:tokens[b][2]]
+
     previous, after_dot = 'plain', ''   # after_dot: 'value', 'type' or ''
+    constructing = False                # in the type's path after new or inherit
     for n, token in enumerate(tokens):
         kind, text = token[0], token[1]
-        if kind == 'type' and after_dot:
-            call = n + 1 < len(tokens) and tokens[n + 1][1] in ('(', '&lt;')
+        if kind == 'keyword':
+            constructing = text in ('new', 'inherit')
+        elif kind not in ('type', 'plain') and not (kind == 'operator' and text == '.'):
+            constructing = False
+        if kind == 'type' and after_dot and not constructing:
+            call = (n + 1 < len(tokens) and tokens[n + 1][1] in ('(', '&lt;')
+                    and same_line(n, n + 1))
             # F#'s call without brackets: File.ReadAllText path, Out.Line "text", Async.Sleep 1.
             if (not call and n + 2 < len(tokens) and tokens[n + 1][0] == 'plain'
-                    and '\n' not in tokens[n + 1][1]):
+                    and same_line(n, n + 2)):
                 call = tokens[n + 2][0] in ('identifier', 'string', 'number') or tokens[n + 2][1] == '('
             if after_dot == 'value' or call:
                 kind = token[0] = 'identifier'
