@@ -202,8 +202,8 @@ Is("invariant upper case", "istanbul".ToUpperInvariant(), "ISTANBUL");
 ## The invariant culture
 
 Text for a file or another program must come out the same wherever the program runs. Pass
-`CultureInfo.InvariantCulture` for it. It works as in .NET, costs nothing, and is where
-`CurrentCulture` starts:
+`CultureInfo.InvariantCulture` for it. This is where `CurrentCulture` starts. Using
+`InvariantCulture` alone leaves out the [named culture tables](#what-it-costs).
 
 <!-- sample: samples/Cultures.cs invariant -->
 ```csharp
@@ -297,11 +297,24 @@ Arabia, Thailand, Iran) aren't in the table.
 
 ## What it costs
 
-| What the program does | What it carries |
-|---|---|
-| never compares with a culture from the table | nothing: the sorting tables aren't linked |
-| compares with one, or sets `CurrentCulture` to one and calls `string.Compare` or `CompareTo` | about 740 KB of tables, read in place; the ideograph orders are unpacked (up to 0.5 MB) the first time ideographs are compared |
-| the same, built with `ZeroIdeographOrders` false | about 300 KB less: Chinese, Japanese and Korean sort ideographs by radical and strokes, as the other cultures do |
+Looking up even one culture by name or number links the shared table for all 81 cultures.
+That takes about 35 KB before any sorting tables. On a small target, use
+`CultureInfo.InvariantCulture` directly if you only need invariant formatting.
+
+Here are the table sizes in bytes for four small programs built with SDK 0.25.0 in
+Release mode on macOS ARM64. These count the table data in the executable. Code, alignment
+and memory used at run time cost extra. For example, the first comparison that needs
+an ideograph order unpacks it into an array and keeps it for later comparisons.
+
+| What the program does | Culture table | Sorting tables |
+|---|---:|---:|
+| Uses only `CultureInfo.InvariantCulture` | 0 | 0 |
+| Looks up `"de-DE"` and reads its name | 34,697 | 0 |
+| Compares two strings with the German culture's `CompareInfo.Compare` | 34,697 | 798,339 |
+| Makes the same comparison with `ZeroIdeographOrders` set to `false` | 34,697 | 496,413 |
+
+The switch saves 301,926 bytes of sorting data. It leaves the shared culture table intact.
+Chinese, Japanese and Korean then sort ideographs by radical and stroke count.
 
 A program that never sorts Chinese, Japanese or Korean text in its own order can leave those
 orders out with a property in its project:
@@ -310,10 +323,10 @@ orders out with a property in its project:
 <ZeroIdeographOrders>false</ZeroIdeographOrders>
 ```
 
-Setting `CurrentCulture` only to format numbers and dates still links the tables if the program
-calls `string.Compare`, `CompareTo`, `StartsWith(string)` or `IndexOf(string)`: those follow the
-current culture, as in .NET, so they have to be able to sort in it. Code that wants the order of
-character codes and none of that cost calls `string.CompareOrdinal`, or `==` for equality.
+Even if you set `CurrentCulture` just for formatting, the program can still need the
+sorting tables. Calls to `string.Compare`, `CompareTo`, `StartsWith(string)` or `IndexOf(string)`
+follow the current culture. For ordinal comparisons, use `string.CompareOrdinal` or `==`
+for equality. Those calls alone leave the sorting tables out.
 
 ## What differs from .NET
 
