@@ -221,11 +221,10 @@ static int Allowed(int n)
   written one after another, and no string is made. Keeping the same text as a `string` does
   allocate, as `Text` above shows.
 - **A `throw`.** The code that makes an exception and throws it isn't counted as allocating,
-  and neither is a bounds or null check that fails. On that path only a wait is reported.
-  That is safe in an interrupt handler, where a throw or a failed check ends the program
-  without making the exception. Anywhere else the exception is made as usual, which
-  allocates, and the build doesn't say so. So a method that a signal handler of your own
-  runs must not throw, and its checks must not fail
+  and neither is a bounds or null check that fails: the program is failing by then. On that
+  path only a wait is reported. For a method marked to keep a loop from allocating, that is
+  what you want. For code that an interrupt or a signal runs it isn't enough, because the
+  exception may still be made, on the heap
   ([Interrupt and signal handlers](#interrupt-and-signal-handlers)).
 
 ## Waiting: `[NoLock]`
@@ -362,14 +361,25 @@ a handler calls need marking.
 [Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
 shows handlers in a whole program.
 
-A signal handler of your own on a desktop (one installed with `sigaction` through a
-P/Invoke) is different in two ways:
+The build finds a handler by the `&OnTick` written in that call. A handler whose address
+goes through a variable, a field or a method of your own first isn't found: mark it
+`[NoAlloc, NoLock]` yourself.
 
-- **The build doesn't find it.** Mark the handler itself `[NoAlloc, NoLock]`, and the
-  methods it calls. An unmarked handler isn't checked at all.
-- **A throw allocates there.** The check doesn't count a `throw` or a failed bounds or null
-  check, but outside an interrupt handler they make their exception, on the heap. Write a
-  signal handler so that it can't throw: test an index before using it.
+A signal handler of your own on a desktop (one installed with `sigaction` through a
+P/Invoke) isn't found either. Mark the handler itself `[NoAlloc, NoLock]`, and the methods
+it calls. An unmarked handler isn't checked at all.
+
+**Don't throw in a handler.** The check doesn't count a `throw` or a failed check, but the
+heap can still be used on that path:
+
+| In | A failed bounds or null check | `throw new ...` |
+|---|---|---|
+| an interrupt handler | ends the program without making its exception | makes its exception, on the heap |
+| a signal handler of your own | makes its exception, on the heap | makes its exception, on the heap |
+
+If the handler interrupted the program in the middle of an allocation, making that exception
+can corrupt the heap or hang, instead of ending the program with its message. So write no
+`throw` in code a handler runs, and in a signal handler test an index before using it.
 
 ## Limits
 
@@ -388,7 +398,9 @@ P/Invoke) is different in two ways:
   So on WebAssembly, DOS and RISC-V a warning can name a path the target doesn't have, and
   the check can miss one that only that target has.
 - **A library is checked against all four at once**, when the library is built. Its
-  warnings name the targets a path is for.
+  warnings name the targets a path is for. A
+  [native library](../libraries/build-a-native-library.html) (`NativeLib` `Shared`), which
+  is built for one target, is checked as a program is.
 - **A program's check reads the program and the SDK's library.** A call into another library
   is reported as code the check doesn't read. Mark that method in its own library, where
   that library's build checks it.
