@@ -335,14 +335,19 @@ method, or turn the warning off for the project (the next section).
 
 ## Turn it off, or make it an error
 
-| In the project file, or after `-p:` on the command line | What it does |
+| In the project file | What it does |
 |---|---|
-| `NoWarn=ZERO027` | hides the warnings |
-| `ZeroHandlersCheck=false` | doesn't run the check |
-| `WarningsAsErrors=ZERO027` | fails the build when a marked method allocates or waits |
+| `<NoWarn>$(NoWarn);ZERO027</NoWarn>` | hides the warnings |
+| `<ZeroHandlersCheck>false</ZeroHandlersCheck>` | doesn't run the check |
+| `<WarningsAsErrors>$(WarningsAsErrors);ZERO027</WarningsAsErrors>` | fails the build when a marked method allocates or waits |
 
-The last one makes the mark a rule: a change that adds an allocation to a marked method no
+The last row makes the mark a rule: a change that adds an allocation to a marked method no
 longer builds.
+
+Keep the `$(NoWarn);` and `$(WarningsAsErrors);` in front: they keep what the SDK and the
+project already have in those lists. For one build, `-p:ZeroHandlersCheck=false` on the
+command line turns the check off. `-p:NoWarn=ZERO027` there would replace the whole list,
+and an F# project would then show compiler warnings the SDK hides.
 
 ## Interrupt and signal handlers
 
