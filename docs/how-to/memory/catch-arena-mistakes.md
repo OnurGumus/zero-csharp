@@ -506,6 +506,7 @@ work with every setting.
 |---|---|
 | Memory keeps growing, or an arena is never destroyed | [Find memory leaks](find-memory-leaks.html) |
 | A loop must allocate nothing, or stay within a budget | [Test memory usage](test-memory-usage.html) |
+| A method must use no allocator at all, an arena included, checked when it is built | [Check that a method never allocates or waits](check-a-method-never-allocates.html) |
 | A static field filled the first time it is used, inside a scope (build warning ZERO025) | [Caches filled on first use](run-dotnet-code-in-an-arena.html#caches-filled-on-first-use) |
 | A static field or queued async work still pointing into a scope when it ends (with debug checks on, the program stops) | [What must not outlive the scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope) |
 | A fiber that never yields and keeps the others waiting | [Find a fiber that keeps the others waiting](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting) |

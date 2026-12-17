@@ -521,6 +521,10 @@ So a `RefList<string>` clone still points at the original strings. Copy them too
 - **Don't grow an older collection inside a `Save`/`Restore` or a scope.** Its new buffer is freed by
   the `Restore` while the collection still points at it. `Arena.DebugChecks` catches that; see
   [Catch arena mistakes](catch-arena-mistakes.html).
+- **To check a loop with `[NoAlloc]`, pass in a span.** Even `Get` and `AsSpan` on an
+  existing `ArenaList<T>` can trigger ZERO027 through the list's debug checks. Get the span
+  in the caller, then [pass it to the marked loop](check-a-method-never-allocates.html#arenas-scopes-and-collections).
+  Keep the list intact until the loop returns.
 
 See also: [Memory without a GC](../../concepts/memory.html), and the reference pages for
 [`ArenaList`](../../reference/list.html), [`Dict`](../../reference/dict.html),

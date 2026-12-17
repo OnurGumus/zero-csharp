@@ -248,6 +248,11 @@ This is the native output. On .NET the garbage collector still owns the objects,
 second measurement includes allocations too. The counter measures allocated bytes, even if
 the collector already reclaimed some. Compare the reports and lengths across builds.
 
+The counter measures heap use. A scope still allocates, so marking the whole round
+`[NoAlloc]` would trigger a warning. In zero mode you can
+[mark an inner loop](../how-to/memory/check-a-method-never-allocates.html#arenas-scopes-and-collections)
+that works on a span you pass in. The SDK then checks that loop at build time.
+
 Opening the scope asks for a lifetime guarantee. A string saved in an outer list would point
 into freed memory after that iteration. The C# `unsafe` block and F# `Safety` attribute mark
 where we check that only the length escapes. To keep a string,

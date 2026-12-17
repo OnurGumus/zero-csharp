@@ -17,8 +17,10 @@ Some methods must not allocate memory:
 Reading the method doesn't settle it. The allocation is usually inside something the method
 calls: a `ToString`, a list that grows, a helper three calls down.
 
-Mark the method `[NoAlloc]` and the build checks it. It follows every call the method makes,
-into your own code and into the library, and warns if any of them can allocate. `[NoLock]`
+Mark the method `[NoAlloc]`. In zero mode the SDK follows calls into your code and the
+library. It warns when it finds a possible allocation or a call it can't follow. That includes
+allocations that an [arena](#arenas-scopes-and-collections) will free at the end of a frame.
+`[NoLock]`
 does the same for waiting: a lock, a sleep, or a switch to another
 [fiber](../../concepts/glossary.html#fiber).
 
@@ -179,7 +181,7 @@ let pair (x: int) = [ x; x ] // warns
 |---|---|
 | Text made from a number, `"frame " + frame` | `Int32.ToString` |
 | `Add` on a `List<T>` | `List.Add: ... new ?[]`: the list may have to grow |
-| `Add` on an `ArenaList<T>` | a path that ends in `calloc` or `malloc`: the [arena](../../concepts/glossary.html#arena) may need more memory from the system |
+| `Add` on an `ArenaList<T>` | the list can initialize a thread record (`calloc`) or grow its buffer |
 | A value stored as an `object` | `box Int32` |
 | An interpolated string kept as a `string` | `new Object[]` in C#, `box Int32` in F# |
 | A call with a `params` array | `new Int32[]` |
@@ -190,8 +192,8 @@ Two things follow from the table:
 
 - **The check reports what can happen, not what happens in one run.** `Add` is reported even
   when the list has room, because the check doesn't know how full the list is.
-- **Memory from an arena counts.** An arena hands out memory from blocks it gets from the
-  system, and it may need a new block.
+- **Freeing the memory later makes no difference.** A temporary array still counts even if
+  an object scope frees it before the method returns.
 
 For a collection that a marked method fills, make the storage beforehand, in a static field:
 an array written by index, or a `RingBuffer<T>` (in the `Hardware` namespace), whose
@@ -216,16 +218,150 @@ static int Allowed(int n)
 ```
 
 - **`stackalloc` and spans.** They use the stack or memory that already exists.
-- **Arrays and lists made beforehand.** Reading or writing an element allocates nothing.
-- **`Console.WriteLine` with an interpolated string, a literal or a number.** The pieces are
-  written one after another, and no string is made. Keeping the same text as a `string` does
-  allocate, as `Text` above shows.
+- **Arrays and `List<T>`s made beforehand.** Reading or writing an element allocates nothing.
+  An `ArenaList<T>` is different ([Arenas, scopes and collections](#arenas-scopes-and-collections)).
+- **`Console.WriteLine($"sample {n}")` with an `int`.** The pieces are written one after
+  another. Keeping the same text as a string allocates, as `Text` above shows. The overload
+  matters too. Printing a `double` can warn even when the output goes straight to the console.
 - **A `throw`.** The code that makes an exception and throws it isn't counted as allocating,
   and neither is a bounds or null check that fails: the program is failing by then. On that
   path only a wait is reported. For a method marked to keep a loop from allocating, that is
   what you want. For code that an interrupt or a signal runs it isn't enough, because the
   exception may still be made, on the heap
   ([Interrupt and signal handlers](#interrupt-and-signal-handlers)).
+
+## Arenas, scopes and collections
+
+A frame can allocate temporary objects, free them all and finish with zero heap growth.
+The loop that moves each particle can go further and use only the memory it receives.
+Check those two requirements separately.
+
+| What you want to check | What to do |
+|---|---|
+| The loop works on existing storage | Mark the loop `[NoAlloc]` and pass it a span. |
+| A frame leaves the arena no fuller or larger and allocates no objects on the heap | Wrap a warmed-up frame in [`arena.AssertNoGrowth()`](test-memory-usage.html#check-a-repeated-operation). |
+| A frame may grow the arena but must keep objects off the heap | Use [`Arena.GuardHeapAllocations()`](test-memory-usage.html#catch-an-accidental-heap-allocation) on the thread or fiber running it. |
+
+Here the particles already live in an `ArenaList<Particle>`. `Frame` gets a view of them
+and passes it to `Step`. Changes through the span update the list in place.
+
+<!-- sample: sdk/test/fixtures/csnoalloc/Program.cs frame -->
+```csharp
+struct Particle { public int X, Dx; }
+
+// The SDK checks this loop at build time.
+[NoAlloc]
+static void Step(Span<Particle> particles)
+{
+    foreach (ref Particle p in particles) p.X += p.Dx;
+}
+
+// In a test, check a frame after warming up the list.
+static void Frame(Arena arena, ref ArenaList<Particle> particles)
+{
+    using var check = arena.AssertNoGrowth();
+    Span<Particle> all;
+    // SAFETY: the list and its arena stay intact until Step returns.
+    unsafe { all = particles.AsSpan(); }
+    Step(all);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fsnoalloc/Program.fs frame -->
+```fsharp no-check reason="an SDK test fixture: the SDK tests build it"
+[<Struct>]
+type Particle = { mutable X: int; Dx: int }
+
+// The SDK checks this loop at build time.
+[<NoAlloc>]
+let step (particles: Span<Particle>) =
+    for i in 0 .. particles.Length - 1 do
+        particles[i].X <- particles[i].X + particles[i].Dx
+
+// In a test, check a frame after warming up the list.
+[<Safety "the list and its arena stay intact until step returns">]
+let frame (arena: Arena) (particles: byref<ArenaList<Particle>>) =
+    use _ = arena.AssertNoGrowth()
+    step (particles.AsSpan())
+```
+
+If someone adds a call to `ToString()` on a coordinate inside `Step`, the next build warns.
+`Frame` stays unmarked because even `AsSpan()` can reach code that initializes a thread
+record. While the span is in use, keep the list intact and leave the arena open without
+resetting it.
+
+When a frame opens a [scope](run-dotnet-code-in-an-arena.html), put the growth check
+**outside** the scope so it runs after the temporary objects have been freed. In zero mode
+the check includes object heap allocations by other threads, so keep them idle during the
+test. To measure just the object heap over many frames, compare
+[`GC.GetTotalAllocatedBytes()` before and after the loop](run-dotnet-code-in-an-arena.html#or-reset-the-arena-yourself).
+That counter misses growth inside the arena.
+
+### Why a list read can warn
+
+These three methods all get ZERO027 with SDK 0.25.0 on a desktop. Each has a different
+reason.
+
+<!-- sample: sdk/test/fixtures/csnoalloc/Program.cs arena-marked -->
+```csharp
+// Reading a list that was made beforehand is reported too.
+[NoAlloc]
+static void StepInList(ref ArenaList<Particle> particles)
+{
+    for (int i = 0; i < particles.Count; i++) // warns
+    {
+        Particle p = particles.Get(i);
+        p.X += p.Dx;
+        particles.Set(i, p);
+    }
+}
+
+[NoAlloc]
+static int Temporary(Arena frame)
+{
+    Span<int> work;
+    // SAFETY: work isn't used after the arena is reset.
+    unsafe { work = frame.AllocSpan<int>(16); } // warns
+    return work.Length;
+}
+
+[NoAlloc]
+static int InScratch() // the lambda's delegate is made on first use
+    => Arena.Scratch(static (scoped ScratchScope scratch) // warns
+        => scratch.AllocSpan<int>(32).Length);
+```
+
+- **`StepInList`** reads an item with `Get`. The list's debug checks can ask for the
+  current thread's identity. Setting up its record for the first time can call `calloc`.
+  The same path is reachable from `Set`, `AsSpan`, `Clear`, `OpenScope` and
+  `OpenObjectScope`. Reading `arena.Used` passes.
+- **`Temporary`** requests space. `AllocSpan` can reach `Arena.AddBlock` and `malloc`.
+  The check doesn't know which arena the caller supplied, so it warns even for an arena
+  backed by a fixed buffer.
+- **`InScratch`** creates a delegate on first use. Passing a cached delegate to
+  [`Arena.Scratch`](use-scratch-memory.html) still warns because the check can't follow
+  the call through it. The callback can pass a scratch span to a marked loop.
+
+### Other library calls
+
+These are results for SDK 0.25.0 on a desktop. A warning can mean that a library call reaches
+code the check can't follow, such as a comparer. It doesn't tell you how many bytes a
+particular call allocated.
+
+| Operation | Passes | Warns |
+|---|---|---|
+| Read an item | An array, a span or a `List<T>` by index | `ScratchList<T>` by index, `Dict.TryGet`, `Dictionary.TryGetValue` |
+| Work on a span of `int` | `CopyTo`, `Fill`, `Clear` | `Sort`, `BinarySearch`, `IndexOf`, `SequenceEqual` |
+| Read a string | `==`, `Length`, indexing, `IndexOf('x')`, `Contains("ab")`, `switch` | `IndexOf("ab")`, `StartsWith("ab")` (even with `StringComparison.Ordinal`), `Trim` |
+| Work with text spans | `StartsWith("ab")`, `IndexOf('x')`, `SequenceEqual` and `Trim` on a span of `char` | `int.TryParse` and `int.TryFormat` reach culture-specific code |
+| Print a number | `Console.WriteLine($"n = {n}")` for an `int` | Printing a `double` directly or in a hole, or a `ulong` directly |
+
+`Math.Sqrt`, `Math.Sin` and the span overloads of `TensorPrimitives.Multiply`, `Sum`, `Dot`
+and `SoftMax` pass too. `Str.Format` and `StrBuilder.Append(int)` can grow an arena buffer.
+A [query](query-data.html#check-that-a-loop-allocates-nothing) with a `static` lambda
+can warn about the delegate created on first use.
 
 ## Waiting: `[NoLock]`
 
@@ -413,18 +549,17 @@ can corrupt the heap or hang, instead of ending the program with its message. So
   as `malloc`. Another C function that allocates passes unseen.
 - **If the check can't read the compiled program, it is skipped**, and the build goes on
   without the warning.
-- **It doesn't see shared state.** Printing from a handler allocates nothing, but the text
-  can land in the middle of a line the main program was printing.
+- **It doesn't see shared state.** Even if printing from a handler passes the check, the
+  text can land in the middle of a line the main program was printing.
 
 ## Check at run time as well
 
-`[NoAlloc]` covers every path at build time, and refuses what it can't read. Two run-time
-checks cover the other side: they measure what one run really allocated, through delegates
-and interfaces too.
+`[NoAlloc]` checks the paths it can read at build time. Run-time checks measure what a
+particular run allocated, including calls through delegates and interfaces.
 
 | You want | Use |
 |---|---|
-| Every path of a method checked when it is built | `[NoAlloc]`, this page |
+| A build warning for a possible allocation | `[NoAlloc]`, this page |
 | A stretch of code that stops the program if it allocates on the heap | `GuardHeapAllocations` in [Test memory usage](test-memory-usage.html#catch-an-accidental-heap-allocation) |
 | A loop checked for growth over many rounds | `AssertNoGrowth` in [Test memory usage](test-memory-usage.html#check-a-repeated-operation) |
 | A proof that a method follows its contract | [Prove with contracts](../errors/prove-with-contracts.html) |

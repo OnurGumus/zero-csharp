@@ -87,9 +87,9 @@ restores. Everything allocated in the arena inside the block is freed when the b
 
 ### object scope
 
-A `using` block inside which `new` takes its memory from an arena. Ordinary .NET code, with
-its `List<T>` and strings, runs unchanged inside one, and all of its objects are freed when
-the block ends.
+A block in which ordinary objects, including strings and lists, come from an arena.
+`OpenObjectScope()` frees them when the block ends. `AllocateObjectsHere()` restores
+the previous allocator at the end of the block and leaves the objects in the arena.
 [Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html) shows
 how.
 
@@ -128,7 +128,7 @@ has freed. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) ex
 
 Two attributes for a method that must not allocate memory (`[NoAlloc]`) or wait for a lock
 (`[NoLock]`). The build follows everything the method calls and warns (ZERO027) when it
-finds an allocation or a wait.
+finds an allocation or a wait. Memory from an [arena](#arena) counts as an allocation.
 [Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html)
 shows both.
 
