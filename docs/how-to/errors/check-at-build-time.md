@@ -233,6 +233,9 @@ mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of f
 | the microcontrollers | `on the microcontrollers: ...` |
 
 - **A program** is checked against its own target's group, and checks only its own code.
+- **WebAssembly, DOS and RISC-V** have no group of their own: a program for one of them is
+  checked against the first, so a warning can name a path the target doesn't have, and the
+  check can miss one that only that target has.
 - **A library** is checked against all four at once, since its code can end up in a program for
   any of them. Its warning names the group the chain is for.
 
