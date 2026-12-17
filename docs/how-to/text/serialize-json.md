@@ -5,30 +5,25 @@ index: 6
 
 # Turn objects into JSON and back
 
-[Utf8JsonReader and Utf8JsonWriter](read-and-write-json.html) handle JSON one token at a time, which
-means a line of code for every property, both ways. With twenty classes that is a lot of code to keep
-in step with them. .NET's `JsonSerializer` does it from the class itself, but it finds the properties
-by reflection while the program runs, and zero mode has no reflection.
+You have a `Person` class and want it as JSON text, and JSON text back as a `Person`. In .NET,
+`JsonSerializer.Serialize(person)` does that by finding the properties with reflection while the
+program runs. A [zero-mode](../../concepts/glossary.html#zero-mode) program has no reflection, so
+that call isn't here. Which of .NET's ways work:
 
-.NET has a second way, which is the one here: a source generator writes that code while the program
-is compiled. You list the types in a `JsonSerializerContext`, and the generator writes a
-`JsonTypeInfo<T>` for each with the code that writes and reads it:
+| .NET's way | Here |
+|---|---|
+| `JsonSerializer.Serialize(value)`, which uses reflection | no |
+| `JsonSerializer` with a `[JsonSerializable]` context (source generation) | yes, on this page |
+| `Utf8JsonWriter`, `Utf8JsonReader`: a token at a time | yes: [Read and write JSON](read-and-write-json.html) |
+| `JsonDocument`, `JsonElement`, `JsonNode`: the document kept in memory | yes: [Use JSON documents](use-json-documents.html) |
+| F#: `JsonSerializer`, FSharp.SystemTextJson | Thoth.Json instead (see [In F#](#in-f)) |
 
-```text
-you write                          the generator writes (at build time)
----------                          -------------------------------------
-[JsonSerializable(typeof(Person))] AppJson.Default        the context
-partial class AppJson              AppJson.Default.Person  JsonTypeInfo<Person>
-  : JsonSerializerContext { }        Write: WriteStartObject, "Name", ...
-                                     Read:  match each name, read its value
-```
+The reader and writer need a line of code for every property, both ways. With twenty classes
+that is a lot of code to keep in step with them. The source-generated `JsonSerializer` writes
+that code for you, while the program is compiled. The source is .NET's: the same program builds
+with .NET's generator on .NET.
 
-The source is .NET's: the same program builds with .NET's generator on .NET. Only the types a
-context names, and the types their members reach, get code, so a type nothing serializes costs
-nothing. `samples/JsonSerialization.cs` runs every example below, and
-`samples/JsonSerializationErrors.cs` the errors.
-
-## A class and its context
+## An object to JSON and back
 
 Any class or struct with public properties will do:
 
@@ -43,10 +38,30 @@ public class Person
 }
 ```
 
-The context is an empty `partial` class with a `[JsonSerializable]` for each type to serialize. The
-generator fills it in with a property per type, named after it (`Person`, `ListPerson` for a
-`List<Person>`, `PointArray`, `DictionaryStringInt32`, `NullableInt32`). `JsonSerializer` takes
-that property:
+Next, a context: an empty `partial` class derived from `JsonSerializerContext`, with a
+`[JsonSerializable]` for each type to serialize. This one lists every type the sample uses;
+yours needs only `Person`:
+
+<!-- sample: samples/JsonSerialization.cs context -->
+```csharp
+[JsonSerializable(typeof(Person))]
+[JsonSerializable(typeof(Employee))]
+[JsonSerializable(typeof(Settings))]
+[JsonSerializable(typeof(Shape))]
+[JsonSerializable(typeof(Book))]
+[JsonSerializable(typeof(Numbers))]
+[JsonSerializable(typeof(Inventory))]
+[JsonSerializable(typeof(List<Person>))]
+[JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(string))]
+internal partial class AppJson : JsonSerializerContext
+{
+}
+```
+
+The generator fills the class in with a property per type, named after it (`Person`,
+`ListPerson` for a `List<Person>`, `PointArray`, `DictionaryStringInt32`, `NullableInt32`).
+`JsonSerializer` takes that property:
 
 <!-- sample: samples/JsonSerialization.cs roundtrip -->
 ```csharp
@@ -57,21 +72,58 @@ Person? back = JsonSerializer.Deserialize(json, AppJson.Default.Person);
 Show("back", Describe(back));
 ```
 
+`Show` prints a label and a text, and `Describe` prints a `Person`'s members. The program prints:
+
 ```text
 person: {"Name":"Ada","Age":36,"Email":null,"Active":true}
 back: Person Ada, 36, (null), True
 ```
 
-Every public property with a public getter is written, the most derived class's first, then fields
-marked `[JsonInclude]`. Reading matches names exactly, skips the ones the class doesn't have, and leaves
-a member the JSON doesn't mention as the constructor set it. The objects, strings and lists it makes
-come from wherever objects come from, which can be an arena.
+Deserializing the text `null` gives null. `SerializeToUtf8Bytes` gives UTF-8 bytes in place of a
+string, and `Deserialize` reads them back.
 
-Records and classes without a parameterless constructor are made with their constructor, each
-parameter taken from the property of the same name. `init` and `required` properties work, and a
-`required` one missing from the JSON is a `JsonException`. Members can be numbers of every size,
-`bool`, `char`, `string`, enums (as their numbers), nullable values, other classes and structs,
-arrays, `List<T>` and `Dictionary<string, T>`.
+What the generator writes, while the program is built:
+
+```text
+you write                          the generator writes (at build time)
+---------                          -------------------------------------
+[JsonSerializable(typeof(Person))] AppJson.Default        the context
+partial class AppJson              AppJson.Default.Person  JsonTypeInfo<Person>
+  : JsonSerializerContext { }        Write: WriteStartObject, "Name", ...
+                                     Read:  match each name, read its value
+```
+
+Only the types a context names, and the types their members reach, get code, so a type nothing
+serializes costs nothing. With the SDK, `dotnet build` runs the generator; a project needs
+nothing more (see [Building it](#building-it)).
+
+## What is written and read
+
+Writing:
+
+- Every public property with a public getter is written, the most derived class's first, then
+  fields marked `[JsonInclude]`.
+
+Reading:
+
+- Names match exactly. Names the class doesn't have are skipped.
+- A member the JSON doesn't mention keeps what the constructor set.
+- Records and classes without a parameterless constructor are made with their constructor,
+  each parameter taken from the property of the same name.
+- `init` and `required` properties work. A `required` one missing from the JSON is a
+  `JsonException`.
+- The objects, strings and lists it makes come from wherever objects come from, which can be an
+  [arena](../../concepts/glossary.html#arena).
+
+Members can be:
+
+| Kind | Examples |
+|---|---|
+| numbers | every size |
+| others | `bool`, `char`, `string`, nullable values |
+| enums | written as their numbers |
+| other classes and structs | records too |
+| collections | arrays, `List<T>`, `Dictionary<string, T>` |
 
 ## Names, order, leaving out
 
@@ -108,16 +160,25 @@ public class Book
 }
 ```
 
+A `Book` with `Id` 7, `Title` "Dune" and `Price` 9.5 is written as:
+
 ```text
 book: {"Id":7,"book_title":"Dune","Isbn":"none","Length":4,"Price":9.5}
 ```
 
-`Secret` is never written, `Subtitle` was null and `Pages` 0, and `Ignored` is a field without
-`[JsonInclude]`. `Isbn` and `Length` are written but not read: one has a private setter, the other
-none.
+| Member | What happened |
+|---|---|
+| `Id` | moved first by `[JsonPropertyOrder(-1)]` |
+| `Title` | renamed to `book_title` |
+| `Secret` | never written |
+| `Subtitle`, `Pages` | left out: `Subtitle` was null and `Pages` 0 |
+| `Ignored` | a field without `[JsonInclude]` |
+| `Isbn`, `Length` | written but not read: one has a private setter, the other none |
 
-Options for the whole context go in `[JsonSourceGenerationOptions]`: camelCase or snake_case names,
-indentation, nulls left out:
+## Options
+
+Options for the whole context go in `[JsonSourceGenerationOptions]`: camelCase or snake_case
+names, indentation, nulls left out:
 
 <!-- sample: samples/JsonSerialization.cs camel -->
 ```csharp
@@ -131,6 +192,8 @@ internal partial class CamelJson : JsonSerializerContext
 {
 }
 ```
+
+`ada` from above, written with `CamelJson.Default.Person`:
 
 ```text
 camel: {
@@ -167,14 +230,20 @@ indented: {
 }
 ```
 
-`JsonSerializer` also writes into a `Utf8JsonWriter` that is in the middle of a larger document, and
-reads the next value from a `Utf8JsonReader`, leaving it on that value's last token.
+`new JsonSerializerOptions(JsonSerializerOptions.Web)` gives .NET's web defaults: camelCase
+names, read without regard to case.
+
+## Inside a larger document
+
+`JsonSerializer` also writes into a `Utf8JsonWriter` that is in the middle of a larger document,
+and reads the next value from a `Utf8JsonReader`, leaving it on that value's last token. See
+[Read and write JSON](read-and-write-json.html) for the writer and reader.
 
 ## JSON that doesn't fit
 
 A value of the wrong kind, a number too large for its member, or text that isn't JSON throws
-`JsonException`, with .NET's message: what was wrong, and where, as a path into the document and as a
-line and byte position:
+`JsonException`, with .NET's message. It says what was wrong, and where: as a path into the
+document, and as a line and byte position. Here the second corner's `X` is a string:
 
 <!-- sample: samples/JsonSerializationErrors.cs catch -->
 ```csharp
@@ -188,34 +257,57 @@ Console.WriteLine(error?.Message);
 The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 1 | BytePositionInLine: 9.
 ```
 
-A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
+A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html), this
+library's replacement for `try`/`catch`, is waiting for it. `Catch.Run` returns the exception,
+or null when nothing was thrown.
+
+## In F#
+
+A `JsonSerializerContext` has to be C#: the generator reads C# `partial` classes, and F# has
+none, even though F# projects run source generators from SDK 0.22.0 on
+([In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project)). In F#, use
+[Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json), which comes with
+the SDK: encoders and decoders written as functions, with no reflection.
 
 ## Building it
 
-The serializers' code comes from the SDK's source generators (`sdk/ZeroCSharp.Json` for
-`JsonSerializer`, `sdk/ZeroCSharp.Xml` for `XmlSerializer`). The SDK runs them as part of
-`dotnet build`, so a project needs nothing more. `build.sh` can't have bflat run them, so it runs them
-itself first, through `sdk/ZeroCSharp.Generate` on the .NET SDK, for every sample with a
-`[JsonSerializable]` or a `new XmlSerializer(`, into `bin/gen/<Sample>.g.cs`. With `ZeroTarget=dotnet` the generator writes the code for `lib/`'s
-serializers; with `ZeroDotnetTypes=Net` .NET's own generator writes `JsonSerializer`'s, and .NET's
-`XmlSerializer` needs none.
+The serializers' code comes from the SDK's source generators: one for `JsonSerializer`, and one
+for `XmlSerializer` (see [Turn objects into XML and back](serialize-xml.html)). The SDK runs
+them as part of `dotnet build`, so a project needs nothing more.
 
-A `JsonSerializerContext` has to be C#: the generator reads C# `partial` classes, and F# has none,
-even though F# projects run source generators from SDK 0.22.0 on
-([In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project)). In F#, use
-[Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json), which comes with the SDK:
-encoders and decoders written as functions, with no reflection.
+| Build | Who writes `JsonSerializer`'s code |
+|---|---|
+| a zero-mode target | the SDK's generator |
+| [`ZeroTarget=dotnet`](../../concepts/glossary.html#zerotargetdotnet) | the SDK's generator, for the library's serializers |
+| `ZeroTarget=dotnet` with [`ZeroDotnetTypes=Net`](../../concepts/glossary.html#zerodotnettypes) | .NET's own generator; .NET's `XmlSerializer` needs none |
+
+A member the generator can't serialize is a build error that names it,
+[ZERO019](../../concepts/glossary.html#zero-warnings).
 
 ## What differs from .NET
 
-- Only the source-generated way: there are no overloads that take a `Type` or options instead of a
-  `JsonTypeInfo<T>`.
-- No custom converters (`[JsonConverter]`), polymorphism (`[JsonDerivedType]`), reference handling,
-  or numbers in strings (`JsonNumberHandling`). `DateTime`, `Guid` and `Uri` members aren't supported
-  yet, and neither are interfaces, abstract classes or collections other than arrays, `List<T>` and
-  `Dictionary<string, T>`. The generator says which member it can't do (error ZERO019).
+- Only the source-generated way: there are no overloads that take a `Type` or options instead of
+  a `JsonTypeInfo<T>`.
+- No custom converters (`[JsonConverter]`), polymorphism (`[JsonDerivedType]`), reference
+  handling, or numbers in strings (`JsonNumberHandling`).
+- `DateTime`, `Guid` and `Uri` members aren't supported yet, and neither are interfaces,
+  abstract classes or collections other than arrays, `List<T>` and `Dictionary<string, T>`. The
+  generator says which member it can't do (error ZERO019).
 - Options can still be changed after a context has used them; .NET throws
   `InvalidOperationException` instead.
-- A class whose `init` properties the JSON leaves out is made twice: the second object supplies the
-  values its initializers give those properties, which .NET sets without making one. A constructor
-  with side effects shows them twice.
+- A class whose `init` properties the JSON leaves out is made twice: the second object supplies
+  the values its initializers give those properties, which .NET sets without making one. A
+  constructor with side effects shows them twice.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- `samples/JsonSerialization.cs` runs every example above, and
+  `samples/JsonSerializationErrors.cs` the errors. Their expected output is .NET 11's, with .NET's
+  own generator.
+- The serializer is `lib/JsonSerializer.cs`. The generators are `sdk/ZeroCSharp.Json` (for
+  `JsonSerializer`) and `sdk/ZeroCSharp.Xml` (for `XmlSerializer`).
+- `build.sh` can't have bflat run them, so it runs them itself first, through
+  `sdk/ZeroCSharp.Generate` on the .NET SDK, for every sample with a `[JsonSerializable]` or a
+  `new XmlSerializer(`, into `bin/gen/<Sample>.g.cs`.

@@ -111,6 +111,7 @@ public class Settings
     public bool Verbose { get; set; } = true;
 }
 
+// docs:context
 [JsonSerializable(typeof(Person))]
 [JsonSerializable(typeof(Employee))]
 [JsonSerializable(typeof(Settings))]
@@ -124,6 +125,7 @@ public class Settings
 internal partial class AppJson : JsonSerializerContext
 {
 }
+// docs:end
 
 // docs:camel
 [JsonSourceGenerationOptions(
