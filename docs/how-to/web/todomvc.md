@@ -213,6 +213,8 @@ let titleAction editing length =
 The three `if` lines are the code. The `Contract.Ensures` call above them says what the
 answer must be for every possible input, and the prover checks the code against it
 ([Check it](#check-it), below). In a normal build that call is left out, so it costs nothing.
+`[NoAlloc]` makes the build warn if the method, or anything it calls,
+[allocates memory](../memory/check-a-method-never-allocates.html).
 
 In the page, the list's own class calls the rule and turns the answer into an HTTP request:
 

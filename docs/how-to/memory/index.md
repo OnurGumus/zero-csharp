@@ -34,3 +34,6 @@ index: 2
   arenas and objects that accumulate on the heap.
 - [Test memory usage](test-memory-usage.html) shows how to enforce a budget and check a loop
   for allocations or growth.
+- [Check that a method never allocates or waits](check-a-method-never-allocates.html): mark a
+  method `[NoAlloc]` or `[NoLock]` and the build warns when anything it calls allocates or
+  waits for a lock.

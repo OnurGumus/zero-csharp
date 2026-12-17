@@ -186,6 +186,13 @@ Afterwards `squares` holds 1, 4, 9 and 16. The temporary list is gone.
 
 `Arena.Scratch` calls nest: a lambda can call a method that uses `Arena.Scratch` too.
 
+**Checking scratch code.** A method marked `[NoAlloc]` can warn about the delegate
+created for a `static` lambda on first use. Even with a cached delegate, the SDK can't
+follow the call through it. [Check the warmed-up call](test-memory-usage.html#catch-an-accidental-heap-allocation)
+for heap allocations. Inside the callback, pass a scratch span to a
+[marked loop](check-a-method-never-allocates.html#arenas-scopes-and-collections)
+and finish using it before the callback returns.
+
 ## Lists, text and dictionaries
 
 Besides spans, `scratch` makes lists and text that grow as needed, `ScratchList<T>` and

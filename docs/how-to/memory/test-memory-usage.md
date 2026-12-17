@@ -34,6 +34,16 @@ allocates. Each one stops the program with a message.
 These checks don't depend on the [arena checks](catch-arena-mistakes.html) and work with
 them off.
 
+Both checks see only the paths a test takes. The zero-mode build can also
+[check an inner loop](check-a-method-never-allocates.html#arenas-scopes-and-collections)
+before the program runs.
+
+| The code | What to check |
+|---|---|
+| A loop that works on a span, a stack buffer or an array or `List<T>` by index | Mark the method `[NoAlloc]`. The SDK warns about possible allocations. |
+| A frame that opens a scope or uses scratch memory | Check the warmed-up frame at run time. Put the guard outside the scope so the scope closes first. |
+| A [query](query-data.html) with a `static` lambda | Measure after warm-up. The build can warn about the delegate created on the first call. |
+
 ## Warm up first
 
 Run the operation once or twice before you check it. The first passes often allocate for

@@ -195,6 +195,11 @@ The allocation report works on Linux, macOS, Windows, the iOS simulator and Andr
 run on WebAssembly, DOS, the C64, the X16 or microcontrollers, nor on .NET, and it prints
 nothing when the program crashes or when a native library is unloaded.
 
+Once a place is fixed, keep it fixed. If the method now works on fixed memory, mark it
+`[NoAlloc]` and the build warns when a later change makes it allocate again
+([Check that a method never allocates or waits](check-a-method-never-allocates.html)).
+Otherwise put a run-time check around it ([Test memory usage](test-memory-usage.html)).
+
 ## An arena that keeps growing
 
 A program whose `Main` never returns, such as a server or a game, never gets an exit report.

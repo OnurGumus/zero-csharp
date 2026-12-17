@@ -410,6 +410,12 @@ that runs long enough to show growth, and calls across library boundaries. A Deb
 turns on [`Arena.DebugChecks`](../how-to/memory/catch-arena-mistakes.html), which stops the
 program at an arena used after it was freed, or used by two threads at once.
 
+If a method should work on existing storage, mark it
+[`[NoAlloc]`](../how-to/memory/check-a-method-never-allocates.html#arenas-scopes-and-collections).
+The zero-mode build can warn about a possible allocation even on a path your test missed.
+Keep scope setup in the caller and measure that caller separately. An object allocated in a
+scope still counts for `[NoAlloc]`.
+
 ## Build errors
 
 | You see this | It means | Do this |

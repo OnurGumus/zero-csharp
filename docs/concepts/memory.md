@@ -76,9 +76,9 @@ report](../how-to/memory/find-memory-leaks.html#read-the-exit-report) list them.
 ## Ordinary objects in an arena
 
 The fix for such a loop doesn't need new code inside it. Put the loop's body in an
-**object scope**: while the scope is open, every `new` on the thread takes its memory from an
-[arena](glossary.html#arena) instead of from `calloc`. An arena is a block of memory that the
-library frees all at once. When the scope closes, everything made inside it is freed together.
+**object scope** with `OpenObjectScope()`. While the scope is open, ordinary objects on
+this thread come from an [arena](glossary.html#arena). Closing the scope frees the memory
+taken from that arena since the scope opened.
 
 ```text
  before a round:     | kept |                  free                    |
@@ -163,12 +163,17 @@ byte allocated on the heap so far, outside arenas. So a loop that leaves it unch
 nothing there. A count that rises is not always a leak: it also counts the few buffers the
 library frees, such as the array a `List<T>` leaves behind when it grows.
 
+Use `OpenObjectScope()` to free temporary objects at the end of each round. If you need the
+objects to live longer, [`AllocateObjectsHere()`](../how-to/memory/run-dotnet-code-in-an-arena.html#or-reset-the-arena-yourself)
+also redirects allocations, but closing that scope only restores the previous allocator.
+You decide when to reset the arena.
+
 What to know about object scopes:
 
 - **What they catch.** Arrays, strings, `List<T>`, `Dictionary` and the other .NET collections,
   `StringBuilder`, boxed values, lambdas, objects of your own classes, and what the library makes
   for you (`string.Split`'s array, `ToString()`).
-- **Why `unsafe`.** Everything made inside dies with the block, and the compiler can't see a
+- **Why `unsafe`.** `OpenObjectScope()` frees the objects at the end of the block. The compiler can't see a
   reference that outlives it. The `unsafe` block and its `SAFETY` comment are your promise that none
   does ([unsafe and SAFETY comments](glossary.html#unsafe-and-safety-comments)).
 - **Keeping a result.** Copy it out before the scope ends with `Arena.CopyOut`.
@@ -608,6 +613,16 @@ standard arena checks on Linux, macOS, Windows and the iOS simulator, which catc
 mistakes where they happen. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)
 covers those checks. See also [Find memory leaks](../how-to/memory/find-memory-leaks.html) and
 [Test memory usage](../how-to/memory/test-memory-usage.html).
+
+A frame can finish with zero heap growth even if it allocated hundreds of objects in a
+scope. To check that the frame also gives back its arena space, wrap the warmed-up frame
+in [`arena.AssertNoGrowth()`](../how-to/memory/test-memory-usage.html#check-a-repeated-operation).
+Open the scope inside that check so it closes first.
+
+For a loop that should work entirely on existing memory, pass it a span and mark the
+method `[NoAlloc]` in C# or `[<NoAlloc>]` in F#. The SDK warns about possible allocations,
+including those from an arena. [Arenas, scopes and collections](../how-to/memory/check-a-method-never-allocates.html#arenas-scopes-and-collections)
+shows both checks on the same frame.
 
 ## Details
 

@@ -165,6 +165,13 @@ The sample checks that after every round the `requests` arena is back where it s
 that `kept` still holds the last round's result (`b x2`, `c x2`), even after `requests` is
 destroyed.
 
+**Checking a round.** Marking the whole round `[NoAlloc]` gives warning ZERO027 even for
+opening the scope. Pass a span to the part that should work without allocating and mark
+that method. In a test, put `arena.AssertNoGrowth()` around a warmed-up round. Open the
+scope inside that check so it closes first.
+[Arenas, scopes and collections](check-a-method-never-allocates.html#arenas-scopes-and-collections)
+shows both checks together.
+
 ## Or reset the arena yourself
 
 `AllocateObjectsHere()` sends objects into the arena but frees nothing when it ends. Pair it

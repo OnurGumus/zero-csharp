@@ -206,6 +206,11 @@ Every overload takes an `IFormatProvider`:
 A custom format such as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`,
 as does a malformed hole such as `"{0:F2"`.
 
+Even when `int.TryFormat` writes into an existing buffer without allocating, a method
+marked [`[NoAlloc]`](../memory/check-a-method-never-allocates.html#other-library-calls)
+can get warning ZERO027. The SDK can't follow the call that looks up the culture's number
+format.
+
 ## Round a value: `Math.Round` and `decimal.Round`
 
 A format rounds only the text. To round the value itself, for a total or a price, use

@@ -50,6 +50,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   arenas and objects that accumulate on the heap.
 - [Test memory usage](memory/test-memory-usage.html) shows how to enforce a budget and check a loop
   for allocations or growth.
+- [Check that a method never allocates or waits](memory/check-a-method-never-allocates.html):
+  mark a method `[NoAlloc]` or `[NoLock]` and the build warns when anything it calls
+  allocates or waits for a lock.
 
 ## [Text and data formats](text/index.html)
 

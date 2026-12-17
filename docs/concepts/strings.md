@@ -41,7 +41,11 @@ Each allocates its new string with `calloc`, and nothing frees it. That is fine 
 once, and for a program that runs and ends. In F#, `sprintf` and an interpolated string are the
 same: a string on the heap for good.
 
-In a loop that runs for long, pick one of the three ways below.
+For a long-running loop, pick one of the three approaches below. The SDK can also
+[check a method at build time](../how-to/memory/check-a-method-never-allocates.html#other-library-calls)
+with `[NoAlloc]`. It warns even if a call allocates only for some inputs, as `string.Trim()`
+does, or reaches culture-specific code the check can't follow, as `s.StartsWith("ab")`
+does. Both `s.AsSpan().Trim()` and `s.AsSpan().StartsWith("ab")` pass.
 
 ### Read through a span instead
 

@@ -389,6 +389,11 @@ elements.
 
 ## Check that a loop allocates nothing
 
+A query with a `static` lambda can trigger
+[`[NoAlloc]`](check-a-method-never-allocates.html#other-library-calls) because the compiler
+creates a delegate on first use. Measure after warm-up to distinguish that one-time cost
+from the closure that `CountAbove` allocates on every call.
+
 `GC.GetTotalAllocatedBytes()` counts every byte allocated so far with `new`, boxing, closures,
 delegates and string concatenation (arena blocks don't count). Compare it before and after:
 

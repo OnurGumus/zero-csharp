@@ -335,6 +335,12 @@ It has element-wise arithmetic, the math functions, reductions, `SoftMax`,
 has it. [TensorPrimitives](../../concepts/limits.html#tensorprimitives) lists the targets,
 the speed against .NET, and how to turn on AVX on x64.
 
+To check an inner loop at build time, create the tensors in the caller and pass spans
+of `float` to the loop. A method marked
+[`[NoAlloc]`](../memory/check-a-method-never-allocates.html#other-library-calls)
+can call `TensorPrimitives.Multiply`, `Sum`, `Dot` and `SoftMax` on those spans without a
+warning. Creating a temporary tensor still counts as an allocation inside an object scope.
+
 ## What differs from .NET
 
 | | Here | .NET's package |
