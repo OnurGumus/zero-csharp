@@ -661,12 +661,14 @@ public static class Program
         End("arena strings");
 
         // ---- StrBuilder ----
+        // docs:builder-append
         StrBuilder sb = StrBuilder.Create(s_arena, 16);
         for (int i = 0; i < 200; i++)
             sb.Append($"{i},");
         Check("grows past capacity: 690 chars", sb.Length == 690);
         Check("contents start", sb.AsSpan().StartsWith("0,1,2,3,"));
         Check("contents end", sb.AsSpan().EndsWith("198,199,"));
+        // docs:end
         sb.Clear();
         sb.Append("sum");
         sb.Append('=');
