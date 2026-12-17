@@ -53,7 +53,9 @@ Hello, world!
 
 In C#, `Console.WriteLine($"...")` builds no string. Each hole is formatted straight into the
 output buffer, so it costs no memory however often it runs. In F#, `printf` and `printfn` write
-straight to the output in the same way.
+straight to the output too, and build no string. What the F# compiler makes at the call, the
+format object, does stay on the heap, so in a loop that runs for hours print the pieces with
+`Console.Write` ([What makes a string, and how to avoid it](#what-makes-a-string-and-how-to-avoid-it)).
 
 - `Console.Write` leaves the line open, as for a prompt, and shows its text at once, as in .NET.
   `Console.WriteLine` writes the whole line in one go.
@@ -346,7 +348,8 @@ a leak in a loop that runs for hours.
 
 | Code | Makes a string? | In a loop, use instead |
 |---|---|---|
-| `Console.WriteLine($"...")`, `Console.Write($"...")`, F#'s `printfn` | no | |
+| `Console.WriteLine($"...")`, `Console.Write($"...")` | no | |
+| F#'s `printf` and `printfn` | no, but each call leaves its format object on the heap (and a closure per value from the fourth on) | `Console.Write`, piece by piece ([the tutorial](../../tutorial/print-questions.html) measures it) |
 | `x.TryFormat(span, ...)` | no | |
 | `x.ToString("F2")`, `string.Format(...)`, `Console.WriteLine("{0}", x)` | yes | `TryFormat` into a span, or `Str.Format` |
 | `string s = $"..."`, numbers in `+` (`"n=" + 5`), F#'s `sprintf` | yes | `Str.Format(arena, $"n={5}")`, F#'s `arena.Sprintf` |

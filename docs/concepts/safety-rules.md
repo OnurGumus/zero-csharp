@@ -181,7 +181,7 @@ a wrong claim compiles. Other tools catch some wrong claims:
 | The arena itself | `Restore` with a mark from another arena or from before a `Reset()`, and most marks restored out of order (`OpenScope()` rules out the ordering mistake altogether) | Every run |
 | `Arena.DebugChecks` | Freed memory reads as `0xDD` bytes; collections used after their memory was freed stop the program | Runs with debug checks on |
 | `PageProtection.UseAfterFree` | The next use of any stale pointer, span or object stops the program; `ArenaDiagnostics.Overruns` does the same for a write past the end of an allocation | Test runs on a system that protects pages (Linux, macOS, Windows, Android, iOS); they are slower |
-| The SDK build | A static cache filled where an object scope could free it (ZERO025), a handler or `[NoAlloc]` method that allocates or waits (ZERO027), an arena or list two threads change at once (ZERO028) | Every build ([Let the build check your code](../how-to/errors/check-at-build-time.html)) |
+| The SDK build | A static cache filled where an object scope could free it (ZERO025), a handler or `[NoAlloc]` method that allocates or waits (ZERO027), an arena or list two threads change at once (ZERO028) | Every build but one for .NET ([Let the build check your code](../how-to/errors/check-at-build-time.html)) |
 | [`NoEscape`](../how-to/errors/prove-with-contracts.html#check-row-lifetimes-with-noescape) with [DotNetProve](glossary.html#dotnetprove) | A reference that escapes an object scope | When you run DotNetProve, without running the program |
 
 [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows the checks that run with
