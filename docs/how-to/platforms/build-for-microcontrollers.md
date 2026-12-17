@@ -334,6 +334,8 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
   `Pin.OnChange`.
 - **Your helpers:** a method marked `[NoAlloc]` or `[NoLock]` gets the same check, in C# and
   F#. Mark the helpers a handler calls.
+  [Check that a method never allocates or waits](../memory/check-a-method-never-allocates.html)
+  shows what the check reports and what it allows.
 - **Where it runs:** in every build but .NET's, against what the library does on that target
   (on Linux, `lock` waits on a pthread mutex; on a Pico 2, on interrupts held off). In a library
   it checks against every target at once, so a library's marked methods are checked where it is

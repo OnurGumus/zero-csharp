@@ -124,6 +124,14 @@ them.
 Two checks, on in Debug builds on a desktop, that stop a program when it uses memory an arena
 has freed. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) explains both.
 
+### NoAlloc and NoLock
+
+Two attributes for a method that must not allocate memory (`[NoAlloc]`) or wait for a lock
+(`[NoLock]`). The build follows everything the method calls and warns (ZERO027) when it
+finds an allocation or a wait.
+[Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html)
+shows both.
+
 ## Errors and concurrency
 
 ### Catch.Run

@@ -34,6 +34,10 @@ allocates. Each one stops the program with a message.
 These checks don't depend on the [arena checks](catch-arena-mistakes.html) and work with
 them off.
 
+These checks run with the program, so they see only the paths a run takes. To have the build
+check every path of one method instead, mark it `[NoAlloc]`:
+[Check that a method never allocates or waits](check-a-method-never-allocates.html).
+
 ## Warm up first
 
 Run the operation once or twice before you check it. The first passes often allocate for

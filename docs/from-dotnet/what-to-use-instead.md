@@ -47,7 +47,7 @@ compiles.
 | A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
-| A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Interrupt handlers](../how-to/platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts) |
+| A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html) |
 
 ## Errors
 
