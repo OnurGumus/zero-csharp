@@ -99,6 +99,134 @@ Handlers receive an `HttpContext`. Read values from `Request.Headers` and `Reque
 set custom headers on `Response.Headers`. The server writes the content type, length and
 connection headers itself.
 
+## Cookies and middleware
+
+For cookies and middleware, use the [server package built from this checkout](#in-the-zero-csharp-repository).
+
+An embedded widget can keep a different theme for each site that embeds it.
+Set a partitioned cookie (CHIPS) when the user chooses a theme. The browser
+keeps the partitions separate. Serve this example over HTTPS through a
+trusted TLS terminator. The native server itself speaks plain HTTP.
+
+<!-- sample: sdk/test/fixtures/httpserver/Cookies.cs cookie -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.Use((ctx, next) =>
+{
+    ctx.Response.Headers["X-Example"] = "theme";
+    return next(ctx);
+});
+app.MapPost("/theme", ctx =>
+{
+    var options = new CookieOptions
+    {
+        Secure = true, HttpOnly = true,
+        SameSite = SameSiteMode.None, Partitioned = true
+    };
+    ctx.Response.Cookies.Append("__Host-theme", "dark", options);
+    return Results.NoContent();
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs cookie -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+app.Use(fun (ctx: HttpContext) (next: RequestDelegate) ->
+    ctx.Response.Headers.["X-Example"] <- "theme"
+    next.Invoke(ctx))
+|> ignore
+app.MapPost("/theme", fun (ctx: HttpContext) ->
+    let options = CookieOptions(Secure = true, HttpOnly = true,
+                                SameSite = SameSiteMode.None,
+                                Partitioned = true)
+    ctx.Response.Cookies.Append("__Host-theme", "dark", options)
+    Results.NoContent())
+|> ignore
+```
+
+Read the value with `ctx.Request.Cookies["__Host-theme"]`. A missing value
+returns null. To remove it call `ctx.Response.Cookies.Delete` with the same
+name and options. Each cookie gets its own `Set-Cookie` field. Set cookies
+before the response starts, including before a WebSocket upgrade or the
+first event in a stream.
+
+Use `SameSiteMode.Lax` or `Strict` for same-site features. Cross-site
+embeds need `None` and `Secure`. The server requires `Secure` for both
+`SameSite=None` and `Partitioned`. The `__Host-` prefix also requires
+`Path=/` and no domain. The `__Http-` and `__Host-Http-` prefixes require
+`HttpOnly` and `Secure`. A cookie value comes from the client. Verify it
+before using it to make an authorization decision.
+
+Register middleware with `app.Use` before starting the server. The first
+callback surrounds the second. Call `await next(ctx)` once to continue,
+or set `ctx.Response.StatusCode`, optionally call `Response.WriteAsync`,
+and return to stop. The route and its
+parameters are selected before middleware runs. Attach application-owned
+metadata with `.WithMetadata(marker)` and read it with
+`ctx.GetEndpoint()?.Metadata.GetMetadata<MyMarker>()`. Unmatched requests
+still go through middleware and have no selected endpoint. After `next`
+returns, the handler may have already sent the response.
+
+## Protect a route
+
+Reference `ZeroCSharp.Authentication` at the same SDK version from the
+local feed. It includes the server dependency. Import
+`Microsoft.AspNetCore.Authentication` and `System.Security.Claims`.
+
+The reports route below requires both the Admin role and a tenant claim.
+The profile route accepts any signed-in user. Register authentication
+before authorization so the policy sees the current user.
+
+<!-- sample: sdk/test/fixtures/authentication/Program.cs protect -->
+```csharp no-check reason="Built by the authentication SDK test"
+app.UseAuthentication(sessions, validate);
+app.UseAuthorization();
+app.MapGet("/me", ctx => ctx.User.Identity.Name).RequireAuthorization();
+app.MapGet("/reports", () => "reports").RequireRole("Admin")
+    .RequireAuthorization(user => user.HasClaim("tenant", "one"));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/authenticationfs/Program.fs protect -->
+```fsharp no-check reason="Built by the authentication SDK test"
+app.UseAuthentication(sessions, validate) |> ignore
+app.UseAuthorization() |> ignore
+app.MapGet("/me", fun (ctx: HttpContext) -> ctx.User.Identity.Name)
+    .RequireAuthorization() |> ignore
+app.MapGet("/reports", fun () -> "reports").RequireRole("Admin")
+    .RequireAuthorization(fun (user: ClaimsPrincipal) ->
+        user.HasClaim("tenant", "one")) |> ignore
+```
+
+Create `sessions` with `new CookieSessions("https://app.example", resolve)`.
+The application supplies two callbacks. `resolve` looks up a user by a
+stable subject ID on every request. `validate` verifies a bearer token.
+Each returns a `ClaimsPrincipal` with a `ClaimsIdentity` whose authentication
+type is nonempty, or null on failure. Use `ClaimTypes.Name` and
+`ClaimTypes.Role` for names and roles. An explicit Authorization header
+takes precedence over cookies even when the token fails validation.
+You can omit either scheme.
+
+For cookie sessions, keep the HTTP listener behind a trusted HTTPS proxy
+that forwards the original Origin header. Use the exact public HTTPS origin
+without a path. Cookie requests other than GET, HEAD and OPTIONS require
+that origin, as do WebSocket upgrades. Keep safe methods read-only.
+
+After verifying credentials in a same-origin POST, call
+`await ctx.SignInAsync(subject)` before writing the response. Use a stable
+ID of 1 to 128 UTF-16 units. If all 64 slots are busy and the caller has
+no session to rotate, the call returns false. Handle that case with 503.
+The browser receives an opaque Secure, HttpOnly, SameSite=Strict cookie.
+Sessions expire after 30 minutes by default or on restart. You can set
+`capacity` and `lifetimeSeconds` in the constructor. In a same-origin
+logout POST call `await ctx.SignOutAsync()` to revoke the session.
+
+Routes are public until protected. `AllowAnonymous()` explicitly skips
+authorization. Missing credentials give 401 and a failed policy gives 403.
+For streams and WebSockets the check happens once, at request entry.
+Recheck permissions in the handler if access can change during a stream.
+
 ## Read and return JSON
 
 For C#, declare a class `Item` with an integer `Count` property and a partial `AppJson` class
@@ -489,16 +617,16 @@ What it refuses, and what goes wrong in a handler:
 The [contract proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
 cover decimal bounds, body boundaries, chunk sizes and remaining read time.
 
-The package does not include TLS, authentication, middleware, automatic model binding or
-dependency injection.
+The server package does not include TLS, automatic model binding or dependency injection.
+For [authentication and route policies](#protect-a-route), add `ZeroCSharp.Authentication`.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - To use the server packages from a checkout, run `sdk/pack.sh` and use `sdk/feed/` as the
-  package source. The server-sent events and WebSocket sections above need packages built
-  this way.
-- The examples on this page come from the SDK test fixtures `sdk/test/fixtures/httpserver`,
-  `httpserverfs`, `sse` and `websocket`, which the `http_server` test in `sdk/test/run.sh`
-  builds and runs.
+  package source. The examples for cookies, middleware, authentication, server-sent events
+  and WebSockets need packages built this way.
+- Run `sdk/test/run.sh http_server authentication` to build and run the examples. The
+  fixtures under `sdk/test/fixtures/` are `httpserver`, `httpserverfs`, `sse`, `websocket`,
+  `authentication` and `authenticationfs`.

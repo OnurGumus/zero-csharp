@@ -73,9 +73,11 @@ public readonly struct WebSocketManager
             if (!((IList<string>)offers).Contains(subProtocol)) throw new BadRequest(400);
         }
         string key = _context.Request.Headers["Sec-WebSocket-Key"];
-        byte[] headers = Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
-            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + AcceptKey(key) + "\r\n" +
-            ProtocolLine(subProtocol) + "\r\n");
+        var head = new StringBuilder("HTTP/1.1 101 Switching Protocols\r\n")
+            .Append("Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
+            .Append(AcceptKey(key)).Append("\r\n").Append(ProtocolLine(subProtocol));
+        Http11.AppendFields(head, response, true);
+        byte[] headers = Encoding.Latin1.GetBytes(head.Append("\r\n").ToString());
         // The server retains the upgrade until handler cleanup, even if
         // the call originated in a temporary application scope.
         using var home = response.Home.Enter();

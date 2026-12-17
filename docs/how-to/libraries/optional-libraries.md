@@ -38,8 +38,9 @@ compression and HTTP types and reference `Microsoft.Extensions.Caching.Memory` f
 |---|---|---|---|
 | `ZeroCSharp.Compression` | DEFLATE, gzip, zlib and classic ZIP (`System.IO.Compression`) | SDK 0.23.0 or later | [below](#compression-and-zip-files) |
 | `ZeroCSharp.MemoryCache` | an in-process cache with expiration and size limits (`Microsoft.Extensions.Caching.Memory`) | SDK 0.23.0 or later | [below](#cache-values) |
-| `ZeroCSharp.Http` | `HttpClient`, a server-sent events reader, `ClientWebSocket` | SDK 0.23.0 or later; the events reader and WebSocket client are newer than SDK 0.25.0 | [below](#http-and-https) |
-| `ZeroCSharp.HttpServer` | an HTTP server in the style of ASP.NET Core Minimal APIs | SDK 0.24.0 or later | [Serve an HTTP API](../network/serve-http.html) |
+| `ZeroCSharp.Http` | `HttpClient`, a server-sent events reader, `ClientWebSocket` | SDK 0.23.0 or later; the cookie jar, events reader and WebSocket client are newer than SDK 0.25.0 | [below](#http-and-https) |
+| `ZeroCSharp.HttpServer` | an HTTP server in the style of ASP.NET Core Minimal APIs | SDK 0.24.0 or later, with cookies and middleware newer than SDK 0.25.0 | [Serve an HTTP API](../network/serve-http.html) |
+| `ZeroCSharp.Authentication` | cookie sessions, bearer token validation callbacks and route policies | newer than SDK 0.25.0 | [Protect a route](../network/serve-http.html#protect-a-route) |
 | `ZeroCSharp.Pipelines` | a subset of `System.IO.Pipelines`; both HTTP packages bring it in | the server package brings it in from SDK 0.25.0 | [Stream an upload and response](../network/serve-http.html#stream-an-upload-and-response) |
 | `ZeroCSharp.Data.Sqlite` | SQLite through ADO.NET (`Microsoft.Data.Sqlite`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
 | `ZeroCSharp.Data.PostgreSql` | PostgreSQL through ADO.NET (`Npgsql`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
@@ -219,10 +220,28 @@ On Linux, macOS, Windows and Android the client uses TCP with
 ([WebAssembly pages](#webassembly-pages)).
 
 - The timeout applies to socket reads and writes.
-- There is no native redirect handling, cookie jar or automatic decompression.
+- The native client does not follow redirects or decompress responses automatically.
 - The client accepts HTTP/1.1 responses framed by length, chunks or connection close.
 - The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server share a chunk
   decoder that checks the framing and discards trailers.
+
+### Keep cookies across requests
+
+Enable cookies with `new SocketsHttpHandler { UseCookies = true }` and pass
+the handler to `HttpClient`. A handler shares its cookie jar across clients.
+Use a separate jar per user. The jar is disabled by default. To share it
+with a WebSocket, set `socket.Options.Cookies = handler.CookieContainer`
+before connecting. Browser Fetch uses the browser's cookie policy.
+
+For a cross-site embed, set `HttpRequestMessage.TopLevelSite` or
+`ClientWebSocketOptions.TopLevelSite` to the embedding site's absolute
+HTTP(S) URL. Use the same site when storing and sending a
+[partitioned cookie](../network/serve-http.html#cookies-and-middleware).
+Omitting the site means a first-party request. The native client compares
+scheme and exact host, ignoring path and port. It has no public suffix
+database. Subdomains stay separate and parent-domain cookies are ignored.
+It treats requests as subrequests, so only secure `SameSite=None` cookies
+are eligible across sites.
 
 ### Stream a native response
 
@@ -449,7 +468,7 @@ This section is for people working on zero-csharp itself, with a clone of the re
 
 - `sdk/pack.sh` puts the SDK and the libraries in `sdk/feed/`. Use that folder as a NuGet
   source to try a package or feature that is newer than the latest release.
-- To use the WebSocket client or the events reader before the next release, build
+- To use the cookie jar, WebSocket client or events reader before the next release, build
   `ZeroCSharp.Http` from this checkout that way.
 - The repository [proves the size checks](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
   used for ZIP writes, cache entries and HTTP chunks with DotNetProve.

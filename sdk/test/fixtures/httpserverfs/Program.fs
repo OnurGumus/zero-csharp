@@ -17,6 +17,19 @@ let main (args: string[]) =
         Results.Text("Hello " + ctx.Request.RouteValues.["name"]))
     |> ignore
     // docs:end
+    // docs:cookie
+    app.Use(fun (ctx: HttpContext) (next: RequestDelegate) ->
+        ctx.Response.Headers.["X-Example"] <- "theme"
+        next.Invoke(ctx))
+    |> ignore
+    app.MapPost("/theme", fun (ctx: HttpContext) ->
+        let options = CookieOptions(Secure = true, HttpOnly = true,
+                                    SameSite = SameSiteMode.None,
+                                    Partitioned = true)
+        ctx.Response.Cookies.Append("__Host-theme", "dark", options)
+        Results.NoContent())
+    |> ignore
+    // docs:end
     // docs:sse
     app.MapGet("/events", fun () ->
         let updates = Channel.CreateBounded<SseItem<string>>(1)
@@ -56,6 +69,9 @@ let main (args: string[]) =
         let url = "http://127.0.0.1:" + string app.Port
         if client.GetStringAsync(url + "/hello/F%23").Result <> "Hello F#" then
             failwith "route"
+        use theme = client.PostAsync(url + "/theme", new StringContent("")).Result
+        if not (theme.Headers.Contains("Set-Cookie") && theme.Headers.Contains("X-Example")) then
+            failwith "cookie middleware"
         let events = client.GetStringAsync(url + "/events").Result
         if events <> "event: progress\ndata: ready\nid: 1\nretry: 1000\n\n" then
             failwith "server-sent events"

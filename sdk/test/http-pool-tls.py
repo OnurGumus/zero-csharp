@@ -21,6 +21,7 @@ def until(process, marker):
         if not part:
             raise RuntimeError((marker, data[-300:]))
         data += part
+    return data
 
 
 def send(process, data):
@@ -43,17 +44,24 @@ def test(client):
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                env=dict(os.environ, SSL_CERT_FILE=str(Path('root.pem').resolve())))
         ok = b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'
-        until(server, b'GET /first HTTP/1.1')
+        assert b'GET /first HTTP/1.1' in until(server, b'\r\n\r\n')
         send(server, ok)
         until(app, b'first complete')
         # Issue a KeyUpdate after the client has destroyed the request arena.
         send(server, b'K\n')
         until(server, b'KeyUpdate')
         send(app, b'continue\n')
-        until(server, b'GET /stream HTTP/1.1')
+        assert b'GET /stream HTTP/1.1' in until(server, b'\r\n\r\n')
         send(server, b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n')
         until(app, b'first chunk')
         send(server, b'1\r\nb\r\n0\r\n\r\n')
+        for value, expected in [(b'A', []), (b'B', []), (b'C', [b'Cookie: __Host-widget=A'])]:
+            head = until(server, b'\r\n\r\n')
+            assert b'GET /widget HTTP/1.1' in head, head
+            cookies = [line for line in head.splitlines() if line.lower().startswith(b'cookie:')]
+            assert cookies == expected, cookies
+            send(server, b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nSet-Cookie: __Host-widget=' +
+                 value + b'; Secure; HttpOnly; Path=/; SameSite=None; Partitioned\r\n\r\nok')
         until(server, b'GET /first HTTP/1.1')
         # Fill the pipe block exactly. Extra plaintext stays inside SslStream.
         pad = b'X-Pad: '

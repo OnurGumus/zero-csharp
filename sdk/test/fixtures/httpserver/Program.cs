@@ -28,7 +28,7 @@ public class Message
 [JsonSerializable(typeof(Item))]
 partial class AppJson : JsonSerializerContext { }
 
-static class Program
+static partial class Program
 {
     static void Check(bool ok, string what)
     {
@@ -517,6 +517,7 @@ static class Program
         Check(await client.GetStringAsync(url + "/slow") == "async", "recovery");
         app.Stop();
         await running;
+        await CookiesAndMiddleware();
         TemporaryConfiguration();
         await Timeouts();
         await Streaming();
