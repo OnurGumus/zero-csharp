@@ -1,0 +1,3 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup><OutputType>Library</OutputType></PropertyGroup>
+</Project>

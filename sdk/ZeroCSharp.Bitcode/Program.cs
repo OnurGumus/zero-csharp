@@ -72,6 +72,7 @@ static class Program
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]
+               zero-bitcode reflect INPUT OUTPUT API [--entry] [--full] [@REFERENCES]
                zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]
                zero-bitcode mac-loops OBJECT ASSEMBLY CLANG
                zero-bitcode wasm-loops OBJDIR...
@@ -183,6 +184,9 @@ static class Program
                     return 0;
                 case "wasm-bitcode":
                     WasmBuild.Bitcode(args[1..]);
+                    return 0;
+                case "reflect":
+                    Reflection.Build(args[1..]);
                     return 0;
                 case "native-loops":
                     GuardedLoops.Build(args[1..]);
