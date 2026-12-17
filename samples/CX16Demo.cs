@@ -74,6 +74,7 @@ public static class Program
 
     static void Draw()
     {
+        // docs:cx16-text
         CX16.Clear(CX16.Black);
         CX16.Border(CX16.Black);
 
@@ -81,6 +82,7 @@ public static class Program
         for (int i = 0; i < title.Length; i++)
             CX16.Print(9 + i, 2, title[i], CX16.Red + i % 6);
         CX16.Print(4, 4, "zero-mode .NET, no runtime, 65C02", CX16.LightGray);
+        // docs:end
 
         // Interface calls on objects from the heap.
         IShape[] shapes = { new Rect { W = 6, H = 7 }, new Circle { Radius = 10 } };
@@ -122,6 +124,7 @@ public static class Program
     // ball, and let a note follow its height.
     static void Frame(ref int x, ref int y, ref int dx, ref int dy)
     {
+        // docs:cx16-frame
         CX16.WaitFrame();
 
         x += dx;
@@ -132,6 +135,7 @@ public static class Program
             dy = -dy;
         CX16.MoveSprite(0, x, y);
         CX16.Tone(0, 220 + y, 20, CX16.Triangle);
+        // docs:end
     }
 
     // The video chip's text layer: a cell is two bytes (the character, then
@@ -140,6 +144,7 @@ public static class Program
 
     public static int Main()
     {
+        // docs:cx16-main
         Draw();
         Span<byte> ball = stackalloc byte[128];
         MakeBall(ball);
@@ -153,6 +158,7 @@ public static class Program
             Frame(ref x, ref y, ref dx, ref dy);
             frames++;
         }
+        // docs:end
 
         // What is in the video chip's memory now, read back.
         Check("the screen is 80 by 60", CX16.Columns == 80 && CX16.Rows == 60);
@@ -190,11 +196,13 @@ public static class Program
         Check("showing it again", CX16.VPeek(0x1FC06) == 0x5F);
         CX16.ShowSprite(128);
 
+        // docs:cx16-leave
         // Leave the machine as BASIC expects it.
         CX16.Silence(0);
         CX16.HideSprite(0);
         CX16.Border(CX16.LightBlue);
         CX16.Clear(CX16.Blue);
+        // docs:end
         if (s_failures == 0)
             Out.Line($"All {s_checks} checks passed.");
         else
