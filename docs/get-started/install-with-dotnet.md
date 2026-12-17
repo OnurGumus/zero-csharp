@@ -237,6 +237,8 @@ file names that SDK in its `<Project>` line, after a comment (an F# project's fi
 
 When you need them later:
 
+- [SDK properties](../concepts/sdk-properties.html): every property a project can set, with
+  its defaults in Debug and Release.
 - [Write a program in F#](../how-to/fsharp/write-fsharp.html), built the same way.
 - [Create a reusable library](../how-to/libraries/create-a-library.html) with `dotnet new zerolib`.
 - [Debug a program](../how-to/errors/debug-a-program.html) in VS Code; the project's `.vscode`

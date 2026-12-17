@@ -124,6 +124,10 @@ def prepare():
     subgroups = groups()
     for number, section in enumerate(SECTIONS, 1):
         for source in sorted((DOCS / section).rglob('*.md')):
+            # A page that moved can leave a pointer behind for readers of the repository
+            # (the Claude Code plugin reads docs/ by path); the site has a redirect instead.
+            if re.match(r'---\n(?:.*\n)*?moved: ', source.read_text(encoding='utf-8')):
+                continue
             body, front, order = front_matter(source)
             relative = source.relative_to(DOCS / section)
             if len(relative.parts) > 2:
