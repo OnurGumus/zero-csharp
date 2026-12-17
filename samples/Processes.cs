@@ -235,8 +235,10 @@ public static class Program
         }
         Check("a relative path is this program's, not WorkingDirectory's", relativeOk);
 
+        // docs:missing
         Exception? missing = Catch.Run(() => Process.Run("no-such-program-anywhere"));
         Check("a missing program: Win32Exception", missing is Win32Exception);
+        // docs:end
         // 2 everywhere, as on .NET: ENOENT, and on Windows CreateProcessW's
         // ERROR_FILE_NOT_FOUND.
         Check("a missing program: error 2", missing is Win32Exception { NativeErrorCode: 2 });
