@@ -362,7 +362,7 @@ everything it calls in the program, so nothing needs marking.
 shows handlers in a whole program.
 
 The build finds a handler by the `&OnTick` written in that call. A handler whose address
-goes through a variable, a field or a method of your own first isn't found: mark it
+goes through a variable, a field or a method of your own first may not be found: mark it
 `[NoAlloc, NoLock]` yourself.
 
 A signal handler of your own on a desktop (one installed with `sigaction` through a
