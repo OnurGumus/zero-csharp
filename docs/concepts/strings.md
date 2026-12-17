@@ -41,7 +41,10 @@ Each allocates its new string with `calloc`, and nothing frees it. That is fine 
 once, and for a program that runs and ends. In F#, `sprintf` and an interpolated string are the
 same: a string on the heap for good.
 
-In a loop that runs for long, pick one of the three ways below.
+In a loop that runs for long, pick one of the three ways below. To have the build hold a
+method to the "no" rows, mark it `[NoAlloc]`: it warns when the method, or anything it calls,
+makes a string
+([Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html)).
 
 ### Read through a span instead
 

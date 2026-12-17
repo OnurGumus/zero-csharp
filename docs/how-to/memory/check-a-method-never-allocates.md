@@ -32,8 +32,8 @@ does the same for waiting: a lock, a sleep, or a switch to another
   Span.ToArray()           the library: the build knows what it does
        |
        v
-  new int[]                an allocation: warning ZERO027, at the call
-                           in Largest
+  new int[]                an allocation: warning ZERO027 for Largest,
+                           naming these calls
 ```
 
 Both attributes come with the SDK. They need no package and no `using`, and they change
@@ -86,8 +86,8 @@ Read it in three parts:
 
 | Part | What it says |
 |---|---|
-| `Program.cs(40,9)` | the line in the marked method where the path starts: the call to `Snapshot` |
-| `Program.Snapshot: Span.ToArray: ...: new ?[]` | the calls that lead to the allocation, ending with what is allocated (`new ?[]` is a new array) |
+| `Program.cs(40,9)` | the first statement of the marked method. The position names the method, not the call: here the call happens to be that statement |
+| `Program.Snapshot: Span.ToArray: ...: new ?[]` | the calls that lead to the allocation, ending with what is allocated (`new ?[]` is a new array). The first name is the call to look for in the method |
 | the last two sentences | why it matters in an interrupt or a signal handler. For an ordinary method, the first sentence is the finding |
 
 The fix is to stop making the copy:
@@ -115,8 +115,9 @@ let largestInPlace () =
     best
 ```
 
-The build is now silent about it. A marked method with no warning allocates on none of its
-paths, with the exceptions listed under [What the check allows](#what-the-check-allows).
+The build is now silent about it. No warning means the check found no allocation on any
+path it can read. [What the check allows](#what-the-check-allows) and [Limits](#limits) say
+what that leaves out.
 
 ## What counts as allocating
 
@@ -126,6 +127,14 @@ Each of these lines gets the warning:
 ```csharp
 [NoAlloc]
 static string Label(int frame) => "frame " + frame; // warns
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fsnoalloc/Program.fs first -->
+```fsharp no-check reason="an SDK test fixture: the SDK tests build it"
+[<NoAlloc>]
+let label (frame: int) = "frame " + string frame // warns
 ```
 
 <!-- sample: sdk/test/fixtures/csnoalloc/Program.cs allocates -->
@@ -150,12 +159,6 @@ static int Count(params int[] values) => values.Length;
 ```
 
 <div class="fs-alt"></div>
-
-<!-- sample: sdk/test/fixtures/fsnoalloc/Program.fs first -->
-```fsharp no-check reason="an SDK test fixture: the SDK tests build it"
-[<NoAlloc>]
-let label (frame: int) = "frame " + string frame // warns
-```
 
 <!-- sample: sdk/test/fixtures/fsnoalloc/Program.fs allocates -->
 ```fsharp no-check reason="an SDK test fixture: the SDK tests build it"
@@ -365,6 +368,11 @@ On a desktop, mark the methods that a signal handler of your own calls (one inst
 - **Builds for .NET aren't checked.** With `ZeroTarget=dotnet` the program runs on .NET's own
   library, which this check doesn't know.
 - **Static constructors aren't followed.**
+- **A native function is trusted unless the check knows its name.** A P/Invoke of your own
+  is reported only when it imports a function the check knows to allocate or to wait, such
+  as `malloc`. Another C function that allocates passes unseen.
+- **If the check can't read the compiled program, it is skipped**, and the build goes on
+  without the warning.
 - **It doesn't see shared state.** Printing from a handler allocates nothing, but the text
   can land in the middle of a line the main program was printing.
 

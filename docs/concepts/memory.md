@@ -609,6 +609,10 @@ mistakes where they happen. [Catch arena mistakes](../how-to/memory/catch-arena-
 covers those checks. See also [Find memory leaks](../how-to/memory/find-memory-leaks.html) and
 [Test memory usage](../how-to/memory/test-memory-usage.html).
 
+For a method that must never allocate, such as one that runs for every frame, mark it
+`[NoAlloc]`. The build then follows everything it calls and warns when any of it allocates:
+[Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html).
+
 ## Details
 
 - **Block sizes.** Normal blocks grow in a Fibonacci sequence from the first block's size (for

@@ -34,9 +34,15 @@ allocates. Each one stops the program with a message.
 These checks don't depend on the [arena checks](catch-arena-mistakes.html) and work with
 them off.
 
-These checks run with the program, so they see only the paths a run takes. To have the build
-check every path of one method instead, mark it `[NoAlloc]`:
-[Check that a method never allocates or waits](check-a-method-never-allocates.html).
+Both run with the program, so they see only the paths a test takes. Where it fits, start
+with `[NoAlloc]` instead: mark a method and the build checks every path of it, with no test
+to write ([Check that a method never allocates or waits](check-a-method-never-allocates.html)).
+
+| The code | Use |
+|---|---|
+| A method that works on fixed memory: arrays made beforehand, spans, the stack | `[NoAlloc]` |
+| Code that takes memory from an arena, or adds to a list that may grow | the checks on this page: `[NoAlloc]` reports both |
+| Code that calls a lambda, as [queries](query-data.html) do | the checks on this page: `[NoAlloc]` can't read through a lambda |
 
 ## Warm up first
 
