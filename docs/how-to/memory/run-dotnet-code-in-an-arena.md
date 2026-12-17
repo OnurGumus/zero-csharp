@@ -6,14 +6,19 @@ index: 1
 # Run ordinary .NET code in an arena
 
 Code written for .NET allocates as it goes: `new Dictionary<string, int>()`, `list.Add(...)`,
-`$"{name}: {total}"`, `line.Split(' ')`, a lambda that captures a variable. All of that compiles
-in zero mode and gives .NET's results. None of it is ever freed: there is no garbage collector. A
-program that runs once and ends doesn't care. A request handler, a frame loop or a loop over a big
-file does: it grows on every round until memory runs out.
+`$"{name}: {total}"`, `line.Split(' ')`, a LINQ query with a lambda. All of that compiles in
+[zero mode](../../concepts/glossary.html#zero-mode) and gives .NET's results. But there is no
+garbage collector, so none of it is ever freed.
 
-You don't have to rewrite that code with arena collections. Put it in an **object scope**: while
-the scope is open, every `new` on the thread goes into an arena instead of to `calloc`, and the
-end of the scope frees it all at once. The code inside stays as it is.
+A program that runs once and ends doesn't care. A request handler, a frame loop or a loop over a
+big file does: it grows on every round until memory runs out.
+[Memory without a GC](../../concepts/memory.html) explains why, and the ways to free memory.
+
+You don't have to rewrite that code. Put it in an
+[object scope](../../concepts/glossary.html#object-scope): while the scope is open, every `new` on
+the thread takes its memory from an [arena](../../concepts/glossary.html#arena) instead of from
+`calloc`. An arena is a block of memory the library frees all at once. When the scope ends, it
+frees everything the code inside made. The code inside stays as it is.
 
 ```text
   .NET                                  here
@@ -32,52 +37,10 @@ end of the scope frees it all at once. The code inside stays as it is.
 
 ## Wrap the code in an object scope
 
-Here a loop runs the same .NET code 300 times. Each round counts the words of a line in a
-`Dictionary`, collects the repeated ones in a `List<string>` of interpolated strings, and keeps
-that list. The scope gives back everything the round made, and the arena is back where it started:
-
-<!-- sample: samples/NetCollections.cs object-scope-dotnet -->
-```csharp
-Arena.ObjectScope objects;
-// SAFETY: nothing made in the block is used after it; the
-// result is copied out into `keep` first.
-unsafe { objects = requests.OpenObjectScope(); }
-using (objects)
-{
-    // Code written for .NET, as it is.
-    var counts = new Dictionary<string, int>();
-    foreach (string word in line.Split(' '))
-    {
-        counts.TryGetValue(word, out int n);
-        counts[word] = n + 1;
-    }
-    var repeated = new List<string>();
-    foreach (KeyValuePair<string, int> pair in counts)
-        if (pair.Value > 1)
-            repeated.Add($"{pair.Key} x{pair.Value}");
-
-    // Keep the list: copy it, and its strings, into `keep`.
-    Arena.ObjectScope into;
-    // SAFETY: keep isn't reset while `kept` is in use.
-    unsafe { into = keep.AllocateObjectsHere(); }
-    using (into)
-        kept = requests.CopyOut(repeated);
-}   // counts, repeated and the strings are freed here
-```
-
-`OpenObjectScope()` is `unsafe` for the reason `Arena.Reset` is: everything made inside dies with
-the block, and the compiler can't see a reference that outlives it. The `SAFETY` comment is your
-promise that none does. The one result the round keeps, `repeated`, leaves through
-[`Arena.CopyOut`](#keep-a-result-with-copyout), below.
-
-What the scope catches: arrays, strings, `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`,
-`Stack<T>`, `StringBuilder`, boxed values, closures and delegates, objects of your own classes, and
-what `lib/` and zerocore make for you (`string.Split`'s array and strings, `ToString()`). Memory
-that doesn't come from `new` isn't affected: arena collections, `NativeMemory`, and memory from
-`Arena.Scratch` keep their own lifetimes.
-
-The same with an array and a string, measured: a thousand rounds leave nothing on the heap and the
-arena where it was. In F#, `arena frame { ... }` opens the scope, runs its body and closes it:
+Here a loop runs 1,000 rounds. Each round makes an array and a string, as .NET code would.
+`Arena.Create(4096)` makes the arena. `OpenObjectScope()` opens the scope, and the closing brace
+of the `using` block ends it. In F#, `arena scoped { ... }` opens the scope, runs its body and
+closes it:
 
 <!-- sample: samples/Arena.cs object-scope-free -->
 ```csharp
@@ -132,12 +95,79 @@ for _ in 1 .. 1000 do
     frameTotal <- frameTotal + frameRound ()
 ```
 
-Nothing created inside may be kept past the block. The arena can hold longer-lived data from before
-the scope, and that stays.
+The C# sample then prints:
+
+```text
+Objects freed with their scope, 1000 rounds: heap growth 0 bytes, arena blocks 1
+Only the scopes' objects freed: True
+```
+
+A thousand rounds left nothing on the heap, and the arena never needed a second block. The `int`
+made in the arena before the scopes still holds 42: a scope frees only what came after it opened.
+
+`OpenObjectScope()` is `unsafe`, as `Arena.Reset` is. Everything made inside dies with the block,
+and the compiler can't see a reference that outlives it. The `SAFETY` comment is your promise
+that none does ([unsafe and SAFETY comments](../../concepts/glossary.html#unsafe-and-safety-comments)).
+[What must not outlive the scope](#what-must-not-outlive-the-scope) lists the ways that promise
+can break.
+
+What a scope catches, and what it doesn't:
+
+| Freed with the scope | Not affected |
+|---|---|
+| arrays, strings, `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `StringBuilder` | arena collections (`ArenaList`, `Dict`, `StrBuilder`) |
+| boxed values, closures and delegates | `NativeMemory` |
+| objects of your own classes | memory from `Arena.Scratch` |
+| what the library makes for you: `string.Split`'s array and strings, `ToString()` | |
+
+The right column doesn't come from `new`, so it keeps its own lifetime.
+
+A scope applies only to the thread that opens it, so each thread of a
+[parallel loop](../concurrency/run-in-parallel.html) can send its objects to an arena of its own.
+
+## A round with Dictionary, List and strings
+
+Here a loop runs the same .NET code 300 times. Each round counts the words of a line in a
+`Dictionary`, collects the repeated ones in a `List<string>` of interpolated strings, and keeps
+that list. The list leaves the scope through
+[`Arena.CopyOut`](#keep-a-result-with-copyout), into a second arena, `keep`:
+
+<!-- sample: samples/NetCollections.cs object-scope-dotnet -->
+```csharp
+Arena.ObjectScope objects;
+// SAFETY: nothing made in the block is used after it; the
+// result is copied out into `keep` first.
+unsafe { objects = requests.OpenObjectScope(); }
+using (objects)
+{
+    // Code written for .NET, as it is.
+    var counts = new Dictionary<string, int>();
+    foreach (string word in line.Split(' '))
+    {
+        counts.TryGetValue(word, out int n);
+        counts[word] = n + 1;
+    }
+    var repeated = new List<string>();
+    foreach (KeyValuePair<string, int> pair in counts)
+        if (pair.Value > 1)
+            repeated.Add($"{pair.Key} x{pair.Value}");
+
+    // Keep the list: copy it, and its strings, into `keep`.
+    Arena.ObjectScope into;
+    // SAFETY: keep isn't reset while `kept` is in use.
+    unsafe { into = keep.AllocateObjectsHere(); }
+    using (into)
+        kept = requests.CopyOut(repeated);
+}   // counts, repeated and the strings are freed here
+```
+
+The sample checks that after every round the `requests` arena is back where it started, and
+that `kept` still holds the last round's result (`b x2`, `c x2`), even after `requests` is
+destroyed.
 
 ## Or reset the arena yourself
 
-`AllocateObjectsHere()` sends objects into the arena without freeing anything when it ends. Pair it
+`AllocateObjectsHere()` sends objects into the arena but frees nothing when it ends. Pair it
 with `Reset` when a whole arena holds one round's objects and nothing else:
 
 <!-- sample: samples/Arena.cs object-scope -->
@@ -193,19 +223,22 @@ for i in 0 .. 999 do
 let heapGrowth = GC.GetTotalAllocatedBytes() - heapBefore
 ```
 
-In zero mode, `GC.GetTotalAllocatedBytes()` counts only the memory that is never freed (heap
-allocations), so it is the way to check. In this sample, a thousand rounds add nothing to it, and the
-arena keeps a single block. On .NET (`ZeroTarget=dotnet`) it is .NET's own count, of everything ever
-allocated, so the same check would see each round.
+```text
+Objects in an arena, 1000 rounds: heap growth 0 bytes, arena blocks 1
+Every round ran: True
+```
 
-A scope applies only to the thread that opens it, so each thread of a
-[parallel loop](../concurrency/run-in-parallel.html) can send its objects to an arena of its own.
+`GC.GetTotalAllocatedBytes()` is the way to check such a loop. In zero mode it counts every byte
+allocated on the heap so far, outside arenas, so a loop that leaves it unchanged allocated nothing
+there. (A count that rises is not always a leak: it also counts the few buffers the library frees,
+such as the array a `List<T>` leaves behind when it grows.) On .NET (`ZeroTarget=dotnet`) it is
+.NET's own count of everything ever allocated, so the same check would see each round.
 
 ## .NET collections grow where they were made
 
 A collection made before the scope opened can still be used and grown inside it. Each of .NET's
 collections (`List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `BitArray`) notes
-where objects were going when it was made, its *home*, and takes every array it needs later from
+where objects were going when it was made, its *home*. It takes every array it needs later from
 there, whatever scope is open when it grows:
 
 ```text
@@ -219,28 +252,31 @@ results inside one. The strings added to it are a different matter: made inside 
 die with it, so copy them out as the next section shows.
 
 One case still breaks: a collection made in an arena *before* a scope on that same arena opened.
-Its home is that arena, so its new array lands after the scope's start and the scope's end frees
-it, the [Restore hazard](../../concepts/memory.html#the-restore-hazard). The arena collections
-(`ArenaList`, `Dict`, `StrBuilder`) always grow in their own arena, so the same holds for them.
+Its home is that arena, so its new array lands after the scope's start, and the scope's end frees
+it. That is [the Restore hazard](../../concepts/memory.html#the-restore-hazard). The arena
+collections (`ArenaList`, `Dict`, `StrBuilder`) always grow in their own arena, so the same holds
+for them. With debug checks on, using such an arena collection afterwards stops the program
+([A collection that grew inside a scope](catch-arena-mistakes.html#a-collection-that-grew-inside-a-scope)).
 
 ## Keep a result with `CopyOut`
 
 A round usually produces something to keep: a list of results, a parsed message, a model. Its
-objects are in the arena the scope frees. `Arena.CopyOut(value)` copies the value, and every object
-it reaches in that arena, to wherever objects are going now. In the first example, `CopyOut` runs
-inside `keep.AllocateObjectsHere()`, so the copy of `repeated` and its strings goes into `keep`.
+objects are in the arena the scope frees. `Arena.CopyOut(value)` copies the value, and every
+object it reaches in that arena, to wherever objects are going now. In the
+[Dictionary example](#a-round-with-dictionary-list-and-strings), `CopyOut` runs inside
+`keep.AllocateObjectsHere()`, so the copy of `repeated` and its strings goes into `keep`.
 
 ### A value that changes for the whole run
 
 An arena frees everything in it at once, which suits data that dies together. A value that changes
-for as long as the program runs doesn't: an immutable one (an F# record updated with `with`, a list
-with an item added in front, a model in an Elmish-style update loop) makes a new version on every
-change and leaves the old one behind. Nothing frees the old versions, so its arena grows with every
-change, and it can't be reset while the newest version still lives in it.
+for as long as the program runs doesn't fit that. An immutable one (an F# record updated with
+`with`, a list with an item added in front, a model in an Elmish-style update loop) makes a new
+version on every change and leaves the old one behind. Nothing frees the old versions, so its arena
+grows with every change, and it can't be reset while the newest version still lives in it.
 
-`CopyOut` lets the arena be emptied anyway. Two arenas taking turns keep such a value bounded:
-changes go into the live one, and when it has grown enough, the value moves to the other one and the
-live one is reset, old versions and all.
+`CopyOut` lets the arena be emptied anyway. Two arenas take turns: changes go into the live one.
+When it has grown enough, the value moves to the other one, and the live one is reset, old
+versions and all.
 
 ```text
 live arena (before)                spare arena (after CopyOut)
@@ -322,17 +358,25 @@ for i in 1 .. 20000 do
     play (i % 7)
 ```
 
-In the sample, 20,000 changes to a board of 50 cards with ten boards of undo stay under twice the
-64 KB limit, where one arena would hold every board ever made.
+The C# sample makes 20,000 changes to a board of 50 cards with ten boards of undo. The live arena
+moves on at 64 KB, and the memory stays under twice that, where one arena would hold every board
+ever made:
+
+```text
+Model: 50 cards, sum 148, 10 boards of undo, undo sum 147
+Memory stayed bounded: True
+```
 
 ### What it copies
 
-CopyOut needs no code for your types: the compiler writes down, for every type, where its references
-are (the map .NET's collector uses), and CopyOut follows it. It copies objects, arrays, strings,
-closures and boxed values. An object reached twice is copied once, so shared structure stays shared
-(ten undo boards that share most of their cards copy as one set of cards), and cycles are fine.
-.NET's collections (`List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `BitArray`) are
-copied too, and the copies grow in the arena they were copied to.
+`CopyOut` needs no code for your types. The compiler writes down, for every type, where its
+references are (the map .NET's collector uses), and `CopyOut` follows it.
+
+- **Objects, arrays, strings, closures and boxed values** are copied.
+- **An object reached twice is copied once,** so shared structure stays shared (ten undo boards
+  that share most of their cards copy as one set of cards), and cycles are fine.
+- **.NET's collections** (`List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>`,
+  `BitArray`) are copied too, and the copies grow in the arena they were copied to.
 
 What it doesn't do:
 
@@ -340,39 +384,121 @@ What it doesn't do:
   other arenas or on the heap outlive the arena anyway. But one that points back into the arena
   still points there after the copy, so make the value's objects in the arena, root included. A
   root made outside that reaches the arena's objects stops the program.
-- **Only references are followed.** A pointer into the arena's memory (a field of pointer type, or
-  lib's `ArenaList`, `Dict` and the like, which keep their items there) is copied as a number and is
-  stale once the arena is reset; `Arena.DebugChecks` catches a later use. Use .NET's collections in
-  values you copy out.
-- **Objects must go elsewhere.** Calling it while `AllocateObjectsHere` sends objects into the same
-  arena stops the program.
+- **Only references are followed.** A pointer into the arena's memory (a field of pointer type,
+  or the library's `ArenaList`, `Dict` and the like, which keep their items there) is copied as a
+  number, and is stale once the arena is reset; `Arena.DebugChecks` catches a later use. Use
+  .NET's collections in values you copy out.
+- **Objects must go elsewhere.** Calling it while `AllocateObjectsHere` sends objects into the
+  same arena stops the program.
 
 On .NET (`ZeroTarget=dotnet`) objects aren't in arenas and the collector frees old versions, so
 `CopyOut` returns the value itself and the same code runs there.
 
 ## What must not outlive the scope
 
-If a helper might save a reference, mark the method that opens the scope with
-`[NoEscape]` (F# `[<NoEscape>]`) and [run DotNetProve](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape).
-It follows supported helper calls and reports stores that could leave a reference
-to freed memory. The SDK build alone does not run this check.
+Objects made inside a scope die with it, so nothing may keep a reference to one. For your own
+code, the `SAFETY` comment is your promise. This section goes through the ways that promise
+breaks: the plain mistake, two that the C# compiler makes for you, and async work that is still
+waiting. [Caches filled on first use](#caches-filled-on-first-use) is one more.
 
-Objects made inside a scope die with it, so nothing may keep a reference to one. Your own code is
-your promise; the compiler can break the rule for you in two ways:
+Most of the checks below are [debug checks](../../concepts/glossary.html#debug-checks-and-page-protection):
+they run when `Arena.DebugChecks` was on when the arena was created. A Debug build has it on for
+most targets ([Are they on already?](catch-arena-mistakes.html#are-they-on-already)).
 
-- **Cached lambdas.** A lambda that captures nothing is created the first time it runs and kept in a
-  hidden static field. If that first time is inside the scope, the static field ends up pointing into
-  the arena. Run such code once before opening a scope. With `Arena.DebugChecks` on when the arena
-  was created (as in a Debug build), `Reset`, `Restore` and `Destroy` check every static field and stop the program if one
-  points into the memory they are about to free. Static constructors are safe: whatever one creates
-  is allocated outside every scope, since it's kept for the rest of the program. A cache of your own
-  has the same problem; [Caches filled on first use](#caches-filled-on-first-use) shows the fix.
-- **Captured variables from outside.** A lambda that captures a variable declared outside the scope is
-  cached in the object that holds that variable, which the check can't see. Declare what a lambda
-  captures inside the scope, or in a method called from it. `CountAbove` declares the variable its
-  lambda captures, `limit`, as a parameter, so the closure is made inside the scope on every call:
+### An object kept past the scope
+
+Here `best` is assigned inside the scope and read after it. Its memory was freed at the closing
+brace:
+
+<!-- sample: samples/Guards.cs pages-object-after-scope -->
+```csharp
+Arena.Diagnostics = ArenaDiagnostics.Standard;
+Arena frame = Arena.Create(4096, "frame");
+Player best;
+Arena.ObjectScope objects;
+unsafe { objects = frame.OpenObjectScope(); }
+using (objects)
+{
+    best = new Player { Name = "Ada", Score = Opaque(90) };
+}   // best's memory is freed here
+Console.WriteLine(ScoreOf(best));   // stops here
+```
+
+```text
+Arena "frame":
+Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+```
+
+(`Opaque` only hides the value from the compiler:
+[Opaque() and Check()](../../concepts/glossary.html#opaque-and-check).) Only page protection
+catches this. The sample turns it on in its first line; a Debug build has it on for Linux,
+macOS, Windows and the iOS simulator. Without it, the program may print `90` and hide the bug.
+[Catch arena mistakes](catch-arena-mistakes.html#use-after-free) explains the check.
+
+**Fix:** copy what must outlive the scope with [`CopyOut`](#keep-a-result-with-copyout) before
+the scope ends, or [keep a string](keep-a-string.html) for text.
+
+To find such a reference without running the program, mark the method that opens the scope with
+`[NoEscape]` (F# `[<NoEscape>]`) and
+[run DotNetProve](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape). It
+follows supported helper calls and reports stores that could leave a reference to freed memory.
+The SDK build alone does not run this check.
+
+### A lambda that captures nothing, first run in the scope
 
 <div class="lang-text" data-lang="csharp">
+
+The C# compiler creates a lambda that captures nothing the first time it runs, and keeps it in a
+hidden static field. If that first time is inside the scope, the static field ends up pointing
+into the arena:
+
+<!-- sample: samples/Guards.cs lambda-in-scope -->
+```csharp
+Arena.DebugChecks = true;
+Arena frame = Arena.Create(1024, "frame");
+Arena.ObjectScope objects;
+unsafe { objects = frame.AllocateObjectsHere(); }
+using (objects)
+{
+    // The first run of a lambda that captures nothing creates it and
+    // caches it in a static field: here, inside the arena.
+    System.Func<int, int> twice = static x => x * 2;
+    twice(21);
+}
+// The check runs here, before the lambda's memory is freed.
+unsafe { frame.Reset(); }
+```
+
+`Reset`, `Restore` and `Destroy` check every static field, and stop the program if one points
+into the memory they are about to free:
+
+```text
+Arena "frame":
+Arena.Reset: a static field points at an object it is about to free: a lambda that captures nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).
+```
+
+**Fix:** run such code once before opening a scope. Code in a static constructor is safe too:
+whatever one creates is allocated outside every scope, since it's kept for the rest of the
+program.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+F# has no trap of this kind. fsc keeps a lambda that captures nothing in a static field it fills when the module starts, outside any scope, and makes a closure for one that captures where it's called, which inside an object scope goes in the arena with the rest. `samples/Memory.fs` above checks that its thousand rounds leave nothing on the heap.
+
+</div>
+
+### A lambda that captures a variable from outside
+
+<div class="lang-text" data-lang="csharp">
+
+A lambda that captures a variable declared outside the scope is cached in the object that holds
+that variable, which the check can't see. Nothing reports it.
+
+**Fix:** declare what a lambda captures inside the scope, or in a method called from it.
+`CountAbove` declares the variable its lambda captures, `limit`, as a parameter, so the closure
+is made inside the scope on every call:
 
 <!-- sample: samples/Queries.cs capture-method -->
 ```csharp
@@ -381,10 +507,6 @@ your promise; the compiler can break the rule for you in two ways:
 static int CountAbove(int[] numbers, int limit)
     => numbers.AsQuery().Where(x => x > limit).Count();
 ```
-
-</div>
-
-<div class="lang-text" data-lang="csharp">
 
 <!-- sample: samples/Queries.cs capture-in-scope -->
 ```csharp
@@ -409,26 +531,24 @@ for (int i = 0; i < 1000; i++)
 long scoped = GC.GetTotalAllocatedBytes() - before;
 ```
 
+The sample checks that `scoped` is 0: the thousand calls leave nothing on the heap.
+
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-F# has no trap of this kind. fsc keeps a lambda that captures nothing in a static field it fills when the module starts, outside any scope, and makes a closure for one that captures where it's called, which inside an object scope goes in the arena with the rest. `samples/Memory.fs` above checks that its thousand rounds leave nothing on the heap.
+F# makes a closure for a lambda that captures where it's called, so inside an object scope it goes in the arena with the rest, as the section above says.
 
 </div>
 
-An [async local](../concurrency/use-async-and-await.html#keep-a-value-across-awaits)
-can point into an arena in a waiting child even after you clear the
-parent's value. Finish the child before freeing the arena. With `Arena.DebugChecks`
-on, the check includes both keys and values in running and suspended operations.
+### Async work still waiting
 
-Async work is the other thing that can outlive a scope without your code keeping a reference. An async
-method that awaits, a `Task.Delay`, a `Task.Run`, a `Task.RunOnThread` call, an async file read,
-write or flush: each is an object made in the scope, and the library keeps it on a queue until it runs or
-finishes, while a call on another thread, or a read into an arena's buffer, may still be using that
-memory. A `Task.RunOnThread` call made outside the scope counts too when the method it calls is on an
-object in the arena. If the scope ends first, the queue points at freed memory, and the program goes wrong later,
-far from the cause. So await what a scope starts before the scope ends:
+Async work can outlive a scope without your code keeping a reference. An async method that
+awaits, a `Task.Delay`, a `Task.Run`, a `Task.RunOnThread` call, an async file read, write or
+flush: each is an object made in the scope. The library keeps it on a queue until it runs or
+finishes, while a call on another thread, or a read into an arena's buffer, may still be using
+that memory. If the scope ends first, the queue points at freed memory, and the program goes
+wrong later, far from the cause:
 
 ```text
  scope opens ── Task.Delay(1000) made in the arena, put on the timer list
@@ -436,26 +556,41 @@ far from the cause. So await what a scope starts before the scope ends:
  1 s later   ── the timer fiber completes freed memory
 ```
 
-With `Arena.DebugChecks` on when the arena was created, `Reset`, `Restore` and `Destroy` look at the
-thread's queues too, and stop the program naming what is still waiting:
+With debug checks on, `Reset`, `Restore` and `Destroy` look at the thread's queues too, and stop
+the program naming what is still waiting:
 
 ```text
 Arena "frame":
 Arena.Restore: a Task.Delay hasn't finished, and memory it uses is about to be freed. Await it first.
 ```
 
-An unfinished task can also hold an observer from the arena. Suppose you create a
-`TaskCompletionSource` outside the scope and await its task inside it. Completing the source
-after the scope ends would resume the method in freed memory. The same check covers
-`WhenAll`, `WhenAny` and `WaitAsync`. Finish the wait before freeing the arena. Once `WhenAny`
-has a winner or a token cancels `WaitAsync`, the wait removes its other observers. Tasks
-that use no memory from the scope can then finish later.
+**Fix:** await what a scope starts before the scope ends.
+
+The same check covers these cases:
+
+- **A `Task.RunOnThread` call made outside the scope** counts too, when the method it calls is on
+  an object in the arena.
+- **An observer from the arena.** Suppose you create a `TaskCompletionSource` outside the scope
+  and await its task inside it. Completing the source after the scope ends would resume the
+  method in freed memory. The same goes for `WhenAll`, `WhenAny` and `WaitAsync`: finish the
+  wait before freeing the arena. Once `WhenAny` has a winner, or a token cancels `WaitAsync`,
+  the wait removes its other observers, and tasks that use no memory from the scope can then
+  finish later.
+- **An [async local](../concurrency/use-async-and-await.html#keep-a-value-across-awaits)** can
+  point into an arena in a waiting child even after you clear the parent's value. Finish the
+  child before freeing the arena. The check includes both keys and values in running and
+  suspended operations, and its message names the value:
+
+  ```text
+  Arena "local":
+  Arena.Reset: AsyncLocal.Value points at an object it is about to free. Restore the previous value and finish child work before the scope ends.
+  ```
 
 ## Caches filled on first use
 
-A static field that is filled the first time it's needed, a table or a lookup, is filled by whichever
-code needs it first. If that code runs inside an object scope, the table goes into the scope's arena,
-the arena frees it, and the static field is left pointing at freed memory:
+A static field that is filled the first time it's needed, such as a table or a lookup, is filled
+by whichever code needs it first. If that code runs inside an object scope, the table goes into
+the scope's arena. The arena frees it, and the static field is left pointing at freed memory:
 
 ```text
  scope opens ── Unit(1) finds s_units empty, makes the table in the arena
@@ -463,9 +598,35 @@ the arena frees it, and the static field is left pointing at freed memory:
  Unit(2)     ── reads freed memory, or what the arena put there since
 ```
 
-Make the cache inside `using (ObjectAllocator.Lasting())` (in `System.Runtime`). Until it ends, `new`
-on this thread allocates with `calloc`, as in a static constructor, so the cache lasts for the whole
-program wherever its first use comes from. Outside every object scope it changes nothing.
+The mistake, in its smallest form:
+
+<!-- sample: samples/Guards.cs cache-in-scope -->
+```csharp
+Arena.DebugChecks = true;
+Arena frame = Arena.Create(1024, "frame");
+Arena.ObjectScope objects;
+unsafe { objects = frame.AllocateObjectsHere(); }
+using (objects)
+{
+    // Filled on first use, inside the scope: the array is in the
+    // arena (ObjectAllocator.Lasting() would put it outside).
+    if (s_cache == null)
+        s_cache = new string[] { "B", "KB" };
+}
+unsafe { frame.Reset(); }
+```
+
+With debug checks on, the `Reset` stops the program:
+
+```text
+Arena "frame":
+Arena.Reset: a static field points at an object it is about to free: a lambda that captures nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).
+```
+
+**Fix:** make the cache inside `using (ObjectAllocator.Lasting())` (in `System.Runtime`). Until
+it ends, `new` on this thread allocates with `calloc`, as in a static constructor, so the cache
+lasts for the whole program wherever its first use comes from. Outside every object scope it
+changes nothing.
 
 <!-- sample: samples/Arena.cs lasting -->
 ```csharp
@@ -499,22 +660,25 @@ let unitOf (power: int) =
     units[power]
 ```
 
-zerocore and `lib/` fill their own caches this way: the invariant culture, time zones, number
-formats. Without `Lasting()`, `Arena.DebugChecks` catches it when the arena is freed:
+The C# sample calls `Unit(1)` first inside an object scope, resets the arena with debug checks
+on, and then calls `Unit(2)`:
 
 ```text
-Arena "frame":
-Arena.Reset: a static field points at an object it is about to free: a lambda that captures nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).
+Cache made inside a scope outlives it: True
 ```
 
-A static constructor needs none of this: what it makes is always kept outside every scope. Prefer one
-when the cache can be made at startup.
+A static constructor needs none of this: what it makes is always kept outside every scope. Prefer
+one when the cache can be made at startup. The library fills its own caches with `Lasting()`: the
+invariant culture, time zones, number formats.
 
-The SDK finds such caches when it builds: a method that fills a static outside a static constructor
-(in F#, a module's `let mutable` outside its module's own code) gets warning ZERO025, unless it uses
-`Lasting()`. Storing `null`, a string literal or another static's value is fine. When what a method
-stores can't come from a scope, such as an object the program passed in, say why on the field and
-name the methods whose stores that covers:
+### The build warns about them
+
+The SDK finds such caches when it builds. A method that fills a static outside a static
+constructor (in F#, a module's `let mutable` outside its module's own code) gets warning ZERO025,
+unless it uses `Lasting()`. Storing `null`, a string literal or another static's value is fine.
+
+When what a method stores can't come from a scope, such as an object the program passed in, say
+why on the field and name the methods whose stores that covers:
 
 ```csharp no-sample
 [ScopeSafe("the program's own writer, passed in", nameof(SetLog))]
@@ -523,10 +687,16 @@ static TextWriter s_log;
 public static void SetLog(TextWriter log) => s_log = log;
 ```
 
-A store in a lambda, an F# closure or a `task { }` counts as the function it's written in: name that
-one. A store from any other method still warns, and so does a method named that no longer stores to
-the field. `-p:ZeroStaticsCheck=false` turns the check off. The lambdas the compiler caches in statics
-aren't warned about, since you can't move them: `Arena.DebugChecks` finds those when the program runs.
+- A store in a lambda, an F# closure or a `task { }` counts as the function it's written in:
+  name that one.
+- A store from any other method still warns, and so does a method named that no longer stores to
+  the field.
+- `-p:ZeroStaticsCheck=false` turns the check off.
+- The lambdas the compiler caches in statics aren't warned about, since you can't move them:
+  `Arena.DebugChecks` finds those when the program runs.
+
+[A static filled on first use (ZERO025)](../errors/check-at-build-time.html#a-static-filled-on-first-use-zero025)
+shows the full warning and which SDK versions have it.
 
 ## See also
 
@@ -535,3 +705,16 @@ aren't warned about, since you can't move them: `Arena.DebugChecks` finds those 
   ones for statics and queued work above.
 - [Find memory leaks](find-memory-leaks.html) shows which sites keep allocating.
 - [Keep a string](keep-a-string.html): copying text out of an arena that is about to go.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+The examples on this page come from `samples/Arena.cs`, `samples/Memory.fs`,
+`samples/NetCollections.cs`, `samples/ArenaCopies.cs`, `samples/Queries.cs` and
+`samples/Guards.cs`; the output shown is in `tests/expected/`. The failing cases run with
+`./run.sh Guards lambda-in-scope`, `cache-in-scope`, `async-local-in-scope` and
+`pages-object-after-scope`. Their messages are in `tests/expected/Guards.fail`.
+
+The library's own caches (in `lib/` and zerocore) use `Lasting()` too, and CI checks them with
+`scripts/static-stores/check.sh`.

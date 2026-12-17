@@ -635,6 +635,7 @@ public static class Program
 
     static void LambdaInScope()
     {
+        // docs:lambda-in-scope
         Arena.DebugChecks = true;
         Arena frame = Arena.Create(1024, "frame");
         Arena.ObjectScope objects;
@@ -648,12 +649,14 @@ public static class Program
         }
         // The check runs here, before the lambda's memory is freed.
         unsafe { frame.Reset(); }
+        // docs:end
     }
 
     static string[]? s_cache;
 
     static void CacheInScope()
     {
+        // docs:cache-in-scope
         Arena.DebugChecks = true;
         Arena frame = Arena.Create(1024, "frame");
         Arena.ObjectScope objects;
@@ -666,6 +669,7 @@ public static class Program
                 s_cache = new string[] { "B", "KB" };
         }
         unsafe { frame.Reset(); }
+        // docs:end
     }
 
     static void LambdaInOpenScope()
