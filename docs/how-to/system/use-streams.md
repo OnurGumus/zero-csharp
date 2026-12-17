@@ -59,7 +59,6 @@ Most stream code runs as it does on .NET. These are the places where it doesn't:
 | On .NET | Here |
 |---|---|
 | A `catch` block handles a file that won't open | A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it. Open with [`TryOpen`](#files) where failing is expected |
-| A `MemoryStream` over your `byte[]` throws `NotSupportedException` when full | Writing past the end of the array [ends the program](#in-memory) |
 | An `Append` stream can overwrite what it appended | Its writes always go to the end of the file, wherever `Seek` went ([Files](#files)) |
 | `StreamReader` reads any encoding | It reads UTF-8 only ([Text](#text)) |
 | `BufferedStream` adds a buffer | There is none: `FileStream` has a buffer of its own |
@@ -157,12 +156,13 @@ memory.ReadExactly(Span<byte>(word)) // "world"
 `SetLength`, `Capacity`, `WriteTo` and `GetBuffer` are there too.
 
 Made over a `byte[]` you give it, a `MemoryStream` never grows, so its memory can't run away.
-Writing past the end of that array ends the program, as .NET's `NotSupportedException` would:
+Writing past the end of that array throws `NotSupportedException`, as in .NET. With no
+`Catch.Run` waiting for it, that ends the program:
 
 <!-- sample: samples/Streams.cs fixed -->
 ```csharp
 // Over a byte[] you give it, a MemoryStream never grows: memory is
-// bounded, and writing past the end ends the program.
+// bounded, and writing past the end throws NotSupportedException.
 byte[] room = new byte[16];
 var bounded = new MemoryStream(room);
 bounded.Write("sixteen bytes!!!"u8); // exactly full
@@ -173,7 +173,7 @@ bounded.Write("sixteen bytes!!!"u8); // exactly full
 <!-- sample: samples/Streams.fs fixed -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 // Over a byte[] you give it, a MemoryStream never grows: memory is bounded,
-// and writing past the end ends the program.
+// and writing past the end throws NotSupportedException.
 let room: byte[] = Array.zeroCreate 16
 let bounded = new MemoryStream(room)
 bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B)) // exactly full

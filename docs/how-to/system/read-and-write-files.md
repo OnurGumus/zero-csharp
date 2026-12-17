@@ -86,7 +86,7 @@ When a whole-file call fails, it throws what .NET throws, with .NET's messages:
 | `IOException` | anything else |
 
 A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for
-it; a `catch` block never runs. Where a failure is expected, the `Try` forms return false instead:
+it; in zero mode a `catch` block never runs. Where a failure is expected, the `Try` forms return false instead:
 `TryWriteAllText`, `TryAppendAllText`, `TryWriteAllBytes`, and `TryReadAllText` and
 `TryReadAllBytes`, which read into an arena you pass:
 

@@ -54,9 +54,10 @@ from `Invoke`. `loop.IsCompleted` is true.
   plain `for`.
 - `MaxDegreeOfParallelism` caps the number of workers, including the calling thread. A limit of
   one is what lets the two actions of `Invoke` above update the same variable safely.
-- `Parallel.ProcessorCount` is the number of processors, at least 1.
+- `Parallel.ProcessorCount` is the number of processors, at least 1 and at most 64.
 
-Targets without threads run the same loop on one thread and give the same answers
+WebAssembly, DOS, UEFI and the microcontrollers have no threads: they run the same loop on one
+thread and give the same answers. The Commodore 64 and the X16 have no `Parallel.For` at all
 ([Where it runs](#where-it-runs)).
 
 ### Pass state instead of capturing it

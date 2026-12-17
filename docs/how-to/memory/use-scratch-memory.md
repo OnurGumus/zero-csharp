@@ -443,7 +443,7 @@ Inside the nested call, the outer ones can still be read and written. What stops
 | Outer object, used inside a nested call | Allowed | Stops the program |
 |---|---|---|
 | `ScratchScope` | | any allocation |
-| `ScratchList<T>`, `ScratchRefList<T>` | reading, changing an item | `Add` |
+| `ScratchList<T>`, `ScratchRefList<T>` | reading, changing an item | `Add`, `AddRange` |
 | `ScratchText` | reading, `Remove`, `Replace` of a `char` | `Append`, `Insert`, `Replace` with text |
 | `ScratchDict` | reading, changing the value of a key that is there | adding a new key |
 | `ScratchHashSet` | reading | adding a new item |

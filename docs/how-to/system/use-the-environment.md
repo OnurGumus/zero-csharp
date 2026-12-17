@@ -86,7 +86,7 @@ What a program sees on each system:
 |---|---|
 | Linux, macOS, Android | The process's environment |
 | Windows | The process's environment, read as UTF-16, so any character comes through |
-| WebAssembly | Only what the runtime passes: `wasmtime run --env NAME=value` passes one |
+| WebAssembly | Only what the runtime passes: `wasmtime run --env NAME=value` passes one. `dotnet run` passes none |
 | DOS | DOS's environment (`SET NAME=value`), in the code page, so only ASCII is reliable |
 | UEFI | The UEFI Shell's variables (`set name value`); none without the shell |
 | C64, microcontrollers | None |

@@ -94,7 +94,8 @@ The library's query operators are called `Seq`. This table maps LINQ to them:
 | `Take`, `Skip` | the same |
 | `First`, `FirstOrDefault` | `TryFirst(out item)` |
 | `ToList()`, `ToDictionary`, `ToHashSet`, `ToLookup` | the same, with an arena first: `ToList(arena)`, for unmanaged items |
-| `OrderBy`, `ThenBy`, `Order`, `Distinct`, `DistinctBy`, `GroupBy`, `CountBy`, `AggregateBy`, `Join`, `GroupJoin` | the same, with an arena first |
+| `OrderBy`, `Order`, `Distinct`, `DistinctBy`, `GroupBy`, `CountBy`, `AggregateBy`, `Join`, `GroupJoin` | the same, with an arena first |
+| `ThenBy`, `ThenByDescending` | the same, with no arena: they use the `OrderBy`'s |
 | `new { o.Id, o.Name }` | a tuple: `(o.Id, o.Name)` |
 | `AsParallel()` (PLINQ) | `AsQuery().AsParallel()`, for `Sum`, `Count`, `Min` and `Max` |
 | `Single`, `Last`, `ElementAt`, `ToArray`, `SelectMany`, `Zip`, `Concat`, `Reverse`, `Contains`, `SequenceEqual`, `TakeWhile`, `SkipWhile`, `Chunk`, `Union`, `Intersect`, `Except`, `OfType`, `Cast` | not in `Seq`: use `System.Linq`'s, write the loop, or use the span methods (`span.Contains(x)`, `span.Reverse()`, `SequenceEqual`) |

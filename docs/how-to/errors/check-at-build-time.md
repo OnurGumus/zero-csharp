@@ -237,7 +237,8 @@ mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of f
   checked against the first, so a warning can name a path the target doesn't have, and the
   check can miss one that only that target has.
 - **A library** is checked against all four at once, since its code can end up in a program for
-  any of them. Its warning names the group the chain is for.
+  any of them. Its warning names the group the chain is for. A native library (`NativeLib`
+  `Shared`), built for one target, is checked as a program is.
 
 ### What it can't see
 

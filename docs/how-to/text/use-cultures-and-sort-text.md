@@ -104,7 +104,7 @@ Is("German", Sorted("de-DE", "öl", "zon", "ost"), "öl ost zon");
 Is("pinyin", Sorted("zh-CN", "中国", "北京", "上海"), "北京 上海 中国");
 ```
 
-`string.Compare(a, b, culture)` compares the same way. Once you make the culture current, so do
+`string.Compare(a, b, culture, CompareOptions.None)` compares the same way. Once you make the culture current, so do
 `string.Compare(a, b)`, `CompareTo`, `StartsWith` and `IndexOf`.
 
 ### Letters, then accents, then case
@@ -330,9 +330,10 @@ character codes and none of that cost calls `string.CompareOrdinal`, or `==` for
                                       table (.NET with ICU knows it)
   x.ToString(provider)                the provider's formats
   "i".ToUpper(turkish)                "İ"
-  string.Compare(a, b, turkish)       Turkish order: ı before i
-  string.Compare(a, b, invariant)     by character code (.NET's invariant
-                                      mode)
+  string.Compare(a, b, turkish,       Turkish order: ı before i
+      CompareOptions.None)
+  string.Compare(a, b, invariant,     by character code (.NET's invariant
+      CompareOptions.None)            mode)
 ```
 
 - **The invariant culture** still compares by character code, as in .NET's invariant mode (with

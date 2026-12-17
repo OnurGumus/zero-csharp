@@ -167,7 +167,7 @@ public static class Program
 
         // docs:fixed
         // Over a byte[] you give it, a MemoryStream never grows: memory is
-        // bounded, and writing past the end ends the program.
+        // bounded, and writing past the end throws NotSupportedException.
         byte[] room = new byte[16];
         var bounded = new MemoryStream(room);
         bounded.Write("sixteen bytes!!!"u8); // exactly full

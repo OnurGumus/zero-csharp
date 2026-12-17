@@ -351,7 +351,7 @@ a leak in a loop that runs for hours.
 | `x.ToString("F2")`, `string.Format(...)`, `Console.WriteLine("{0}", x)` | yes | `TryFormat` into a span, or `Str.Format` |
 | `string s = $"..."`, numbers in `+` (`"n=" + 5`), F#'s `sprintf` | yes | `Str.Format(arena, $"n={5}")`, F#'s `arena.Sprintf` |
 | `Console.Error.WriteLine($"...")` | yes | write the parts one at a time |
-| `sb.Append($"...")` on a `StringBuilder` | works as in .NET | the same on a `StrBuilder`, which keeps its text in an arena |
+| `sb.Append($"...")` and `sb.Append(5)` on a `StringBuilder` | yes: the text is made as a string first, then copied in | the same calls on a `StrBuilder`, which formats straight into its arena |
 
 The library's `$"..."` handlers format each hole as the compiler visits it, straight into
 wherever the text is going: stdout, a new string in an arena, or a `StrBuilder`. The next two

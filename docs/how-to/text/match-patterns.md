@@ -62,8 +62,10 @@ In the examples below, `R(pattern)` is the sample's shorthand for
 | `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, each lazy with a `?` after it | |
 | Options `IgnoreCase` (ASCII letters), `Multiline`, `Singleline` | `IgnoreCase` for letters outside ASCII |
 
-A `{` that doesn't start a count is a literal `{`, as in .NET. A pattern with something from the
-right-hand column is refused when it is created (see [Invalid patterns](#what-they-cant)).
+A `{` that doesn't start a count is a literal `{`, as in .NET. A pattern that uses a construct
+from the right-hand column is refused when it is created (see
+[Invalid patterns](#what-they-cant)). The two ASCII limits are not refused, they just don't
+match: `\d` doesn't match a digit of another script, and `IgnoreCase` doesn't pair `é` with `É`.
 
 When several matches start at the same place, you get the one .NET's engine finds first: `a|ab`
 matches `a`, a greedy quantifier takes as much as it can and a lazy one as little.
@@ -198,7 +200,7 @@ Check("IgnoreCase", hello.Match("Say HeLLo").Index == 4);
 
 | Pattern | `Regex.Create` throws |
 |---|---|
-| a feature from the "Not supported" column | `ArgumentException` |
+| a construct it doesn't have: a backreference, lookaround, an atomic group, a group named by a number, an inline option | `ArgumentException` |
 | a syntax error, such as `(abc` | `System.Text.RegularExpressions.RegexParseException` |
 
 A throw ends the program unless a [`Catch.Run`](../../concepts/glossary.html#catch.run), this

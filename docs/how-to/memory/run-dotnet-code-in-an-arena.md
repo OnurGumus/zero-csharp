@@ -403,7 +403,7 @@ waiting. [Caches filled on first use](#caches-filled-on-first-use) is one more.
 
 Most of the checks below are [debug checks](../../concepts/glossary.html#debug-checks-and-page-protection):
 they run when `Arena.DebugChecks` was on when the arena was created. A Debug build has it on for
-most targets ([Are they on already?](catch-arena-mistakes.html#are-they-on-already)).
+Linux, macOS, Windows, iOS, Android and .NET ([Are they on already?](catch-arena-mistakes.html#are-they-on-already)).
 
 ### An object kept past the scope
 
