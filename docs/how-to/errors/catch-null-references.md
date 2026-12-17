@@ -57,9 +57,14 @@ program with no message at all:
                                                       and a trace
 ```
 
-So even a program that doesn't want to recover gains from running its work inside one
-`Catch.Run` in `Main`: a null reference then ends it with a message and a trace that says
-where, instead of a bare signal. A program that never calls `Catch.Run` gets neither.
+So even a program that doesn't want to recover gains from one `Catch.Run` call at the start
+of `Main`, around anything, such as reading its arguments. The call sets the protection up
+and it stays. A null reference in the work that follows, outside any `Catch.Run`, then ends
+the program with a message and a trace that says where, instead of a bare signal. A program
+that never calls `Catch.Run` gets neither.
+
+Don't put the whole program inside the callback for this. `Catch.Run` returns the exception
+as a value and prints nothing, so a result you don't look at hides the mistake.
 
 This applies to Linux, macOS, Android and Windows. The next section says why the other
 targets differ.
@@ -78,8 +83,11 @@ targets differ.
 - **On UEFI** there are no fault handlers, and nothing stops the read. A null reference's
   field reads as whatever bytes are at that address. Check for null, and for a zero divisor
   on x64, yourself in code meant for UEFI.
-- **On WebAssembly** `Catch.Run` recovers from the null checks the compiler puts in. A trap
-  raised by the WebAssembly engine itself still ends the call.
+- **On WebAssembly** `Catch.Run` recovers from the null checks the compiler puts in, in an
+  SDK built from the repository after 0.25.0. In SDK 0.25.0 no throw can be caught there, so
+  the exception ends the program
+  ([Not released yet](../../get-started/webassembly.html#not-released-yet)). A trap raised by
+  the WebAssembly engine itself ends the call in both.
 
 ## What it doesn't catch
 

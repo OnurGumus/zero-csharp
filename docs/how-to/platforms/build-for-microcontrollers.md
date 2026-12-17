@@ -199,8 +199,10 @@ Blinked for 5 seconds.
 
 - **Arguments:** `dotnet run -p:ZeroRun=board -- one two` passes them. A board has no command
   line, so they are written into a copy of the program before it is installed.
-- **Typing to a program:** what you type is echoed, backspace works, and Ctrl-D on an empty line
-  ends the input.
+- **Typing to a program:** `dotnet run` shows what the board prints but doesn't send it what
+  you type. For a program that reads input, open the console in a serial terminal instead,
+  such as `screen /dev/cu.usbmodem* 115200` on a Mac. There, what you type is echoed,
+  backspace works, and Ctrl-D on an empty line ends the input.
 - **Which serial port:** `dotnet run` reads the first USB serial port it finds
   (`/dev/cu.usbmodem*` on macOS, `/dev/ttyACM*` on Linux, a COM port on Windows).
   `-p:ZeroBoardSerial=/dev/cu.usbmodem1102` names another, as the `PICO_SERIAL` environment
