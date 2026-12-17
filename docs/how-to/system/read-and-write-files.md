@@ -69,11 +69,14 @@ A program built with this SDK has no garbage collector
 | Where the call runs | Where the result goes | When it is freed |
 |---|---|---|
 | ordinary code | the heap | never: it stays until the program ends |
-| inside an [object scope](../../concepts/memory.html#ordinary-objects-in-an-arena) you opened | that scope's arena | when the scope closes |
+| inside [`OpenObjectScope()`](../../concepts/memory.html#ordinary-objects-in-an-arena) | the arena | when the scope closes |
+| inside [`AllocateObjectsHere()`](../memory/run-dotnet-code-in-an-arena.html#or-reset-the-arena-yourself) | the arena | when you reclaim the memory, for example with `Reset()` |
 
-Reading a settings file once at start-up needs nothing more. A program that reads files over and
-over, for each request or each round, should read them inside an object scope, or into an
-[arena](../../concepts/glossary.html#arena) of its own with `TryReadAllText`, shown next.
+Reading a settings file once at start-up needs nothing more. For repeated reads, use
+`OpenObjectScope()` for each round and finish using the result before the scope closes.
+Closing `AllocateObjectsHere()` only restores the previous allocator, so the results can
+pile up if you never reset the arena. You can also read directly into an
+[arena](../../concepts/glossary.html#arena) with `TryReadAllText`.
 
 ## If the file isn't there
 
