@@ -28,7 +28,7 @@ no imports or comments.
 
 The read-only inputs `input` and `text` are an integer and a string.
 The other reserved names are `true`, `false`, `array`, `if`, `else`,
-`while`, `return`, `var`, `let`, `fn`, `int` and `await`.
+`while`, `return`, `var`, `let`, `fn`, `int`, `await`, `scope` and `yield`.
 
 ## Expressions
 
@@ -73,7 +73,74 @@ Assignment shares array storage. A write requires a mutable binding.
 A negative index or an index past the last element stops execution with
 `IndexOutOfRange`. Arrays and strings share a 1,024-word heap per run.
 Each allocation uses a header word plus one word per element or UTF-16
-unit. Space is reclaimed at the next start.
+unit. Space lasts until the next start unless an explicit scope releases it.
+
+## Reuse temporary storage
+
+In a [source build](index.html#build-from-source), wrap temporary work in
+`scope { ... }` to reuse the same heap space on each iteration. This loop
+runs 1,000 times using just 11 heap words. It returns 1,000.
+
+```text
+var i = 0;
+while (i < 1000) {
+    scope {
+        var scratch = array(10);
+        scratch[0] = i + 1;
+        i = scratch[0];
+    }
+}
+return i;
+```
+
+To keep one result, use a scope as the entire initializer of a `let` or
+`var`, or as the right side of an assignment to a variable. Finish it with
+one top-level `yield`. This example keeps a summary of three sales and
+releases the original array. The total is 42.
+
+```text
+let summary = scope {
+    var sales = array(3);
+    sales[0] = 10;
+    sales[1] = 12;
+    sales[2] = 20;
+    let total = sales.Sum();
+    var row = array(2);
+    row[0] = sales.length;
+    row[1] = total;
+    yield row;
+};
+return summary[1];
+```
+
+You can yield an integer, boolean, string or integer array. An array from
+outside keeps its identity. A new array or string survives in the enclosing
+scope. All the temporary data and the result must fit together before exit.
+Here the heap peaks at seven words and drops to three. Assigning another
+array to a variable later does not free the previous array.
+
+Inside a scope you can update outer numbers, booleans and array elements.
+Rebinding an outer array or string is a type error. Use `yield` to take
+the result out instead. A standalone scope has no `yield`. Neither form
+allows `return` inside it. Each scope uses one hidden local slot.
+
+Scopes can nest. Each `yield` keeps its result for one more level. Here
+the inner scope keeps the string for the outer scope, which reads its
+length and releases the string. The result is 5 and the heap is empty.
+
+```text
+let size = scope {
+    let name = scope {
+        let scratch = array(10);
+        yield "Alice";
+    };
+    yield name.length;
+};
+return size;
+```
+
+The limit is 16 nested blocks (four in compact mode), including `if` and
+`while` blocks. The local slot limit still applies.
 
 ## Query integer arrays
 

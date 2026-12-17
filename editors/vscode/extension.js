@@ -15,6 +15,8 @@ const help = {
   Any: 'Any() tests for remaining elements. Any(x => x > 0) stops on the first match.',
   All: 'All(x => x > 0) stops on the first failure. An empty sequence returns true.',
   while: 'Repeat a block while its boolean condition is true. Each iteration consumes fuel.',
+  scope: 'Release temporary arrays and strings at block exit. Use yield to keep one result.',
+  yield: 'Finish a scope initializer or assignment with one value for the enclosing scope.',
   return: 'End the rule with an integer or string. Functions must return an integer.',
   await: 'Wait for an async function registered by an embedding application. Unavailable in standalone rules.'
 };

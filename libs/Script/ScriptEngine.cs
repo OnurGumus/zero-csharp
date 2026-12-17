@@ -18,6 +18,7 @@ internal enum Op : byte
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Add, Subtract, Multiply, Divide, Remainder, Negate, Not,
     Literal, TextInput, Concat, TextEqual, TextNotEqual, Length, CharAt, ReturnText,
+    Scope, Rewind, Promote,
     // Parser delimiters only.
     Group, Subscript
 }
@@ -125,7 +126,7 @@ public sealed partial class ScriptEngine
         _heapLimit = Math.Min(heapWords, _heap.Length);
         _stackLimit = Math.Min(stackSlots, _stack.Length);
         FuelRemaining = fuel;
-        if (_usesText && !_strings!.Prepare(this, text)) return Status;
+        if (_usesText && !_statements!.Prepare(this, text)) return Status;
         // Every local has a dominating initializer. Array storage is cleared
         // before the next instruction is allowed to observe it.
         return Status = FuelRemaining == 0 ? ScriptStatus.FuelExhausted : ScriptStatus.Running;
@@ -221,10 +222,11 @@ public sealed partial class ScriptEngine
         int arg = instruction.Arg;
         switch (op)
         {
+            case Op.Scope: case Op.Rewind: case Op.Promote:
             case Op.Literal: case Op.TextInput: case Op.Concat:
             case Op.TextEqual: case Op.TextNotEqual: case Op.Length:
             case Op.CharAt: case Op.ReturnText:
-                _strings!.Execute(this, op, arg);
+                _statements!.Execute(this, op, arg);
                 return;
             case Op.Label: return;
             case Op.Boolean:

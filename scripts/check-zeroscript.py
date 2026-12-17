@@ -42,6 +42,8 @@ def check_sandbox(cli, tfm, work, source):
     for rule, options in [
         (filtered, ['--fuel', '90']),
         (total, []),
+        ('let a = scope { let t = array(0); yield text + "!"; }; return a;', ['--text', 'gold']),
+        ('var a = array(1); scope { a = array(2); } return 0;', []),
         ('return input;', ['--input', '-2147483648']),
         ('return text + "😀";', ['--text', 'blå\n" & $1']),
         ('return "";', []),

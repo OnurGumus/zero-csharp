@@ -49,6 +49,29 @@ static class Checks
     }
 
     [Prove]
+    static bool ScopeResult(int mark, int start, int length, int used)
+    {
+        int end = Bounds.PromotionEnd(mark, start, length, used);
+        long past = (long)start + 1 + length;
+        if (mark < 0 || mark > used || start < 0 || length < 0 ||
+            past > used || (start < mark && past > mark))
+            return end == -1;
+        if (start < mark) return end == mark;
+        return end == (long)mark + 1 + length && end <= used;
+    }
+
+    [Prove]
+    static bool ScopeCopy(int mark, int start, int length, int used, int pos)
+    {
+        int end = Bounds.PromotionEnd(mark, start, length, used);
+        if (end < 0 || start <= mark || pos < 0 || pos > length) return true;
+        int source = start + pos, destination = mark + pos;
+        return destination >= mark && destination < end && source < used &&
+               destination < source && source == (long)start + pos &&
+               destination == (long)mark + pos && pos + 1 == (long)pos + 1;
+    }
+
+    [Prove]
     static bool FrameRoundTrip(int current, int slots, int capacity)
     {
         int next = Bounds.NextFrame(current, slots, capacity);

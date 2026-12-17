@@ -33,6 +33,17 @@ internal static class Bounds
     // Called only after StringEnd successfully reserved the complete row.
     internal static int StringStart(int end, int length) => end - length - 1;
 
+    // An older reference stays put. A local row moves to the checkpoint.
+    // Neither kind may straddle the boundary of the scope.
+    internal static int PromotionEnd(int mark, int start, int length, int used)
+    {
+        if (mark < 0 || mark > used) return -1;
+        int limit = start < mark ? mark : used;
+        if (start < 0 || start >= limit || length < 0 || length >= limit - start)
+            return -1;
+        return start < mark ? mark : mark + 1 + length;
+    }
+
     // Field readers and input copies cannot be split across Step calls.
     internal static int AfterCharge(int remaining, int cost)
         => cost > 0 && cost <= remaining ? remaining - cost : -1;
