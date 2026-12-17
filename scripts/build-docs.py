@@ -159,6 +159,13 @@ TOKEN = re.compile(r'<span class="tok-([a-z-]+)">([^<]*)</span>')
 LITERAL = re.compile(r'<span class="tok-keyword">(true|false|null)</span>')
 
 
+# In lexical blocks, Foo.Bar x can be either a method or a constructor.
+# Keep the qualified constructors used without "new" in the F# examples.
+def qualified_constructor(owner, name):
+    return ((owner == 'Shapes' and name.endswith('Shape')) or
+            (owner == 'CsLib' and name == 'IntStack'))
+
+
 def members_as_names(block):
     tokens = [[m[1], m[2], m.start(), m.end()] for m in TOKEN.finditer(block)]
 
@@ -180,7 +187,7 @@ def members_as_names(block):
             if (not call and n + 2 < len(tokens) and tokens[n + 1][0] == 'plain'
                     and same_line(n, n + 2)):
                 call = tokens[n + 2][0] in ('identifier', 'string', 'number') or tokens[n + 2][1] == '('
-            if after_dot == 'value' or call:
+            if after_dot == 'value' or (call and not qualified_constructor(tokens[n - 2][1], text)):
                 kind = token[0] = 'identifier'
         after_dot = ''
         if kind == 'operator' and text == '.':
