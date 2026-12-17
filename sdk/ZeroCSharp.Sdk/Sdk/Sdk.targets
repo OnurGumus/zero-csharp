@@ -1505,7 +1505,10 @@
       <_ZeroReflectInput Condition="'$(_ZeroReflectBitcode)' == 'true'">$(ZeroBitcodeIl)</_ZeroReflectInput>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_ZeroReflectionEnabled)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(_ZeroBitcodeTarget)' != 'true'">
-      <_ZeroComptimeAssemblyName>$(AssemblyName).Reflected</_ZeroComptimeAssemblyName>
+      <!-- Keep the original assembly identity for InternalsVisibleTo.
+           As for F#, give bflat's entry wrapper its own output name. -->
+      <_ZeroComptimeAssemblyName>$(AssemblyName)</_ZeroComptimeAssemblyName>
+      <ZeroBflatOutput Condition="'$(_ZeroApple)' != 'true'">$(IntermediateOutputPath)zero-native/$(ZeroTarget)/$(AssemblyName)-entry$([System.IO.Path]::GetExtension('$(ZeroNativeOutput)'))</ZeroBflatOutput>
       <_ZeroReflectInput>$(_ZeroReflectDir)input/$(_ZeroComptimeAssemblyName).dll</_ZeroReflectInput>
       <_ZeroReflectOutput>$(_ZeroReflectDir)$(_ZeroComptimeAssemblyName).dll</_ZeroReflectOutput>
       <_ZeroReflectArgs>$(_ZeroReflectDir)il.args</_ZeroReflectArgs>
@@ -1757,8 +1760,8 @@
     <ItemGroup>
       <FileWrites Include="$(ZeroNativeOutput);$(ZeroNativeArgsFile)" />
       <FileWrites Include="$(ZeroTraceMap)" Condition="'$(ZeroTraceMap)' != ''" />
-      <!-- F#: bflat's own copy of the program, and the C# entry program. -->
-      <FileWrites Include="$(ZeroBflatOutput);$([System.IO.Path]::ChangeExtension('$(ZeroBflatOutput)', '.pdb'))" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroApple)' != 'true'" />
+      <!-- bflat's own copy of the program, and the F# entry wrapper. -->
+      <FileWrites Include="$(ZeroBflatOutput);$([System.IO.Path]::ChangeExtension('$(ZeroBflatOutput)', '.pdb'))" Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(_ZeroApple)' != 'true'" />
       <FileWrites Include="$(ZeroFSharpEntrySource)" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <FileWrites Include="$(ZeroNativeObject);$(ZeroLinkArgsFile)" Condition="'$(_ZeroApple)' == 'true'" />
       <FileWrites Include="$([System.IO.Path]::ChangeExtension('$(ZeroNativeObject)', '.txt'))" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroNativeLibrary)' == 'true'" />

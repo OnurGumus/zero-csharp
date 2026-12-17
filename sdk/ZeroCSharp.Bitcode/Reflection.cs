@@ -59,6 +59,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
     // for the same type at a call site in another assembly.
     static string Key(TypeReference t)
     {
+        if (t is GenericParameter parameter) return "!" + parameter.Position;
         if (t is GenericInstanceType g)
             return Key(g.ElementType) + "<" + string.Join(",", g.GenericArguments.Select(Key)) + ">";
         if (t is ArrayType array)
@@ -191,6 +192,34 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
             a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute");
     }
 
+    // Identify the overridden declaration in the open hierarchy. Closing
+    // B<T> over int first would make A<T>.M(T) and A<T>.M(int) identical.
+    static MethodDefinition? BaseSlot(MethodDefinition method)
+    {
+        foreach (var entry in method.Overrides)
+            if (!entry.DeclaringType.Resolve().IsInterface) return entry.Resolve();
+        if (method.IsNewSlot) return null;
+
+        var signature = method.Parameters.Select(p => Key(p.ParameterType)).ToArray();
+        var owner = method.DeclaringType.BaseType;
+        while (owner != null && owner.FullName != "System.Object")
+        {
+            var definition = owner.Resolve();
+            foreach (var candidate in definition.Methods)
+            {
+                if (!candidate.IsVirtual || candidate.HasGenericParameters || candidate.Name != method.Name ||
+                    candidate.Parameters.Count != signature.Length ||
+                    candidate.Parameters.Any(p => !Supported(p.ParameterType)) ||
+                    !Supported(candidate.ReturnType)) continue;
+                if (Key(Close(candidate.ReturnType, owner)) == Key(method.ReturnType) &&
+                    candidate.Parameters.Select(p => Key(Close(p.ParameterType, owner))).SequenceEqual(signature))
+                    return candidate;
+            }
+            owner = definition.BaseType == null ? null : Close(definition.BaseType, owner);
+        }
+        return null;
+    }
+
     sealed record Member(string Name, TypeReference Owner, MethodDefinition Method,
                          TypeReference Result, TypeReference[] Parameters,
                          MethodDefinition? Setter = null, int Tag = -1);
@@ -198,7 +227,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
     IEnumerable<Member> Members(Query kind, TypeReference target)
     {
         var properties = new HashSet<(string, string)>();
-        var overrides = new HashSet<string>();
+        var overrides = new HashSet<MethodDefinition>();
         for (TypeReference? owner = target; owner != null;)
         {
             if (kind == Query.Methods && owner.FullName == "System.Object") yield break;
@@ -258,13 +287,13 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
                         !Supported(method.ReturnType)) continue;
                     var parameters = method.Parameters.Select(p => Close(p.ParameterType, owner)).ToArray();
                     var result = Close(method.ReturnType, owner);
+                    // A type parameter constrained with "allows ref struct"
+                    // can become an unboxable type only after substitution.
+                    if (!Supported(result) || parameters.Any(p => !Supported(p))) continue;
                     if (method.IsVirtual)
                     {
-                        string signature = name + "(" + string.Join(",", parameters.Select(Key)) + ")";
-                        bool hidden = overrides.Contains(signature);
-                        if (method.IsNewSlot) overrides.Remove(signature);
-                        else overrides.Add(signature);
-                        if (hidden) continue;
+                        if (BaseSlot(method) is { } slot) overrides.Add(slot);
+                        if (overrides.Contains(method)) continue;
                     }
                     yield return new Member(name, owner, method, result, parameters, Tag: tag);
                 }

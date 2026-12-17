@@ -24,6 +24,31 @@ sealed class Child : Parent
     public override int Compare(Parent other) => 2;
 }
 
+class Overloads<T>
+{
+    public virtual int Pick(int n) => 1;
+    public virtual int Pick(T n) => 2;
+}
+
+sealed class Override<T> : Overloads<T>
+{
+    public override int Pick(T n) => 4;
+}
+
+sealed class Holder<T> where T : allows ref struct
+{
+    public Holder(T input) { }
+    public T Echo(T value) => value;
+    public int Consume(T value) => 1;
+    public T Produce() => default;
+}
+
+sealed class VarArgs
+{
+    public VarArgs(__arglist) { }
+    public static int Run(__arglist) => 1;
+}
+
 class Program
 {
     static Type Target() => typeof(Invoice);
@@ -31,7 +56,18 @@ class Program
     static int Main()
     {
 #if !UNRESOLVED
+        // The assembly name used by build-il must match InternalsVisibleTo.
         var child = new Child();
+        if (child.Answer != 42) return 19;
+        var overloads = Reflect.GetMethods<Override<int>>();
+        var receiver = new Override<int>();
+        int seen = 0;
+        foreach (var method in overloads) seen |= (int)method.Invoke(receiver, 0);
+        if (overloads.Length != 2 || seen != (1 | 4)) return 20;
+        if (Reflect.GetMethods<Holder<Span<int>>>().Length != 0 ||
+            Reflect.GetConstructors<Holder<Span<int>>>().Length != 0) return 21;
+        if (Reflect.GetMethods<VarArgs>().Length != 0 ||
+            Reflect.GetConstructors<VarArgs>().Length != 0) return 22;
         var properties = Reflect.GetProperties<Child>();
         if (properties.Length != 1 || properties[0].GetValue(child) != child) return 15;
         var methods = Reflect.GetMethods<Child>();

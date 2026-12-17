@@ -1,3 +1,5 @@
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("csruntime")]
+
 namespace Model;
 
 public class Invoice(int cents)
@@ -10,5 +12,6 @@ public class Parent
 {
     public virtual Parent Self => this;
     public virtual int Compare(Parent other) => 1;
-    public int Read() => 42;
+    internal int Answer => 42;
+    public int Read() => Answer;
 }

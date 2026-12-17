@@ -69,8 +69,9 @@ The pass can inspect public types from zero libraries. Calls to the
 reflection API itself must be made in the executable.
 
 This subset supports closed reference types. It omits generic methods,
-special-name methods, methods inherited from `object`, by-reference and
-pointer signatures, and signatures requiring byref-like values. Unsupported
+special-name methods, methods inherited from `object`, unmanaged-only methods,
+varargs, by-reference and pointer signatures, and signatures requiring
+byref-like values after generic substitution. Unsupported
 property results such as spans and open generic queries produce ZERO034.
 It does not generate new generic specializations after linking.
 

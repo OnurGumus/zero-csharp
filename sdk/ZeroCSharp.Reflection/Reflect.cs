@@ -130,7 +130,8 @@ public static class Reflect
         !t.IsPointer && !t.IsFunctionPointer && !t.IsByRef && !t.IsByRefLike;
 
     static bool Supported(MethodBase m) =>
-        !m.ContainsGenericParameters && !Array.Exists(m.GetParameters(), p => !Supported(p.ParameterType));
+        !m.ContainsGenericParameters && (m.CallingConvention & CallingConventions.VarArgs) == 0 &&
+        !Array.Exists(m.GetParameters(), p => !Supported(p.ParameterType));
 
     static object? Call(MethodInfo m, object? receiver, object?[]? args) =>
         m.Invoke(receiver, BindingFlags.DoNotWrapExceptions, null, args, null);
