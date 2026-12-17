@@ -20,7 +20,7 @@ one of your own. You need to know how to write a loop and call a function in C# 
 An ordinary .NET program has a garbage collector: memory your program no longer uses is freed
 for you. A zero-mode program has none. **What your program allocates stays until the program
 ends**: objects made with `new`, and also the strings that `Console.ReadLine()`, `+` or
-`$"..."` make. The exception is memory taken from an arena, a block of memory that frees
+`$"..."` make. The main way out is an arena, a block of memory that frees
 everything in it at once.
 
 Things your program makes once and keeps until the end cost nothing extra. It matters when
@@ -34,7 +34,8 @@ keep, and free a whole batch of objects at once when you're done with them (with
 
 Two more things differ: `catch` blocks don't run (a `throw` ends the program, unless
 [`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it), and there is no
-reflection. [Zero mode](../concepts/zero-mode.html) shows what changes and what you keep.
+reflection (asking a type about its members while the program runs).
+[Zero mode](../concepts/zero-mode.html) shows what changes and what you keep.
 
 ## Your path
 

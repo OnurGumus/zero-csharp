@@ -85,7 +85,8 @@ or a setting changed.
 The other cases differ from the picture:
 
 - **F#.** The F# compiler makes the `.dll`, and bflat compiles that `.dll` (with a small
-  generated C# entry point) instead of your sources. The compiler pin, the C# language
+  generated C# entry point) instead of your sources; on `wasm`, NativeAOT-LLVM reads the F#
+  `.dll` itself. The compiler pin, the C# language
   settings bflat gets and the SDK's C# generators don't apply; your own generators also run
   in F#
   ([In an F# project](../how-to/libraries/generate-code-at-build-time.html#in-an-f-project)).
@@ -120,7 +121,7 @@ never freed that the same place made more than once:
 [Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report) shows how to read
 it.
 
-`dotnet publish` builds Release and copies the program to the publish folder. The program
+`dotnet publish` builds Release and copies the program to the publish folder. A program
 needs nothing next to it, unless a C library it links with has a file for run time, like
 SDL's `SDL3.dll` on Windows: that's copied too.
 
@@ -136,8 +137,8 @@ CodeLLDB, the debugger the templates' `.vscode` sets up for macOS and Linux
 ([Debug a program](../how-to/errors/debug-a-program.html), which also covers what is known on
 Windows). Other editors, F# editing, and VS Code on Linux haven't been checked yet.
 
-If your editor and `dotnet build` disagree about a C# error, `dotnet build` is right. Editors
-check code with the C# compiler they bundle, not the pinned one. An editor whose compiler is
+If your editor and `dotnet build` disagree about a C# error, `dotnet build` is right. Most
+editors check code with the C# compiler they bundle, not the pinned one. An editor whose compiler is
 older than Roslyn 5.12 can mark C# 15 features as errors that `dotnet build` accepts, and a
 newer one may treat preview features a little differently.
 

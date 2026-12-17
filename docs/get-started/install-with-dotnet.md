@@ -84,7 +84,8 @@ Hello, Ann!
 ```
 
 On Linux arm64, the program needs a kernel with 4 KB memory pages (`getconf PAGESIZE` prints
-4096); on a kernel with 16 KB or 64 KB pages it doesn't start.
+4096); on a kernel with 16 KB or 64 KB pages it doesn't start, and the program has to be
+[built from the repository](../concepts/targets.html#in-the-zero-csharp-repository) instead.
 
 ## 4. Read it and change it
 
@@ -192,7 +193,7 @@ Welcome, Ann!
 ```
 
 That one file is the whole program. The other files in the folder are by-products of the
-build: `Hello.dll` from the compiler's check, `Hello.map` for naming functions in crash traces,
+build: `Hello.dll`, the compiler's IL (in F#, what bflat compiled the program from), `Hello.map` for naming functions in crash traces,
 and on Windows `Hello.pdb` for the debugger. The program doesn't need them.
 
 This is a Debug build, made for finding mistakes, so it's bigger and slower than it needs to
@@ -207,7 +208,8 @@ there with no .NET installed, using only the system's own libraries. A few limit
 macOS 12 or newer, a Linux with glibc (not musl, as on Alpine), and on Linux arm64 a kernel
 with 4 KB memory pages ([Targets](../concepts/targets.html) has the details for each
 system). On a Mac, a copy that arrives by download, AirDrop or mail is quarantined and
-blocked; `xattr -d com.apple.quarantine Hello` lets it run.
+blocked; `xattr -d com.apple.quarantine Hello` lets it run. On Linux, a downloaded copy may
+need `chmod +x Hello` first.
 [How a project builds](../concepts/how-a-project-builds.html#debug-and-release) explains
 Debug and Release.
 
