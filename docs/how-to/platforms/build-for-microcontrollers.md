@@ -332,8 +332,9 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
 
 - **What counts as a handler:** a method passed to `Board.StartTicks`, `Interrupts.Attach` or
   `Pin.OnChange`.
-- **Your helpers:** a method marked `[NoAlloc]` or `[NoLock]` gets the same check, in C# and
-  F#. Mark the helpers a handler calls.
+- **What a handler calls** in the program is checked with it.
+- **Other methods:** a method marked `[NoAlloc]` or `[NoLock]` gets the same check, in C# and
+  F#, whether a handler calls it or not.
   [Check that a method never allocates or waits](../memory/check-a-method-never-allocates.html)
   shows what the check reports and what it allows.
 - **Where it runs:** in every build but .NET's. A program for a Pico 2 or an Uno R4 is

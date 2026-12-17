@@ -356,8 +356,8 @@ and an F# project would then show compiler warnings the SDK hides.
 ## Interrupt and signal handlers
 
 A method passed to `Interrupts.Attach`, `Board.StartTicks` or `Pin.OnChange` is an interrupt
-handler. The build checks each of them as if it carried both attributes, so only the helpers
-a handler calls need marking.
+handler. The build checks each of them as if it carried both attributes, and with it
+everything it calls in the program, so nothing needs marking.
 [Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
 shows handlers in a whole program.
 
@@ -366,8 +366,9 @@ goes through a variable, a field or a method of your own first isn't found: mark
 `[NoAlloc, NoLock]` yourself.
 
 A signal handler of your own on a desktop (one installed with `sigaction` through a
-P/Invoke) isn't found either. Mark the handler itself `[NoAlloc, NoLock]`, and the methods
-it calls. An unmarked handler isn't checked at all.
+P/Invoke) isn't found either. Mark the handler itself `[NoAlloc, NoLock]`: what it calls is
+then checked with it. An unmarked handler isn't checked at all, and marking only the
+methods it calls leaves its own code unchecked.
 
 **Don't throw in a handler.** The check doesn't count a `throw` or a failed check, but the
 heap can still be used on that path:
