@@ -2197,6 +2197,8 @@ build_sdk_payload() {
     build_lib
     mkdir -p "$dir/ref"
     cp "$CORE" "$LIB" "$dir/ref/"
+    "$BFLAT_DIR/bflat" build-il sdk/ZeroCSharp.Reflection/Reflect.cs -O --stdlib:none \
+        -r "$CORE" "${CSHARP_FLAGS[@]}" --target Shared -o "$dir/ref/Zero.Reflection.dll"
     # Windows and UEFI (win-x64, win-arm64, uefi-x64, uefi-arm64): zerocore with -d
     # LLP64, which bflat compiles them against in place of ref/'s.
     build_core "$dir/native/llp64/System.Private.CoreLib.dll" -d LLP64
@@ -2783,6 +2785,9 @@ case "$TARGET" in
         echo "[dotnet] sdk/ZeroCSharp.Bitcode -> $PAYLOAD_DIR/tools/zero-bitcode"
         dotnet publish sdk/ZeroCSharp.Bitcode -c Release -o "$PAYLOAD_DIR/tools/zero-bitcode" -v q -nologo
         rm -f "$PAYLOAD_DIR/tools/zero-bitcode/"*.pdb
+        # The same reflection API on ZeroTarget=dotnet uses .NET's metadata.
+        dotnet build sdk/ZeroCSharp.Reflection -c Release -v q -nologo
+        cp sdk/ZeroCSharp.Reflection/bin/Release/net10.0/Zero.Reflection.dll "$PAYLOAD_DIR/dotnet/"
         # zero-fsshapes, which writes the shapes of an F# project's [<Shape>]
         # types before fsc compiles it, with its own F# compiler service.
         echo "[dotnet] sdk/ZeroCSharp.FSharpShapes -> $PAYLOAD_DIR/tools/zero-fsshapes"

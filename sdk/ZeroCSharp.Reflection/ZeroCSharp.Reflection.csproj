@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The SDK payload can be built with SDK 10. Consumers use .NET 11. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Zero.Reflection</AssemblyName>
+  </PropertyGroup>
+</Project>

@@ -312,7 +312,7 @@ test_payload_complete() {
     LOG=
     # start: a program's entry point; library: a native library's startup
     # (NativeLib=Shared); runtime: what both share.
-    for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll \
+    for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll ref/Zero.Reflection.dll dotnet/Zero.Reflection.dll \
              ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm}.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
@@ -3736,6 +3736,50 @@ test_fsharp_collections() {
     pass "$name"
 }
 
+test_reflection() {
+    local name="C# and F# reflection" dir project program
+    can_build "$name" || return
+    fixture reflectlib > /dev/null
+    for project in csreflect fsreflect cscalls fscalls csruntime; do
+        dir=$(fixture "$project")
+        if ! run_in "$dir" "$project" build -c Release; then fail "$name" "$project build failed"; return; fi
+        program=$(exe "$dir/bin/Release/$TFM/$project")
+        if ! "$program" > "$WORK/$project.out" || ! grep -q 'reflection passed' "$WORK/$project.out"; then
+            fail "$name" "$project failed its reflection checks"; return
+        fi
+        if dotnet_target_usable; then
+            if ! run_in "$dir" "$project-dotnet" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net -c Release ||
+               ! dotnet "$dir/bin/Release/net11.0/$project.dll" > "$WORK/$project-dotnet.out" ||
+               ! same_output "$WORK/$project.out" "$WORK/$project-dotnet.out" "$WORK/$project.diff"; then
+                fail "$name" "$project disagrees with .NET 11"; return
+            fi
+        fi
+    done
+    if ! run_in "$WORK/csreflect" reflect-uefi build -p:Case=CHECK_UEFI -p:ZeroTarget=uefi-x64 ||
+       ! is_efi_app "$WORK/csreflect/bin/Debug/$TFM/uefi-x64/csreflect.efi" x64; then
+        fail "$name" "UEFI reflection build failed"; return
+    fi
+    dir=$WORK/csruntime
+    if run_in "$dir" reflect-unknown build -p:Case=UNRESOLVED || ! grep -q 'ZERO034.*ReflectAttribute' "$LOG"; then
+        fail "$name" "expected ZERO034 for unresolved runtime queries"; return
+    fi
+    if ! run_in "$dir" reflect-errors build -c Release -p:Case=ERRORS ||
+       ! "$(exe "$dir/bin/Release/$TFM/csruntime")"; then
+        fail "$name" "runtime argument and type checks failed"; return
+    fi
+    if ! run_in "$dir" reflect-full build -c Release -p:Case=FULL -p:ZeroReflection=Full ||
+       ! "$(exe "$dir/bin/Release/$TFM/csruntime")"; then
+        fail "$name" "Full mode failed"; return
+    fi
+    if run_in "$WORK/csreflect" reflect-open build -p:Case=OPEN || ! grep -q 'ZERO034.*closed type' "$LOG"; then
+        fail "$name" "expected ZERO034 for an open type"; return
+    fi
+    if run_in "$WORK/csreflect" reflect-span build -p:Case=SPAN || ! grep -q 'ZERO034.*cannot return' "$LOG"; then
+        fail "$name" "expected ZERO034 for a byref-like value"; return
+    fi
+    pass "$name"
+}
+
 # Shapes (lib/Shapes.cs) in a C# SDK project: the SDK carries the [Shape]
 # generator (sdk/ZeroCSharp.Shapes) and runs it. SPIKE (branch type-shapes-spike).
 test_csharp_shapes() {
@@ -4609,6 +4653,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
     fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    reflection
     csharp_fsharp_library csharp_fsharp_library_bitcode
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
