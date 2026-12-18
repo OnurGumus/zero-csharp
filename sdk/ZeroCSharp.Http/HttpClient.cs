@@ -93,6 +93,18 @@ public sealed class HttpClient : IDisposable
         DefaultRequestHeaders.AppendTo(fields, request.Headers);
         request.Headers.AppendTo(fields);
         request.Content?.Headers.AppendTo(fields);
+        // Fetch owns cookies and accepts page-relative URLs without an endpoint.
+        var cookies = OperatingSystem.IsWasi() ? null : _handler.Cookies;
+        string site = request.TopLevelSite;
+        if (cookies != null)
+        {
+            // Validate the site before opening a socket, even when an
+            // explicit Cookie field takes precedence for this request.
+            string value = cookies.Header(endpoint, site);
+            if (value.Length != 0 && !request.Headers.Contains("Cookie") &&
+                !DefaultRequestHeaders.Contains("Cookie") && request.Content?.Headers.Contains("Cookie") != true)
+                fields.Append("Cookie: ").Append(value).Append("\r\n");
+        }
         string headers = fields.ToString();
         byte[] body = request.Content?.Bytes;
         int limit = (int)_limit, timeout = (int)_timeout.TotalMilliseconds;
@@ -105,7 +117,12 @@ public sealed class HttpClient : IDisposable
         {
             Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout, lease),
                 out HttpResponseMessage response);
-            if (failure == null) return response;
+            if (failure == null)
+            {
+                if (cookies != null && response.Headers.TryGetValues("Set-Cookie", out var values))
+                    foreach (string value in values) cookies.Store(endpoint, value, site);
+                return response;
+            }
             if (failure is Sockets.SocketException or IOException)
                 throw new HttpRequestException(failure.Message);
             throw failure;

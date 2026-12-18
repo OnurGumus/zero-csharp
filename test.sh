@@ -1501,6 +1501,9 @@ test_win_arm64() {
 # (default: the processors, at most 4), each with its own work folder, and
 # their reports are printed one after another.
 test_uefi() {
+    mkdir -p bin/uefi
+    ${CC:-cc} -O2 -Wall tests/uefi-clock.c -o bin/uefi/check-clock
+    bin/uefi/check-clock || failures=$((failures + 1))
     ./build.sh --uefi > /dev/null
     local jobs=${ZERO_UEFI_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)} i out=bin/uefi/shards
     [ "$jobs" -gt 4 ] && [ -z "${ZERO_UEFI_JOBS:-}" ] && jobs=4

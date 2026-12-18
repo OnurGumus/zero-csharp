@@ -40,8 +40,36 @@ codings and `Expect`. The request line and up to 100 fields
 must fit in 16 KiB. Defaults are up to four cooperative workers, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
 Each response write has its own timeout. Configure `MaxConcurrentRequests`,
-`MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS,
-authentication, middleware and browser WebAssembly hosting are unsupported.
+`MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS and
+browser WebAssembly hosting are unsupported. Reference the optional
+`ZeroCSharp.Authentication` package for cookie sessions, bearer validation
+callbacks and route authorization.
+
+## Cookies and middleware
+
+Register `app.Use(async (ctx, next) => { await next(ctx); })` before
+starting the app. Middleware runs in registration order after routing.
+Set a status and return to short-circuit. `MapGet` and the other mapping
+methods return a route builder. Attach application-lifetime objects with
+`WithMetadata` and inspect them in middleware through
+`ctx.GetEndpoint()?.Metadata.GetMetadata<T>()`.
+
+Read `ctx.Request.Cookies["theme"]` (null when missing). Values are UTF-8
+percent-decoded and a plus sign stays literal. Append or delete cookies
+before starting a response. Each append emits a separate Set-Cookie field.
+
+    var options = new CookieOptions
+    {
+        Secure = true, HttpOnly = true, SameSite = SameSiteMode.None,
+        Partitioned = true, Path = "/"
+    };
+    ctx.Response.Cookies.Append("__Host-theme", "dark", options);
+
+Use the same options with `Delete` to expire the cookie. Options also
+include Domain, Expires, MaxAge, Priority and Extensions. Partitioned
+(CHIPS) and SameSite=None both require Secure. Use HTTPS at a trusted
+reverse proxy. A __Host- name requires Secure, path / and no Domain.
+__Http- and __Host-Http- names require Secure and HttpOnly.
 
 ## Keep-alive
 

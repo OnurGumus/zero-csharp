@@ -38,21 +38,18 @@ compression and HTTP types and reference `Microsoft.Extensions.Caching.Memory` f
 |---|---|---|---|
 | `ZeroCSharp.Compression` | DEFLATE, gzip, zlib and classic ZIP (`System.IO.Compression`) | SDK 0.23.0 or later | [below](#compression-and-zip-files) |
 | `ZeroCSharp.MemoryCache` | an in-process cache with expiration and size limits (`Microsoft.Extensions.Caching.Memory`) | SDK 0.23.0 or later | [below](#cache-values) |
-| `ZeroCSharp.Http` | `HttpClient`, a server-sent events reader, `ClientWebSocket` | SDK 0.23.0 or later; the events reader and WebSocket client are newer than SDK 0.25.0 | [below](#http-and-https) |
-| `ZeroCSharp.HttpServer` | an HTTP server in the style of ASP.NET Core Minimal APIs | SDK 0.24.0 or later | [Serve an HTTP API](../network/serve-http.html) |
+| `ZeroCSharp.Http` | `HttpClient`, a server-sent events reader, `ClientWebSocket` | SDK 0.23.0 or later, with the cookie jar, events reader and WebSocket client from 0.26.0 | [below](#http-and-https) |
+| `ZeroCSharp.HttpServer` | an HTTP server in the style of ASP.NET Core Minimal APIs | SDK 0.24.0 or later, with cookies and middleware from 0.26.0 | [Serve an HTTP API](../network/serve-http.html) |
+| `ZeroCSharp.Authentication` | cookie sessions, bearer token validation callbacks and route policies | SDK 0.26.0 or later | [Protect a route](../network/serve-http.html#protect-a-route) |
 | `ZeroCSharp.Pipelines` | a subset of `System.IO.Pipelines`; both HTTP packages bring it in | the server package brings it in from SDK 0.25.0 | [Stream an upload and response](../network/serve-http.html#stream-an-upload-and-response) |
 | `ZeroCSharp.Data.Sqlite` | SQLite through ADO.NET (`Microsoft.Data.Sqlite`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
 | `ZeroCSharp.Data.PostgreSql` | PostgreSQL through ADO.NET (`Npgsql`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
 | `ZeroCSharp.Data` | the common `System.Data` types; each database package brings it in | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
-| `ZeroCSharp.Configuration` | settings from JSON, environment variables and arguments (`Microsoft.Extensions.Configuration`) | newer than SDK 0.25.0 | [Layer application settings](configuration.html) |
-| `ZeroCSharp.Logging` | structured logs as JSON Lines | newer than SDK 0.25.0 | [Write structured logs](structured-logging.html) |
+| `ZeroCSharp.Configuration` | settings from JSON, environment variables and arguments (`Microsoft.Extensions.Configuration`) | SDK 0.26.0 or later | [Layer application settings](configuration.html) |
+| `ZeroCSharp.Logging` | structured logs as JSON Lines | SDK 0.26.0 or later | [Write structured logs](structured-logging.html) |
 | `ZeroCSharp.Script` | ZeroScript, rules that run with a fuel budget and explicit permissions | same version as the SDK | [Run rules with ZeroScript](run-zeroscript.html) |
 | `ZeroCSharp.SDL3` | SDL 3: a window, 2D drawing, keyboard and mouse | | [Make a game window](../platforms/make-a-game-window.html) |
 | `ZeroCSharp.Stories260K` | a small language model and its tokenizer, compiled into the program | | [Run a language model](../speed/run-a-language-model.html) |
-
-"Newer than SDK 0.25.0" means the package or feature is not in a release yet; SDK 0.25.0 is
-the latest. [In the zero-csharp repository](#in-the-zero-csharp-repository) says how to build
-it before the next one.
 
 Some things need no package at all:
 
@@ -219,10 +216,28 @@ On Linux, macOS, Windows and Android the client uses TCP with
 ([WebAssembly pages](#webassembly-pages)).
 
 - The timeout applies to socket reads and writes.
-- There is no native redirect handling, cookie jar or automatic decompression.
+- The native client does not follow redirects or decompress responses automatically.
 - The client accepts HTTP/1.1 responses framed by length, chunks or connection close.
 - The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server share a chunk
   decoder that checks the framing and discards trailers.
+
+### Keep cookies across requests
+
+Enable cookies with `new SocketsHttpHandler { UseCookies = true }` and pass
+the handler to `HttpClient`. A handler shares its cookie jar across clients.
+Use a separate jar per user. The jar is disabled by default. To share it
+with a WebSocket, set `socket.Options.Cookies = handler.CookieContainer`
+before connecting. Browser Fetch uses the browser's cookie policy.
+
+For a cross-site embed, set `HttpRequestMessage.TopLevelSite` or
+`ClientWebSocketOptions.TopLevelSite` to the embedding site's absolute
+HTTP(S) URL. Use the same site when storing and sending a
+[partitioned cookie](../network/serve-http.html#cookies-and-middleware).
+Omitting the site means a first-party request. The native client compares
+scheme and exact host, ignoring path and port. It has no public suffix
+database. Subdomains stay separate and parent-domain cookies are ignored.
+It treats requests as subrequests, so only secure `SameSite=None` cookies
+are eligible across sites.
 
 ### Stream a native response
 
@@ -283,7 +298,7 @@ response stream. The `ZeroCSharp.Http` package contains the parser. On .NET 11 u
 code with the platform types. Set `url` to the
 [server's event endpoint](../network/serve-http.html).
 
-The events reader is newer than SDK 0.25.0, the latest release.
+The events reader needs SDK 0.26.0 or later.
 
 <!-- sample: sdk/test/fixtures/sse/Program.cs sseclient -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
@@ -326,8 +341,8 @@ header. The server decides which events to replay.
 ## Connect to a WebSocket
 
 A WebSocket keeps one connection open so that both sides can send messages at any time. For a
-native program, use `ClientWebSocket` from `System.Net.WebSockets`. The WebSocket client is
-newer than SDK 0.25.0, the latest release.
+native program, use `ClientWebSocket` from `System.Net.WebSockets`. The WebSocket client
+needs SDK 0.26.0 or later.
 
 Pass an absolute escaped URL such as `ws://127.0.0.1:5080/ws` as `url` in C# or `endpoint` in
 F#. This example talks to the
@@ -448,8 +463,6 @@ credentials and headers apply. The timeout covers the whole Fetch.
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
 - `sdk/pack.sh` puts the SDK and the libraries in `sdk/feed/`. Use that folder as a NuGet
-  source to try a package or feature that is newer than the latest release.
-- To use the WebSocket client or the events reader before the next release, build
-  `ZeroCSharp.Http` from this checkout that way.
+  source to try a local build.
 - The repository [proves the size checks](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
   used for ZIP writes, cache entries and HTTP chunks with DotNetProve.

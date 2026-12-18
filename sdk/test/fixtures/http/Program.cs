@@ -536,23 +536,37 @@ static class Program
 
     static async Task Main(string[] args)
     {
-        using var client = new HttpClient();
 #if PAGE
+        // Even with a native jar enabled, page-relative requests use Fetch.
+        using var client = new HttpClient(new SocketsHttpHandler { UseCookies = true });
         Dom.Define("http-probe", 1);
         string url = "";
 #else
+        using var client = new HttpClient();
         if (args.Length == 2 && args[0] == "pool-tls")
         {
-            ScopedRequest(client, args[1]);
+            using var tlsClient = new HttpClient(new SocketsHttpHandler { UseCookies = true });
+            ScopedRequest(tlsClient, args[1]);
             Console.WriteLine("first complete");
             Console.ReadLine();
-            using (var body = await client.GetStreamAsync(args[1] + "/stream"))
+            using (var body = await tlsClient.GetStreamAsync(args[1] + "/stream"))
             {
                 Check(body.ReadByte() == 'a', "TLS first chunk");
                 Console.WriteLine("first chunk");
                 Check(body.ReadByte() == 'b' && body.ReadByte() == -1, "TLS second chunk");
             }
-            ScopedRequest(client, args[1]);
+            // Three subrequests share a single TLS connection. Only
+            // the third has a cookie from its own top-level site.
+            foreach (string site in new[] { "first", "second", "first" })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, args[1] + "/widget")
+                {
+                    TopLevelSite = "https://" + site + ".example"
+                };
+                using var response = await tlsClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                Check(response.Content.ReadAsString() == "ok", "TLS cookie response");
+            }
+            ScopedRequest(tlsClient, args[1]);
             Console.WriteLine("second complete");
             Console.ReadLine();
             return;

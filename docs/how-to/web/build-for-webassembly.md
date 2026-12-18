@@ -88,7 +88,7 @@ with `WordCount.fsproj`. Copy the source next to the project file. For F#, keep 
 `Compile` item so the compiler sees the file.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -172,7 +172,7 @@ Most code runs as it does natively. The differences:
 | Pointers | 32 bits |
 | Threads | one; no fibers |
 | SIMD | `Vector128<T>` works at scalar speed; `TensorPrimitives` and the kernels use simd128 |
-| Catching a `throw` | not in SDK 0.25.0; see [Exceptions](#exceptions) |
+| Catching a `throw` | SDK 0.26.0 or later, see [Exceptions](#exceptions) |
 | Files | only the folders the runtime grants |
 | Network | HTTP with Fetch on pages; no sockets |
 | Starting programs | no |
@@ -206,13 +206,12 @@ modules by about 2% in all.
 
 <a id="exceptions"></a>
 
-**Exceptions.** In builds from this repository after SDK 0.25.0,
+**Exceptions.** From SDK 0.26.0,
 [`Catch.Run`](../errors/recover-from-errors.html) uses standard WebAssembly exception handling
 (`try_table`). On older Node versions you may need `--experimental-wasm-exnref`. The linker
 drops the helper and its private tag when unused. A managed `throw` returns to the nearest
 `Catch.Run`, skipping intermediate `finally` blocks and `using` disposals. Host exceptions
-and WebAssembly traps still escape. In SDK 0.25.0 a `throw` ends the program
-([Not released yet](#not-released-yet)).
+and WebAssembly traps still escape. In SDK 0.25.0 a `throw` ends the program.
 
 **Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
 the entry point returns. A callback into a running module would overwrite the caller's frames
@@ -237,17 +236,7 @@ their exit code.
 **Stacks.** The link sets a 1 MB stack, and the runtime reserves a 1 MB shadow stack, where
 managed code keeps the locals WebAssembly's own stack can't address.
 
-## Not released yet
-
-These work in an SDK built from the repository after 0.25.0, and are not in a released SDK
-yet.
-
-- **Catching a `throw`**, as [Exceptions](#exceptions) describes.
-- **Debugging a page in VS Code**, below.
-
-<a id="debug-a-page-in-vs-code"></a>
-
-### Debug a page in VS Code
+## Debug a page in VS Code
 
 1. Build a C# page with `dotnet build -p:ZeroWasmDebug=true`.
 2. Serve the resulting folder locally.

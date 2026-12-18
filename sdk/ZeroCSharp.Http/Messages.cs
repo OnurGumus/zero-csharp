@@ -159,6 +159,8 @@ namespace System.Net.Http
     {
         public HttpMethod Method { get; } = method ?? throw new ArgumentNullException(nameof(method));
         public string RequestUri { get; } = requestUri ?? throw new ArgumentNullException(nameof(requestUri));
+        /// <summary>Absolute HTTP(S) top-level site for native cookies. Defaults to the request site.</summary>
+        public string TopLevelSite { get; set; }
         public HttpHeaders Headers { get; } = new();
         public HttpContent Content { get; set; }
         public void Dispose() => Content?.Dispose();

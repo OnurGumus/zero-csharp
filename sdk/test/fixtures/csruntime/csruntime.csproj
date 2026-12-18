@@ -1,0 +1,11 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroReflection>Automatic</ZeroReflection>
+    <DefineConstants>$(DefineConstants);$(Case)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../reflectlib/reflectlib.csproj" />
+    <PackageReference Include="ZeroCSharp.Script" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

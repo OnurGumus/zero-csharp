@@ -318,6 +318,14 @@ static class Program
     static async Task Main(string[] args)
     {
         using var app = WebApplication.Create();
+        app.MapGet("/cookie", async ctx =>
+        {
+            if (ctx.Request.Cookies["tag"] != "original") return Results.BadRequest();
+            ctx.Response.Cookies.Append("tag", "updated");
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            await socket.ReceiveAsync(new byte[1]);
+            return Results.Ok();
+        });
         // docs:websocket
         app.MapGet("/ws", async ctx =>
         {
@@ -456,6 +464,16 @@ static class Program
         app.MaxConcurrentRequests = 80;
         var running = app.RunAsync(0);
         await Client("ws://127.0.0.1:" + app.Port + "/ws?q=a%20b");
+        using (var socket = new ClientWebSocket())
+        {
+            string url = "http://127.0.0.1:" + app.Port;
+            var jar = new System.Net.CookieContainer();
+            jar.SetCookies(url, "tag=original; Path=/");
+            socket.Options.Cookies = jar;
+            await socket.ConnectAsync("ws://127.0.0.1:" + app.Port + "/cookie");
+            Check(jar.GetCookieHeader(url) == "tag=updated", "upgrade cookies");
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null);
+        }
         using (var pushed = new ClientWebSocket())
         {
             pushed.Options.AddSubProtocol("optional");

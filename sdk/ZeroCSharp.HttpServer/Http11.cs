@@ -84,7 +84,7 @@ internal static class Http11
 
     // Accept an ASCII host name or a bracketed IPv6 address, optionally
     // followed by a decimal port. Never resolve a name while parsing it.
-    static bool ValidHost(string host)
+    internal static bool ValidHost(string host)
     {
         if (host.Length == 0) return false;
         int end = 0;
@@ -322,7 +322,8 @@ internal static class Http11
         304 => "Not Modified", 400 => "Bad Request", 401 => "Unauthorized",
         403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed",
         408 => "Request Timeout", 413 => "Content Too Large", 417 => "Expectation Failed",
-        431 => "Request Header Fields Too Large", 500 => "Internal Server Error", _ => ""
+        431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
+        503 => "Service Unavailable", _ => ""
     };
 
     static bool Reserved(string name) =>
@@ -330,6 +331,20 @@ internal static class Http11
         name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase);
+
+    internal static void AppendFields(StringBuilder head, HttpResponse response, bool upgrade)
+    {
+        foreach (var field in response.Headers)
+        {
+            string name = field.Key;
+            if (!HttpHeaders.Token(name) || !FieldValue(field.Value) || Reserved(name) ||
+                upgrade && (name.Equals("Upgrade", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Invalid HTTP response header.");
+            head.Append(name).Append(": ").Append(field.Value).Append("\r\n");
+        }
+        response.WriteCookies(head);
+    }
 
     internal static void Write(NetworkStream stream, HttpContext context, IResult result)
     {
@@ -348,13 +363,7 @@ internal static class Http11
         bool keep = context?.Request.KeepAlive == true;
         head.Append("HTTP/1.1 ").Append(code).Append(' ').Append(Reason(code))
             .Append(keep ? "\r\nConnection: keep-alive\r\n" : "\r\nConnection: close\r\n");
-        if (context != null)
-            foreach (var field in context.Response.Headers)
-            {
-                if (!HttpHeaders.Token(field.Key) || !FieldValue(field.Value) || Reserved(field.Key))
-                    throw new InvalidOperationException("Invalid HTTP response header.");
-                head.Append(field.Key).Append(": ").Append(field.Value).Append("\r\n");
-            }
+        if (context != null) AppendFields(head, context.Response, false);
         bool content = code != 204 && code != 304 && code != 205;
         if (content)
         {

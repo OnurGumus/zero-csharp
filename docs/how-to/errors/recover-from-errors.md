@@ -830,7 +830,7 @@ and in `ParamName`.
 | Target | What is different |
 |---|---|
 | [.NET](../platforms/build-for-dotnet.html) (`ZeroTarget=dotnet`) | `Catch.Run` is a `try`/`catch`, so `catch` and `finally` blocks and `using` disposals between the throw and `Catch.Run` run. An arena's budget counts only what is allocated in the arena itself: objects go to the garbage collector. |
-| WebAssembly | needs a host with standard WebAssembly exception handling, in an SDK built from the repository after 0.25.0 (below). WebAssembly traps escape. |
+| WebAssembly | needs SDK 0.26.0 or later and a host with standard WebAssembly exception handling (below). WebAssembly traps escape. |
 | UEFI | a null dereference can't be caught |
 | Microcontrollers | a throw in an interrupt handler ends the program, as above |
 
@@ -838,7 +838,7 @@ Null dereferences and divisions by zero differ by target and processor too:
 [What differs by target](catch-null-references.html#what-differs-by-target) has that table.
 
 On WebAssembly a module that uses `Catch.Run` needs a host with standard WebAssembly exception
-handling (`try_table`). This is available in the repository build after SDK 0.25.0.
+handling (`try_table`). Support starts with SDK 0.26.0.
 
 ## How it works
 

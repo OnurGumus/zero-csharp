@@ -8,7 +8,8 @@
 #   ZeroCSharp.Stories260K       the Llama sample's model, as a zero library
 #   ZeroCSharp.SDL3              SDL 3 bindings, a zero library, with SDL for Windows
 #   ZeroCSharp.Configuration   layered settings from memory, JSON, the environment and arguments
-#   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines and ZeroCSharp.HttpServer
+#   ZeroCSharp.Compression, ZeroCSharp.MemoryCache, ZeroCSharp.Http, ZeroCSharp.Pipelines
+#   ZeroCSharp.HttpServer and ZeroCSharp.Authentication
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
 #   ZeroCSharp.Logging           JSON Lines for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
@@ -95,8 +96,8 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
-# Pack Pipelines before both HTTP packages and Data before its providers.
-for library in Configuration Compression Logging MemoryCache Pipelines Http HttpServer Data Data.Sqlite Data.PostgreSql; do
+# Pack Pipelines, Http, HttpServer and Authentication in dependency order.
+for library in Configuration Compression Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"

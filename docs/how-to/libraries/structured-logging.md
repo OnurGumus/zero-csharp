@@ -9,10 +9,8 @@ To find all the events for one order, give the order number a field of its
 own. `ZeroCSharp.Logging` writes one JSON object per line. A reader can
 filter by `orderId` even when the text of a message changes.
 
-The package is newer than SDK 0.25.0, the latest release.
-
-Add the package from the same feed as the SDK. For a local build,
-`sdk/pack.sh` puts both in `sdk/feed/`. The package targets zero03 and,
+Use `ZeroCSharp.Logging` from NuGet with SDK 0.26.0 or later.
+The package targets zero03 and,
 when packed with SDK 11, .NET 11. For a zero project running on .NET, use
 `-p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net`.
 

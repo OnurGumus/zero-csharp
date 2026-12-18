@@ -89,13 +89,13 @@ static class GuardedLoops
         }
     }
 
-    static bool HasNamedExports(C.ModuleDefinition module) =>
+    internal static bool HasNamedExports(C.ModuleDefinition module) =>
         module.GetTypes().SelectMany(t => t.Methods).SelectMany(m => m.CustomAttributes)
             .Any(a => a.AttributeType.FullName == "System.Runtime.RuntimeExportAttribute"
                 || (a.AttributeType.FullName == "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"
                     && a.Fields.Any(f => f.Name == "EntryPoint" && f.Argument.Value is string { Length: > 0 })));
 
-    static bool WriteEntry(C.ModuleDefinition module, string dir)
+    internal static bool WriteEntry(C.ModuleDefinition module, string dir)
     {
         var entry = module.EntryPoint;
         if (entry.DeclaringType.IsNested || entry.HasGenericParameters || entry.Parameters.Count > 1 ||

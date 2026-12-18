@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using System.Data;
 using Microsoft.Extensions.Caching.Memory;
@@ -11,6 +12,75 @@ using Zero.Logging;
 
 static class OptionalLibraries
 {
+    [Prove, NoAlloc]
+    static bool SessionActive(long start, long now, long lifetime)
+    {
+        Prove.Assume(lifetime > 0);
+        bool live = Access.Active(start, now, lifetime);
+        if (start < 0 || now < start) return !live;
+        if (start > long.MaxValue - lifetime) return live;
+        return live == (now < checked(start + lifetime));
+    }
+
+    [Prove, NoAlloc]
+    static bool AuthorizationDecision(bool authenticated, bool allowed)
+    {
+        int code = Access.Decision(authenticated, allowed);
+        return (code == 0) == (authenticated && allowed) &&
+            (code == 401) == !authenticated && (code == 403) == (authenticated && !allowed);
+    }
+
+    [Prove, NoAlloc]
+    static bool SessionOrigin(bool safeMethod, bool upgrade, bool matches)
+    {
+        bool accepted = Access.AcceptOrigin(safeMethod, upgrade, matches);
+        return (!safeMethod || upgrade) ? accepted == matches : accepted;
+    }
+
+    [Prove, NoAlloc]
+    static bool CookieValueSlice(int length, int equals)
+    {
+        Prove.Assume(length >= 0);
+        int start = CookieRules.ValueStart(length, equals);
+        if (start < 0) return equals <= 0 || equals >= length;
+        return start > 1 && start <= length && start - 1 == equals &&
+            checked(start + (length - start)) == length;
+    }
+
+    [Prove, NoAlloc]
+    static bool CookieSlotBounds(int host, int path, int site, int pair)
+    {
+        Prove.Assume(host >= 0 && path >= 0 && site >= 0 && pair >= 0);
+        if (!CookieRules.Fits(4096, host, path, site, pair))
+            return (long)host + path + site + pair > 4096;
+        int end = checked(host + path + site + pair);
+        return end >= 0 && end <= 4096;
+    }
+
+    [Prove, NoAlloc]
+    static bool CookieRequirements(bool secure, bool httpOnly, bool root, bool domain,
+        bool partitioned, bool none, bool securePrefix, bool hostPrefix, bool httpPrefix)
+    {
+        bool valid = CookieRules.Accept(secure, httpOnly, root, domain, partitioned, none,
+            securePrefix, hostPrefix, httpPrefix);
+        if (!secure && (partitioned || none || securePrefix || hostPrefix || httpPrefix)) return !valid;
+        if (hostPrefix && (domain || !root)) return !valid;
+        if (httpPrefix && !httpOnly) return !valid;
+        return valid;
+    }
+
+    [Prove, NoAlloc]
+    static bool CookieIsolation(bool secure, bool https, bool none, bool sameSite,
+        bool partitioned, bool matchesPartition)
+    {
+        bool send = CookieRules.CanSend(secure, https, none, sameSite, partitioned, matchesPartition);
+        if (partitioned && !matchesPartition) return !send;
+        if (secure && !https) return !send;
+        if (sameSite) return send;
+        // Only SameSite=None can accompany a cross-site subrequest.
+        return send == none;
+    }
+
     [Prove, NoAlloc]
     static bool ConfigurationChildOrder(int a, int b, int c)
     {

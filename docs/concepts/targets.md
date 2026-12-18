@@ -68,7 +68,7 @@ macOS does.
 | Windows | yes | yes | yes | yes | yes | after the first `Catch.Run` | on, with page protection |
 | iOS simulator | standard input and output | yes, inside the simulator | yes | yes | yes | after the first `Catch.Run` | on, with page protection |
 | Android | standard input and output | yes | yes | yes | yes | after the first `Catch.Run` | on, no page protection |
-| WebAssembly | standard input and output | only folders the runtime grants | no | no | one thread | always throws; caught only after SDK 0.25.0 | off |
+| WebAssembly | standard input and output | only folders the runtime grants | no | no | one thread | always throws, caught from SDK 0.26.0 | off |
 | DOS | screen, keyboard, mouse | yes | no | yes | one thread | always throws | off |
 | UEFI | screen and keys | on the volume it was loaded from; no directories | no | yes | one thread | **not caught** | off |
 | Commodore 64 | screen, keyboard, a line at a time | no | no | yes | no; no `Parallel.For` | always throws | off |
@@ -90,7 +90,7 @@ What the columns mean:
   [`Catch.Run`](glossary.html#catch.run) as a `NullReferenceException`. "After the first
   `Catch.Run`" means a fault handler is set up then; before it, the fault ends the program.
   "Always throws" means the compiled code tests for null itself. On WebAssembly the throw
-  reaches `Catch.Run` only in an SDK built after 0.25.0; in 0.25.0 it ends the program. An
+  reaches `Catch.Run` from SDK 0.26.0 on. Earlier versions end the program. An
   integer division by zero is caught the same way on x64, and always throws on arm64. On UEFI neither is caught, except a
   division by zero on arm64, which always throws: check for them yourself
   ([Catch null references and faults](../how-to/errors/catch-null-references.html#what-differs-by-target)).
@@ -193,11 +193,9 @@ A WebAssembly module runs in a WASI runtime such as wasmtime, like a command
   SIMD kernels written in C instead, behind `PackedSimd.IsSupported`, which is true in this
   build.
 - **One thread, no fibers.**
-- **Catching a throw is not released yet.** In SDK 0.25.0 a `throw` ends a WebAssembly
-  program, `Catch.Run` or not. In an SDK built from the repository after 0.25.0, `Catch.Run`
-  catches it, and a module that uses it needs a host with standard WebAssembly exception
-  handling (`try_table`)
-  ([Not released yet](../how-to/web/build-for-webassembly.html#not-released-yet)).
+- **Catching a throw.** From SDK 0.26.0, [`Catch.Run`](../how-to/web/build-for-webassembly.html#exceptions)
+  can recover from a managed throw. A module that uses it needs a host with standard
+  WebAssembly exception handling (`try_table`).
 - **Callbacks into C# or F#.** A page can call the module's `UnmanagedCallersOnly` exports
   once its entry point has returned. The module has one
   [shadow stack](glossary.html#shadow-stack), so a C function it calls can't call back into the

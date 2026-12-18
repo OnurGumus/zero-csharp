@@ -3,9 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Net.Sockets;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using System.Threading;
+using System.Threading.Tasks;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ZeroCSharp.Authentication")]
 
 namespace Microsoft.AspNetCore.Http;
 
@@ -17,6 +22,18 @@ public sealed class HttpContext
         Request = request;
         Response = new HttpResponse(this, connection);
     }
+    internal Endpoint Selected;
+    internal string AllowedMethods;
+    internal bool Executed, Responded;
+    internal bool Authorized, SessionChanged, BearerEnabled;
+    internal object Sessions;
+    ClaimsPrincipal _user;
+    public ClaimsPrincipal User
+    {
+        get => _user ?? ClaimsPrincipal.Anonymous;
+        internal set => _user = value;
+    }
+    public Endpoint GetEndpoint() => Selected;
     public HttpRequest Request { get; }
     public HttpResponse Response { get; }
     public WebSocketManager WebSockets => new(this);
@@ -40,6 +57,17 @@ public sealed class HttpRequest : IHasCollectionHome
     public Dictionary<string, string> RouteValues { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Query { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    RequestCookies _cookies;
+    public RequestCookies Cookies
+    {
+        get
+        {
+            if (_cookies != null) return _cookies;
+            using var home = _home.Enter();
+            Headers.TryGetValue("Cookie", out string header);
+            return _cookies = new RequestCookies(header);
+        }
+    }
     internal bool KeepAlive;
     internal byte[] Bytes;
     /// <summary>The declared byte length, or null when the field is absent.</summary>
@@ -108,6 +136,17 @@ public sealed class HttpResponse : IHasCollectionHome
     }
 
     public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    ResponseCookies _cookies;
+    public ResponseCookies Cookies
+    {
+        get
+        {
+            if (_cookies != null) return _cookies;
+            using var home = _home.Enter();
+            return _cookies = new ResponseCookies(this);
+        }
+    }
+    internal void WriteCookies(StringBuilder headers) => _cookies?.WriteTo(headers);
     public bool HasStarted { get; internal set; }
     public int StatusCode { get; set; } = 200;
     public string ContentType { get; set; }
@@ -120,6 +159,14 @@ public sealed class HttpResponse : IHasCollectionHome
             using var home = _home.Enter();
             return _writer = PipeWriter.Create(new ResponseBody(_context, Connection.Stream));
         }
+    }
+
+    /// <summary>Write UTF-8 text, starting the response on the first flush.</summary>
+    public async Task WriteAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        await BodyWriter.WriteAsync(Encoding.UTF8.GetBytes(text), cancellationToken);
     }
 
     // Send headers even when the event source has no first item yet.
