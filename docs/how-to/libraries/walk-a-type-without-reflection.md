@@ -8,10 +8,10 @@ index: 39
 Some code works on values of any type: it prints them for a log, compares
 them, hashes them, or turns them into some format. On .NET that code asks
 reflection what the type is made of while the program runs: `%A` in F#,
-`JsonSerializer`, test libraries that compare objects member by member. Zero
-mode has no reflection, so the program can't ask.
+`JsonSerializer`, test libraries that compare objects member by member. In zero mode
+you can [opt into reflection](use-reflection.html) to choose members at run time.
 
-It can be told instead. Mark the types with `[Shape]`, and a source generator
+For a fixed walk over the members, mark the types with `[Shape]`. A source generator
 writes a *shape* for each while the program builds: a small struct that walks
 the value and tells a *visitor* what it finds. A visitor that prints writes the
 value out, one that hashes mixes it in, and one you write yourself does

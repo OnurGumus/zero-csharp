@@ -1,5 +1,9 @@
 using Zero.Reflection;
 
+// docs:order
+sealed record Order(int Total, string Tier);
+// docs:end
+
 #if CHECK_UEFI && (!UEFI || WINDOWS)
 #error A UEFI build must define UEFI and leave WINDOWS undefined.
 #endif
@@ -40,6 +44,15 @@ class Program
 #endif
     static int Main()
     {
+        // docs:read-total
+        var order = new Order(42, "gold");
+        int total = 0;
+        foreach (var property in Reflect.GetProperties<Order>())
+            if (property.Name == "Total" && property.PropertyType == typeof(int))
+                total = (int)property.GetValue(order);
+        // docs:end
+        if (total != 42) return 13;
+
         var d = new Derived();
         var info = Reflect.GetTypeInfo<Derived>();
         if (info.Type != typeof(Derived) || info.BaseType != typeof(Base) ||

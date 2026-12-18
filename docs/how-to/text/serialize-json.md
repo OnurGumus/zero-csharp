@@ -7,8 +7,8 @@ index: 6
 
 You have a `Person` class and want it as JSON text, and JSON text back as a `Person`. In .NET,
 `JsonSerializer.Serialize(person)` does that by finding the properties with reflection while the
-program runs. A [zero-mode](../../concepts/glossary.html#zero-mode) program has no reflection, so
-that call isn't here. Which of .NET's ways work:
+program runs. In [zero mode](../../concepts/glossary.html#zero-mode), `JsonSerializer` requires a
+generated context even when [`Zero.Reflection`](../libraries/use-reflection.html) is enabled.
 
 | .NET's way | Here |
 |---|---|

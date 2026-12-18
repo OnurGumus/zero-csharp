@@ -13,8 +13,9 @@ order.
 
 ### zero mode
 
-A C# or F# program built without the .NET runtime: no garbage collector, no JIT compiler, no
-reflection. The compiler turns the program and the library code it uses into one native file.
+A C# or F# program built without the .NET runtime, garbage collector or JIT compiler.
+The compiler turns the program and the library code it uses into one native file.
+[Reflection](../how-to/libraries/use-reflection.html) is opt-in and limited to selected types.
 "A zero program" and "a zero project" mean one built this way.
 [Zero mode](zero-mode.html) has the whole picture.
 

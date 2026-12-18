@@ -57,7 +57,7 @@ at run time. This page shows what each loss means in code, then what you keep.
 |---|---|---|
 | Memory | The garbage collector frees objects nothing points to | Nothing is freed: what `new` makes stays until the program ends. [Arenas](memory.html) free memory when it matters |
 | Errors | `catch` gets the exception | `catch` blocks don't run: a `throw` ends the program, unless [`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it |
-| Reflection | `GetType().Name`, `Activator`, attributes read at run time | None. Source generators do that work instead |
+| Reflection | `GetType().Name`, `Activator`, attributes read at run time | Source generators or [opt-in reflection](../how-to/libraries/use-reflection.html) for selected types |
 | Library | The whole base class library | The common `System` types, and a library for the rest |
 | Size | A self-contained program carries the runtime | Hello is 12 KB on Linux x64; the smallest program about 6 KB |
 | Start | The JIT compiler turns code into machine code as it runs | No JIT: the program is machine code before it starts |
@@ -131,13 +131,17 @@ The caller tests the result with `is IOException` where .NET would have a `catch
 clause. [Recover from errors](../how-to/errors/recover-from-errors.html) has the whole story,
 including what happens to the `using`s that are skipped.
 
-## No reflection
+<a id="no-reflection"></a>
 
-There is nothing at run time that knows your types' names or members. A `Type` can only be
-compared with another, and a class without its own `ToString` prints `object`. Code that
-reflects in .NET, such as `JsonSerializer`, works here through a source generator, which writes
-that code when you build. [Turn objects into JSON and back](../how-to/text/serialize-json.html)
-shows how.
+## Reflection is opt-in
+
+By default the program keeps no member descriptions. You can compare two `Type` values,
+but `Type.Name` and `System.Reflection` are unavailable. If you need to choose a property
+or method at run time, the SDK can [generate reflection code](../how-to/libraries/use-reflection.html)
+for selected types. This experimental feature is called `Zero.Reflection`.
+
+[JSON serialization](../how-to/text/serialize-json.html) uses a source generator and
+works with reflection turned off.
 
 <a id="two-libraries-zerocore-and-lib"></a>
 

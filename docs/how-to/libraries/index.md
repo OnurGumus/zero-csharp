@@ -9,6 +9,10 @@ index: 12
 - [SQLite and PostgreSQL](databases.html) with parameters and transactions.
 - [Optional libraries](optional-libraries.html): every NuGet package, with compression, caching and HTTP in C# and F#.
 - [Write structured logs](structured-logging.html) as JSON Lines from C# and F#.
+- [Use reflection in zero mode](use-reflection.html) to inspect properties, invoke methods
+  and constructors, or create F# union cases for selected types.
+- [Walk a type without reflection](walk-a-type-without-reflection.html) to print or hash a value
+  with a generated visitor.
 - [Run rules with ZeroScript](run-zeroscript.html) with a fuel budget,
   explicit permissions and asynchronous host functions.
 - [Create a reusable library](create-a-library.html): a folder in `libs/` that every program can use,

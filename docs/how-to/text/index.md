@@ -16,8 +16,7 @@ index: 0
 - [Use JSON documents](use-json-documents.html): `JsonDocument` to look at JSON in any order, and
   `JsonNode` to change it or build it in code, as in .NET.
 - [Turn objects into JSON and back](serialize-json.html): `JsonSerializer` with a
-  `[JsonSerializable]` context, as in .NET's source-generated mode, since there is no reflection;
-  Thoth.Json for F#.
+  generated `[JsonSerializable]` context in C# and Thoth.Json in F#.
 - [Read and write XML](read-and-write-xml.html): `XmlReader`, `XmlWriter`, `XmlDocument` and
   `XDocument`, as in .NET.
 - [Turn objects into XML and back](serialize-xml.html): `XmlSerializer`'s attributes, with

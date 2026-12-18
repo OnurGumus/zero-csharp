@@ -35,6 +35,8 @@ main.prose .lang-pane > pre:has(> code.language-csharp) { margin-inline: -1.5rem
 
 /* Guide text size. Prose sizes headings, spacing, and inline code relative to it. */
 main.prose { font-size: 0.9375rem; }
+/* A long inline call can be wider than a phone. Keep code blocks scrollable. */
+main.prose :not(pre) > code { overflow-wrap: anywhere; }
 
 /* Code reads smaller than prose. The theme's rules otherwise size code like body text. */
 main.prose pre,

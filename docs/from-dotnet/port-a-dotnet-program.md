@@ -8,7 +8,7 @@ index: 3
 You have a C# or F# program that works on .NET, and you want it to run in
 [zero mode](../concepts/zero-mode.html): as one native file, with no .NET runtime. The language
 stays the same. Three things change: nothing frees objects for you, `catch` blocks don't run, and
-there is no reflection. Most of the work of a port is finding the places where those matter.
+calls to `System.Reflection` need replacing. Most of the work of a port is finding the places where those matter.
 
 This page takes one small program through the port, in the order you meet the problems:
 
@@ -219,7 +219,8 @@ What to do depends on what is missing:
 | Missing | Do this |
 |---|---|
 | A .NET API, such as `Thread` or `HttpClient` | Look it up in [What to use instead](what-to-use-instead.html). Most have a replacement under the same or a similar name. |
-| Reflection: `GetProperties`, `Activator.CreateInstance`, `Emit`, `dynamic` | Write the calls out, or let a [source generator](../how-to/libraries/generate-code-at-build-time.html) write them at build time. |
+| `Type.GetProperties`, `Activator.CreateInstance` | For selected types, use [`Reflect.GetProperties<T>()` or `Reflect.GetConstructors<T>()`](../how-to/libraries/use-reflection.html). |
+| `Emit`, `dynamic` | Write the calls out, or let a [source generator](../how-to/libraries/generate-code-at-build-time.html) write them at build time. |
 | JSON through reflection | Use a [generated context](../how-to/text/serialize-json.html), or explicit F# encoders and decoders. |
 | F# `%A` | Print the fields with explicit formats. Match records and unions directly. |
 | A type from a NuGet package or another project | Check that the package or project has a `zero03` build. If not, port that component too. |
