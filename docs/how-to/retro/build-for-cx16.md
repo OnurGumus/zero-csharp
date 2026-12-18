@@ -21,7 +21,7 @@ the two share.
 
 ## Your first program
 
-You need the SDK ([Install with dotnet](../../get-started/install-with-dotnet.html)) and the X16's
+You need the SDK ([Your first program](../../get-started/install-with-dotnet.html)) and the X16's
 emulator, [x16emu](https://github.com/X16Community/x16-emulator) (release 49 was used), with its
 ROM. Make a project and build it for the X16:
 
@@ -57,7 +57,7 @@ own line editor and press RETURN: it answers "Hello, " and the name. When the pr
 - **The first build downloads NativeAOT-LLVM and llvm-mos**, the two compilers behind this target
   ([bitcode targets](../../concepts/glossary.html#nativeaot-llvm-and-the-bitcode-targets)). On a
   Mac it needs Docker, and Linux arm64 can't build for the X16
-  ([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
+  ([Targets that download tools](../platforms/build-for-another-target.html#targets-that-download-tools)).
 - **The X16's classes** (`CX16`, which holds `Bitmap`, `Tiles`, `Affine`, `Fm` and `Pcm`, and
   `Banks` and `Disk`) are in the package's library. Calling them in a program built for another
   target fails at the link.

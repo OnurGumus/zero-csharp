@@ -10,7 +10,7 @@ on macOS, a `.dll` on Windows. Other programs call its functions the way they'd 
 written in C. That means a .NET application through `[DllImport]`, or a C program. The library has no
 .NET runtime inside it: it loads instantly, and it's small.
 
-This guide uses the .NET SDK packages ([Install with dotnet](../../get-started/install-with-dotnet.html)).
+This guide uses the .NET SDK packages ([Your first program](../../get-started/install-with-dotnet.html)).
 Its code comes from the SDK's tests, which build the library for every target and call it from .NET and
 from C.
 

@@ -11,8 +11,15 @@ and the framework's assemblies, which load before your code runs. A zero program
 a module with no runtime in it: a few tens of kilobytes that wasmtime runs from a terminal,
 or that a web page loads.
 
-[Run it on WebAssembly](../../get-started/webassembly.html) builds `Hello` this way in two
-commands. This page goes further: a program that reads its input, the project file, files and
+In any project, such as the `Hello` from [Your first program](../../get-started/install-with-dotnet.html),
+two commands build the module and run it with [wasmtime](https://wasmtime.dev):
+
+```bash
+dotnet build -p:ZeroTarget=wasm     # bin/Debug/zero03/wasm/Hello.wasm
+dotnet run -p:ZeroTarget=wasm
+```
+
+This page goes further: a program that reads its input, the project file, files and
 arguments, the ways to run a module in a browser, and everything that differs from a native
 build.
 
@@ -115,8 +122,9 @@ dotnet run < notes.txt                # runs it with wasmtime
 `dotnet run` runs the module with wasmtime and passes its exit code on. In
 [F#](../fsharp/write-fsharp.html), both top-level code and an `[<EntryPoint>]` function work.
 
-The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime; on a Mac it needs Docker
-([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
+The first build downloads NativeAOT-LLVM and the WASI SDK, and the first `dotnet run` wasmtime;
+on a Mac it needs Docker
+([Targets that download tools](../platforms/build-for-another-target.html#targets-that-download-tools)).
 
 ## Arguments, files and other runtimes
 
@@ -137,9 +145,7 @@ wasmtime run bin/Debug/zero03/wasm/WordCount.wasm < notes.txt
 
 ## In a browser
 
-A browser has no WASI of its own. As
-[Run it in a browser](../../get-started/webassembly.html#run-it-in-a-browser) explains, there
-are two ways to run a module there:
+A browser has no WASI of its own, so there are two ways to run a module there:
 
 | | The WASI program as it is | A page module |
 |---|---|---|
@@ -205,8 +211,7 @@ modules by about 2% in all.
 (`try_table`). On older Node versions you may need `--experimental-wasm-exnref`. The linker
 drops the helper and its private tag when unused. A managed `throw` returns to the nearest
 `Catch.Run`, skipping intermediate `finally` blocks and `using` disposals. Host exceptions
-and WebAssembly traps still escape. In SDK 0.25.0 a `throw` ends the program
-([Catching a throw](../../get-started/webassembly.html#catching-a-throw)).
+and WebAssembly traps still escape. In SDK 0.25.0 a `throw` ends the program.
 
 **Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
 the entry point returns. A callback into a running module would overwrite the caller's frames
@@ -230,6 +235,19 @@ their exit code.
 
 **Stacks.** The link sets a 1 MB stack, and the runtime reserves a 1 MB shadow stack, where
 managed code keeps the locals WebAssembly's own stack can't address.
+
+## Debug a page in VS Code
+
+1. Build a C# page with `dotnet build -p:ZeroWasmDebug=true`.
+2. Serve the resulting folder locally.
+3. Install Microsoft's WebAssembly DWARF Debugging extension in VS Code.
+4. Launch the page with the Chrome debugger (`"type": "chrome"`, `"enableDWARF": true`).
+5. Set a breakpoint inside a C# method called from JavaScript. The breakpoint binds when the
+   browser loads the module.
+
+`ZeroWasmDebug` turns off optimization of the C# code and embeds DWARF debug information,
+including local source paths. Leave it off for deployment. The default build strips symbols,
+even in the Debug configuration.
 
 ## How it works
 

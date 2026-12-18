@@ -62,13 +62,13 @@ Metal (`<ZeroGpu>Metal</ZeroGpu>`; it needs Xcode, its Metal Toolchain and Docke
 `<ZeroGpu>Cuda</ZeroGpu>` runs them on NVIDIA GPUs instead (experimental; it needs a clang 18 or later).
 
 More: [From .NET](https://onurgumus.github.io/zero-csharp/from-dotnet/index.html),
-[Install with dotnet](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html),
+[Your first program](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html),
 [the tutorial](https://onurgumus.github.io/zero-csharp/tutorial/index.html),
 [Build a native library](https://onurgumus.github.io/zero-csharp/how-to/libraries/build-a-native-library.html),
 [Debug a program](https://onurgumus.github.io/zero-csharp/how-to/errors/debug-a-program.html).
 For Claude Code, this repository is a plugin marketplace whose plugin teaches it zero mode's rules
 and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus/zero-csharp`
-([Write programs with Claude Code](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html#write-programs-with-claude-code)).
+([Write programs with Claude Code](https://onurgumus.github.io/zero-csharp/how-to/write-with-claude-code.html)).
 
 ## Targets
 
@@ -310,7 +310,7 @@ crash trace, leaves out the unwind tables too. `KEEP_SYMBOLS=1 ./build.sh` keeps
 perf.
 
 To build them, clone this repository and build the bflat fork next to it
-([Install](https://onurgumus.github.io/zero-csharp/get-started/install.html)), then:
+([Build from the repository](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-from-the-repository.html)), then:
 
 ```bash
 ./setup.sh            # checks prerequisites; on macOS, builds the container image bflat runs in

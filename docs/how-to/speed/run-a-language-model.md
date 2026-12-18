@@ -53,7 +53,7 @@ dotnet build -p:ZeroTarget=win-x64      # the same program for Windows
 `dotnet run` without `-c Release` builds Debug, which isn't optimized and tells stories at
 about half the speed. The project's `.vscode` folder debugs it in VS Code
 ([Debug a program](../errors/debug-a-program.html)).
-[Install with dotnet](../../get-started/install-with-dotnet.html) covers the SDK itself.
+[Your first program](../../get-started/install-with-dotnet.html) covers the SDK itself.
 
 ## What is in the project
 

@@ -59,7 +59,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/OnurGumus/zero-csharp/master
 cmd /c "bin\Debug\zero03\Quiz.exe < answers.txt"
 ```
 
-With the [repository](../get-started/install.html) instead, the first four steps are samples: `./build.sh
+With the [repository](../how-to/platforms/build-from-the-repository.html) instead, the first four steps are samples: `./build.sh
 QuizStep1` and `./run.sh QuizStep1`. There every step also runs on WebAssembly and on DOS: add
 `--wasm` or `--dos` to both. The F# steps are built by the SDK's tests, which check that each prints
 what its C# twin prints.

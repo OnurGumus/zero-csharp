@@ -52,7 +52,7 @@ comments are the API reference.
 
 | Need | Read |
 |---|---|
-| Install, templates, choosing a target | `docs/get-started/install-with-dotnet.md`; every MSBuild property: `docs/get-started/sdk-properties.md` |
+| Install, templates, choosing a target | `docs/get-started/install-with-dotnet.md`, `docs/how-to/platforms/build-for-another-target.md`, `docs/concepts/how-a-project-builds.md`; every MSBuild property: `docs/concepts/sdk-properties.md` |
 | .NET habit → what to use here, a worked port, porting a big program | `docs/from-dotnet/` (`what-to-use-instead.md`, `first-port.md`, `port-a-dotnet-program.md`) |
 | Arenas, scopes, lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
@@ -186,7 +186,7 @@ dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
   `build-for-dos.md`.
 - Other useful properties: `ZeroOptimizeFor` (`Speed`/`Size`), `ZeroStripSymbols`,
   `ZeroInstructionSet`, `ZeroLinkLibrary` items, `ZeroDllImports`. The full table is in
-  install-with-dotnet.md.
+  docs/concepts/sdk-properties.md.
 
 ## 5. Before you call it done
 

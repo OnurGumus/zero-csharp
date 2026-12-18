@@ -9,7 +9,7 @@ Code that several programs need goes in a library: a project of its own that bui
 Programs use it through `<ProjectReference>`, or, once you've packed it with `dotnet pack`, through
 `<PackageReference>` like any NuGet package. Each program's build compiles the parts of the library it
 uses into its own binary, so there's nothing to ship next to the program. This guide uses the .NET SDK
-packages ([Install with dotnet](../../get-started/install-with-dotnet.html)); the
+packages ([Your first program](../../get-started/install-with-dotnet.html)); the
 [last section](#in-this-repository) shows the same thing inside this repository.
 
 ## Make the library

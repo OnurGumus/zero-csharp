@@ -6,10 +6,10 @@ index: 8
 # Call C directly
 
 You can call a function from the C library in a zero-mode program. Here we'll replace the
-[hello program's](../../get-started/first-program.html) usual output call with C's `puts`.
+[hello program's](../../get-started/install-with-dotnet.html) usual output call with C's `puts`.
 It takes the address of a sequence of bytes ending in zero and adds a newline itself.
 
-Use a Linux or macOS project from [Your first program](../../get-started/first-program.html).
+Use a Linux or macOS project from [Your first program](../../get-started/install-with-dotnet.html).
 Replace its `Program.cs` or `Program.fs` with the following program.
 
 <!-- sample: samples/Minimal.cs file -->

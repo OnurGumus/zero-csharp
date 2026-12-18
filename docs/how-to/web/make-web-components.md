@@ -82,7 +82,7 @@ project is a WASI program instead, which `dotnet run` runs with wasmtime.
 
 `ZeroTarget=wasm` and `ZeroWasmModule` come with SDK 0.22.0. The first build downloads
 NativeAOT-LLVM and the WASI SDK, and on a Mac it needs Docker
-([Targets that download tools](../../get-started/install-with-dotnet.html#targets-that-download-tools)).
+([Targets that download tools](../platforms/build-for-another-target.html#targets-that-download-tools)).
 
 The repository has this project, ready to build: `web/Kanban`, with `KanbanBoard.cs`, `Page.cs` and
 `wwwroot` as above, and the prerender of [the last step](#show-the-board-before-the-module-loads).

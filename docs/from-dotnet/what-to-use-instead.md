@@ -162,6 +162,6 @@ compiles.
 
 - [Your first port](first-port.html): a small program moved in three steps.
 - [Port a .NET program](port-a-dotnet-program.html) you already have, one component at a time.
-- [Install with dotnet](../get-started/install-with-dotnet.html), if you haven't: `dotnet new zero`
+- [Your first program](../get-started/install-with-dotnet.html), if you haven't: `dotnet new zero`
   and `dotnet build`.
 - [Zero mode](../concepts/zero-mode.html) explains what replaced the runtime.

@@ -83,7 +83,7 @@ targets differ.
 - **On UEFI** there are no fault handlers, and nothing stops the read. A null reference's
   field reads as whatever bytes are at that address. Check for null, and for a zero divisor
   on x64, yourself in code meant for UEFI.
-- **On WebAssembly** from SDK 0.26.0, [`Catch.Run`](../../get-started/webassembly.html#catching-a-throw)
+- **On WebAssembly** from SDK 0.26.0, [`Catch.Run`](../web/build-for-webassembly.html#exceptions)
   recovers from the null checks the compiler puts in. A trap raised by the WebAssembly
   engine itself still ends the call.
 

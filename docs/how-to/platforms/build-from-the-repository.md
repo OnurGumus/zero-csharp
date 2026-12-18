@@ -1,14 +1,14 @@
 ---
-title: Install
-index: 2
+title: Build from the repository
+index: 9
 ---
 
-# Install
+# Build from the repository
 
-This page sets up a clone of [the repository](../concepts/glossary.html#the-repository) to
+Most programs need only the .NET SDK: [Your first program](../../get-started/install-with-dotnet.html) sets it
+up. This page sets up a clone of [the repository](../../concepts/glossary.html#the-repository) to
 build programs with its own scripts. You need it only to build for DOS or RISC-V, or to work
-on zero-csharp itself. For everything else, [install with dotnet](install-with-dotnet.html):
-it needs only the .NET SDK.
+on zero-csharp itself.
 
 The setup has four steps:
 
@@ -32,7 +32,7 @@ cd zero-csharp
 ## 2. Build the bflat fork
 
 The programs need [OnurGumus/bflat](https://github.com/OnurGumus/bflat), branch `master`, a
-fork of the [bflat](../concepts/glossary.html#bflat) compiler. Upstream bflat won't do:
+fork of the [bflat](../../concepts/glossary.html#bflat) compiler. Upstream bflat won't do:
 [How the fork differs](#how-the-fork-differs) says why.
 
 The fork has no release to download yet, so you build it:
@@ -69,7 +69,7 @@ fork elsewhere, set `BFLAT_DIR`.
 |---|---|
 | macOS | Docker. bflat is a Linux program, so it runs in a Linux container of your Mac's own architecture (native on Apple Silicon), and so do the programs it builds. `./build.sh --mac`, which builds programs that run on the Mac itself, also needs Xcode or its command line tools. |
 | Linux | an assembler (`as`, from binutils) for zerocore's assembly routines: `sudo apt install binutils`. bflat's linker needs nothing else. |
-| Windows | not supported yet: `setup.ps1` and `build.ps1` exist but are untested. Build Windows programs from Linux or macOS with `./build.sh --win` (see [Targets](../concepts/targets.html)), which also needs clang (Xcode's on macOS). |
+| Windows | not supported yet: `setup.ps1` and `build.ps1` exist but are untested. Build Windows programs from Linux or macOS with `./build.sh --win` (see [Targets](../../concepts/targets.html)), which also needs clang (Xcode's on macOS). |
 
 ## 4. Check the setup and build Hello
 
@@ -92,7 +92,7 @@ Hello from zero-mode!
 
 Check for that line before adding a sample of your own.
 
-Next, [build the quiz](../tutorial/index.html) using the samples in the repository.
+Next, [build the quiz](../../tutorial/index.html) using the samples in the repository.
 
 ## Targets that need more tools
 
@@ -100,12 +100,12 @@ Some targets need tools of their own, which `setup.sh` downloads:
 
 | Target | Command | Page |
 |---|---|---|
-| WebAssembly | `./setup.sh --wasm` | [WebAssembly](webassembly.html) |
-| DOS | `./setup.sh --dos` | [DOS](dos.html) |
-| Commodore 64 | `./setup.sh --c64` | [Build for the Commodore 64](../how-to/retro/build-for-c64.html) |
-| microcontrollers | `./setup.sh --arm` | [Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html) |
+| WebAssembly | `./setup.sh --wasm` | [WebAssembly](../web/build-for-webassembly.html) |
+| DOS | `./setup.sh --dos` | [DOS](../retro/build-for-dos.html) |
+| Commodore 64 | `./setup.sh --c64` | [Build for the Commodore 64](../retro/build-for-c64.html) |
+| microcontrollers | `./setup.sh --arm` | [Build for microcontrollers](build-for-microcontrollers.html) |
 
-The other targets are in [Targets](../concepts/targets.html).
+The other targets are in [Targets](../../concepts/targets.html).
 
 ## Adding a program of your own
 
