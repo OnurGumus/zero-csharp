@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Use Zero's collections and object scopes, including in the negative cases. -->
+  <PropertyGroup>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Ownership.cs" />
+    <Compile Include="Collections.cs" Condition="'$(ZeroCollectionLoans)' == 'true'" />
+    <ProjectReference Include="../../../lib/BflatLib.csproj" />
+  </ItemGroup>
+</Project>
