@@ -89,6 +89,7 @@ jobs:
           print("targets=" + json.dumps(sorted(targets)))
           # Include the arithmetic helpers, their callers and the row checks.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
+                    r"lib/(InboxState|ThreadCompletion|WorkBounds|Threads|Fibers)\.cs",
                     r"lib/NoAlloc\.cs", r"lib/Path(Bounds)?\.cs",
                     r"web/TodoMvc/Rules\.cs",
                     r"sdk/ZeroCSharp\.Data/[^/]+\.cs",
@@ -995,6 +996,13 @@ jobs:
         env:
           PROVE_VARIANTS: ${{ matrix.variant }}
         run: scripts/prove/check.sh
+      # The scalar helpers are target-independent. Mutate each once per
+      # native width, using the newer CLI separately from the proof manifest.
+      - name: Check proof strength at 32 and 64 bits
+        if: matrix.variant == 'host'
+        run: |
+          dotnet tool install DotNetProve --version 0.1.8 --tool-path "$RUNNER_TEMP/mutations"
+          DOTNET_PROVE="$RUNNER_TEMP/mutations/dotnet-prove" python3 scripts/prove/mutate.py
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.

@@ -51,8 +51,11 @@ static class InboxSpecs
     static bool InboxFairness(long now, long lastWait, long lastPoll, bool delivered, bool others)
     {
         Prove.Assume(now >= 0 && lastWait >= 0 && lastPoll >= 0);
-        if (!InboxState.CanSpin(now, lastWait, lastPoll, delivered, others)) return true;
-        return delivered && lastWait > 0 && now >= lastWait && now - lastWait <= 25_000 &&
-            (!others || (now >= lastPoll && now - lastPoll < 100_000));
+        // Check both edges of the burst window. Always declining to spin
+        // would satisfy the fairness limit but disable direct handoffs.
+        bool burst = lastWait > 0 && now >= lastWait && now - lastWait <= 25_000;
+        bool pollDue = others && (now < lastPoll || now - lastPoll >= 100_000);
+        return InboxState.CanSpin(now, lastWait, lastPoll, delivered, others)
+            == (delivered && burst && !pollDue);
     }
 }
