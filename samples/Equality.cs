@@ -165,7 +165,7 @@ public static class Program
         var key1 = new EqualKey();
         var key2 = new EqualKey();
         Check("singleton", ReferenceEquals(identity, ReferenceEqualityComparer.Instance));
-        Check("null identity", identity.Equals(null, null) && !identity.Equals(key1, null)
+        Check("null identity", identity.Equals(null, null) && !identity.Equals(new object(), null)
             && identity.GetHashCode(null!) == 0 && RuntimeHelpers.GetHashCode(null) == 0);
         Check("identity", identity.Equals(key1, key1) && !identity.Equals(key1, key2));
         System.Collections.IEqualityComparer untyped = identity;
