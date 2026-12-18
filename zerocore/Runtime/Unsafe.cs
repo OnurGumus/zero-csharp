@@ -120,6 +120,16 @@ namespace System.Runtime.CompilerServices
 
     public static unsafe partial class RuntimeHelpers
     {
+        // Zero objects never move. Hash the reference itself, bypassing
+        // overrides of Object.GetHashCode. A null reference has address zero.
+#nullable enable annotations
+        public static int GetHashCode(object? o)
+        {
+            nint address = Unsafe.As<object?, nint>(ref o);
+            return unchecked((int)(address >> 4) ^ (int)((long)address >> 36));
+        }
+#nullable restore annotations
+
         // Records' generated ToString calls this before printing nested
         // records, to stop a cycle from overflowing the stack. There's no
         // stack size to check against here, so it lets everything through.

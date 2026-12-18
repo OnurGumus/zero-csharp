@@ -42,7 +42,64 @@ namespace System
         internal abstract void SetItem(int index, object? value);
         internal abstract int IndexOfItem(object? value);
         internal abstract void ClearItems();
+        internal abstract void ReverseItems(int index, int length);
         internal abstract void CopyItemsTo(Array destination, int index);
+
+        /// <summary>Reverses the elements in place.</summary>
+        public static void Reverse<T>(T[] array)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            ReverseRange(array, 0, array.Length);
+        }
+
+        /// <summary>Reverses length elements starting at index.</summary>
+        public static void Reverse<T>(T[] array, int index, int length)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            CheckReverseRange(array.Length, index, length);
+            ReverseRange(array, index, length);
+        }
+
+        /// <summary>Reverses the elements in place.</summary>
+        public static void Reverse(Array array)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            array.ReverseItems(0, array.Length);
+        }
+
+        /// <summary>Reverses length elements starting at index.</summary>
+        public static void Reverse(Array array, int index, int length)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            CheckReverseRange(array.Length, index, length);
+            array.ReverseItems(index, length);
+        }
+
+        private static void CheckReverseRange(int arrayLength, int index, int length)
+        {
+            if (index < 0)
+                throw new ArgumentOutOfRangeException(nameof(index), "Non-negative number required.");
+            if (length < 0)
+                throw new ArgumentOutOfRangeException(nameof(length), "Non-negative number required.");
+            if (arrayLength - index < length)
+                throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
+        }
+
+        // Only the untyped overloads need virtual dispatch. Both paths
+        // swap elements through their actual storage without boxing.
+        internal static void ReverseRange<T>(T[] array, int index, int length)
+        {
+            for (int i = index, j = index + length - 1; i < j; i++, j--)
+            {
+                T item = array[i];
+                array[i] = array[j];
+                array[j] = item;
+            }
+        }
 
         /// <summary>Sets every element to its default value (0, false, null).</summary>
         public static void Clear(Array array)
@@ -131,6 +188,8 @@ namespace System
                     return i;
             return -1;
         }
+
+        internal override void ReverseItems(int index, int length) => ReverseRange(Items, index, length);
 
         internal override void ClearItems() => ArrayTypeCheck.Own(Items, 0, Length).Clear();
 

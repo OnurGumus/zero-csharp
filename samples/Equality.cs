@@ -42,6 +42,13 @@ public struct Wide
 
 public class Unordered { }
 
+public sealed class EqualKey
+{
+    public int Calls;
+    public override bool Equals(object? obj) { Calls++; return obj is EqualKey; }
+    public override int GetHashCode() { Calls++; return 42; }
+}
+
 // Keys whose fields are zerocore's and lib's own structs with their own
 // Equals(object), which keep nothing: compared without allocating.
 public struct Body { public System.Numerics.Vector2 Pos; public int Id; }
@@ -153,6 +160,21 @@ public static class Program
         var byDouble = new Dictionary<double, int> { { double.NaN, 1 } };
         Check("a NaN key finds a NaN with other bits", byDouble.ContainsKey(positiveNaN));
         Section("NaN hash codes");
+
+        var identity = ReferenceEqualityComparer.Instance;
+        var key1 = new EqualKey();
+        var key2 = new EqualKey();
+        Check("singleton", ReferenceEquals(identity, ReferenceEqualityComparer.Instance));
+        Check("null identity", identity.Equals(null, null) && !identity.Equals(key1, null)
+            && identity.GetHashCode(null!) == 0 && RuntimeHelpers.GetHashCode(null) == 0);
+        Check("identity", identity.Equals(key1, key1) && !identity.Equals(key1, key2));
+        System.Collections.IEqualityComparer untyped = identity;
+        Check("untyped comparer", !untyped.Equals(key1, key2)
+            && untyped.GetHashCode(key1) == RuntimeHelpers.GetHashCode(key1));
+        var keys = new Dictionary<EqualKey, int>(identity) { { key1, 1 }, { key2, 2 } };
+        Check("distinct dictionary keys", keys.Count == 2 && keys[key1] == 1 && keys[key2] == 2);
+        Check("no virtual equality or hash calls", key1.Calls == 0 && key2.Calls == 0);
+        Section("reference equality");
 
         int? some = Opaque((int?)5), none = Opaque((int?)null);
         Check("Nullable.ToString", some.ToString() == "5" && none.ToString() == "");

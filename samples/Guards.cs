@@ -41,6 +41,10 @@ public static class Program
                   list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)
                   builder-grew-in-place  the same for a StrBuilder (DebugChecks)
                   array-index          an array index out of range
+                  reverse-null         a null array
+                  reverse-index        a negative start index
+                  reverse-length       a negative length
+                  reverse-range        a range past the end of the array
                   span-index           a span index out of range
                   span-slice           a span slice that ends past the span
                   copy-too-short       a span copied into a shorter one
@@ -173,6 +177,10 @@ public static class Program
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
             case "array-index": ArrayIndex(Opaque(3)); break;
+            case "reverse-null": Array.Reverse<int>(null!); break;
+            case "reverse-index": Array.Reverse(new int[2], Opaque(-1), 0); break;
+            case "reverse-length": Array.Reverse((Array)new int[2], 0, Opaque(-1)); break;
+            case "reverse-range": Array.Reverse(new int[2], 1, Opaque(int.MaxValue)); break;
             case "span-index": SpanIndex(Opaque(3)); break;
             case "vector-element": VectorElement(Opaque(4)); break;
             case "vector-type": VectorType(Opaque(1)); break;

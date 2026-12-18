@@ -9,6 +9,10 @@ Usage: Guards <case>, where the case is one of:
   list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)
   builder-grew-in-place  the same for a StrBuilder (DebugChecks)
   array-index          an array index out of range
+  reverse-null         a null array
+  reverse-index        a negative start index
+  reverse-length       a negative length
+  reverse-range        a range past the end of the array
   span-index           a span index out of range
   span-slice           a span slice that ends past the span
   copy-too-short       a span copied into a shorter one

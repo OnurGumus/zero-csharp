@@ -954,6 +954,24 @@ public static class Program
             && !sevens.Slice(8, 3).SequenceEqual(threeSevens) && !sevens.Slice(0, 2).SequenceEqual(threeSevens));
         Section("span copy and fill");
 
+        Array.Reverse(threes);
+        Check("Array.Reverse preserves whole structs",
+            threes[0].A == 7 && threes[0].C == 9 && threes[1].B == 0 && threes[2].C == 3);
+        int[] reverseRange = [0, 1, 2, 3, 4, 5];
+        Array.Reverse(reverseRange, Opaque(1), 4);
+        Check("Array.Reverse range", reverseRange[0] == 0 && reverseRange[1] == 4 && reverseRange[2] == 3
+            && reverseRange[3] == 2 && reverseRange[4] == 1 && reverseRange[5] == 5);
+        Array.Reverse(Array.Empty<int>());
+        Array.Reverse(reverseRange, reverseRange.Length, 0);
+        Array.Reverse((Array)reverseRange, 1, 4);
+        Check("untyped range", reverseRange[0] == 0 && reverseRange[1] == 1 && reverseRange[4] == 4 && reverseRange[5] == 5);
+        object?[] slots = new string?[] { "left", null, "right" };
+        Array.Reverse((Array)slots);
+        Check("untyped references", (string?)slots[0] == "right" && slots[1] == null && (string?)slots[2] == "left");
+        Array.Reverse(slots);
+        Check("covariant references", (string?)slots[0] == "left" && slots[1] == null && (string?)slots[2] == "right");
+        Section("Array.Reverse");
+
         Check("Alloc, then Free", AllocatesAndFrees(Opaque(1000)));
         Check("AllocZeroed", AllocatesZeroed(Opaque(256))); // 2 KB of longs: the Uno R4 has 32 KB of RAM
         Check("Alloc(0) is a valid pointer, Free(null) does nothing", AllocatesNothing());

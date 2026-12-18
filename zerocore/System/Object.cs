@@ -22,12 +22,7 @@ namespace System
         // print than "object".
         public virtual bool Equals(object? obj) => (object)this == obj;
 
-        public virtual int GetHashCode()
-        {
-            object self = this;
-            nint address = Unsafe.As<object, nint>(ref self);
-            return unchecked((int)(address >> 4) ^ (int)((long)address >> 36));
-        }
+        public virtual int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
         public virtual string ToString() => "object";
 

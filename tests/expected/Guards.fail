@@ -7,6 +7,10 @@ map-query-grew-in-scope|Arena "maps":|Arena.DebugChecks: collection's buffer was
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
 array-index|IndexOutOfRangeException
+reverse-null|Value cannot be null. (Parameter 'array')
+reverse-index|Non-negative number required. (Parameter 'index')
+reverse-length|Non-negative number required. (Parameter 'length')
+reverse-range|Offset and length were out of bounds for the array
 span-index|IndexOutOfRangeException
 vector-element|Specified argument was out of the range of valid values.
 vector-type|Specified type is not supported

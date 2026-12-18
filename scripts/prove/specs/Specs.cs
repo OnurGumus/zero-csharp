@@ -172,6 +172,28 @@ static class Specs
     static void ClearRejectsNull(int index, int length) =>
         Array.Clear(null!, index, length);
 
+    [MustThrow(typeof(ArgumentNullException))]
+    static void ReverseRejectsNull(int index, int length) => Array.Reverse(null!, index, length);
+
+    [MustThrow(typeof(ArgumentNullException))]
+    static void ReverseTypedRejectsNull(int index, int length) => Array.Reverse<int>(null!, index, length);
+
+    [Prove]
+    static bool ReverseThree(int a, int b, int c)
+    {
+        int[] items = [a, b, c];
+        Array.Reverse(items);
+        return items[0] == c && items[1] == b && items[2] == a;
+    }
+
+    [Prove]
+    static bool ReverseMiddle(int a, int b, int c, int d)
+    {
+        int[] items = [a, b, c, d];
+        Array.Reverse(items, 1, 2);
+        return items[0] == a && items[1] == c && items[2] == b && items[3] == d;
+    }
+
     // ---- The check itself: checked arithmetic and conversions
 
     // Checked 64-bit arithmetic works at 128 bits: -1 must stay -1 there.
