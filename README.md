@@ -227,6 +227,8 @@ before creating arenas. Use `Underruns` in a separate run to catch accesses befo
 a buffer. [Catch arena mistakes](https://onurgumus.github.io/zero-csharp/how-to/memory/catch-arena-mistakes.html)
 covers the presets, independent controls and platform defaults.
 
+To find uses of a buffer after handing it off, [check ownership and borrowing](docs/how-to/memory/check-ownership.md)
+with `[Owned]`, `[Borrowed]` and `[BorrowedMut]` in C# or F#.
 For references kept beyond an object scope, [NoEscape](https://onurgumus.github.io/zero-csharp/how-to/errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
 lets DotNetProve check a method without running it. For a growing process,
 [find memory leaks](https://onurgumus.github.io/zero-csharp/how-to/memory/find-memory-leaks.html)

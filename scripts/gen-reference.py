@@ -21,6 +21,9 @@ WIDTH = 80
 # is the first file's, and a type's members come from every file, in order.
 PAGES = [
     (('Arena.cs', 'ArenaGuard.cs', 'ArenaDiagnostics.cs'), ['Arena', 'ArenaDiagnostics', 'PageProtection', 'NoEscapeAttribute'], 'arena', 'Growable bump allocator: allocation, scopes, reset, debug checks.'),
+    ('Ownership.cs', ['OwnedAttribute', 'CheckOwnershipAttribute', 'OwnedElementsAttribute',
+                      'BorrowedAttribute', 'BorrowedMutAttribute', 'BorrowedFromAttribute',
+                      'BorrowedMutFromAttribute'], 'ownership', 'Ownership transfers and shared or exclusive borrows checked by DotNetProve.'),
     ('Scratch.cs', ['Arena', 'ScratchScope', 'ScratchList', 'ScratchText', 'ScratchDict', 'ScratchHashSet', 'ScratchPool'], 'scratch', 'Temporary memory whose lifetime the compiler checks: Arena.Scratch, ScratchScope and its lists, text, dictionaries, sets and pools.'),
     ('List.cs', ['ArenaList'], 'list', 'Growable array of unmanaged items in an arena.'),
     ('Pool.cs', ['Pool', 'Handle'], 'pool', 'Items removed one by one, found by handles that notice when they are out of date: Pool<T> and Handle<T>.'),
@@ -334,7 +337,7 @@ def page(number, filenames, types, slug):
         elif doc:
             out.append(doc + '\n')
         level = '###' if key != title else '##'
-        if key == title:
+        if key == title and members:
             out.append('## Members\n')
             level = '###'
         last = None

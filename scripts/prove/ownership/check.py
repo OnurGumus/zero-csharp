@@ -1,4 +1,4 @@
-"""Run the ownership trial with global DotNetProve 0.1.8 and the host zerocore."""
+"""Run the ownership checks with global DotNetProve 0.1.8 and the host zerocore."""
 
 import argparse
 import json
@@ -18,6 +18,8 @@ expected = {
     "Middle": None,
     "ResumeParent": None,
     "ExpiredChild": "possible use of an ended mutable loan",
+    "View": None,
+    "WrongSource": "return outside declared [BorrowedFrom] sources",
     "ReadCount": None,
     "WriteThroughReader": "list mutation requires exclusive access",
     "KeepValue": None,
@@ -47,6 +49,44 @@ def check(report, expected):
         raise SystemExit(f"Missing checks {sorted(pending)}")
 
 
+def verify(tool, out, assembly, expected, references=()):
+    command = [tool, assembly, "--no-neighbours", "--corelib", out / "System.Private.CoreLib.dll",
+               "--ref", out / "BflatLib.dll", "--widths", "32,64", "--report", "json"]
+    for reference in references:
+        command.extend(["--ref", reference])
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    if result.returncode != 1:  # The deliberate errors must be present.
+        raise SystemExit(f"Unexpected prover exit {result.returncode}\n{result.stdout}")
+    check(json.loads(result.stdout), expected)
+
+
+def fsharp(tool, out, source):
+    # Compile against the same BflatLib as the C# cases, using Zero's FSharp.Core.
+    sdk = os.environ.get("ZERO_FSHARP_SDK")
+    if not sdk:
+        latest = subprocess.check_output(["dotnet", "--list-sdks"], text=True).splitlines()[-1]
+        version, root = latest.split(" ", 1)
+        sdk = Path(root.strip("[]")) / version
+    core = out / "fsharp"
+    subprocess.run([
+        source.resolve().parents[3] / "fsharp/build-core.sh",
+        out / "System.Private.CoreLib.dll", out / "BflatLib.dll", core,
+    ], check=True)
+    assembly = out / "OwnershipFs.dll"
+    references = [core / "System.Runtime.Extensions.dll", core / "FSharp.Core.dll",
+                  out / "FSharp.Printf.dll", out / "FSharp.Control.dll", out / "Thoth.Json.dll"]
+    subprocess.run([
+        "dotnet", Path(sdk) / "FSharp/fsc.dll", "--nologo", "--noframework",
+        "--targetprofile:netcore", "--reflectionfree", "--optimize+", "--target:library", "--nowarn:75",
+        "--metadataversion:v4.0.30319", f"--out:{assembly}", f"-r:{core}/System.Runtime.dll",
+        *(f"-r:{path}" for path in references),
+        f"-r:{out}/BflatLib.dll", source,
+    ], check=True)
+    verify(tool, out, assembly, {
+        "take": None, "transfer": None, "oldAlias": "possible use after move",
+    }, references)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collections", action="store_true",
@@ -71,11 +111,5 @@ if __name__ == "__main__":
             f"-p:ZeroCollectionLoans={str(collections).lower()}",
             "-m:1", "-nologo", "-v:q", "-clp:ErrorsOnly",
         ], check=True)
-        result = subprocess.run([
-            tool, out / "Ownership.dll",
-            "--no-neighbours", "--corelib", out / "System.Private.CoreLib.dll",
-            "--ref", out / "BflatLib.dll", "--widths", "32,64", "--report", "json",
-        ], stdout=subprocess.PIPE, text=True)
-        if result.returncode != 1:  # The deliberate errors must be present.
-            raise SystemExit(f"Unexpected prover exit {result.returncode}\n{result.stdout}")
-        check(json.loads(result.stdout), expected)
+        verify(tool, out, out / "Ownership.dll", expected)
+        fsharp(tool, out, project.with_suffix(".fs"))

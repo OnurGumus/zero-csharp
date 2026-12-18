@@ -1,31 +1,10 @@
-// Proof inputs only. Run python3 scripts/prove/ownership/check.py.
-// The markers stay here so the library and its clients need no new attributes.
+// Run python3 scripts/prove/ownership/check.py. Negative cases are proof inputs only.
 using System;
 using System.Collections.Generic;
 
-[AttributeUsage(AttributeTargets.Method)]
-sealed class CheckOwnershipAttribute : Attribute;
-
-[AttributeUsage(AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
-sealed class OwnedAttribute : Attribute;
-
-[AttributeUsage(AttributeTargets.Parameter)]
-sealed class OwnedElementsAttribute : Attribute;
-
-[AttributeUsage(AttributeTargets.Parameter)]
-sealed class BorrowedAttribute : Attribute;
-
-[AttributeUsage(AttributeTargets.Parameter)]
-sealed class BorrowedMutAttribute : Attribute;
-
-[AttributeUsage(AttributeTargets.ReturnValue)]
-sealed class BorrowedMutFromAttribute(params string[] sources) : Attribute
-{
-    public string[] Sources { get; } = sources;
-}
-
 static partial class Ownership
 {
+    // docs:transfer
     // Only a queue of independent buffers can give back exclusive ownership.
     [return: Owned]
     static byte[] Take([BorrowedMut, OwnedElements] Queue<byte[]> pending)
@@ -38,7 +17,9 @@ static partial class Ownership
         pending.Enqueue(buffer);
         return Take(pending);
     }
+    // docs:end
 
+    // docs:alias
     static int OldAlias([Owned] byte[] buffer, bool send)
     {
         var saved = buffer;
@@ -46,6 +27,7 @@ static partial class Ownership
             Transfer(buffer);
         return saved.Length;
     }
+    // docs:end
 
     static int OldPeek([Owned] byte[] buffer)
     {
@@ -79,6 +61,13 @@ static partial class Ownership
         parent[1] = 7;
         return child[0];
     }
+
+    [return: BorrowedFrom(nameof(buffer))]
+    static byte[] View([Borrowed] byte[] buffer) => buffer;
+
+    [return: BorrowedFrom(nameof(left))]
+    static byte[] WrongSource([Borrowed] byte[] left, [Borrowed] byte[] right)
+        => right;
 
     static int ReadCount([Borrowed] List<int> items) => items.Count;
 

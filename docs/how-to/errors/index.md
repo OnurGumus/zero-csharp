@@ -17,3 +17,5 @@ index: 7
   threads (ZERO028).
 - [State and prove contracts](prove-with-contracts.html): `System.Diagnostics.Contracts` as in .NET,
   and the repository's Z3 prover, which looks for an input that breaks them.
+- [Check ownership and borrowing](../memory/check-ownership.html) to catch a read through
+  an alias after moving a buffer.

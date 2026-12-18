@@ -177,6 +177,9 @@ What to know about object scopes:
   reference that outlives it. The `unsafe` block and its `SAFETY` comment are your promise that none
   does ([unsafe and SAFETY comments](glossary.html#unsafe-and-safety-comments)).
 - **Keeping a result.** Copy it out before the scope ends with `Arena.CopyOut`.
+- **Ownership.** A handoff leaves the lifetime of the storage unchanged.
+  [Check ownership and borrowing](../how-to/memory/check-ownership.html) shows how to
+  use `[Owned]` and `[NoEscape]` together.
 - **One thread.** A scope applies only to the thread that opens it.
 - **Mistakes are caught in Debug builds.** A static field or queued async work left pointing into
   the scope stops the program. Use of an object after its scope is caught where page protection

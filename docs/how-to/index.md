@@ -46,6 +46,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   checks.
 - [Catch arena mistakes](memory/catch-arena-mistakes.html) shows how to catch stale references
   and writes before or after a buffer.
+- [Check ownership and borrowing](memory/check-ownership.html) with `[Owned]`, `[Borrowed]`
+  and DotNetProve to find uses after a handoff or scope disposal.
 - [Find memory leaks](memory/find-memory-leaks.html) helps locate missing calls to `Destroy`, growing
   arenas and objects that accumulate on the heap.
 - [Test memory usage](memory/test-memory-usage.html) shows how to enforce a budget and check a loop

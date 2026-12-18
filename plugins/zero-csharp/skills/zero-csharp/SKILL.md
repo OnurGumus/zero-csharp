@@ -55,6 +55,7 @@ comments are the API reference.
 | Install, templates, choosing a target | `docs/get-started/install-with-dotnet.md`, `docs/how-to/platforms/build-for-another-target.md`, `docs/concepts/how-a-project-builds.md`; every MSBuild property: `docs/concepts/sdk-properties.md` |
 | .NET habit → what to use here, a worked port, porting a big program | `docs/from-dotnet/` (`what-to-use-instead.md`, `first-port.md`, `port-a-dotnet-program.md`) |
 | Arenas, scopes, lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
+| Ownership, moves, borrowed references and spans | `docs/how-to/memory/check-ownership.md`, `lib/Ownership.cs`, `scripts/prove/ownership/` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
 | What's missing, known issues; what works | `docs/concepts/limits.md`, `docs/concepts/what-works.md` |
 | Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/text/format-text.md`, `read-input.md`, `use-cultures-and-sort-text.md` |
@@ -89,6 +90,11 @@ comments are the API reference.
   `/usr/bin/time -v` on Linux).
 - **Freeing is `unsafe`**, and each `unsafe { }` block gets a `// SAFETY:` comment that says why
   nothing uses the memory afterwards.
+- **Ownership checks** use the library's `[Owned]`, `[Borrowed]` and `[BorrowedMut]` attributes
+  in builds after SDK 0.26.0. Use `[CheckOwnership]` on callers with unmarked signatures.
+  A move leaves the storage in its original scope. Add `[NoEscape]` for scope lifetimes.
+  Run DotNetProve 0.1.8 separately and inspect each verdict. A successful build alone
+  gives no ownership guarantee. In the repository run `python3 scripts/prove/ownership/check.py`.
 - **`throw` ends the program.** `catch` and the `finally` blocks on the way out never run. Return
   outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`,
   or `Catch.RunAsync` in async code, where C# `catch` doesn't run either.

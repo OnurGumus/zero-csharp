@@ -37,10 +37,11 @@ dotnet build scripts/prove/specs/Specs.csproj -c Release -o "$out" \
 Review any proposed preconditions against the callers and original input
 domain. Prove accepted contracts again with discovery off.
 
-## Ownership trial
+## Ownership checks
 
-The test assembly declares the ownership markers locally. The library and
-its consumers need no additional dependency. Each positive case must prove
+The C# and F# examples use the public attributes from [lib/Ownership.cs](../../lib/Ownership.cs).
+See [Check ownership and borrowing](../../docs/how-to/memory/check-ownership.md).
+The host CI job checks both native integer widths. Each positive case must prove
 and each deliberate mistake must produce its specific ownership diagnostic.
 These checks cover moves, borrows and scope disposal. Bounds, exceptions
 and the allocator implementation require separate checks.
