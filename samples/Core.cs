@@ -389,11 +389,11 @@ public static class Program
         bool zero = true;
         for (int b = 0; b < size; b++)
             zero &= ByteOf(ref value, b) == 0;
-        scoped Span<byte> all;
-        // SAFETY: T is unmanaged and both spans stay within this method.
-        unsafe { all = MemoryMarshal.AsBytes(items); }
         for (int count = 0; count <= 40; count++)
         {
+            scoped Span<byte> all;
+            // SAFETY: items holds 42 unmanaged values and the view stays in this loop.
+            unsafe { all = MemoryMarshal.CreateSpan(ref Unsafe.As<T, byte>(ref items[0]), 42 * size); }
             for (int i = 0; i < all.Length; i++)
                 all[i] = 0xAB;
             Span<T> middle = items.Slice(1, count);
