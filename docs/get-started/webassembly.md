@@ -60,9 +60,9 @@ Most code runs as it does natively. These are the differences you meet first:
 - **One thread, and no [fibers](../concepts/glossary.html#fiber).** An `async` method can
   await a task that has finished. Waiting on one that hasn't, and the timers and channels
   that need fibers, don't work.
-- **A `throw` can't be caught in SDK 0.25.0.** A zero-mode program catches with
-  [`Catch.Run`](../concepts/glossary.html#catch.run), and on WebAssembly it can't yet: a
-  `throw` ends the program. [Not released yet](#not-released-yet) has the change.
+- **Catching a throw needs SDK 0.26.0 or later.** Use
+  [`Catch.Run`](../concepts/glossary.html#catch.run) on a host with standard
+  WebAssembly exception handling. See [Catching a throw](#catching-a-throw).
 - **`Console`, `In` and `[DllImport("libc")]`** go to WASI's C library, so a sample such as
   `Minimal`, which calls `puts`, works too.
 
@@ -72,10 +72,7 @@ module is compiled.
 
 Next: the same program [on DOS](dos.html).
 
-## Not released yet
-
-These work in an SDK built from the repository after 0.25.0, and are not in a released SDK
-yet.
+## WebAssembly features in SDK 0.26.0
 
 ### Debug a page in VS Code
 

@@ -76,11 +76,21 @@ jobs:
             sdk/test/fixtures/script
             sdk/test/fixtures/httpserver
             sdk/test/fixtures/httpserverfs
+            sdk/test/fixtures/authentication
+            sdk/test/fixtures/authenticationfs
+            sdk/test/fixtures/configuration
+            sdk/test/fixtures/configurationfs
+            sdk/test/fixtures/logging
+            sdk/test/fixtures/loggingfs
+            sdk/test/fixtures/sse
+            sdk/test/fixtures/websocket
+            sdk/test/fixtures/websocketclient
           persist-credentials: false
       - name: Restore and run the optional packages
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          export ZERO_CONFIG_TEST_Server__Port=3000 ZERO_CONFIG_TEST_Nested__Value=a=b
           fixtures=release-fixtures/sdk/test/fixtures
           # Releases before 0.23.0 have no optional packages.
           if [ "$(printf '%s\n' 0.23.0 "$VERSION" | sort -V | head -1)" = 0.23.0 ]; then
@@ -88,6 +98,9 @@ jobs:
             if [ -d "$fixtures/script" ]; then apps+=(script); fi
             if [ -d "$fixtures/pipelines" ]; then apps+=(pipelines); fi
             if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
+            for app in configuration configurationfs logging loggingfs authentication authenticationfs sse websocket websocketclient; do
+              if [ -d "$fixtures/$app" ]; then apps+=("$app"); fi
+            done
             for app in "${apps[@]}"; do
               cp -R "$fixtures/$app" "$app"
               sed -i.bak "s|@ZERO_SDK_VERSION@|$VERSION|g" "$app/$app".*proj

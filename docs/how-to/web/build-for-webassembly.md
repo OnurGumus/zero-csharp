@@ -81,7 +81,7 @@ with `WordCount.fsproj`. Copy the source next to the project file. For F#, keep 
 `Compile` item so the compiler sees the file.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -166,7 +166,7 @@ Most code runs as it does natively. The differences:
 | Pointers | 32 bits |
 | Threads | one; no fibers |
 | SIMD | `Vector128<T>` works at scalar speed; `TensorPrimitives` and the kernels use simd128 |
-| Catching a `throw` | not in SDK 0.25.0; see [Exceptions](#exceptions) |
+| Catching a `throw` | SDK 0.26.0 or later, see [Exceptions](#exceptions) |
 | Files | only the folders the runtime grants |
 | Network | HTTP with Fetch on pages; no sockets |
 | Starting programs | no |
@@ -200,13 +200,13 @@ modules by about 2% in all.
 
 <a id="exceptions"></a>
 
-**Exceptions.** In builds from this repository after SDK 0.25.0,
+**Exceptions.** From SDK 0.26.0,
 [`Catch.Run`](../errors/recover-from-errors.html) uses standard WebAssembly exception handling
 (`try_table`). On older Node versions you may need `--experimental-wasm-exnref`. The linker
 drops the helper and its private tag when unused. A managed `throw` returns to the nearest
 `Catch.Run`, skipping intermediate `finally` blocks and `using` disposals. Host exceptions
 and WebAssembly traps still escape. In SDK 0.25.0 a `throw` ends the program
-([Not released yet](../../get-started/webassembly.html#not-released-yet)).
+([Catching a throw](../../get-started/webassembly.html#catching-a-throw)).
 
 **Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
 the entry point returns. A callback into a running module would overwrite the caller's frames

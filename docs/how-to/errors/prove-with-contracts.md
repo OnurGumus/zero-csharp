@@ -575,8 +575,8 @@ Throwing the returned error again makes it visible to the caller.
 
 Run the proof for each target. What it covers:
 
-- On WebAssembly, SDK 0.25.0 and earlier end the program when the callback throws. The
-  repository build supports recovery on hosts with WebAssembly exception handling, and the
+- On WebAssembly, SDK 0.25.0 and earlier end the program when the callback throws. From
+  SDK 0.26.0, `Catch.Run` supports recovery on hosts with WebAssembly exception handling, and the
   prover reads this from the target's core library. Raw WebAssembly traps still escape.
 - On UEFI, possible processor faults are left unresolved.
 - The callback must be known and synchronous, and its state and result plain values.

@@ -110,7 +110,7 @@ an error from the generator, `INPUT001`, rather than broken code.
 The program references the generator's project as an analyzer and lists the files it should read:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

@@ -21,9 +21,7 @@ added later wins over the ones before it:
                                                               Server:Port is 4000
 ```
 
-The package is newer than SDK 0.25.0, the latest release.
-[In the zero-csharp repository](#in-the-zero-csharp-repository), below, says how to get it
-before the next one.
+Use `ZeroCSharp.Configuration` with SDK 0.26.0 or later.
 
 ## Read a port from four places
 
@@ -159,7 +157,7 @@ Two details for a program that mixes allocators:
 
 This section is for people with a clone of the repository.
 
-Until the package is released, build it with `sdk/pack.sh` and use the folder it writes,
+To test a local version, build it with `sdk/pack.sh` and use the folder it writes,
 `sdk/feed`, as a NuGet source.
 
 `sdk/test/run.sh configuration` builds and runs the C# and F# examples above. With the .NET

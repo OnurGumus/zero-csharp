@@ -35,7 +35,7 @@ runs it again.
 To build for the C64 every time, put the target in the project file instead:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>c64</ZeroTarget>

@@ -101,7 +101,7 @@ connection headers itself.
 
 ## Cookies and middleware
 
-For cookies and middleware, use the [server package built from this checkout](#in-the-zero-csharp-repository).
+For cookies and middleware, use `ZeroCSharp.HttpServer` 0.26.0 or later.
 
 An embedded widget can keep a different theme for each site that embeds it.
 Set a partitioned cookie (CHIPS) when the user chooses a theme. The browser
@@ -169,8 +169,8 @@ returns, the handler may have already sent the response.
 
 ## Protect a route
 
-Reference `ZeroCSharp.Authentication` at the same SDK version from the
-local feed. It includes the server dependency. Import
+With SDK 0.26.0 or later, reference `ZeroCSharp.Authentication` from NuGet
+at the same version as the SDK. It includes the server dependency. Import
 `Microsoft.AspNetCore.Authentication` and `System.Security.Claims`.
 
 The reports route below requires both the Admin role and a tenant claim.
@@ -317,8 +317,7 @@ that point.
 Use server-sent events (SSE) to push progress or notifications to a browser over one HTTP
 response. For two-way messages, see [WebSockets](#exchange-websocket-messages).
 
-Build `ZeroCSharp.HttpServer` from this checkout (see
-[In the zero-csharp repository](#in-the-zero-csharp-repository)). Import
+Use `ZeroCSharp.HttpServer` 0.26.0 or later. Import
 `System.Threading.Channels` and `System.Net.ServerSentEvents`. This example sends one named
 event and finishes. The channel belongs to this request:
 
@@ -396,8 +395,8 @@ Channel readers do this automatically.
 
 ## Exchange WebSocket messages
 
-For two-way communication over a single connection, use the server package built from this
-checkout (see [In the zero-csharp repository](#in-the-zero-csharp-repository)). Import
+For two-way communication over a single connection, use
+`ZeroCSharp.HttpServer` 0.26.0 or later. Import
 `System.Net.WebSockets` and register a GET route before starting the app. This endpoint echoes
 text and binary messages using one receive buffer, even when a message spans several frames:
 
@@ -625,8 +624,7 @@ For [authentication and route policies](#protect-a-route), add `ZeroCSharp.Authe
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - To use the server packages from a checkout, run `sdk/pack.sh` and use `sdk/feed/` as the
-  package source. The examples for cookies, middleware, authentication, server-sent events
-  and WebSockets need packages built this way.
+  package source.
 - Run `sdk/test/run.sh http_server authentication` to build and run the examples. The
   fixtures under `sdk/test/fixtures/` are `httpserver`, `httpserverfs`, `sse`, `websocket`,
   `authentication` and `authenticationfs`.

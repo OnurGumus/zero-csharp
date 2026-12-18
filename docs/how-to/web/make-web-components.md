@@ -39,7 +39,7 @@ next to the project. This example builds the C# board. The [F# counter](#custom-
 uses the same settings and needs SDK 0.25.0 or later to export its callbacks.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -409,7 +409,7 @@ public static int Main(string[] args)
 It is a project of its own, `prerender/Prerender.csproj`, built for the machine you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.25.0">
+<Project Sdk="ZeroCSharp.Sdk/0.26.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
