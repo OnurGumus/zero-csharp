@@ -9,7 +9,7 @@ namespace System.Numerics.Tensors
     // function (ScalarF) on single elements of strided tensors.
     internal static partial class TensorOperation
     {
-        public readonly struct Equals
+        public new readonly struct Equals
             : IBinaryOperation_Tensor_Scalar<float, bool>,
               IBinaryOperation_Tensor_Tensor<float, bool>
         {

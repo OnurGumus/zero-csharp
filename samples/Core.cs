@@ -389,10 +389,11 @@ public static class Program
         bool zero = true;
         for (int b = 0; b < size; b++)
             zero &= ByteOf(ref value, b) == 0;
+        scoped Span<byte> all;
+        // SAFETY: T is unmanaged and both spans stay within this method.
+        unsafe { all = MemoryMarshal.AsBytes(items); }
         for (int count = 0; count <= 40; count++)
         {
-            Span<byte> all;
-            unsafe { all = System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref Unsafe.As<T, byte>(ref items[0]), 42 * size); } // SAFETY: items has 42 of them
             for (int i = 0; i < all.Length; i++)
                 all[i] = 0xAB;
             Span<T> middle = items.Slice(1, count);
@@ -684,9 +685,11 @@ public static class Program
         var supported = new SupportedOSPlatformAttribute("linux");
         var unsupported = new UnsupportedOSPlatformAttribute("browser");
         var expected = new ConstantExpectedAttribute { Min = 1, Max = 16 };
+#pragma warning disable CA1416, CA1857 // Exercise the platform and constant attributes with runtime values.
         return supported.PlatformName == "linux" && unsupported.PlatformName == "browser"
             && expected.Min is int min && min == 1 && expected.Max is int max && max == 16
             && PlatformOnly.Twice(Opaque(3)) == 8 && new PlatformOnly { Value = 5 }.Value == 5;
+#pragma warning restore CA1416, CA1857
     }
 
     public static int Main()
@@ -953,9 +956,11 @@ public static class Program
         Check("SequenceEqual<T>", sevens.Slice(0, 3).SequenceEqual(threeSevens)
             && !sevens.Slice(8, 3).SequenceEqual(threeSevens) && !sevens.Slice(0, 2).SequenceEqual(threeSevens));
         Section("span copy and fill");
+#pragma warning disable CA1416, CA1857 // The native memory examples deliberately exercise both attributes.
 
         Check("Alloc, then Free", AllocatesAndFrees(Opaque(1000)));
         Check("AllocZeroed", AllocatesZeroed(Opaque(256))); // 2 KB of longs: the Uno R4 has 32 KB of RAM
+#pragma warning restore CA1416, CA1857
         Check("Alloc(0) is a valid pointer, Free(null) does nothing", AllocatesNothing());
         Check("Alloc(0, n) and AllocZeroed(n, 0) are valid pointers", AllocatesNoElements());
         Check("AllocZeroed zeroes a freed block's memory", ZeroesReusedMemory(Opaque(4096)));

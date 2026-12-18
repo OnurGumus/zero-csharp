@@ -420,7 +420,7 @@ namespace System.Globalization
                 {
                     // Korean: the syllable of its reading, a secondary step after.
                     int first = into.Count;
-                    Buffer jamo = default;
+                    scoped Buffer jamo = default;
                     jamo.Items = stackalloc int[4];
                     Decompose(syllable, ref jamo);
                     for (int k = 0; k < jamo.Count; k++)
@@ -482,7 +482,7 @@ namespace System.Globalization
         private void Collate(ReadOnlySpan<char> text, ref Elements into, ref Buffer lows, ref Buffer highs, bool track, CompareOptions options = CompareOptions.None)
         {
             bool numeric = (options & CompareOptions.NumericOrdering) != 0;
-            Buffer cps = default, starts = default, ends = default;
+            scoped Buffer cps = default, starts = default, ends = default;
             cps.Items = stackalloc int[64];
             if (track)
             {
@@ -763,7 +763,7 @@ namespace System.Globalization
         // just before the digits' (numbers sort before 0 and what sorts with
         // it), then its number of digits, then the digits. So numbers
         // compare by value, and digits of every script alike.
-        private void Number(Span<int> digits, ref Elements into)
+        private void Number(scoped Span<int> digits, ref Elements into)
         {
             ulong zero = Lead();
             for (int at = 0; at < digits.Length; )
@@ -783,7 +783,7 @@ namespace System.Globalization
         // zero's, with the common secondary and tertiary.
         private ulong Lead()
         {
-            Elements zero = default;
+            scoped Elements zero = default;
             zero.Items = stackalloc ulong[4];
             Single('0', ref zero);
             return ((ulong)(Primary(zero.Items[0]) - 1) << 32) | (4UL << 16) | (4UL << 8);
@@ -968,7 +968,7 @@ namespace System.Globalization
         internal override int Compare(ReadOnlySpan<char> a, ReadOnlySpan<char> b, CompareOptions options)
         {
             Load();
-            Elements x = default, y = default;
+            scoped Elements x = default, y = default;
             x.Items = stackalloc ulong[64];
             y.Items = stackalloc ulong[64];
             bool numeric = (options & CompareOptions.NumericOrdering) != 0;
@@ -1076,7 +1076,7 @@ namespace System.Globalization
         internal override int GetHashCode(ReadOnlySpan<char> text, CompareOptions options)
         {
             Load();
-            Elements x = default;
+            scoped Elements x = default;
             x.Items = stackalloc ulong[64];
             Collate(text, ref x, options);
             Span<ulong> xs = x.Items.Slice(0, x.Count);
@@ -1148,10 +1148,10 @@ namespace System.Globalization
         internal override int Find(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options, Search search, out int matchLength)
         {
             Load();
-            Elements v = default, s = default;
+            scoped Elements v = default, s = default;
             v.Items = stackalloc ulong[32];
             s.Items = stackalloc ulong[64];
-            Buffer lows = default, highs = default, none = default;
+            scoped Buffer lows = default, highs = default;
             lows.Items = stackalloc int[64];
             highs.Items = stackalloc int[64];
             Collate(value, ref v, options);
@@ -1292,7 +1292,7 @@ namespace System.Globalization
         // Whether all of the text's elements are completely ignorable.
         private bool Ignorable(ReadOnlySpan<char> text)
         {
-            Elements e = default;
+            scoped Elements e = default;
             e.Items = stackalloc ulong[32];
             Collate(text, ref e);
             for (int i = 0; i < e.Count; i++)
