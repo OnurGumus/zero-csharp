@@ -151,18 +151,16 @@ namespace System.Runtime
         }
 
         // .NET's EETypeElementType for System.Array, a multi-dimensional
-        // array, a one-dimensional one, and a byref, pointer and function
-        // pointer.
+        // array and a one-dimensional one.
         private const int SystemArrayKind = 0x16;
         private const int ArrayKind = 0x17;
         private const int SzArrayKind = 0x18;
-        private const int ByRefKind = 0x19;
 
         // A type an object can be, or an element of an array of references:
         // not a struct, a pointer or a byref.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool IsReference(MethodTable* type)
-            => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
+            => !IsValueType(type) && !type->IsByRefOrPointer;
 
         // Contravariance can lead back to the same conversion, e.g. when
         // C implements I<I<C>> and I<object>. Reject only that search path.

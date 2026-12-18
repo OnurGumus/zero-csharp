@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace System
 {
@@ -42,7 +43,6 @@ namespace System
         internal abstract void SetItem(int index, object? value);
         internal abstract int IndexOfItem(object? value);
         internal abstract void ClearItems();
-        internal abstract void ReverseItems(int index, int length);
         internal abstract void CopyItemsTo(Array destination, int index);
 
         /// <summary>Reverses the elements in place.</summary>
@@ -67,7 +67,7 @@ namespace System
         {
             if (array == null)
                 throw new ArgumentNullException(nameof(array));
-            array.ReverseItems(0, array.Length);
+            ReverseBytes(array, 0, array.Length);
         }
 
         /// <summary>Reverses length elements starting at index.</summary>
@@ -76,7 +76,7 @@ namespace System
             if (array == null)
                 throw new ArgumentNullException(nameof(array));
             CheckReverseRange(array.Length, index, length);
-            array.ReverseItems(index, length);
+            ReverseBytes(array, index, length);
         }
 
         private static void CheckReverseRange(int arrayLength, int index, int length)
@@ -89,17 +89,60 @@ namespace System
                 throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
         }
 
-        // Only the untyped overloads need virtual dispatch. Both paths
-        // swap elements through their actual storage without boxing.
-        internal static void ReverseRange<T>(T[] array, int index, int length)
+        private static void ReverseRange<T>(T[] array, int index, int length)
+        {
+            // A read-only view accepts covariant arrays. Writing through the
+            // reference is safe here because both values came from this array.
+            ref T data = ref MemoryMarshal.GetReference(new ReadOnlySpan<T>(array));
+            SwapEnds(ref data, index, length);
+        }
+
+        private static void SwapEnds<T>(ref T data, int index, int length)
         {
             for (int i = index, j = index + length - 1; i < j; i++, j--)
             {
-                T item = array[i];
-                array[i] = array[j];
-                array[j] = item;
+                ref T left = ref Unsafe.Add(ref data, i);
+                ref T right = ref Unsafe.Add(ref data, j);
+                T item = left;
+                left = right;
+                right = item;
             }
         }
+
+        // Dispatch by element size. Virtual dispatch through Array<T>
+        // would root a reversal for every array type and exclude pointer arrays.
+        private static unsafe void ReverseBytes(Array array, int index, int length)
+        {
+            if (length < 2)
+                return;
+            if (array.m_pEEType->ElementType->IsByRefOrPointer)
+                throw new NotSupportedException("Specified type is not supported");
+
+            nuint size = array.m_pEEType->ComponentSize;
+            // Keep reference reads and writes pointer-sized.
+            if (size == (nuint)sizeof(nint))
+            {
+                SwapEnds(ref Unsafe.As<byte, nint>(ref array.Data), index, length);
+                return;
+            }
+            byte* left = (byte*)Unsafe.AsPointer(ref array.Data) + (nuint)(uint)index * size;
+            byte* right = left + (nuint)(uint)(length - 1) * size;
+            while (left < right)
+            {
+                for (nuint i = 0; i < size; i++)
+                {
+                    byte item = left[i];
+                    left[i] = right[i];
+                    right[i] = item;
+                }
+                left += size;
+                right -= size;
+            }
+        }
+
+        // The length is padded to pointer size, as in GetArrayDataReference.
+        private unsafe ref byte Data =>
+            ref Unsafe.AddByteOffset(ref Unsafe.As<RawData>(this).Data, (nint)sizeof(nint));
 
         /// <summary>Sets every element to its default value (0, false, null).</summary>
         public static void Clear(Array array)
@@ -130,10 +173,7 @@ namespace System
             unsafe
             {
                 nuint size = array.m_pEEType->ComponentSize;
-                // The data starts after the method table and the length,
-                // padded to pointer size (MemoryMarshal.GetArrayDataReference).
-                ref byte data = ref Unsafe.AddByteOffset(ref Unsafe.As<RawData>(array).Data, (nint)sizeof(nint));
-                SpanHelpers.ClearWithoutReferences(ref Unsafe.AddByteOffset(ref data, (nint)((nuint)(uint)index * size)),
+                SpanHelpers.ClearWithoutReferences(ref Unsafe.AddByteOffset(ref array.Data, (nint)((nuint)(uint)index * size)),
                     (nuint)(uint)length * size);
             }
         }
@@ -188,8 +228,6 @@ namespace System
                     return i;
             return -1;
         }
-
-        internal override void ReverseItems(int index, int length) => ReverseRange(Items, index, length);
 
         internal override void ClearItems() => ArrayTypeCheck.Own(Items, 0, Length).Clear();
 

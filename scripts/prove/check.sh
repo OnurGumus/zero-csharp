@@ -13,6 +13,7 @@
 #         PROVE_TIMEOUT   seconds Z3 gets per question (default 300; out of
 #                        time counts as a failure)
 #         DOTNET_PROVE_DLL  use a local build instead of the NuGet tool
+#         DOTNET_PROVE      DotNetProve 0.1.8 executable for MustThrow
 #         Z3                override the bundled solver
 # Needs:  .NET SDK with C# 15 and F# support (CI uses .NET 11).
 set -euo pipefail
@@ -73,6 +74,23 @@ prove() {
     # Supply only the target's assemblies. The CLI can then use its bundled Z3.
     PROVE_ONLY="$spec" PROVE_WIDTHS="$widths" "${prover[@]}" --no-neighbours "$@"
 }
+
+# The manifest tool silently omits MustThrow. Require a positive verdict
+# for each requested width even if the newer tool exits successfully.
+must_throw="ClearRejectsNull ReverseRejectsNull ReverseTypedRejectsNull"
+prove_throws() {
+    local name=$1 width
+    "${DOTNET_PROVE:-$HOME/.dotnet/tools/dotnet-prove}" "$out/Specs.dll" --no-neighbours \
+        --corelib "$out/System.Private.CoreLib.dll" --widths "$widths" --only "$name" \
+        --report text > "$work/throws.txt" || status=1
+    cat "$work/throws.txt"
+    for width in ${widths//,/ }; do
+        if ! grep -Fq "ok   $name (nint $width): proved" "$work/throws.txt"; then
+            echo "FAIL $name: missing proof at $width bits"
+            status=1
+        fi
+    done
+}
 # Compile the SDK reader against the full library, separate from the
 # partial Arena definition used to prove allocation bounds. Select each
 # method explicitly so a missing [NoEscape] cannot silently drop a check.
@@ -119,7 +137,14 @@ while read -r variant defines widths; do
         || { cat "$work/specs.log"; exit 2; }
     echo "== zerocore for $variant${defines:+ ($defines)}"
     ran=$((ran + 1))
-    prove "$widths" --corelib "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
+    if [[ -n "$spec" && " $must_throw " == *" $spec "* ]]; then
+        prove_throws "$spec"
+    else
+        prove "$widths" --corelib "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
+        if [[ "$variant" == host && -z "$spec" ]]; then
+            for name in $must_throw; do prove_throws "$name"; done
+        fi
+    fi
 done <<'VARIANTS'
 host - 32,64
 llp64 LLP64 64

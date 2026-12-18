@@ -26,6 +26,7 @@ namespace Internal.Runtime
         private const int ElementTypeShift = 26;
         private const uint ElementTypeNullable = 0x12;
         private const uint ElementTypeInterface = 0x15;
+        private const uint ElementTypeByRef = 0x19;
         private const uint ValueTypePaddingMask = 0x00E0; // in the low 16 bits, for types without a component size
         private const int ValueTypePaddingShift = 5;
         private const uint HasComponentSizeFlag = 0x80000000;
@@ -60,6 +61,9 @@ namespace Internal.Runtime
         // For an enum, its underlying type's: 4 sbyte, 5 byte, 6 short,
         // 7 ushort, 8 int, 9 uint, 10 long, 11 ulong (.NET's EETypeElementType).
         internal uint ElementTypeKind => (_flags & ElementTypeMask) >> ElementTypeShift;
+
+        // EETypeElementType ends with byref, pointer and function pointer.
+        internal bool IsByRefOrPointer => ElementTypeKind >= ElementTypeByRef;
 
         internal bool IsNullable => !IsParameterized && ((_flags & ElementTypeMask) >> ElementTypeShift) == ElementTypeNullable;
 
