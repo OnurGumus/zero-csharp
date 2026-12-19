@@ -205,8 +205,8 @@ namespace System
             get => sizeof(nint);
         }
 
-        public static nint MaxValue => sizeof(nint) == 8 ? (nint)long.MaxValue : (nint)int.MaxValue;
-        public static nint MinValue => sizeof(nint) == 8 ? (nint)long.MinValue : (nint)int.MinValue;
+        public static nint MaxValue => sizeof(nint) == 8 ? unchecked((nint)long.MaxValue) : (nint)int.MaxValue;
+        public static nint MinValue => sizeof(nint) == 8 ? unchecked((nint)long.MinValue) : (nint)int.MinValue;
 
         public static nint Min(nint x, nint y) => x <= y ? x : y;
         public static nint Max(nint x, nint y) => x >= y ? x : y;
@@ -271,7 +271,9 @@ namespace System
         public const float Pi = 3.14159265f;
         public const float Tau = 6.28318531f;
 
+#pragma warning disable CS1718 // Only NaN compares unequal to itself.
         public static bool IsNaN(float f) => f != f;
+#pragma warning restore CS1718
         public static bool IsInfinity(float f) => (Bits(f) & 0x7FFFFFFF) == 0x7F800000;
         public static bool IsPositiveInfinity(float f) => f == PositiveInfinity;
         public static bool IsNegativeInfinity(float f) => f == NegativeInfinity;
@@ -282,7 +284,7 @@ namespace System
 
         private static uint Bits(float f) => *(uint*)&f;
 
-        public bool Equals(float other) => (float)this == other || ((float)this != (float)this && other != other);
+        public bool Equals(float other) => (float)this == other || (IsNaN(this) && IsNaN(other));
 
         // As in .NET: NaN goes before every number and equals itself.
 
@@ -298,7 +300,7 @@ namespace System
 
             if (value == other) return 0;
 
-            if (value != value) return other != other ? 0 : -1;
+            if (IsNaN(value)) return IsNaN(other) ? 0 : -1;
 
             return 1;
 
@@ -343,7 +345,9 @@ namespace System
         public const double Pi = 3.14159265358979323846;
         public const double Tau = 6.283185307179586476925;
 
+#pragma warning disable CS1718 // Only NaN compares unequal to itself.
         public static bool IsNaN(double d) => d != d;
+#pragma warning restore CS1718
         public static bool IsInfinity(double d) => (Bits(d) & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000;
         public static bool IsPositiveInfinity(double d) => d == PositiveInfinity;
         public static bool IsNegativeInfinity(double d) => d == NegativeInfinity;
@@ -354,7 +358,7 @@ namespace System
 
         private static ulong Bits(double d) => *(ulong*)&d;
 
-        public bool Equals(double other) => (double)this == other || ((double)this != (double)this && other != other);
+        public bool Equals(double other) => (double)this == other || (IsNaN(this) && IsNaN(other));
 
         // As in .NET: NaN goes before every number and equals itself.
 
@@ -370,7 +374,7 @@ namespace System
 
             if (value == other) return 0;
 
-            if (value != value) return other != other ? 0 : -1;
+            if (IsNaN(value)) return IsNaN(other) ? 0 : -1;
 
             return 1;
 

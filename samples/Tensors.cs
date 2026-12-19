@@ -52,7 +52,7 @@ public static class Program
 
     // Bit for bit: -0 differs from 0, and NaN equals NaN.
     static bool Same(float a, float b) =>
-        BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b) || (a != a && b != b);
+        BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b) || (float.IsNaN(a) && float.IsNaN(b));
 
     // n values, not all simple: i * 0.37 - 5, with a NaN-free spread of signs.
     static float[] Values(int n, float scale)

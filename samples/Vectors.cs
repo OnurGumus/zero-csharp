@@ -169,7 +169,9 @@ public static class Program
         S("GreaterThanAny", Vector128.GreaterThanAny(x, y));
         S("GreaterThanOrEqualAll", Vector128.GreaterThanOrEqualAll(x, y));
         S("GreaterThanOrEqualAny", Vector128.GreaterThanOrEqualAny(x, y));
+#pragma warning disable CS1718 // Test the equality operator with identical operands.
         S("x == x", x == x);
+#pragma warning restore CS1718
         S("x == y", x == y);
         S("x != y", x != y);
         S("x.Equals(y)", x.Equals(y));
@@ -426,7 +428,9 @@ public static class Program
         P("Abs(+0 -0)", Vector128.Abs(a));
         P("Equals(+0 -0, -0 +0)", Vector128.Equals(a, b).AsInt64());
         S("+0 -0 == -0 +0", a == b);
+#pragma warning disable CS1718 // Test the equality operator with identical operands.
         S("NaN 1 == NaN 1", c == c);
+#pragma warning restore CS1718
         S("NaN 1 .Equals NaN 1", c.Equals(c));
         S("ExtractMostSignificantBits(+0 -0)", Vector128.ExtractMostSignificantBits(a).ToString());
         var f = Vector128.Create(0.0f, -0.0f, float.NaN, -1f);

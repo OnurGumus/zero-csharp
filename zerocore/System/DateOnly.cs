@@ -157,7 +157,7 @@ namespace System
         // (long)value as .NET 9 converts it: NaN is 0, and past the range the
         // nearest end.
         private static long Saturate(double value)
-            => value != value ? 0 : value >= 9.2233720368547758E18 ? long.MaxValue : value <= -9.2233720368547758E18 ? long.MinValue : (long)value;
+            => double.IsNaN(value) ? 0 : value >= 9.2233720368547758E18 ? long.MaxValue : value <= -9.2233720368547758E18 ? long.MinValue : (long)value;
 
         // Whether the time is in [start, end), going past midnight when end
         // is before start.

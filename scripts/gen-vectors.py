@@ -126,7 +126,7 @@ def gen_scalar():
     for t in TYPES:
         kw = t[0]
         if t[4]:
-            br.append((kw, f"{{ {kw} a = From<{kw}>(left), b = From<{kw}>(right); return a == b || (a != a && b != b); }}"))
+            br.append((kw, f"{{ {kw} a = From<{kw}>(left), b = From<{kw}>(right); return a == b || ({kw}.IsNaN(a) && {kw}.IsNaN(b)); }}"))
         else:
             br.append((kw, f"return From<{kw}>(left) == From<{kw}>(right);"))
     out.append(scalar_method("bool ObjectEquals(T left, T right)", br))
@@ -228,16 +228,16 @@ namespace System.Runtime.Intrinsics
     internal static class VectorMath
     {{
         public static int ToInt32(float x)
-            => x != x ? 0 : x <= -2147483648f ? int.MinValue : x >= 2147483648f ? int.MaxValue : (int)x;
+            => float.IsNaN(x) ? 0 : x <= -2147483648f ? int.MinValue : x >= 2147483648f ? int.MaxValue : (int)x;
 
         public static uint ToUInt32(float x)
-            => x != x || x <= 0 ? 0 : x >= 4294967296f ? uint.MaxValue : (uint)x;
+            => float.IsNaN(x) || x <= 0 ? 0 : x >= 4294967296f ? uint.MaxValue : (uint)x;
 
         public static long ToInt64(double x)
-            => x != x ? 0 : x <= -9223372036854775808.0 ? long.MinValue : x >= 9223372036854775808.0 ? long.MaxValue : (long)x;
+            => double.IsNaN(x) ? 0 : x <= -9223372036854775808.0 ? long.MinValue : x >= 9223372036854775808.0 ? long.MaxValue : (long)x;
 
         public static ulong ToUInt64(double x)
-            => x != x || x <= 0 ? 0 : x >= 18446744073709551616.0 ? ulong.MaxValue : (ulong)x;
+            => double.IsNaN(x) || x <= 0 ? 0 : x >= 18446744073709551616.0 ? ulong.MaxValue : (ulong)x;
     }}
 }}
 """
@@ -456,7 +456,7 @@ def gen_struct(v):
             return true;
         }}""")
 
-    o.append(f"""        public override bool Equals(object obj) => obj is {g} other && Equals(other);
+    o.append(f"""        public override bool Equals(object? obj) => obj is {g} other && Equals(other);
 
         public override int GetHashCode()
         {{
@@ -1046,6 +1046,7 @@ def gen_static(v):
 
 def gen_vector(v):
     return HEADER + f"""
+#nullable enable annotations
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;

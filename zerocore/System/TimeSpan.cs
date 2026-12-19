@@ -103,14 +103,14 @@ namespace System
 
         private static TimeSpan Interval(double value, double scale)
         {
-            if (value != value)
+            if (double.IsNaN(value))
                 throw new ArgumentException("TimeSpan does not accept floating point Not-a-Number values.");
             return FromDoubleTicks(value * scale);
         }
 
         private static TimeSpan FromDoubleTicks(double ticks)
         {
-            if (ticks > long.MaxValue || ticks < long.MinValue || ticks != ticks)
+            if (ticks > long.MaxValue || ticks < long.MinValue || double.IsNaN(ticks))
                 throw new OverflowException(TooLong);
             return ticks >= long.MaxValue ? MaxValue : new TimeSpan((long)ticks);
         }
@@ -208,7 +208,7 @@ namespace System
 
         public static TimeSpan operator *(TimeSpan timeSpan, double factor)
         {
-            if (factor != factor)
+            if (double.IsNaN(factor))
                 throw new ArgumentException("TimeSpan does not accept floating point Not-a-Number values.", "factor");
             return FromDoubleTicks(Math.Round(timeSpan._ticks * factor));
         }
@@ -217,7 +217,7 @@ namespace System
 
         public static TimeSpan operator /(TimeSpan timeSpan, double divisor)
         {
-            if (divisor != divisor)
+            if (double.IsNaN(divisor))
                 throw new ArgumentException("TimeSpan does not accept floating point Not-a-Number values.", "divisor");
             return FromDoubleTicks(Math.Round(timeSpan._ticks / divisor));
         }

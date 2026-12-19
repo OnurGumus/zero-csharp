@@ -29,7 +29,7 @@ namespace System.Numerics.Tensors
                 return -1;
             float result = e.Current;
             nint index = 0;
-            for (nint i = 1; result == result && e.MoveNext(); i++)
+            for (nint i = 1; !float.IsNaN(result) && e.MoveNext(); i++)
             {
                 float next = TOp.Invoke(result, e.Current);
                 if (!next.Equals(result) || (next == 0 && float.IsNegative(next) != float.IsNegative(result)))

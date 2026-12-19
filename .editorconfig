@@ -1,0 +1,40 @@
+# Zero stores runtime records on the stack or in non-moving memory. These
+# files take pointers to them or to generic elements that may hold references.
+# Keep CS8500 active in applications, samples and the rest of the library.
+[lib/{Cancellation,Catch,CatchDefer,Fibers,FileAsync,Monitor,ProcessNative,SocketsAsync,Tasks,ThreadCompletion,ThreadTasks,Threads,Timers}.cs]
+dotnet_diagnostic.CS8500.severity = none
+
+[zerocore/Runtime/{Catch,Unsafe}.cs]
+dotnet_diagnostic.CS8500.severity = none
+
+[zerocore/System/{Collections/Generic/CollectionMemory,Environment,Lazy,String.Manipulation,Threading,Type}.cs]
+dotnet_diagnostic.CS8500.severity = none
+
+[zerocore/System/Numerics/Tensors/{ReadOnlyTensorSpan_1,TensorShape,TensorSpan_1}.cs]
+dotnet_diagnostic.CS8500.severity = none
+
+# Allocator scopes compare the installed callback address and context
+# with the ones they saved. See also dotnet/payload.editorconfig.
+[lib/{Arena,Catch,Fibers,Scratch,Sockets}.cs]
+dotnet_diagnostic.CS8909.severity = none
+
+[zerocore/System/Collections/Generic/CollectionMemory.cs]
+dotnet_diagnostic.CS8909.severity = none
+
+# Layout and shadow-stack tests need fields even when they stay zero.
+[samples/{Guards,Shared,SmallLayouts}.cs]
+dotnet_diagnostic.CS0649.severity = none
+
+# These programs read an unwritten s_never to keep the native compiler
+# from folding the very operations they test.
+[samples/Small{Equality,OutOfMemory,Script,Unaligned,Vectors}.cs]
+dotnet_diagnostic.CS0649.severity = none
+
+# The fixed buffer is used through its address.
+[samples/SmallArena.cs]
+dotnet_diagnostic.CS0169.severity = none
+
+# Each sample is an executable. Samples.csproj groups them as a library
+# for type checking, including this test of module initialization.
+[samples/ModuleInitializers.cs]
+dotnet_diagnostic.CA2255.severity = none

@@ -87,6 +87,7 @@ namespace System
         // As in .NET, a span has no value equality or hash: these throw. Here
         // so that F#'s span.Equals(x) and span.GetHashCode() are calls, not a
         // boxed span (invalid code the compiler can't compile).
+#pragma warning disable CS0809 // Spans deliberately reject boxed equality and hashing.
         [Obsolete("Equals() on Span will always throw an exception.")]
         public override bool Equals(object? obj) =>
             throw new NotSupportedException("Equals() on Span isn't supported.");
@@ -94,6 +95,7 @@ namespace System
         [Obsolete("GetHashCode() on Span will always throw an exception.")]
         public override int GetHashCode() =>
             throw new NotSupportedException("GetHashCode() on Span isn't supported.");
+#pragma warning restore CS0809
 
         public bool IsEmpty => _length == 0;
 
@@ -227,6 +229,7 @@ namespace System
         // As in .NET, a span has no value equality or hash: these throw. Here
         // so that F#'s span.Equals(x) and span.GetHashCode() are calls, not a
         // boxed span (invalid code the compiler can't compile).
+#pragma warning disable CS0809 // Spans deliberately reject boxed equality and hashing.
         [Obsolete("Equals() on ReadOnlySpan will always throw an exception.")]
         public override bool Equals(object? obj) =>
             throw new NotSupportedException("Equals() on ReadOnlySpan isn't supported.");
@@ -234,6 +237,7 @@ namespace System
         [Obsolete("GetHashCode() on ReadOnlySpan will always throw an exception.")]
         public override int GetHashCode() =>
             throw new NotSupportedException("GetHashCode() on ReadOnlySpan isn't supported.");
+#pragma warning restore CS0809
 
         public bool IsEmpty => _length == 0;
 

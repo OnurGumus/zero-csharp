@@ -91,7 +91,9 @@ public static class Program
 
         Vector128<float> f = Vector128.Create(F(1.5f), F(float.NaN), F(-3e9f), F(7));
         Check("convert saturates", Vector128.ConvertToInt32(f) == Vector128.Create(1, 0, int.MinValue, 7));
+#pragma warning disable CS1718 // Test the equality operator with identical operands.
         Check("NaN", !(f == f) && f.Equals(f));
+#pragma warning restore CS1718
         End("Vector128<float>");
 
         Vector256<int> w = Vector256.Create(a, b);

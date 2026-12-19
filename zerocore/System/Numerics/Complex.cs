@@ -154,7 +154,7 @@ namespace System.Numerics
             y = Math.Abs(y);
             if (double.IsInfinity(x) || double.IsInfinity(y))
                 return double.PositiveInfinity;
-            if (x != x || y != y)
+            if (double.IsNaN(x) || double.IsNaN(y))
                 return double.NaN;
             if (x < y)
             {

@@ -269,8 +269,8 @@ namespace System.Runtime.Intrinsics
             if (default(T) is ulong) return From<ulong>(left) == From<ulong>(right);
             if (default(T) is nint) return From<nint>(left) == From<nint>(right);
             if (default(T) is nuint) return From<nuint>(left) == From<nuint>(right);
-            if (default(T) is float) { float a = From<float>(left), b = From<float>(right); return a == b || (a != a && b != b); }
-            if (default(T) is double) { double a = From<double>(left), b = From<double>(right); return a == b || (a != a && b != b); }
+            if (default(T) is float) { float a = From<float>(left), b = From<float>(right); return a == b || (float.IsNaN(a) && float.IsNaN(b)); }
+            if (default(T) is double) { double a = From<double>(left), b = From<double>(right); return a == b || (double.IsNaN(a) && double.IsNaN(b)); }
             throw new NotSupportedException();
         }
 
@@ -443,15 +443,15 @@ namespace System.Runtime.Intrinsics
     internal static class VectorMath
     {
         public static int ToInt32(float x)
-            => x != x ? 0 : x <= -2147483648f ? int.MinValue : x >= 2147483648f ? int.MaxValue : (int)x;
+            => float.IsNaN(x) ? 0 : x <= -2147483648f ? int.MinValue : x >= 2147483648f ? int.MaxValue : (int)x;
 
         public static uint ToUInt32(float x)
-            => x != x || x <= 0 ? 0 : x >= 4294967296f ? uint.MaxValue : (uint)x;
+            => float.IsNaN(x) || x <= 0 ? 0 : x >= 4294967296f ? uint.MaxValue : (uint)x;
 
         public static long ToInt64(double x)
-            => x != x ? 0 : x <= -9223372036854775808.0 ? long.MinValue : x >= 9223372036854775808.0 ? long.MaxValue : (long)x;
+            => double.IsNaN(x) ? 0 : x <= -9223372036854775808.0 ? long.MinValue : x >= 9223372036854775808.0 ? long.MaxValue : (long)x;
 
         public static ulong ToUInt64(double x)
-            => x != x || x <= 0 ? 0 : x >= 18446744073709551616.0 ? ulong.MaxValue : (ulong)x;
+            => double.IsNaN(x) || x <= 0 ? 0 : x >= 18446744073709551616.0 ? ulong.MaxValue : (ulong)x;
     }
 }
