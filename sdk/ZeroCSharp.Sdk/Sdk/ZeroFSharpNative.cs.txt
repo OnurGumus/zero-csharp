@@ -2388,27 +2388,37 @@ public class ZeroFSharpNative : Task
             // The handler is the last argument. Follow a local only within its
             // basic block. At a join we cannot tell which address reached it.
             var locals = new Dictionary<int, int>();
-            int source = 0;
+            int source = 0, copiesBelow = 0;
             accepted.TryGetValue(m, out var trusted);
             bool Accepted(string call) => trusted != null && trusted.Contains(call);
             for (int n = 0; n < ops.Count; n++)
             {
                 int offset = ops[n][0], op = ops[n][1], token = ops[n][2];
                 int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
-                if (starts.Contains(offset)) { locals.Clear(); source = 0; }
+                if (starts.Contains(offset)) { locals.Clear(); source = copiesBelow = 0; }
+                // An inline assignment passes one copy to the call and stores
+                // another: ldftn; dup; stloc; call. Only track consecutive
+                // copies of the same value at the top of the stack.
+                if (op == 0x25) { copiesBelow++; continue; } // dup
+                if (op == 0x00 || op == 0xD3 || op == 0xE0) continue; // nop, conv.i/u
+                bool storeLocal = op >= 0x0A && op <= 0x0D || op == 0x13 || op == 0xFE0E;
+                if (storeLocal || op == 0x80 || op == 0x26) // stloc, stsfld, pop
+                {
+                    if (storeLocal) locals[op <= 0x0D ? op - 0x0A : token] = source;
+                    else if (op == 0x80 && table == Field && (Cell(Field, row, 0) & 0x20) != 0)
+                        RecordTarget(fieldTargets, token, source);
+                    if (copiesBelow > 0) copiesBelow--;
+                    else source = 0;
+                    continue;
+                }
                 int argument = source;
-                source = 0;
+                source = copiesBelow = 0;
                 if (op == 0xFE06 || op == 0x7E || op == 0x28) // ldftn, ldsfld, call
                     source = op == 0xFE06 ? token : -token;
                 else if (op == 0x16 || op == 0x14) source = nullPointer; // ldc.i4.0, ldnull
-                else if (op == 0x00 || op == 0xD3 || op == 0xE0) source = argument; // nop, conv.i/u
                 else if (op >= 0x06 && op <= 0x09 || op == 0x11 || op == 0xFE0C)
                     locals.TryGetValue(op <= 0x09 ? op - 0x06 : token, out source);
-                else if (op >= 0x0A && op <= 0x0D || op == 0x13 || op == 0xFE0E)
-                    locals[op <= 0x0D ? op - 0x0A : token] = argument;
                 else if (op == 0x12 || op == 0xFE0D) locals.Clear(); // ldloca
-                else if (op == 0x80 && table == Field && (Cell(Field, row, 0) & 0x20) != 0)
-                    RecordTarget(fieldTargets, token, argument);
                 else if (op == 0x2A)
                     RecordTarget(returnedTargets, (MethodDef << 24) | m, argument);
                 if ((op == 0x28 || op == 0x6F) && IsHandlerTaker(token))

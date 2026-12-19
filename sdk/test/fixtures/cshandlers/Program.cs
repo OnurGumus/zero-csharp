@@ -22,6 +22,9 @@ unsafe
     delegate* unmanaged<void> local = &Handlers.ViaLocal;
     Handlers.MarkedFine(1);
     Board.StartTicks(1000, local);
+    delegate* unmanaged<void> saved;
+    Board.StartTicks(1000, saved = &Handlers.ViaAssignment);
+    Board.StartTicks(500, saved);
     Board.StartTicks(1000, Handlers.Callback);
     Board.StartTicks(1000, Handlers.GetCallback());
     Handlers.Attach(local);
@@ -78,6 +81,13 @@ static class Handlers
 
     // An exception is constructed before control reaches the throw.
     [NoAlloc] public static int MarkedThrows(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x), "bad " + x.ToString()); // warns
+
+    [UnmanagedCallersOnly]
+    public static void ViaAssignment()
+    {
+        s_last = new int[5]; // warns
+        lock (s_gate) s_ticks++; // warns
+    }
 
     [UnmanagedCallersOnly, NoAlloc]
     public static void ViaLocal()
