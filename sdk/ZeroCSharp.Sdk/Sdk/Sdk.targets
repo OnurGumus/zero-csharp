@@ -1797,6 +1797,8 @@
            Uno R4's for QEMU. -->
       <ZeroNativeFile Include="$(OutDir)pico2/$(AssemblyName).uf2;$(OutDir)pico2/$(AssemblyName).elf;$(OutDir)pico2/qemu/$(AssemblyName).elf;$(OutDir)r4/$(AssemblyName).elf" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native*.args" />
+      <!-- Keep each target's ZERO024 explanation through IncrementalClean. -->
+      <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native.*.map.xml.log" />
       <!-- The project's own C and assembly (ZeroNativeSource): what each
            target's sources included, and the objects clang made for those
            bflat links, with their list and options. -->

@@ -5606,6 +5606,12 @@ test_fsharp_tables() {
         out=$("$(exe "$dir/bin/$config/$TFM/fstables")" | tr -d '\r\n')
         if [ "$out" != "table: 32640" ]; then fail "$name" "printed: $out"; return; fi
     done
+    # Building another target must leave the first target's ILC log intact.
+    local other=linux-arm64
+    if [ "$HOST_RID" = linux-arm64 ]; then other=linux-x64; fi
+    if ! run_in "$dir" fstables-other build -c Release -p:TableEffect=true -p:ZeroTarget="$other"; then
+        fail "$name" "$other build failed"; return
+    fi
     if ! run_in "$dir" fstables-again build -c Release -p:TableEffect=true; then fail "$name" "incremental build failed"; return; fi
     if ! grep -q 'warning ZERO024: Program.table.*ILC stopped at' "$LOG"; then fail "$name" "no incremental ILC reason"; return; fi
     if ! run_in "$dir" fstables-realsig build -c Release -p:TableEffect=true -p:RealSig=true ||
