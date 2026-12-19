@@ -1,6 +1,7 @@
 // Catch.Run inside an interrupt, on the Pico 2 and the Uno R4. Blink
 // checks the other direction: a throw must not reach Main's Catch.Run.
 using System;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Hardware;
@@ -24,6 +25,16 @@ public static class Program
     // Make the delegates before enabling interrupts. Even the first Run
     // happens inside a handler, where malloc may already be busy.
     static readonly Action Bounds = () => s_values[s_index]++;
+    // Simulate core 0 changing its allocator during a core 1 callback.
+    // Main initialized the key. With no allocator installed, the context
+    // is just a marker and is never dereferenced. Neither Lazy nor the
+    // public catch may put the old setting back after the failed check.
+    static readonly Lazy<int> s_lazy = new(() =>
+    {
+        unsafe { ObjectAllocator.Set(null, (void*)1); }
+        return s_values[s_index];
+    });
+    static readonly Action ReadLazy = () => _ = s_lazy.Value;
     static readonly Action Null = () => s_missing![0]++;
     static readonly Action ThrowNull = () => throw null!;
     static readonly Action Register = () => RegisterIndex.Offset(s_index, 0, 3, 4);
@@ -42,6 +53,7 @@ public static class Program
         if (bounds is not IndexOutOfRangeException) return "array bounds";
         if (s_first != null && s_first != bounds) return "exception reuse";
         s_first = bounds;
+        if (Catch.Run(ReadLazy) != bounds) return "internal mark with public catch";
         Exception? missing = Catch.Run(Null);
         if (missing is not NullReferenceException) return "null";
         if (Catch.Run(ThrowNull) != missing) return "throw null";
@@ -67,16 +79,38 @@ public static class Program
         Interlocked.Increment(ref s_calls);
     }
 
-    public static int Main()
+    [UnmanagedCallersOnly]
+    static void WithoutPublicCatch() => ReadLazy();
+
+    public static int Main(string[] args)
     {
         // Force the field initializers to run before enabling the line.
         s_index = s_values.Length;
+        // Different from the setting captured when the Lazy was made.
+        unsafe { ObjectAllocator.Set(null, (void*)2); }
+        if (args.Length != 0 && args[0] == "lazy")
+        {
+            // Only Lazy's internal mark is on the handler's chain.
+            Catch.Run(static () =>
+            {
+                unsafe { Interrupts.Attach(Line.Test, &WithoutPublicCatch); }
+                Interrupts.SetPending(Line.Test);
+            });
+            return 1;
+        }
         unsafe { Interrupts.Attach(Line.Test, &OnInterrupt); }
         Interrupts.SetPending(Line.Test);
         for (int i = 0; i < 100000 && Volatile.Read(ref s_calls) == 0; i++) { }
         Interrupts.Detach(Line.Test);
         if (Volatile.Read(ref s_calls) != 1)
             return 1;
+
+        unsafe
+        {
+            ObjectAllocator.Get(out _, out void* context);
+            if (context != (void*)1) s_failure ??= "restored another core's allocator";
+            ObjectAllocator.Set(null, null);
+        }
 
         // The second handler must leave the interrupted mark usable.
         Exception? outer = Catch.Run(static () =>

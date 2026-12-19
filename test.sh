@@ -1055,8 +1055,10 @@ run_all() {
     fi
 
     # Only programs using both interrupts and Catch.Run need the slots.
+    # Attaching a handler alone must not retain the block of catch hooks.
     if [[ " ${samples[*]} " == *" InterruptCatches "* ]]; then
         if awk '
+            /Runtime_CatchFrames("|$|_Oom)/ && FILENAME ~ /\/Interrupts\// { unexpected = 1 }
             /CatchFrames_InterruptErrors/ {
                 if (FILENAME ~ /\/InterruptCatches\//) found = 1
                 else unexpected = 1
@@ -1065,8 +1067,39 @@ run_all() {
         ' "bin/$target/obj/"{InterruptCatches,SmallCatches,Interrupts}/data.s; then
             echo "ok   interrupt exceptions only with handlers and Catch.Run"
         else
-            echo "FAIL unexpected interrupt exception storage (see bin/$target/obj/*/data.s)"
+            echo "FAIL unexpected catch storage (see bin/$target/obj/*/data.s)"
             failures=$((failures + 1))
+        fi
+
+        # A plain store of s_throw can be paired with an earlier store,
+        # letting a handler skip setup before s_fail is ready.
+        ir=bin/$target/obj/InterruptCatches
+        if awk '
+            /^define .*CatchFrames__Run\(/ { run = 1 }
+            /^}/ { run = 0 }
+            run && /load atomic volatile i32, ptr .* acquire/ { readHook = 1 }
+            run && /store .*CatchFrames__Fail / { fail = 1 }
+            run && /store atomic volatile i32 .*CatchFrames__Throw .* release/ {
+                published = readHook && fail
+            }
+            END { exit !published }
+        ' "$ir"/*.ll; then
+            echo "ok   Catch.Run publishes the hooks with release/acquire"
+        else
+            echo "FAIL Catch.Run hook ordering (see $ir/*.ll)"
+            failures=$((failures + 1))
+        fi
+
+        # Lazy has an internal mark, but no public catch in this handler.
+        # Building an unhandled-exception message here would call malloc.
+        status=0
+        out=$("${run[@]}" InterruptCatches lazy < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"IndexOutOfRangeException"* ]] || [[ "$out" == *"Unhandled exception"* ]]; then
+            echo "FAIL InterruptCatches lazy: expected FailFast (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   InterruptCatches lazy (internal mark alone cannot catch)"
         fi
     fi
 

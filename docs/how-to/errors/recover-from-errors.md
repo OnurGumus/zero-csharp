@@ -836,6 +836,11 @@ and in `ParamName`.
   without the parameter name. Outside a handler the usual messages still apply.
 
   Create the callback delegate before enabling interrupts. `throw new ...` still allocates.
+  Keep allocator scopes, heap guards and scratch buffers outside the handler. A handler's
+  `Catch.Run` leaves those settings alone because the other core can be using them.
+  If a `Lazy<T>` factory can fail a check, put the read of `Value` inside the handler's
+  `Catch.Run` too. The factory's internal cleanup cannot catch the failure for you.
+
   [InterruptCatches](https://github.com/OnurGumus/zero-csharp/blob/master/samples/InterruptCatches.cs)
   checks both a timer and an interrupt line.
 - **WebAssembly traps**, such as an out-of-bounds linear memory access, still escape the module.

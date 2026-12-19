@@ -50,6 +50,13 @@ namespace System.Collections.Generic
         // Until Dispose, this thread's objects come from here.
         internal Scope Enter()
         {
+#if WASM && INTERRUPTS
+            // An interrupt can run a Lazy factory, but cannot allocate.
+            // Its core may share the main program's allocator while that
+            // program changes it. Never switch or restore it here.
+            if (System.Runtime.CatchFrames.InInterrupt)
+                return default;
+#endif
             System.Runtime.ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocate, out void* context);
             if (allocate == _allocate && context == _context)
                 return default;

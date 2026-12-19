@@ -112,12 +112,25 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Run(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
+#if WASM && INTERRUPTS
+            // A handler can interrupt the first Run between any two stores.
+            // Publish the last hook with release ordering. A second caller
+            // either sees all the hooks or installs the same values itself,
+            // never waiting for the code it interrupted.
+            fixed (delegate*<object, void>* hook = &s_throw)
+            {
+                if (System.Threading.Volatile.Read(ref *(nint*)hook) == 0)
+                {
+                    s_outOfMemory = &ThrowOutOfMemory;
+                    s_swap = &Swap;
+                    s_fail = &Fail;
+                    System.Threading.Volatile.Write(ref *(nint*)hook,
+                        (nint)(delegate*<object, void>)&Throw);
+                }
+            }
+#else
             if (s_throw == null)
             {
-#if WASM && INTERRUPTS
-                // Even the first Run can be in an interrupt.
-                s_outOfMemory = &ThrowOutOfMemory;
-#else
                 // Straight from calloc, whatever allocator is set, with no
                 // constructor to run: a few bytes of code, where `new` under
                 // Lasting() cost a C64 800. Without memory even for that,
@@ -141,7 +154,6 @@ namespace System.Runtime
                 }
                 if (s_outOfMemoryException != 0)
                     s_outOfMemory = &ThrowOutOfMemory;
-#endif
                 s_swap = &Swap;
                 s_fail = &Fail;
 #if !WASM
@@ -155,6 +167,7 @@ namespace System.Runtime
 #endif
                 s_throw = &Throw;
             }
+#endif
             RunInner(frame, body, argument);
         }
 
@@ -234,11 +247,14 @@ namespace System.Runtime
                 return;
 #if WASM && INTERRUPTS
             // Explicit throw null needs the same treatment as a null check.
-            frame->Exception = exception as Exception ?? (s_hasInterrupts && InHandler()
-                ? InterruptException(RuntimeFailure.NullReference) : new NullReferenceException());
-#else
-            frame->Exception = exception as Exception ?? new NullReferenceException();
+            if (exception == null && InInterrupt)
+            {
+                if (!HasPublicMark(frame))
+                    return; // RhpThrowEx has a fixed message for null.
+                exception = InterruptException(RuntimeFailure.NullReference);
+            }
 #endif
+            frame->Exception = exception as Exception ?? new NullReferenceException();
 #if !WASM
             if (ExceptionTrace.Supported)
             {
@@ -294,12 +310,37 @@ namespace System.Runtime
         internal static void PrepareInterrupts()
         {
 #if WASM && INTERRUPTS
-            s_hasInterrupts = true;
+            InterruptSupport.Enabled = true;
 #endif
         }
 
+        internal static bool InInterrupt
+        {
+            get
+            {
 #if WASM && INTERRUPTS
-        private static bool s_hasInterrupts;
+                return InterruptSupport.Enabled && InHandler();
+#else
+                return false;
+#endif
+            }
+        }
+
+#if WASM && INTERRUPTS
+        // ILC groups a type's statics. An interrupt-only program must
+        // not keep the catch hooks just because it sets this switch.
+        private static class InterruptSupport { internal static bool Enabled; }
+
+        // Lazy and collections use internal marks to repair their own
+        // state and rethrow. Without a public mark that rethrow would
+        // allocate the unhandled-exception message in the interrupt.
+        [NoAlloc, NoLock]
+        private static bool HasPublicMark(CatchFrame* frame)
+        {
+            while (frame != null && frame->Inner)
+                frame = frame->Outer;
+            return frame != null;
+        }
 
         // Reserve one zeroed object per type in the image. The largest is
         // ArgumentOutOfRangeException: method table, message, inner exception,
@@ -365,7 +406,7 @@ namespace System.Runtime
             if (InHandler())
             {
 #if WASM && INTERRUPTS
-                if (s_hasInterrupts && t_innermost != null)
+                if (InterruptSupport.Enabled && HasPublicMark(t_innermost))
                     Throw(InterruptException(failure));
 #endif
                 return;
