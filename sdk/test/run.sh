@@ -313,7 +313,7 @@ test_payload_complete() {
     # start: a program's entry point; library: a native library's startup
     # (NativeLib=Shared); runtime: what both share.
     for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll ref/Zero.Reflection.dll dotnet/Zero.Reflection.dll \
-             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm}.txt \
+             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm,wasm}.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
@@ -4192,7 +4192,7 @@ test_statics_filled_on_first_use() {
     pass "$name"
 }
 
-# ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
+# ZERO027: an interrupt handler, or a method marked
 # [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
 # through lib/ (the package's no-alloc/*.txt), in programs for the Pico 2,
 # the host and Windows, and in a library built for the host. Each fixture line
@@ -4226,6 +4226,21 @@ test_handlers_that_allocate() {
     if ! grep -q "warning ZERO027: Handlers.CallsDelegate runs in an interrupt and calls code the check can't see" "$WORK/cshandlers.log"; then
         fail "$name" "a delegate's call isn't reported"; return
     fi
+    if ! grep -q 'ViaField runs in an interrupt and allocates: Handlers.Throws: new InvalidOperationException' "$WORK/cshandlers.log" ||
+       ! grep -q 'ViaLocal runs in an interrupt and allocates: new InvalidOperationException' "$WORK/cshandlers.log" ||
+       ! grep -q 'Attach passes an unresolved function pointer' "$WORK/cshandlers.log"; then
+        fail "$name" "indirect handlers or their exception allocations were missed"; return
+    fi
+    if ! grep -q 'ArenaList.Get on first use' "$WORK/csnoalloc.log" ||
+       ! grep -q 'MemoryExtensions.Sort on first use' "$WORK/csnoalloc.log" ||
+       ! grep -q 'Dict.TryGet on first use' "$WORK/csnoalloc.log" ||
+       ! grep -q 'Program.Average assumes successful checks' "$WORK/csnoalloc.log"; then
+        fail "$name" "first-use costs or implicit checks were missed"; return
+    fi
+    if ! run_in "$WORK/cshandlershost" cshandlershost-wasm build -p:ZeroBuildsNative=false -p:ZeroTarget=wasm ||
+       ! grep -q 'warning ZERO027: Program.Formats' "$LOG" || grep -q 'warning ZERO027: Program.Allocate' "$LOG"; then
+        fail "$name" "WebAssembly must use its own allocator summary"; return
+    fi
     # Checked once per target: the same project built for the Pico 2 after
     # the host (obj/ shared, the IL unchanged) is checked again, against
     # the microcontrollers' summary.
@@ -4243,9 +4258,22 @@ test_handlers_that_allocate() {
     if [ "$stamps" != 1 ]; then fail "$name" "the clean host build left $stamps stamps, not 1"; return; fi
     if ! run_in "$dir" cshandlersclean-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlersclean failed"; return; fi
     if [ -z "$(find "$dir/obj" -name 'zero-handlers-check.pico2.stamp')" ]; then fail "$name" "the clean Pico 2 build after the host's wasn't checked (no stamp of its own)"; return; fi
+    # An unreadable summary must leave no clean stamp, even on a rebuild.
+    if ! run_in "$dir" cshandlers-missing build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2 -p:_ZeroHandlerSummaries=missing.txt ||
+       ! grep -q 'ZERO027 skipped' "$LOG" || [ -n "$(find "$dir/obj" -name 'zero-handlers-check.pico2.stamp')" ]; then
+        fail "$name" "a missing summary was silent or cached as clean"; return
+    fi
+    if has_dotnet_11 && [ "$HOST_OS" != Windows ]; then
+        if ! run_in "$dir" cshandlers-dotnet build -p:ZeroTarget=dotnet ||
+           ! grep -q 'ZERO027 skipped for ZeroTarget=dotnet' "$LOG"; then
+            fail "$name" "missing .NET notice"; return
+        fi
+    fi
     # ZeroHandlersCheck=false turns it off.
     if ! run_in "$WORK/cshandlers" cshandlers-off build -p:ZeroBuildsNative=false -p:ZeroHandlersCheck=false --no-incremental; then fail "$name" "the build with ZeroHandlersCheck=false failed"; return; fi
-    if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "ZeroHandlersCheck=false still warned"; return; fi
+    if grep -q 'warning ZERO027' "$LOG" || ! grep -q 'ZERO027 skipped because ZeroHandlersCheck=false' "$LOG"; then
+        fail "$name" "ZeroHandlersCheck=false should only print a skip notice"; return
+    fi
     pass "$name"
 }
 

@@ -5,6 +5,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Hardware;
+using System.Device.Gpio;
+using Rp2350;
 
 unsafe
 {
@@ -17,12 +19,30 @@ unsafe
     Board.StartTicks(1000, &Handlers.CallsHelper);
     Board.StartTicks(1000, &Handlers.CallsDelegate);
     Board.StartTicks(1000, &Handlers.Spins);
+    delegate* unmanaged<void> local = &Handlers.ViaLocal;
+    Handlers.MarkedFine(1);
+    Board.StartTicks(1000, local);
+    Board.StartTicks(1000, Handlers.Callback);
+    Board.StartTicks(1000, Handlers.GetCallback());
+    Handlers.Attach(local);
+    Interrupts.Attach(Line.First, &Handlers.OnLine);
+    Pin pin = default;
+    pin.OnChange(PinEventTypes.Rising, &Handlers.OnEdge);
+    pin.OnChange(PinEventTypes.None, null);
 }
 Console.WriteLine(Handlers.Marked(2) + Handlers.MarkedFine(1) + Handlers.MarkedThrows(1) + (int)Handlers.MarkedMalloc()
     + Handlers.CallsWork<Worker>() + Handlers.CallsOverload() + (int)Handlers.ReadsOwnValue());
 
+enum Line { First = 26 }
+
 static class Handlers
 {
+    [UnmanagedCallersOnly]
+    public static void OnLine() => s_last = new int[2]; // warns
+
+    public static void OnEdge(Pin pin, PinEventTypes events)
+        => s_last = new int[3]; // warns
+
     static int s_ticks;
     static int[] s_last;
     static readonly object s_gate = new object();
@@ -56,9 +76,44 @@ static class Handlers
 
     [NoAlloc] public static nint MarkedMalloc() { unsafe { return malloc(16); } } // warns
 
-    // A throw's path is the whole block that ends in the throw: the
-    // message's string doesn't count either.
-    [NoAlloc] public static int MarkedThrows(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x), "bad " + x.ToString());
+    // An exception is constructed before control reaches the throw.
+    [NoAlloc] public static int MarkedThrows(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x), "bad " + x.ToString()); // warns
+
+    [UnmanagedCallersOnly, NoAlloc]
+    public static void ViaLocal()
+    {
+        s_ticks++;
+        throw new InvalidOperationException(); // warns
+    }
+
+    public static unsafe readonly delegate* unmanaged<void> Callback = &ViaField;
+    public static unsafe delegate* unmanaged<void> GetCallback() => &ViaHelper;
+
+    [UnmanagedCallersOnly]
+    static void ViaField() => Throws(); // warns
+
+    static void Throws() => throw new InvalidOperationException();
+
+    [UnmanagedCallersOnly]
+    static void ViaHelper()
+    {
+        s_ticks++;
+        s_last = new int[1]; // warns
+    }
+
+    public static unsafe void Attach(delegate* unmanaged<void> callback)
+    {
+        unsafe { Board.StartTicks(1000, callback); } // warns
+    }
+
+    [DllImport("c", EntryPoint = "strdup")]
+    static unsafe extern nint Copy(nint text);
+
+    [DllImport("c")]
+    static unsafe extern nint mmap(nint p, nuint n, int prot, int flags, int fd, long off);
+
+    [NoAlloc] static unsafe nint Duplicates(nint p) { unsafe { return Copy(p); } } // warns
+    [NoAlloc] static unsafe nint Maps() { unsafe { return mmap(0, 1, 0, 0, -1, 0); } } // warns
 
     // A spin lock: if the code the interrupt stopped holds it, it spins
     // forever.

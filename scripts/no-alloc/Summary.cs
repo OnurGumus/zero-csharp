@@ -4,8 +4,9 @@
 // or is a member whose code a call can't know (an interface's, an
 // overridable one, a delegate's Invoke), with the chain that shows why.
 //
-// A line: key TAB flags TAB allocation chain TAB wait chain, where key is
-// what Sdk/ZeroFSharpNative.cs.txt computes for a member reference:
+// Six tab-separated fields: key, flags, allocation chain, wait chain,
+// type parameter members and indirect call chain. Sdk/ZeroFSharpNative.cs.txt
+// computes the same key for a member reference:
 //
 //   Namespace.Outer/Inner::Name(shape)
 //
@@ -14,7 +15,8 @@
 // ("System.String"), type parameters as !0 and !!0, pointers, refs and
 // arrays as their element code in hex and the type, generic instances as
 // <type args>, anything else as its element code. flags: A allocates,
-// W may wait, U can't be seen through a callvirt, S a struct's member
+// F allocates only on first use, W may wait, I reaches an indirect call
+// (chain in column six), U can't be seen through a callvirt, S a struct's member
 // (newobj of its constructor allocates nothing), - none. Then, comma
 // separated, the static members it calls on a type parameter, here or in
 // what it calls (FromRaw): the SDK follows a program's own type
@@ -28,7 +30,70 @@ sealed partial class NoAlloc
 {
     public List<string> Summary()
     {
-        Analyze();
+        ScanMethods();
+        var lines = new List<string>();
+        Collect(lines, false);
+
+        // The open generic summary follows every possible comparer, including
+        // unrelated user types. Recompute just the default int operations with
+        // concrete comparison edges. Retain the rest of the actual IL, including
+        // the first use of Comparer<int>.Default and arena debug checks.
+        foreach (MethodRef method in _direct.Keys.ToArray())
+        {
+            string name = method.Module.MethodName(method.Handle);
+            if (name.StartsWith("System.MemoryExtensions::") || name.StartsWith("System.Collections.Generic.Sorting::")
+                || name.StartsWith("Dict`3::") || name.StartsWith("DefaultComparer`1::") || name.StartsWith("DefaultEqualityComparer`1::"))
+                _direct[method] = Scan(method.Module, method.Handle, intComparisons: true);
+        }
+        Collect(lines, true);
+        lines.Sort(StringComparer.Ordinal);
+        return lines;
+    }
+
+    // Only these entry points use the substitutions below. In particular,
+    // Dictionary takes a caller-supplied comparer even when its key is int.
+    static bool IntEntry(string key) => key is
+        ".Dict`2::TryGet(02,!0,10 !1)" or
+        "System.MemoryExtensions::Sortg1(01,<System.Span`1 !!0>)" or
+        "System.MemoryExtensions::BinarySearchg2(08,<System.Span`1 !!0>,!!1)" or
+        "System.MemoryExtensions::BinarySearchg2(08,<System.ReadOnlySpan`1 !!0>,!!1)"
+        || key.StartsWith("System.MemoryExtensions::IndexOfg1(")
+        || key.StartsWith("System.MemoryExtensions::SequenceEqualg1(");
+
+    MethodRef? IntComparison(string caller, string member)
+    {
+        string target = (caller, member) switch
+        {
+            ("System.MemoryExtensions::Same" or "System.MemoryExtensions::SequenceEqual", "IEquatable`1::Equals") => "System.Int32::Equals(02,08)",
+            ("System.MemoryExtensions::BinarySearch", "IComparable`1::CompareTo") => "System.Int32::CompareTo(08,08)",
+            ("System.Collections.Generic.Sorting::SiftDown", "IComparer`1::Compare") => "DefaultComparer`1::Compare(08,!0,!0)",
+            ("DefaultComparer`1::Compare", "Comparer`1::Compare") => "System.Int32::CompareTo(08,08)",
+            ("Dict`3::Hash", "IEqualityComparer`1::GetHashCode") => "DefaultEqualityComparer`1::GetHashCode(08,!0)",
+            ("Dict`3::Find", "IEqualityComparer`1::Equals") => "DefaultEqualityComparer`1::Equals(02,!0,!0)",
+            ("DefaultEqualityComparer`1::GetHashCode", "EqualityComparer`1::GetHashCode") => "System.Int32::GetHashCode(08)",
+            ("DefaultEqualityComparer`1::Equals", "EqualityComparer`1::Equals") => "System.Int32::Equals(02,08)",
+            _ => null,
+        };
+        if (target is null || _world.Type(target.Split("::")[0]) is not { } t) return null;
+        MetadataReader reader = t.Module.Reader;
+        foreach (var h in reader.GetTypeDefinition(t.Handle).GetMethods())
+            if (t.Module.MethodName(h) + Shape(reader, reader.GetMethodDefinition(h).Signature) == target)
+                return new MethodRef(t.Module, h);
+        return null;
+    }
+
+    void Collect(List<string> lines, bool intComparisons)
+    {
+        // Keep unknown dispatch separate from a known allocation or wait.
+        // Accepting one indirect call must never hide either effect.
+        var allocations = new Dictionary<MethodRef, (string Why, MethodRef? Via)>();
+        var repeated = new Dictionary<MethodRef, (string Why, MethodRef? Via)>();
+        var waitsForLock = new Dictionary<MethodRef, (string Why, MethodRef? Via)>();
+        var indirect = new Dictionary<MethodRef, (string Why, MethodRef? Via)>();
+        Close(allocations, d => d.Alloc, throws: false);
+        Close(repeated, d => d.Once ? null : d.Alloc, throws: false, takes: d => !d.Once);
+        Close(waitsForLock, d => d.Wait, throws: true);
+        Close(indirect, d => d.Unseen, throws: true);
         // The type parameter members each method reaches.
         var members = new Dictionary<MethodRef, HashSet<string>>();
         foreach (var (at, d) in _direct)
@@ -47,13 +112,13 @@ sealed partial class NoAlloc
                             changed |= mine.Add(name);
                     }
         }
-        var lines = new List<string>();
         foreach (Module m in _world.Modules)
             foreach (TypeDefinitionHandle th in m.Reader.TypeDefinitions)
             {
                 if (!Visible(m.Reader, th))
                     continue;
                 string type = TypeKey(m.Reader, th);
+                if (intComparisons && type is not ("System.MemoryExtensions" or ".Dict`2")) continue;
                 TypeDefinition definition = m.Reader.GetTypeDefinition(th);
                 bool isStruct = !definition.BaseType.IsNil && m.TypeName(definition.BaseType) is "System.ValueType" or "System.Enum";
                 foreach (MethodDefinitionHandle mh in m.Reader.GetTypeDefinition(th).GetMethods())
@@ -62,22 +127,24 @@ sealed partial class NoAlloc
                     var access = method.Attributes & MethodAttributes.MemberAccessMask;
                     if (access is not (MethodAttributes.Public or MethodAttributes.Family or MethodAttributes.FamORAssem))
                         continue;
+                    string key = type + "::" + m.Reader.GetString(method.Name) + Shape(m.Reader, method.Signature);
+                    if (intComparisons && !IntEntry(key)) continue;
                     var at = new MethodRef(m, mh);
-                    bool allocates = _allocates.ContainsKey(at), waits = _waits.ContainsKey(at);
+                    bool allocates = allocations.ContainsKey(at), waits = waitsForLock.ContainsKey(at);
+                    bool first = allocates && !repeated.ContainsKey(at), opaque = indirect.ContainsKey(at);
                     var callee = new Callee { Name = m.MethodName(mh) };
                     callee.Targets.Add(at);
                     bool unseen = m.DirectReason(0x6F, callee, 0) is not null;
-                    string flags = (allocates ? "A" : "") + (waits ? "W" : "") + (unseen ? "U" : "") + (isStruct ? "S" : "");
+                    string flags = (first ? "F" : allocates ? "A" : "") + (waits ? "W" : "") + (opaque ? "I" : "") + (unseen ? "U" : "") + (isStruct ? "S" : "");
                     lines.Add(string.Join('\t',
-                        type + "::" + m.Reader.GetString(method.Name) + Shape(m.Reader, method.Signature),
+                        intComparisons ? key + "#int" : key,
                         flags.Length == 0 ? "-" : flags,
-                        allocates ? Chain(_allocates, at) : "",
-                        waits ? Chain(_waits, at) : "",
-                        members.TryGetValue(at, out HashSet<string> reached) ? string.Join(',', reached.Order(StringComparer.Ordinal)) : ""));
+                        allocates ? Chain(first ? allocations : repeated, at) : "",
+                        waits ? Chain(waitsForLock, at) : "",
+                        members.TryGetValue(at, out HashSet<string> reached) ? string.Join(',', reached.Order(StringComparer.Ordinal)) : "",
+                        opaque ? Chain(indirect, at) : ""));
                 }
             }
-        lines.Sort(StringComparer.Ordinal);
-        return lines;
     }
 
     // Public, or nested in public types as public or protected.

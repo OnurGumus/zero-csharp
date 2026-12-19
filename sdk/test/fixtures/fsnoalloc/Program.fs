@@ -108,6 +108,14 @@ let checkFrame () =
     opensObjectScope arena
     arena.Destroy()
 
+[<NoAlloc>]
+let later () =
+    total <- total + 1
+    snapshot () // warns
+
+[<NoAlloc; HandlerSafe("The caller supplies a fixed callback", "Func.Invoke")>]
+let accepted (f: Func<int>) = f.Invoke()
+
 [<EntryPoint>]
 let main _ =
     samples[0] <- 3

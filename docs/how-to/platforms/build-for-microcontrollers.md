@@ -340,7 +340,7 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
 - **Where it runs:** in every build but .NET's. A program for a Pico 2 or an Uno R4 is
   checked against what the library does on the microcontrollers (there `lock` holds
   interrupts off; on Linux it waits on a pthread mutex). A library is checked against all
-  four builds of the library at once, where it is built
+  five builds of the library at once, where it is built
   ([Limits](../memory/check-a-method-never-allocates.html#limits)).
 - **What it can't follow:** calls through a delegate, an interface method, or another library's
   code are reported as such.

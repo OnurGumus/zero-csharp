@@ -223,20 +223,18 @@ warning ZERO027: Program.locks is marked [NoLock] and may wait for a lock:
 ### Which target it checks against
 
 The library allocates and locks in different places on each target. `lock` waits on a pthread
-mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of four groups:
+mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of five groups.
 
 | Targets | A library's warning starts its chain with |
 |---|---|
-| Linux, macOS, iOS, Android | `on Linux, macOS, Android: ...` |
+| Linux, macOS, iOS, Android | `on Linux, macOS, iOS, Android: ...` |
 | Windows, UEFI | `on Windows, UEFI: ...` |
 | the C64, the Commander X16 | `on the C64, the X16: ...` |
 | the microcontrollers | `on the microcontrollers: ...` |
+| WebAssembly | `on WebAssembly: ...` |
 
 - **A program** is checked against its own target's group, and checks only its own code.
-- **WebAssembly, DOS and RISC-V** have no group of their own: a program for one of them is
-  checked against the first, so a warning can name a path the target doesn't have, and the
-  check can miss one that only that target has.
-- **A library** is checked against all four at once, since its code can end up in a program for
+- **A library** is checked against all five at once, since its code can end up in a program for
   any of them. Its warning names the group the chain is for. A native library (`NativeLib`
   `Shared`), built for one target, is checked as a program is.
 
@@ -244,19 +242,18 @@ mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of f
 
 - **A call through a delegate, an interface or a virtual method, or a function pointer** could
   run anything: the check reports it as "calls code the check can't see". Call a static method
-  instead. The warning can't be hidden for one method: `#pragma warning disable ZERO027` has no
-  effect on it, since the SDK reports it after the compiler is done. `NoWarn` hides it for the
-  whole project.
+  instead. If you know which implementation runs, you can
+  [accept that call with `HandlerSafe`](../memory/check-a-method-never-allocates.html#accept-a-call-you-have-checked).
+  `#pragma warning disable ZERO027` has no effect because the check runs after compilation.
+- **An unresolved handler address** gets a warning where it is attached.
 - **A method of another library passed as a handler** is reported too. Mark it
   `[NoAlloc, NoLock]` in its library, which is checked where it's built.
 - **Shared state.** Printing a literal from a handler allocates nothing, but if the main program
   was in the middle of printing, the handler's text lands inside its line.
-- **A throw's own path** (the code that builds the exception and throws it): only waits count
-  there, because the program is ending. That doesn't make a throw safe in a handler:
-  `throw new ...` makes its exception on the heap, and if the handler interrupted an allocation
-  the program can hang or corrupt memory instead of ending with its message. A failed bounds
-  or null check in an interrupt handler makes no exception; in a signal handler of your own it
-  does. So write no `throw` in code a handler runs.
+- **Implicit checks.** A failed bounds check in an interrupt handler makes no exception.
+  In your own signal handler it can allocate. The build warns about constructing an
+  exception explicitly in the program, even when a handler calls a helper that throws.
+  Library summaries omit allocations confined to failure paths.
 
 ## An arena or list shared between threads (ZERO028)
 

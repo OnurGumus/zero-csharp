@@ -17,6 +17,10 @@ static class Program
     [NoAlloc, NoLock]
     static int Fine(int x) => System.Threading.Interlocked.Add(ref s_count, x);
 
+    // The desktop allocator can wait. The WebAssembly one cannot.
+    [NoLock]
+    static nint Allocate() => System.Runtime.InteropServices.Marshal.AllocHGlobal(4); // warns
+
     static int Main()
     {
         Locks();

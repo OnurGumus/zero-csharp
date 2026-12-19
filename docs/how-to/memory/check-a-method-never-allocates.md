@@ -88,7 +88,7 @@ Read it in three parts:
 
 | Part | What it says |
 |---|---|
-| `Program.cs(40,9)` | the first statement of the marked method. The position names the method, not the call: here the call happens to be that statement |
+| `Program.cs(40,9)` | the statement that calls `Snapshot` in the marked method. For a compiler-generated allocation before the first visible statement, the SDK uses the first source position available |
 | `Program.Snapshot: Span.ToArray: ...: new ?[]` | the calls that lead to the allocation, ending with what is allocated (`new ?[]` is a new array). The first name is the call to look for in the method |
 | the last two sentences | why it matters in an interrupt or a signal handler. For an ordinary method, the first sentence is the finding |
 
@@ -117,7 +117,7 @@ let largestInPlace () =
     best
 ```
 
-The build is now silent about it. No warning means the check found no allocation on any
+This loop gets no warning. No warning means the check found no allocation on any
 path it can read. [What the check allows](#what-the-check-allows) and [Limits](#limits) say
 what that leaves out.
 
@@ -208,7 +208,7 @@ This method has no warning:
 [NoAlloc]
 static int Allowed(int n)
 {
-    if (n < 0) throw new ArgumentOutOfRangeException(nameof(n));
+    if (n < 0) return 0;
     Span<int> scratch = stackalloc int[16];
     scratch[0] = n;
     s_samples[n & 63] = scratch[0];
@@ -223,12 +223,10 @@ static int Allowed(int n)
 - **`Console.WriteLine($"sample {n}")` with an `int`.** The pieces are written one after
   another. Keeping the same text as a string allocates, as `Text` above shows. The overload
   matters too. Printing a `double` can warn even when the output goes straight to the console.
-- **A `throw`.** The code that makes an exception and throws it isn't counted as allocating,
-  and neither is a bounds or null check that fails: the program is failing by then. On that
-  path only a wait is reported. For a method marked to keep a loop from allocating, that is
-  what you want. For code that an interrupt or a signal runs it isn't enough, because the
-  exception may still be made, on the heap
-  ([Interrupt and signal handlers](#interrupt-and-signal-handlers)).
+- **Implicit checks.** The build notes where a marked method assumes successful array
+  bounds or checked arithmetic operations. It cannot prove that every index is valid.
+  A failure can allocate an exception outside an interrupt. The checker does warn about
+  `throw new` in your code, including an exception built in a helper.
 
 ## Arenas, scopes and collections
 
@@ -301,7 +299,7 @@ That counter misses growth inside the arena.
 
 ### Why a list read can warn
 
-These three methods all get ZERO027 with SDK 0.25.0 on a desktop. Each has a different
+These three methods all get ZERO027 on a desktop. Each has a different
 reason.
 
 <!-- sample: sdk/test/fixtures/csnoalloc/Program.cs arena-marked -->
@@ -310,9 +308,9 @@ reason.
 [NoAlloc]
 static void StepInList(ref ArenaList<Particle> particles)
 {
-    for (int i = 0; i < particles.Count; i++) // warns
+    for (int i = 0; i < particles.Count; i++)
     {
-        Particle p = particles.Get(i);
+        Particle p = particles.Get(i); // warns
         p.X += p.Dx;
         particles.Set(i, p);
     }
@@ -340,21 +338,22 @@ static int InScratch() // the lambda's delegate is made on first use
 - **`Temporary`** requests space. `AllocSpan` can reach `Arena.AddBlock` and `malloc`.
   The check doesn't know which arena the caller supplied, so it warns even for an arena
   backed by a fixed buffer.
-- **`InScratch`** creates a delegate on first use. Passing a cached delegate to
-  [`Arena.Scratch`](use-scratch-memory.html) still warns because the check can't follow
-  the call through it. The callback can pass a scratch span to a marked loop.
+- **`InScratch`** creates a delegate on first use. Even with a cached delegate,
+  [`Arena.Scratch`](use-scratch-memory.html) can allocate a scratch arena. The check
+  also cannot see what a delegate passed in by the caller does. Put the mark on the
+  loop that uses the scratch span.
 
 ### Other library calls
 
-These are results for SDK 0.25.0 on a desktop. A warning can mean that a library call reaches
+These are results for a desktop build. A warning can mean that a library call reaches
 code the check can't follow, such as a comparer. It doesn't tell you how many bytes a
 particular call allocated.
 
 | Operation | Passes | Warns |
 |---|---|---|
-| Read an item | An array, a span or a `List<T>` by index | `ScratchList<T>` by index, `Dict.TryGet`, `Dictionary.TryGetValue` |
-| Work on a span of `int` | `CopyTo`, `Fill`, `Clear` | `Sort`, `BinarySearch`, `IndexOf`, `SequenceEqual` |
-| Read a string | `==`, `Length`, indexing, `IndexOf('x')`, `Contains("ab")`, `switch` | `IndexOf("ab")`, `StartsWith("ab")` (even with `StringComparison.Ordinal`), `Trim` |
+| Read an item | An array, a span or a `List<T>` | `ScratchList<T>` by index and `Dict<int, T>.TryGet` on first use, `Dictionary.TryGetValue` with a possible custom comparer |
+| Work on a span of `int` | `CopyTo`, `Fill`, `Clear`, `BinarySearch(3)`, `IndexOf(3)`, `SequenceEqual` | `Sort()` can initialize the default comparer on first use |
+| Read a string | `==`, `Length`, indexing, `IndexOf('x')`, `Contains("ab")`, `switch`, `StartsWith("ab", StringComparison.Ordinal)` | `IndexOf("ab")`, `StartsWith("ab")` with the current culture, `Trim` |
 | Work with text spans | `StartsWith("ab")`, `IndexOf('x')`, `SequenceEqual` and `Trim` on a span of `char` | `int.TryParse` and `int.TryFormat` reach culture-specific code |
 | Print a number | `Console.WriteLine($"n = {n}")` for an `int` | Printing a `double` directly or in a hole, or a `ulong` directly |
 
@@ -424,19 +423,13 @@ static int Scaled(int x) => s_scale(x); // warns
 
 [NoAlloc]
 static int ReadFrom(ISensor sensor) => sensor.Read(); // warns
-
-[NoAlloc]
-static void AddHistory()
-{
-    foreach (int x in s_history) s_total += x; // warns
-}
 ```
 
 ```text
 Program.cs(111,33): warning ZERO027: Program.Scaled is marked [NoAlloc] and
 calls code the check can't see: Func.Invoke, whose code depends on the
-object. That code may allocate or wait for a lock; call a static method
-instead, or, if it can't do either, suppress ZERO027 there.
+object. That code may allocate or wait for a lock. Call a static method
+if possible.
 ```
 
 | The call | The warning ends with |
@@ -444,16 +437,21 @@ instead, or, if it can't do either, suppress ZERO027 there.
 | Through a delegate | `Func.Invoke, whose code depends on the object` |
 | An interface method, or a virtual one | `ISensor.Read, overridable` |
 | A method of a type parameter | `... on a type parameter` |
-| `foreach` over a `List<T>` | `IDisposable.Dispose on a type parameter`: the hidden call that ends the loop |
 | A method of another library | `..., whose code the check doesn't read` |
 
 A call through a function pointer is reported too.
 
-Give the check code it can read. A static method is followed, and a `for` loop with an index
-has no hidden call:
+The checker follows a static method. It can also resolve the call to
+`List<T>.Enumerator.Dispose` at the end of a `foreach` over a concrete list.
 
 <!-- sample: sdk/test/fixtures/csnoalloc/Program.cs seen -->
 ```csharp
+[NoAlloc]
+static void AddHistory()
+{
+    foreach (int x in s_history) s_total += x;
+}
+
 [NoAlloc]
 static int Doubled(int x) => Twice(x);
 
@@ -466,12 +464,27 @@ static void AddHistoryByIndex()
 }
 ```
 
-`foreach` over an array is fine, as `LargestInPlace` shows.
+### Accept a call you have checked
 
-The warning's advice to "suppress ZERO027 there" can't be followed for one method:
-`#pragma warning disable ZERO027` has no effect, because the check runs after the compiler,
-on the compiled program. If one call is fine and can't be changed, move it out of the marked
-method, or turn the warning off for the project (the next section).
+When you know which implementation runs, put `HandlerSafe` on the method that
+makes the call. Give a reason and the exact `Type.Member` in the warning.
+
+<!-- sample: sdk/test/fixtures/csnoalloc/Program.cs accepted -->
+```csharp
+[NoAlloc, HandlerSafe("Only Seven is passed here", "ISensor.Read")]
+static int ReadSeven(ISensor sensor) => sensor.Read();
+```
+
+In F# the same mark is `[<HandlerSafe("Only Seven is passed here", "ISensor.Read")>]`.
+The SDK trusts the reason. It applies to every call with that display name in this
+method, including overloads. Use a small helper to isolate one call. Other methods
+and other calls still get checked. A blank reason has no effect.
+
+The mark accepts an indirect call or a library cost reported as `on first use`.
+For example, accept `ArenaList.Get` only if the thread record is ready on every
+thread that will run the method. A known allocation that can recur, a lock and a
+`new` in the method still warn. A compiler pragma has no effect because the SDK
+reads the compiled program.
 
 ## Turn it off, or make it an error
 
@@ -497,17 +510,17 @@ everything it calls in the program, so nothing needs marking.
 [Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
 shows handlers in a whole program.
 
-The build finds a handler by the `&OnTick` written in that call. A handler whose address
-goes through a variable, a field or a method of your own first may not be found: mark it
-`[NoAlloc, NoLock]` yourself.
+The build follows a direct address, a local in the same basic block, a static
+readonly field or a helper returning a known address. If it cannot resolve the
+address, it warns at the attachment. Mark the handler itself in that case.
 
 A signal handler of your own on a desktop (one installed with `sigaction` through a
 P/Invoke) isn't found either. Mark the handler itself `[NoAlloc, NoLock]`: what it calls is
 then checked with it. An unmarked handler isn't checked at all, and marking only the
 methods it calls leaves its own code unchecked.
 
-**Don't throw in a handler.** The check doesn't count a `throw` or a failed check, but the
-heap can still be used on that path:
+**Don't throw in a handler.** Constructing the exception happens before the throw.
+Library argument failures and implicit checks can also matter.
 
 | In | A failed bounds or null check | `throw new ...` |
 |---|---|---|
@@ -520,7 +533,7 @@ can corrupt the heap or hang, instead of ending the program with its message. So
 
 ## Limits
 
-- **A program is checked against one of four builds of the library.** The library allocates
+- **A program is checked against one of five builds of the library.** The library allocates
   and waits in different places on each: `lock` waits on a mutex on Linux and holds
   interrupts off on a Pico 2.
 
@@ -530,11 +543,11 @@ can corrupt the heap or hang, instead of ending the program with its message. So
   | Windows, UEFI | Windows |
   | The Commodore 64, the Commander X16 | the C64 |
   | Pico 2, Uno R4 | the microcontrollers |
-  | WebAssembly, DOS, RISC-V | the desktops, though they build with another one |
+  | WebAssembly | WebAssembly |
 
-  So on WebAssembly, DOS and RISC-V a warning can name a path the target doesn't have, and
-  the check can miss one that only that target has.
-- **A library is checked against all four at once**, when the library is built. Its
+  DOS and RISC-V are built with the repository scripts. They are outside the SDK's
+  supported `ZeroTarget` list.
+- **A library is checked against all five at once** when the library is built. Its
   warnings name the targets a path is for. A
   [native library](../libraries/build-a-native-library.html) (`NativeLib` `Shared`), which
   is built for one target, is checked as a program is.
@@ -542,13 +555,13 @@ can corrupt the heap or hang, instead of ending the program with its message. So
   is reported as code the check doesn't read. Mark that method in its own library, where
   that library's build checks it.
 - **Builds for .NET aren't checked.** With `ZeroTarget=dotnet` the program runs on .NET's own
-  library, which this check doesn't know.
+  library. The build prints a skip notice.
 - **Static constructors aren't followed.**
 - **A native function is trusted unless the check knows its name.** A P/Invoke of your own
   is reported only when it imports a function the check knows to allocate or to wait, such
-  as `malloc`. Another C function that allocates passes unseen.
-- **If the check can't read the compiled program, it is skipped**, and the build goes on
-  without the warning.
+  as `malloc`, `calloc`, `realloc`, `strdup` or `mmap`. Another C function that allocates passes unseen.
+- **If the checker cannot read the program or its summary**, the build explains
+  why ZERO027 was skipped. The next build tries again.
 - **It doesn't see shared state.** Even if printing from a handler passes the check, the
   text can land in the middle of a line the main program was printing.
 

@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Specs.cs" />
+    <Compile Include="../../../sdk/ZeroCSharp.Sdk/Sdk/ZeroFSharpNative.cs.txt" Link="HandlerRules.cs"
+             Condition="$(DefineConstants.Contains('CONTRACTS_FULL'))" />
     <Compile Include="../../../lib/NoAlloc.cs" Link="NoAlloc.cs" />
     <Compile Include="Contracts.cs" />
     <Compile Include="Records.cs" />
