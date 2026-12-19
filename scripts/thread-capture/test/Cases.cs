@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 sealed class Holder
 {
     public ArenaList<int> List;
+    public Task[] Tasks = { Task.CompletedTask };
     public object Gate = new object();
     public SemaphoreSlim Semaphore = new SemaphoreSlim(1, 1);
 }
@@ -307,7 +308,7 @@ public sealed class Cases
         second.Add(2);
     }
 
-    static void Reassign(ref Task[] tasks) => tasks = new Task[1];
+    static void Reassign(ref Task[] tasks) => tasks = new[] { Task.CompletedTask };
 
     public static void WaitAllAfterReassignment()
     {
@@ -334,7 +335,75 @@ public sealed class Cases
         list.Add(2);
     }
 
+    public static void ConditionalArrayReassignment(bool flag)
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { first.Add(1); }) };
+        Task[] other = { Task.RunOnThread(() => { second.Add(1); }) };
+        Reassign(ref (flag ? ref tasks : ref other));
+        Task.WaitAll(tasks);
+        Task.WaitAll(other);
+        first.Add(2);
+        second.Add(2);
+    }
+
+    public static void ParameterOverwrite(Task[] tasks, Task[] other)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        other[0] = Task.CompletedTask; // tasks and other may be the same array
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void ParameterHelper(Task[] tasks, Task[] other)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Replace(other);
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void FieldArrayReassignment()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var holder = new Holder();
+        Task[] old = holder.Tasks;
+        Reassign(ref holder.Tasks);
+        holder.Tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(old);
+        list.Add(2);
+    }
+
+    public static void OptionalBackup(bool copy)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { t, Task.CompletedTask };
+        if (copy)
+            tasks[1] = t;
+        tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
     // ---- RunOnThread: fine ----
+
+    public static void GuaranteedBackup(bool left)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { t, Task.CompletedTask, Task.CompletedTask };
+        if (left)
+            tasks[1] = t;
+        else
+            tasks[2] = t;
+        tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
 
     public static void LockedOnBothSides()
     {

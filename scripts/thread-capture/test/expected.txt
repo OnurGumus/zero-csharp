@@ -5,6 +5,9 @@ Cases::AssignedInThread: uses list after giving it to a thread (Task.RunOnThread
 Cases::AwaiterTakenEarly: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::BeforeWaitAll: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::BeforeWhenAllWait: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ConditionalArrayReassignment: uses first after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ConditionalArrayReassignment: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::FieldArrayReassignment: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::FieldOfThis: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ForAddsThroughHelper: the body given to Parallel.For changes state (Cases::Fill -> ArenaList`1::Add), on every thread at once
 Cases::ForAddsToCaptured: the body given to Parallel.For changes list (ArenaList`1::Add), on every thread at once
@@ -32,6 +35,9 @@ Cases::InvokeConditional: an action given to Parallel.Invoke changes list (Arena
 Cases::InvokeStoredActions: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
 Cases::LockedOnOneSide: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::OnlyLooks: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::OptionalBackup: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ParameterHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ParameterOverwrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::PendingReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread
