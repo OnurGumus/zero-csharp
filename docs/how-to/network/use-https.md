@@ -113,7 +113,8 @@ For a dropped socket write the message starts with
 depends on the platform. Check the inner `SocketException.SocketErrorCode`.
 A stream wrapping a zero-mode `NetworkStream` must either throw on failure
 or implement `ISocketWriteStatus` and forward `LastWriteError` after each
-synchronous write. TLS cannot detect a wrapper that silently drops bytes.
+synchronous `Write` and `Flush`. TLS cannot detect a wrapper that silently
+drops bytes.
 
 ## Choosing what to trust
 

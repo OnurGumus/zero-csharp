@@ -23,7 +23,7 @@ static partial class Program
         internal readonly MemoryStream Written = new MemoryStream();
         internal Action BeforeWrite;
         internal bool ThrowOnWrite;
-        internal int WriteBeforeThrow, WriteAttempts, FlushCount;
+        internal int WriteBeforeThrow, WriteAttempts, FlushCount, DropOnFlush;
         internal ReplayStream(byte[] server) { _from = new MemoryStream(server); }
         internal long BytesRead => _from.Position;
         public override bool CanRead => true;
@@ -31,7 +31,11 @@ static partial class Program
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { FlushCount++; }
+        public override void Flush()
+        {
+            if (++FlushCount == DropOnFlush)
+                LastWriteError = System.Net.Sockets.SocketError.TimedOut;
+        }
         public override int Read(byte[] buffer, int offset, int count) => _from.Read(buffer, offset, count);
         public override void Write(byte[] buffer, int offset, int count)
         {
@@ -116,9 +120,9 @@ static partial class Program
     static byte[] H(params string[] hex) => Convert.FromHexString(string.Concat(hex));
 
     static ZN.SslStream ReplayClient(byte[] server, out ReplayStream wire, out bool ok, out string error,
-        string targetHost = "rsa", ZN.RemoteCertificateValidationCallback callback = null)
+        string targetHost = "rsa", ZN.RemoteCertificateValidationCallback callback = null, int dropOnFlush = 0)
     {
-        wire = new ReplayStream(server);
+        wire = new ReplayStream(server) { DropOnFlush = dropOnFlush };
         var ssl = new ZN.SslStream(wire, true)
         {
             TestClientHello = H(ClientHelloRecord).AsSpan(5).ToArray(),
@@ -218,18 +222,35 @@ static partial class Program
                 Fail("the client's data or close_notify records differ from RFC 8448's");
         }
 
-        // A wrapping stream may report a dropped write without throwing.
+        // The ClientHello and Finished can succeed at Write but fail
+        // when a buffered stream actually sends them.
+        foreach (int flush in new[] { 1, 2 })
+        {
+            var failedClient = ReplayClient(server, out var stream, out bool accepted, out string failure, dropOnFlush: flush);
+            runs++;
+            if (accepted || failedClient.IsAuthenticated || stream.FlushCount != flush ||
+                failure == null || !failure.Contains("WriteTimeout"))
+                Fail("dropped handshake flush " + flush);
+        }
+
+        // Report a dropped record immediately, or only on the next flush.
+        foreach (bool buffered in new[] { false, true })
         foreach (bool shutdown in new[] { false, true })
         {
             var wrapped = ReplayClient(server, out ReplayStream transport, out bool ready, out string problem);
             runs++;
             if (!ready) { Fail("wrapped transport handshake: " + problem); continue; }
-            transport.LastWriteError = System.Net.Sockets.SocketError.TimedOut;
+            if (buffered)
+                transport.DropOnFlush = transport.FlushCount + 1;
+            else
+                transport.LastWriteError = System.Net.Sockets.SocketError.TimedOut;
+            if (buffered && !shutdown) wrapped.Write(new byte[1]);
             var closing = shutdown ? wrapped.ShutdownAsync() : null;
             if (shutdown && !closing.IsFaulted) Fail("shutdown didn't return a faulted task");
             try
             {
                 if (shutdown) closing.GetAwaiter().GetResult();
+                else if (buffered) wrapped.Flush();
                 else wrapped.Write(new byte[1]);
                 Fail("dropped write passed as sent");
             }
@@ -240,10 +261,12 @@ static partial class Program
                     Fail("missing transport error or stream still writable");
             }
             transport.LastWriteError = System.Net.Sockets.SocketError.Success;
-            int attempts = transport.WriteAttempts;
+            int attempts = transport.WriteAttempts, flushes = transport.FlushCount;
+            try { wrapped.Flush(); Fail("flushed after a dropped record"); }
+            catch (IOException) { }
             try { wrapped.Write(new byte[1]); Fail("resumed after a dropped record"); }
             catch (IOException) { }
-            if (wrapped.CanRead || wrapped.CanWrite || transport.WriteAttempts != attempts)
+            if (wrapped.CanRead || wrapped.CanWrite || transport.WriteAttempts != attempts || transport.FlushCount != flushes)
                 Fail("a cleared transport error revived the TLS stream");
         }
 

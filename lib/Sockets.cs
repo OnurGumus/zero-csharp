@@ -774,11 +774,11 @@ public partial class Socket : IDisposable
 
 /// <summary>
 /// A socket stream that reports dropped writes without throwing. A wrapper
-/// that forwards writes synchronously can forward this status to SslStream.
+/// can forward this status to SslStream after each Write and Flush.
 /// </summary>
 public interface ISocketWriteStatus
 {
-    /// <summary>Success if the last synchronous write sent all its bytes.</summary>
+    /// <summary>Success if the last synchronous write or flush dropped no bytes.</summary>
     SocketError LastWriteError { get; }
 }
 

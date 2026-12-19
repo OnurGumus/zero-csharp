@@ -403,7 +403,8 @@ namespace System.Net.Security
         static readonly CatchAction<Output> s_flush = static (ref Output o) =>
         {
             o.Stream.CheckAuthenticated();
-            o.Stream._inner.Flush();
+            if (!o.Stream.Records.Flush())
+                o.Stream.WriteFailed();
         };
 
         public override void Flush() => Send(s_flush);
@@ -533,7 +534,7 @@ namespace System.Net.Security
             if (requested && !_sentClose)
             {
                 ReadOnlySpan<byte> update = [24, 0, 0, 1, 0]; // update_not_requested
-                if (!Records.Write(TlsRecordLayer.Handshake, update))
+                if (!Records.Write(TlsRecordLayer.Handshake, update) || !Records.Flush())
                     WriteFailed();
                 NextSecret(_writeSecret!);
                 Records.SetWriteKey(_suite, _writeSecret);
