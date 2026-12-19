@@ -677,7 +677,7 @@ jobs:
           # The lists span several lines each, one sample per line.
           eval "$(awk '/^(SMALL_SAMPLES|ALL_SAMPLES)=\(/,/\)$/' build.sh)"
           # The generated sources first: the inner target doesn't make them.
-          ./build.sh --generate "${ALL_SAMPLES[@]}"
+          ./build.sh --generate --mac "${ALL_SAMPLES[@]}"
           ./build.sh --native-mac-objects "${ALL_SAMPLES[@]}"
       - uses: actions/upload-artifact@v4
         with:

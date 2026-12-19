@@ -62,7 +62,7 @@
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
-#         ./build.sh --generate [Sample...]  only the source generators' code (bin/gen/<Sample>.g.cs)
+#         ./build.sh --generate [--mac | ...] [Sample...]  only generate sources (bin/gen/)
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
@@ -85,6 +85,7 @@ SMALL_SAMPLES=(
     SmallDoubles
     SmallVectors
     SmallObjects
+    SvmRepro
     SmallEquality
     SmallArena
     SmallNative
@@ -369,6 +370,7 @@ CX16_SAMPLES=(
     SmallStrings
     SmallIntegers
     SmallObjects
+    SvmRepro
     SmallArena
     SmallLists
     SmallDicts
@@ -1290,7 +1292,25 @@ needs_generators() {
 }
 
 needs_layouts() {
-    grep -Eq 'ExtendedLayout|SizeOf|OffsetOf' "$1"
+    # The samples declare their own static interface methods. Only
+    # zero-layouts can tell which calls need a scanner root (#480).
+    grep -Eq 'ExtendedLayout|SizeOf|OffsetOf|static[[:space:]]+(abstract|virtual)|(abstract|virtual)[[:space:]]+static' "$1"
+}
+
+# bflat build defines the target OS and architecture. build-il, used
+# for bitcode, defines only BFLAT. Bind the same #if branches as bflat.
+layout_defines() {
+    local os arch=$BFLAT_ARCH
+    echo "-d BFLAT"
+    case "$TARGET" in
+        native|cuda)   os=LINUX ;;
+        win|win-arm64) os=WINDOWS; arch=$WIN_ARCH ;;
+        mac|ios)       os=MACOS; arch=arm64 ;;
+        android)       os=LINUX; arch=arm64 ;;
+        uefi)          os=UEFI ;;
+        *)             return 0 ;;
+    esac
+    printf -- '-d %s\n' "$os" "$(echo "$arch" | tr a-z A-Z)"
 }
 
 # Run before entering the build container, as for the source generators.
@@ -1306,6 +1326,7 @@ generate_layouts() {
         mkdir -p "$dir"
         {
             echo "samples/$name.cs"
+            layout_defines
             for flag in "${CSHARP_FLAGS[@]}"; do
                 if [ "$last" = -d ]; then echo "-d $flag"; fi
                 last=$flag
@@ -2519,6 +2540,10 @@ if [ "${1:-}" = "--native-wasm-link" ]; then
     exit 0
 fi
 
+# CI builds the macOS objects on Linux after generating their sources.
+# Select the target before running the generators even in this split build.
+generate_only=
+if [ "${1:-}" = --generate ]; then generate_only=1; shift; fi
 TARGET=native
 case "${1:-}" in
     --wasm) TARGET=wasm; shift ;;
@@ -2541,7 +2566,6 @@ case "${1:-}" in
     --must-not-compile) TARGET=must-not-compile; shift ;;
     --c64-must-not-build) TARGET=c64-must-not-build; shift ;;
     --il) TARGET=il; shift ;;
-    --generate) TARGET=generate; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -2644,6 +2668,7 @@ fi
 # (Not where the macos job links objects built elsewhere: they were built
 # with the generated sources already.)
 [ -n "${MAC_OBJECTS_PREBUILT:-}" ] || generate_sources "$@"
+[ -z "$generate_only" ] || exit 0
 
 case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
@@ -2840,10 +2865,6 @@ case "$TARGET" in
         ;;
     il)
         if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
-        exit 0 ;;
-    generate)
-        # Only the generated sources (done above), for a build that runs
-        # an inner target itself (CI's mac-objects job).
         exit 0 ;;
     must-not-compile)
         status=0

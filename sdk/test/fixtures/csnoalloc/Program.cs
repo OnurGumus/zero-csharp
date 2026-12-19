@@ -54,6 +54,10 @@ static class Program
     }
     // docs:end
 
+    // #480: a reachable typeof still has a first-use cost.
+    [NoAlloc]
+    static Type RuntimeType<T>() => typeof(T); // warns
+
     // docs:allocates
     [NoAlloc]
     static void Keep(int x) => s_history.Add(x); // warns
