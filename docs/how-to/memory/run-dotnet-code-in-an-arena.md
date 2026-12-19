@@ -451,6 +451,10 @@ To find such a reference without running the program, mark the method that opens
 follows supported helper calls and reports stores that could leave a reference to freed memory.
 The SDK build alone does not run this check.
 
+What if you hand the object to another method before the scope ends?
+The object still dies with the scope. [Check ownership and borrowing](check-ownership.html)
+shows how to check both sides of the handoff and when to copy the data out.
+
 ### A lambda that captures nothing, first run in the scope
 
 <div class="lang-text" data-lang="csharp">

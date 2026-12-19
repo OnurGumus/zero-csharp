@@ -11,6 +11,11 @@ import tempfile
 # Ownership diagnostics are errors, so check their exact kind as well as
 # requiring a proof for each good case. A skip or a missing method fails.
 expected = {
+    "FinishLine": None,
+    "HasNewline": None,
+    "CheckLine": None,
+    "OldDraft": "possible use after move",
+    "ExpiredLine": "possible use after object scope disposal",
     "Take": None,
     "Transfer": None,
     "OldAlias": "possible use after move",
@@ -83,6 +88,9 @@ def fsharp(tool, out, source):
         f"-r:{out}/BflatLib.dll", source,
     ], check=True)
     verify(tool, out, assembly, {
+        "finishLine": None, "hasNewline": None, "checkLine": None,
+        "oldDraft": "possible use after move",
+        "expiredLine": "possible use after object scope disposal",
         "take": None, "transfer": None, "oldAlias": "possible use after move",
     }, references)
 
