@@ -37,8 +37,11 @@ Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThrea
 Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ThisAndLocal: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::TwoThreads: gives list to a second thread (Task.RunOnThread) while the first may still use it
+Cases::WaitAllOtherParameter: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WaitAllReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WaitForOneElement: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitOneEitherSlot: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WhenAllReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WhenAllSnapshot: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WhereAddsToCaptured: the body given to ParallelQuery.Where changes seen (ArenaList`1::Add), on every thread at once
 Cases::WhereStructAdds: the body given to ParallelQuery.Where changes Seen (ArenaList`1::Add), on every thread at once

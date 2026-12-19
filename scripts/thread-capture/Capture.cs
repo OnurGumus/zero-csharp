@@ -34,6 +34,9 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
 {
     public static readonly V Plain = new(VKind.Plain);
 
+    public bool Covers(Hand hand, ImmutableHashSet<TaskSlot> slots) =>
+        Kind == VKind.Task && (Key is null ? Id == hand.Id : slots.Contains(new TaskSlot(Key)));
+
     // Values only go up: Plain (or an object) -> a delegate or task ->
     // Unknown -> Shared, so a loop's states settle. Unknown is two values
     // that differ, and is used as Plain is.
@@ -53,13 +56,6 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
             return a;
         if (b.Kind == VKind.Delegate && a.Kind == VKind.Plain)
             return b;
-        // An async method's awaiter: the task's on the path that didn't
-        // wait, read back from the state machine's field on the one that
-        // resumed. Either way it's that task's.
-        if (a.Kind == VKind.Task && b.Kind is VKind.Plain or VKind.Obj)
-            return a;
-        if (b.Kind == VKind.Task && a.Kind is VKind.Plain or VKind.Obj)
-            return b;
         return new V(VKind.Unknown);
     }
 }
@@ -76,13 +72,12 @@ readonly record struct Hand(string Target, string What, int Id, bool Locked = fa
 readonly record struct ActionSlot(string Array, int? Index, int Store, V Action);
 
 // Where a pending task can be waited for: an array element or a snapshot
-// taken by WhenAll or an array load. Only a known index can select one
-// element, but a write at an unknown index can replace any element.
+// taken by WhenAll or an array load. Any records membership of the array
+// independently of which element holds the task.
 readonly record struct TaskSlot(string Group, int Index = TaskSlot.Any)
 {
     public const int Any = -1;
     public static bool MayOverwrite(int stored, int written) => stored == Any || written == Any || stored == written;
-    public static bool Selects(int requested, int stored) => requested == Any || requested == stored;
 }
 
 sealed class FlowState : IFlowState<FlowState>
@@ -110,12 +105,26 @@ sealed class FlowState : IFlowState<FlowState>
         return s;
     }
 
+    bool HasPending(V task) => Handed.Any(pair => task.Covers(pair.Key, pair.Value));
+
     public bool Join(FlowState other)
     {
+        // Keep an awaiter across the resume path, which starts with no
+        // hand-off for that task. If the other path still has one, Plain
+        // could be a replacement (CompletedTask), so a wait isn't enough.
+        V JoinValue(V a, V b)
+        {
+            if (a.Kind == VKind.Task && b.Kind is (VKind.Plain or VKind.Obj) && !other.HasPending(a))
+                return a;
+            if (b.Kind == VKind.Task && a.Kind is (VKind.Plain or VKind.Obj) && !HasPending(b))
+                return b;
+            return V.Join(a, b);
+        }
+
         bool changed = false;
         for (int l = 0; l < Locals.Length; l++)
         {
-            V v = V.Join(Locals[l], other.Locals[l]);
+            V v = JoinValue(Locals[l], other.Locals[l]);
             if (v != Locals[l])
             {
                 Locals[l] = v;
@@ -124,7 +133,7 @@ sealed class FlowState : IFlowState<FlowState>
         }
         for (int s = 0; s < Math.Min(Stack.Count, other.Stack.Count); s++)
         {
-            V v = V.Join(Stack[s], other.Stack[s]);
+            V v = JoinValue(Stack[s], other.Stack[s]);
             if (v != Stack[s])
             {
                 Stack[s] = v;
@@ -297,31 +306,31 @@ sealed class Capture
             MethodDefinition def = m.Reader.GetMethodDefinition(h);
             _instance = def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static) is false;
             _ownType = m.FullName(def.GetDeclaringType());
-            _dataParams = DataParameters(m, def, _instance);
+            _parameters = ParameterTypes(m, def, _instance);
         }
 
-        // Which arguments hold a number, a bool, a char or a string: a copy,
-        // never shared, even as a body's state (Parallel.For(0, n, size, ...)).
-        static bool[] DataParameters(Module m, MethodDefinition def, bool instance)
+        // The outer type code distinguishes arrays and values that are
+        // copied even as a parallel body's state (numbers, strings, ...).
+        static SignatureTypeCode[] ParameterTypes(Module m, MethodDefinition def, bool instance)
         {
             BlobReader blob = m.Reader.GetBlobReader(def.Signature);
             SignatureHeader header = blob.ReadSignatureHeader();
             if (header.IsGeneric)
                 blob.ReadCompressedInteger();
             int count = blob.ReadCompressedInteger();
-            var data = new bool[count + (instance ? 1 : 0)];
+            var types = new SignatureTypeCode[count + (instance ? 1 : 0)];
             SkipType(ref blob); // the return type
             for (int p = 0; p < count; p++)
             {
                 BlobReader peek = blob;
-                data[p + (instance ? 1 : 0)] = IsData(peek.ReadSignatureTypeCode());
+                types[p + (instance ? 1 : 0)] = peek.ReadSignatureTypeCode();
                 SkipType(ref blob);
             }
-            return data;
+            return types;
         }
 
         bool HandOffRun => _roots is null;
-        readonly bool[] _dataParams;
+        readonly SignatureTypeCode[] _parameters;
         int _argBase; // arguments are kept in Locals from here: starg changes them
         public Dictionary<string, int> Offsets;
         public bool Statics;
@@ -335,8 +344,8 @@ sealed class Capture
         public void Go()
         {
             _argBase = IlFlow.LocalCount(_m, _h);
-            var locals = Enumerable.Repeat(V.Plain, _argBase + _dataParams.Length).ToArray();
-            for (int k = 0; k < _dataParams.Length; k++)
+            var locals = Enumerable.Repeat(V.Plain, _argBase + _parameters.Length).ToArray();
+            for (int k = 0; k < _parameters.Length; k++)
                 locals[_argBase + k] = Arg(k);
             var start = new FlowState
             {
@@ -368,11 +377,17 @@ sealed class Capture
 
         V Arg(int k)
         {
-            if (_roots is not null && _roots.TryGetValue(k, out string name) && !(k < _dataParams.Length && _dataParams[k]))
+            SignatureTypeCode type = k < _parameters.Length ? _parameters[k] : default;
+            if (_roots is not null && _roots.TryGetValue(k, out string name) && !IsData(type))
                 return new V(VKind.Shared, Key: name);
             if (k == 0 && _instance)
                 return new V(VKind.Obj, Key: "this");
-            return new V(VKind.Plain, Src: "arg:" + k);
+            // Like newarr, give a caller's array an identity that survives
+            // copies to locals. Keep the source for F# closure copies.
+            string src = "arg:" + k;
+            if (HandOffRun && type == SignatureTypeCode.SZArray)
+                return new V(VKind.Obj, Key: src, Src: src);
+            return new V(VKind.Plain, Src: src);
         }
 
         V LoadArg(FlowState s, int k)
@@ -578,9 +593,6 @@ sealed class Capture
             return true;
         }
 
-        static bool Covers(V task, Hand hand, ImmutableHashSet<TaskSlot> slots) =>
-            task.Kind == VKind.Task && (task.Key is null ? task.Id == hand.Id : slots.Contains(new TaskSlot(task.Key)));
-
         static void StoreTask(FlowState s, string array, int index, V value)
         {
             foreach (var (hand, slots) in s.Handed)
@@ -589,8 +601,13 @@ sealed class Capture
                 foreach (TaskSlot slot in slots)
                     if (slot.Group == array && TaskSlot.MayOverwrite(slot.Index, index))
                         next = next.Remove(slot);
-                if (Covers(value, hand, slots))
+                if (value.Covers(hand, slots))
                     next = next.Add(new TaskSlot(array, index));
+                // Keep the whole-array fact even when two branches store
+                // the same task at different indices. After an overwrite,
+                // only a surviving slot can re-establish membership.
+                if (next.Any(slot => slot.Group == array))
+                    next = next.Add(new TaskSlot(array));
                 s.Handed[hand] = next;
             }
         }
@@ -606,7 +623,7 @@ sealed class Capture
             V result = V.Plain;
             foreach (var (hand, slots) in s.Handed)
             {
-                if (slots.Any(slot => slot.Group == array && TaskSlot.Selects(index, slot.Index)))
+                if (slots.Contains(new TaskSlot(array, index)))
                 {
                     s.Handed[hand] = slots.Add(snapshot);
                     result = new V(VKind.Task, Key: key);
@@ -623,7 +640,7 @@ sealed class Capture
         {
             if (v.Kind == VKind.Task)
                 foreach (var (hand, slots) in s.Handed)
-                    if (Covers(v, hand, slots))
+                    if (v.Covers(hand, slots))
                         s.Handed.Remove(hand);
         }
 
