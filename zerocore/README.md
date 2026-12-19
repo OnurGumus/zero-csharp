@@ -25,6 +25,13 @@ bflat build Program.cs --stdlib:none -r System.Private.CoreLib.dll \
 - `--no-reflection` is required. bflat assumes a library named `System.Private.CoreLib` is .NET's and would otherwise look for its reflection support ("Failed to load type 'Internal.Metadata.NativeFormat.TypeDefinition'").
 - `-i <library>` is needed for every library you `[DllImport]`, here `libc`. It binds the functions at link time. Without it bflat binds them when first called, which needs runtime support zerocore doesn't have ("Expected type 'Internal.Runtime.CompilerHelpers.InteropHelpers' not found").
 
+For a generic `static abstract` call through a type parameter, as in
+[`SvmRepro.cs`](../samples/SvmRepro.cs), use the SDK or `./build.sh`. When the
+compiler shares code across reference types, the .NET 10 IL scanner can miss
+the interface's vtable ([#480](https://github.com/OnurGumus/zero-csharp/issues/480)).
+The C# build makes the witness type visible to the scanner before running
+bflat or NativeAOT-LLVM. Invoking either compiler directly skips this step.
+
 For WebAssembly, see `build_wasm` in `../build.sh`: the library is built with `-d WASM`, and `../wasm/runtime.c` replaces the assembly file. DOS (`build_dos_*` there) uses the same build of the library, with `../dos/runtime.c`. Windows and UEFI (`build_win` and `build_uefi` there) use the library built with `-d LLP64`, where C's `long` (`CLong`) is 32 bits; UEFI with `--os uefi`, `native/win-x64.S` or `native/win-arm64.S`, and `../efi/` in place of the C library. The two share that build of the library, so each says which it is with a feature switch: `--feature Zero.Platform.Windows=true` for Windows, `--feature Zero.Platform.Windows=false` for UEFI. Without it `OperatingSystem.IsWindows` asks when the program runs, and a UEFI program that uses `Marshal` keeps the calls to Windows' allocators: `../efi/runtime.c` has stand-ins for them so it still links.
 
 ## What's in it

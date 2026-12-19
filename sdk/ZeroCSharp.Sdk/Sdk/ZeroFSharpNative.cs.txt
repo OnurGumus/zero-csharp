@@ -2432,6 +2432,7 @@ public class ZeroFSharpNative : Task
             int code = p;
             var ops = new List<int[]>();    // IL offset, opcode, token or operand, the offset after
             var starts = new HashSet<int> { 0 };    // where basic blocks start
+            var targets = new HashSet<int>();       // explicit jumps, excluding fallthrough
             while (p < end)
             {
                 int offset = p - code;
@@ -2443,12 +2444,12 @@ public class ZeroFSharpNative : Task
                 int next = p + operand - code;
                 if ((op >= 0x2B && op <= 0x44) || op == 0xDD || op == 0xDE)    // branches, leave
                 {
-                    starts.Add(next + value);
+                    targets.Add(next + value);
                     starts.Add(next);
                 }
                 else if (op == 0x45)    // switch
                 {
-                    for (int t = 0; t < U32(p); t++) starts.Add(next + U32(p + 4 + 4 * t));
+                    for (int t = 0; t < U32(p); t++) targets.Add(next + U32(p + 4 + 4 * t));
                     starts.Add(next);
                 }
                 else if (op == 0x2A || op == 0x7A || op == 0xDC || op == 0xFE1A)    // ret, throw, endfinally, rethrow
@@ -2456,6 +2457,7 @@ public class ZeroFSharpNative : Task
                 ops.Add(new[] { offset, op, value, next });
                 p += operand;
             }
+            starts.UnionWith(targets);
             // The handler is the last argument. Follow a local only within its
             // basic block. At a join we cannot tell which address reached it.
             var locals = new Dictionary<int, int>();
@@ -2578,6 +2580,11 @@ public class ZeroFSharpNative : Task
                     if (op == 0x73) Direct(0, "new " + display);
                     continue;
                 }
+                // #480 emits a type token behind IntPtr.Size == 0. Skip
+                // only the unreachable GetTypeFromHandle, never a real
+                // typeof or an instruction another branch can enter.
+                if (assembly == "System.Private.CoreLib" && key == "System.Type::GetTypeFromHandle(System.Type,System.RuntimeTypeHandle)"
+                    && IsGuardedTypeToken(ops, n, targets)) continue;
                 if (display == "Interlocked.CompareExchange" && IsSpinLock(ops, n))
                     Direct(1, "spins on a lock (loops back to Interlocked.CompareExchange)");
                 if (constrained && assembly == "System.Private.CoreLib" && key == "System.IDisposable::Dispose(01)"
@@ -2873,6 +2880,18 @@ public class ZeroFSharpNative : Task
             if (op >= 0x2B && op <= 0x44 && ops[k][3] + ops[k][2] <= ops[n][0]) return true;
         }
         return false;
+    }
+
+    private bool IsGuardedTypeToken(List<int[]> ops, int n, HashSet<int> targets)
+    {
+        if (n < 3 || ops[n][1] != 0x28 || ops[n - 1][1] != 0xD0) return false; // ldtoken; call
+        var branch = ops[n - 2];
+        if ((branch[1] != 0x2D && branch[1] != 0x3A) || branch[3] + branch[2] < ops[n][3]) return false; // brtrue
+        if (targets.Contains(branch[0]) || targets.Contains(ops[n - 1][0]) || targets.Contains(ops[n][0])) return false;
+        var size = ops[n - 3];
+        return size[1] == 0x28 && (size[2] >> 24) == MemberRef
+            && HandlerMemberKey(size[2] & 0xFFFFFF, out string assembly, out _) == "System.IntPtr::get_Size(08)"
+            && assembly == "System.Private.CoreLib";
     }
 
     // Whether a call token names Interrupts.Attach, Board.StartTicks or
