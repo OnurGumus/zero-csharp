@@ -5,12 +5,20 @@ index: 1
 
 # Create a reusable library
 
-Code that several programs need goes in a library: a project of its own that builds to an IL `.dll`.
-Programs use it through `<ProjectReference>`, or, once you've packed it with `dotnet pack`, through
-`<PackageReference>` like any NuGet package. Each program's build compiles the parts of the library it
-uses into its own binary, so there's nothing to ship next to the program. This guide uses the .NET SDK
-packages ([Your first program](../../get-started/install-with-dotnet.html)); the
-[last section](#in-this-repository) shows the same thing inside this repository.
+A drawing program and a cost estimator both need the area of a circle.
+Keep the formula in two projects and a correction in one can leave the
+other reporting a different area. Put the formula in a third project
+called `Geometry` and both programs can use the same implementation.
+
+A **library** contains code for another program to call. We'll build
+`Geometry` into a `.dll` and reference it from a program with
+`<ProjectReference>`. For a project in another repository, you can
+[pack the library](#share-it-as-a-package) and use `<PackageReference>`.
+
+In a native zero build the compiler includes the parts each program
+uses in its executable. You don't need to ship `Geometry.dll` beside it.
+Start with the [SDK](../../get-started/install-with-dotnet.html) or see
+[the examples in this repository](#in-this-repository).
 
 ## Make the library
 

@@ -48,9 +48,17 @@ The package calls the database's own C client library, so that library has to be
 
 ## Run a query
 
-This example opens an in-memory SQLite database, binds the value 42 to a parameter, reads it
-back with `SELECT` inside a transaction, and commits. Replace `:memory:` with a file path to
-keep the tables after the program ends. Import `System.Data` and `Microsoft.Data.Sqlite`.
+Before adding tables, check that a number can make the trip from your
+program to SQLite and back. If this works, you've tested the connection,
+passing a value to a command and reading its result. No setup data is needed.
+
+The query `SELECT @answer` asks SQLite to return the value you supply for
+`@answer`. That's a **parameter**, a named place for a value in the query.
+We supply 42. `:memory:` keeps this test in memory. Use a file path when
+you want tables to survive closing the connection.
+
+Import `System.Data` and `Microsoft.Data.Sqlite`. The transaction groups
+commands you want to commit together. This example uses just one.
 
 <!-- sample: sdk/test/fixtures/database/Program.cs sqlite -->
 ```csharp no-check reason="Built by the database SDK test"

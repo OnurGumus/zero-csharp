@@ -21,6 +21,15 @@ added later wins over the ones before it:
                                                               Server:Port is 4000
 ```
 
+<details class="lesson">
+<summary>If you remove the command-line argument, which port wins?</summary>
+
+The environment variable still supplies 3000. Remove that too and the
+service uses 2000 from the file. A value for `Server:Port` changes only
+that setting. `Server:Name` can still come from the original file.
+
+</details>
+
 Use `ZeroCSharp.Configuration` with SDK 0.26.0 or later.
 
 ## Read a port from four places

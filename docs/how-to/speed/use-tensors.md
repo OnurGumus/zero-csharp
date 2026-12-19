@@ -5,14 +5,27 @@ index: 2
 
 # Work with tensors and matrices
 
-Numeric code works on grids of numbers: a matrix of weights, a row of scores, a batch of
-images. Written by hand, that is nested loops and index arithmetic. .NET's answer is the
-System.Numerics.Tensors package: `Tensor<T>`, an n-dimensional array with element-wise math,
-and `TensorPrimitives`, the same math on plain spans. Both are in the library here, with
-.NET's names, overloads, results and error messages, so code written for .NET compiles
-unchanged. The math is for `float`; the [differences](#what-differs-from.net) are at the end.
+Two shops each receive a delivery of 10 apples, 20 pears and 30 plums.
+Here are their stock counts before and after the delivery.
 
-Here a row of three numbers is added to each row of a 2×3 matrix:
+```text
+              apples   pears   plums                apples   pears   plums
+Shop A           1       2       3       ->           11      22      33
+Shop B           4       5       6       ->           14      25      36
+```
+
+A **tensor** stores numbers with a shape. Here the shape `[2, 3]` means
+two rows of three numbers. Each row is a shop. A single row `[10, 20, 30]`
+describes the delivery. Adding that row to both shops is called
+**broadcasting**. You write one addition and the library lines up the
+columns for each row.
+
+The examples use `System.Numerics.Tensors`. Zero mode includes `Tensor<T>`
+for shaped data and `TensorPrimitives` for operations on spans. The math
+uses `float`. See [differences from .NET](#what-differs-from.net).
+
+First build the stock table. Indices start at zero, so `a[1, 2]` is
+shop B's starting count of plums. What number do you expect?
 
 <!-- sample: samples/TensorTypes.cs create -->
 ```csharp
@@ -20,6 +33,9 @@ Tensor<float> a = Tensor.Create(new float[] { 1, 2, 3, 4, 5, 6 }, [2, 3]);
 Console.WriteLine(a.ToString([2, 3]));
 Console.WriteLine("a[1, 2] = " + a[1, 2].ToString());
 ```
+
+The answer is `6`. Now add the delivery. The last two lines also halve
+the original stock counts to show what happens with a single multiplier.
 
 <!-- sample: samples/TensorTypes.cs broadcast -->
 ```csharp

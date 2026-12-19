@@ -5,23 +5,27 @@ index: 3
 
 # Use scratch memory
 
-Many methods need some memory only while they run: a copy to sort, a list of candidates, a
-dictionary of counts, text built up before the one string you return. In .NET you write
-`new List<int>()` or rent from `ArrayPool<T>.Shared`, and the garbage collector (or `Return`)
-takes it back.
+A scoreboard lists four players in the order they joined. You want the
+middle score, but sorting the scores in place would give them to the wrong
+players. Sort a copy instead.
 
-A program built with this SDK has no garbage collector
-([Memory without a GC](../../concepts/memory.html) explains what that means). A `new` in such a
-method is never freed, so a method called in a loop leaks on every call.
+```text
+Player             Ada   Bob   Cal   Dee
+Original scores     5     3     8     1      keep this order
+Sorted copy         1     3     5     8      use once, then discard
+```
 
-`Arena.Scratch` is made for this. You give it a lambda, and it hands the lambda a `scratch`
-object to allocate from. When the lambda returns, everything it allocated is freed. You don't
-free anything yourself, and you need no `unsafe`.
+Making a new array on the heap every time the screen updates would leave
+one more array allocated after each update in [zero mode](../../concepts/memory.html).
+**Scratch memory** is space you borrow for one calculation. `Arena.Scratch`
+calls a function you supply and reclaims its scratch space when the function
+returns. The scoreboard keeps its original scores and gets one number back.
 
 ## The smallest example
 
-This finds the median of an array without changing the array's order. It sorts a copy, and the
-copy lives in scratch memory:
+For four scores the two middle entries are 3 and 5. This sample picks the
+upper middle score, 5. It uses index `4 / 2 = 2`, counting from zero.
+Look for the line that fills the copy and the line that sorts it.
 
 <!-- sample: samples/Scratch.cs scratch -->
 ```csharp

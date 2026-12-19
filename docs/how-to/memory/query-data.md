@@ -5,17 +5,24 @@ index: 6
 
 # Query data without allocating
 
-You have an array, a list or a dictionary, and you want `Where`, `Select`, `Sum` or `OrderBy`
-as in LINQ. There are two ways to write it:
+Suppose the next frame of a chart needs the sum of the squares of the even
+readings. You have eight readings. You want one number.
 
-- **`System.Linq`** works in [zero mode](../../concepts/glossary.html#zero-mode) as it does in
-  .NET (from SDK 0.22.0 on). `using System.Linq;` and
-  `orders.Where(o => o.Total > 100).OrderBy(o => o.Name).ToList()` build and give .NET's
-  results. It also allocates, and nothing frees that memory. Once, that is fine.
-- **`AsQuery()`** starts a query with the same operator names that allocates nothing while it
-  runs. Use it for queries that run in a loop.
+```text
+Readings                 5   3   8   1   9   2   7   4
+Keep the even ones               8           2       4
+Square each                     64           4      16
+Add them                        64 + 4 + 16 = 84
+```
 
-This page is about the second.
+We can process one reading at a time. When we reach 8, add 64 to a running
+total and move on. There's no need to store either of the middle rows.
+
+An ordinary LINQ query works in [zero mode](../../concepts/glossary.html#zero-mode)
+from SDK 0.22.0. It can create small objects to track the steps. In a loop
+without a garbage collector, those objects add up. `AsQuery()` lets you
+express the same steps using values that live on the stack. We'll also see
+why sorting and grouping still need storage.
 
 ## Write a query
 

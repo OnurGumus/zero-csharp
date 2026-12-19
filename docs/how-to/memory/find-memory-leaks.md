@@ -23,7 +23,11 @@ outside: objects made with `new` on the heap, which a zero program never frees, 
 that ends each pass a little fuller. [Memory without a GC](../../concepts/memory.html) explains
 why.
 
-Each kind has its own tool:
+**Try three identical requests and let the server exit normally.** If the
+report names three leftover request arenas, look for the missing `Destroy`.
+If the same arena stays open by design, compare how full it is after each
+request. A steady arena and a rising heap count point you to ordinary
+allocations outside the scope. The tools below separate those cases.
 
 | What grows | What to run |
 |---|---|

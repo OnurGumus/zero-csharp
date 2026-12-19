@@ -5,13 +5,24 @@ index: 4
 
 # Read and write JSON
 
-Configuration files, web APIs and messages between programs are mostly JSON. Building it by gluing
-strings together goes wrong at the first quote or newline inside a value, and taking it apart with
-`IndexOf` breaks on the first document laid out differently. `lib/Json.cs` has .NET's
-`System.Text.Json` reader and writer, `Utf8JsonReader` and `Utf8JsonWriter`, which get both right.
-Code written against them compiles here and on .NET alike, with `using System.Text.Json;`.
-`samples/Json.cs` runs every example below, and `samples/JsonErrors.cs` the errors. For XML, see
-[Read and write XML](read-and-write-xml.html).
+A reader wants to know when Ada was born. You receive this record.
+
+```json
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+```
+
+Look for the property named `born`, then read the next number. You can
+stop at `1815` without storing the tags. This still works if the sender
+puts the tags first or spreads the record over several lines.
+
+A **token** is one meaningful piece of JSON, such as a property name, a
+number or the start of an array. `Utf8JsonReader` gives you one at a time.
+`Utf8JsonWriter` does the reverse. You give it a string as a value and it
+takes care of quoting it, even when the value itself contains quotes.
+
+Use `System.Text.Json` in both zero mode and .NET. `samples/Json.cs`
+runs the examples and `samples/JsonErrors.cs` exercises the errors.
+For XML, see [Read and write XML](read-and-write-xml.html).
 
 Which of .NET's JSON APIs to use, and where each is:
 
@@ -22,7 +33,9 @@ Which of .NET's JSON APIs to use, and where each is:
 | `JsonSerializer.Serialize(value)` | requires a generated `[JsonSerializable]` context. See [Turn objects into JSON and back](serialize-json.html) |
 | F#: `JsonSerializer`, FSharp.SystemTextJson | Thoth.Json, which comes with the SDK: [Read and write JSON with Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json) |
 
-Both work on UTF-8 bytes, one token at a time. Neither builds the document in memory first:
+Trace the reader through the first five tokens. The opening brace counts
+as one. The fourth token is the name `born` and the fifth is its value.
+Depth tells you how far inside the document you are.
 
 ```text
 {"name":"Ada","born":1815,"tags":["math","poetry"]}

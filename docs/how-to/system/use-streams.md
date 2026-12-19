@@ -5,12 +5,23 @@ index: 3
 
 # Use streams
 
-Code that reads or writes bytes shouldn't care where they go: a file, memory, a network connection,
-an encrypted channel. .NET's answer is `Stream`, and much code (compressors, parsers,
-`StreamReader`) takes one. The library has .NET's `System.IO.Stream`, and the two streams most
-programs need: `FileStream` and `MemoryStream`. Code written against them compiles here with
-`using System.IO;`. For reading or writing a whole file in one call, see
-[Read and write files](read-and-write-files.html) first.
+A file contains `0123456789`. You need to replace the digits 4 and 5 with
+dashes, leaving the rest in place. Reading and rewriting the whole file
+would work for ten bytes. What if the file is ten gigabytes?
+
+A **stream** lets you read or write a piece at a time. A file stream also
+keeps a position, the place where the next read or write begins. Here we
+can jump straight to the two bytes we want to change.
+
+```text
+Position     0 1 2 3 4 5 6 7 8 9
+Before       0 1 2 3 4 5 6 7 8 9
+Write at 4           - -
+After        0 1 2 3 - - 6 7 8 9
+```
+
+Use `System.IO` for `FileStream` and `MemoryStream`. For small files you
+want in full, [one call can be enough](read-and-write-files.html).
 
 ## A stream over a file
 
@@ -48,7 +59,12 @@ do
     file.ReadExactly(Span<byte>(start)) // "0123--"
 ```
 
-`start` ends up holding `0123--`, and the file holds `0123--6789`. A `FileStream` opens a file with
+The two-byte write leaves the position at 6. A read from there would start
+with `6` and have just four bytes left. `Seek(0, SeekOrigin.Begin)` moves
+back to the beginning so `ReadExactly` can get all six bytes, `0123--`.
+The file still holds `0123--6789`.
+
+A `FileStream` opens a file with
 a `FileMode` and a `FileAccess`, as in .NET. With a string path, `File.OpenRead(path)` and
 `File.Create(path)` return one too.
 

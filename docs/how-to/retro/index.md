@@ -5,13 +5,16 @@ index: 11
 
 # Retro machines
 
-- [Build for DOS](build-for-dos.html): the toolchain, the emulators, memory, input from a file, and
-  running a program on a real machine.
-- [Draw on the VGA screen](draw-on-vga.html): graphics mode, colors, drawing a frame without flicker,
-  and reading the keyboard under DOS.
-- [Build for the Commodore 64](build-for-c64.html): building with `dotnet build`, running in VICE
-  and on a real machine, a game, the screen, sprites and the keyboard.
-- [Fit in 50 KB](fit-in-50-kb.html): the C64's memory, what each feature costs, and the stacks.
-- [Build for the Commander X16](build-for-cx16.html): the same pipeline for a 65C02 with 38 KB of directly
-  addressable RAM, banked RAM for data and code, files on the SD card, and running a program in x16emu
-  (community-maintained).
+Pick the machine first. It determines how much space you have to draw a
+picture, keep the game state and run the program.
+
+- **DOS.** [Build and run a program](build-for-dos.html), then
+  [draw a VGA frame](draw-on-vga.html). A 320 by 200 picture takes
+  64,000 bytes even with just one byte per pixel.
+- **Commodore 64.** That one VGA picture would exceed the whole program
+  budget. [Build for the C64](build-for-c64.html) and try its character
+  screen and sprites. [Fit in 50 KB](fit-in-50-kb.html) shows why a
+  program that fits on disk may still run out of memory.
+- **Commander X16.** [Build for the X16](build-for-cx16.html) and learn
+  how to switch between banks of memory when the 38 KB of directly
+  addressable RAM is too small. This target is community-maintained.

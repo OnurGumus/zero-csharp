@@ -5,11 +5,14 @@ index: 2
 
 # Build for WebAssembly
 
-On .NET, C# reaches WebAssembly through Blazor WebAssembly, or the `wasm-tools` workload for
-ahead-of-time compiling. Either way the app ships .NET's runtime, compiled to WebAssembly,
-and the framework's assemblies, which load before your code runs. A zero program compiles to
-a module with no runtime in it: a few tens of kilobytes that wasmtime runs from a terminal,
-or that a web page loads.
+You have a word counter. You want to feed it a file in the terminal today
+and run the same counting logic on a web page later. A WebAssembly module
+is a compiled file that a host can load. The host provides ways to get
+input and display the result.
+
+We'll start with wasmtime, a host that runs the module from your terminal.
+Then we'll see [what changes in a browser](#in-a-browser). The zero-mode
+module runs without loading the .NET runtime.
 
 In any project, such as the `Hello` from [Your first program](../../get-started/install-with-dotnet.html),
 two commands build the module and run it with [wasmtime](https://wasmtime.dev):
@@ -80,6 +83,16 @@ let main _ =
     printfn "%d lines, %d words, %d chars" lines words chars
     if chars = 0 then 1 else 0
 ```
+
+<details class="lesson">
+<summary>How many lines, words and characters are in <code>hi  all</code> with two spaces and no final newline?</summary>
+
+The result is `0 lines, 2 words, 7 chars`. The counter increases `lines`
+only when it reads a newline. It increases `words` when it enters a word,
+so the second space adds a character but no extra word. Add a final
+newline and you get `1 lines, 2 words, 8 chars`.
+
+</details>
 
 From SDK 0.22.0 on, a project builds for WebAssembly with `ZeroTarget=wasm`.
 Use [`samples/WordCount.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.cs)

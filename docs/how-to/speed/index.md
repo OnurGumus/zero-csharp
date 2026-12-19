@@ -5,13 +5,16 @@ index: 8
 
 # Speed and math
 
-- [Use SIMD](use-simd.html): `Vector128` and `Vector256` (no `Vector<T>`) on every target, hardware
-  intrinsics without run-time CPU detection, the `-m` flags, and the ready-made kernels in
-  `lib/Kernels.cs`.
-- [Work with tensors and matrices](use-tensors.html): `Tensor<T>` and `TensorSpan<T>` as in .NET,
-  broadcasting, views that share memory, matrix products, and freeing the temporaries.
-- [Run code on the GPU](run-code-on-the-gpu.html): C# kernels compiled at build time, where .NET has
-  ILGPU or ComputeSharp: an Apple Silicon Mac's GPU through Metal (or an NVIDIA GPU through CUDA),
-  threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
-- [Run a language model](run-a-language-model.html): a small Llama-style model, compiled into the
-  program, telling stories on every target, DOS and UEFI included.
+You have a million numbers to process. First work out how to check one
+answer by hand. Then look at what each answer depends on.
+
+- **Each position is independent.** [Mix two tracks with SIMD](use-simd.html).
+  One CPU instruction can work on four samples at a time. See what the
+  loop does with a fifth.
+- **Rows and columns matter.** [Work with tensors and matrices](use-tensors.html).
+  Apply one delivery to two shops and see how a row lines up with a table.
+- **There are enough independent calculations to keep thousands of workers busy.**
+  [Run code on the GPU](run-code-on-the-gpu.html) and compare the results
+  with the CPU. Time the launch as well as the calculation.
+- **You want to see the math in a whole program.** [Run a language model](run-a-language-model.html)
+  that continues a story from the words you give it.

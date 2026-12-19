@@ -19,7 +19,7 @@ unsafe
     int* count = frame.Alloc<int>();
     *count = 7;
     frame.Reset();
-    Console.WriteLine(*count);   // prints 7
+    Console.WriteLine(*count);   // invalid read, even if it prints 7
 }
 ```
 
@@ -32,7 +32,9 @@ unsafe
                                              and the 7 is still in memory
 ```
 
-Built for release, it prints 7 and looks right. It goes wrong later, when the arena gives those
+With protection off it can print 7 and look right. That result tells you what
+bytes happened to be there. It tells you nothing about whether the program
+still has permission to read them. It goes wrong later, when the arena gives those
 bytes to something else and `count` reads that instead. The wrong value then shows up far from
 the line that caused it, and perhaps only on some runs.
 

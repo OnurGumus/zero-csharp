@@ -5,21 +5,32 @@ index: 2
 
 # Choose a collection
 
-Your `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>` and `Stack<T>` code works here
-as written. zerocore has .NET's collections, for items of any type, with .NET's results, order,
-growth and exceptions. Start with them. What they don't do is go away: like every object, a list
-made with `new` stays allocated until the program ends, unless it was made in an
-[object scope](run-dotnet-code-in-an-arena.html), which frees it with the scope's arena.
+A café needs to keep the dishes on a ticket, send tickets to the kitchen in
+order, and count how many soups it sold. Which collection should you reach for?
 
-`lib/` adds a second kind, the **arena collections**: structs built on an arena you pass, freed
-with it, which never touch the heap. Switch to them where:
+| What you need to ask | What to keep | Why |
+|---|---|---|
+| What was the third dish? | `List<string>` | Read the entry at index 2. |
+| Which ticket came first? | `Queue` of tickets | Each removal gives you the oldest waiting ticket. |
+| How many soups? | `Dictionary<string, int>` | Look up a count by dish name. |
+| Have we seen this ticket number before? | `HashSet<int>` | One entry per distinct number is enough. |
 
-- memory must stay bounded, in a loop that runs for ever, and an object scope around the loop's
-  work isn't a fit;
-- the program runs on a small machine, where every byte of heap counts and you want to choose where
-  each one goes;
-- you want a lookup .NET hasn't: a map keyed by a span's text (`StrDict`), or items removed one by one
-  with handles that can't reach the wrong item ([`Pool<T>`](remove-items-one-by-one.html)).
+These ordinary .NET collections work in zero mode. Now decide **when you can
+discard the contents**. If all the tickets can go after lunch, make the
+collections in an [object scope](run-dotnet-code-in-an-arena.html) that lasts
+through the last order. If the counts go into an evening report, keep them
+longer. [Check ownership and borrowing](check-ownership.html) shows why a
+queue can still lose the dishes on a ticket.
+
+Use the **arena collections** when you need to choose the arena explicitly.
+They store their data in the arena you pass. Here are three reasons
+to choose them.
+
+- Your program has several overlapping lifetimes and one scope around a
+  loop would free some data too early.
+- You're working on a small machine and need to choose where each byte goes.
+- You want to look up text without making a string (`StrDict`) or remove items
+  while protecting against old references ([`Pool<T>`](remove-items-one-by-one.html)).
 
 ```text
                items       memory from              given back

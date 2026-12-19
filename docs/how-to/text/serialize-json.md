@@ -5,10 +5,18 @@ index: 6
 
 # Turn objects into JSON and back
 
-You have a `Person` class and want it as JSON text, and JSON text back as a `Person`. In .NET,
-`JsonSerializer.Serialize(person)` does that by finding the properties with reflection while the
-program runs. In [zero mode](../../concepts/glossary.html#zero-mode), `JsonSerializer` requires a
-generated context even when [`Zero.Reflection`](../libraries/use-reflection.html) is enabled.
+Save Ada's profile, close the program and load it again. You want a
+`Person` with the same name, age and settings. Writing the object's data
+as JSON is called **serialization**. Reading it back into a new object is
+**deserialization**.
+
+Why generate code for this? Adding an `Email` property by hand means
+remembering to change the writer and the reader. In C#, you can list
+`Person` once and have the build produce both. The generated **context**
+gives the serializer the instructions for each type. Zero mode requires
+that context even if you enable [reflection](../libraries/use-reflection.html).
+
+For F#, [follow the same round trip with Thoth.Json](#in-f).
 
 | .NET's way | Here |
 |---|---|
@@ -18,10 +26,7 @@ generated context even when [`Zero.Reflection`](../libraries/use-reflection.html
 | `JsonDocument`, `JsonElement`, `JsonNode`: the document kept in memory | yes: [Use JSON documents](use-json-documents.html) |
 | F#: `JsonSerializer`, FSharp.SystemTextJson | Thoth.Json instead (see [In F#](#in-f)) |
 
-The reader and writer need a line of code for every property, both ways. With twenty classes
-that is a lot of code to keep in step with them. The source-generated `JsonSerializer` writes
-that code for you, while the program is compiled. The source is .NET's: the same program builds
-with .NET's generator on .NET.
+The same C# source can use .NET's generator when you build for .NET.
 
 ## An object to JSON and back
 
@@ -78,6 +83,10 @@ Show("back", Describe(back));
 person: {"Name":"Ada","Age":36,"Email":null,"Active":true}
 back: Person Ada, 36, (null), True
 ```
+
+Notice that the code set only `Name` and `Age`, but four fields made the
+round trip. `Email` started as null and the initializer set `Active` to true.
+Check those defaults as well as the values you supplied.
 
 Deserializing the text `null` gives null. `SerializeToUtf8Bytes` gives UTF-8 bytes in place of a
 string, and `Deserialize` reads them back.

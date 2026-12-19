@@ -5,11 +5,26 @@ index: 1
 
 # Use SIMD
 
-A loop over an array of floats does one multiply and one add per element. The processor can do
-more: one SIMD instruction (single instruction, multiple data) works on 4 floats at once in a
-128-bit register, or 8 in a 256-bit one. In .NET you reach those instructions through
-`Vector128<T>` and `Vector256<T>`, or through the classes of one processor family, such as
-`Avx2` or `AdvSimd`, after checking `Avx2.IsSupported` at run time.
+Imagine mixing two audio tracks. Keep track `y` at full volume and add
+half of track `x`. Each output sample depends only on the two input samples
+at the same position.
+
+```text
+position         0   1   2   3   4
+track x          2   4   6   8  10
+track y          1   1   1   1   1
+0.5 * x + y      2   3   4   5   6
+                 |-----------|   |
+                  four at once   one left over
+```
+
+**SIMD** means a single instruction works on multiple data values. A
+128-bit vector holds four 32-bit floats. The example below handles a group
+of four, then uses an ordinary loop for the last sample. Try tracing it for
+three samples. The first loop does nothing, but you still get the right mix.
+
+You can express the operation with `Vector128<T>` or `Vector256<T>`, or
+choose instructions for a specific processor with `Avx2` or `AdvSimd`.
 
 The first way works here unchanged, on every target. The second needs one thing a .NET developer
 doesn't expect. A program built with this SDK, in what these pages call

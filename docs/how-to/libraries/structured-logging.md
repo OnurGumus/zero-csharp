@@ -5,9 +5,14 @@ index: 9
 
 # Write structured logs
 
-To find all the events for one order, give the order number a field of its
-own. `ZeroCSharp.Logging` writes one JSON object per line. A reader can
-filter by `orderId` even when the text of a message changes.
+Alice asks what happened to order 42. Searching for “42” also finds
+order 142 and messages about an amount of 42. Searching for “Alice”
+finds every order she ever placed.
+
+Give each fact its own named field. Now you can ask for events whose
+`orderId` equals 42. You can change the wording of a message later
+without breaking that search. `ZeroCSharp.Logging` puts one event on
+each line of output as a JSON object.
 
 Use `ZeroCSharp.Logging` from NuGet with SDK 0.26.0 or later.
 The package targets zero03 and,

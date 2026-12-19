@@ -5,16 +5,19 @@ index: 5
 
 # Use JSON documents
 
-[Utf8JsonReader](read-and-write-json.html) goes through JSON once, front to back, a token at a time.
-That is the fastest way, but code that wants `"name"` before it has seen the rest, looks things up
-again and again, or changes the document and writes it back needs the document kept. .NET has two
-ways to keep it, and both are here with .NET's API, `using System.Text.Json;` and
-`using System.Text.Json.Nodes;`:
+You're drawing a profile for Ada. The heading needs her name, the sidebar
+needs her tags and the footer needs her name again. With a
+[forward-only reader](read-and-write-json.html), you've already passed
+the name by the time you reach the footer.
 
-```text
-JsonDocument, JsonElement    the text, read once; look at it in any order, can't change it
-JsonNode, JsonObject, ...    a tree of objects; change it, build one in code, write it again
-```
+You could save each value as you go. If many parts of the screen need
+different fields, keep the document and let each part ask for its own.
+
+- **Show the profile.** Parse once with `JsonDocument`. A `JsonElement`
+  lets you look up a value in that document. Use `System.Text.Json`.
+- **Edit the profile.** If the user can add a tag and save the result,
+  use `JsonNode`. This gives you a tree you can change. Use
+  `System.Text.Json.Nodes`.
 
 `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run every example below. Text that isn't JSON
 throws `JsonException`, as with the reader (see
@@ -22,11 +25,9 @@ throws `JsonException`, as with the reader (see
 
 ## Look at a whole document: JsonDocument
 
-The reader goes through a document once, front to back. Code that wants `"name"` before it has seen
-the rest, or that looks up the same things again and again, needs the document kept. `JsonDocument`
-reads it once with a `Utf8JsonReader` and keeps the bytes, plus a row for every token: where it is,
-what it is, and for an object or array how many items it has and where it ends. A `JsonElement` is a
-document and a row number:
+How can we find Ada's name a second time? `JsonDocument` keeps the bytes
+and records where each piece starts and ends. A `JsonElement` identifies
+a row in this index. Follow the `name` property from row 1 to row 2 below.
 
 ```text
 {"name":"Ada","tags":["math","poetry"]}

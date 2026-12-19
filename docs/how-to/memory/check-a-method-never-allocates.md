@@ -5,14 +5,17 @@ index: 13
 
 # Check that a method never allocates or waits
 
-Some methods must not allocate memory:
+A game checks its highest score every frame. The answer is a single number.
+Then someone changes a helper to copy the scores before looking at them.
+The answer stays correct, but the game starts creating 60 arrays a second.
 
-- **A method that runs for every frame, sample or request.** A zero program has no garbage
-  collector. An object made with `new` outside a
-  [scope](../../concepts/glossary.html#object-scope) stays until the program ends, so one
-  small allocation in such a method is a leak that grows with every call.
-- **A method that an interrupt or a signal can run.** It can start in the middle of another
-  allocation, and a second allocation there corrupts the heap.
+In zero mode a new array on the ordinary heap stays allocated. You could
+[test for growth](test-memory-usage.html) after a few frames. You can also
+ask the build to warn you as soon as the copy appears. This is useful
+even when you never run the game during a build.
+
+For an interrupt handler the stakes are different. It could interrupt
+another allocation halfway through and damage the heap by starting its own.
 
 Reading the method doesn't settle it. The allocation is usually inside something the method
 calls: a `ToString`, a list that grows, a helper three calls down.

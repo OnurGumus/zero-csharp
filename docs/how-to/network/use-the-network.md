@@ -5,18 +5,20 @@ index: 1
 
 # Use the network
 
-A server has many connections open at once, and most of the time each one is waiting: for the
-client to send the next request, or for room to send the answer. In .NET each waiting connection
-takes a thread from the pool, or an `async` method. Here there is no thread pool, and a system
-thread per connection is heavy.
+A client sends 100 bytes. How can you tell that all 100 arrived?
+Build an **echo server**. It sends back the bytes it reads, so each
+client can compare the reply with the original. We'll run both ends
+on one machine.
 
-So each connection gets a [fiber](../../concepts/glossary.html#fiber) instead. A fiber is a
-function with a small stack of its own. Many fibers share one system thread and take turns: one
-runs until it has to wait, and then the next one runs. A socket call such as `Read` looks like
-a blocking call, but inside a fiber it lets the other fibers run while it waits. `Fiber.Spawn`
-creates a fiber, and `Fiber.Run` runs the fibers until every one has ended. Socket calls only
-let others run while `Fiber.Run` is running; outside a fiber, a call blocks its thread as it
-would in .NET. [Run green threads](../concurrency/use-fibers.html) explains fibers in full.
+A TCP connection delivers a stream of bytes. A read might give you the
+first 40 while the other 60 are still on their way. If the server waits
+for one slow client, what happens to the others?
+
+Give each connection a [fiber](../concurrency/use-fibers.html), a function
+that can pause and resume. `Fiber.Spawn` sets it up. `Fiber.Run` lets
+the fibers take turns on one thread. When a socket read in one fiber
+has to wait, the others get a turn. Outside a fiber the same read can
+block the thread.
 
 The types are .NET's own: `IPAddress`, `IPEndPoint`, `Dns`, `Socket`, `TcpListener`,
 `TcpClient`, `UdpClient` and `NetworkStream`, from `System.Net` and `System.Net.Sockets`. Code

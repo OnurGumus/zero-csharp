@@ -17,8 +17,14 @@ macOS, Android and Windows ([Limits](#limits) has the rest).
 
 ## Run a program and get its output
 
-`Process.RunAndCaptureText` starts a program, reads everything it writes to its standard output
-and standard error, and waits for it to end. It returns a `ProcessTextOutput`:
+How do you pass a name that contains a space? The example starts a second
+copy of itself and asks it to print a bar between arguments. If `a b`
+arrives as one argument, you'll see `a b|c`. If it splits in two, you'll
+see `a|b|c`.
+
+`Process.RunAndCaptureText` waits for the child program and returns three
+things to check. Look for the printed answer, any error messages and the
+exit code that tells you whether the child succeeded.
 
 <!-- sample: samples/Processes.cs capture -->
 ```csharp

@@ -21,8 +21,11 @@ Made on every pass of a loop, it is a slow leak:
 Nothing fails and every frame looks the same, so nobody notices until the program has run
 for a day. The same goes for an arena that ends each pass a little fuller than it began.
 
-This page shows two checks that catch such a loop in a test, at the first pass that
-allocates. Each one stops the program with a message.
+Which test would catch it? Picture a frame that borrows space for 100
+points and gives it all back before drawing the next frame. That frame
+can pass a **no growth** test even though it allocated memory. If it leaves
+one point behind in the arena every frame, a test that watches only the
+heap will miss it. Put the check around the entire frame, including cleanup.
 
 | What must hold? | Use |
 |---|---|

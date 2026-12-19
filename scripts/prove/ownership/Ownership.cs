@@ -4,7 +4,90 @@ using System.Collections.Generic;
 
 static partial class Ownership
 {
-    // docs:line
+    [CheckOwnership]
+    static int EmptyOrder()
+    {
+        // docs:empty
+        var kitchen = new Queue<List<string>>();
+        var order = new List<string> { "Soup", "Bread" };
+        kitchen.Enqueue(order);
+        order.Clear();
+        return kitchen.Dequeue().Count;
+        // docs:end
+    }
+
+    // docs:count
+    static int CountItems([Borrowed] List<string> order) => order.Count;
+    // docs:end
+
+    static int BadCount([Borrowed] List<string> order)
+    {
+        int count = order.Count;
+        order.Clear();
+        return count;
+    }
+
+    // docs:send
+    static void Send([BorrowedMut] Queue<List<string>> kitchen,
+                     [Owned] List<string> order)
+    {
+        kitchen.Enqueue(order);
+    }
+    // docs:end
+
+    [CheckOwnership]
+    static int ClearAfterSend()
+    {
+        var kitchen = new Queue<List<string>>();
+        var order = new List<string> { "Soup", "Bread" };
+        var onScreen = order;
+        Send(kitchen, order);
+        onScreen.Clear();
+        return kitchen.Dequeue().Count;
+    }
+
+    // docs:two-orders
+    [CheckOwnership]
+    static int FirstOrderSize()
+    {
+        var kitchen = new Queue<List<string>>();
+        var first = new List<string> { "Soup", "Bread" };
+        Send(kitchen, first);
+
+        var second = new List<string> { "Tea" };
+        Send(kitchen, second);
+        return kitchen.Dequeue().Count;
+    }
+    // docs:end
+
+    // docs:late
+    [NoEscape, CheckOwnership]
+    static int LateCount(Arena lunch)
+    {
+        List<string> order;
+        unsafe
+        {
+            using var scope = lunch.OpenObjectScope();
+            order = new List<string> { "Soup", "Bread" };
+        }
+        return CountItems(order);
+    }
+    // docs:end
+
+    // docs:early
+    [NoEscape, CheckOwnership]
+    static int CountBeforeClosing(Arena lunch)
+    {
+        unsafe
+        {
+            // SAFETY: only the integer leaves the scope.
+            using var scope = lunch.OpenObjectScope();
+            var order = new List<string> { "Soup", "Bread" };
+            return CountItems(order);
+        }
+    }
+    // docs:end
+
     [return: Owned]
     static byte[] FinishLine([Owned] byte[] line)
     {
@@ -27,7 +110,6 @@ static partial class Ownership
             return HasNewline(ready);
         }
     }
-    // docs:end
 
     [NoEscape, CheckOwnership]
     static bool OldDraft(Arena arena, byte ch)
@@ -41,7 +123,6 @@ static partial class Ownership
         }
     }
 
-    // docs:expired-line
     [NoEscape, CheckOwnership]
     static bool ExpiredLine(Arena arena, byte ch)
     {
@@ -54,9 +135,7 @@ static partial class Ownership
         }   // The arena can reuse the bytes here.
         return HasNewline(ready);
     }
-    // docs:end
 
-    // docs:transfer
     // Only a queue of independent buffers can give back exclusive ownership.
     [return: Owned]
     static byte[] Take([BorrowedMut, OwnedElements] Queue<byte[]> pending)
@@ -69,9 +148,7 @@ static partial class Ownership
         pending.Enqueue(buffer);
         return Take(pending);
     }
-    // docs:end
 
-    // docs:alias
     static int OldAlias([Owned] byte[] buffer, bool send)
     {
         var saved = buffer;
@@ -79,7 +156,6 @@ static partial class Ownership
             Transfer(buffer);
         return saved.Length;
     }
-    // docs:end
 
     static int OldPeek([Owned] byte[] buffer)
     {

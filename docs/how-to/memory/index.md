@@ -5,37 +5,40 @@ index: 2
 
 # Memory and collections
 
-- [Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html): your `List<T>`, `Dictionary` and string code,
-  unchanged, inside an object scope that frees what it made; `Arena.CopyOut` to keep a result, and
-  caches filled on first use.
-- [Choose a collection](choose-a-collection.html): .NET's `List<T>` and `Dictionary`, or the arena
-  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, how they differ, keys for
-  objects, and copying a collection into another arena.
-- [Use scratch memory](use-scratch-memory.html): `Arena.Scratch` for memory needed only while a call
-  runs, where .NET would use `ArrayPool` or a temporary `List<T>`: spans, lists, dictionaries and
-  text the compiler keeps from escaping.
-- [Keep a string](keep-a-string.html): copy a line, a scratch result or a string from an object
-  scope into an arena that lives long enough, and collect such strings in a list or map.
-- [Remove items one by one](remove-items-one-by-one.html): `Pool<T>` and `Handle<T>` for items that come and
-  go, handles that can't reach the wrong item, and `ArenaLinkedList<T>`.
-- [Find a route on a changing map](road-map.html) uses pools and handles to find a detour
-  when a town disappears.
-- [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax with
-  `lib/Seq.cs` in place of LINQ, as fast as a loop or on every processor, tuples instead of
-  anonymous types, and checking that a loop allocates nothing.
-- [Pass structs by reference](pass-structs-by-ref.html): allocate a struct in an arena, pass it with
-  `ref` and `in`, return a ref, and keep the ref from outliving a list's buffer or an arena scope.
-- [Free memory yourself](free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
-  its own lifetime, a struct that frees it with `using`, what differs from .NET and what nothing
-  checks.
-- [Catch arena mistakes](catch-arena-mistakes.html) shows how to catch stale references
-  and writes before or after a buffer.
-- [Check ownership and borrowing](check-ownership.html) with `[Owned]`, `[Borrowed]`
-  and DotNetProve to find uses after a handoff or scope disposal.
-- [Find memory leaks](find-memory-leaks.html) helps locate missing calls to `Destroy`, growing
-  arenas and objects that accumulate on the heap.
-- [Test memory usage](test-memory-usage.html) shows how to enforce a budget and check a loop
-  for allocations or growth.
-- [Check that a method never allocates or waits](check-a-method-never-allocates.html): mark a
-  method `[NoAlloc]` or `[NoLock]` and the build warns when anything it calls allocates or
-  waits for a lock.
+Your program works for one customer. After a lunch rush, the till is
+using more and more memory. One ticket even arrived in the kitchen
+with all its dishes missing. Those are two different bugs.
+
+## Follow an order from the till to the kitchen
+
+1. [Choose a collection](choose-a-collection.html). Keep dishes in a list,
+   waiting tickets in a queue and sales totals in a dictionary. Each one
+   answers a different question.
+2. [Check ownership and borrowing](check-ownership.html). See why clearing
+   the till can empty the cook's ticket, then fix it without copying every
+   order. Keep the count for the evening report.
+3. [Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html).
+   Give temporary objects a common end time. See what survives when the
+   program reuses their memory.
+
+## Decide what to keep
+
+| I need to… | Try this |
+|---|---|
+| Sort scores without rearranging players | [Borrow scratch space for the sorted copy](use-scratch-memory.html) |
+| Remember a quiz answer after reading the next one | [Keep a string](keep-a-string.html) |
+| Remove one job while others are running | [Reuse a slot without confusing old and new jobs](remove-items-one-by-one.html) |
+| Reroute traffic when a town closes | [Find a route on a changing map](road-map.html) |
+| Compute a total without building intermediate lists | [Query data without allocating](query-data.html) |
+| Move the original point when a method only changes its copy | [Pass structs by reference](pass-structs-by-ref.html) |
+| Give a C library a block of memory it can keep for a while | [Free memory yourself](free-memory-yourself.html) |
+
+## Find out what went wrong
+
+- **The answer changes after the next request.** [Catch arena mistakes](catch-arena-mistakes.html)
+  can stop the program at a read from freed memory.
+- **The answer is right, but memory keeps growing.** [Find memory leaks](find-memory-leaks.html)
+  distinguishes forgotten arenas from ordinary heap allocations.
+- **A fix must hold on every frame.** [Test memory usage](test-memory-usage.html)
+  compares a frame's memory before and after cleanup. If even temporary
+  allocations would be a problem, [check the method during the build](check-a-method-never-allocates.html).

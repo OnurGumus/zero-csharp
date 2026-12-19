@@ -5,7 +5,9 @@ index: 7
 
 # Use random numbers
 
-`System.Random` is here as in .NET. For a die roll:
+A six-sided die never rolls a six. Before blaming the generator, check
+the upper bound. `Next(1, 6)` stops just before 6, so the only possible
+answers are 1 through 5. To include 6, ask for the range ending at 7.
 
 ```csharp no-sample
 int roll = Random.Shared.Next(1, 7);   // 1 to 6
@@ -38,7 +40,9 @@ produce the same sequence.
 
 ## Roll dice
 
-A test, a replay or a game level often needs the same "random" numbers every time.
+A player reports that the game breaks after a particular run of rolls.
+To replay it, save the starting number (the *seed*) and make the same calls
+in the same order. An extra roll in the middle changes which result comes next.
 `SeededRandom` gives them: for a given seed its numbers are the same on every target, from a
 Commodore 64 to a Mac. It is a struct, so making one allocates nothing. The generator behind
 it is xoshiro256**.

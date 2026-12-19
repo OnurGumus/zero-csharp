@@ -5,14 +5,23 @@ index: 2
 
 # Format text
 
-Every program turns numbers into text: a total with two decimals, a table whose columns line
-up, a log line with a time in it. In .NET you write `$"{total:F2}"`, `x.ToString("N0")` or
-`string.Format`. All of them work here, with .NET's format strings and .NET's output, character
-for character.
+You're printing a table. The quantities 7, 42 and 100 should line up on
+the right, and every price should show two decimal places. Before picking
+a format, sketch the text you want.
 
-The one difference is memory. There is no garbage collector, so a new string stays until the
-program ends. [Strings without a GC](../../concepts/strings.html) explains this; this page
-shows which formatting makes a string and how to avoid it in a loop.
+```text
+[    7] [3.00]
+[   42] [3.14]
+[  100] [3.50]
+```
+
+The brackets make spaces easy to count. In `{42,5}`, the 5 reserves at
+least five places. Two digits leave three spaces on the left. In
+`{3.14159:F2}`, `F2` rounds the displayed number to two decimal places.
+The number you calculate with stays the same.
+
+You can send the result straight to the screen or keep a string for later.
+That choice matters in [a loop without a garbage collector](../../concepts/strings.html).
 
 ## Write to stdout: `Console.Write` and `Console.WriteLine`
 

@@ -5,12 +5,15 @@ index: 8
 
 # Free memory yourself
 
-Most zero-mode code takes its memory from an [arena](../../concepts/memory.html) and frees it all at
-once. Sometimes one block needs its own lifetime: a buffer whose size is known only when the program
-runs and that outlives the arena scope it was made in, a block handed to C, or code shared with .NET
-that already calls `NativeMemory`. For those, `NativeMemory.Alloc` and `Free` work as they do in .NET,
-on the target's `calloc` and `free`. This guide allocates and frees a block, wraps one in a struct
-that frees itself, and lists what differs from .NET and what nothing checks.
+A C library is still reading a block of data when your request ends. The
+request arena is about to be reused. Freeing that block now would leave
+the library reading memory that another request could overwrite.
+
+If several blocks must survive together, keep them in a separate
+[arena](../../concepts/memory.html). If one block has its own lifetime and
+you know exactly when the library is finished, allocate it with
+`NativeMemory.Alloc` and release it with `NativeMemory.Free`. Agree on who
+will free it before passing the address to C. Freeing it twice is a bug too.
 
 ## Allocate and free a block
 
@@ -40,6 +43,10 @@ static bool AllocatesAndFrees(int count)
     }
 }
 ```
+
+For a count of 3, the first loop writes `0, 3, 6`. The second reads all three
+values back. After `Free`, the method can still return the Boolean result,
+but any further read of `items[0]` would use freed memory.
 
 Every block must be freed exactly once, after its last use. Nothing frees it for you: a block you
 forget stays allocated until the program ends.

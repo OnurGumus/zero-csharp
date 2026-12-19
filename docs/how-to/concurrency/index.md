@@ -5,11 +5,20 @@ index: 6
 
 # Concurrency
 
-- [Choose threads, fibers or tasks](run-in-parallel.html): which tool for which job, what .NET's
-  `Task.Run`, `Thread` and `Parallel` become here, `Parallel.For` with `Interlocked` and `lock`, a
-  blocking call on another thread, and a task completed from another thread.
-- [Run green threads](use-fibers.html): many fibers on one thread, each on its own stack, taking
-  turns; channels and pipes between them, sleeping, stack sizes, and finding a fiber that never yields.
-- [Use async and await](use-async-and-await.html): `Task`, `ValueTask` and `async` methods on fibers,
-  awaiting a channel, `SemaphoreSlim`, cancellation, timers and `TimeProvider`, and what differs from
-  .NET's thread pool.
+Two customers are waiting for replies. Serving both faster depends on
+what the program is doing while they wait.
+
+| Where does the time go? | What can help? |
+|---|---|
+| Waiting for two independent network replies | [Start both requests before awaiting the results](use-async-and-await.html) so the waits can overlap. |
+| Waiting inside a loop that reads one connection | [Give each connection a fiber](use-fibers.html). The loop can pause on a read while another loop gets a turn. |
+| Calculating every pixel in a large image | [Split a loop across processors](run-in-parallel.html). Each worker can calculate different pixels at the same time. |
+
+Suppose the first request takes 30 milliseconds. If it yields the thread
+while waiting for a reply, the thread can send the second request right
+away. If it spends all 30 milliseconds doing arithmetic on that thread,
+the second request has to wait.
+
+The same question matters for [database calls](../libraries/databases.html#async-methods).
+PostgreSQL lets other work run while it waits for the server. A SQLite
+call can block the thread even when the method name ends in `Async`.
