@@ -68,7 +68,8 @@ public static class Interrupts
     /// is raised, and enables the line. The handler is a static method marked
     /// [UnmanagedCallersOnly], with no parameters; it must clear the cause in
     /// the peripheral, or the interrupt comes again as soon as it returns.
-    /// A throw in it ends the program.
+    /// A throw can reach only a Catch.Run inside the handler. Without
+    /// one the program ends. Failed runtime checks use shared exceptions.
     /// </summary>
     public static unsafe void Attach<T>(T line, delegate* unmanaged<void> handler) where T : unmanaged, Enum
     {
@@ -76,6 +77,9 @@ public static class Interrupts
         if (handler == null)
             throw new ArgumentNullException(nameof(handler));
         int result;
+#if !ZERO_DOTNET
+        System.Runtime.CatchFrames.PrepareInterrupts();
+#endif
         // SAFETY: the caller passes a static [UnmanagedCallersOnly] method,
         // which lives as long as the program.
         unsafe { result = zero_irq_attach(n, handler); }

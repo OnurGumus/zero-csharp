@@ -489,17 +489,18 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    InterruptCatches
     Ticks
     Spi
     Shared
     PioAsm
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
+# these: Blink checks Cortex-M's SysTick registers; Interrupts and InterruptCatches use Arm's
 # interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared uses the Cortex-M's interrupt masking (CriticalSection); Ticks needs
 # a timer, which QEMU's empty machine hasn't (the RISC-V ticks run only on a board).
-NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
+NOT_RISCV=" Blink Interrupts InterruptCatches Spi Shared Ticks "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) and Equality (SmallEquality is its part
@@ -535,6 +536,7 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    InterruptCatches
     Ticks
     Shared
 )
@@ -1052,9 +1054,57 @@ run_all() {
         fi
     fi
 
-    # A throw in an interrupt handler must stop the program, also when the
-    # code it interrupted is inside a Catch.Run (microcontrollers only: the
-    # other targets have no handlers written in C#).
+    # Only programs using both interrupts and Catch.Run need the slots.
+    # Attaching a handler alone must not retain the block of catch hooks.
+    if [[ " ${samples[*]} " == *" InterruptCatches "* ]]; then
+        if awk '
+            /Runtime_CatchFrames("|$|_Oom)/ && FILENAME ~ /\/Interrupts\// { unexpected = 1 }
+            /CatchFrames_InterruptErrors/ {
+                if (FILENAME ~ /\/InterruptCatches\//) found = 1
+                else unexpected = 1
+            }
+            END { exit !(found && !unexpected) }
+        ' "bin/$target/obj/"{InterruptCatches,SmallCatches,Interrupts}/data.s; then
+            echo "ok   interrupt exceptions only with handlers and Catch.Run"
+        else
+            echo "FAIL unexpected catch storage (see bin/$target/obj/*/data.s)"
+            failures=$((failures + 1))
+        fi
+
+        # A plain store of s_throw can be paired with an earlier store,
+        # letting a handler skip setup before s_fail is ready.
+        ir=bin/$target/obj/InterruptCatches
+        if awk '
+            /^define .*CatchFrames__Run\(/ { run = 1 }
+            /^}/ { run = 0 }
+            run && /load atomic volatile i32, ptr .* acquire/ { readHook = 1 }
+            run && /store .*CatchFrames__Fail / { fail = 1 }
+            run && /store atomic volatile i32 .*CatchFrames__Throw .* release/ {
+                published = readHook && fail
+            }
+            END { exit !published }
+        ' "$ir"/*.ll; then
+            echo "ok   Catch.Run publishes the hooks with release/acquire"
+        else
+            echo "FAIL Catch.Run hook ordering (see $ir/*.ll)"
+            failures=$((failures + 1))
+        fi
+
+        # Lazy has an internal mark, but no public catch in this handler.
+        # Building an unhandled-exception message here would call malloc.
+        status=0
+        out=$("${run[@]}" InterruptCatches lazy < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"IndexOutOfRangeException"* ]] || [[ "$out" == *"Unhandled exception"* ]]; then
+            echo "FAIL InterruptCatches lazy: expected FailFast (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   InterruptCatches lazy (internal mark alone cannot catch)"
+        fi
+    fi
+
+    # Without a mark of its own a handler must stop the program, even
+    # when the code it interrupted is inside a Catch.Run.
     if [[ " ${samples[*]} " == *" Blink "* ]]; then
         status=0
         out=$("${run[@]}" Blink throw < /dev/null 2>&1) || status=$?

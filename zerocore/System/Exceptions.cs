@@ -21,8 +21,8 @@ namespace System
     {
         private readonly string? _message;
 
-        // For Runtime/Catch.cs, which makes its one OutOfMemoryException
-        // without a constructor. The field stays readonly: ILC preinitializes
+        // Runtime/Catch.cs initializes the shared out-of-memory and interrupt
+        // exceptions without constructors. Keep this readonly: ILC preinitializes
         // no object with a reference field that isn't.
         internal static ref string? MessageOf(Exception exception)
             => ref System.Runtime.CompilerServices.Unsafe.AsRef(in exception._message);

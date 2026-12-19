@@ -527,7 +527,7 @@ Library argument failures and implicit checks can also matter.
 
 | In | A failed bounds or null check | `throw new ...` |
 |---|---|---|
-| an interrupt handler | ends the program without making its exception | makes its exception, on the heap |
+| an interrupt handler | its own [`Catch.Run`](../errors/recover-from-errors.html#what-it-doesnt-catch) gets a shared exception, otherwise the program ends | makes its exception, on the heap |
 | a signal handler of your own | makes its exception, on the heap | makes its exception, on the heap |
 
 If the handler interrupted the program in the middle of an allocation, making that exception

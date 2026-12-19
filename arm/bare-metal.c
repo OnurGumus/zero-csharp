@@ -583,45 +583,31 @@ __attribute__((weak)) int usleep(useconds_t microseconds)
 // code passes its shadow stack first (see wasm/runtime.c); body gets the
 // caller's.
 //
-// An interrupt handler written in C# runs on top of the code it interrupted
-// and finds that code's marks. A throw in the handler mustn't jump to one:
-// the processor would be left inside the interrupt, with later ones never
-// served. So a mark remembers which interrupt it was made in (0 for none),
-// and ZeroCatchJump returns when it's called from another: the throw then
-// ends the program with its message, as it does with no Catch.Run. A
-// handler's own Catch.Run works.
+// Each core has two chains. An interrupt must never see the interrupted
+// code's marks, even while that code is entering or leaving ZeroCatchCall.
+// Jumping to one would leave the processor inside the interrupt forever.
+// C# handlers never nest (entry_shadow_stack), so one chain for them per
+// core suffices, just as one shadow stack does.
 #include <setjmp.h>
 
-// Catch.Run's chain of marks, the innermost first (zerocore/Runtime/Catch.cs
-// keeps it here): one per core. One core here; arm/rp2350.c gives each of
-// the real Pico 2's two cores its own.
-__attribute__((weak)) void **ZeroCatchChain(void)
+void **ZeroCatchChain(void)
 {
-    static void *chain;
-    return &chain;
+    static void *chains[2][2];
+    return &chains[zero_core_number()][current_exception() != 0];
 }
-
-struct catch_mark
-{
-    jmp_buf buffer;
-    uint32_t exception;
-};
 
 void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
 {
-    struct catch_mark mark;
-    mark.exception = current_exception();
-    *saved = &mark;
-    if (setjmp(mark.buffer) == 0)
+    jmp_buf buffer;
+    *saved = &buffer;
+    if (setjmp(buffer) == 0)
         body(shadowStack, argument);
 }
 
 void ZeroCatchJump(void *shadowStack, void *saved)
 {
-    struct catch_mark *mark = saved;
     (void)shadowStack;
-    if (mark->exception == current_exception())
-        longjmp(mark->buffer, 1);
+    longjmp(*(jmp_buf *)saved, 1);
 }
 
 // ---- lib/FileSystem.cs ----------------------------------------------------

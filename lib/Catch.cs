@@ -444,16 +444,32 @@ public static partial class Catch
             // The locks the callback takes and doesn't leave (see "locks").
             HeldLocks locks = default;
             mark.Locks = &locks;
-            ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocate, out void* context);
-#if !ZERO_DOTNET
-            bool guardHeap = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
+            // Microcontroller handlers cannot allocate. The allocator,
+            // heap guard and scratch state belong to ordinary code on
+            // core 0, which may keep running while core 1 handles an IRQ.
+            // Neither snapshot nor restore that state in a handler.
+#if ZERO_DOTNET
+            bool interrupt = false;
+#else
+            bool interrupt = CatchFrames.InInterrupt;
+            bool guardHeap = false;
 #endif
-            // Null until a thread calls Arena.Scratch (Scratch.cs).
-            ScratchForCatch? scratchRules = ScratchForCatch.s_instance;
+            delegate*<void*, nuint, void*> allocate = null;
+            void* context = null;
             Arena.Mark scratchMark = default;
             int scratchDepth = 0;
             void* scratchBuffer = null;
-            void* scratch = scratchRules != null ? scratchRules.Before(out scratchBuffer, out scratchMark, out scratchDepth) : null;
+            void* scratch = null;
+            if (!interrupt)
+            {
+                ObjectAllocator.Get(out allocate, out context);
+#if !ZERO_DOTNET
+                guardHeap = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
+#endif
+                ScratchForCatch? rules = ScratchForCatch.s_instance;
+                if (rules != null)
+                    scratch = rules.Before(out scratchBuffer, out scratchMark, out scratchDepth);
+            }
 
             CatchFrames.Run(&mark, &Trampoline, &call);
 
@@ -469,18 +485,20 @@ public static partial class Catch
                     s_handlesAfter(&mark, false);
                 return null;
             }
-            ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocateNow, out void* contextNow);
-            if (allocateNow != allocate || contextNow != context)
-                ObjectAllocator.Set(allocate, context);
+            if (!interrupt)
+            {
+                ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocateNow, out void* contextNow);
+                if (allocateNow != allocate || contextNow != context)
+                    ObjectAllocator.Set(allocate, context);
 #if !ZERO_DOTNET
-            if (ObjectAllocator.HeapGuard.Enabled)
-                ObjectAllocator.HeapGuard.Active = guardHeap;
+                if (ObjectAllocator.HeapGuard.Enabled)
+                    ObjectAllocator.HeapGuard.Active = guardHeap;
 #endif
+            }
             if (mark.Handles != null)
                 s_handlesAfter(&mark, true);
-            // Again: the callback may have been the first to call Scratch
-            // (or ScratchOnStack, or Scratch with a buffer).
-            scratchRules = ScratchForCatch.s_instance;
+            // The callback may have been the first to call Scratch.
+            ScratchForCatch? scratchRules = interrupt ? null : ScratchForCatch.s_instance;
             if (scratchRules != null)
                 scratchRules.After(scratch, scratchBuffer, scratchMark, scratchDepth);
             return error;
