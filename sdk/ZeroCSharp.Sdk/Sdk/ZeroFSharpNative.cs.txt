@@ -2242,6 +2242,7 @@ public class ZeroFSharpNative : Task
         public string[] Direct = new string[4]; // allocation, wait, unknown, implicit check
         public int[] Offset = new int[4];
         public List<int[]> Callees = new List<int[]>(); // method, IL offset
+        public List<KeyValuePair<int, string>> OtherIndirect; // IL offset, reason
     }
 
     private Dictionary<int, HashSet<string>> AcceptedHandlerCalls()
@@ -2435,7 +2436,17 @@ public class ZeroFSharpNative : Task
 
                 void Direct(int kind, string why)
                 {
-                    if (h.Direct[kind] != null) return;
+                    if (h.Direct[kind] != null)
+                    {
+                        // Which calls already have a concrete diagnostic is
+                        // known only after propagating effects to the roots.
+                        if (kind == 2 && offset != h.Offset[kind])
+                        {
+                            if (h.OtherIndirect == null) h.OtherIndirect = new List<KeyValuePair<int, string>>();
+                            h.OtherIndirect.Add(new KeyValuePair<int, string>(offset, why));
+                        }
+                        return;
+                    }
                     h.Direct[kind] = why;
                     h.Offset[kind] = offset;
                 }
@@ -2649,15 +2660,19 @@ public class ZeroFSharpNative : Task
                 }
             }
         }
-        string Chain(int kind, int from)
+        string Chain(int kind, int from, int first = 0)
         {
             var path = new List<string>();
-            var seen = new HashSet<int>();
+            var seen = new HashSet<int> { from };
             int at = from;
-            while (seen.Add(at) && does[kind][at] == "" && via[kind][at] != 0)
+            while (first != 0 || via[kind][at] != 0)
             {
-                at = via[kind][at];
-                path.Add(DisplayName(RuntimeTypeName(_methodOwner[at]).Replace("+", "."), MethodName(at)));
+                at = first != 0 ? first : via[kind][at];
+                first = 0;
+                // An alternative edge that leads back to this root only
+                // reaches the same diagnostic we were trying to avoid.
+                if (!seen.Add(at)) return null;
+                path.Add(CallerName(at));
             }
             string why = does[kind][at] ?? "";
             return path.Count == 0 ? why : string.Join(" -> ", path) + ": " + why;
@@ -2668,15 +2683,37 @@ public class ZeroFSharpNative : Task
         foreach (int m in rootList)
         {
             bool allocation = roots[m][0], wait = roots[m][1], handler = handlers.Contains(m);
+            int allocatedAt = allocation && does[0][m] != null ? info[m].Offset[0] : -1;
+            int waitedAt = wait && does[1][m] != null ? info[m].Offset[1] : -1;
+            bool Independent(int offset) => HandlerRules.IndependentCall(offset, allocatedAt, waitedAt);
+            string OtherIndirect(out int offset)
+            {
+                offset = -1;
+                if (info[m].OtherIndirect != null)
+                    foreach (var call in info[m].OtherIndirect)
+                        if (Independent(call.Key))
+                        {
+                            offset = call.Key;
+                            return call.Value;
+                        }
+                foreach (int[] edge in info[m].Callees)
+                {
+                    if (does[2][edge[0]] == null || !Independent(edge[1])) continue;
+                    string chain = Chain(2, m, edge[0]);
+                    if (chain == null) continue;
+                    offset = edge[1];
+                    return chain;
+                }
+                return null;
+            }
             string name = CallerName(m);
             string what = handler ? " runs in an interrupt and " : " is marked [" + (allocation && wait ? "NoAlloc, NoLock" : allocation ? "NoAlloc" : "NoLock") + "] and ";
             for (int kind = 0; kind < does.Length; kind++)
             {
                 if (does[kind][m] == null || !HandlerRules.HandlerEffectApplies(kind, allocation, wait, handler)) continue;
-                // Avoid a redundant warning for the same instruction only.
-                if (kind == 2 && (allocation && does[0][m] != null && info[m].Offset[0] == info[m].Offset[2]
-                    || wait && does[1][m] != null && info[m].Offset[1] == info[m].Offset[2])) continue;
-                string why = Chain(kind, m);
+                int offset = info[m].Offset[kind];
+                string why = kind == 2 && !Independent(offset) ? OtherIndirect(out offset) : Chain(kind, m);
+                if (why == null) continue;
                 if (kind == 3)
                 {
                     // The IL alone cannot establish that an implicit check
@@ -2690,7 +2727,7 @@ public class ZeroFSharpNative : Task
                     : kind == 1 ? "may wait for a lock: " + why + ". If the code it interrupted holds the lock, it waits forever."
                     + " Use Volatile and Interlocked instead."
                     : "calls code the check can't see: " + why + ". That code may allocate or wait for a lock. Call a static method if possible.";
-                Warn(m, info[m].Offset[kind], name + what + message);
+                Warn(m, offset, name + what + message);
             }
         }
     }
@@ -3844,6 +3881,19 @@ internal static class HandlerRules
         Contract.Ensures(accepted || Contract.Result<bool>() == (repeated || firstUse));
 #endif
         return repeated || firstUse && !accepted;
+    }
+
+#if CONTRACTS_FULL
+    [Pure, NoAlloc, NoLock]
+#endif
+    internal static bool IndependentCall(int offset, int allocatedAt, int waitedAt)
+    {
+#if CONTRACTS_FULL
+        Contract.Requires(offset >= 0);
+        Contract.Requires(allocatedAt >= -1 && waitedAt >= -1);
+        Contract.Ensures(Contract.Result<bool>() == !(offset == allocatedAt || offset == waitedAt));
+#endif
+        return offset != allocatedAt && offset != waitedAt;
     }
 
 #if CONTRACTS_FULL

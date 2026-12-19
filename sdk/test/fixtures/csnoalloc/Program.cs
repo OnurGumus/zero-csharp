@@ -370,6 +370,22 @@ static class Program
     }
 
     [NoAlloc]
+    static int FormatsThenReads(ISensor sensor, int n)
+    {
+        string text = n.ToString(); // warns
+        return text.Length + sensor.Read(); // warns
+    }
+
+    static int ReadHelper(ISensor sensor) => sensor.Read();
+
+    [NoAlloc]
+    static int FormatsThenCallsHelper(ISensor sensor, int n)
+    {
+        string text = n.ToString(); // warns
+        return text.Length + ReadHelper(sensor); // warns
+    }
+
+    [NoAlloc]
     static object ReadsAndBoxes(ISensor sensor)
     {
         int n = sensor.Read(); // warns
