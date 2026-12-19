@@ -6,9 +6,9 @@
 // It also checks itself, as the tests do: that the handler ran as often as
 // asked, that the LED followed, and that a hardware register reads back.
 // "Blink throw" throws from the handler while Main is inside a Catch.Run,
-// which must stop the program (test.sh checks that it does); "Blink fail"
-// fails an index check there instead, which must stop it without making
-// the exception (in a handler, malloc may be the code it interrupted).
+// which must stop the program (test.sh checks that it does). "Blink fail"
+// and "Blink misaligned" fail an index or alignment check there, which must
+// stop it without making the exception (malloc may be the code it interrupted).
 
 using System;
 using System.Runtime.InteropServices;
@@ -119,6 +119,18 @@ public static class Program
     [UnmanagedCallersOnly]
     static void OnFailingTick() => s_shared += s_three[s_index];
 
+    [UnmanagedCallersOnly]
+    static void OnMisalignedTick()
+    {
+        unsafe
+        {
+            // SAFETY: all four bytes are inside the local. Interlocked must
+            // reject the address before attempting the unaligned access.
+            long storage = 0;
+            Interlocked.Increment(ref *(int*)((byte*)&storage + 1));
+        }
+    }
+
     // A throw in an interrupt handler ends the program, also when the code
     // it interrupted is inside a Catch.Run: jumping from the handler into
     // that code would leave the processor in the interrupt for good.
@@ -206,16 +218,19 @@ public static class Program
         return s_stale == 0 ? 0 : 1;
     }
 
-    static int ThrowInHandler(bool fail)
+    static int ThrowInHandler(string mode)
     {
-        Exception? caught = Catch.Run(fail ? static () =>
+        Exception? caught = Catch.Run(ref mode, static (ref string test) =>
         {
-            unsafe { Board.StartTicks(20, &OnFailingTick); }
-            while (true)
-                Board.WaitForInterrupt();
-        } : static () =>
-        {
-            unsafe { Board.StartTicks(20, &OnThrowingTick); }
+            unsafe
+            {
+                if (test == "misaligned")
+                    Board.StartTicks(20, &OnMisalignedTick);
+                else if (test == "fail")
+                    Board.StartTicks(20, &OnFailingTick);
+                else
+                    Board.StartTicks(20, &OnThrowingTick);
+            }
             while (true)
                 Board.WaitForInterrupt();
         });
@@ -225,8 +240,8 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        if (args.Length > 0 && args[0] is "throw" or "fail")
-            return ThrowInHandler(args[0] == "fail");
+        if (args.Length > 0 && args[0] is "throw" or "fail" or "misaligned")
+            return ThrowInHandler(args[0]);
         if (args.Length > 0 && args[0] == "atomic")
             return AtomicUnderInterrupts();
         if (args.Length > 0 && args[0] == "order")

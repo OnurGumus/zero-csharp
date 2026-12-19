@@ -305,6 +305,7 @@ namespace System.Runtime
                 case RuntimeFailure.InvalidCast: exception = new InvalidCastException(line); break;
                 case RuntimeFailure.ArgumentOutOfRange: exception = new ArgumentOutOfRangeException(null, line); break;
                 case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(null, line); break;
+                case RuntimeFailure.DataMisaligned: exception = new DataMisalignedException(line); break;
                 default: exception = new ArgumentException(line); break;
             }
             throw exception;

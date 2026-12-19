@@ -8,9 +8,8 @@
 //       what the processor needs before anything else runs (Cortex-M: VTOR)
 //   static void protect_flash(void)
 //       makes flash read-only, after zero_start (see arm/runtime.c)
-//   static uint32_t interrupts_off(void), interrupts_restore(uint32_t)
-//       hold interrupts off and back as they were, each a full barrier
-//       (for the 64-bit Volatile and Interlocked operations below)
+//   uint32_t zero_irq_save(void), void zero_irq_restore(uint32_t)
+//       mask interrupts on this core and restore the previous mask
 //
 // The C# code is NativeAOT-LLVM's WebAssembly bitcode, compiled by clang for
 // the processor, as for DOS (dos/runtime.c): 32-bit little-endian on both
@@ -185,51 +184,76 @@ void ZeroReadBarrier(void) { __atomic_thread_fence(__ATOMIC_ACQUIRE); }
 void ZeroWriteBarrier(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }
 void ZeroMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
-// 64 bits: neither processor has a 64-bit atomic load, store or exclusive
-// pair, so these hold interrupts off around a plain operation (the
-// processor's runtime.c: interrupts_off), full fences as Interlocked's are
-// in .NET. Enough on one core; with the second core running, a lock between
-// the cores must join this.
+// Neither Cortex-M nor RV32 has a 64-bit atomic instruction. Mask interrupts
+// before taking the lock so a handler cannot spin on its own core's lock.
+// On the Pico 2 both cores use the same 32-bit lock for all five operations.
+// Use RAM as the pico-sdk does: RP2350-E2 can release SIO spinlocks on an
+// unrelated write. The Uno R4 (Cortex-M4) has only one core.
+#if defined(__riscv) || defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+#define ZERO_DUAL_CORE
+static uint32_t atomic64_lock;
+#endif
+
+static uint32_t atomic64_enter(void)
+{
+    uint32_t saved = zero_irq_save();
+    ZeroMemoryBarrier();
+#ifdef ZERO_DUAL_CORE
+    while (__atomic_exchange_n(&atomic64_lock, 1u, __ATOMIC_ACQUIRE))
+        ;
+#endif
+    return saved;
+}
+
+static void atomic64_exit(uint32_t saved)
+{
+#ifdef ZERO_DUAL_CORE
+    __atomic_store_n(&atomic64_lock, 0u, __ATOMIC_RELEASE);
+#endif
+    ZeroMemoryBarrier();
+    zero_irq_restore(saved);
+}
+
 uint64_t ZeroVolatileRead64(const void *location)
 {
-    uint32_t saved = interrupts_off();
+    uint32_t saved = atomic64_enter();
     uint64_t value = *(const volatile uint64_t *)location;
-    interrupts_restore(saved);
+    atomic64_exit(saved);
     return value;
 }
 
 void ZeroVolatileWrite64(void *location, uint64_t value)
 {
-    uint32_t saved = interrupts_off();
+    uint32_t saved = atomic64_enter();
     *(volatile uint64_t *)location = value;
-    interrupts_restore(saved);
+    atomic64_exit(saved);
 }
 
 uint64_t ZeroAtomicCompareExchange64(uint64_t *location, uint64_t value, uint64_t comparand)
 {
-    uint32_t saved = interrupts_off();
+    uint32_t saved = atomic64_enter();
     uint64_t original = *(volatile uint64_t *)location;
     if (original == comparand)
         *(volatile uint64_t *)location = value;
-    interrupts_restore(saved);
+    atomic64_exit(saved);
     return original;
 }
 
 uint64_t ZeroAtomicExchange64(uint64_t *location, uint64_t value)
 {
-    uint32_t saved = interrupts_off();
+    uint32_t saved = atomic64_enter();
     uint64_t original = *(volatile uint64_t *)location;
     *(volatile uint64_t *)location = value;
-    interrupts_restore(saved);
+    atomic64_exit(saved);
     return original;
 }
 
 uint64_t ZeroAtomicAdd64(uint64_t *location, uint64_t value)
 {
-    uint32_t saved = interrupts_off();
+    uint32_t saved = atomic64_enter();
     uint64_t original = *(volatile uint64_t *)location;
     *(volatile uint64_t *)location = original + value;
-    interrupts_restore(saved);
+    atomic64_exit(saved);
     return original;
 }
 

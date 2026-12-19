@@ -73,11 +73,11 @@ namespace System
         public NotSupportedException(string? message) : base(message) { }
     }
 
-    // An atomic operation on a variable no atomic instruction can reach
-    // (Interlocked on a short 7 bytes past an 8-byte boundary).
+    // An atomic operation on a variable whose alignment the target cannot support.
     public class DataMisalignedException : Exception
     {
-        public DataMisalignedException() : base("A datatype misalignment was detected in a load or store instruction.") { }
+        internal const string DefaultMessage = "A datatype misalignment was detected in a load or store instruction.";
+        public DataMisalignedException() : base(DefaultMessage) { }
         public DataMisalignedException(string? message) : base(message) { }
     }
 

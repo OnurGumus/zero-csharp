@@ -110,29 +110,6 @@ static void protect_guard(uint32_t start, uint32_t size)
     __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
-// For bare-metal.c's 64-bit Volatile and Interlocked operations, which no
-// Cortex-M has an instruction for: interrupts held off (PRIMASK), with a
-// barrier on each side, and a lock the other core takes too (the RP2350's
-// second core: exclusive loads and stores work between its cores, as the
-// pico-sdk's software spinlocks rely on). On one core it is never held by
-// anyone else.
-static uint32_t atomic64_lock;
-
-static uint32_t interrupts_off(void)
-{
-    uint32_t primask;
-    __asm__ volatile("mrs %0, primask\n\tcpsid i\n\tdmb" : "=r"(primask) :: "memory");
-    while (__atomic_exchange_n(&atomic64_lock, 1u, __ATOMIC_ACQUIRE))
-        ;
-    return primask;
-}
-
-static void interrupts_restore(uint32_t primask)
-{
-    __atomic_store_n(&atomic64_lock, 0u, __ATOMIC_RELEASE);
-    __asm__ volatile("dmb\n\tmsr primask, %0" :: "r"(primask) : "memory");
-}
-
 // Hardware.CriticalSection (lib/CriticalSection.cs): interrupts off on this
 // core, returning how they were, and back. Its lock between the cores is
 // its own.
