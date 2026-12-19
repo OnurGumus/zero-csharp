@@ -49,6 +49,10 @@
 //
 // System.Reflection.Metadata isn't available to inline tasks, so the tables
 // are read here; only what these files need.
+// Specs.csproj compiles the same decision rules below with contracts enabled.
+#if CONTRACTS_FULL
+using System.Diagnostics.Contracts;
+#else
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -211,6 +215,22 @@ public class ZeroFSharpNative : Task
             CheckLayouts();
             return !Log.HasLoggedErrors;
         }
+        if (!string.IsNullOrEmpty(HandlerSummary))
+        {
+            try
+            {
+                _pe = File.ReadAllBytes(Assembly);
+                ReadHeaders();
+                CheckHandlers();
+            }
+            catch (Exception e)
+            {
+                // An incomplete check must run again even if the IL is unchanged.
+                Clean = false;
+                Log.LogMessage(MessageImportance.High, "ZERO027 skipped for " + Assembly + ". " + e.Message);
+            }
+            return true;
+        }
         _pe = File.ReadAllBytes(Assembly);
         int cli = ReadHeaders();
         if (FindFSharpReference)
@@ -236,19 +256,6 @@ public class ZeroFSharpNative : Task
             {
                 // A warning the build can do without, as ZERO007.
                 Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for statics filled on first use (ZERO025) was skipped: " + e.Message);
-            }
-            return true;
-        }
-        if (!string.IsNullOrEmpty(HandlerSummary))
-        {
-            try { CheckHandlers(); }
-            catch (Exception e)
-            {
-                // A warning the build can do without: IL this reader doesn't
-                // follow mustn't stop it.
-                // Clean stays as CheckHandlers left it: false if it already
-                // warned, so the next build checks (and warns) again.
-                Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for handlers that allocate or wait (ZERO027) was skipped: " + e.Message);
             }
             return true;
         }
@@ -1302,8 +1309,7 @@ public class ZeroFSharpNative : Task
                 int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
                 if (op == 0x80 || op == 0x7F)
                 {
-                    // A field of a generic type of this assembly: a MemberRef.
-                    int field = table == Field ? row : table == MemberRef ? MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 4, Field) : 0;
+                    int field = OwnField(table, row);
                     if (field == 0) continue;
                     if (op == 0x80 && previous != 0x14 && previous != 0x72 && previous != 0x7E)
                         stores.Add(new[] { m, field, offset });    // stsfld, but not ldnull, ldstr or ldsfld before it
@@ -1524,6 +1530,15 @@ public class ZeroFSharpNative : Task
             parentRow = coded >> 2;
         }
         return parentTable == TypeDef ? parentRow : 0;
+    }
+
+    // A generic type's static constructor and its callers can refer to
+    // the same field through different MemberRefs. Use its definition.
+    private int OwnField(int table, int row)
+    {
+        if (table == Field) return row;
+        if (table != MemberRef) return 0;
+        return MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 4, Field);
     }
 
     // The type's only field (column 4, table Field) or method (column 5,
@@ -2115,14 +2130,14 @@ public class ZeroFSharpNative : Task
     // HandlerSummary then lists separated by ';'.
     // What the check can't see (a delegate, a function pointer, an interface
     // or overridable member, another library's code) is reported too, as
-    // code that might do either. A throw's path may allocate (the program
-    // ends), but not wait. The same rules as scripts/no-alloc, which checks
-    // lib/'s own handlers, but for static constructors: ILC runs most at
+    // code that might do either. Constructing an exception in the program
+    // allocates even if the throw ends it. The summaries omit library
+    // argument failures. Static constructors are not followed: ILC runs most at
     // build time, and the rest usually run before a handler is attached, so
     // they aren't followed here (one only a handler triggers isn't seen).
     public string HandlerSummary { get; set; }
 
-    private sealed class HandlerSummaryLine { public string Flags, Allocates, Waits; public string[] Members; }
+    private sealed class HandlerSummaryLine { public string Flags, Allocates, Waits, Indirect; public string[] Members; }
     private static readonly Dictionary<string, Dictionary<string, HandlerSummaryLine>> s_handlerSummaries = new Dictionary<string, Dictionary<string, HandlerSummaryLine>>();
 
     // Several summaries (a library's): one line per method, which allocates,
@@ -2131,7 +2146,7 @@ public class ZeroFSharpNative : Task
     // allocates nothing) only if it is in all of them.
     private static readonly Dictionary<string, string> SummaryTargets = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        { "desktop", "Linux, macOS, Android" }, { "llp64", "Windows, UEFI" },
+        { "wasm", "WebAssembly" }, { "desktop", "Linux, macOS, iOS, Android" }, { "llp64", "Windows, UEFI" },
         { "c64", "the C64, the X16" }, { "arm", "the microcontrollers" },
     };
 
@@ -2150,19 +2165,16 @@ public class ZeroFSharpNative : Task
                 HandlerSummaryLine line = entry.Value;
                 listedIn[entry.Key] = listedIn.TryGetValue(entry.Key, out int n) ? n + 1 : 1;
                 if (!merged.TryGetValue(entry.Key, out HandlerSummaryLine had))
-                {
-                    merged[entry.Key] = had = new HandlerSummaryLine { Flags = line.Flags, Allocates = "", Waits = "", Members = line.Members };
-                    if (line.Flags.IndexOf('A') >= 0) had.Allocates = target + line.Allocates;
-                    if (line.Flags.IndexOf('W') >= 0) had.Waits = target + line.Waits;
-                    continue;
-                }
-                string flags = "";
-                foreach (char flag in "AWU")
-                    if (had.Flags.IndexOf(flag) >= 0 || line.Flags.IndexOf(flag) >= 0) flags += flag;
-                if (had.Flags.IndexOf('S') >= 0 && line.Flags.IndexOf('S') >= 0) flags += "S";
-                if (had.Allocates.Length == 0 && line.Flags.IndexOf('A') >= 0) had.Allocates = target + line.Allocates;
-                if (had.Waits.Length == 0 && line.Flags.IndexOf('W') >= 0) had.Waits = target + line.Waits;
-                had.Flags = flags.Length == 0 ? "-" : flags;
+                    merged[entry.Key] = had = new HandlerSummaryLine { Flags = "S", Members = new string[0] };
+                // Prefer a repeatable allocation over a first-use one.
+                if (line.Flags.Contains("A") && !had.Flags.Contains("A"))
+                    had.Allocates = target + line.Allocates;
+                if (line.Flags.Contains("F") && had.Allocates == null) had.Allocates = target + line.Allocates;
+                if (line.Flags.Contains("W") && had.Waits == null) had.Waits = target + line.Waits;
+                if (line.Flags.Contains("I") && had.Indirect == null) had.Indirect = target + line.Indirect;
+                foreach (char flag in "AWUIF")
+                    if (line.Flags.IndexOf(flag) >= 0 && had.Flags.IndexOf(flag) < 0) had.Flags += flag;
+                if (!line.Flags.Contains("S")) had.Flags = had.Flags.Replace("S", "");
                 if (line.Members.Length > 0)
                 {
                     var members = new List<string>(had.Members);
@@ -2192,10 +2204,11 @@ public class ZeroFSharpNative : Task
             foreach (string line in File.ReadLines(path))
             {
                 string[] parts = line.Split('\t');
-                if (parts.Length < 4) continue;
+                if (parts.Length != 6) throw new InvalidDataException("Invalid ZERO027 summary in " + path);
                 lines[parts[0]] = new HandlerSummaryLine { Flags = parts[1], Allocates = parts[2], Waits = parts[3],
-                    Members = parts.Length > 4 && parts[4].Length > 0 ? parts[4].Split(',') : new string[0] };
+                    Indirect = parts[5], Members = parts[4].Length > 0 ? parts[4].Split(',') : new string[0] };
             }
+            if (lines.Count == 0) throw new InvalidDataException("Empty ZERO027 summary in " + path);
             s_handlerSummaries[key] = lines;
             return lines;
         }
@@ -2205,7 +2218,7 @@ public class ZeroFSharpNative : Task
     // that block, by import name.
     private static readonly HashSet<string> HandlerAllocators = new HashSet<string>(StringComparer.Ordinal)
     {
-        "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc",
+        "malloc", "calloc", "realloc", "strdup", "strndup", "mmap", "free", "posix_memalign", "aligned_alloc",
         "HeapAlloc", "HeapReAlloc", "HeapFree", "RtlAllocateHeap", "RtlReAllocateHeap", "RtlFreeHeap",
         "LocalAlloc", "LocalReAlloc", "LocalFree", "GlobalAlloc", "GlobalReAlloc", "GlobalFree",
         "CoTaskMemAlloc", "CoTaskMemRealloc", "CoTaskMemFree", "SysAllocString", "SysAllocStringLen",
@@ -2223,49 +2236,87 @@ public class ZeroFSharpNative : Task
         "ZeroFiberSwitch",
     };
 
-    // Whether the program's own method never returns: [DoesNotReturn], or a
-    // body with no ret (a throw helper), as scripts/il-engine's NeverReturns.
-    private Dictionary<int, bool> _neverReturns;
-    private bool OwnNeverReturns(int method, HashSet<int> doesNotReturn)
-    {
-        if (_neverReturns == null) _neverReturns = new Dictionary<int, bool>();
-        if (_neverReturns.TryGetValue(method, out bool known)) return known;
-        bool never = IsMarked(method, doesNotReturn);
-        int rva = Cell(MethodDef, method, 0);
-        if (!never && rva != 0)
-        {
-            int p = FileOffset(rva), end;
-            if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
-            else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
-            never = p < end;
-            while (p < end)
-            {
-                int op = _pe[p++];
-                if (op == 0xFE) op = 0xFE00 | _pe[p++];
-                if (op == 0x2A) { never = false; break; }
-                p += OperandSize(op, p);
-            }
-        }
-        _neverReturns[method] = never;
-        return never;
-    }
-
-    // Per method of the program: what it does itself (0 allocates, 1 waits,
-    // 2 can't be seen), and its callees in the program (on a throw's path
-    // only its waits count).
+    // Retain the instruction in the caller for each effect and call edge.
     private sealed class HandlerMethod
     {
-        public string[] Direct = new string[3];
-        public List<int> Callees = new List<int>(), ThrowCallees = new List<int>();
+        public string[] Direct = new string[4]; // allocation, wait, unknown, implicit check
+        public int[] Offset = new int[4];
+        public List<int[]> Callees = new List<int[]>(); // method, IL offset
+        public List<KeyValuePair<int, string>> OtherIndirect; // IL offset, reason
+    }
+
+    private Dictionary<int, HashSet<string>> AcceptedHandlerCalls()
+    {
+        var accepted = new Dictionary<int, HashSet<string>>();
+        for (int row = 1; row <= _rows[CustomAttribute]; row++)
+        {
+            int parent = Cell(CustomAttribute, row, 0);
+            if ((parent & 31) != 0) continue;
+            int type = AttributeType(Cell(CustomAttribute, row, 1));
+            int table = type >> 24;
+            if ((table != TypeRef && table != TypeDef) || Str(Cell(table, type & 0xFFFFFF, 1)) != "HandlerSafeAttribute") continue;
+            int length = CompressedLength(_blobs + Cell(CustomAttribute, row, 2), out int p);
+            if (length < 6 || U16(p) != 1) continue;
+            string reason = SerStringAt(p + 2, out p);
+            string call = SerString(ref p);
+            if (string.IsNullOrWhiteSpace(reason) || string.IsNullOrWhiteSpace(call)) continue;
+            if (!accepted.TryGetValue(parent >> 5, out var names))
+                accepted[parent >> 5] = names = new HashSet<string>(StringComparer.Ordinal);
+            names.Add(call);
+        }
+        return accepted;
+    }
+
+    // C# foreach and F# use emit constrained. callvirt IDisposable.Dispose.
+    // Follow the implementation for these known structs, including any
+    // effects it acquires. A type parameter stays unknown.
+    private string ConstrainedDispose(int token)
+    {
+        int table = token >> 24, row = token & 0xFFFFFF;
+        if (table == TypeSpec)
+        {
+            CompressedLength(_blobs + Cell(TypeSpec, row, 0), out int p);
+            if (_pe[p++] != 0x15 || _pe[p++] != 0x11) return null;
+            int coded = CompressedInt(ref p);
+            table = TypeDefOrRef[coded % 4];
+            row = coded >> 2;
+        }
+        if (table != TypeRef) return null;
+        string type = HandlerTypeKey(row, out string assembly);
+        if (assembly == "System.Private.CoreLib" && type == "System.Collections.Generic.List`1/Enumerator"
+            || assembly == "BflatLib" && (type == ".Arena/Scope" || type == ".Arena/ObjectScope"))
+            return type;
+        return null;
+    }
+
+    // The summary has #int rows only for specific overloads. A span's
+    // method arguments must all be int, a Dict's key alone must be int.
+    private bool IntComparisonArguments(int member, int spec)
+    {
+        if (spec != 0)
+        {
+            CompressedLength(_blobs + Cell(MethodSpec, spec, 1), out int p);
+            if (_pe[p++] != 0x0A) return false;
+            int count = CompressedInt(ref p);
+            for (int i = 0; i < count; i++) if (_pe[p++] != 0x08) return false;
+            return count > 0;
+        }
+        int parent = Cell(MemberRef, member, 0);
+        if (MemberRefParent[parent % 8] != TypeSpec) return false;
+        CompressedLength(_blobs + Cell(TypeSpec, parent >> 3, 0), out int q);
+        if (_pe[q++] != 0x15 || _pe[q++] != 0x11) return false;
+        CompressedInt(ref q);
+        return CompressedInt(ref q) == 2 && _pe[q] == 0x08;
     }
 
     private void CheckHandlers()
     {
         Clean = true;
         Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummaries(HandlerSummary);
-        int methods = _rows[MethodDef], types = _rows[TypeDef];
+        int methods = _rows[MethodDef];
         _methodOwner = Owners(5, methods);
-        _fieldOwner = Owners(4, _rows[Field]);
+        var accepted = AcceptedHandlerCalls();
+        var handlers = new HashSet<int>();
         HashSet<int> noAllocMarked = AttributeParents("NoAllocAttribute"), noLockMarked = AttributeParents("NoLockAttribute");
 
         var roots = new Dictionary<int, bool[]>();    // method -> (must not allocate, must not wait)
@@ -2294,10 +2345,12 @@ public class ZeroFSharpNative : Task
             string entry = Str(Cell(ImplMap, row, 2));
             imports[forwarded >> 1] = entry.Length > 0 ? entry : MethodName(forwarded >> 1);
         }
-        HashSet<int> doesNotReturn = AttributeParents("DoesNotReturnAttribute");
-        // Handlers of another assembly passed to Attach, StartTicks or
-        // OnChange: (the method that passes it, the ldftn's token).
-        var foreignHandlers = new List<KeyValuePair<int, int>>();
+        // 0 means unknown. A literal null (Pin.OnChange(None, null))
+        // cannot call anything. 1 is never a field or method token.
+        const int nullPointer = 1;
+        var attachments = new List<int[]>(); // method, IL offset, handler token (0 if unresolved)
+        var fieldTargets = new Dictionary<int, int>();
+        var returnedTargets = new Dictionary<int, int>();
         for (int m = 1; m <= methods; m++)
         {
             var h = info[m] = new HandlerMethod();
@@ -2323,7 +2376,8 @@ public class ZeroFSharpNative : Task
                 int op = _pe[p++];
                 if (op == 0xFE) op = 0xFE00 | _pe[p++];
                 int operand = OperandSize(op, p);
-                int value = operand == 4 ? U32(p) : operand == 1 ? (sbyte)_pe[p] : 0;
+                int value = operand == 4 ? U32(p) : operand == 2 ? U16(p) : operand == 1 ? (sbyte)_pe[p] : 0;
+                if (op >= 0x0E && op <= 0x13) value &= 0xFF; // short variable index, unsigned
                 int next = p + operand - code;
                 if ((op >= 0x2B && op <= 0x44) || op == 0xDD || op == 0xDE)    // branches, leave
                 {
@@ -2340,40 +2394,71 @@ public class ZeroFSharpNative : Task
                 ops.Add(new[] { offset, op, value, next });
                 p += operand;
             }
-            // A throw's path: the basic block that ends in a throw, a rethrow
-            // or a call of the program's own that never returns, so what
-            // builds the exception (its message) is on it too.
-            var throwPaths = new bool[ops.Count];
+            // The handler is the last argument. Follow a local only within its
+            // basic block. At a join we cannot tell which address reached it.
+            var locals = new Dictionary<int, int>();
+            int source = 0, copiesBelow = 0;
+            accepted.TryGetValue(m, out var trusted);
+            bool Accepted(string call) => trusted != null && trusted.Contains(call);
             for (int n = 0; n < ops.Count; n++)
             {
-                int op = ops[n][1];
-                bool ends = op == 0x7A || op == 0xFE1A;
-                if ((op == 0x28 || op == 0x6F) && (int)((uint)ops[n][2] >> 24) == MethodDef)
-                    ends = OwnNeverReturns(ops[n][2] & 0xFFFFFF, doesNotReturn);
-                if (!ends) continue;
-                for (int k = n; k >= 0 && !throwPaths[k]; k--)
-                {
-                    throwPaths[k] = true;
-                    if (starts.Contains(ops[k][0])) break;
-                }
-            }
-            for (int n = 0; n < ops.Count; n++)
-            {
-                int op = ops[n][1], token = ops[n][2];
+                int offset = ops[n][0], op = ops[n][1], token = ops[n][2];
                 int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
-                bool throws = throwPaths[n];
-                void Direct(int kind, string why, bool onThrowPath)
+                if (starts.Contains(offset)) { locals.Clear(); source = copiesBelow = 0; }
+                // An inline assignment passes one copy to the call and stores
+                // another: ldftn; dup; stloc; call. Only track consecutive
+                // copies of the same value at the top of the stack.
+                if (op == 0x25) { copiesBelow++; continue; } // dup
+                if (op == 0x00 || op == 0xD3 || op == 0xE0) continue; // nop, conv.i/u
+                int field = op == 0x7E || op == 0x80 ? OwnField(table, row) : 0;
+                bool storeLocal = op >= 0x0A && op <= 0x0D || op == 0x13 || op == 0xFE0E;
+                if (storeLocal || op == 0x80 || op == 0x26) // stloc, stsfld, pop
                 {
-                    // On a throw's path only a wait counts; code the check
-                    // can't see there may wait.
-                    if (onThrowPath && kind == 2) { kind = 1; why += ", code the check can't see, on a throw's path"; }
-                    if (onThrowPath && kind != 1) return;
-                    if (h.Direct[kind] == null) h.Direct[kind] = why;
+                    if (storeLocal) locals[op <= 0x0D ? op - 0x0A : token] = source;
+                    else if (field != 0 && (Cell(Field, field, 0) & 0x20) != 0)
+                        RecordTarget(fieldTargets, (Field << 24) | field, source);
+                    if (copiesBelow > 0) copiesBelow--;
+                    else source = 0;
+                    continue;
                 }
+                int argument = source;
+                source = copiesBelow = 0;
+                if (op == 0xFE06) source = token; // ldftn
+                else if (op == 0x7E && field != 0) source = -((Field << 24) | field); // ldsfld
+                else if (op == 0x16 || op == 0x14) source = nullPointer; // ldc.i4.0, ldnull
+                else if (op >= 0x06 && op <= 0x09 || op == 0x11 || op == 0xFE0C)
+                    locals.TryGetValue(op <= 0x09 ? op - 0x06 : token, out source);
+                else if (op == 0x12 || op == 0xFE0D) locals.Clear(); // ldloca
+                else if (op == 0x2A)
+                    RecordTarget(returnedTargets, (MethodDef << 24) | m, argument);
+                if ((op == 0x28 || op == 0x6F) && IsHandlerTaker(token))
+                    attachments.Add(new[] { m, offset, argument });
+
+                void Direct(int kind, string why)
+                {
+                    if (h.Direct[kind] != null)
+                    {
+                        // Which calls already have a concrete diagnostic is
+                        // known only after propagating effects to the roots.
+                        if (kind == 2 && offset != h.Offset[kind])
+                        {
+                            if (h.OtherIndirect == null) h.OtherIndirect = new List<KeyValuePair<int, string>>();
+                            h.OtherIndirect.Add(new KeyValuePair<int, string>(offset, why));
+                        }
+                        return;
+                    }
+                    h.Direct[kind] = why;
+                    h.Offset[kind] = offset;
+                }
+                if (op >= 0x8F && op <= 0xA4) Direct(3, "array bounds");
+                // Checked add/multiply/subtract, and checked conversions.
+                if (op >= 0xD6 && op <= 0xDB || op >= 0x82 && op <= 0x8B ||
+                    op >= 0xB3 && op <= 0xBA || op == 0xD4 || op == 0xD5)
+                    Direct(3, "arithmetic overflow");
                 switch (op)
                 {
                     case 0x8D:    // newarr
-                        Direct(0, "new " + TypeTokenName(token) + "[]", throws);
+                        Direct(0, "new " + TypeTokenName(token) + "[]");
                         continue;
                     case 0x8C:    // box, unless compared with null and dropped (default(T) == null)
                     {
@@ -2381,20 +2466,11 @@ public class ZeroFSharpNative : Task
                         if (next == 0x2C || next == 0x2D || next == 0x39 || next == 0x3A
                             || (next == 0x14 && (after == 0xFE01 || after == 0xFE03 || after == 0x3B || after == 0x40 || after == 0x2E || after == 0x33)))
                             continue;
-                        Direct(0, "box " + TypeTokenName(token), throws);
+                        Direct(0, "box " + TypeTokenName(token));
                         continue;
                     }
                     case 0x29:    // calli
-                        Direct(2, "a call through a function pointer", throws);
-                        continue;
-                    case 0xFE06:    // ldftn: a handler, if Attach, StartTicks or OnChange takes it
-                        for (int k = n + 1; k < ops.Count && k <= n + 4; k++)
-                            if ((ops[k][1] == 0x28 || ops[k][1] == 0x6F) && IsHandlerTaker(ops[k][2]))
-                            {
-                                if (table == MethodDef) Root(row, true, true);
-                                else foreignHandlers.Add(new KeyValuePair<int, int>(m, token));
-                                break;
-                            }
+                        Direct(2, "a call through a function pointer");
                         continue;
                     case 0x28: case 0x6F: case 0x73:    // call, callvirt, newobj
                         break;
@@ -2407,23 +2483,26 @@ public class ZeroFSharpNative : Task
                 if (table == MemberRef && MemberRefOwnType(row) is int ownType && ownType != 0)
                 {
                     int own = OwnMethodOf(ownType, row);
-                    if (own == 0) { Direct(2, "a call to " + Str(Cell(MemberRef, row, 1)) + ", which the check can't find", throws); continue; }
+                    if (own == 0) { Direct(2, "a call to " + Str(Cell(MemberRef, row, 1)) + ", which the check can't find"); continue; }
                     table = MethodDef;
                     row = own;
                 }
                 if (table == MethodDef)
                 {
+                    // Key a helper by its definition, including calls through
+                    // a generic type's MemberRef resolved above.
+                    if (op == 0x28) source = -((MethodDef << 24) | row);
                     int owner = _methodOwner[row];
-                    bool isThrowPath = throws;
                     if (op == 0x73 && !IsOwnValueType(owner))
-                        Direct(0, "new " + RuntimeTypeName(owner).Replace("+", "."), isThrowPath);
+                        Direct(0, "new " + RuntimeTypeName(owner).Replace("+", "."));
                     if (constrained || (op == 0x6F && IsOwnOverridable(row)))
                     {
-                        Direct(2, DisplayName(RuntimeTypeName(owner).Replace("+", "."), MethodName(row))
-                            + (constrained ? " on a type parameter" : IsOwnDelegate(owner) ? ", a delegate" : ", overridable"), isThrowPath);
+                        string target = CallerName(row);
+                        if (!Accepted(target)) Direct(2, target
+                            + (constrained ? " on a type parameter" : IsOwnDelegate(owner) ? ", a delegate" : ", overridable"));
                         continue;
                     }
-                    (isThrowPath ? h.ThrowCallees : h.Callees).Add(row);
+                    h.Callees.Add(new[] { row, offset });
                     continue;
                 }
                 if (table != MemberRef) continue;
@@ -2434,17 +2513,39 @@ public class ZeroFSharpNative : Task
                 {
                     // A method of an array type (Get, Set, Address) or the like:
                     // newobj of one allocates; the others don't.
-                    if (op == 0x73) Direct(0, "new " + display, throws);
+                    if (op == 0x73) Direct(0, "new " + display);
                     continue;
                 }
                 if (display == "Interlocked.CompareExchange" && IsSpinLock(ops, n))
-                    Direct(1, "spins on a lock (loops back to Interlocked.CompareExchange)", throws);
-                if (summary.TryGetValue(key, out HandlerSummaryLine line))
+                    Direct(1, "spins on a lock (loops back to Interlocked.CompareExchange)");
+                if (constrained && assembly == "System.Private.CoreLib" && key == "System.IDisposable::Dispose(01)"
+                    && ConstrainedDispose(ops[n - 1][2]) is string implementation)
                 {
-                    if (op == 0x73 && line.Flags.IndexOf('S') < 0) Direct(0, "new " + display.Substring(0, display.Length - ".ctor".Length - 1), throws);
-                    if (line.Flags.IndexOf('A') >= 0) Direct(0, display + (line.Allocates.Length > 0 ? ": " + line.Allocates : ""), throws);
-                    if (line.Flags.IndexOf('W') >= 0) Direct(1, display + (line.Waits.Length > 0 ? ": " + line.Waits : ""), throws);
-                    if ((op == 0x6F || constrained) && line.Flags.IndexOf('U') >= 0) Direct(2, display + (constrained ? " on a type parameter" : ", whose code depends on the object"), throws);
+                    key = implementation + "::Dispose(01)";
+                    display = DisplayName(implementation.Substring(implementation.LastIndexOf('/') + 1), "Dispose");
+                    constrained = false;
+                }
+                if (Array.IndexOf(summaryAssemblies, assembly) >= 0 && summary.TryGetValue(key, out HandlerSummaryLine line))
+                {
+                    if (assembly == "BflatLib" && summary.TryGetValue(key + "#int", out var specialized)
+                        && IntComparisonArguments(row, methodSpec)) line = specialized;
+                    // StringOps only calls the culture hook for non-ordinal
+                    // comparisons. Require a literal final argument in this block.
+                    bool ordinal = assembly == "System.Private.CoreLib" && key == "System.String::StartsWith(02,0e,System.StringComparison)"
+                        && n > 0 && !starts.Contains(offset) && (ops[n - 1][1] == 0x1A || ops[n - 1][1] == 0x1B);
+
+                    if (op == 0x73 && line.Flags.IndexOf('S') < 0) Direct(0, "new " + display.Substring(0, display.Length - ".ctor".Length - 1));
+                    bool accept = Accepted(display);
+                    bool repeated = line.Flags.Contains("A");
+                    if (HandlerRules.ReportAllocation(repeated, line.Flags.Contains("F"), accept))
+                        Direct(0, display + (repeated ? ": " : " on first use: ") + line.Allocates);
+                    if (line.Flags.Contains("W")) Direct(1, display + ": " + line.Waits);
+                    // A call known to both allocate and wait already violates
+                    // either mark. Keep the unknown slot for other calls.
+                    if (!accept && !ordinal && line.Flags.Contains("I") && !(repeated && line.Flags.Contains("W")))
+                        Direct(2, display + ": " + line.Indirect);
+                    if (!accept && (op == 0x6F || constrained) && line.Flags.Contains("U"))
+                        Direct(2, display + (constrained ? " on a type parameter" : ", whose code depends on the object"));
                     // Static members it calls on a type parameter (a
                     // register's FromRaw): a type argument of the program's
                     // own has its own implementation, followed here.
@@ -2464,92 +2565,114 @@ public class ZeroFSharpNative : Task
                                     string candidateName = MethodName(candidate);
                                     if (candidateName == member || candidateName.EndsWith("." + member, StringComparison.Ordinal))
                                     {
-                                        (throws ? h.ThrowCallees : h.Callees).Add(candidate);
+                                        h.Callees.Add(new[] { candidate, offset });
                                         any = true;
                                     }
                                 }
                                 // None: inherited (object's Equals, a base
                                 // class's), code the check doesn't follow.
                                 if (!any)
-                                    Direct(2, display + " calls " + member + " of " + RuntimeTypeName(ownArgument).Replace("+", ".") + ", inherited, which the check doesn't follow", throws);
+                                    Direct(2, display + " calls " + member + " of " + RuntimeTypeName(ownArgument).Replace("+", ".") + ", inherited, which the check doesn't follow");
                             }
                 }
                 else if (Array.IndexOf(summaryAssemblies, assembly) >= 0)
                     // (a struct's constructor that isn't public, say: not in the summary)
-                    Direct(2, display + ", which the package's summary doesn't have", throws);
-                else
-                    Direct(2, display + ", in " + (assembly ?? "another assembly") + ", whose code the check doesn't read", throws);
+                    Direct(2, display + ", which the package's summary doesn't have");
+                else if (!Accepted(display) || op == 0x73)
+                    Direct(2, display + ", in " + (assembly ?? "another assembly") + ", whose code the check doesn't read");
             }
         }
         Pdb pdb = null;
-        foreach (KeyValuePair<int, int> passed in foreignHandlers)
+        void Warn(int method, int offset, string message)
         {
-            int table = (int)((uint)passed.Value >> 24), row = passed.Value & 0xFFFFFF;
-            string display = table == MemberRef ? Str(Cell(MemberRef, row, 1)) : "a method";
-            if (table == MemberRef) HandlerMemberKey(row, out _, out display);
             if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
-            string file;
-            int line, column;
-            if (!pdb.Locate(passed.Key, 0, out file, out line, out column)) { file = Assembly; line = column = 0; }
+            if (!pdb.Locate(method, offset, out string file, out int line, out int column, true))
+            {
+                file = Assembly;
+                line = column = 0;
+            }
             Clean = false;
-            Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0,
-                DisplayName(RuntimeTypeName(_methodOwner[passed.Key]).Replace("+", "."), MethodName(passed.Key)) + " passes " + display
-                + ", another assembly's method, as an interrupt handler: the check doesn't read another assembly's code."
-                + " Mark it [NoAlloc, NoLock] in its library, which is checked where it is built.");
+            Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0, message);
+        }
+        foreach (int[] site in attachments)
+        {
+            int target = site[2];
+            var seen = new HashSet<int>();
+            while (target < 0 && seen.Add(target))
+            {
+                int token = -target;
+                var sources = (token >> 24) == Field ? fieldTargets : returnedTargets;
+                sources.TryGetValue(token, out target);
+            }
+            if (target == nullPointer) continue;
+            if ((target >> 24) == MemberRef)
+            {
+                int row = target & 0xFFFFFF;
+                int owner = MemberRefOwnType(row);
+                if (owner != 0)
+                {
+                    int method = OwnMethodOf(owner, row);
+                    target = method == 0 ? 0 : (MethodDef << 24) | method;
+                }
+            }
+            if (target > 0 && (target >> 24) == MethodDef)
+            {
+                int method = target & 0xFFFFFF;
+                handlers.Add(method);
+                Root(method, true, true);
+                continue;
+            }
+            string handler = "an unresolved function pointer";
+            if ((target >> 24) == MemberRef)
+            {
+                HandlerMemberKey(target & 0xFFFFFF, out _, out string display);
+                handler = display + " from another assembly";
+            }
+            Warn(site[0], site[1], CallerName(site[0]) + " passes " + handler
+                + " as an interrupt handler. ZERO027 cannot follow it. Mark the handler [NoAlloc, NoLock] where it is defined.");
         }
         if (roots.Count == 0) return;
 
-        // A fixed point: a method does it if it does itself, or a callee does
-        // (on a throw's path, only a wait, which code the check can't see
-        // there may also do). Kinds in the order 0, 2, 1 for that.
-        var does = new string[3][];
-        var via = new int[3][];
-        foreach (int kind in new[] { 0, 2, 1 })
+        // Keep the first witness of each kind, even through recursive calls.
+        // The offset is always the call in the marked method.
+        var does = new string[4][];
+        var via = new int[4][];
+        for (int kind = 0; kind < does.Length; kind++)
         {
             does[kind] = new string[methods + 1];
             via[kind] = new int[methods + 1];
             for (int m = 1; m <= methods; m++) does[kind][m] = info[m].Direct[kind];
-            if (kind == 1)
-                for (int m = 1; m <= methods; m++)
-                {
-                    if (does[1][m] != null) continue;
-                    foreach (int callee in info[m].ThrowCallees)
-                        if (does[2][callee] != null)
-                        {
-                            does[1][m] = DisplayName(RuntimeTypeName(_methodOwner[callee]).Replace("+", "."), MethodName(callee))
-                                + ", on a throw's path, calls code the check can't see";
-                            break;
-                        }
-                }
             for (bool changed = true; changed;)
             {
                 changed = false;
                 for (int m = 1; m <= methods; m++)
                 {
                     if (does[kind][m] != null) continue;
-                    for (int c = 0; c < info[m].Callees.Count + (kind == 1 ? info[m].ThrowCallees.Count : 0); c++)
+                    foreach (int[] edge in info[m].Callees)
                     {
-                        int callee = c < info[m].Callees.Count ? info[m].Callees[c] : info[m].ThrowCallees[c - info[m].Callees.Count];
-                        if (does[kind][callee] != null)
-                        {
-                            does[kind][m] = "";
-                            via[kind][m] = callee;
-                            changed = true;
-                            break;
-                        }
+                        if (does[kind][edge[0]] == null) continue;
+                        does[kind][m] = "";
+                        via[kind][m] = edge[0];
+                        info[m].Offset[kind] = edge[1];
+                        changed = true;
+                        break;
                     }
                 }
             }
         }
-        string Chain(int kind, int from)
+        string Chain(int kind, int from, int first = 0)
         {
             var path = new List<string>();
-            var seen = new HashSet<int>();
+            var seen = new HashSet<int> { from };
             int at = from;
-            while (seen.Add(at) && does[kind][at] == "" && via[kind][at] != 0)
+            while (first != 0 || via[kind][at] != 0)
             {
-                at = via[kind][at];
-                path.Add(DisplayName(RuntimeTypeName(_methodOwner[at]).Replace("+", "."), MethodName(at)));
+                at = first != 0 ? first : via[kind][at];
+                first = 0;
+                // An alternative edge that leads back to this root only
+                // reaches the same diagnostic we were trying to avoid.
+                if (!seen.Add(at)) return null;
+                path.Add(CallerName(at));
             }
             string why = does[kind][at] ?? "";
             return path.Count == 0 ? why : string.Join(" -> ", path) + ": " + why;
@@ -2559,31 +2682,61 @@ public class ZeroFSharpNative : Task
         rootList.Sort();
         foreach (int m in rootList)
         {
-            KeyValuePair<int, bool[]> root = new KeyValuePair<int, bool[]>(m, roots[m]);
-            string name = DisplayName(RuntimeTypeName(_methodOwner[m]).Replace("+", "."), MethodName(m));
-            bool handler = root.Value[0] && root.Value[1] && !IsMarked(m, noAllocMarked) && !IsMarked(m, noLockMarked);
-            string what = handler ? " runs in an interrupt and " : " is marked [" + (root.Value[0] && root.Value[1] ? "NoAlloc, NoLock" : root.Value[0] ? "NoAlloc" : "NoLock") + "] and ";
-            var messages = new List<string>();
-            if (root.Value[0] && does[0][m] != null)
-                messages.Add(name + what + "allocates: " + Chain(0, m) + ". An interrupt or a signal can come in the middle of malloc, which the allocation"
-                    + " would corrupt. Keep it to fixed memory (static fields, stackalloc, a RingBuffer made beforehand).");
-            if (root.Value[1] && does[1][m] != null)
-                messages.Add(name + what + "may wait for a lock: " + Chain(1, m) + ". If the code it interrupted holds the lock, it waits forever."
-                    + " Use Volatile and Interlocked instead.");
-            if (does[2][m] != null)
-                messages.Add(name + what + "calls code the check can't see: " + Chain(2, m) + ". That code may allocate or wait for a lock;"
-                    + " call a static method instead, or, if it can't do either, suppress ZERO027 there.");
-            if (messages.Count == 0) continue;
-            if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
-            string file;
-            int line, column;
-            if (!pdb.Locate(m, 0, out file, out line, out column)) { file = Assembly; line = column = 0; }
-            foreach (string message in messages)
+            bool allocation = roots[m][0], wait = roots[m][1], handler = handlers.Contains(m);
+            int allocatedAt = allocation && does[0][m] != null ? info[m].Offset[0] : -1;
+            int waitedAt = wait && does[1][m] != null ? info[m].Offset[1] : -1;
+            bool Independent(int offset) => HandlerRules.IndependentCall(offset, allocatedAt, waitedAt);
+            string OtherIndirect(out int offset)
             {
-                Clean = false;
-                Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0, message);
+                offset = -1;
+                if (info[m].OtherIndirect != null)
+                    foreach (var call in info[m].OtherIndirect)
+                        if (Independent(call.Key))
+                        {
+                            offset = call.Key;
+                            return call.Value;
+                        }
+                foreach (int[] edge in info[m].Callees)
+                {
+                    if (does[2][edge[0]] == null || !Independent(edge[1])) continue;
+                    string chain = Chain(2, m, edge[0]);
+                    if (chain == null) continue;
+                    offset = edge[1];
+                    return chain;
+                }
+                return null;
+            }
+            string name = CallerName(m);
+            string what = handler ? " runs in an interrupt and " : " is marked [" + (allocation && wait ? "NoAlloc, NoLock" : allocation ? "NoAlloc" : "NoLock") + "] and ";
+            for (int kind = 0; kind < does.Length; kind++)
+            {
+                if (does[kind][m] == null || !HandlerRules.HandlerEffectApplies(kind, allocation, wait, handler)) continue;
+                int offset = info[m].Offset[kind];
+                string why = kind == 2 && !Independent(offset) ? OtherIndirect(out offset) : Chain(kind, m);
+                if (why == null) continue;
+                if (kind == 3)
+                {
+                    // The IL alone cannot establish that an implicit check
+                    // fails. Report the assumption separately from allocations.
+                    Log.LogMessage(MessageImportance.High, "ZERO027: " + name + " assumes successful checks (" + why
+                        + "). A failed check can allocate an exception outside an interrupt.");
+                    continue;
+                }
+                string message = kind == 0 ? "allocates: " + why + ". An interrupt or a signal can come in the middle of malloc, which the allocation"
+                    + " would corrupt. Keep it to fixed memory (static fields, stackalloc, a RingBuffer made beforehand)."
+                    : kind == 1 ? "may wait for a lock: " + why + ". If the code it interrupted holds the lock, it waits forever."
+                    + " Use Volatile and Interlocked instead."
+                    : "calls code the check can't see: " + why + ". That code may allocate or wait for a lock. Call a static method if possible.";
+                Warn(m, offset, name + what + message);
             }
         }
+    }
+
+    // A positive value is an ldftn token, a negative one a field or helper
+    // still to resolve. Conflicting sources stay unknown.
+    private static void RecordTarget(Dictionary<int, int> sources, int key, int value)
+    {
+        sources[key] = HandlerRules.MergeHandlerTarget(sources.TryGetValue(key, out int old), old, value);
     }
 
     // The program's own generic type's method a MemberRef names: by name,
@@ -2669,9 +2822,9 @@ public class ZeroFSharpNative : Task
         if (table != MemberRef) return false;
         string name = Str(Cell(MemberRef, row, 1));
         if (name != "Attach" && name != "StartTicks" && name != "OnChange") return false;
-        string display;
-        HandlerMemberKey(row, out _, out display);
-        return display == "Interrupts.Attach" || display == "Board.StartTicks" || display == "Pin.OnChange";
+        string key = HandlerMemberKey(row, out string assembly, out _);
+        return assembly == "BflatLib" && (key == "Hardware.Interrupts::Attachg1(01,!!0,1b)"
+            || key == ".Board::StartTicks(02,08,1b)" || key == "Rp2350.Pin::OnChange(01,System.Device.Gpio.PinEventTypes,1b)");
     }
 
     // Namespace.Outer/Inner::Name(shape), as scripts/no-alloc/Summary.cs
@@ -2694,6 +2847,12 @@ public class ZeroFSharpNative : Task
             parentRow = coded >> 2;
         }
         if (parentTable != TypeRef) { display = name; return null; }
+        display = DisplayName(Str(Cell(TypeRef, parentRow, 1)), name);
+        return HandlerTypeKey(parentRow, out assembly) + "::" + name + Shape(_blobs + Cell(MemberRef, memberRef, 2));
+    }
+
+    private string HandlerTypeKey(int parentRow, out string assembly)
+    {
         var path = new List<string>();
         int r = parentRow;
         while (true)
@@ -2704,8 +2863,7 @@ public class ZeroFSharpNative : Task
             r = scope >> 2;
         }
         assembly = ReferencedAssembly(parentRow);
-        display = DisplayName(path[path.Count - 1], name);
-        return Str(Cell(TypeRef, r, 2)) + "." + string.Join("/", path) + "::" + name + Shape(_blobs + Cell(MemberRef, memberRef, 2));
+        return Str(Cell(TypeRef, r, 2)) + "." + string.Join("/", path);
     }
 
     // Whether this program's type is a struct or an enum (its base, by name).
@@ -3526,7 +3684,7 @@ public class ZeroFSharpNative : Task
         // The source file, line and column of the instruction at ilOffset in
         // the method (a MethodDef row): the last sequence point at or before it
         // that isn't hidden.
-        public bool Locate(int method, int ilOffset, out string file, out int line, out int column)
+        public bool Locate(int method, int ilOffset, out string file, out int line, out int column, bool firstVisible = false)
         {
             file = null;
             line = column = 0;
@@ -3550,7 +3708,8 @@ public class ZeroFSharpNative : Task
                 if (lines == 0 && columns == 0) continue;    // a hidden sequence point
                 if (!anyLine) { startLine = Compressed(ref p); startColumn = Compressed(ref p); anyLine = true; }
                 else { startLine += Signed(ref p); startColumn += Signed(ref p); }
-                if (offset > ilOffset) break;
+                // A closure can be allocated before the first visible point.
+                if (offset > ilOffset && (!firstVisible || foundDocument != 0)) break;
                 line = startLine;
                 column = startColumn;
                 foundDocument = document;
@@ -3691,5 +3850,69 @@ public class ZeroFSharpNative : Task
         int max = 0;
         foreach (int t in tables) if (t >= 0) max = Math.Max(max, _rows[t]);
         return max < (1 << (16 - bits)) ? 2 : 4;
+    }
+}
+
+#endif
+
+internal static class HandlerRules
+{
+#if CONTRACTS_FULL
+    [Pure, NoAlloc, NoLock]
+#endif
+    internal static int MergeHandlerTarget(bool seen, int previous, int incoming)
+    {
+#if CONTRACTS_FULL
+        Contract.Ensures(!seen || previous == incoming || Contract.Result<int>() == 0);
+        Contract.Ensures(seen && previous != incoming || Contract.Result<int>() == incoming);
+#endif
+        return seen && previous != incoming ? 0 : incoming;
+    }
+
+#if CONTRACTS_FULL
+    [Pure, NoAlloc, NoLock]
+#endif
+    internal static bool ReportAllocation(bool repeated, bool firstUse, bool accepted)
+    {
+#if CONTRACTS_FULL
+        // A merged library summary may have both flags from different targets.
+        Contract.Ensures(!repeated || Contract.Result<bool>());
+        Contract.Ensures(!accepted || Contract.Result<bool>() == repeated);
+        Contract.Ensures(accepted || Contract.Result<bool>() == (repeated || firstUse));
+#endif
+        return repeated || firstUse && !accepted;
+    }
+
+#if CONTRACTS_FULL
+    [Pure, NoAlloc, NoLock]
+#endif
+    internal static bool IndependentCall(int offset, int allocatedAt, int waitedAt)
+    {
+#if CONTRACTS_FULL
+        Contract.Requires(offset >= 0);
+        Contract.Requires(allocatedAt >= -1 && waitedAt >= -1);
+        Contract.Ensures(Contract.Result<bool>() == !(offset == allocatedAt || offset == waitedAt));
+#endif
+        return offset != allocatedAt && offset != waitedAt;
+    }
+
+#if CONTRACTS_FULL
+    [Pure, NoAlloc, NoLock]
+#endif
+    internal static bool HandlerEffectApplies(int kind, bool allocation, bool wait, bool interrupt)
+    {
+#if CONTRACTS_FULL
+        Contract.Requires(kind >= 0 && kind <= 3);
+        Contract.Ensures(Contract.Result<bool>() ==
+            (kind == 0 && allocation || kind == 1 && wait ||
+             kind == 2 && (allocation || wait) || kind == 3 && allocation && !interrupt));
+#endif
+        switch (kind)
+        {
+            case 0: return allocation;
+            case 1: return wait;
+            case 2: return allocation || wait;
+            default: return allocation && !interrupt;
+        }
     }
 }

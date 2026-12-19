@@ -35,6 +35,7 @@ done
 # A definition, not a mention in a comment or a call.
 in_cs() {
     grep -E -- "^[[:space:]]*(\[[^]]*\][[:space:]]*)*([A-Za-z_][]A-Za-z0-9_<>,?.[]*[[:space:]]+)+$1[[:space:]]*[(<]" "$here"/specs/*.cs "$repo"/sdk/ZeroCSharp.*/*.Contracts.cs \
+        <(sed -n '/^internal static class HandlerRules/,$p' "$repo"/sdk/ZeroCSharp.Sdk/Sdk/ZeroFSharpNative.cs.txt) \
         | grep -vE '^[^:]*:[[:space:]]*(//|return |throw |await |else |case |var |yield |new )' | grep -q .
 }
 in_fs() {

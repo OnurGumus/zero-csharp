@@ -155,7 +155,7 @@ sealed partial class NoAlloc
 
     static readonly HashSet<string> Allocators = new(StringComparer.Ordinal)
     {
-        "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc",
+        "malloc", "calloc", "realloc", "strdup", "strndup", "mmap", "free", "posix_memalign", "aligned_alloc",
         // Windows' heaps, which take the process heap's lock as malloc does.
         "HeapAlloc", "HeapReAlloc", "HeapFree", "RtlAllocateHeap", "RtlReAllocateHeap", "RtlFreeHeap",
         "LocalAlloc", "LocalReAlloc", "LocalFree", "GlobalAlloc", "GlobalReAlloc", "GlobalFree",
@@ -204,11 +204,16 @@ sealed partial class NoAlloc
         _closedWorld = closedWorld;
     }
 
-    void Analyze()
+    void ScanMethods()
     {
         foreach (Module m in _world.Modules)
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
                 _direct[new MethodRef(m, h)] = Scan(m, h);
+    }
+
+    void Analyze()
+    {
+        ScanMethods();
         Close(_allocates, d => d.Alloc ?? d.Unseen, throws: false);
         Close(_allocatesEach, d => d.Once ? d.Unseen : d.Alloc ?? d.Unseen, throws: false, takes: d => !d.Once);
         Close(_waits, d => d.Wait ?? d.Unseen ?? (_strictThrows ? d.ThrowUnseen ?? d.ThrowAlloc : null), throws: true);
@@ -388,7 +393,7 @@ sealed partial class NoAlloc
         return roots;
     }
 
-    Direct Scan(Module m, MethodDefinitionHandle h)
+    Direct Scan(Module m, MethodDefinitionHandle h, bool intComparisons = false)
     {
         var d = new Direct();
         Instruction[] il = m.Body(h);
@@ -534,6 +539,11 @@ sealed partial class NoAlloc
             int constrained = n > 0 && il[n - 1].Op == 0xFE16 ? il[n - 1].Token : 0;
             if (m.DirectReason(i.Op, callee, constrained) is { } why)
             {
+                if (intComparisons && IntComparison(m.MethodName(h), name) is { } target)
+                {
+                    callees.Add(target);
+                    continue;
+                }
                 // A type parameter's static interface member (a register's
                 // FromRaw): one of the analyzed assemblies' implementations.
                 // In the SDK's summary, a program's own type can be the type

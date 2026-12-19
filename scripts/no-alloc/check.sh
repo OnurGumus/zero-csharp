@@ -38,8 +38,8 @@ dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.l
 # The SDK's summaries (Summary.cs): what a program's handler calls in lib/,
 # the F# libraries and each of the payload's zerocore builds, one file per
 # build in <payload>/no-alloc/: desktop (Linux, macOS, iOS, Android: ref/),
-# llp64 (Windows, UEFI), c64 (the C64, the Commander X16) and arm (the
-# microcontrollers). Each zerocore allocates and waits in its own places.
+# llp64 (Windows, UEFI), c64 (the C64, the Commander X16), arm (the
+# microcontrollers), and wasm (WebAssembly).
 if [ "${1:-}" = --summary ]; then
     payload=${2:?--summary needs the payload directory}
     # FSharp.Core as build.sh --sdk-payload builds it (ref/fsharp), and any
@@ -49,7 +49,7 @@ if [ "${1:-}" = --summary ]; then
         [ -f "$dll" ] && fsharp+=("$dll")
     done
     mkdir -p "$payload/no-alloc"
-    for core in desktop:ref llp64:native/llp64 c64:native/c64 arm:native/arm; do
+    for core in desktop:ref llp64:native/llp64 c64:native/c64 arm:native/arm wasm:native/wasm; do
         dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc/${core%%:*}.txt" \
             "$payload/${core#*:}/System.Private.CoreLib.dll" "$payload/ref/BflatLib.dll" ${fsharp[@]+"${fsharp[@]}"} || exit $?
     done

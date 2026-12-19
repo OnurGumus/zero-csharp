@@ -12,12 +12,11 @@ using System;
 /// target's own zerocore; a library's against every target's.
 /// Interrupt handlers (Interrupts.Attach, Board.StartTicks, Pin.OnChange)
 /// are checked as if marked with this and [NoLock].
-/// A failed bounds or null check isn't counted. An interrupt handler's
-/// own Catch.Run gets a shared exception. Without one, or in zerocore's
-/// and Arena.PageProtection's fault handlers, the program ends without
-/// allocating. Anywhere else, a program's own signal handler or a method
-/// called outside any handler, it makes the exception as usual, and the
-/// check doesn't say so: keep a signal handler's checks from failing.
+/// Constructing an exception in the program counts even on a throw path.
+/// The check cannot prove implicit checks or library argument failures safe.
+/// In an interrupt handler, a failed bounds or null check gives the handler's
+/// own Catch.Run a shared exception. Without one, the program stops without
+/// allocating. In a signal handler of your own, the same check can allocate.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
 public sealed class NoAllocAttribute : Attribute { }
@@ -30,6 +29,17 @@ public sealed class NoAllocAttribute : Attribute { }
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class NoLockAttribute : Attribute { }
+
+/// <summary>
+/// Accept an indirect call or first-use cost in this method for ZERO027.
+/// Give the reason and the Type.Member shown by the warning. This applies
+/// to every call of that name here. The SDK trusts the reason.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, AllowMultiple = true)]
+public sealed class HandlerSafeAttribute : Attribute
+{
+    public HandlerSafeAttribute(string reason, string call) { }
+}
 
 /// <summary>
 /// Ask DotNetProve to check that no modeled exception escapes the method
