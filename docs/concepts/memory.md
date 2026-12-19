@@ -177,9 +177,10 @@ What to know about object scopes:
   reference that outlives it. The `unsafe` block and its `SAFETY` comment are your promise that none
   does ([unsafe and SAFETY comments](glossary.html#unsafe-and-safety-comments)).
 - **Keeping a result.** Copy it out before the scope ends with `Arena.CopyOut`.
-- **Ownership.** A handoff leaves the lifetime of the storage unchanged.
-  [Check ownership and borrowing](../how-to/memory/check-ownership.html) shows how to
-  use `[Owned]` and `[NoEscape]` together.
+- **Ownership.** If you hand a buffer to a writer, the writer must finish before
+  the scope frees the buffer. `[Owned]` lets DotNetProve catch the sender using
+  the buffer again. `[NoEscape]` helps catch the writer reading it too late.
+  [Follow one buffer through a scope](../how-to/memory/check-ownership.html#follow-one-buffer-through-a-scope).
 - **One thread.** A scope applies only to the thread that opens it.
 - **Mistakes are caught in Debug builds.** A static field or queued async work left pointing into
   the scope stops the program. Use of an object after its scope is caught where page protection

@@ -4,6 +4,58 @@ using System.Collections.Generic;
 
 static partial class Ownership
 {
+    // docs:line
+    [return: Owned]
+    static byte[] FinishLine([Owned] byte[] line)
+    {
+        if (line.Length > 0) line[line.Length - 1] = 10;
+        return line;
+    }
+
+    static bool HasNewline([Borrowed] byte[] line)
+        => line.Length > 0 && line[line.Length - 1] == 10;
+
+    [NoEscape, CheckOwnership]
+    static bool CheckLine(Arena arena, byte ch)
+    {
+        unsafe
+        {
+            // SAFETY: only a bool leaves the scope.
+            using var scope = arena.OpenObjectScope();
+            var draft = new byte[] { ch, 0 };
+            var ready = FinishLine(draft);
+            return HasNewline(ready);
+        }
+    }
+    // docs:end
+
+    [NoEscape, CheckOwnership]
+    static bool OldDraft(Arena arena, byte ch)
+    {
+        unsafe
+        {
+            using var scope = arena.OpenObjectScope();
+            var draft = new byte[] { ch, 0 };
+            var ready = FinishLine(draft);
+            return HasNewline(draft);
+        }
+    }
+
+    // docs:expired-line
+    [NoEscape, CheckOwnership]
+    static bool ExpiredLine(Arena arena, byte ch)
+    {
+        byte[] ready;
+        unsafe
+        {
+            using var scope = arena.OpenObjectScope();
+            var draft = new byte[] { ch, 0 };
+            ready = FinishLine(draft);
+        }   // The arena can reuse the bytes here.
+        return HasNewline(ready);
+    }
+    // docs:end
+
     // docs:transfer
     // Only a queue of independent buffers can give back exclusive ownership.
     [return: Owned]
