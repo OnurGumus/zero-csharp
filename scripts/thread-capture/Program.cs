@@ -13,8 +13,9 @@
 //                           or in an F# closure's copy of a local), and the
 //                           method that started the thread uses it again,
 //                           or gives it to a second thread, before it waits
-//                           for the first (Wait, Result, await), not
-//                           under a lock when the lambda takes one too
+//                           for the first (Wait, Result, await, WaitAll,
+//                           or waiting for WhenAll), not under a lock
+//                           when the lambda takes one too
 //                           (taken to be the same one)
 //   Parallel.For, ForEach,  the body adds to, grows, removes from, or
 //   Invoke, or a query's    allocates in one it reaches from its closure or

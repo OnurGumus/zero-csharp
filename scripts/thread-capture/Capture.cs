@@ -17,20 +17,31 @@
 // (Also compiled into the SDK's zero-bitcode, whose project has nullable on.)
 #nullable disable
 
+using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
-enum VKind : byte { Plain, Index, Shared, LocalAddress, Obj, Fn, Delegate, Task, Unknown }
+enum VKind : byte { Plain, Index, Shared, LocalAddress, FieldAddress, ElementAddress, Obj, Fn, Delegate, Task, Unknown }
 
 // What a stack slot or local holds. Shared: reached from what the threads
 // share (Key: how, for reports). Obj: an object or struct the method can
 // name again (Key: "this", "new@12", "this.<>8__1"). Fn: ldftn's method
 // (Token). Delegate: a delegate over Fn's method (Token) and an Obj (Key).
-// Task: what a RunOnThread at Id returned. Src: the local or argument a
+// Task: what a RunOnThread at Id returned, or a snapshot of tasks at Key
+// (WhenAll or an array load). Src: the local or argument a
 // plain value was loaded from ("loc:2", "arg:1"), for what F# closures copy.
-readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Token = 0, int Id = -1, string Src = null)
+readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Token = 0, int Id = -1, string Src = null,
+    ImmutableHashSet<V> PossibleTargets = null)
 {
     public static readonly V Plain = new(VKind.Plain);
+
+    // After a merge a write can hit any of these arrays, but a wait
+    // through that value cannot be credited to a particular one.
+    public ImmutableHashSet<V> Targets => Kind is VKind.Obj or VKind.ElementAddress or VKind.LocalAddress or VKind.FieldAddress
+        ? ImmutableHashSet.Create(this) : PossibleTargets ?? ImmutableHashSet<V>.Empty;
+
+    public bool Covers(Hand hand, ImmutableHashSet<TaskSlot> slots) =>
+        Kind == VKind.Task && (Key is null ? Id == hand.Id : slots.Contains(new TaskSlot(Key)));
 
     // Values only go up: Plain (or an object) -> a delegate or task ->
     // Unknown -> Shared, so a loop's states settle. Unknown is two values
@@ -39,26 +50,28 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
     {
         if (a == b)
             return a;
+        // An argument and its local alias can have different Src values
+        // but still name the same array. A merged ref may name any slot.
+        if (a.Kind == VKind.Obj && b.Kind == VKind.Obj && a.Key == b.Key)
+            return a with { Src = null };
+        if (a.Kind == VKind.ElementAddress && b.Kind == VKind.ElementAddress && a.Key == b.Key)
+            return a with { Id = TaskSlot.Any };
         if (a.Kind == VKind.Shared)
             return a;
         if (b.Kind == VKind.Shared)
             return b;
-        if (a.Kind == VKind.Unknown || b.Kind == VKind.Unknown)
-            return new V(VKind.Unknown);
         // C# caches a lambda that captures nothing in a static: the
         // delegate made on one path is the one read on the other.
         if (a.Kind == VKind.Delegate && b.Kind == VKind.Plain)
             return a;
         if (b.Kind == VKind.Delegate && a.Kind == VKind.Plain)
             return b;
-        // An async method's awaiter: the task's on the path that didn't
-        // wait, read back from the state machine's field on the one that
-        // resumed. Either way it's that task's.
-        if (a.Kind == VKind.Task && b.Kind is VKind.Plain or VKind.Obj)
+        var keys = a.Targets.Union(b.Targets);
+        // Record equality compares the set by reference. Reuse it when
+        // no new alias arrived so the worklist settles.
+        if (a.Kind == VKind.Unknown && a.Targets.SetEquals(keys))
             return a;
-        if (b.Kind == VKind.Task && a.Kind is VKind.Plain or VKind.Obj)
-            return b;
-        return new V(VKind.Unknown);
+        return new V(VKind.Unknown, PossibleTargets: keys.IsEmpty ? null : keys);
     }
 }
 
@@ -73,36 +86,127 @@ readonly record struct Hand(string Target, string What, int Id, bool Locked = fa
 // unknown index, distinguish stores by IL offset.
 readonly record struct ActionSlot(string Array, int? Index, int Store, V Action);
 
+// One possible layout of a task in an array. A task may be in several
+// slots at once. Keep layouts separate: {0,1} or {0,2} still guarantees
+// a copy after a write to 0, whereas {0} or {0,1} does not. A snapshot
+// has no positions because later stores cannot change it.
+readonly record struct TaskSlot(string Group, ImmutableHashSet<int> Positions = null)
+{
+    public const int Any = -1;
+    public static bool MayOverwrite(int stored, int written) => stored == Any || written == Any || stored == written;
+
+    public bool Equals(TaskSlot other) => Group == other.Group &&
+        (Positions == other.Positions || Positions != null && other.Positions != null && Positions.SetEquals(other.Positions));
+    public override int GetHashCode() => HashCode.Combine(Group, Positions?.Count);
+
+    public static bool Covers(ImmutableHashSet<TaskSlot> slots, string array, int index)
+    {
+        bool found = false;
+        foreach (var slot in slots)
+            if (slot.Group == array)
+            {
+                if (index != Any && !slot.Positions.Contains(index))
+                    return false;
+                found = true;
+            }
+        return found;
+    }
+
+    public static ImmutableHashSet<TaskSlot> Join(ImmutableHashSet<TaskSlot> left, ImmutableHashSet<TaskSlot> right)
+    {
+        var result = ImmutableHashSet<TaskSlot>.Empty;
+        foreach (var group in left.Union(right).GroupBy(s => s.Group))
+        {
+            if (!group.Any(left.Contains) || !group.Any(right.Contains))
+                continue;
+            // Bound the number of layouts on loops and branch-heavy paths.
+            // Widen to a guaranteed member at an unknown position.
+            if (group.Count() > 32 || group.Any(s => s.Positions is { Count: 1 } p && p.Contains(Any)))
+                result = result.Add(new TaskSlot(group.Key, ImmutableHashSet.Create(Any)));
+            else
+                result = result.Union(group);
+        }
+        return result;
+    }
+
+    public static ImmutableHashSet<TaskSlot> Write(ImmutableHashSet<TaskSlot> slots, string array, int index, bool storesTask)
+    {
+        // External arrays (parameters and fields of unknown origin) may
+        // alias. Only the actual destination gains a known member.
+        static bool External(string key) => key.StartsWith("arg:", StringComparison.Ordinal)
+            || key.StartsWith("field:", StringComparison.Ordinal);
+        bool external = External(array);
+        var result = slots;
+        bool seen = false;
+        foreach (var slot in slots)
+        {
+            bool same = slot.Group == array;
+            if (!same && !(external && External(slot.Group)))
+                continue;
+            seen |= same;
+            var positions = storesTask && same ? slot.Positions.Add(index)
+                : slot.Positions.Except(slot.Positions.Where(i => MayOverwrite(i, index)));
+            if (positions.IsEmpty) // this path may no longer contain the task
+                result = result.Except(result.Where(s => s.Group == slot.Group));
+            else if (result.Contains(slot))
+                result = result.Remove(slot).Add(new TaskSlot(slot.Group, positions));
+        }
+        if (storesTask && !seen)
+            result = result.Add(new TaskSlot(array, ImmutableHashSet.Create(index)));
+        return result;
+    }
+}
+
 sealed class FlowState : IFlowState<FlowState>
 {
     public V[] Locals;
     public List<V> Stack;
     public int Held;               // locks held (Monitor, Lock, SpinLock)
-    public HashSet<Hand> Handed;   // given to a thread, not waited for
+    // For each pending hand-off, the slots known to wait for that thread.
+    public Dictionary<Hand, ImmutableHashSet<TaskSlot>> Handed;
 
     // Delegates stored in a params array that Parallel.Invoke may receive.
     public HashSet<ActionSlot> Actions;
 
+    // Arrays, tasks and awaiters stored in fields, including the locals of
+    // a Debug async state machine. A store may happen on just one path.
+    public ImmutableDictionary<string, V> Fields = ImmutableDictionary<string, V>.Empty;
+    public V FieldValue(string key) => Fields.TryGetValue(key, out V v) ? v : new V(VKind.Obj, Key: "field:" + key);
+
     public FlowState Copy() => new()
     {
         Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held,
-        Handed = new HashSet<Hand>(Handed), Actions = Actions is null ? null : new(Actions)
+        Handed = new(Handed), Fields = Fields, Actions = Actions is null ? null : new(Actions)
     };
 
     public FlowState EmptyStack(bool withException)
     {
-        var s = new FlowState { Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed, Actions = Actions };
+        var s = new FlowState { Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed, Fields = Fields, Actions = Actions };
         if (withException)
             s.Stack.Add(V.Plain);
         return s;
     }
 
+    bool HasPending(V task) => Handed.Any(pair => task.Covers(pair.Key, pair.Value));
+
     public bool Join(FlowState other)
     {
+        // Keep an awaiter across the resume path, which starts with no
+        // hand-off for that task. If the other path still has one, Plain
+        // could be a replacement (CompletedTask), so a wait isn't enough.
+        V JoinValue(V a, V b)
+        {
+            if (a.Kind == VKind.Task && b.Kind is (VKind.Plain or VKind.Obj) && !other.HasPending(a))
+                return a;
+            if (b.Kind == VKind.Task && a.Kind is (VKind.Plain or VKind.Obj) && !HasPending(b))
+                return b;
+            return V.Join(a, b);
+        }
+
         bool changed = false;
         for (int l = 0; l < Locals.Length; l++)
         {
-            V v = V.Join(Locals[l], other.Locals[l]);
+            V v = JoinValue(Locals[l], other.Locals[l]);
             if (v != Locals[l])
             {
                 Locals[l] = v;
@@ -111,21 +215,47 @@ sealed class FlowState : IFlowState<FlowState>
         }
         for (int s = 0; s < Math.Min(Stack.Count, other.Stack.Count); s++)
         {
-            V v = V.Join(Stack[s], other.Stack[s]);
+            V v = JoinValue(Stack[s], other.Stack[s]);
             if (v != Stack[s])
             {
                 Stack[s] = v;
                 changed = true;
             }
         }
+        if (Fields != other.Fields)
+            foreach (string key in Fields.Keys.Union(other.Fields.Keys))
+            {
+                V before = FieldValue(key);
+                V v = JoinValue(before, other.FieldValue(key));
+                if (v != before || !Fields.ContainsKey(key))
+                {
+                    Fields = Fields.SetItem(key, v);
+                    changed = true;
+                }
+            }
         // Unlocked on one path: unlocked. Handed on one path: handed.
         if (other.Held < Held)
         {
             Held = other.Held;
             changed = true;
         }
-        foreach (Hand h in other.Handed)
-            changed |= Handed.Add(h);
+        // A wait can clear a hand-off only if it covers it on every path
+        // where it is pending. A conditional overwrite can lose a slot.
+        foreach (var (hand, slots) in other.Handed)
+        {
+            if (Handed.TryGetValue(hand, out var known))
+            {
+                if (known.SetEquals(slots))
+                    continue;
+                var joined = TaskSlot.Join(known, slots);
+                if (known.SetEquals(joined))
+                    continue;
+                Handed[hand] = joined;
+            }
+            else
+                Handed.Add(hand, slots);
+            changed = true;
+        }
         if (other.Actions is not null)
             foreach (var action in other.Actions)
                 changed |= (Actions ??= new()).Add(action);
@@ -272,52 +402,49 @@ sealed class Capture
             MethodDefinition def = m.Reader.GetMethodDefinition(h);
             _instance = def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static) is false;
             _ownType = m.FullName(def.GetDeclaringType());
-            _dataParams = DataParameters(m, def, _instance);
+            _parameters = ParameterTypes(m, def, _instance);
         }
 
-        // Which arguments hold a number, a bool, a char or a string: a copy,
-        // never shared, even as a body's state (Parallel.For(0, n, size, ...)).
-        static bool[] DataParameters(Module m, MethodDefinition def, bool instance)
+        // The outer type code distinguishes arrays and values that are
+        // copied even as a parallel body's state (numbers, strings, ...).
+        static SignatureTypeCode[] ParameterTypes(Module m, MethodDefinition def, bool instance)
         {
             BlobReader blob = m.Reader.GetBlobReader(def.Signature);
             SignatureHeader header = blob.ReadSignatureHeader();
             if (header.IsGeneric)
                 blob.ReadCompressedInteger();
             int count = blob.ReadCompressedInteger();
-            var data = new bool[count + (instance ? 1 : 0)];
+            var types = new SignatureTypeCode[count + (instance ? 1 : 0)];
             SkipType(ref blob); // the return type
             for (int p = 0; p < count; p++)
             {
                 BlobReader peek = blob;
-                data[p + (instance ? 1 : 0)] = IsData(peek.ReadSignatureTypeCode());
+                types[p + (instance ? 1 : 0)] = peek.ReadSignatureTypeCode();
                 SkipType(ref blob);
             }
-            return data;
+            return types;
         }
 
         bool HandOffRun => _roots is null;
-        readonly bool[] _dataParams;
+        readonly SignatureTypeCode[] _parameters;
         int _argBase; // arguments are kept in Locals from here: starg changes them
         public Dictionary<string, int> Offsets;
         public bool Statics;
         // For Invoke, a path maps to null for a read or the call that mutates it.
         Dictionary<string, string> _accesses;
-        // A task kept in a field (an async method's state machine keeps its
-        // locals there in a Debug build): "this.<t>5__2" -> the task.
-        readonly Dictionary<string, V> _taskFields = new();
         int _at; // the offset of the instruction being run
 
         public void Go()
         {
             _argBase = IlFlow.LocalCount(_m, _h);
-            var locals = Enumerable.Repeat(V.Plain, _argBase + _dataParams.Length).ToArray();
-            for (int k = 0; k < _dataParams.Length; k++)
+            var locals = Enumerable.Repeat(V.Plain, _argBase + _parameters.Length).ToArray();
+            for (int k = 0; k < _parameters.Length; k++)
                 locals[_argBase + k] = Arg(k);
             var start = new FlowState
             {
                 Locals = locals,
                 Stack = new List<V>(),
-                Handed = new HashSet<Hand>(),
+                Handed = new(),
             };
             IlFlow.Run(_m, _h, _il, start, Step);
         }
@@ -339,15 +466,26 @@ sealed class Capture
             return v;
         }
 
-        static V Seen(FlowState s, V v) => v.Kind == VKind.LocalAddress && v.Local < s.Locals.Length ? s.Locals[v.Local] : v;
+        static V Seen(FlowState s, V v) => v.Kind switch
+        {
+            VKind.LocalAddress when v.Local < s.Locals.Length => s.Locals[v.Local],
+            VKind.FieldAddress => s.FieldValue(v.Key),
+            _ => v,
+        };
 
         V Arg(int k)
         {
-            if (_roots is not null && _roots.TryGetValue(k, out string name) && !(k < _dataParams.Length && _dataParams[k]))
+            SignatureTypeCode type = k < _parameters.Length ? _parameters[k] : default;
+            if (_roots is not null && _roots.TryGetValue(k, out string name) && !IsData(type))
                 return new V(VKind.Shared, Key: name);
             if (k == 0 && _instance)
                 return new V(VKind.Obj, Key: "this");
-            return new V(VKind.Plain, Src: "arg:" + k);
+            // Like newarr, give a caller's array an identity that survives
+            // copies to locals. Keep the source for F# closure copies.
+            string src = "arg:" + k;
+            if (HandOffRun && type == SignatureTypeCode.SZArray)
+                return new V(VKind.Obj, Key: src, Src: src);
+            return new V(VKind.Plain, Src: src);
         }
 
         V LoadArg(FlowState s, int k)
@@ -367,7 +505,7 @@ sealed class Capture
         // taken to be the same lock. (Which lock isn't followed.)
         void Used(FlowState s, string src)
         {
-            foreach (Hand hand in s.Handed)
+            foreach (Hand hand in s.Handed.Keys)
                 if (hand.Target == src && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
@@ -377,7 +515,7 @@ sealed class Capture
             if (obj.Kind != VKind.Obj)
                 return;
             string target = "obj:" + obj.Key + "." + field;
-            foreach (Hand hand in s.Handed)
+            foreach (Hand hand in s.Handed.Keys)
                 if (hand.Target == target && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
@@ -393,7 +531,11 @@ sealed class Capture
             {
                 case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02)); s.Stack.Add(LoadArg(s, op - 0x02)); return true; // ldarg.0-3
                 case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarg
-                case 0x0F or 0xFE0A: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarga
+                case 0x0F or 0xFE0A: // ldarga
+                    Used(s, "arg:" + i.Operand);
+                    s.Stack.Add(HandOffRun && i.Operand < _parameters.Length && _parameters[i.Operand] == SignatureTypeCode.SZArray
+                        ? new V(VKind.LocalAddress, Local: _argBase + i.Operand) : LoadArg(s, i.Operand));
+                    return true;
                 case 0x10 or 0xFE0B:                                                                                    // starg
                 {
                     V v = Pop(s);
@@ -407,8 +549,22 @@ sealed class Capture
                 case 0x74 or 0x75 or 0xA5 or 0x79: return true;                                                         // castclass, isinst, unbox.any, unbox: the same object
                 case 0x9A or 0xA3 or 0x8F:                                                                              // ldelem.ref, ldelem, ldelema
                 {
-                    Pop(s);
+                    V index = Pop(s);
                     V array = Seen(s, Pop(s));
+                    if (HandOffRun && array.Kind == VKind.Obj)
+                    {
+                        int slot = index.Kind == VKind.Index ? index.Id : TaskSlot.Any;
+                        if (op == 0x8F)
+                            s.Stack.Add(new V(VKind.ElementAddress, Key: array.Key, Id: slot));
+                        else
+                            s.Stack.Add(slot == TaskSlot.Any ? V.Plain : Snapshot(s, array.Key, slot));
+                        return true;
+                    }
+                    if (op == 0x8F && array.PossibleTargets is not null)
+                    {
+                        s.Stack.Add(array);
+                        return true;
+                    }
                     // An element of a shared array is shared, unless it's data.
                     bool data = op != 0x9A && _c.TypeIsData(_m, i.Token);
                     s.Stack.Add(array.Kind == VKind.Shared && !data ? new V(VKind.Shared, Key: Path(array.Key, "[]")) : V.Plain);
@@ -437,15 +593,19 @@ sealed class Capture
                     bool returns = sig.ReadSignatureTypeCode() != SignatureTypeCode.Void;
                     Pop(s);
                     for (int a = 0; a < count; a++)
-                        Pop(s);
+                        InvalidateArray(s, Pop(s));
                     if (returns)
                         s.Stack.Add(V.Plain);
                     return true;
                 }
-                case 0x71:                                                                                              // ldobj
+                case 0x50 when HandOffRun: // ldind.ref
+                case 0x71: // ldobj
                 {
                     V address = Seen(s, Pop(s));
-                    s.Stack.Add(address.Kind is VKind.Shared or VKind.Obj ? address : V.Plain);
+                    if (address.Kind == VKind.ElementAddress && address.Id != TaskSlot.Any)
+                        s.Stack.Add(Snapshot(s, address.Key, address.Id));
+                    else
+                        s.Stack.Add(address.Kind is VKind.Shared or VKind.Obj ? address : V.Plain);
                     return true;
                 }
                 case 0x7B or 0x7C:                                                                                      // ldfld, ldflda
@@ -453,7 +613,28 @@ sealed class Capture
                     V obj = Seen(s, Pop(s));
                     string field = FieldName(i.Token);
                     UsedField(s, obj, field);
-                    if (obj.Kind == VKind.Obj && _taskFields.TryGetValue(obj.Key + "." + field, out V task))
+                    if (HandOffRun && FieldType(_m, i.Token) == SignatureTypeCode.SZArray)
+                    {
+                        // A merged receiver can denote several fields. A
+                        // write through the result may hit any of them.
+                        V Load(V owner)
+                        {
+                            string path = owner.Key + "." + field;
+                            V value = s.FieldValue(path);
+                            s.Fields = s.Fields.SetItem(path, value);
+                            return op == 0x7C ? new V(VKind.FieldAddress, Key: path) : value;
+                        }
+                        if (obj.Kind == VKind.Obj)
+                            s.Stack.Add(Load(obj));
+                        else
+                        {
+                            var targets = obj.Targets.Where(t => t.Kind == VKind.Obj)
+                                .SelectMany(t => Load(t).Targets).ToImmutableHashSet();
+                            s.Stack.Add(new V(VKind.Unknown, PossibleTargets: targets));
+                        }
+                        return true;
+                    }
+                    if (obj.Kind == VKind.Obj && s.Fields.TryGetValue(obj.Key + "." + field, out V task))
                     {
                         s.Stack.Add(task);
                         return true;
@@ -462,7 +643,7 @@ sealed class Capture
                     {
                         // A number or string read from what's shared is a copy:
                         // what's made from it (an arena of that size) isn't shared.
-                        VKind.Shared => _c.FieldIsData(_m, i.Token) ? V.Plain : new V(VKind.Shared, Key: Path(obj.Key, field)),
+                        VKind.Shared => IsData(FieldType(_m, i.Token)) ? V.Plain : new V(VKind.Shared, Key: Path(obj.Key, field)),
                         VKind.Obj => new V(VKind.Obj, Key: Resolve(obj.Key + "." + field)),
                         _ => V.Plain,
                     });
@@ -472,18 +653,34 @@ sealed class Capture
                 {
                     V v = Pop(s);
                     V obj = Pop(s);
-                    UsedField(s, Seen(s, obj), FieldName(i.Token));
-                    if (HandOffRun && Seen(s, obj).Kind == VKind.Obj && v.Kind == VKind.Obj)
-                        _aliases[Seen(s, obj).Key + "." + FieldName(i.Token)] = v.Key;
-                    if (HandOffRun && v.Kind == VKind.Task)
+                    V owner = Seen(s, obj);
+                    string field = FieldName(i.Token);
+                    UsedField(s, owner, field);
+                    if (HandOffRun)
                     {
-                        if (Seen(s, obj).Kind == VKind.Obj)
-                            _taskFields[Seen(s, obj).Key + "." + FieldName(i.Token)] = v;
+                        bool array = FieldType(_m, i.Token) == SignatureTypeCode.SZArray;
+                        if (owner.Kind == VKind.Obj)
+                        {
+                            string path = owner.Key + "." + field;
+                            if (array || v.Kind == VKind.Task || s.Fields.ContainsKey(path))
+                                s.Fields = s.Fields.SetItem(path, v);
+                            else if (v.Kind == VKind.Obj)
+                                _aliases[path] = v.Key;
+                        }
+                        else if (owner.PossibleTargets is not null)
+                        {
+                            foreach (V target in owner.PossibleTargets)
+                            {
+                                if (target.Kind != VKind.Obj)
+                                    continue;
+                                string path = target.Key + "." + field;
+                                if (array || v.Kind == VKind.Task || s.Fields.ContainsKey(path))
+                                    s.Fields = s.Fields.SetItem(path, V.Join(s.FieldValue(path), v));
+                            }
+                        }
                         else
                             Lose(s, v);
                     }
-                    else if (HandOffRun && Seen(s, obj).Kind == VKind.Obj)
-                        _taskFields.Remove(Seen(s, obj).Key + "." + FieldName(i.Token)); // no longer that task
                     // A struct local with a shared value in a field is shared.
                     if (obj.Kind == VKind.LocalAddress && v.Kind == VKind.Shared && obj.Local < s.Locals.Length)
                         s.Locals[obj.Local] = v;
@@ -495,6 +692,12 @@ sealed class Capture
                     V address = Pop(s);
                     if (address.Kind == VKind.LocalAddress)
                         Store(s, address.Local, v);
+                    else if (address.Kind == VKind.FieldAddress)
+                        s.Fields = s.Fields.SetItem(address.Key, v);
+                    else if (address.Kind == VKind.ElementAddress)
+                        StoreTask(s, address.Key, address.Id, v);
+                    else if (address.PossibleTargets is not null)
+                        InvalidateArray(s, address);
                     else
                         Lose(s, v);
                     return true;
@@ -503,6 +706,7 @@ sealed class Capture
                     Pop(s);
                     string key = "array@" + i.Offset;
                     s.Actions?.RemoveWhere(a => a.Array == key);
+                    StoreTask(s, key, TaskSlot.Any, V.Plain); // a fresh array on each loop iteration
                     s.Stack.Add(new V(VKind.Obj, Key: key));
                     return true;
                 case 0xA2 or 0xA4 or (>= 0x9B and <= 0xA1):                                                            // stelem
@@ -517,9 +721,10 @@ sealed class Capture
                             s.Actions?.RemoveWhere(a => a.Array == array.Key && a.Index == slot);
                         if (v.Kind == VKind.Delegate)
                             (s.Actions ??= new()).Add(new ActionSlot(array.Key, slot, i.Offset, v));
+                        StoreTask(s, array.Key, slot ?? TaskSlot.Any, v);
                     }
-                    // Task.WaitAll(a, b) and WhenAll get their tasks in an array.
-                    Lose(s, v);
+                    else if (array.PossibleTargets is not null)
+                        InvalidateArray(s, array);
                     return true;
                 }
                 case 0x80:                                                                                              // stsfld
@@ -535,6 +740,8 @@ sealed class Capture
                     V address = Pop(s);
                     if (address.Kind == VKind.LocalAddress)
                         Store(s, address.Local, V.Plain);
+                    else
+                        InvalidateArray(s, address);
                     return true;
                 }
                 case 0xFE06: s.Stack.Add(new V(VKind.Fn, Token: i.Token)); return true;                                // ldftn
@@ -548,19 +755,94 @@ sealed class Capture
             return true;
         }
 
-        // A task put where the check doesn't follow it (an array for
-        // WaitAll or WhenAll, a static, a pointer): it may be waited for
-        // there, so its uses are no longer reported.
+        // An unknown callee may overwrite an array or a slot passed by
+        // reference. Keep the hand-offs and any earlier WhenAll snapshots.
+        static void InvalidateArray(FlowState s, V argument)
+        {
+            V v = Seen(s, argument);
+            // A by-ref helper can also rebind the variable before any
+            // worker starts. It may still alias the old array for writes.
+            if (argument.PossibleTargets is not null)
+            {
+                foreach (V target in argument.PossibleTargets)
+                    InvalidateArray(s, target);
+                return;
+            }
+            if (argument.Kind == VKind.LocalAddress && v.Kind == VKind.Obj)
+                s.Locals[argument.Local] = new V(VKind.Unknown, PossibleTargets: v.Targets);
+            else if (argument.Kind == VKind.FieldAddress)
+                s.Fields = s.Fields.SetItem(argument.Key, new V(VKind.Unknown, PossibleTargets: v.Targets));
+            // A helper receiving a holder may replace its array field
+            // or mutate the old array through it. Keep prior snapshots.
+            if (v.Kind == VKind.Obj && !s.Fields.IsEmpty)
+            {
+                string prefix = v.Key + ".";
+                foreach (var (path, value) in s.Fields)
+                {
+                    if (!path.StartsWith(prefix, StringComparison.Ordinal))
+                        continue;
+                    foreach (V target in value.Targets)
+                        if (target.Kind == VKind.Obj)
+                            StoreTask(s, target.Key, TaskSlot.Any, V.Plain);
+                    s.Fields = s.Fields.SetItem(path, V.Join(value, V.Plain));
+                }
+            }
+            if (s.Handed.Count == 0)
+                return;
+            if (v.Kind == VKind.Obj)
+                StoreTask(s, v.Key, TaskSlot.Any, V.Plain);
+            else if (v.Kind == VKind.ElementAddress)
+                StoreTask(s, v.Key, v.Id, V.Plain);
+            else if (v.PossibleTargets is not null)
+                foreach (V target in v.PossibleTargets)
+                    if (target.Kind == VKind.Obj)
+                        StoreTask(s, target.Key, TaskSlot.Any, V.Plain);
+        }
+
+        static void StoreTask(FlowState s, string array, int index, V value)
+        {
+            foreach (var (hand, slots) in s.Handed)
+            {
+                s.Handed[hand] = TaskSlot.Write(slots, array, index, value.Covers(hand, slots));
+            }
+        }
+
+        // WhenAll observes the array at the call. Replacing an element
+        // later changes WaitAll(array), but not what this task waits for.
+        V Snapshot(FlowState s, string array, int index = TaskSlot.Any)
+        {
+            if (s.Handed.Count == 0)
+                return V.Plain;
+            string key = "task@" + _at;
+            var snapshot = new TaskSlot(key);
+            V result = V.Plain;
+            foreach (var (hand, slots) in s.Handed)
+            {
+                if (TaskSlot.Covers(slots, array, index))
+                {
+                    s.Handed[hand] = slots.Add(snapshot);
+                    result = new V(VKind.Task, Key: key);
+                }
+                else
+                    s.Handed[hand] = slots.Remove(snapshot);
+            }
+            return result;
+        }
+
+        // A task waited for, or put where the check can't follow it
+        // (a static, a pointer, an unknown call that may wait for it).
         static void Lose(FlowState s, V v)
         {
             if (v.Kind == VKind.Task)
-                s.Handed.RemoveWhere(hand => hand.Id == v.Id);
+                foreach (var (hand, slots) in s.Handed)
+                    if (v.Covers(hand, slots))
+                        s.Handed.Remove(hand);
         }
 
         static void Store(FlowState s, int local, V v)
         {
             if (local < s.Locals.Length)
-                s.Locals[local] = v.Kind == VKind.LocalAddress ? V.Plain : v with { Src = null };
+                s.Locals[local] = v with { Src = null };
         }
 
         string FieldName(int token)
@@ -597,7 +879,12 @@ sealed class Capture
                 s.Held--;
 
             if (HandOffRun)
+            {
                 HandOff(n, s, callee, args, newobj);
+                if (name is not ("Task::WaitAll" or "Task::WhenAll" or "Task::WhenAny") && !(newobj && IsDelegateCtor(callee)))
+                    foreach (V arg in args)
+                        InvalidateArray(s, arg);
+            }
             else
                 Change(s, callee, args, newobj, type, member);
 
@@ -618,20 +905,30 @@ sealed class Capture
                     result = new V(VKind.Obj, Key: "new@" + i.Offset);
                     // Made again (a loop's next round): a new object, which
                     // no thread has been given yet.
-                    s.Handed.RemoveWhere(hand => hand.Target.StartsWith("obj:" + result.Key + ".", StringComparison.Ordinal));
+                    foreach (Hand hand in s.Handed.Keys)
+                        if (hand.Target.StartsWith("obj:" + result.Key + ".", StringComparison.Ordinal))
+                            s.Handed.Remove(hand);
                     NoteCopies(result.Key, callee, args);
                 }
                 s.Stack.Add(result);
                 return;
             }
             V receiver = args.Length > 0 && callee.HasThis ? Seen(s, args[0]) : V.Plain;
-            if (HandOffRun && receiver.Kind == VKind.Task && TaskOrAwaiter(type))
+            if (HandOffRun && name is ("Task::WaitAll" or "Task::WhenAll") && args is [{ Kind: VKind.Obj } array])
+            {
+                V all = Snapshot(s, array.Key);
+                if (name == "Task::WaitAll")
+                    Lose(s, all);
+                else
+                    result = all;
+            }
+            else if (HandOffRun && receiver.Kind == VKind.Task && TaskOrAwaiter(type))
             {
                 // Waiting: Wait, Result, an awaiter's GetResult. GetAwaiter
                 // and ConfigureAwait only get ready to; IsCompleted and the
                 // like only look.
                 if (member is "Wait" or "get_Result" or "GetResult")
-                    s.Handed.RemoveWhere(hand => hand.Id == receiver.Id);
+                    Lose(s, receiver);
                 else if (member is "GetAwaiter" or "ConfigureAwait")
                     result = receiver;
                 foreach (V a in args.Skip(1))
@@ -639,8 +936,7 @@ sealed class Capture
             }
             else if (HandOffRun)
             {
-                // A task given to anything else (WaitAll, WhenAll, a list):
-                // the check loses it, so it stops reporting its uses.
+                // A task given to anything else (for example, a list).
                 foreach (V a in args)
                     Lose(s, Seen(s, a));
             }
@@ -698,9 +994,9 @@ sealed class Capture
                         targets.Add(src);
                     foreach (string target in targets)
                     {
-                        if (s.Handed.Any(hand => hand.Target == target))
+                        if (s.Handed.Keys.Any(hand => hand.Target == target))
                             Report($"gives {field} to a second thread (Task.RunOnThread) while the first may still use it");
-                        s.Handed.Add(new Hand(target, field, _il[n].Offset, _c.TakesLock(body)));
+                        s.Handed[new Hand(target, field, _il[n].Offset, _c.TakesLock(body))] = ImmutableHashSet<TaskSlot>.Empty;
                     }
                 }
                 return;
@@ -962,10 +1258,8 @@ sealed class Capture
         return null;
     }
 
-    // Whether a field holds a number, a bool, a char or a string (for a
-    // generic type's field, as its type arguments make it): a copy, not a
-    // way to what's shared.
-    public bool FieldIsData(Module m, int token)
+    // The field type after substituting the generic owner's arguments.
+    static SignatureTypeCode FieldType(Module m, int token)
     {
         EntityHandle handle = MetadataTokens.EntityHandle(token);
         MetadataReader r = m.Reader;
@@ -973,33 +1267,33 @@ sealed class Capture
         {
             BlobReader blob = r.GetBlobReader(r.GetFieldDefinition((FieldDefinitionHandle)handle).Signature);
             blob.ReadByte();
-            return IsData(blob.ReadSignatureTypeCode());
+            return blob.ReadSignatureTypeCode();
         }
         if (handle.Kind != HandleKind.MemberReference)
-            return false;
+            return default;
         MemberReference member = r.GetMemberReference((MemberReferenceHandle)handle);
         BlobReader sig = r.GetBlobReader(member.Signature);
         sig.ReadByte();
         SignatureTypeCode code = sig.ReadSignatureTypeCode();
         if (code != SignatureTypeCode.GenericTypeParameter)
-            return IsData(code);
+            return code;
         int index = sig.ReadCompressedInteger();
         if (member.Parent.Kind != HandleKind.TypeSpecification)
-            return false;
+            return default;
         BlobReader spec = r.GetBlobReader(r.GetTypeSpecification((TypeSpecificationHandle)member.Parent).Signature);
         if (spec.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
-            return false;
+            return default;
         spec.ReadSignatureTypeCode();
         spec.ReadTypeHandle();
         int count = spec.ReadCompressedInteger();
         if (index >= count)
-            return false;
+            return default;
         for (int a = 0; a < index; a++)
             SkipType(ref spec);
-        return IsData(spec.ReadSignatureTypeCode());
+        return spec.ReadSignatureTypeCode();
     }
 
-    // Whether a call returns data (as FieldIsData), from its signature.
+    // Whether a call returns data (as for fields), from its signature.
     public bool ReturnsData(Module m, int token)
     {
         EntityHandle handle = MetadataTokens.EntityHandle(token);

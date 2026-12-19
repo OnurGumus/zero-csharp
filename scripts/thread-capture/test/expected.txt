@@ -1,8 +1,16 @@
 Cases/<AwaitsTooLate>d__10::MoveNext: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases/Cache`1::ForAddsToGenericStatic: the body given to Parallel.For changes s_list (ArenaList`1::Add), on every thread at once
 Cases::AddsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::AliasedFields: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::AssignedInThread: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::AwaiterTakenEarly: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::BeforeWaitAll: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::BeforeWhenAllWait: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ConditionalArrayReassignment: uses first after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ConditionalArrayReassignment: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ConditionalHolderReplace: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ConditionalHolderWrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::FieldArrayReassignment: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::FieldOfThis: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ForAddsThroughHelper: the body given to Parallel.For changes state (Cases::Fill -> ArenaList`1::Add), on every thread at once
 Cases::ForAddsToCaptured: the body given to Parallel.For changes list (ArenaList`1::Add), on every thread at once
@@ -24,16 +32,37 @@ Cases::ForFillsAfterMatrix: the body given to Parallel.For changes state (Cases:
 Cases::ForSemaphoreIsNoLock: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
 Cases::ForSetsDict: the body given to Parallel.For changes state (Dict`2::Set), on every thread at once
 Cases::ForTryEnterMisses: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
+Cases::HolderHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::InLoop: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::InvokeCapturesList: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
 Cases::InvokeConditional: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
 Cases::InvokeStoredActions: an action given to Parallel.Invoke changes list (ArenaList`1::Add), used by another action
 Cases::LockedOnOneSide: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::OnlyLooks: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::OptionalBackup: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ParameterHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::ParameterOverwrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::PendingAggregate: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::PendingReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::RefBeforeAssignment: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ThisAndLocal: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::TwoThreads: gives list to a second thread (Task.RunOnThread) while the first may still use it
+Cases::WaitAllAfterConditionalHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterConditionalHelper: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterMergedRef: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterMergedRef: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterPossibleOverwrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterReassignment: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterRefHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterRefWrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllOtherParameter: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitForOneElement: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitOneEitherSlot: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WhenAllReplaced: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WhenAllSnapshot: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WhereAddsToCaptured: the body given to ParallelQuery.Where changes seen (ArenaList`1::Add), on every thread at once
 Cases::WhereStructAdds: the body given to ParallelQuery.Where changes Seen (ArenaList`1::Add), on every thread at once
