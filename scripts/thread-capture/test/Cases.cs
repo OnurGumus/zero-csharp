@@ -389,7 +389,83 @@ public sealed class Cases
         list.Add(2);
     }
 
+    // These fields may refer to the same caller-provided array.
+    public Task[] Tasks = { Task.CompletedTask };
+    public Task[] Other = { Task.CompletedTask };
+
+    public void AliasedFields()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Other[0] = Task.CompletedTask;
+        Task.WaitAll(Tasks);
+        list.Add(2);
+    }
+
+    public static void ConditionalHolderWrite(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var first = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        var second = new Holder();
+        (flag ? second : first).Tasks[0] = Task.CompletedTask;
+        Task.WaitAll(first.Tasks);
+        list.Add(2);
+    }
+
+    public static void ConditionalHolderReplace(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var first = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        var second = new Holder();
+        (flag ? second : first).Tasks = new[] { Task.CompletedTask };
+        Task.WaitAll(first.Tasks);
+        list.Add(2);
+    }
+
+    static void Replace(Holder holder) => holder.Tasks[0] = Task.CompletedTask;
+
+    public static void HolderHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var holder = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        Replace(holder);
+        Task.WaitAll(holder.Tasks);
+        list.Add(2);
+    }
+
+    public static void RefBeforeAssignment()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = null!;
+        ref Task[] slot = ref tasks;
+        tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) };
+        slot = new[] { Task.CompletedTask };
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public void PendingAggregate(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        _pending = Task.WhenAll(t);
+        if (replace)
+            _pending = Task.CompletedTask;
+        _pending.Wait();
+        list.Add(2);
+    }
+
     // ---- RunOnThread: fine ----
+
+    public void WaitForAggregateField()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var holder = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        _pending = Task.WhenAll(holder.Tasks);
+        Replace(holder);
+        _pending.Wait();
+        list.Add(2);
+    }
 
     public static void GuaranteedBackup(bool left)
     {
