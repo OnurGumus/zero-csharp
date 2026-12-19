@@ -773,6 +773,16 @@ public partial class Socket : IDisposable
 }
 
 /// <summary>
+/// A socket stream that reports dropped writes without throwing. A wrapper
+/// can forward this status to SslStream after each Write and Flush.
+/// </summary>
+public interface ISocketWriteStatus
+{
+    /// <summary>Success if the last synchronous write or flush dropped no bytes.</summary>
+    SocketError LastWriteError { get; }
+}
+
+/// <summary>
 /// A connected socket as a Stream: Read receives, Write sends. A broken
 /// connection doesn't end the program: Read returns 0, as at the end of the
 /// stream, Write drops what it's given, and Error says what went wrong.
@@ -781,7 +791,7 @@ public partial class Socket : IDisposable
 // throw ends the program unless the connection's fiber runs under a
 // Catch.Run, so one client resetting its connection could end a server: a
 // broken connection ends its own stream instead.
-public partial class NetworkStream : Stream
+public partial class NetworkStream : Stream, ISocketWriteStatus
 {
     readonly bool _ownsSocket;
     bool _open = true;
@@ -819,7 +829,8 @@ public partial class NetworkStream : Stream
 
     // Why the last Write dropped some or all of its bytes (Success: it sent
     // them all). SslStream checks it: a record that didn't go breaks TLS.
-    internal SocketError LastWriteError;
+    /// <inheritdoc/>
+    public SocketError LastWriteError { get; protected set; }
 
     // Whether a write may go ahead: Usable, and no write was cut off.
     internal bool Writable()

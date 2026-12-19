@@ -121,7 +121,7 @@ stalled() {
     port=$((port + 1))
     rm -f to-server to-client client.log
     mkfifo to-server to-client
-    openssl s_server -accept "127.0.0.1:$port" -cert p256.pem -key p256.key <to-server >server.log 2>&1 &
+    openssl s_server -state -accept "127.0.0.1:$port" -cert p256.pem -key p256.key <to-server >server.log 2>&1 &
     local server=$!
     exec 3>to-server
     for _ in $(seq 50); do
@@ -140,9 +140,19 @@ stalled() {
         grep -q '^ready' client.log && break
         sleep 0.1
     done
+    local updated=1
     if [ "$mode" = keyupdate ]; then
+        updated=0
         (trap '' PIPE; echo K >&3) 2>/dev/null
-        sleep 0.5
+        for _ in $(seq 100); do
+            if grep -qi 'write server key update' server.log; then updated=1; break; fi
+            kill -0 "$server" 2>/dev/null || break
+            sleep 0.1
+        done
+        if [ "$updated" = 0 ]; then
+            echo "s_server did not report sending KeyUpdate"
+            tail -10 server.log
+        fi
     fi
     kill -STOP $server 2>/dev/null
     # A subshell, so a client that already exited fails this case instead of
@@ -157,14 +167,12 @@ stalled() {
     # Only a send failure counts, and only after the handshake ("ready"). In
     # zero mode the KeyUpdate's answer goes from Read, so Read must throw; .NET
     # sends it with the next record, so there Write does.
-    local sent_error="^SslStream: a record couldn't be sent in time (WriteTimeout)"
-    sent_error="$sent_error\|^SslStream: the connection broke while a record was sent"
-    sent_error="$sent_error\|^Unable to write data to the transport connection"
-    local thrown_ok=1
+    local sent_error="^Unable to write data to the transport connection:"
+    local thrown_ok=$updated
     if [ "$mode" = keyupdate ] && [ -z "$DOTNET" ] && ! grep -q '^thrown by Read' client.log; then
         thrown_ok=0
     fi
-    if [ $code -eq 1 ] && [ $thrown_ok = 1 ] && grep -q '^ready' client.log \
+    if [ $code -eq 1 ] && [ $thrown_ok = 1 ] && grep -q '^ready' client.log && grep -q '^socket write failed' client.log \
         && tail -1 client.log | grep -q "$sent_error"; then
         pass=$((pass + 1))
         echo "ok   $name"
@@ -185,6 +193,20 @@ if [ "${1:-}" = --dotnet ]; then
     shift
 fi
 TARGET=("$@")
+# Reject a misspelled mode before opening a connection.
+if [ -n "$DOTNET" ]; then
+    (cd "$root" && dotnet dotnet/Faithful/bin/Https/Release/net11.0/Https.dll localhost / bad-mode) >usage.log 2>&1
+else
+    (cd "$root" && ./run.sh "${TARGET[@]}" Https localhost / bad-mode) >usage.log 2>&1
+fi
+if [ $? -eq 2 ] && grep -q '^Usage: Https' usage.log; then
+    echo "ok   unknown mode"
+    pass=$((pass + 1))
+else
+    echo "FAIL unknown mode"
+    fail=$((fail + 1))
+fi
+
 check "AES-128-GCM"            ok   localhost -cert p256.pem -key p256.key -ciphersuites TLS_AES_128_GCM_SHA256
 check "AES-256-GCM"            ok   localhost -cert p256.pem -key p256.key -ciphersuites TLS_AES_256_GCM_SHA384
 check "ChaCha20-Poly1305"      ok   localhost -cert p256.pem -key p256.key -ciphersuites TLS_CHACHA20_POLY1305_SHA256
@@ -203,6 +225,12 @@ hangup "hang-up: half a record, then closed"    half
 hangup "hang-up: reset after ServerHello"       hello-reset
 hangup "hang-up: bad record, alert into a reset" bad-record
 stalled "write timeout: records to a stopped server" write
-stalled "write timeout: KeyUpdate answer to a stopped server" keyupdate
+# The platform TLS on some Macs only negotiates TLS 1.2. The preceding
+# write case uses the same client and server settings and logs the protocol.
+if [ -n "$DOTNET" ] && [ "$(uname -s)" = Darwin ] && grep -q '^TLS 1.2,' client.log; then
+    echo "skip KeyUpdate: macOS .NET negotiated TLS 1.2"
+else
+    stalled "write timeout: KeyUpdate answer to a stopped server" keyupdate
+fi
 echo "$pass passed, $fail failed"
 exit $fail

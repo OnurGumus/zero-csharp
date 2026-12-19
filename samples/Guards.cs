@@ -104,6 +104,10 @@ public static class Program
                   set-changed          a HashSet changed while a query over it runs
                   set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere
                   null-string-query    a query over a null string
+                  arena-list-removed   RemoveAt while AsParallel reads a list
+                  arena-list-cleared   Clear while AsParallel reads a list
+                  arena-queue-moved    dequeue and enqueue while AsParallel reads a queue
+                  arena-queue-compacted dequeue until the queue moves items to the front
                   list-parallel-grown  a List grown by a lambda of AsParallel over it
                   list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
                   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
@@ -270,6 +274,40 @@ public static class Program
                 // its index runs past the end: .NET throws this too.
                 HashSet<int> full = new() { 1, Opaque(2), 3 };
                 full.RemoveWhere(x => { if (x == 3) full.Add(103); return false; });
+                break;
+            case "arena-list-removed":
+            case "arena-list-cleared":
+                ArenaList<int> changing = ArenaList<int>.Create(Arena.Create(1024));
+                changing.Add(1);
+                changing.Add(Opaque(2));
+                changing.AsParallel().Select(x =>
+                {
+                    if (x == 1)
+                    {
+                        if (args[0] == "arena-list-removed") changing.RemoveAt(0);
+                        else changing.Clear();
+                    }
+                    return x;
+                }).Sum();
+                break;
+            case "arena-queue-moved":
+            case "arena-queue-compacted":
+                ArenaQueue<int> line = ArenaQueue<int>.Create(Arena.Create(1024), 32);
+                for (int i = 0; i < 32; i++) line.Enqueue(i);
+                line.AsParallel().Select(x =>
+                {
+                    if (x == 0)
+                    {
+                        if (args[0] == "arena-queue-moved")
+                        {
+                            line.TryDequeue(out _);
+                            line.Enqueue(32); // same Count, different Head
+                        }
+                        else
+                            for (int i = 0; i < 16; i++) line.TryDequeue(out _);
+                    }
+                    return x;
+                }).Sum();
                 break;
             case "list-parallel-grown":
                 List<int> grown = new() { 1, Opaque(2), 3 };

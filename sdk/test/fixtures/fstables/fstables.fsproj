@@ -1,6 +1,7 @@
 <Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <OtherFlags Condition="'$(RealSig)' == 'true'">$(OtherFlags) --realsig+</OtherFlags>
     <DefineConstants Condition="'$(TableSpan)' == 'true'">$(DefineConstants);TABLE_SPAN</DefineConstants>
     <DefineConstants Condition="'$(TableEffect)' == 'true'">$(DefineConstants);TABLE_EFFECT</DefineConstants>
     <DefineConstants Condition="'$(TableFile)' == 'true'">$(DefineConstants);TABLE_FILE</DefineConstants>

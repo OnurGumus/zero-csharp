@@ -89,8 +89,10 @@ public interface ISeqSource<T>
     /// The number of items left, if the source knows it without reading them
     /// or running a lambda (a span, a list, a range, and Skip or Take on
     /// those); false if it doesn't.
+    /// For Count alone, allow ordered sources to consume their input
+    /// without sorting. A false result must still leave the source intact.
     /// </summary>
-    bool TryGetCount(out int count);
+    bool TryGetCount(out int count, bool allowEnumeration = false);
 
     /// <summary>
     /// Moves past the next <paramref name="count"/> items (or to the end)
@@ -208,11 +210,11 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     {
         // A span, list or range answers at once. Select doesn't: .NET runs
         // its selector for every item even when counting.
-        if (_source.TryGetCount(out int count))
+        if (_source.TryGetCount(out int count, allowEnumeration: true))
             return count;
         count = 0;
         while (_source.MoveNext())
-            count++;
+            count = Seq.IncrementCount(count);
         return count;
     }
 
@@ -301,12 +303,7 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
         while (_source.MoveNext())
         {
             if (predicate(_source.Current))
-            {
-                // As .NET's checked count.
-                if (count == int.MaxValue)
-                    Seq.ThrowOverflow();
-                count++;
-            }
+                count = Seq.IncrementCount(count);
         }
         return count;
     }
@@ -1478,10 +1475,6 @@ public static partial class Seq
     // next item; it starts one before the first) and which ends before `end`.
     internal static int Left(int end, int at) => at >= end - 1 ? 0 : end - 1 - at;
 
-    // A throw, not `checked`: zerocore ends the program on a checked
-    // overflow, but a throw can be caught by Catch.Run, as on .NET.
-    internal static void ThrowOverflow() => throw new OverflowException("Arithmetic operation resulted in an overflow.");
-
     internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements");
 
     /// <summary>The sum of the items.</summary>
@@ -2148,7 +2141,7 @@ public struct ArenaListSource<T> : ISeqSource<T> where T : unmanaged
         return true;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Seq.Left(_list.Count, _index);
         return true;
@@ -2207,7 +2200,7 @@ public struct ListSource<T> : ISeqSource<T>
         return true;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(_list.Count - _read, 0);
         return true;
@@ -2269,7 +2262,7 @@ public struct CollectionSource<T, TCollection, TEnumerator> : ISeqSource<T>
     }
 
     // The collection's Count, as .NET's Count() of one.
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(_collection.Count - _read, 0);
         return true;
@@ -2318,7 +2311,7 @@ public struct BitArraySource : ISeqSource<bool>
     }
 
     // The array's Count, as .NET's Count() of bits.Cast<bool>().
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(End - (_index + 1), 0);
         return true;
@@ -2366,7 +2359,7 @@ public struct ArenaQueueSource<T> : ISeqSource<T> where T : unmanaged
         return true;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Seq.Left(_queue.Count, _index);
         return true;
@@ -2407,7 +2400,7 @@ public struct ArenaStackSource<T> : ISeqSource<T> where T : unmanaged
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(_index, 0);
         return true;
@@ -2458,7 +2451,7 @@ public struct PriorityQueueSource<TElement, TPriority, TComparer> : ISeqSource<(
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(End - (_index + 1), 0);
         return true;
@@ -2511,7 +2504,7 @@ public struct LinkedListSource<T> : ISeqSource<T> where T : unmanaged
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(_nodes.Count - _read, 0);
         return true;
@@ -2563,7 +2556,7 @@ public struct RefListSource<T> : ISeqSource<T> where T : class?
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Math.Max(End - (_index + 1), 0);
         return true;
@@ -2603,7 +2596,7 @@ public ref struct SpanSource<T> : ISeqSource<T>
         return true;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = Seq.Left(_span.Length, _index);
         return true;
@@ -2652,7 +2645,7 @@ public struct RangeSource : ISeqSource<int>
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = _left;
         return true;
@@ -2703,7 +2696,7 @@ public ref struct WhereSource<T, TSource> : ISeqSource<T> where TSource : ISeqSo
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -2750,7 +2743,7 @@ public ref struct WhereSource<T, TState, TSource> : ISeqSource<T> where TSource 
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -2796,7 +2789,7 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -2846,7 +2839,7 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -2894,7 +2887,7 @@ public ref struct WhereStructSource<T, TPredicate, TSource> : ISeqSource<T>
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -2943,7 +2936,7 @@ public ref struct SelectStructSource<T, TResult, TSelector, TSource> : ISeqSourc
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -2985,12 +2978,17 @@ public ref struct TakeSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
-        if (!_source.TryGetCount(out count))
+        if (_left <= 0)
+        {
+            count = 0;
+            return true;
+        }
+        if (!_source.TryGetCount(out count, allowEnumeration))
             return false;
         if (count > _left)
-            count = _left < 0 ? 0 : _left;
+            count = _left;
         return true;
     }
 
@@ -3057,7 +3055,7 @@ public ref struct DistinctSource<T, TKey, TSelector, TSource> : ISeqSource<T>
     }
 
     // Unknown without reading the items, and each must be read to be seen.
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -3224,14 +3222,14 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     }
 
     // Sorting doesn't change how many there are.
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         if (_sorted)
         {
             count = Seq.Left(_items.Count, _index);
             return true;
         }
-        return _source.TryGetCount(out count);
+        return Ordering.TryCount<T, TSource>(ref _source, allowEnumeration, out count);
     }
 
     public bool TrySkip(int count)
@@ -3341,17 +3339,21 @@ public ref struct TopSource<T, TSource, TLevels> : ISeqSource<T>
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         if (_sorted)
         {
             count = Seq.Left(_end, _index);
             return true;
         }
-        if (!_source.TryGetCount(out count))
+        if (_limit <= 0)
+        {
+            count = 0;
+            return true;
+        }
+        if (!Ordering.TryCount<T, TSource>(ref _source, allowEnumeration, out count))
             return false;
-        if (count > _limit)
-            count = _limit < 0 ? 0 : _limit;
+        count = Math.Min(count, _limit);
         return true;
     }
 
@@ -3371,6 +3373,22 @@ public ref struct TopSource<T, TSource, TLevels> : ISeqSource<T>
 // What OrderSource and TopSource share, so a program with both has it once.
 static class Ordering
 {
+    // Count needs every predicate result, even for a small top n. Avoid
+    // computing sort keys or allocating a buffer. TryGetCount and ToList's
+    // sizing pass must never consume the input or invoke a callback.
+    internal static bool TryCount<T, TSource>(ref TSource source, bool allowEnumeration, out int count)
+        where TSource : ISeqSource<T>, allows ref struct
+    {
+        if (source.TryGetCount(out count, allowEnumeration))
+            return true;
+        if (!allowEnumeration)
+            return false;
+        count = 0;
+        while (source.MoveNext())
+            count = Seq.IncrementCount(count);
+        return true;
+    }
+
     // The source's items, copied into the arena before any key is computed,
     // as .NET buffers them; a list not created, and no memory taken, if
     // there are none.
@@ -3493,7 +3511,7 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -3556,7 +3574,7 @@ public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResul
     }
 
     // Not known without running the selectors, which .NET's Count runs too.
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = 0;
         return false;
@@ -3627,9 +3645,9 @@ public ref struct SkipSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         return false;
     }
 
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
-        if (!_source.TryGetCount(out count))
+        if (!_source.TryGetCount(out count, allowEnumeration))
             return false;
         count = count > _skip ? count - _skip : 0;
         return true;

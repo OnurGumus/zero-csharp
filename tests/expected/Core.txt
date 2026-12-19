@@ -16,6 +16,6 @@ PASS UnscopedRef (1 checks)
 PASS span copy and fill (9 checks)
 PASS Array.Reverse (9 checks)
 PASS NativeMemory (12 checks)
-PASS Marshal (12 checks)
+PASS Marshal (13 checks)
 
 All checks passed.

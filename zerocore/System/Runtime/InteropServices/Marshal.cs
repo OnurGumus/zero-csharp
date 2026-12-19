@@ -168,7 +168,7 @@ namespace System.Runtime.InteropServices
             }
 #endif
             // Match CoTaskMemRealloc's free when shrinking an existing block to 0.
-            if (cb == 0)
+            if (cb == 0 && pv != 0)
             {
                 NativeMemory.Free((void*)pv);
                 return 0;

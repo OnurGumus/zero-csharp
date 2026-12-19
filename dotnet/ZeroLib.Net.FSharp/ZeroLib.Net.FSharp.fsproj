@@ -8,6 +8,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Library</OutputType>
     <AssemblyName>ZeroLib.Net.FSharp</AssemblyName>
+    <!-- Ordinary F# consumers may already have a Span module. -->
+    <DefineConstants>$(DefineConstants);ZERO_PLAIN_NET</DefineConstants>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
   </PropertyGroup>

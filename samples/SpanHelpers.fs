@@ -1,5 +1,6 @@
 // Test the F# span helpers without enabling native pointer warnings.
 open System
+open Microsoft.FSharp.Core.ZeroSpanHelpers
 
 #if ZERO_DOTNET
 [<Struct>]
@@ -45,7 +46,7 @@ let test () =
         try
             let span = Span.stackalloc<int> -1
             span.Length = 0
-        with :? ArgumentOutOfRangeException -> true
+        with :? OverflowException -> true
     check "negative stackalloc" negative
     let overflow =
         try

@@ -78,7 +78,7 @@ prove() {
 
 # The manifest tool silently omits MustThrow. Require a positive verdict
 # for each requested width even if the newer tool exits successfully.
-must_throw="ClearRejectsNull ReverseRejectsNull ReverseTypedRejectsNull"
+must_throw="ClearRejectsNull ReverseRejectsNull ReverseTypedRejectsNull ParallelRejectsChange CountRejectsOverflow"
 prove_throws() {
     local name=$1 width
     "${DOTNET_PROVE:-$HOME/.dotnet/tools/dotnet-prove}" "$out/Specs.dll" --no-neighbours \
