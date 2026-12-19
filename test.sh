@@ -1066,18 +1066,21 @@ run_all() {
             echo "ok   Blink throw (stopped, as it must be)"
         fi
 
-        # A failed index check there: stopped too, with FailFast's message
+        # Failed index and alignment checks: stopped too, with FailFast's message
         # and no exception made (no "Unhandled exception"): making one would
         # be a malloc in the handler (issue #450).
-        status=0
-        out=$("${run[@]}" Blink fail < /dev/null 2>&1) || status=$?
-        if [ "$status" = 0 ] || [[ "$out" != *"IndexOutOfRangeException"* ]] || [[ "$out" == *"Unhandled exception"* ]]; then
-            echo "FAIL Blink fail: not stopped with FailFast's message (exit code $status)"
-            echo "$out" | tail -3 | sed 's/^/       /'
-            failures=$((failures + 1))
-        else
-            echo "ok   Blink fail (stopped, as it must be)"
-        fi
+        local failure_case
+        for failure_case in "fail:IndexOutOfRangeException" "misaligned:datatype misalignment"; do
+            status=0
+            out=$("${run[@]}" Blink "${failure_case%%:*}" < /dev/null 2>&1) || status=$?
+            if [ "$status" = 0 ] || [[ "$out" != *"${failure_case#*:}"* ]] || [[ "$out" == *"Unhandled exception"* ]]; then
+                echo "FAIL Blink ${failure_case%%:*}: not stopped with FailFast's message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Blink ${failure_case%%:*} (stopped, as it must be)"
+            fi
+        done
 
         # Interlocked's additions must survive an interrupt handler adding
         # to the same counter. QEMU runs this one instruction at a time, so

@@ -7,8 +7,8 @@
 //   - add 1 to a counter with Interlocked, 100 000 times each, and to a plain
 //     counter the same way: the first must end at 200 000; the second, the
 //     control, must lose some (or the cores never really overlapped);
-//   - add to a 64-bit counter with Interlocked (interrupts off and a lock
-//     between the cores, arm/runtime.c);
+//   - increment a shared long 100 000 times each, then use Interlocked.Add
+//     to change both halves of another long (arm/bare-metal.c);
 //   - change a pair of numbers inside a CriticalSection, and check it there;
 //   - core 1 sends 0 to 9999 through a RingBuffer, core 0 takes them.
 // Then static constructors between the cores: core 1 touching a type whose
@@ -79,7 +79,8 @@ public static class Program
     static readonly RingBuffer<int> s_ring = new(64);
     static readonly CriticalSection s_lock = new();
     static int s_atomic, s_plain, s_torn, s_core1Number = -1, s_core1Done, s_go;
-    static long s_wide;
+    static int s_ready;
+    static long s_increments, s_wide;
     static int s_left, s_right;
     static int s_failures;
     internal static int s_slowRuns, s_slowStarted, s_core1Asked, s_core1SawSlow;
@@ -102,11 +103,17 @@ public static class Program
     // The control, on both cores at once, released together and alone in
     // its loop: mixed into Work, the 64-bit lock lined the cores up behind
     // it, and on a real Pico 2 they never met at the plain counter.
-    static void Plain()
+    static void Counters()
     {
         while (Volatile.Read(ref s_go) == 0) { }
         for (int i = 0; i < Rounds; i++)
             Volatile.Write(ref s_plain, Volatile.Read(ref s_plain) + 1);
+
+        // Start together again, with no other lock pacing the increments.
+        Interlocked.Increment(ref s_ready);
+        while (Volatile.Read(ref s_ready) != 2) { }
+        for (int i = 0; i < Rounds; i++)
+            Interlocked.Increment(ref s_increments);
     }
 
     // What both cores do, a round at a time.
@@ -130,7 +137,7 @@ public static class Program
     static void Core1Main()
     {
         Volatile.Write(ref s_core1Number, Multicore.CurrentCore);
-        Plain();
+        Counters();
         int sent = 0;
         for (int i = 0; i < Rounds; i++)
         {
@@ -184,7 +191,7 @@ public static class Program
         Volatile.Write(ref s_core1Done, 0);
         unsafe { Multicore.LaunchCore1(&Core1Main); } // SAFETY: a static [UnmanagedCallersOnly] method.
         Volatile.Write(ref s_go, 1);
-        Plain();
+        Counters();
         int expected = 0, wrong = 0;
         for (int i = 0; i < Rounds; i++)
         {
@@ -214,7 +221,8 @@ public static class Program
         Console.Write("plain read-add-write: ");
         Console.WriteLine(s_plain);
         Check("the control lost some (the cores really overlapped)", s_plain < 2 * Rounds);
-        Check("64-bit Interlocked between the cores", s_wide == 2L * Rounds * 0x1_0000_0001L);
+        Check("64-bit Increment between the cores: 200000", Volatile.Read(ref s_increments) == 2L * Rounds);
+        Check("64-bit Add between the cores", s_wide == 2L * Rounds * 0x1_0000_0001L);
         Check("the pair, inside the CriticalSection: never half changed", s_torn == 0 && s_left == 2 * (Rounds / 16) && s_left == s_right);
         Check("10000 numbers from core 1, each once, in order", wrong == 0);
         Exception? second = Catch.Run(() =>

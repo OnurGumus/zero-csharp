@@ -2,7 +2,8 @@ ok   core 1 says it is core 1, core 0 core 0
 ok   Interlocked between the cores: 200000
 plain read-add-write: (below 200000; varies)
 ok   the control lost some (the cores really overlapped)
-ok   64-bit Interlocked between the cores
+ok   64-bit Increment between the cores: 200000
+ok   64-bit Add between the cores
 ok   the pair, inside the CriticalSection: never half changed
 ok   10000 numbers from core 1, each once, in order
 ok   a second launch is refused

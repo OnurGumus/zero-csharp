@@ -1,6 +1,6 @@
 PASS References and generics (3 checks)
 PASS Other number types (3 checks)
-PASS 8- and 16-bit variables (3 checks)
+PASS Small and packed variables (4 checks)
 PASS And and Or (2 checks)
 
 All checks passed.
