@@ -30,9 +30,15 @@ enum VKind : byte { Plain, Index, Shared, LocalAddress, ElementAddress, Obj, Fn,
 // Task: what a RunOnThread at Id returned, or a snapshot of tasks at Key
 // (WhenAll or an array load). Src: the local or argument a
 // plain value was loaded from ("loc:2", "arg:1"), for what F# closures copy.
-readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Token = 0, int Id = -1, string Src = null)
+readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Token = 0, int Id = -1, string Src = null,
+    ImmutableHashSet<string> PossibleArrays = null)
 {
     public static readonly V Plain = new(VKind.Plain);
+
+    // After a merge a write can hit any of these arrays, but a wait
+    // through that value cannot be credited to a particular one.
+    public ImmutableHashSet<string> ArrayKeys => Kind is VKind.Obj or VKind.ElementAddress
+        ? ImmutableHashSet.Create(Key) : PossibleArrays ?? ImmutableHashSet<string>.Empty;
 
     public bool Covers(Hand hand, ImmutableHashSet<TaskSlot> slots) =>
         Kind == VKind.Task && (Key is null ? Id == hand.Id : slots.Contains(new TaskSlot(Key)));
@@ -54,15 +60,18 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
             return a;
         if (b.Kind == VKind.Shared)
             return b;
-        if (a.Kind == VKind.Unknown || b.Kind == VKind.Unknown)
-            return new V(VKind.Unknown);
         // C# caches a lambda that captures nothing in a static: the
         // delegate made on one path is the one read on the other.
         if (a.Kind == VKind.Delegate && b.Kind == VKind.Plain)
             return a;
         if (b.Kind == VKind.Delegate && a.Kind == VKind.Plain)
             return b;
-        return new V(VKind.Unknown);
+        var keys = a.ArrayKeys.Union(b.ArrayKeys);
+        // Record equality compares the set by reference. Reuse it when
+        // no new alias arrived so the worklist settles.
+        if (a.Kind == VKind.Unknown && a.ArrayKeys.SetEquals(keys))
+            return a;
+        return new V(VKind.Unknown, PossibleArrays: keys.IsEmpty ? null : keys);
     }
 }
 
@@ -77,13 +86,31 @@ readonly record struct Hand(string Target, string What, int Id, bool Locked = fa
 // unknown index, distinguish stores by IL offset.
 readonly record struct ActionSlot(string Array, int? Index, int Store, V Action);
 
-// Where a pending task can be waited for: an array element or a snapshot
-// taken by WhenAll or an array load. Any records membership of the array
-// independently of which element holds the task.
-readonly record struct TaskSlot(string Group, int Index = TaskSlot.Any)
+// A group is guaranteed to cover the hand-off. An exact slot also
+// permits a wait on that element. Alternatives are positions the task
+// can occupy on different paths, so only a whole-array wait covers them.
+readonly record struct TaskSlot(string Group, int Index = TaskSlot.Any, bool Alternative = false)
 {
     public const int Any = -1;
     public static bool MayOverwrite(int stored, int written) => stored == Any || written == Any || stored == written;
+
+    public static ImmutableHashSet<TaskSlot> Join(ImmutableHashSet<TaskSlot> left, ImmutableHashSet<TaskSlot> right)
+    {
+        var common = left.Intersect(right);
+        foreach (var slot in left.Union(right))
+            if (!common.Contains(slot) && left.Any(s => s.Group == slot.Group) && right.Any(s => s.Group == slot.Group))
+                common = common.Add(slot with { Alternative = true });
+        return common;
+    }
+
+    public static ImmutableHashSet<TaskSlot> Overwrite(ImmutableHashSet<TaskSlot> slots, string array, int index)
+    {
+        // Hitting any alternative loses the guarantee for the set of
+        // alternatives. Independent exact slots can still cover the task.
+        if (!slots.Any(s => s.Group == array && MayOverwrite(s.Index, index)))
+            return slots;
+        return slots.Except(slots.Where(s => s.Group == array && (s.Alternative || MayOverwrite(s.Index, index))));
+    }
 }
 
 sealed class FlowState : IFlowState<FlowState>
@@ -158,9 +185,12 @@ sealed class FlowState : IFlowState<FlowState>
         {
             if (Handed.TryGetValue(hand, out var known))
             {
-                if (known.IsSubsetOf(slots))
+                if (known.SetEquals(slots))
                     continue;
-                Handed[hand] = known.Intersect(slots);
+                var joined = TaskSlot.Join(known, slots);
+                if (known.SetEquals(joined))
+                    continue;
+                Handed[hand] = joined;
             }
             else
                 Handed.Add(hand, slots);
@@ -439,7 +469,11 @@ sealed class Capture
             {
                 case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02)); s.Stack.Add(LoadArg(s, op - 0x02)); return true; // ldarg.0-3
                 case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarg
-                case 0x0F or 0xFE0A: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarga
+                case 0x0F or 0xFE0A: // ldarga
+                    Used(s, "arg:" + i.Operand);
+                    s.Stack.Add(HandOffRun && i.Operand < _parameters.Length && _parameters[i.Operand] == SignatureTypeCode.SZArray
+                        ? new V(VKind.LocalAddress, Local: _argBase + i.Operand) : LoadArg(s, i.Operand));
+                    return true;
                 case 0x10 or 0xFE0B:                                                                                    // starg
                 {
                     V v = Pop(s);
@@ -462,6 +496,11 @@ sealed class Capture
                             s.Stack.Add(new V(VKind.ElementAddress, Key: array.Key, Id: slot));
                         else
                             s.Stack.Add(slot == TaskSlot.Any ? V.Plain : Snapshot(s, array.Key, slot));
+                        return true;
+                    }
+                    if (op == 0x8F && array.PossibleArrays is not null)
+                    {
+                        s.Stack.Add(array);
                         return true;
                     }
                     // An element of a shared array is shared, unless it's data.
@@ -556,6 +595,8 @@ sealed class Capture
                         Store(s, address.Local, v);
                     else if (address.Kind == VKind.ElementAddress)
                         StoreTask(s, address.Key, address.Id, v);
+                    else if (address.PossibleArrays is not null)
+                        InvalidateArray(s, address);
                     else
                         Lose(s, v);
                     return true;
@@ -581,6 +622,8 @@ sealed class Capture
                             (s.Actions ??= new()).Add(new ActionSlot(array.Key, slot, i.Offset, v));
                         StoreTask(s, array.Key, slot ?? TaskSlot.Any, v);
                     }
+                    else if (array.PossibleArrays is not null)
+                        InvalidateArray(s, array);
                     return true;
                 }
                 case 0x80:                                                                                              // stsfld
@@ -596,8 +639,8 @@ sealed class Capture
                     V address = Pop(s);
                     if (address.Kind == VKind.LocalAddress)
                         Store(s, address.Local, V.Plain);
-                    else if (address.Kind == VKind.ElementAddress)
-                        StoreTask(s, address.Key, address.Id, V.Plain);
+                    else
+                        InvalidateArray(s, address);
                     return true;
                 }
                 case 0xFE06: s.Stack.Add(new V(VKind.Fn, Token: i.Token)); return true;                                // ldftn
@@ -615,30 +658,29 @@ sealed class Capture
         // reference. Keep the hand-offs and any earlier WhenAll snapshots.
         static void InvalidateArray(FlowState s, V argument)
         {
+            V v = Seen(s, argument);
+            // A by-ref helper can also rebind the variable before any
+            // worker starts. It may still alias the old array for writes.
+            if (argument.Kind == VKind.LocalAddress && v.Kind == VKind.Obj)
+                s.Locals[argument.Local] = new V(VKind.Unknown, PossibleArrays: v.ArrayKeys);
             if (s.Handed.Count == 0)
                 return;
-            V v = Seen(s, argument);
             if (v.Kind == VKind.Obj)
                 StoreTask(s, v.Key, TaskSlot.Any, V.Plain);
             else if (v.Kind == VKind.ElementAddress)
                 StoreTask(s, v.Key, v.Id, V.Plain);
+            else if (v.PossibleArrays is not null)
+                foreach (string key in v.PossibleArrays)
+                    StoreTask(s, key, TaskSlot.Any, V.Plain);
         }
 
         static void StoreTask(FlowState s, string array, int index, V value)
         {
             foreach (var (hand, slots) in s.Handed)
             {
-                var next = slots;
-                foreach (TaskSlot slot in slots)
-                    if (slot.Group == array && TaskSlot.MayOverwrite(slot.Index, index))
-                        next = next.Remove(slot);
+                var next = TaskSlot.Overwrite(slots, array, index);
                 if (value.Covers(hand, slots))
                     next = next.Add(new TaskSlot(array, index));
-                // Keep the whole-array fact even when two branches store
-                // the same task at different indices. After an overwrite,
-                // only a surviving slot can re-establish membership.
-                if (next.Any(slot => slot.Group == array))
-                    next = next.Add(new TaskSlot(array));
                 s.Handed[hand] = next;
             }
         }
@@ -654,7 +696,7 @@ sealed class Capture
             V result = V.Plain;
             foreach (var (hand, slots) in s.Handed)
             {
-                if (slots.Contains(new TaskSlot(array, index)))
+                if (index == TaskSlot.Any ? slots.Any(slot => slot.Group == array) : slots.Contains(new TaskSlot(array, index)))
                 {
                     s.Handed[hand] = slots.Add(snapshot);
                     result = new V(VKind.Task, Key: key);

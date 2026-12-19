@@ -280,6 +280,60 @@ public sealed class Cases
         list.Add(2);
     }
 
+    public static void WaitAllAfterMergedRef(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] other = { Task.RunOnThread(() => { second.Add(1); }) };
+        ref Task slot = ref (flag ? ref tasks[0] : ref other[0]);
+        slot = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        Task.WaitAll(other);
+        list.Add(2);
+        second.Add(2);
+    }
+
+    public static void WaitAllAfterConditionalHelper(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] other = { Task.RunOnThread(() => { second.Add(1); }) };
+        Replace(flag ? tasks : other);
+        Task.WaitAll(tasks);
+        Task.WaitAll(other);
+        list.Add(2);
+        second.Add(2);
+    }
+
+    static void Reassign(ref Task[] tasks) => tasks = new Task[1];
+
+    public static void WaitAllAfterReassignment()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.CompletedTask };
+        Task[] alias = tasks;
+        Reassign(ref tasks);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(alias);
+        list.Add(2);
+    }
+
+    public static void WaitAllAfterPossibleOverwrite(bool left)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { Task.CompletedTask, Task.CompletedTask };
+        if (left)
+            tasks[0] = t;
+        else
+            tasks[1] = t;
+        tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
     // ---- RunOnThread: fine ----
 
     public static void LockedOnBothSides()
@@ -369,11 +423,12 @@ public sealed class Cases
     {
         ArenaList<int> list = ArenaList<int>.Create(s_arena);
         Task t = Task.RunOnThread(() => { list.Add(1); });
-        Task[] tasks = { Task.CompletedTask, Task.CompletedTask };
+        Task[] tasks = { Task.CompletedTask, Task.CompletedTask, Task.CompletedTask };
         if (left)
             tasks[0] = t;
         else
             tasks[1] = t;
+        tasks[2] = Task.CompletedTask; // neither branch stored t here
         Task.WaitAll(tasks);
         list.Add(2);
     }

@@ -37,7 +37,13 @@ Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThrea
 Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ThisAndLocal: uses _list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::TwoThreads: gives list to a second thread (Task.RunOnThread) while the first may still use it
+Cases::WaitAllAfterConditionalHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterConditionalHelper: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WaitAllAfterHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterMergedRef: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterMergedRef: uses second after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterPossibleOverwrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::WaitAllAfterReassignment: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WaitAllAfterRefHelper: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WaitAllAfterRefWrite: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::WaitAllOtherParameter: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
