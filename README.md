@@ -9,8 +9,11 @@ operating system at all. Programs that are small enough run on a Commodore 64.
 
 You keep C#'s syntax, generics, spans, interfaces and lambdas, and F#'s unions, pattern matching,
 `async` and `task` (see [F#](#f) below). You lose the garbage collector,
-catchable exceptions, reflection and almost all of the base class library. Memory you want back goes in
-an arena and is freed all at once.
+catchable exceptions, general-purpose .NET reflection and almost all of the base class library.
+Memory you want back goes in an arena and is freed all at once.
+
+The SDK's experimental [Zero.Reflection](docs/how-to/libraries/use-reflection.md) lets C# and F#
+programs inspect and call members of types chosen at build time. It was added after SDK 0.26.0.
 
 Documentation: <https://onurgumus.github.io/zero-csharp/>
 

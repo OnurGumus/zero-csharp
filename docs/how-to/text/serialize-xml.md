@@ -9,7 +9,7 @@ index: 8
 lines of code for every element and attribute, both ways, and a loop that skips what it doesn't know.
 .NET's `XmlSerializer` does it from the classes: it looks at their fields and properties when the
 serializer is made, writes code that turns them into XML and back, and compiles it. That needs
-reflection and a compiler at run time, and zero mode has neither.
+general .NET reflection and a compiler at run time, and zero mode has neither.
 
 So here the code is written while the program is built. A source generator finds every
 `new XmlSerializer(typeof(T))` in the program and writes, for `T` and every type `T` reaches through

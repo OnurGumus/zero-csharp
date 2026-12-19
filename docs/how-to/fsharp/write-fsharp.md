@@ -8,8 +8,9 @@ index: 1
 You know F#, and you want a small native program out of it: one file that starts at once, runs
 with no .NET runtime installed, and builds for Windows, Linux, macOS, WebAssembly or a Commodore 64
 from the same source. ZeroCSharp.Sdk does that for an `.fsproj`, as it does for a C# project. The
-result is a [zero-mode](../../concepts/glossary.html#zero-mode) program: no .NET runtime, no JIT,
-no reflection and no garbage collector.
+result is a [zero-mode](../../concepts/glossary.html#zero-mode) program with no .NET runtime, JIT
+or garbage collector. The SDK offers [opt-in reflection](../libraries/use-reflection.html)
+for selected types, including F# records and reference unions.
 
 Most F# works as you know it: records, unions, pattern matching, closures, lists, `seq { }`, `Map`,
 `Set`, `decimal`, `printf`, computation expressions, `task`, `async` and `MailboxProcessor`. What
@@ -184,8 +185,8 @@ a--7
 interpolated 42 and 84 and zero
 ```
 
-`%O` calls `ToString`. `%A` isn't there: it shows a value by reflection, which zero mode doesn't
-have, and the compiler refuses it (error FS0741).
+`%O` calls `ToString`. The compiler refuses `%A` (FS0741) even with `ZeroReflection`
+enabled. For structured output, [walk the value with a generated shape](../libraries/walk-a-type-without-reflection.html).
 
 A function that takes a format and passes it on must be `inline`, as printf's own functions are.
 The compiler then works out the arguments at each call:
@@ -938,7 +939,7 @@ The C64 has about 50 KB for a program and its memory, and some F# costs more the
 
 | What | What happens | Use instead |
 |---|---|---|
-| `%A`, and anything else that needs reflection | The compiler refuses it (FS0741 for `%A`) | `%O` (calls `ToString`), or print the fields with explicit formats |
+| `%A` | The compiler refuses it (FS0741) | `%O` (calls `ToString`), or print the fields with explicit formats |
 | `try ... with` outside `async` and `task` | Compiles, but a raised exception ends the program with its message | `Catch.result` ([above](#exceptions-outside-async-and-task)) |
 | `MailboxProcessor.Error`, `AggregateException`, and the other differences in [F# async, tasks and agents](fsharp-async-and-agents.html#what-differs-from.net) | Not there | Catch inside the agent's loop |
 | `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh` | Not there. The other math functions are | `Math.Asin` and the rest |

@@ -27,9 +27,9 @@ libraries to this one's.
 [Recover from errors](../how-to/errors/recover-from-errors.html) shows how to use `Catch.Run`
 instead.
 
-**There is no reflection.** Nothing at run time knows your types' names or members. Code that
-reflects in .NET, such as `JsonSerializer`, uses a source generator here
-([Turn objects into JSON and back](../how-to/text/serialize-json.html)).
+**Reflection is limited to types chosen at build time.** The SDK's experimental
+[`Zero.Reflection`](../how-to/libraries/use-reflection.html) API is off by default.
+[JSON serialization](../how-to/text/serialize-json.html) uses a source generator.
 
 **Not all of the base class library is here.** The common `System` types are, with .NET's
 names and results ([what works](#what-works)). For the rest, the library has its own types,
@@ -45,7 +45,7 @@ Each row is one thing you would write in .NET, what happens here, and what to do
 
 | In .NET | Here | Instead |
 |---|---|---|
-| Reflection, `Type.Name`, `Activator` | A `Type` can only be compared with another | Source generators: `JsonSerializer`'s and `XmlSerializer`'s work that way ([Turn objects into JSON and back](../how-to/text/serialize-json.html)) |
+| `System.Reflection`, `Type.Name`, `Activator` | A `Type` supports identity checks only | [Use reflection in zero mode](../how-to/libraries/use-reflection.html) for type names, properties, methods, constructors and F# union cases |
 | Printing a class that has no `ToString` of its own | It prints `object` | Give the class its own `ToString` |
 | An implicit conversion that needs generic variance, such as `IEnumerable<string>` to `IEnumerable<object>` | Interface calls through it work by default, except on the C64, the Commander X16 and the Uno R4 | On those three, [enable variant dispatch](what-works.html#casts-and-variance), use the exact type, or call `list.Cast<object>()` |
 | A run-time cast that needs generic variance | Stops the program: not supported | Use the exact type, or `list.Cast<object>()` |

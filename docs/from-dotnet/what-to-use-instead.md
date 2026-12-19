@@ -113,7 +113,7 @@ compiles.
 
 | In .NET | Here | More |
 |---|---|---|
-| Reflection, `Activator.CreateInstance` | Source generators | [Generate code](../how-to/libraries/generate-code-at-build-time.html) |
+| `System.Reflection`, `Activator.CreateInstance` | `Zero.Reflection` for selected types, or source generators | [Use reflection](../how-to/libraries/use-reflection.html), [Generate code](../how-to/libraries/generate-code-at-build-time.html) |
 | NuGet packages | Zero libraries for `zero03` | [Create a library](../how-to/libraries/create-a-library.html) |
 | `[DllImport]`, `[LibraryImport]` | The same, without marshalling | [Call C libraries](../how-to/platforms/call-c-libraries.html) |
 | `[UnmanagedCallersOnly]`, `NativeLib=Shared` | The same | [Build a native library](../how-to/libraries/build-a-native-library.html) |
@@ -154,9 +154,9 @@ compiles.
   CS9377, CS9360 and CS9362; [the memory safety
   rules](../concepts/safety-rules.html#errors-from-classic-unsafe-code) say what each means and what
   to write instead.
-- **Reflection** (`GetProperties`, `Activator.CreateInstance`, `Emit`, `dynamic`): replace it with
-  code a [source generator](../how-to/libraries/generate-code-at-build-time.html) writes, as for
-  NativeAOT ([Port a .NET program](port-a-dotnet-program.html#publish-with-nativeaot-first)).
+- **.NET reflection.** For properties, methods and constructors on known types, see
+  [Zero.Reflection](../how-to/libraries/use-reflection.html). Replace `Emit` and `dynamic` with
+  explicit calls or a [source generator](../how-to/libraries/generate-code-at-build-time.html).
 
 ## Next
 

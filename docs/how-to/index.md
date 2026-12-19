@@ -67,8 +67,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 - [Use JSON documents](text/use-json-documents.html): `JsonDocument` to look at JSON in any order, and
   `JsonNode` to change it or build it in code, as in .NET.
 - [Turn objects into JSON and back](text/serialize-json.html): `JsonSerializer` with a
-  `[JsonSerializable]` context, as in .NET's source-generated mode, since there is no reflection;
-  Thoth.Json for F#.
+  generated `[JsonSerializable]` context in C# and Thoth.Json in F#.
 - [Read and write XML](text/read-and-write-xml.html): `XmlReader`, `XmlWriter`, `XmlDocument` and
   `XDocument`, as in .NET.
 - [Turn objects into XML and back](text/serialize-xml.html): `XmlSerializer`'s attributes, with
@@ -208,6 +207,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   need it, C# for the rest, picked at build time by a feature switch.
 - [Generate code at build time](libraries/generate-code-at-build-time.html): a source generator of your own
   that reads a file while the program builds and hands it over as constants, on every target.
+- [Use reflection in zero mode](libraries/use-reflection.html) to inspect properties, invoke methods
+  and constructors, or create F# union cases for selected types.
 - [Walk a type without reflection](libraries/walk-a-type-without-reflection.html): shapes written at build
   time that print, hash or hand any value to a visitor of your own, in C# and F#.
 - [Build tables at compile time](libraries/build-tables-at-compile-time.html): lookup tables in the

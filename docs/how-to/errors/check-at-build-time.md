@@ -382,6 +382,7 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO031 | an F# feature switch getter that can be inlined | [Call a native source](../fsharp/write-fsharp.html#call-a-native-source) |
 | ZERO032 | `nint`/`nuint` passed by value to a C64 or X16 import | [The function's name](../libraries/write-c-and-assembly.html#the-functions-name) |
 | ZERO033 | a `Marshal.SizeOf` or `OffsetOf` query zero mode can't answer | [The imports](../platforms/make-a-game-window.html#the-imports) |
+| ZERO034 | invalid `ZeroReflection` settings, an unsupported query or no candidate types for a run-time lookup | [When a query fails](../libraries/use-reflection.html#when-a-query-fails) |
 
 A few numbers name more than one message: ZERO019 is also a `volatile` field on a target where
 it doesn't work yet, and ZERO022 also comes from naming a crash trace without the files it needs.

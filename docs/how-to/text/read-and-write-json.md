@@ -19,7 +19,7 @@ Which of .NET's JSON APIs to use, and where each is:
 |---|---|
 | `Utf8JsonWriter`, `Utf8JsonReader` | the same, on this page |
 | `JsonDocument`, `JsonElement`, `JsonNode` | the same: [Use JSON documents](use-json-documents.html) |
-| `JsonSerializer.Serialize(value)` | only with a `[JsonSerializable]` context, since there is no reflection: [Turn objects into JSON and back](serialize-json.html) |
+| `JsonSerializer.Serialize(value)` | requires a generated `[JsonSerializable]` context. See [Turn objects into JSON and back](serialize-json.html) |
 | F#: `JsonSerializer`, FSharp.SystemTextJson | Thoth.Json, which comes with the SDK: [Read and write JSON with Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json) |
 
 Both work on UTF-8 bytes, one token at a time. Neither builds the document in memory first:

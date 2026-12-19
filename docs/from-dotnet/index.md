@@ -24,7 +24,7 @@ available APIs and the behavior of the native program determine what needs to ch
 |---|---|
 | Run the same work many times | Without a garbage collector, temporary strings, collections and closures accumulate. Use an object scope when the work repeats. |
 | Give the program a missing file | Ordinary `catch` and synchronous `try/with` handlers are skipped. Use `Catch.Run` or return errors as values. |
-| Print or serialize a record | Zero mode has no runtime reflection. Select the fields explicitly or generate the code at build time. |
+| Print or serialize a record | Select fields explicitly or use generated serializers. For run-time member selection, see [Zero.Reflection](../how-to/libraries/use-reflection.html). |
 
 See [Memory without a GC](../concepts/memory.html), [Recover from errors](../how-to/errors/recover-from-errors.html)
 and [Build for .NET](../how-to/platforms/build-for-dotnet.html) for the details.

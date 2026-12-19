@@ -1,6 +1,6 @@
 ---
 name: zero-csharp
-description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`/`ZeroTargets`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
+description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`, `ZeroTargets` or `ZeroReflection`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
 ---
 
 # Zero-mode C# and F#
@@ -45,10 +45,9 @@ from the docs isn't in that version, tell the user it needs a newer SDK. Don't w
 
 ## 2. Where to look
 
-Find answers with `grep -rn` in `docs/` and `samples/`. Every C# block in the docs is a verified
-region of a file in `samples/` (`<!-- sample: samples/X.cs region -->`), so open that sample for the full,
-compiling code. `samples/*.fs` are the F# versions. `lib/` and `zerocore/` sources with their `///`
-comments are the API reference.
+Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Follow the
+`<!-- sample: path region -->` marker above a C# or F# example to its complete source file.
+`lib/` and `zerocore/` sources with their `///` comments are the API reference.
 
 | Need | Read |
 |---|---|
@@ -57,6 +56,7 @@ comments are the API reference.
 | Arenas, scopes, lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
 | What's missing, known issues; what works | `docs/concepts/limits.md`, `docs/concepts/what-works.md` |
+| Reflection, `ZeroReflection`, ZERO034, F# union cases | `docs/how-to/libraries/use-reflection.md`, `sdk/ZeroCSharp.Reflection/README.md`. For a fixed walk over a value, see `docs/how-to/libraries/walk-a-type-without-reflection.md`. |
 | Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/text/format-text.md`, `read-input.md`, `use-cultures-and-sort-text.md` |
 | Collections, LINQ (`AsQuery()`), regex | `docs/how-to/memory/choose-a-collection.md`, `remove-items-one-by-one.md`, `query-data.md`, `docs/how-to/text/match-patterns.md` |
 | Errors (`Catch.Run`, unions), null references | `docs/how-to/errors/recover-from-errors.md`, `catch-null-references.md` |
@@ -92,8 +92,14 @@ comments are the API reference.
 - **`throw` ends the program.** `catch` and the `finally` blocks on the way out never run. Return
   outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`,
   or `Catch.RunAsync` in async code, where C# `catch` doesn't run either.
-- **No reflection.** `typeof(T).Name` doesn't exist. JSON and XML serialization go through source
-  generators (`[JsonSerializable]`, `new XmlSerializer(typeof(T))`).
+- **Reflection is opt-in.** Zero mode lacks `System.Reflection` and `Type.Name`. For member
+  lookup, check the project's SDK supports `ZeroReflection` (experimental, added after 0.26.0).
+  Set `<ZeroReflection>Automatic</ZeroReflection>` in the executable and import `Zero.Reflection`.
+  The SDK supplies the assembly. No `ZeroCSharp.Reflection` package is needed.
+  Call `Reflect.GetProperties<Order>()` or another direct query on a closed reference type.
+  For `value.GetType()` queries, include each exact run-time type via a direct query or
+  `ReflectAttribute`. Test on a zero target because .NET can see types the native build missed.
+  JSON and XML still use source generators (`[JsonSerializable]`, `new XmlSerializer(typeof(T))`).
 - **No ordinary NuGet packages.** Only zero libraries packed for `zero03`, plus `[DllImport]`/
   `[LibraryImport]` to C, which is unmarshalled (numbers, pointers, enums, structs of them). Never
   set `TargetFramework` (ZERO001).
