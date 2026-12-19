@@ -1,12 +1,14 @@
 # Checking Zero proofs
 
 Run these commands from the repository root. The regular proof job uses the
-version in `scripts/prove/.config/dotnet-tools.json`. The mutation and ownership
-checks use the global DotNetProve 0.1.8 executable. Set `DOTNET_PROVE` to use
-a different executable for those two checks.
+version in `scripts/prove/.config/dotnet-tools.json`. The host job also runs
+the array `MustThrow` specs by name and requires a proof at both widths.
+These exception checks, mutation tests and ownership checks use the global
+DotNetProve 0.1.8 executable. Set `DOTNET_PROVE` to select a different executable.
 
 ```sh
 scripts/prove/check.sh InboxFairness
+PROVE_VARIANTS=host scripts/prove/check.sh ReverseTypedRejectsNull
 python3 scripts/prove/mutate.py InboxState::CanSpin
 python3 scripts/prove/ownership/check.py
 ```

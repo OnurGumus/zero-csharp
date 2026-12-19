@@ -992,6 +992,12 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+      # The manifest CLI predates MustThrow.
+      - name: Install DotNetProve for the additional host checks
+        if: matrix.variant == 'host'
+        run: |
+          dotnet tool install DotNetProve --version 0.1.8 --tool-path "$RUNNER_TEMP/mutations"
+          echo "DOTNET_PROVE=$RUNNER_TEMP/mutations/dotnet-prove" >> "$GITHUB_ENV"
       - name: Prove (${{ matrix.variant }})
         env:
           PROVE_VARIANTS: ${{ matrix.variant }}
@@ -1001,7 +1007,6 @@ jobs:
       - name: Check proof strength at 32 and 64 bits
         if: matrix.variant == 'host'
         run: |
-          dotnet tool install DotNetProve --version 0.1.8 --tool-path "$RUNNER_TEMP/mutations"
           DOTNET_PROVE="$RUNNER_TEMP/mutations/dotnet-prove" python3 scripts/prove/mutate.py
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the

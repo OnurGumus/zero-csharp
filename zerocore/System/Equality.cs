@@ -56,6 +56,18 @@ namespace System.Collections.Generic
         int GetHashCode(T obj);
     }
 
+    /// <summary>Compares objects by identity, ignoring value equality and hash overrides.</summary>
+    public sealed class ReferenceEqualityComparer : IEqualityComparer<object?>, System.Collections.IEqualityComparer
+    {
+        private ReferenceEqualityComparer() { }
+
+        public static ReferenceEqualityComparer Instance { get; } = new ReferenceEqualityComparer();
+
+        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(object? obj) => RuntimeHelpers.GetHashCode(obj);
+    }
+
     public interface IComparer<in T>
     {
         int Compare(T? x, T? y);

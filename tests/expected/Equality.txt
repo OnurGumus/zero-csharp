@@ -1,4 +1,5 @@
 PASS NaN hash codes (3 checks)
+PASS reference equality (6 checks)
 PASS Nullable methods (5 checks)
 PASS tuples (9 checks)
 PASS struct equality (15 checks)
