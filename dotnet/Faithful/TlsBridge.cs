@@ -179,6 +179,8 @@ namespace System.Net.Security
         // record after the transport lost one. Reject both before entering it.
         void CheckTransport()
         {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(SslStream));
             if (_transport.WriteFailed)
                 throw new IOException("SslStream: the transport failed during output");
         }
@@ -281,7 +283,7 @@ namespace System.Net.Security
 
         public override long Seek(long offset, BclSeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Flush() => inner.Flush();
+        public override void Flush() => WriteOrFlush(default, flush: true);
 
         // lib/'s IOException isn't .NET's: .NET's SslStream is given its own
         // kind, so that it treats a broken connection as one.
@@ -303,13 +305,20 @@ namespace System.Net.Security
         // lib/'s NetworkStream doesn't throw when a send fails or times out;
         // .NET's does, and .NET's SslStream counts on that: a record that
         // didn't go mustn't pass as sent.
-        public override void Write(ReadOnlySpan<byte> buffer)
+        public override void Write(ReadOnlySpan<byte> buffer) => WriteOrFlush(buffer, flush: false);
+
+        // A buffered stream may first send the record during Flush.
+        // Either call can fail after sending only part of it.
+        void WriteOrFlush(ReadOnlySpan<byte> buffer, bool flush)
         {
             if (_writeFailed)
                 throw new BclIOException("SslStream: the transport failed during output");
             try
             {
-                inner.Write(buffer);
+                if (flush)
+                    inner.Flush();
+                else
+                    inner.Write(buffer);
                 if (inner is System.Net.Sockets.ISocketWriteStatus network)
                 {
                     var error = network.LastWriteError;

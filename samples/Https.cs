@@ -179,6 +179,13 @@ public static class Program
                 Console.WriteLine("the failed TLS stream still accepted I/O");
                 return 2;
             }
+            tls.Dispose();
+            if (Catch.Run(() => tls.Write(buffer, 0, 0)) is not ObjectDisposedException ||
+                Catch.Run(() => { _ = tls.Read(buffer, 0, 0); }) is not ObjectDisposedException)
+            {
+                Console.WriteLine("the transport error masked disposal");
+                return 2;
+            }
             Console.WriteLine("socket write failed");
         }
         Console.WriteLine(error.Message);
