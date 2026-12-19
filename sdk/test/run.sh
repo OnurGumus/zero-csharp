@@ -459,8 +459,9 @@ test_generic_witness() {
     fi
 
     dir=$(fixture generic-witness)
-    for form in PROPERTY ACCESSOR DIRECTIVE GROUP PLATFORM LOCAL; do
-        if ! run_in "$dir" "witness-$form" build -c Release -p:Case="$form" ||
+    for form in PROPERTY ACCESSOR DIRECTIVE GROUP PLATFORM LOCAL FIELD INITIALIZER NOALLOC \
+        CONSTRUCTOR OPERATOR CONVERSION; do
+        if ! run_in "$dir" "witness-$form" build -c Release -p:Case="$form" -p:WarningsAsErrors=ZERO027 ||
             ! "$(exe "$dir/bin/Release/$TFM/Witness")"; then
             fail "$name" "$form failed"; return
         fi

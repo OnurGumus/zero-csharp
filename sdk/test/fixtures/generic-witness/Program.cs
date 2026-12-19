@@ -51,6 +51,39 @@ static class Reader<T, W> where W : IMeasure<T>
 #endif
         }
     }
+#elif FIELD
+    static readonly Func<T, int> Convert = W.Measure<int>;
+    public static int Size => Convert(Value);
+#elif INITIALIZER
+    static Func<T, int> Convert { get; } = W.Measure<int>;
+    public static int Size => Convert(Value);
+#elif NOALLOC
+    [NoAlloc, NoLock, HandlerSafe("Length reads the string length", "IMeasure.Measure")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Read(T item) => W.Measure<int>(item);
+    public static int Size => Read(Value);
+#elif CONSTRUCTOR
+    sealed class Result
+    {
+        public int Count;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public Result(T item) => Count = W.Measure<int>(item);
+    }
+    public static int Size => new Result(Value).Count;
+#elif OPERATOR
+    readonly struct Result
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int operator +(Result x, T item) => W.Measure<int>(item);
+    }
+    public static int Size => new Result() + Value;
+#elif CONVERSION
+    readonly struct Result
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static implicit operator int(Result x) => W.Measure<int>(Value);
+    }
+    public static int Size => new Result();
 #elif LOCAL
     public static int Size
     {

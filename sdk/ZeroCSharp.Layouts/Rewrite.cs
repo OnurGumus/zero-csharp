@@ -75,12 +75,35 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
                 { IsStatic: true, IsGenericMethod: true,
                   ContainingType: { TypeKind: TypeKind.Interface, IsGenericType: true } } method
             && (method.IsAbstract || method.IsVirtual)
-            && node.Ancestors().FirstOrDefault(n => n is BlockSyntax or ArrowExpressionClauseSyntax) is { } body)
+            && node.Ancestors().FirstOrDefault(n => n is BlockSyntax or ArrowExpressionClauseSyntax
+                or EqualsValueClauseSyntax { Parent: PropertyDeclarationSyntax or VariableDeclaratorSyntax
+                    { Parent.Parent: BaseFieldDeclarationSyntax } }) is { } body)
         {
             if (!witnesses.TryGetValue(body, out var types)) witnesses[body] = types = new();
             types.Add(receiver.Identifier.Text);
         }
         return base.VisitMemberAccessExpression(node);
+    }
+
+    static string Guard(string type) =>
+        $"global::System.IntPtr.Size == 0 && typeof({type}) is null";
+
+    // A field or auto-property initializer can run in a synthesized
+    // constructor. Keep its evaluation order and target type, including
+    // when the value is a method group. The default arm is unreachable.
+    public override SyntaxNode? VisitEqualsValueClause(EqualsValueClauseSyntax node)
+    {
+        var clause = (EqualsValueClauseSyntax)base.VisitEqualsValueClause(node)!;
+        if (!witnesses.TryGetValue(node, out var types)) return clause;
+        var value = clause.Value;
+        // A bare array initializer needs its declared type in an expression.
+        if (value is InitializerExpressionSyntax array &&
+            node.Parent?.Parent is VariableDeclarationSyntax { Type: ArrayTypeSyntax type })
+            value = ArrayCreationExpression(type.WithoutTrivia(), array.WithoutLeadingTrivia())
+                .WithNewKeyword(Token(SyntaxKind.NewKeyword).WithTrailingTrivia(Space))
+                .WithLeadingTrivia(array.GetLeadingTrivia());
+        var condition = ParseExpression(string.Join(" || ", types.Select(Guard)));
+        return clause.WithValue(ConditionalExpression(condition, ParseExpression("default!"), value));
     }
 
     // Put the tokens on the opening brace's line. Preserve comments,
@@ -89,7 +112,7 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
     {
         var brace = body.OpenBraceToken;
         var roots = types.Select(t => ParseStatement(
-            $"if (global::System.IntPtr.Size == 0 && typeof({t}) is null) {{ }} ")).ToArray();
+            $"if ({Guard(t)}) {{ }} ")).ToArray();
         roots[^1] = roots[^1].WithTrailingTrivia(brace.TrailingTrivia);
         return body.WithOpenBraceToken(brace.WithTrailingTrivia(Space))
             .WithStatements(body.Statements.InsertRange(0, roots));
@@ -123,10 +146,14 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
         return AddRoots(body, types);
     }
 
-    public override SyntaxNode? VisitMethodDeclaration(MethodDeclarationSyntax node)
+    // Methods, constructors, destructors, operators and conversions
+    // share the same body syntax but have separate Roslyn visitors.
+    public override SyntaxNode? Visit(SyntaxNode? node)
     {
-        var method = (MethodDeclarationSyntax)base.VisitMethodDeclaration(node)!;
-        var body = Expand(node.ExpressionBody, method.ExpressionBody, method.SemicolonToken);
+        var rewritten = base.Visit(node);
+        if (node is not BaseMethodDeclarationSyntax original ||
+            rewritten is not BaseMethodDeclarationSyntax method) return rewritten;
+        var body = Expand(original.ExpressionBody, method.ExpressionBody, method.SemicolonToken);
         return body == null ? method : method.WithBody(body).WithExpressionBody(null).WithSemicolonToken(default);
     }
 
