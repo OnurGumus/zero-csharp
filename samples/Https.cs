@@ -10,7 +10,8 @@
 //   ./run.sh Https localhost:4433 / write       writes to a server that stopped
 //   ./run.sh Https localhost:4433 / keyupdate   reading (scripts/tls-interop.sh)
 //
-// Exit code: 0 if the page came, 1 if the connection or handshake failed.
+// Exit codes: 0 for a page, 1 for a connection, handshake or send failure,
+// 2 for an invalid mode or a failed stall check.
 // Build: ./build.sh Https
 
 using System;
@@ -30,6 +31,11 @@ public static class Program
         string host = args.Length > 0 ? args[0] : "example.com";
         string path = args.Length > 1 ? args[1] : "/";
         s_stall = args.Length > 2 ? args[2] : null;
+        if (args.Length > 3 || (s_stall != null && s_stall != "write" && s_stall != "keyupdate"))
+        {
+            Console.WriteLine("Usage: Https [host[:port] [path [write|keyupdate]]]");
+            return 2;
+        }
         int port = 443;
         int colon = host.LastIndexOf(':');
         if (colon > 0)
@@ -77,9 +83,12 @@ public static class Program
         {
             TlsCipherSuite.TLS_AES_128_GCM_SHA256 => "AES-128-GCM",
             TlsCipherSuite.TLS_AES_256_GCM_SHA384 => "AES-256-GCM",
-            _ => "ChaCha20-Poly1305",
+            TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256 => "ChaCha20-Poly1305",
+            _ => $"suite {(int)tls.NegotiatedCipherSuite}",
         };
-        Console.WriteLine($"TLS 1.3, {suite}, ALPN '{tls.NegotiatedApplicationProtocol.ToString()}'");
+        string protocol = tls.SslProtocol == System.Security.Authentication.SslProtocols.Tls12
+            ? "TLS 1.2" : "TLS 1.3";
+        Console.WriteLine($"{protocol}, {suite}, ALPN '{tls.NegotiatedApplicationProtocol.ToString()}'");
         Console.WriteLine($"certificate: {tls.RemoteCertificate!.Subject}");
         Console.WriteLine($"issued by:   {tls.RemoteCertificate!.Issuer}");
         if (s_stall != null)
@@ -157,6 +166,21 @@ public static class Program
         }
         if (s_step != null)
             Console.WriteLine("thrown by " + s_step);
+        if (error is System.IO.IOException && error.InnerException is SocketException)
+        {
+            // A dropped record ends both directions, even for buffered I/O.
+            var closing = tls.ShutdownAsync();
+            if (tls.CanRead || tls.CanWrite ||
+                Catch.Run(() => tls.Write(buffer, 0, 0)) is not System.IO.IOException ||
+                Catch.Run(() => { _ = tls.Read(buffer, 0, 0); }) is not System.IO.IOException ||
+                Catch.Run(() => tls.Flush()) is not System.IO.IOException ||
+                Catch.Run(() => closing.Wait()) is not System.IO.IOException)
+            {
+                Console.WriteLine("the failed TLS stream still accepted I/O");
+                return 2;
+            }
+            Console.WriteLine("socket write failed");
+        }
         Console.WriteLine(error.Message);
         return 1;
     }

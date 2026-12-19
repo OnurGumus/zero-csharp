@@ -236,6 +236,7 @@ internal sealed class TlsRecordLayer : IDisposable
     /// later write is dropped too.
     /// </summary>
     internal string? WriteError;
+    internal SocketError WriteSocketError;
 
     internal TlsRecordLayer(Stream inner) { _inner = inner; }
 
@@ -374,9 +375,9 @@ internal sealed class TlsRecordLayer : IDisposable
         _inner.Write(record);
         // A NetworkStream doesn't throw when a send fails or times out (.NET's
         // does): the record's sequence number is used, so it must not pass as sent.
-        if (_inner is NetworkStream network && network.LastWriteError != SocketError.Success)
+        if (_inner is ISocketWriteStatus network && (WriteSocketError = network.LastWriteError) != SocketError.Success)
         {
-            WriteError = network.LastWriteError == SocketError.TimedOut
+            WriteError = WriteSocketError == SocketError.TimedOut
                 ? "a record couldn't be sent in time (WriteTimeout)"
                 : "the connection broke while a record was sent";
             return false;

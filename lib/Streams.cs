@@ -102,6 +102,8 @@ public class IOException : Exception
     public IOException() : base("IOException") { }
     /// <summary>An IOException with this message.</summary>
     public IOException(string message) : base(message) { }
+    /// <summary>An I/O error with the exception that caused it.</summary>
+    public IOException(string message, Exception innerException) : base(message, innerException) { }
 }
 #endif
 

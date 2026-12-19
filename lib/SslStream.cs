@@ -38,6 +38,7 @@
 #nullable enable annotations
 using System;
 using System.IO;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -378,13 +379,25 @@ namespace System.Net.Security
 
         void Send(CatchAction<Output> action, ReadOnlySpan<byte> data = default, byte alert = 0)
         {
+            Exception? error = TrySend(action, data, alert);
+            if (error != null) throw error;
+        }
+
+        Exception? TrySend(CatchAction<Output> action, ReadOnlySpan<byte> data, byte alert)
+        {
             var output = new Output(this, data, alert);
             _output.Wait();
+            bool wasClosed = _sentClose;
             // A throw skips finally in zero mode. Release even if the
             // underlying stream threw halfway through a record.
             Exception? error = Catch.Run(ref output, action);
+            // A throwing transport may have sent part of a record. Its
+            // sequence number is already spent. Never resume on that wire.
+            // Rejecting a write after shutdown didn't touch the transport.
+            if (error != null && !wasClosed && _authenticated && !_disposed && _failure == null)
+                _failure = "the transport failed during output";
             _output.Release();
-            if (error != null) throw error;
+            return error;
         }
 
         static readonly CatchAction<Output> s_flush = static (ref Output o) =>
@@ -410,7 +423,7 @@ namespace System.Net.Security
         /// <summary>
         /// Reads decrypted data, waiting for a record if none is left; 0 once the server has
         /// closed (with close_notify, or by ending the connection, as in .NET). Throws
-        /// IOException for a record that fails its check or an alert.
+        /// IOException for a record that fails its check, an alert, or a failed KeyUpdate reply.
         /// </summary>
         public override int Read(Span<byte> buffer)
         {
@@ -555,7 +568,8 @@ namespace System.Net.Security
         {
             _failure = Records.WriteError;
             _failureAlert = 0;
-            throw new IOException(FailureMessage());
+            var cause = new SocketException((int)Records.WriteSocketError);
+            throw new IOException("Unable to write data to the transport connection: " + cause.Message, cause);
         }
 
         /// <summary>
@@ -576,11 +590,16 @@ namespace System.Net.Security
                 WriteFailed();
         }
 
-        /// <summary>Sends close_notify: the server's reads end, and writing after it throws.</summary>
+        /// <summary>Sends close_notify. A failed send faults the returned task.</summary>
         public virtual Task ShutdownAsync()
         {
-            Send(s_shutdown);
-            return Task.CompletedTask;
+            // Usage errors escape the call. A failed send faults the task.
+            CheckUsage();
+            Exception? error = TrySend(s_shutdown, default, 0);
+            if (error == null) return Task.CompletedTask;
+            var failed = new TaskCompletionSource();
+            failed.SetException(error);
+            return failed.Task;
         }
 
         static readonly CatchAction<Output> s_shutdown = static (ref Output o) => o.Stream.Shutdown();
@@ -615,14 +634,19 @@ namespace System.Net.Security
             }
         }
 
-        void CheckAuthenticated()
+        void CheckUsage()
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(SslStream));
-            if (_failure != null)
-                throw new IOException(FailureMessage());
             if (!_authenticated)
                 throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
+        }
+
+        void CheckAuthenticated()
+        {
+            CheckUsage();
+            if (_failure != null)
+                throw new IOException(FailureMessage());
         }
 
         string FailureMessage() => _failureAlert == 0

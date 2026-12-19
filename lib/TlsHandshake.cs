@@ -404,6 +404,10 @@ internal sealed class TlsClientHandshake
         if (!_stream.HandshakeBufferEmpty)
             return Fail(TlsAlert.UnexpectedMessage, "the server's Finished record carried more than it");
 
+        // Is the certificate one to trust, for this host?
+        if ((problem = CheckTrust()) != null)
+            return problem;
+
         // The application secrets, from the transcript up to the server's Finished.
         _transcript.GetCurrentHash(hash);
         Span<byte> master = stackalloc byte[h];
@@ -412,10 +416,6 @@ internal sealed class TlsClientHandshake
         TlsKeys.DeriveSecret(_suite, master, "c ap traffic"u8, hash, clientApplication);
         TlsKeys.DeriveSecret(_suite, master, "s ap traffic"u8, hash, serverApplication);
         CryptographicOperations.ZeroMemory(master);
-
-        // Is the certificate one to trust, for this host?
-        if ((problem = CheckTrust()) != null)
-            return problem;
 
         // The client's second flight.
         if (!_stream.TestNoChangeCipherSpec)

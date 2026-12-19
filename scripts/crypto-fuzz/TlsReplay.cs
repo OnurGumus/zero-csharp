@@ -16,8 +16,9 @@ using ZX = ZeroTest.X509Certificates;
 static partial class Program
 {
     // Reads from the server's recorded bytes; keeps what the client writes.
-    sealed class ReplayStream : Stream
+    sealed class ReplayStream : Stream, System.Net.Sockets.ISocketWriteStatus
     {
+        public System.Net.Sockets.SocketError LastWriteError { get; set; }
         readonly MemoryStream _from;
         internal readonly MemoryStream Written = new MemoryStream();
         internal Action BeforeWrite;
@@ -181,6 +182,13 @@ static partial class Program
         void Fail(string what) { if (failures++ == 0) first = what; }
 
         byte[] server = H(ServerHelloRecord, ServerFlightRecord, NewSessionTicketRecord, ServerDataRecord, ServerCloseRecord);
+        var unused = new ZN.SslStream(new ReplayStream(server));
+        try { unused.ShutdownAsync(); Fail("shutdown before authentication returned a task"); }
+        catch (InvalidOperationException) { }
+        unused.Dispose();
+        try { unused.ShutdownAsync(); Fail("shutdown after disposal returned a task"); }
+        catch (ObjectDisposedException) { }
+
         var ssl = ReplayClient(server, out ReplayStream wire, out bool ok, out string error);
         runs++;
         if (!ok)
@@ -203,9 +211,55 @@ static partial class Program
                 Fail("the server's application data didn't come out");
             if (ssl.Read(back, 0, back.Length) != 0)
                 Fail("Read after close_notify wasn't 0");
-            ssl.ShutdownAsync();
+            ssl.ShutdownAsync().GetAwaiter().GetResult();
+            try { ssl.Write(data); Fail("write after shutdown succeeded"); }
+            catch (IOException) { if (!ssl.CanRead) Fail("rejected write disabled reads after shutdown"); }
             if (Hex(wire.Written.ToArray()) != Hex(H(ClientHelloRecord, ClientFinishedRecord, ClientDataRecord, ClientCloseRecord)))
                 Fail("the client's data or close_notify records differ from RFC 8448's");
+        }
+
+        // A wrapping stream may report a dropped write without throwing.
+        foreach (bool shutdown in new[] { false, true })
+        {
+            var wrapped = ReplayClient(server, out ReplayStream transport, out bool ready, out string problem);
+            runs++;
+            if (!ready) { Fail("wrapped transport handshake: " + problem); continue; }
+            transport.LastWriteError = System.Net.Sockets.SocketError.TimedOut;
+            var closing = shutdown ? wrapped.ShutdownAsync() : null;
+            if (shutdown && !closing.IsFaulted) Fail("shutdown didn't return a faulted task");
+            try
+            {
+                if (shutdown) closing.GetAwaiter().GetResult();
+                else wrapped.Write(new byte[1]);
+                Fail("dropped write passed as sent");
+            }
+            catch (IOException e)
+            {
+                if (!e.Message.StartsWith("Unable to write data to the transport connection:") ||
+                    e.InnerException is not System.Net.Sockets.SocketException || wrapped.CanWrite)
+                    Fail("missing transport error or stream still writable");
+            }
+            transport.LastWriteError = System.Net.Sockets.SocketError.Success;
+            int attempts = transport.WriteAttempts;
+            try { wrapped.Write(new byte[1]); Fail("resumed after a dropped record"); }
+            catch (IOException) { }
+            if (wrapped.CanRead || wrapped.CanWrite || transport.WriteAttempts != attempts)
+                Fail("a cleared transport error revived the TLS stream");
+        }
+
+        var throwing = ReplayClient(server, out ReplayStream throwingWire, out bool connected, out string reason);
+        runs++;
+        if (!connected) Fail("throwing transport handshake: " + reason);
+        else
+        {
+            throwingWire.ThrowOnWrite = true;
+            throwingWire.WriteBeforeThrow = 2;
+            try { throwing.Write(new byte[1]); Fail("partial write passed as sent"); }
+            catch (IOException e)
+            {
+                if (e.Message != "transport write failed" || throwing.CanRead || throwing.CanWrite)
+                    Fail("partial write masked the exception or left the stream usable");
+            }
         }
 
         // No TargetHost (null or ""): nothing to check the certificate's name
@@ -336,7 +390,7 @@ static partial class Program
                     !ThrowsIo(() => broken.Write(got, 0, 1)) ||
                     !ThrowsIo(() => broken.Write(got, 0, 0)) ||
                     !ThrowsIo(() => broken.Flush()) ||
-                    !ThrowsIo(() => broken.ShutdownAsync()))
+                    !broken.ShutdownAsync().IsFaulted)
                     Fail("KeyUpdate response failure didn't permanently fail the stream");
                 if (brokenWire.BytesRead != consumed || brokenWire.Written.Length != written ||
                     brokenWire.WriteAttempts != writes || brokenWire.FlushCount != flushes)
@@ -435,7 +489,7 @@ static partial class Program
                     !ThrowsIo(() => failed.Write(buffer, 0, 1)) ||
                     !ThrowsIo(() => failed.Write(buffer, 0, 0)) ||
                     !ThrowsIo(() => failed.Flush()) ||
-                    !ThrowsIo(() => failed.ShutdownAsync()))
+                    !failed.ShutdownAsync().IsFaulted)
                     Fail("bad_record_mac didn't permanently fail the stream");
                 if (w.BytesRead != consumed || w.Written.Length != written)
                     Fail("the failed stream continued to use the transport");
