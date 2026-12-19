@@ -53,8 +53,8 @@ compression and HTTP types and reference `Microsoft.Extensions.Caching.Memory` f
 
 Some things need no package at all:
 
-- **[Zero.Reflection](use-reflection.html)** comes with SDK builds that include the
-  experimental `ZeroReflection` property, added after 0.26.0.
+- **[Zero.Reflection](use-reflection.html)** comes with SDK 0.27.0 or later.
+  Enable it with the experimental `ZeroReflection` property.
 - **JSON and XML serializers** and type shapes: their source generators come with the SDK.
   See [Serialize JSON](../text/serialize-json.html),
   [Serialize XML](../text/serialize-xml.html) and

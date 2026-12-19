@@ -33,7 +33,7 @@ The C64's and the X16's own properties (`ZeroC64ShadowStack`, `ZeroC64StackReser
 | Property | Values | Default |
 |---|---|---|
 | `ZeroOptimizeFor` | `None` (bflat's `-O0`), `Speed`, or `Size` (bflat's `-Os`) | `None` in Debug, `Speed` otherwise; `wasm`, `c64`, `cx16`, `pico2` and `r4` are optimized either way |
-| `ZeroReflection` | `None`, `Automatic` or `Full` for C# and F# executables. [Use reflection in zero mode](../how-to/libraries/use-reflection.html) explains type selection and size costs. Experimental, added after SDK 0.26.0. | `None` |
+| `ZeroReflection` | `None`, `Automatic` or `Full` for C# and F# executables. [Use reflection in zero mode](../how-to/libraries/use-reflection.html) explains type selection and size costs. Experimental since SDK 0.27.0. | `None` |
 | `ZeroInstructionSet` | passed to bflat as `-m`, e.g. `x86-64-v3` or `dotprod` ([Use SIMD](../how-to/speed/use-simd.html)) | none |
 | `ZeroStripSymbols` | `true`: no debug information and no symbol table, about half of a Linux or macOS program; a Linux program also leaves out its section headers (about 2.5 KB), which tools that change a program after it's built (patchelf, objcopy, strip) need, and its unwind tables (see `ZeroUnwindTables`); `false` keeps them all, for a debugger or those tools | `false` in Debug, `true` otherwise |
 | `ZeroUnwindTables` | Linux programs with `ZeroStripSymbols`: `false` leaves out the unwind tables (15 to 20% of a program), which only the crash trace reads; `true` keeps them. Unset, they're left out unless `StackTraceSupport` is `true` or the program links a C library (`ZeroLinkLibrary`), whose C++ code may need its own to throw | unset |

@@ -53,6 +53,9 @@ jobs:
           TARGETS: ${{ matrix.targets }}
           VERSION: ${{ inputs.version }}
         run: |
+          if [ "$(printf '%s\n' 0.27.0 "$VERSION" | sort -V | head -1)" = 0.27.0 ]; then
+            TARGETS="$TARGETS linux-musl-x64 linux-musl-arm64"
+          fi
           for t in $TARGETS; do
             # win-arm64 came in 0.19.0: an older release refuses it.
             if [ "$t" = win-arm64 ] && [ "$(printf '%s\n' 0.19.0 "$VERSION" | sort -V | head -1)" != 0.19.0 ]; then
@@ -69,6 +72,8 @@ jobs:
           ref: sdk-v${{ inputs.version }}
           path: release-fixtures
           sparse-checkout: |
+            sdk/test/fixtures/csreflect
+            sdk/test/fixtures/fsreflect
             sdk/test/fixtures/optional
             sdk/test/fixtures/optionalfs
             sdk/test/fixtures/http
@@ -86,7 +91,7 @@ jobs:
             sdk/test/fixtures/websocket
             sdk/test/fixtures/websocketclient
           persist-credentials: false
-      - name: Restore and run the optional packages
+      - name: Run reflection and the optional packages
         env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -95,6 +100,7 @@ jobs:
           # Releases before 0.23.0 have no optional packages.
           if [ "$(printf '%s\n' 0.23.0 "$VERSION" | sort -V | head -1)" = 0.23.0 ]; then
             apps=(optional http optionalfs)
+            if [ -d "$fixtures/csreflect" ]; then apps+=(csreflect fsreflect); fi
             if [ -d "$fixtures/script" ]; then apps+=(script); fi
             if [ -d "$fixtures/pipelines" ]; then apps+=(pipelines); fi
             if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi

@@ -13,7 +13,7 @@ catchable exceptions, general-purpose .NET reflection and almost all of the base
 Memory you want back goes in an arena and is freed all at once.
 
 The SDK's experimental [Zero.Reflection](docs/how-to/libraries/use-reflection.md) lets C# and F#
-programs inspect and call members of types chosen at build time. It was added after SDK 0.26.0.
+programs inspect and call members of types chosen at build time. It requires SDK 0.27.0 or later.
 
 Documentation: <https://onurgumus.github.io/zero-csharp/>
 

@@ -75,11 +75,11 @@ Console.WriteLine(Environment.WorkingSet);
 
 It has something for most sections of the report: a `catch` (line 4), an array made in a loop
 (line 3), a reflection call (line 6) and a property zero mode doesn't have (line 7). The
-checker of SDK 0.26.0 reports this for it, and exits with code 1:
+checker of SDK 0.27.0 reports this for it, and exits with code 1:
 
 ```text
 Zero compatibility report for App.csproj (net10.0)
-1 source file checked with ZeroCSharp.Sdk/0.26.0
+1 source file checked with ZeroCSharp.Sdk/0.27.0
 
 Missing names or APIs (2)
   Program.cs(6,31): error CS1061: 'Type' does not contain a definition for

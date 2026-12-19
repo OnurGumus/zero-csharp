@@ -91,7 +91,7 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
 - **Freeing is `unsafe`**, and each `unsafe { }` block gets a `// SAFETY:` comment that says why
   nothing uses the memory afterwards.
 - **Ownership checks** use the library's `[Owned]`, `[Borrowed]` and `[BorrowedMut]` attributes
-  in builds after SDK 0.26.0. Use `[CheckOwnership]` on callers with unmarked signatures.
+  in SDK 0.27.0 and later. Use `[CheckOwnership]` on callers with unmarked signatures.
   A move leaves the storage in its original scope. Add `[NoEscape]` for scope lifetimes.
   Run DotNetProve 0.1.8 separately and inspect each verdict. A successful build alone
   gives no ownership guarantee. In the repository run `python3 scripts/prove/ownership/check.py`.
@@ -99,7 +99,7 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
   outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`,
   or `Catch.RunAsync` in async code, where C# `catch` doesn't run either.
 - **Reflection is opt-in.** Zero mode lacks `System.Reflection` and `Type.Name`. For member
-  lookup, check the project's SDK supports `ZeroReflection` (experimental, added after 0.26.0).
+  lookup, check the project's SDK supports `ZeroReflection` (experimental since 0.27.0).
   Set `<ZeroReflection>Automatic</ZeroReflection>` in the executable and import `Zero.Reflection`.
   The SDK supplies the assembly. No `ZeroCSharp.Reflection` package is needed.
   Call `Reflect.GetProperties<Order>()` or another direct query on a closed reference type.

@@ -44,7 +44,7 @@ dotnet new zerolib -lang F# -o Shapes
 The project file names the SDK in its first line, and otherwise looks like any F# project:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.26.0">
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

@@ -749,7 +749,7 @@ one you have, or let Playwright download its own.
 Install the C# and F# templates from NuGet and create a project in either language.
 
 ```sh
-dotnet new install ZeroCSharp.Templates::0.26.0
+dotnet new install ZeroCSharp.Templates::0.27.0
 dotnet new zerotodo -o Shopping
 dotnet new zerotodo -lang 'F#' -o Errands
 dotnet run --project Errands
@@ -767,7 +767,7 @@ the setup. From its root, build the packages under a version of your own. Use a 
 for each build, or NuGet reuses the packages it cached.
 
 ```sh
-ZERO_SDK_VERSION=0.26.0-test.local1 sdk/pack.sh
+ZERO_SDK_VERSION=0.27.0-test.local1 sdk/pack.sh
 ```
 
 Then install the template from the folder the packages went to, and make a folder whose

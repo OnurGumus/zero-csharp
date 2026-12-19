@@ -31,7 +31,7 @@ dotnet new zerolib -o Geometry
 The project file names the SDK and says it's a library:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.26.0">
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <Version>1.0.0</Version>
@@ -75,7 +75,7 @@ native code made from it is optimized is up to the program's build: not in Debug
 Reference the library's project:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.26.0">
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
