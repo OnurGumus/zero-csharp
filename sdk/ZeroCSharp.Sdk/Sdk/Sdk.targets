@@ -2153,7 +2153,7 @@
     Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. A program is checked against
     the summary of the zerocore its target builds with: each allocates and
     waits in its own places (malloc, pthread locks, fibers). A library
-    against all four at once, whatever its ZeroTarget: its code can end up in
+    against all five at once, whatever its ZeroTarget: its code can end up in
     a program for any of them, and a program checks only its own code, not
     a library's; but a native library (NativeLib=Shared), built for one
     target, against that target's. Not on .NET (_ZeroDotnet): its runtime
@@ -2162,15 +2162,25 @@
     stamp is named for the target. ZeroHandlersCheck=false turns it off.
   -->
   <PropertyGroup>
-    <_ZeroHandlerSummaries>$(ZeroSdkRoot)payload/no-alloc/desktop.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="$(_ZeroKnownTargets.Contains(';$(ZeroTarget);'))">$(ZeroSdkRoot)payload/no-alloc/desktop.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/no-alloc/llp64.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroSdkRoot)payload/no-alloc/c64.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
-    <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroSdkRoot)payload/no-alloc/wasm.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt;$(ZeroSdkRoot)payload/no-alloc/wasm.txt</_ZeroHandlerSummaries>
   </PropertyGroup>
+  <Target Name="ZeroHandlersSkipped" AfterTargets="CoreCompile"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true'">
+    <Message Importance="high" Condition="'$(_ZeroDotnet)' == 'true'"
+             Text="ZERO027 skipped for ZeroTarget=dotnet. The allocation and lock check requires zerocore." />
+    <Message Importance="high" Condition="'$(_ZeroDotnet)' != 'true' and '$(ZeroHandlersCheck)' == 'false'"
+             Text="ZERO027 skipped because ZeroHandlersCheck=false." />
+    <Message Importance="high" Condition="'$(_ZeroDotnet)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' == ''"
+             Text="ZERO027 skipped. The SDK has no summary for ZeroTarget=$(ZeroTarget)." />
+  </Target>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
-          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
-          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries)" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
+          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
     </ZeroFSharpNative>

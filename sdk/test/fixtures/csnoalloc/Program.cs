@@ -78,7 +78,7 @@ static class Program
     [NoAlloc]
     static int Allowed(int n)
     {
-        if (n < 0) throw new ArgumentOutOfRangeException(nameof(n));
+        if (n < 0) return 0;
         Span<int> scratch = stackalloc int[16];
         scratch[0] = n;
         s_samples[n & 63] = scratch[0];
@@ -112,15 +112,15 @@ static class Program
 
     [NoAlloc]
     static int ReadFrom(ISensor sensor) => sensor.Read(); // warns
-
-    [NoAlloc]
-    static void AddHistory()
-    {
-        foreach (int x in s_history) s_total += x; // warns
-    }
     // docs:end
 
     // docs:seen
+    [NoAlloc]
+    static void AddHistory()
+    {
+        foreach (int x in s_history) s_total += x;
+    }
+
     [NoAlloc]
     static int Doubled(int x) => Twice(x);
 
@@ -159,9 +159,9 @@ static class Program
     [NoAlloc]
     static void StepInList(ref ArenaList<Particle> particles)
     {
-        for (int i = 0; i < particles.Count; i++) // warns
+        for (int i = 0; i < particles.Count; i++)
         {
-            Particle p = particles.Get(i);
+            Particle p = particles.Get(i); // warns
             p.X += p.Dx;
             particles.Set(i, p);
         }
@@ -217,7 +217,8 @@ static class Program
     [NoAlloc]
     static nuint UsedOf(Arena arena) => arena.Used;
 
-    // And these get one:
+    // Calls with a first-use cost, indirect dispatch or a known allocation,
+    // and their checked alternatives.
     [NoAlloc]
     static int Formats(int n, Span<char> to)
         => n.TryFormat(to, out int written) ? written : 0; // warns
@@ -228,7 +229,11 @@ static class Program
 
     [NoAlloc]
     static bool StartsText(string s)
-        => s.StartsWith("ab", StringComparison.Ordinal); // warns
+        => s.StartsWith("ab", StringComparison.Ordinal);
+
+    [NoAlloc]
+    static bool StartsDynamic(string s, StringComparison mode)
+        => s.StartsWith("ab", mode); // warns
 
     [NoAlloc]
     static int FindsText(string s) => s.IndexOf("ab"); // warns
@@ -237,7 +242,7 @@ static class Program
     static void Sorts(Span<int> values) => values.Sort(); // warns
 
     [NoAlloc]
-    static int Searches(ReadOnlySpan<int> v) => v.BinarySearch(3); // warns
+    static int Searches(ReadOnlySpan<int> v) => v.BinarySearch(3);
 
     [NoAlloc]
     static int LooksUp(Dictionary<int, int> map)
@@ -264,7 +269,7 @@ static class Program
     static void AddsToScratch(ref ScratchList<int> list)
         => list.Add(1); // warns
 
-    // A delegate made beforehand doesn't help: Arena.Scratch calls it.
+    // Even with a cached delegate, the scratch arena can grow.
     static readonly ScratchFunc<int> s_inScratch =
         static (scoped ScratchScope scratch)
             => scratch.AllocSpan<int>(8).Length;
@@ -272,13 +277,13 @@ static class Program
     [NoAlloc]
     static int InScratchMadeBefore() => Arena.Scratch(s_inScratch); // warns
 
-    // The generic comparisons reach a comparer, even for int.
+    // The actual comparison is Int32.Equals.
     [NoAlloc]
-    static int FindsInInts(ReadOnlySpan<int> a) => a.IndexOf(3); // warns
+    static int FindsInInts(ReadOnlySpan<int> a) => a.IndexOf(3);
 
     [NoAlloc]
     static bool SameInts(ReadOnlySpan<int> a, ReadOnlySpan<int> b)
-        => a.SequenceEqual(b); // warns
+        => a.SequenceEqual(b);
 
     // Printing an int passes. These overloads warn.
     [NoAlloc]
@@ -341,6 +346,91 @@ static class Program
         unsafe { objects = arena.OpenObjectScope(); } // warns
         objects.Dispose();
     }
+
+    // docs:accepted
+    [NoAlloc, HandlerSafe("Only Seven is passed here", "ISensor.Read")]
+    static int ReadSeven(ISensor sensor) => sensor.Read();
+    // docs:end
+
+    [NoAlloc, HandlerSafe("Only Seven is passed here", "ISensor.Read")]
+    static int AlsoInvokes(ISensor sensor)
+    {
+        int n = sensor.Read();
+        return s_scale(n); // warns
+    }
+
+    [NoAlloc, HandlerSafe(" ", "ISensor.Read")]
+    static int MissingReason(ISensor sensor) => sensor.Read(); // warns
+
+    [NoAlloc, HandlerSafe("Only Seven is passed here", "ISensor.Read")]
+    static int[] AlsoAllocates(ISensor sensor)
+    {
+        int n = sensor.Read();
+        return new int[n]; // warns
+    }
+
+    [NoAlloc]
+    static int FormatsThenReads(ISensor sensor, int n)
+    {
+        string text = n.ToString(); // warns
+        return text.Length + sensor.Read(); // warns
+    }
+
+    static int ReadHelper(ISensor sensor) => sensor.Read();
+
+    [NoAlloc]
+    static int FormatsThenCallsHelper(ISensor sensor, int n)
+    {
+        string text = n.ToString(); // warns
+        return text.Length + ReadHelper(sensor); // warns
+    }
+
+    [NoAlloc]
+    static object ReadsAndBoxes(ISensor sensor)
+    {
+        int n = sensor.Read(); // warns
+        return n; // warns
+    }
+
+    [NoAlloc, HandlerSafe("No culture is installed", "Int32.TryParse")]
+    static bool ParseInvariant(ReadOnlySpan<char> text) => int.TryParse(text, out _);
+
+    [NoLock, HandlerSafe("Cannot accept a known wait", "Fiber.Sleep")]
+    static void StillWaits() => Fiber.Sleep(1); // warns
+
+    [NoAlloc]
+    static void DisposeUnknown<T>(T item) where T : IDisposable
+        => item.Dispose(); // warns
+
+    [NoAlloc]
+    static int Captures(int[] data, int limit)
+        => data.AsQuery().Where(x => x > limit).Count(); // warns
+
+    [NoAlloc, NoLock]
+    static object Both()
+    {
+        s_count++;
+        object value = s_count; // warns
+        lock (s_gate) s_count++; // warns
+        return value;
+    }
+
+    [NoAlloc, HandlerSafe("The thread record exists", "ArenaList.Get")]
+    static int WarmList(ref ArenaList<int> list) => list.Get(0);
+
+    [NoAlloc, HandlerSafe("The comparer is ready", "MemoryExtensions.Sort")]
+    static void WarmSort(Span<int> data) => data.Sort();
+
+    [NoAlloc, HandlerSafe("This still grows", "List.Add")]
+    static void StillGrows() => s_history.Add(1); // warns
+
+    [NoAlloc]
+    static void CustomSort(Span<int> data, Comparison<int> compare)
+        => data.Sort(compare); // warns
+
+    [NoAlloc]
+    static bool GenericSearch<T>(ReadOnlySpan<T> data, T item)
+        where T : IEquatable<T> => data.IndexOf(item) >= 0; // warns
 
     sealed class Seven : ISensor { public int Read() => 7; }
 
