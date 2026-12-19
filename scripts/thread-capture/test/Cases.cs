@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 sealed class Holder
 {
     public ArenaList<int> List;
+    public Task[] Tasks = { Task.CompletedTask };
     public object Gate = new object();
     public SemaphoreSlim Semaphore = new SemaphoreSlim(1, 1);
 }
@@ -161,7 +162,324 @@ public sealed class Cases
         list.Add(2);
     }
 
+    public static void BeforeWaitAll()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        ArenaList<int> other = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }),
+                         Task.RunOnThread(() => { other.Add(1); }) };
+        list.Add(2);
+        Task.WaitAll(tasks);
+        other.Add(2);
+    }
+
+    public static void BeforeWhenAllWait()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task all = Task.WhenAll(t);
+        list.Add(2);
+        all.Wait();
+    }
+
+    public static void WhenAllSnapshot()
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { first.Add(1); }) };
+        Task all = Task.WhenAll(tasks);
+        tasks[0] = Task.RunOnThread(() => { second.Add(1); });
+        all.Wait();
+        first.Add(2);
+        second.Add(2); // only the second thread may still be running
+        Task.WaitAll(tasks);
+    }
+
+    public static void WaitAllReplaced(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        if (replace)
+            tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitForOneElement()
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { first.Add(1); }),
+                         Task.RunOnThread(() => { second.Add(1); }) };
+        tasks[0].Wait();
+        first.Add(2);
+        second.Add(2);
+        Task.WaitAll(tasks);
+    }
+
+    public static void WhenAllReplaced(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task all = Task.WhenAll(t);
+        if (replace)
+            all = Task.CompletedTask;
+        all.Wait();
+        list.Add(2);
+    }
+
+    public static void WaitAllOtherParameter(Task[] tasks, Task[] other)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(other);
+        list.Add(2);
+        Task.WaitAll(tasks);
+    }
+
+    public static void WaitOneEitherSlot(bool left)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { Task.CompletedTask, Task.CompletedTask };
+        if (left)
+            tasks[0] = t;
+        else
+            tasks[1] = t;
+        tasks[0].Wait();
+        list.Add(2);
+    }
+
+    public static void WaitAllAfterRefWrite()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ref Task slot = ref tasks[0];
+        slot = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    static void Replace(Task[] tasks) => tasks[0] = Task.CompletedTask;
+    static void Replace(ref Task task) => task = Task.CompletedTask;
+
+    public static void WaitAllAfterHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        Replace(tasks);
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitAllAfterRefHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        Replace(ref tasks[0]);
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitAllAfterMergedRef(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] other = { Task.RunOnThread(() => { second.Add(1); }) };
+        ref Task slot = ref (flag ? ref tasks[0] : ref other[0]);
+        slot = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        Task.WaitAll(other);
+        list.Add(2);
+        second.Add(2);
+    }
+
+    public static void WaitAllAfterConditionalHelper(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] other = { Task.RunOnThread(() => { second.Add(1); }) };
+        Replace(flag ? tasks : other);
+        Task.WaitAll(tasks);
+        Task.WaitAll(other);
+        list.Add(2);
+        second.Add(2);
+    }
+
+    static void Reassign(ref Task[] tasks) => tasks = new[] { Task.CompletedTask };
+
+    public static void WaitAllAfterReassignment()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.CompletedTask };
+        Task[] alias = tasks;
+        Reassign(ref tasks);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(alias);
+        list.Add(2);
+    }
+
+    public static void WaitAllAfterPossibleOverwrite(bool left)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { Task.CompletedTask, Task.CompletedTask };
+        if (left)
+            tasks[0] = t;
+        else
+            tasks[1] = t;
+        tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void ConditionalArrayReassignment(bool flag)
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { first.Add(1); }) };
+        Task[] other = { Task.RunOnThread(() => { second.Add(1); }) };
+        Reassign(ref (flag ? ref tasks : ref other));
+        Task.WaitAll(tasks);
+        Task.WaitAll(other);
+        first.Add(2);
+        second.Add(2);
+    }
+
+    public static void ParameterOverwrite(Task[] tasks, Task[] other)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        other[0] = Task.CompletedTask; // tasks and other may be the same array
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void ParameterHelper(Task[] tasks, Task[] other)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Replace(other);
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void FieldArrayReassignment()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var holder = new Holder();
+        Task[] old = holder.Tasks;
+        Reassign(ref holder.Tasks);
+        holder.Tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(old);
+        list.Add(2);
+    }
+
+    public static void OptionalBackup(bool copy)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { t, Task.CompletedTask };
+        if (copy)
+            tasks[1] = t;
+        tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    // These fields may refer to the same caller-provided array.
+    public Task[] Tasks = { Task.CompletedTask };
+    public Task[] Other = { Task.CompletedTask };
+
+    public void AliasedFields()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Other[0] = Task.CompletedTask;
+        Task.WaitAll(Tasks);
+        list.Add(2);
+    }
+
+    public static void ConditionalHolderWrite(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var first = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        var second = new Holder();
+        (flag ? second : first).Tasks[0] = Task.CompletedTask;
+        Task.WaitAll(first.Tasks);
+        list.Add(2);
+    }
+
+    public static void ConditionalHolderReplace(bool flag)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var first = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        var second = new Holder();
+        (flag ? second : first).Tasks = new[] { Task.CompletedTask };
+        Task.WaitAll(first.Tasks);
+        list.Add(2);
+    }
+
+    static void Replace(Holder holder) => holder.Tasks[0] = Task.CompletedTask;
+
+    public static void HolderHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var holder = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        Replace(holder);
+        Task.WaitAll(holder.Tasks);
+        list.Add(2);
+    }
+
+    public static void RefBeforeAssignment()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = null!;
+        ref Task[] slot = ref tasks;
+        tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) };
+        slot = new[] { Task.CompletedTask };
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public void PendingAggregate(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        _pending = Task.WhenAll(t);
+        if (replace)
+            _pending = Task.CompletedTask;
+        _pending.Wait();
+        list.Add(2);
+    }
+
     // ---- RunOnThread: fine ----
+
+    public void WaitForAggregateField()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        var holder = new Holder { Tasks = new[] { Task.RunOnThread(() => { list.Add(1); }) } };
+        _pending = Task.WhenAll(holder.Tasks);
+        Replace(holder);
+        _pending.Wait();
+        list.Add(2);
+    }
+
+    public static void GuaranteedBackup(bool left)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { t, Task.CompletedTask, Task.CompletedTask };
+        if (left)
+            tasks[1] = t;
+        else
+            tasks[2] = t;
+        tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
 
     public static void LockedOnBothSides()
     {
@@ -198,6 +516,106 @@ public sealed class Cases
         ArenaList<int> list = ArenaList<int>.Create(s_arena);
         Task a = Task.RunOnThread(() => { list.Add(1); });
         Task.WaitAll(a);
+        list.Add(2);
+    }
+
+    public static void WaitAllParameter(Task[] tasks)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitAlias(bool flag, Task[] tasks)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] alias = tasks;
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(flag ? tasks : alias);
+        list.Add(2);
+    }
+
+    public static void WhenAllBeforeHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        Task all = Task.WhenAll(tasks);
+        Replace(tasks);
+        all.Wait();
+        list.Add(2);
+    }
+
+    public static void WaitRefElement()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ref Task slot = ref tasks[0];
+        slot.Wait();
+        list.Add(2);
+    }
+
+    public static void WhenAllParameter(Task[] tasks)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] alias = tasks;
+        alias[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WhenAll(tasks).Wait();
+        list.Add(2);
+    }
+
+    public static void WaitAllEitherSlot(bool left)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task[] tasks = { Task.CompletedTask, Task.CompletedTask, Task.CompletedTask };
+        if (left)
+            tasks[0] = t;
+        else
+            tasks[1] = t;
+        tasks[2] = Task.CompletedTask; // neither branch stored t here
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WhenAllMaybeStarted(bool start)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        ArenaList<int> other = ArenaList<int>.Create(s_arena);
+        Task unrelated = Task.RunOnThread(() => { other.Add(1); });
+        Task all = Task.CompletedTask;
+        if (start)
+            all = Task.WhenAll(Task.RunOnThread(() => { list.Add(1); }));
+        all.Wait();
+        list.Add(2);
+        unrelated.Wait();
+    }
+
+    public static async Task AwaitsWhenAll()
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task a = Task.RunOnThread(() => { first.Add(1); });
+        Task b = Task.RunOnThread(() => { second.Add(1); });
+        Task all = Task.WhenAll(a, b);
+        await all;
+        first.Add(2);
+        second.Add(2);
+    }
+
+    public static void WhenAllResult()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task<int> t = Task.RunOnThread(() => { list.Add(1); return 1; });
+        int[] results = Task.WhenAll(t).Result;
+        list.Add(results[0]);
+    }
+
+    public static void WaitAllNested()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(Task.WhenAll(t));
         list.Add(2);
     }
 
