@@ -374,6 +374,9 @@
        and Directory.Build.targets, a ZeroTarget other than the host's is chosen. -->
   <PropertyGroup>
     <DefineConstants Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(DefineConstants);UEFI</DefineConstants>
+    <_ZeroRunRid>$(ZeroTarget.Replace('linux-musl-', 'linux-'))</_ZeroRunRid>
+    <_ZeroMusl Condition="'$(ZeroTarget)' == 'linux-musl-x64' or '$(ZeroTarget)' == 'linux-musl-arm64'">true</_ZeroMusl>
+    <_ZeroLinux Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(_ZeroMusl)' == 'true'">true</_ZeroLinux>
     <ZeroTargetFolder Condition="'$(ZeroTargetChosen)' == 'true' or '$(ZeroTarget)' != '$(ZeroHostRid)'">$(ZeroTarget)/</ZeroTargetFolder>
     <!-- The targets bflat doesn't compile for: it makes IL, NativeAOT-LLVM
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
@@ -387,9 +390,9 @@
          native libraries, where their fault handler would replace the host
          process's own. Neither for the small machines (C64, X16,
          microcontrollers), where DebugChecks takes 2 to 3 KB. -->
-    <ZeroDebugChecks Condition="'$(ZeroDebugChecks)' == '' and '$(Configuration)' == 'Debug' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64' or '$(_ZeroDotnet)' == 'true')">true</ZeroDebugChecks>
+    <ZeroDebugChecks Condition="'$(ZeroDebugChecks)' == '' and '$(Configuration)' == 'Debug' and ('$(_ZeroLinux)' == 'true' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64' or '$(_ZeroDotnet)' == 'true')">true</ZeroDebugChecks>
     <ZeroDebugChecks Condition="'$(ZeroDebugChecks)' == ''">false</ZeroDebugChecks>
-    <ZeroGuardPages Condition="'$(ZeroGuardPages)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64')">true</ZeroGuardPages>
+    <ZeroGuardPages Condition="'$(ZeroGuardPages)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and ('$(_ZeroLinux)' == 'true' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64')">true</ZeroGuardPages>
     <ZeroGuardPages Condition="'$(ZeroGuardPages)' == ''">false</ZeroGuardPages>
     <!-- ZeroLeakReport (Sdk.props): on in Debug builds of programs for
          arm64 Linux, macOS, the iOS simulator and Android, where the stack
@@ -399,7 +402,7 @@
          walk follows frame records too but hasn't been timed. Not for native libraries (no
          Main to return), not on .NET (lib's arenas there aren't listed
          yet), not for UEFI or the small machines (no stack walk). -->
-    <ZeroLeakReport Condition="'$(ZeroLeakReport)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroDotnet)' != 'true' and ('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64')">true</ZeroLeakReport>
+    <ZeroLeakReport Condition="'$(ZeroLeakReport)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroDotnet)' != 'true' and ('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'linux-musl-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64')">true</ZeroLeakReport>
     <ZeroLeakReport Condition="'$(ZeroLeakReport)' == ''">false</ZeroLeakReport>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
@@ -409,19 +412,20 @@
     <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->
-    <_ZeroKnownTargets>;linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4;</_ZeroKnownTargets>
+    <_ZeroKnownTargets>;linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4;</_ZeroKnownTargets>
     <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'wasm' or '$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
     <!-- Apple's platforms: bflat compiles a Mach-O object (as macOS), and the
          package's ld64.lld links it. The iOS simulator runs the same arm64
          code; its object is marked as built for it first (ZeroNativeBuild). -->
     <_ZeroApple Condition="'$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64'">true</_ZeroApple>
+    <_ZeroSeparateLink Condition="'$(_ZeroApple)' == 'true' or '$(_ZeroMusl)' == 'true'">true</_ZeroSeparateLink>
     <!-- Windows, x64 or arm64: the same linker flags, file names and win/
          objects (built for each); only the architecture differs. -->
     <_ZeroWindows Condition="'$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64'">true</_ZeroWindows>
     <_ZeroWindowsMachine>x64</_ZeroWindowsMachine>
     <!-- The targets whose failing programs print a trace (zerocore's
          ZeroBacktrace finds frames), which a link map names. -->
-    <_ZeroTraceTarget Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'android-arm64' or '$(_ZeroApple)' == 'true' or '$(_ZeroWindows)' == 'true'">true</_ZeroTraceTarget>
+    <_ZeroTraceTarget Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'linux-musl-arm64' or '$(ZeroTarget)' == 'android-arm64' or '$(_ZeroApple)' == 'true' or '$(_ZeroWindows)' == 'true'">true</_ZeroTraceTarget>
     <_ZeroWindowsMachine Condition="'$(ZeroTarget)' == 'win-arm64'">arm64</_ZeroWindowsMachine>
     <!-- bflat build defines the OS and architecture. Its build-il
          command defines only BFLAT unless we supply the other symbols. -->
@@ -536,6 +540,9 @@
     </PropertyGroup>
     <Delete Files="$(ZeroBflatOutput);$(ZeroNativeObject)" Condition="'$(_ZeroComptimeOk)' == 'false'" />
     <Error Condition="'$(_ZeroComptimeOk)' == 'false'" Text="Types marked [Comptime] still have static constructors (ZERO017 above)." />
+    <!-- bflat's Linux link selects glibc. For musl it emits an object and
+         the SDK links the executable, before trimming and the F# copy. -->
+    <Exec Condition="'$(_ZeroMusl)' == 'true'" Command="&quot;$(ZeroLldExe)&quot; -flavor gnu @&quot;$(ZeroLinkArgsFile)&quot;" />
     <!-- A program elf-trim refuses is deleted, so the next build doesn't
          find it up to date and ship it untrimmed. -->
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) elf-trim &quot;$(ZeroBflatOutput)&quot;" Condition="'$(_ZeroTrimElf)' == 'true'"
@@ -1259,6 +1266,7 @@
     <PropertyGroup>
       <_ZeroLinkNow>%(_ZeroLinkName.Identity)</_ZeroLinkNow>
       <_ZeroLinkFiles>lib$(_ZeroLinkNow).so</_ZeroLinkFiles>
+      <_ZeroLinkFiles Condition="'$(_ZeroMusl)' == 'true'">lib$(_ZeroLinkNow).a</_ZeroLinkFiles>
       <_ZeroLinkFiles Condition="'$(_ZeroApple)' == 'true'">lib$(_ZeroLinkNow).tbd or lib$(_ZeroLinkNow).dylib</_ZeroLinkFiles>
       <_ZeroLinkFiles Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(_ZeroLinkNow).lib</_ZeroLinkFiles>
     </PropertyGroup>
@@ -1293,6 +1301,8 @@
            to its import library), copied next to the program. -->
       <ZeroRuntimeFile Include="@(ZeroResolvedLinkLibrary->'%(RuntimeFile)')" Condition="'%(ZeroResolvedLinkLibrary.RuntimeFile)' != ''" KeepDuplicates="false" />
     </ItemGroup>
+    <Error Code="ZERO010" Condition="'$(_ZeroMusl)' == 'true' and '@(ZeroResolvedLinkLibrary)' != '' and '%(ZeroResolvedLinkLibrary.Extension)' != '.a'"
+           Text="$(ZeroTarget) requires a static .a archive for ZeroLinkLibrary '%(ZeroResolvedLinkLibrary.Identity)'." />
     <Error Code="ZERO010" Condition="'@(ZeroRuntimeFile)' != '' and !Exists('%(ZeroRuntimeFile.FullPath)')"
            Text="The run-time file '%(ZeroRuntimeFile.Identity)' (RuntimeFile of a ZeroLinkLibrary) doesn't exist." />
   </Target>
@@ -1424,14 +1434,14 @@
       <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
-      <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
+      <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroLinux)' == 'true'">true</_ZeroTrimElf>
       <!-- The unwind tables go without either diagnostic trace
            (StackTraceSupport or ZeroAllocationReport), and on linux-arm64
            with them too (its traces follow frame records), but not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and (('$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true') or '$(ZeroTarget)' == 'linux-arm64') and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and (('$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true') or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'linux-musl-arm64') and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -1454,8 +1464,8 @@
            file can't carry a quote, so a path with a space would split: the
            map's path from the project's folder (the linker's working
            directory), and no map if that still has a space (the trace keeps
-           its offsets). ld64, which the SDK runs itself, gets the full path. -->
-      <_ZeroTraceMapArg Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroApple)' != 'true'">$([System.String]::Copy('$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '$(_ZeroTraceMapPath)'))').Replace('\', '/'))</_ZeroTraceMapArg>
+           its offsets). When the SDK runs lld itself it gets the full path. -->
+      <_ZeroTraceMapArg Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroSeparateLink)' != 'true'">$([System.String]::Copy('$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '$(_ZeroTraceMapPath)'))').Replace('\', '/'))</_ZeroTraceMapArg>
       <ZeroTraceMap Condition="$(_ZeroTraceMapArg.Contains(' '))"></ZeroTraceMap>
       <_ZeroTraceMapPath Condition="'$(ZeroTraceMap)' == ''"></_ZeroTraceMapPath>
       <!-- ZeroGpu: the kernels' bitcode, AIR, metallib and objects, in obj/. -->
@@ -1512,16 +1522,15 @@
       <_ZeroMacLoops Condition="'$(_ZeroReflectionEnabled)' == 'true'">false</_ZeroMacLoops>
       <!-- The name bflat gives the assembly it compiles (its output file's), for the [Comptime] check. -->
       <_ZeroComptimeAssemblyName>$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBflatOutput)'))</_ZeroComptimeAssemblyName>
-      <_ZeroComptimeAssemblyName Condition="'$(_ZeroApple)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroNativeObject)'))</_ZeroComptimeAssemblyName>
+      <_ZeroComptimeAssemblyName Condition="'$(_ZeroSeparateLink)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroNativeObject)'))</_ZeroComptimeAssemblyName>
       <_ZeroComptimeAssemblyName Condition="'$(_ZeroBitcodeTarget)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))</_ZeroComptimeAssemblyName>
       <_ZeroComptimeAssemblyName Condition="'$(ZeroLanguage)' == 'FSharp'">$(AssemblyName)</_ZeroComptimeAssemblyName>
       <ZeroLinkArgsFile>$(IntermediateOutputPath)zero-link.$(ZeroTarget).args</ZeroLinkArgsFile>
       <!-- The macOS program's debug information stays in bflat's object (the
            program only points at it), so a missing object is a reason to rebuild. -->
       <ZeroDebugObject Condition="'$(_ZeroApple)' == 'true'">$(ZeroNativeObject)</ZeroDebugObject>
-      <!-- ld64.lld's command line is an input too (ZeroStripSymbols changes
-           it), on macOS only: elsewhere the file isn't written. -->
-      <ZeroLinkArgsInput Condition="'$(_ZeroApple)' == 'true'">$(ZeroLinkArgsFile)</ZeroLinkArgsInput>
+      <!-- A change to the link arguments alone must also rebuild the program. -->
+      <ZeroLinkArgsInput Condition="'$(_ZeroSeparateLink)' == 'true'">$(ZeroLinkArgsFile)</ZeroLinkArgsInput>
       <!-- The zerocore bflat compiles against: ref/'s, or on Windows and UEFI
            the one built with -d LLP64, where C's long (CLong) is 32 bits. -->
       <_ZeroNativeCoreLib>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroNativeCoreLib>
@@ -1598,8 +1607,8 @@
       <_ZeroReflectArg Include="@(_ZeroArg)" Condition="'$(_ZeroReflectEntry)' != '' and '%(_ZeroArg.Identity)' != '--stdlib:none --no-reflection'" />
       <_ZeroDllImport Include="libc;libm.so.6;$(ZeroDllImports);@(ZeroResolvedLinkLibrary->'%(DllImport)')" KeepDuplicates="false" />
       <_ZeroArg Include="@(_ZeroDllImport->'-i %(Identity)', ' ')" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
-      <!-- C libraries (ZeroLinkLibrary), where bflat links; macOS's go to ld64.lld below. -->
-      <_ZeroArg Include="@(ZeroResolvedLinkLibrary->'--ldflags &quot;%(FullPath)&quot;', ' ')" Condition="'$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true' and '@(ZeroResolvedLinkLibrary)' != ''" />
+      <!-- C libraries (ZeroLinkLibrary), where bflat links. Apple and musl use lld below. -->
+      <_ZeroArg Include="@(ZeroResolvedLinkLibrary->'--ldflags &quot;%(FullPath)&quot;', ' ')" Condition="'$(_ZeroSeparateLink)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true' and '@(ZeroResolvedLinkLibrary)' != ''" />
       <!-- Linux: bflat links against its own C library, older than the one a
            system library was built with (SDL built on Ubuntu 24.04 calls
            pthread_create@GLIBC_2.34). lld would check the library's own
@@ -1609,12 +1618,13 @@
       <!-- bflat's default operating system is the host's: named, so a Windows
            host builds Linux programs too. -->
       <_ZeroArg Include="--os linux" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64'" />
+      <_ZeroArg Include="--os linux -c" Condition="'$(_ZeroMusl)' == 'true'" />
       <_ZeroArg Include="--os macos -c" Condition="'$(_ZeroApple)' == 'true'" />
       <_ZeroArg Include="--feature Zero.Platform.Windows=true" Condition="'$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.Platform.Windows=false" Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'" />
       <_ZeroArg Include="--target Shared" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroNativeLibrary)' == 'true'" />
-      <_ZeroArg Include="--arch x64" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'" />
-      <_ZeroArg Include="--arch arm64" Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-arm64' or '$(_ZeroApple)' == 'true'" />
+      <_ZeroArg Include="--arch x64" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-musl-x64' or '$(ZeroTarget)' == 'win-x64'" />
+      <_ZeroArg Include="--arch arm64" Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'linux-musl-arm64' or '$(ZeroTarget)' == 'win-arm64' or '$(_ZeroApple)' == 'true'" />
       <_ZeroArg Include="--ldflags &quot;$(ZeroNativeDir)zerocore.o&quot; --ldflags &quot;-z nostart-stop-gc&quot;" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64'" />
       <_ZeroArg Include="--ldflags &quot;-z max-page-size=4096&quot;" Condition="'$(ZeroTarget)' == 'linux-arm64'" />
       <!-- Android (arm64): a command-line program, the kind adb shell runs, linked
@@ -1659,35 +1669,64 @@
            which only tools that take a program apart read; zero-bitcode
            elf-trim then cuts the space lld leaves for them (ZeroNativeBuild).
            A native library keeps them: linkers read its symbols through them. -->
-      <_ZeroArg Include="--ldflags &quot;-z nosectionheader&quot;" Condition="'$(_ZeroTrimElf)' == 'true'" />
+      <_ZeroArg Include="--ldflags &quot;-z nosectionheader&quot;" Condition="'$(_ZeroMusl)' != 'true' and '$(_ZeroTrimElf)' == 'true'" />
       <!-- Without the crash trace nothing reads the unwind tables, 15 to 20%
            of a program (Sdk/no-unwind-tables.ld; _ZeroNoUnwindTables). -->
-      <_ZeroArg Include="--ldflags -T --ldflags &quot;$(MSBuildThisFileDirectory)no-unwind-tables.ld&quot;" Condition="'$(_ZeroNoUnwindTables)' == 'true'" />
+      <_ZeroArg Include="--ldflags -T --ldflags &quot;$(MSBuildThisFileDirectory)no-unwind-tables.ld&quot;" Condition="'$(_ZeroMusl)' != 'true' and '$(_ZeroNoUnwindTables)' == 'true'" />
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
       <_ZeroArg Include="--feature Zero.VariantDispatch=false" Condition="'$(ZeroVariantDispatch)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->
-      <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="'$(StackTraceSupport)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <!-- x64 needs backtrace(), which musl lacks. Avoid an unused trace
+           buffer in every exception. arm64 walks its own frame records. -->
+      <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="('$(StackTraceSupport)' != 'true' or '$(ZeroTarget)' == 'linux-musl-x64') and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Opt-in heap diagnostics; independent of the failing-program trace. -->
       <_ZeroArg Include="--feature Zero.Diagnostics.AllocationReport=true" Condition="'$(ZeroAllocationReport)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
-      <_ZeroArg Include="--ldflags -Map=$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroApple)' != 'true'" />
+      <_ZeroArg Include="--ldflags -Map=$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroSeparateLink)' != 'true'" />
       <_ZeroArg Include="--ldflags /map:$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.GuardPages=true" Condition="'$(ZeroGuardPages)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.LeakReport=true" Condition="'$(ZeroLeakReport)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- The project's own C and assembly (ZeroNativeObjects): their switches
-           on, and their objects linked, by bflat or (Apple's) ld64.lld below. -->
+           on, and their objects linked by bflat or lld below. -->
       <_ZeroArg Include="$(_ZeroBflatNativeFeatures)" Condition="'$(_ZeroBflatNativeFeatures)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
-      <_ZeroArg Include="@(ZeroNativeOwnObject->'--ldflags &quot;%(FullPath)&quot;', ' ')" Condition="'@(ZeroNativeOwnObject)' != '' and '$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="@(ZeroNativeOwnObject->'--ldflags &quot;%(FullPath)&quot;', ' ')" Condition="'@(ZeroNativeOwnObject)' != '' and '$(_ZeroSeparateLink)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- For the [Comptime] check (ZeroNativeBuild): the methods compiled into
            the program, and ILC saying why it couldn't run a static
            constructor while compiling, which it tries only when optimizing. -->
       <_ZeroArg Include="--map &quot;$(ZeroComptimeMap)&quot;" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--verbose" Condition="'$(_ZeroBitcodeTarget)' != 'true' and '$(ZeroOptimizeFor)' != 'None'" />
-      <_ZeroArg Include="-o &quot;$(ZeroBflatOutput)&quot;" Condition="'$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
-      <_ZeroArg Include="-o &quot;$(ZeroNativeObject)&quot;" Condition="'$(_ZeroApple)' == 'true'" />
+      <_ZeroArg Include="-o &quot;$(ZeroBflatOutput)&quot;" Condition="'$(_ZeroSeparateLink)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="-o &quot;$(ZeroNativeObject)&quot;" Condition="'$(_ZeroSeparateLink)' == 'true'" />
+    </ItemGroup>
+    <!-- Keep the musl crt files and libc together even when the project
+         supplies its own. The compiler runtime and Zero shims stay ours. -->
+    <PropertyGroup Condition="'$(_ZeroMusl)' == 'true'">
+      <_ZeroMuslDir>$(ZeroNativeDir)</_ZeroMuslDir>
+      <_ZeroMuslDir Condition="'$(ZeroMuslDir)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(ZeroMuslDir)'))</_ZeroMuslDir>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ZeroMusl)' == 'true'">
+      <_ZeroMuslLib Include="$(_ZeroMuslDir)crt1.o;$(_ZeroMuslDir)crti.o;$(_ZeroMuslDir)libc.a;$(_ZeroMuslDir)crtn.o" />
+      <ZeroNativeInput Include="@(_ZeroMuslLib)" />
+      <_ZeroMuslInput Include="$(_ZeroMuslDir)crt1.o;$(_ZeroMuslDir)crti.o;$(ZeroNativeDir)crtbegin.o" />
+      <_ZeroMuslInput Include="$(ZeroNativeObject);$(ZeroNativeDir)zerocore.o;$(ZeroNativeDir)runtime.o" />
+      <_ZeroMuslInput Include="@(ZeroNativeOwnObject);@(ZeroResolvedLinkLibrary)" />
+      <_ZeroMuslInput Include="$(_ZeroMuslDir)libc.a;$(ZeroNativeDir)builtins.a;$(ZeroNativeDir)crtend.o;$(_ZeroMuslDir)crtn.o" />
+      <_ZeroMuslInput>
+        <Forward>$([System.String]::Copy('%(FullPath)').Replace('\', '/'))</Forward>
+      </_ZeroMuslInput>
+      <_ZeroLinkArg Include="-static -z max-page-size=4096 -z nostart-stop-gc --gc-sections --defsym=main=__managed__Main" />
+      <_ZeroLinkArg Include="--strip-all -z nosectionheader" Condition="'$(_ZeroTrimElf)' == 'true'" />
+      <_ZeroLinkArg Include="-T &quot;$([System.String]::Copy('$(MSBuildThisFileDirectory)no-unwind-tables.ld').Replace('\', '/'))&quot;" Condition="'$(_ZeroNoUnwindTables)' == 'true'" />
+      <_ZeroLinkArg Include="-Map=&quot;$(_ZeroTraceMapPath)&quot;" Condition="'$(ZeroTraceMap)' != ''" />
+      <_ZeroLinkArg Include="@(_ZeroMuslInput->'&quot;%(Forward)&quot;')" />
+      <_ZeroLinkArg Include="-o &quot;$([System.String]::Copy('$([System.IO.Path]::GetFullPath('$(ZeroBflatOutput)'))').Replace('\', '/'))&quot;" />
+    </ItemGroup>
+    <Error Condition="'$(_ZeroMusl)' == 'true' and !Exists('%(_ZeroMuslLib.FullPath)')"
+           Text="Missing '%(_ZeroMuslLib.FullPath)'. ZeroMuslDir must contain crt1.o, crti.o, libc.a and crtn.o for $(ZeroTarget)." />
+    <ItemGroup Condition="'$(_ZeroApple)' == 'true'">
       <!-- ld64.lld (macOS 12 or newer, arm64: what bflat's objects ask for). zerocore's module list comes
            from the payload's objects (mac/start.c or mac/library.c, mac-arm64.S). Chained
            fixups: the classic lazy binding needs dyld_stub_binder's library.
@@ -1779,7 +1818,7 @@
     </ItemGroup>
     <WriteLinesToFile File="$(ZeroNativeArgsFile)" Lines="$(ZeroNativeArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(ZeroLinkArgsFile)" Lines="$([MSBuild]::Escape('$(ZeroLinkArgs)'))" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Condition="'$(_ZeroApple)' == 'true'" />
+                      Condition="'$(_ZeroSeparateLink)' == 'true'" />
     <!-- This build's program and command line, and the other targets' ones
          already there: IncrementalClean removes what earlier builds wrote and
          this one doesn't list, so programs for several targets stay. -->
@@ -1789,7 +1828,7 @@
       <!-- bflat's own copy of the program, and the F# entry wrapper. -->
       <FileWrites Include="$(ZeroBflatOutput);$([System.IO.Path]::ChangeExtension('$(ZeroBflatOutput)', '.pdb'))" Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(_ZeroApple)' != 'true'" />
       <FileWrites Include="$(ZeroFSharpEntrySource)" Condition="'$(ZeroLanguage)' == 'FSharp'" />
-      <FileWrites Include="$(ZeroNativeObject);$(ZeroLinkArgsFile)" Condition="'$(_ZeroApple)' == 'true'" />
+      <FileWrites Include="$(ZeroNativeObject);$(ZeroLinkArgsFile)" Condition="'$(_ZeroSeparateLink)' == 'true'" />
       <FileWrites Include="$([System.IO.Path]::ChangeExtension('$(ZeroNativeObject)', '.txt'))" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroNativeLibrary)' == 'true'" />
       <FileWrites Include="@(ZeroNativeFile)" Condition="Exists('%(FullPath)')" />
     </ItemGroup>
@@ -1798,7 +1837,7 @@
   <!-- Every target's program and command line that a build may have made. -->
   <Target Name="ZeroNativeFiles">
     <ItemGroup>
-      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4" />
+      <_ZeroAnyTarget Include="linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4" />
       <ZeroNativeFile Include="$(OutDir)$(AssemblyName);$(OutDir)$(AssemblyName).exe" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName)')" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName).exe')" />
@@ -1821,7 +1860,7 @@
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(IntermediateOutputPath)%(Identity)/native.deps')" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)*/options;$(IntermediateOutputPath)*/link.args" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)*/native/own-*;$(IntermediateOutputPath)*/native/objects;$(IntermediateOutputPath)*/native/options" />
-      <!-- macOS: bflat's objects (the programs' debug information) and exports
+      <!-- Apple and musl: bflat's objects (the programs' debug information) and exports
            lists, and the linker's command lines. -->
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native.*.o;$(IntermediateOutputPath)zero-native.*.txt;$(IntermediateOutputPath)zero-link.*.args" />
       <!-- Windows: the linker's PDB next to the program or library. -->
@@ -1846,7 +1885,7 @@
   </Target>
 
   <!-- dotnet run runs the native program, when it's for this machine. -->
-  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != ''">
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(_ZeroRunRid)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != ''">
     <RunCommand>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)$(ZeroTargetFolder)', '$(AssemblyName)'))</RunCommand>
     <RunCommand Condition="'$(_ZeroWindows)' == 'true'">$(RunCommand).exe</RunCommand>
     <RunArguments>$(StartArguments)</RunArguments>
@@ -1855,7 +1894,7 @@
   <!-- With StackTraceSupport (Debug builds) or ZeroAllocationReport, through zero-bitcode run-named:
        the program runs with the console as it is, and if it fails, the
        methods of its trace are printed under it, from the link map. -->
-  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and ('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(_ZeroRunRid)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and ('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
     <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; run-named &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)$(ZeroTargetFolder)', '$(AssemblyName).map'))&quot; &quot;$(RunCommand)&quot; $(StartArguments)</RunArguments>
     <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
     <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>

@@ -53,7 +53,7 @@ For a full-stack example, [TodoMVC](web/TodoMvc/README.md) pairs a Lit and WebAs
 with a native HTTP server and SQLite. The repository build includes `dotnet new zerotodo`
 for C# and `dotnet new zerotodo -lang F#` for F#.
 
-Add `-p:ZeroTarget=win-x64` (or `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `uefi-x64`, `uefi-arm64`) to
+Add `-p:ZeroTarget=win-x64` (or `win-arm64`, `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64`, `osx-arm64`, `uefi-x64`, `uefi-arm64`) to
 build for another system, or `c64`, `pico2` (Raspberry Pi Pico 2) or `r4` (Arduino Uno R4) for a
 machine without one; `dotnet new zeropico` starts a microcontroller project. `-p:ZeroTarget=dotnet`
 builds the same source as an ordinary .NET 11 program, and `<ZeroTargets>linux-x64;c64;dotnet</ZeroTargets>`
@@ -379,7 +379,8 @@ same MIT license. Beyond that, it depends on the target:
 
 | Target | Also in the program | What you do |
 |---|---|---|
-| Linux | glibc, linked dynamically (LGPL); gcc's start files (GCC Runtime Library Exception) | nothing |
+| Linux (default) | glibc, linked dynamically (LGPL) and gcc's start files (GCC Runtime Library Exception) | nothing |
+| Linux (static musl) | musl and LLVM compiler-rt | include [musl's notice](musl/musl-COPYRIGHT.txt) and [compiler-rt's license](musl/compiler-rt-LICENSE.txt) |
 | Windows, macOS, iOS, Android | the system's C library | nothing |
 | WebAssembly | wasi-libc (MIT, Apache 2.0, BSD) | include its notice |
 | UEFI | musl's math functions in `efi/libm` (MIT) | include [`efi/libm/COPYRIGHT`](efi/libm/COPYRIGHT) |

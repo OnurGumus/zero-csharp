@@ -120,7 +120,7 @@ jobs:
           key: ${{ needs.bflat.outputs.key }}
           fail-on-cache-miss: true
       - name: Install the assemblers and clang
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils binutils-aarch64-linux-gnu clang
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils binutils-aarch64-linux-gnu clang xz-utils
       # zero-bitcode (sdk/ZeroCSharp.Bitcode), which the payload carries, and
       # fsharp/build-core.sh (the C# and F# compilers for FSharp.Core).
       - uses: actions/setup-dotnet@v4
@@ -386,6 +386,14 @@ jobs:
         env:
           ZERO_NO_PACK: '1'
         run: dotnet --version && sdk/test/run.sh
+      - name: Run static musl programs on Linux, Alpine and scratch
+        if: matrix.macbuilt != ''
+        env:
+          ZERO_NO_PACK: '1'
+          RID: ${{ matrix.macbuilt }}
+        run: |
+          sdk/test/run.sh musl_samples
+          sdk/test/musl-containers.sh "${RID#linux-}"
       # The macOS programs this machine built, for mac-programs to run.
       - uses: actions/upload-artifact@v4
         if: matrix.macbuilt != ''

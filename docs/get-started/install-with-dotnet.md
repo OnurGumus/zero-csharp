@@ -205,7 +205,7 @@ dotnet publish                        # bin/Release/zero03/publish/Hello
 
 Copy that file to another computer with the same operating system and processor, and it runs
 there with no .NET installed, using only the system's own libraries. A few limits apply:
-macOS 12 or newer, a Linux with glibc (not musl, as on Alpine), and on Linux arm64 a kernel
+macOS 12 or newer, Linux with glibc (for Alpine, [build with musl](../how-to/platforms/build-for-another-target.html#build-a-static-linux-program)), and on Linux arm64 a kernel
 with 4 KB memory pages ([Targets](../concepts/targets.html) has the details for each
 system). On a Mac, a copy that arrives by download, AirDrop or mail is quarantined and
 blocked; `xattr -d com.apple.quarantine Hello` lets it run. On Linux, a downloaded copy may
