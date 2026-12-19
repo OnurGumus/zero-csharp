@@ -17,6 +17,7 @@
 // (Also compiled into the SDK's zero-bitcode, whose project has nullable on.)
 #nullable disable
 
+using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
@@ -26,7 +27,8 @@ enum VKind : byte { Plain, Index, Shared, LocalAddress, Obj, Fn, Delegate, Task,
 // share (Key: how, for reports). Obj: an object or struct the method can
 // name again (Key: "this", "new@12", "this.<>8__1"). Fn: ldftn's method
 // (Token). Delegate: a delegate over Fn's method (Token) and an Obj (Key).
-// Task: what a RunOnThread at Id returned. Src: the local or argument a
+// Task: what a RunOnThread at Id returned, or a snapshot of tasks at Key
+// (WhenAll or an array load). Src: the local or argument a
 // plain value was loaded from ("loc:2", "arg:1"), for what F# closures copy.
 readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Token = 0, int Id = -1, string Src = null)
 {
@@ -73,12 +75,23 @@ readonly record struct Hand(string Target, string What, int Id, bool Locked = fa
 // unknown index, distinguish stores by IL offset.
 readonly record struct ActionSlot(string Array, int? Index, int Store, V Action);
 
+// Where a pending task can be waited for: an array element or a snapshot
+// taken by WhenAll or an array load. Only a known index can select one
+// element, but a write at an unknown index can replace any element.
+readonly record struct TaskSlot(string Group, int Index = TaskSlot.Any)
+{
+    public const int Any = -1;
+    public static bool MayOverwrite(int stored, int written) => stored == Any || written == Any || stored == written;
+    public static bool Selects(int requested, int stored) => requested == Any || requested == stored;
+}
+
 sealed class FlowState : IFlowState<FlowState>
 {
     public V[] Locals;
     public List<V> Stack;
     public int Held;               // locks held (Monitor, Lock, SpinLock)
-    public HashSet<Hand> Handed;   // given to a thread, not waited for
+    // For each pending hand-off, the slots known to wait for that thread.
+    public Dictionary<Hand, ImmutableHashSet<TaskSlot>> Handed;
 
     // Delegates stored in a params array that Parallel.Invoke may receive.
     public HashSet<ActionSlot> Actions;
@@ -86,7 +99,7 @@ sealed class FlowState : IFlowState<FlowState>
     public FlowState Copy() => new()
     {
         Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held,
-        Handed = new HashSet<Hand>(Handed), Actions = Actions is null ? null : new(Actions)
+        Handed = new(Handed), Actions = Actions is null ? null : new(Actions)
     };
 
     public FlowState EmptyStack(bool withException)
@@ -124,8 +137,20 @@ sealed class FlowState : IFlowState<FlowState>
             Held = other.Held;
             changed = true;
         }
-        foreach (Hand h in other.Handed)
-            changed |= Handed.Add(h);
+        // A wait can clear a hand-off only if it covers it on every path
+        // where it is pending. A conditional overwrite can lose a slot.
+        foreach (var (hand, slots) in other.Handed)
+        {
+            if (Handed.TryGetValue(hand, out var known))
+            {
+                if (known.IsSubsetOf(slots))
+                    continue;
+                Handed[hand] = known.Intersect(slots);
+            }
+            else
+                Handed.Add(hand, slots);
+            changed = true;
+        }
         if (other.Actions is not null)
             foreach (var action in other.Actions)
                 changed |= (Actions ??= new()).Add(action);
@@ -317,7 +342,7 @@ sealed class Capture
             {
                 Locals = locals,
                 Stack = new List<V>(),
-                Handed = new HashSet<Hand>(),
+                Handed = new(),
             };
             IlFlow.Run(_m, _h, _il, start, Step);
         }
@@ -367,7 +392,7 @@ sealed class Capture
         // taken to be the same lock. (Which lock isn't followed.)
         void Used(FlowState s, string src)
         {
-            foreach (Hand hand in s.Handed)
+            foreach (Hand hand in s.Handed.Keys)
                 if (hand.Target == src && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
@@ -377,7 +402,7 @@ sealed class Capture
             if (obj.Kind != VKind.Obj)
                 return;
             string target = "obj:" + obj.Key + "." + field;
-            foreach (Hand hand in s.Handed)
+            foreach (Hand hand in s.Handed.Keys)
                 if (hand.Target == target && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
@@ -407,8 +432,13 @@ sealed class Capture
                 case 0x74 or 0x75 or 0xA5 or 0x79: return true;                                                         // castclass, isinst, unbox.any, unbox: the same object
                 case 0x9A or 0xA3 or 0x8F:                                                                              // ldelem.ref, ldelem, ldelema
                 {
-                    Pop(s);
+                    V index = Pop(s);
                     V array = Seen(s, Pop(s));
+                    if (HandOffRun && array.Kind == VKind.Obj && index.Kind == VKind.Index && op != 0x8F)
+                    {
+                        s.Stack.Add(Snapshot(s, array.Key, index.Id));
+                        return true;
+                    }
                     // An element of a shared array is shared, unless it's data.
                     bool data = op != 0x9A && _c.TypeIsData(_m, i.Token);
                     s.Stack.Add(array.Kind == VKind.Shared && !data ? new V(VKind.Shared, Key: Path(array.Key, "[]")) : V.Plain);
@@ -503,6 +533,7 @@ sealed class Capture
                     Pop(s);
                     string key = "array@" + i.Offset;
                     s.Actions?.RemoveWhere(a => a.Array == key);
+                    StoreTask(s, key, TaskSlot.Any, V.Plain); // a fresh array on each loop iteration
                     s.Stack.Add(new V(VKind.Obj, Key: key));
                     return true;
                 case 0xA2 or 0xA4 or (>= 0x9B and <= 0xA1):                                                            // stelem
@@ -517,9 +548,8 @@ sealed class Capture
                             s.Actions?.RemoveWhere(a => a.Array == array.Key && a.Index == slot);
                         if (v.Kind == VKind.Delegate)
                             (s.Actions ??= new()).Add(new ActionSlot(array.Key, slot, i.Offset, v));
+                        StoreTask(s, array.Key, slot ?? TaskSlot.Any, v);
                     }
-                    // Task.WaitAll(a, b) and WhenAll get their tasks in an array.
-                    Lose(s, v);
                     return true;
                 }
                 case 0x80:                                                                                              // stsfld
@@ -548,13 +578,53 @@ sealed class Capture
             return true;
         }
 
-        // A task put where the check doesn't follow it (an array for
-        // WaitAll or WhenAll, a static, a pointer): it may be waited for
-        // there, so its uses are no longer reported.
+        static bool Covers(V task, Hand hand, ImmutableHashSet<TaskSlot> slots) =>
+            task.Kind == VKind.Task && (task.Key is null ? task.Id == hand.Id : slots.Contains(new TaskSlot(task.Key)));
+
+        static void StoreTask(FlowState s, string array, int index, V value)
+        {
+            foreach (var (hand, slots) in s.Handed)
+            {
+                var next = slots;
+                foreach (TaskSlot slot in slots)
+                    if (slot.Group == array && TaskSlot.MayOverwrite(slot.Index, index))
+                        next = next.Remove(slot);
+                if (Covers(value, hand, slots))
+                    next = next.Add(new TaskSlot(array, index));
+                s.Handed[hand] = next;
+            }
+        }
+
+        // WhenAll observes the array at the call. Replacing an element
+        // later changes WaitAll(array), but not what this task waits for.
+        V Snapshot(FlowState s, string array, int index = TaskSlot.Any)
+        {
+            if (s.Handed.Count == 0)
+                return V.Plain;
+            string key = "task@" + _at;
+            var snapshot = new TaskSlot(key);
+            V result = V.Plain;
+            foreach (var (hand, slots) in s.Handed)
+            {
+                if (slots.Any(slot => slot.Group == array && TaskSlot.Selects(index, slot.Index)))
+                {
+                    s.Handed[hand] = slots.Add(snapshot);
+                    result = new V(VKind.Task, Key: key);
+                }
+                else
+                    s.Handed[hand] = slots.Remove(snapshot);
+            }
+            return result;
+        }
+
+        // A task waited for, or put where the check can't follow it
+        // (a static, a pointer, an unknown call that may wait for it).
         static void Lose(FlowState s, V v)
         {
             if (v.Kind == VKind.Task)
-                s.Handed.RemoveWhere(hand => hand.Id == v.Id);
+                foreach (var (hand, slots) in s.Handed)
+                    if (Covers(v, hand, slots))
+                        s.Handed.Remove(hand);
         }
 
         static void Store(FlowState s, int local, V v)
@@ -618,20 +688,30 @@ sealed class Capture
                     result = new V(VKind.Obj, Key: "new@" + i.Offset);
                     // Made again (a loop's next round): a new object, which
                     // no thread has been given yet.
-                    s.Handed.RemoveWhere(hand => hand.Target.StartsWith("obj:" + result.Key + ".", StringComparison.Ordinal));
+                    foreach (Hand hand in s.Handed.Keys)
+                        if (hand.Target.StartsWith("obj:" + result.Key + ".", StringComparison.Ordinal))
+                            s.Handed.Remove(hand);
                     NoteCopies(result.Key, callee, args);
                 }
                 s.Stack.Add(result);
                 return;
             }
             V receiver = args.Length > 0 && callee.HasThis ? Seen(s, args[0]) : V.Plain;
-            if (HandOffRun && receiver.Kind == VKind.Task && TaskOrAwaiter(type))
+            if (HandOffRun && name is ("Task::WaitAll" or "Task::WhenAll") && args is [{ Kind: VKind.Obj } array])
+            {
+                V all = Snapshot(s, array.Key);
+                if (name == "Task::WaitAll")
+                    Lose(s, all);
+                else
+                    result = all;
+            }
+            else if (HandOffRun && receiver.Kind == VKind.Task && TaskOrAwaiter(type))
             {
                 // Waiting: Wait, Result, an awaiter's GetResult. GetAwaiter
                 // and ConfigureAwait only get ready to; IsCompleted and the
                 // like only look.
                 if (member is "Wait" or "get_Result" or "GetResult")
-                    s.Handed.RemoveWhere(hand => hand.Id == receiver.Id);
+                    Lose(s, receiver);
                 else if (member is "GetAwaiter" or "ConfigureAwait")
                     result = receiver;
                 foreach (V a in args.Skip(1))
@@ -639,8 +719,7 @@ sealed class Capture
             }
             else if (HandOffRun)
             {
-                // A task given to anything else (WaitAll, WhenAll, a list):
-                // the check loses it, so it stops reporting its uses.
+                // A task given to anything else (for example, a list).
                 foreach (V a in args)
                     Lose(s, Seen(s, a));
             }
@@ -698,9 +777,9 @@ sealed class Capture
                         targets.Add(src);
                     foreach (string target in targets)
                     {
-                        if (s.Handed.Any(hand => hand.Target == target))
+                        if (s.Handed.Keys.Any(hand => hand.Target == target))
                             Report($"gives {field} to a second thread (Task.RunOnThread) while the first may still use it");
-                        s.Handed.Add(new Hand(target, field, _il[n].Offset, _c.TakesLock(body)));
+                        s.Handed[new Hand(target, field, _il[n].Offset, _c.TakesLock(body))] = ImmutableHashSet<TaskSlot>.Empty;
                     }
                 }
                 return;

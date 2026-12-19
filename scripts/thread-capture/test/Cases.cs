@@ -161,6 +161,61 @@ public sealed class Cases
         list.Add(2);
     }
 
+    public static void BeforeWaitAll()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        ArenaList<int> other = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }),
+                         Task.RunOnThread(() => { other.Add(1); }) };
+        list.Add(2);
+        Task.WaitAll(tasks);
+        other.Add(2);
+    }
+
+    public static void BeforeWhenAllWait()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task all = Task.WhenAll(t);
+        list.Add(2);
+        all.Wait();
+    }
+
+    public static void WhenAllSnapshot()
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { first.Add(1); }) };
+        Task all = Task.WhenAll(tasks);
+        tasks[0] = Task.RunOnThread(() => { second.Add(1); });
+        all.Wait();
+        first.Add(2);
+        second.Add(2); // only the second thread may still be running
+        Task.WaitAll(tasks);
+    }
+
+    public static void WaitAllReplaced(bool replace)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        if (replace)
+            tasks[0] = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitForOneElement()
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { first.Add(1); }),
+                         Task.RunOnThread(() => { second.Add(1); }) };
+        tasks[0].Wait();
+        first.Add(2);
+        second.Add(2);
+        Task.WaitAll(tasks);
+    }
+
     // ---- RunOnThread: fine ----
 
     public static void LockedOnBothSides()
@@ -198,6 +253,34 @@ public sealed class Cases
         ArenaList<int> list = ArenaList<int>.Create(s_arena);
         Task a = Task.RunOnThread(() => { list.Add(1); });
         Task.WaitAll(a);
+        list.Add(2);
+    }
+
+    public static async Task AwaitsWhenAll()
+    {
+        ArenaList<int> first = ArenaList<int>.Create(s_arena);
+        ArenaList<int> second = ArenaList<int>.Create(s_arena);
+        Task a = Task.RunOnThread(() => { first.Add(1); });
+        Task b = Task.RunOnThread(() => { second.Add(1); });
+        Task all = Task.WhenAll(a, b);
+        await all;
+        first.Add(2);
+        second.Add(2);
+    }
+
+    public static void WhenAllResult()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task<int> t = Task.RunOnThread(() => { list.Add(1); return 1; });
+        int[] results = Task.WhenAll(t).Result;
+        list.Add(results[0]);
+    }
+
+    public static void WaitAllNested()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(Task.WhenAll(t));
         list.Add(2);
     }
 
