@@ -445,6 +445,65 @@ test_native_hello_runs() {
     pass "$name"
 }
 
+# #480 only fails with the IL scanner enabled (Release).
+test_generic_witness() {
+    local name="generic static interface dispatch" dir exe form
+    can_build "$name" || return
+    dir=$(fixture native witness-sample)
+    cp samples/SvmRepro.cs "$dir/Program.cs"
+    if ! run_in "$dir" witness-sample build -c Release; then fail "$name" "build failed"; return; fi
+    exe=$(exe "$dir/bin/Release/$TFM/native")
+    if ! "$exe" > "$WORK/witness.out" ||
+        ! same_output "$WORK/witness.out" tests/expected/SvmRepro.txt "$WORK/witness.diff"; then
+        fail "$name" "wrong visitor output"; return
+    fi
+
+    dir=$(fixture generic-witness)
+    for form in PROPERTY ACCESSOR DIRECTIVE GROUP PLATFORM LOCAL; do
+        if ! run_in "$dir" "witness-$form" build -c Release -p:Case="$form" ||
+            ! "$(exe "$dir/bin/Release/$TFM/Witness")"; then
+            fail "$name" "$form failed"; return
+        fi
+    done
+
+    # The app has no where clause. It inherits the constraint from a
+    # different assembly through explicit interface implementation.
+    dir=$(fixture app-with-lib witness-inherited)
+    cat > "$dir/Geometry/Contracts.cs" <<'EOF'
+public interface IMeasure<T> { static abstract int Measure<V>(T value); }
+public interface IVisitor { int Size<T,W>(T value) where W : IMeasure<T>; }
+public static class Visit
+{
+    public static int Read<V,T,W>(V visitor, T value)
+        where V : struct, IVisitor where W : IMeasure<T> => visitor.Size<T,W>(value);
+}
+EOF
+    cat > "$dir/App/Program.cs" <<'EOF'
+using System.Runtime.CompilerServices;
+struct Length : IMeasure<string>
+{
+    public static int Measure<V>(string value) => value.Length;
+}
+struct Visitor : IVisitor
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    int IVisitor.Size<T,W>(T value) => W.Measure<int>(value);
+}
+static class Program
+{
+    public static int Main()
+    {
+        return Visit.Read<Visitor, string, Length>(new Visitor(), "Ann") == 3 ? 0 : 1;
+    }
+}
+EOF
+    if ! run_in "$dir/App" witness-inherited build -c Release ||
+        ! "$(exe "$dir/App/bin/Release/$TFM/App")"; then
+        fail "$name" "inherited constraint failed"; return
+    fi
+    pass "$name"
+}
+
 test_cross_targets() {
     local name="cross targets" dir other other_arch
     can_build "$name" || return
@@ -4659,7 +4718,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     pipelines http_server authentication script logging
     database
     fsharp_wasm
-    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs generic_witness cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

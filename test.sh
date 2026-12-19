@@ -68,6 +68,7 @@ SMALL_SAMPLES=(
     SmallDoubles
     SmallVectors
     SmallObjects
+    SvmRepro
     SmallEquality
     SmallArena
     SmallNative
@@ -356,6 +357,7 @@ CX16_SAMPLES=(
     SmallStrings
     SmallIntegers
     SmallObjects
+    SvmRepro
     SmallArena
     SmallLists
     SmallDicts

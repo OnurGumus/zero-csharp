@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace ZeroCSharp.Layouts;
@@ -55,6 +56,112 @@ internal sealed class Rewrite(SemanticModel model, List<string> unsupported) : C
         return result.ReplaceNodes(result.Members.OfType<FieldDeclarationSyntax>()
             .Where(f => !f.Modifiers.Any(SyntaxKind.StaticKeyword) && !f.Modifiers.Any(SyntaxKind.ConstKeyword)),
             (f, _) => f.WithoutLeadingTrivia().AddAttributeLists(offset).WithLeadingTrivia(f.GetLeadingTrivia()));
+    }
+
+    // .NET 10 ILC (#480): for a constrained call to a generic static
+    // interface method the scanner can miss the interface vtable needed
+    // by the shared generic dictionary. Give it a type token for the
+    // witness itself. Both native backends fold away the impossible
+    // branch, so this never constructs a System.Type at run time.
+    readonly Dictionary<SyntaxNode, HashSet<string>> witnesses = new();
+
+    // Bind the member itself so a delegate conversion such as
+    // Func<T, int> f = W.Measure<int> is covered as well as a call.
+    public override SyntaxNode? VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+    {
+        if (node.Expression is IdentifierNameSyntax receiver
+            && model.GetSymbolInfo(receiver).Symbol is ITypeParameterSymbol
+            && model.GetSymbolInfo(node).Symbol is IMethodSymbol
+                { IsStatic: true, IsGenericMethod: true,
+                  ContainingType: { TypeKind: TypeKind.Interface, IsGenericType: true } } method
+            && (method.IsAbstract || method.IsVirtual)
+            && node.Ancestors().FirstOrDefault(n => n is BlockSyntax or ArrowExpressionClauseSyntax) is { } body)
+        {
+            if (!witnesses.TryGetValue(body, out var types)) witnesses[body] = types = new();
+            types.Add(receiver.Identifier.Text);
+        }
+        return base.VisitMemberAccessExpression(node);
+    }
+
+    // Put the tokens on the opening brace's line. Preserve comments,
+    // directives and caller line numbers in the original body.
+    static BlockSyntax AddRoots(BlockSyntax body, HashSet<string> types)
+    {
+        var brace = body.OpenBraceToken;
+        var roots = types.Select(t => ParseStatement(
+            $"if (global::System.IntPtr.Size == 0 && typeof({t}) is null) {{ }} ")).ToArray();
+        roots[^1] = roots[^1].WithTrailingTrivia(brace.TrailingTrivia);
+        return body.WithOpenBraceToken(brace.WithTrailingTrivia(Space))
+            .WithStatements(body.Statements.InsertRange(0, roots));
+    }
+
+    public override SyntaxNode? VisitBlock(BlockSyntax node)
+    {
+        var block = (BlockSyntax)base.VisitBlock(node)!;
+        return witnesses.TryGetValue(node, out var types) ? AddRoots(block, types) : block;
+    }
+
+    BlockSyntax? Expand(ArrowExpressionClauseSyntax? original, ArrowExpressionClauseSyntax? rewritten,
+        SyntaxToken semicolon)
+    {
+        if (original == null || !witnesses.TryGetValue(original, out var types)) return null;
+        var expression = rewritten!.Expression;
+        // Roslyn knows whether even an async expression body returns a value.
+        StatementSyntax statement = expression switch
+        {
+            ThrowExpressionSyntax t => ThrowStatement(t.ThrowKeyword, t.Expression, semicolon),
+            _ when model.GetOperation(original) is IBlockOperation block
+                && block.Operations.FirstOrDefault() is IReturnOperation =>
+                // A #if between the arrow and the value must precede return.
+                ReturnStatement(Token(SyntaxKind.ReturnKeyword).WithTrailingTrivia(Space),
+                    expression.WithoutLeadingTrivia(), semicolon).WithLeadingTrivia(expression.GetLeadingTrivia()),
+            _ => ExpressionStatement(expression, semicolon)
+        };
+        var body = Block(Token(SyntaxKind.OpenBraceToken).WithTriviaFrom(rewritten.ArrowToken),
+            SingletonList(statement.WithoutTrailingTrivia()),
+            Token(SyntaxKind.CloseBraceToken).WithTrailingTrivia(semicolon.TrailingTrivia));
+        return AddRoots(body, types);
+    }
+
+    public override SyntaxNode? VisitMethodDeclaration(MethodDeclarationSyntax node)
+    {
+        var method = (MethodDeclarationSyntax)base.VisitMethodDeclaration(node)!;
+        var body = Expand(node.ExpressionBody, method.ExpressionBody, method.SemicolonToken);
+        return body == null ? method : method.WithBody(body).WithExpressionBody(null).WithSemicolonToken(default);
+    }
+
+    public override SyntaxNode? VisitLocalFunctionStatement(LocalFunctionStatementSyntax node)
+    {
+        var local = (LocalFunctionStatementSyntax)base.VisitLocalFunctionStatement(node)!;
+        var body = Expand(node.ExpressionBody, local.ExpressionBody, local.SemicolonToken);
+        return body == null ? local : local.WithBody(body).WithExpressionBody(null).WithSemicolonToken(default);
+    }
+
+    public override SyntaxNode? VisitAccessorDeclaration(AccessorDeclarationSyntax node)
+    {
+        var accessor = (AccessorDeclarationSyntax)base.VisitAccessorDeclaration(node)!;
+        var body = Expand(node.ExpressionBody, accessor.ExpressionBody, accessor.SemicolonToken);
+        return body == null ? accessor : accessor.WithBody(body).WithExpressionBody(null).WithSemicolonToken(default);
+    }
+
+    static AccessorListSyntax Getter(BlockSyntax body) =>
+        AccessorList(SingletonList(AccessorDeclaration(SyntaxKind.GetAccessorDeclaration)
+            .WithBody(body.WithoutTrailingTrivia()))).WithTrailingTrivia(body.GetTrailingTrivia());
+
+    public override SyntaxNode? VisitPropertyDeclaration(PropertyDeclarationSyntax node)
+    {
+        var property = (PropertyDeclarationSyntax)base.VisitPropertyDeclaration(node)!;
+        var body = Expand(node.ExpressionBody, property.ExpressionBody, property.SemicolonToken);
+        return body == null ? property
+            : property.WithAccessorList(Getter(body)).WithExpressionBody(null).WithSemicolonToken(default);
+    }
+
+    public override SyntaxNode? VisitIndexerDeclaration(IndexerDeclarationSyntax node)
+    {
+        var indexer = (IndexerDeclarationSyntax)base.VisitIndexerDeclaration(node)!;
+        var body = Expand(node.ExpressionBody, indexer.ExpressionBody, indexer.SemicolonToken);
+        return body == null ? indexer
+            : indexer.WithAccessorList(Getter(body)).WithExpressionBody(null).WithSemicolonToken(default);
     }
 
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)

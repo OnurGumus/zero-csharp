@@ -423,6 +423,14 @@
          ZeroBacktrace finds frames), which a link map names. -->
     <_ZeroTraceTarget Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'android-arm64' or '$(_ZeroApple)' == 'true' or '$(_ZeroWindows)' == 'true'">true</_ZeroTraceTarget>
     <_ZeroWindowsMachine Condition="'$(ZeroTarget)' == 'win-arm64'">arm64</_ZeroWindowsMachine>
+    <!-- bflat build defines the OS and architecture. Its build-il
+         command defines only BFLAT unless we supply the other symbols. -->
+    <_ZeroBflatOS>LINUX</_ZeroBflatOS>
+    <_ZeroBflatOS Condition="'$(_ZeroApple)' == 'true'">MACOS</_ZeroBflatOS>
+    <_ZeroBflatOS Condition="'$(_ZeroWindows)' == 'true'">WINDOWS</_ZeroBflatOS>
+    <_ZeroBflatOS Condition="$(ZeroTarget.StartsWith('uefi-'))">UEFI</_ZeroBflatOS>
+    <_ZeroBflatArch Condition="$(ZeroTarget.EndsWith('-arm64'))">ARM64</_ZeroBflatArch>
+    <_ZeroBflatArch Condition="$(ZeroTarget.EndsWith('-x64'))">X64</_ZeroBflatArch>
     <!-- The oldest iOS a simulator program starts on. -->
     <ZeroIosMinimum Condition="'$(ZeroIosMinimum)' == ''">17.0</ZeroIosMinimum>
   </PropertyGroup>
@@ -1297,12 +1305,14 @@
     </Copy>
   </Target>
 
-  <!-- Give csc and bflat the same input, including when compiling a zero
-       library. Never change the .NET build or files in the source tree. -->
+  <!-- Never change the .NET build or files in the source tree. Explicit
+       interface implementations and overrides can inherit constraints
+       without a where clause. Let Roslyn bind potential generic calls
+       and method groups, including those through library references. -->
   <Target Name="ZeroLayouts" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
           Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true' and '$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
-      <_ZeroLayoutUse Include="@(Compile)" Condition="Exists('%(Compile.FullPath)') and $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(Compile.FullPath)')), 'ExtendedLayout|SizeOf|OffsetOf'))" />
+      <_ZeroLayoutUse Include="@(Compile)" Condition="Exists('%(Compile.FullPath)') and $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(Compile.FullPath)')), 'ExtendedLayout|SizeOf|OffsetOf|\bwhere\b|\boverride\b|\.\s*@?\w+\s*&lt;'))" />
     </ItemGroup>
     <PropertyGroup Condition="'@(_ZeroLayoutUse)' != ''">
       <_ZeroLayoutsDir>$(IntermediateOutputPath)zero-layouts/</_ZeroLayoutsDir>
@@ -1317,6 +1327,26 @@
                       Lines="@(_ZeroLayoutInput);@(_ZeroLayoutDefine->'-d %(Identity)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <Exec Condition="'@(_ZeroLayoutUse)' != ''" StandardErrorImportance="high"
           Command="&quot;$(_ZeroLayoutDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-layouts/zero-layouts.dll&quot; &quot;$(_ZeroLayoutsDir).&quot; &quot;$(_ZeroLayoutsDir)inputs.txt&quot;" />
+    <!-- Preserve the target-independent sources for csc and zero libraries.
+         Only a project with conditional code can need a second binding for
+         bflat. Start from the originals so each sees its own active branch. -->
+    <ItemGroup Condition="'@(_ZeroLayoutUse)' != '' and '$(ZeroBuildsNative)' == 'true'">
+      <_ZeroLayoutConditional Include="@(Compile)" Condition="Exists('%(Compile.FullPath)') and $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(Compile.FullPath)')), '#\s*if\b'))" />
+    </ItemGroup>
+    <PropertyGroup Condition="'@(_ZeroLayoutConditional)' != ''">
+      <_ZeroBflatLayouts>$(_ZeroLayoutsDir)$(ZeroTarget)/</_ZeroBflatLayouts>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ZeroBflatLayouts)' != ''">
+      <_ZeroLayoutDefine Include="BFLAT" />
+      <_ZeroLayoutDefine Include="$(_ZeroBflatOS);$(_ZeroBflatArch)" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
+    </ItemGroup>
+    <WriteLinesToFile Condition="'$(_ZeroBflatLayouts)' != ''" File="$(_ZeroBflatLayouts)inputs.txt"
+                      Lines="@(_ZeroLayoutInput);@(_ZeroLayoutDefine->'-d %(Identity)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Condition="'$(_ZeroBflatLayouts)' != ''" StandardErrorImportance="high"
+          Command="&quot;$(_ZeroLayoutDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-layouts/zero-layouts.dll&quot; &quot;$(_ZeroBflatLayouts).&quot; &quot;$(_ZeroBflatLayouts)inputs.txt&quot;" />
+    <ReadLinesFromFile Condition="'$(_ZeroBflatLayouts)' != ''" File="$(_ZeroBflatLayouts)sources.txt">
+      <Output TaskParameter="Lines" ItemName="_ZeroBflatCompile" />
+    </ReadLinesFromFile>
     <ItemGroup Condition="'@(_ZeroLayoutUse)' != ''">
       <Compile Remove="@(Compile)" />
     </ItemGroup>
@@ -1533,7 +1563,9 @@
       <_ZeroBitcodeReference Include="@(_ZeroFSharpProgram->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroTarget)' != 'wasm'" />
       <_ZeroBitcodeReference Include="@(_ZeroFSharpFramework->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' or '@(_ZeroFSharpReference)' != ''" />
       <ZeroNativeInput Include="@(_ZeroFrameworkPath);$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
-      <_ZeroArg Include="@(Compile->'&quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'CSharp'" />
+      <ZeroNativeInput Include="@(_ZeroBflatCompile)" />
+      <_ZeroBflatCompile Include="@(Compile)" Condition="'@(_ZeroBflatCompile)' == '' and '$(ZeroLanguage)' == 'CSharp'" />
+      <_ZeroArg Include="@(_ZeroBflatCompile->'&quot;%(FullPath)&quot;')" />
       <!-- What the source generators wrote, the SDK's own ([LibraryImport],
            [JsonSerializable], XmlSerializer; Sdk.props) and the project's:
            bflat runs no generators (ZeroGeneratedFiles, below). -->
@@ -1709,14 +1741,8 @@
       <_ZeroReflectNative Include="@(_ZeroArg)" Exclude="@(_ZeroReflectSource)" />
     </ItemGroup>
     <PropertyGroup Condition="'$(_ZeroReflectEntry)' != ''">
-      <_ZeroReflectOS>LINUX</_ZeroReflectOS>
-      <_ZeroReflectOS Condition="'$(_ZeroApple)' == 'true'">MACOS</_ZeroReflectOS>
-      <_ZeroReflectOS Condition="'$(_ZeroWindows)' == 'true'">WINDOWS</_ZeroReflectOS>
-      <_ZeroReflectOS Condition="$(ZeroTarget.StartsWith('uefi-'))">UEFI</_ZeroReflectOS>
-      <_ZeroReflectArch Condition="$(ZeroTarget.EndsWith('-arm64'))">ARM64</_ZeroReflectArch>
-      <_ZeroReflectArch Condition="$(ZeroTarget.EndsWith('-x64'))">X64</_ZeroReflectArch>
       <_ZeroReflectOptimize Condition="'$(ZeroOptimizeFor)' != 'None'">-O</_ZeroReflectOptimize>
-      <_ZeroReflectIl>@(_ZeroReflectArg->'%(Prefix)%(Identity)', ' ') --stdlib:none $(_ZeroReflectOptimize) -d $(_ZeroReflectOS) -d $(_ZeroReflectArch) -o &quot;$(_ZeroReflectInput)&quot;</_ZeroReflectIl>
+      <_ZeroReflectIl>@(_ZeroReflectArg->'%(Prefix)%(Identity)', ' ') --stdlib:none $(_ZeroReflectOptimize) -d $(_ZeroBflatOS) -d $(_ZeroBflatArch) -o &quot;$(_ZeroReflectInput)&quot;</_ZeroReflectIl>
       <ZeroNativeArgs>&quot;$(_ZeroReflectEntry)&quot; -r &quot;$(_ZeroReflectOutput)&quot; @(_ZeroReflectNative->'%(Prefix)%(Identity)', ' ')</ZeroNativeArgs>
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroReflectEntry)' != ''" File="$(_ZeroReflectArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="$(_ZeroReflectIl)" />
