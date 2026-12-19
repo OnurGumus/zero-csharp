@@ -73,6 +73,10 @@ list-changed|Unhandled exception: Collection was modified; enumeration operation
 set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-grew-in-predicate|IndexOutOfRangeException
 null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')
+arena-list-removed|Unhandled exception: Collection was modified; enumeration operation may not execute.
+arena-list-cleared|Unhandled exception: Collection was modified; enumeration operation may not execute.
+arena-queue-moved|Unhandled exception: Collection was modified; enumeration operation may not execute.
+arena-queue-compacted|Unhandled exception: Collection was modified; enumeration operation may not execute.
 list-parallel-grown|Unhandled exception: Collection was modified; enumeration operation may not execute.
 list-parallel-moved|seen 6|Unhandled exception: Collection was modified; enumeration operation may not execute.
 dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.

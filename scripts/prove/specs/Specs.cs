@@ -64,6 +64,16 @@ static class Prove
 
 static class Specs
 {
+    [Prove, NoAlloc]
+    static bool CountNext(int count)
+    {
+        Prove.Assume(count >= 0 && count < int.MaxValue);
+        return Seq.IncrementCount(count) == (long)count + 1;
+    }
+
+    [MustThrow(typeof(OverflowException))]
+    static void CountRejectsOverflow() => Seq.IncrementCount(int.MaxValue);
+
     // ---- references
 
     static int RefPopCount(ulong v, int bits)

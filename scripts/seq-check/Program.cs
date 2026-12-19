@@ -15,6 +15,8 @@ static class Program
         int iterations = args.Length > 0 ? int.Parse(args[0]) : 20000;
         s_random = new Random(args.Length > 1 ? int.Parse(args[1]) : 12345);
         Console.WriteLine($"Vector<int>.Count = {System.Numerics.Vector<int>.Count}, accelerated: {System.Numerics.Vector.IsHardwareAccelerated}");
+        foreach (int count in new[] { 0, int.MaxValue - 1, int.MaxValue })
+            Compare("Count", new[] { count }, () => checked(count + 1), () => Seq.IncrementCount(count));
         for (int i = 0; i < iterations && s_failures < 20; i++)
         {
             int length = s_random.Next(0, 4) == 0 ? s_random.Next(0, 300) : s_random.Next(0, 70);

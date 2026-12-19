@@ -273,13 +273,15 @@ public static class Program
         Check("ArenaList AsParallel", manyInArena.AsParallel().Sum() == many.AsQuery().Sum()
             && manyInArena.AsParallel().Where(static x => x < -400).Count() == many.AsQuery().Where(static x => x < -400).Count()
             && manyInArena.AsParallel().Max() == 499);
-        // Its items are read when Count runs: one added meanwhile isn't
-        // counted, and the buffer it outgrew stays readable in the arena.
+        // A grown list keeps its old buffer readable until the check
+        // after the last chunk, even when the predicate adds to it.
         ArenaList<int> growing = ArenaList<int>.Create(Arena.Create(1024), 4);
         foreach (int x in six)
             growing.Add(x);
-        Check("ArenaList AsParallel counts the items it started with",
-            growing.AsParallel().Where(x => { growing.Add(x); return true; }).Count() == 6 && growing.Count == 12);
+        Exception? changed = Catch.Run(() =>
+            growing.AsParallel().Where(x => { growing.Add(x); return true; }).Count());
+        Check("ArenaList AsParallel rejects growth after reading the original items",
+            changed is InvalidOperationException && growing.Count == 12);
         Arena collections = Arena.Create(128 * 1024);
         // A Dict and an ArenaHashSet are cut into ranges of their table's
         // slots: 3000 items in 4096 slots, two chunks' worth.

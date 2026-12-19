@@ -698,6 +698,15 @@ public static class Program
         s_keyCalls = 0;
         int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
         Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+        int predicates = 0;
+        var filtered = Seq.Range(1, 6).Where(x => { predicates++; return x % 2 == 0; })
+            .OrderBy(arena, static x => { s_keyCalls++; return x; });
+        Check("probing a filtered ordering leaves it untouched", !filtered.TryGetCount(out _)
+            && !filtered.Take(2).TryGetCount(out _) && filtered.Take(0).Count() == 0 && predicates == 0);
+        Check("count filtered top items without keys", filtered.Take(2).Count() == 2
+            && filtered.Take(9).Count() == 3 && predicates == 12 && s_keyCalls == 0);
+        Check("count filtered ordering without keys", filtered.Count() == 3
+            && predicates == 18 && s_keyCalls == 0);
         // OrderBy(...).Take(n) puts only n in order (TopSource).
         Check("the top ones", Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount).Take(3).Select(static o => o.Id), 3, 5, 1)
             && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Take(3).Select(static o => o.Id), 5, 2, 4)

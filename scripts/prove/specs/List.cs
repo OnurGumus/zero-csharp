@@ -2,6 +2,20 @@ using System;
 
 static class ListSpecs
 {
+    [MustThrow(typeof(InvalidOperationException))]
+    static void ParallelRejectsChange(int count, int position, int newCount, int newPosition)
+    {
+        Prove.Assume(count != newCount || position != newPosition);
+        ListStorage.CheckUnchanged(count, position, newCount, newPosition);
+    }
+
+    [Prove, NoAlloc]
+    static bool ParallelAcceptsUnchanged(int count, int position)
+    {
+        ListStorage.CheckUnchanged(count, position, count, position);
+        return true;
+    }
+
     [Prove, NoAlloc]
     static bool ListAppendCapacity(int count, int capacity, int length)
     {

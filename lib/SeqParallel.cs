@@ -250,7 +250,7 @@ public struct SlotSource<T, TSlots> : ISeqSource<T> where TSlots : struct, ISeqS
 
     // The table's Count, as for .NET's collections; a chunk's isn't known
     // without reading its slots.
-    public bool TryGetCount(out int count)
+    public bool TryGetCount(out int count, bool allowEnumeration = false)
     {
         count = _whole ? Math.Max(_slots.Count - _read, 0) : 0;
         return _whole;
@@ -634,8 +634,7 @@ public readonly struct ListItems<T> : IParallelItems<T>
         unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
         _list.EndRead(items!, outer);
 #endif
-        if (_list.Count != count || _list.Capacity != capacity)
-            throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
+        ListStorage.CheckUnchanged(count, capacity, _list.Count, _list.Capacity);
         return result;
     }
 }
@@ -654,7 +653,12 @@ public readonly struct ArenaListItems<T> : IParallelItems<T> where T : unmanaged
     {
         // SAFETY: an item a lambda adds meanwhile isn't read, and a grown
         // ArenaList keeps its old buffer until the arena is reset.
-        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_list.AsSpan(), stage, terminal); }
+        int count = _list.Count;
+        int previous = _list.Capacity;
+        TPartial result;
+        unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_list.AsSpan(), stage, terminal); }
+        ListStorage.CheckUnchanged(count, previous, _list.Count, _list.Capacity);
+        return result;
     }
 }
 
@@ -672,7 +676,12 @@ public readonly struct ArenaQueueItems<T> : IParallelItems<T> where T : unmanage
     {
         // SAFETY: as ArenaListItems: an item a lambda adds meanwhile isn't
         // read, and a grown queue keeps its old buffer until the arena is reset.
-        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal); }
+        int count = _queue.Count;
+        int previous = _queue.Head;
+        TPartial result;
+        unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal); }
+        ListStorage.CheckUnchanged(count, previous, _queue.Count, _queue.Head);
+        return result;
     }
 }
 
@@ -1327,10 +1336,9 @@ public static partial class Seq
 
     /// <summary>
     /// A query over the items of <paramref name="list"/>, as AsParallel over
-    /// a span. The items are read when Sum, Count, Min or Max runs; one a
-    /// lambda adds meanwhile isn't counted, and since a grown ArenaList keeps
-    /// its old buffer until the arena is reset, the chunks still read valid
-    /// memory.
+    /// a span. The items are read when Sum, Count, Min or Max runs.
+    /// Do not modify the list during the query. A change to its count
+    /// or capacity at the end of the run throws InvalidOperationException.
     /// </summary>
     public static ParallelQuery<T, ArenaListItems<T>, T, StartStage<T>> AsParallel<T>(this ArenaList<T> list) where T : unmanaged
         => new(new ArenaListItems<T>(list), default);
@@ -1406,6 +1414,8 @@ public static partial class Seq
     /// <summary>
     /// A query over the items of <paramref name="queue"/>, oldest first, as
     /// AsParallel over a span: read when Sum, Count, Min or Max runs.
+    /// Do not modify the queue during the query. A change to its count
+    /// or head at the end of the run throws InvalidOperationException.
     /// </summary>
     public static ParallelQuery<T, ArenaQueueItems<T>, T, StartStage<T>> AsParallel<T>(this ArenaQueue<T> queue) where T : unmanaged
         => new(new ArenaQueueItems<T>(queue), default);

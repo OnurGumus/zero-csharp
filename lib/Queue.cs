@@ -51,6 +51,12 @@ public struct ArenaQueue<T> where T : unmanaged
         }
     }
 
+    // A dequeue followed by an enqueue can preserve Count but move the view.
+    internal int Head
+    {
+        get { unsafe { return _header == null ? 0 : _header->Head; } } // SAFETY: a live header.
+    }
+
     /// <summary>Adds an item at the back. Returns false if the queue isn't created or the arena is full.</summary>
     public bool Enqueue(T item)
     {
