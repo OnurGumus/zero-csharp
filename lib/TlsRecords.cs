@@ -236,6 +236,7 @@ internal sealed class TlsRecordLayer : IDisposable
     /// later write is dropped too.
     /// </summary>
     internal string? WriteError;
+    internal SocketError WriteSocketError;
 
     internal TlsRecordLayer(Stream inner) { _inner = inner; }
 
@@ -372,11 +373,17 @@ internal sealed class TlsRecordLayer : IDisposable
         }
         FirstRecord = false;
         _inner.Write(record);
+        return CheckWriteStatus();
+    }
+
+    // A wrapper may buffer the record and report a dropped send only at Flush.
+    bool CheckWriteStatus()
+    {
         // A NetworkStream doesn't throw when a send fails or times out (.NET's
         // does): the record's sequence number is used, so it must not pass as sent.
-        if (_inner is NetworkStream network && network.LastWriteError != SocketError.Success)
+        if (_inner is ISocketWriteStatus network && (WriteSocketError = network.LastWriteError) != SocketError.Success)
         {
-            WriteError = network.LastWriteError == SocketError.TimedOut
+            WriteError = WriteSocketError == SocketError.TimedOut
                 ? "a record couldn't be sent in time (WriteTimeout)"
                 : "the connection broke while a record was sent";
             return false;
@@ -390,12 +397,16 @@ internal sealed class TlsRecordLayer : IDisposable
         Span<byte> alert = stackalloc byte[2];
         alert[0] = description == TlsAlert.CloseNotify || description == TlsAlert.UserCanceled ? (byte)1 : (byte)2;
         alert[1] = description;
-        bool sent = Write(Alert, alert);
-        _inner.Flush();
-        return sent;
+        return Write(Alert, alert) && Flush();
     }
 
-    internal void Flush() => _inner.Flush();
+    internal bool Flush()
+    {
+        if (WriteError != null)
+            return false;
+        _inner.Flush();
+        return CheckWriteStatus();
+    }
 
     public void Dispose()
     {

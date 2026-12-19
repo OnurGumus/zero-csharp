@@ -501,6 +501,12 @@
     <PropertyGroup>
       <_ZeroBflatText>@(_ZeroBflatOutput)</_ZeroBflatText>
     </PropertyGroup>
+    <!-- Preserve ILC's explanation for ZERO024 on incremental builds. -->
+    <WriteLinesToFile File="$(ZeroComptimeMap).log" Lines="@(_ZeroBflatOutput)" Overwrite="true"
+                      Condition="'$(ZeroOptimizeFor)' != 'None' and ('$(ZeroLanguage)' == 'FSharp' or '@(_ZeroFSharpReference)' != '')" />
+    <ItemGroup Condition="Exists('$(ZeroComptimeMap).log')">
+      <FileWrites Include="$(ZeroComptimeMap).log" />
+    </ItemGroup>
     <!-- ILC found a method whose IL it can't compile (invalid code, such as F#
          boxing a span to call a method it doesn't define), and looked for the
          helper .NET compiles in its place, which zerocore leaves out on
@@ -1064,12 +1070,14 @@
     <PropertyGroup>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).elf</_ZeroTableElf>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroArmQemuOutput)</_ZeroTableElf>
+      <_ZeroTableLog>$(ZeroComptimeMap).log</_ZeroTableLog>
       <_ZeroTableLog Condition="'$(_ZeroBitcodeTarget)' == 'true'">$(ZeroBitcodeDir)bitcode/ilc.log</_ZeroTableLog>
     </PropertyGroup>
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ModuleTablesOnly="true" Condition="'$(ZeroLanguage)' == 'FSharp'"
                       ComptimeMap="$(ZeroComptimeMap)" ComptimeElf="$(_ZeroTableElf)"
                       ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(_ZeroTableLog)" />
-    <ItemGroup>
+    <!-- A consuming project cannot fix tables in a dependency. -->
+    <ItemGroup Condition="'$(ZeroCheckReferencedTables)' == 'true'">
       <_ZeroTableReference Include="@(ZeroLibraryReference)" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <_ZeroTableReference Include="@(_ZeroFSharpReference)" />
     </ItemGroup>
@@ -1828,6 +1836,8 @@
            Uno R4's for QEMU. -->
       <ZeroNativeFile Include="$(OutDir)pico2/$(AssemblyName).uf2;$(OutDir)pico2/$(AssemblyName).elf;$(OutDir)pico2/qemu/$(AssemblyName).elf;$(OutDir)r4/$(AssemblyName).elf" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native*.args" />
+      <!-- Keep each target's ZERO024 explanation through IncrementalClean. -->
+      <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native.*.map.xml.log" />
       <!-- The project's own C and assembly (ZeroNativeSource): what each
            target's sources included, and the objects clang made for those
            bflat links, with their list and options. -->

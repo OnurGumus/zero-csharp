@@ -72,6 +72,10 @@ Usage: Guards <case>, where the case is one of:
   set-changed          a HashSet changed while a query over it runs
   set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere
   null-string-query    a query over a null string
+  arena-list-removed   RemoveAt while AsParallel reads a list
+  arena-list-cleared   Clear while AsParallel reads a list
+  arena-queue-moved    dequeue and enqueue while AsParallel reads a queue
+  arena-queue-compacted dequeue until the queue moves items to the front
   list-parallel-grown  a List grown by a lambda of AsParallel over it
   list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it

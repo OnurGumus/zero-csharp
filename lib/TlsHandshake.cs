@@ -249,9 +249,8 @@ internal sealed class TlsClientHandshake
             _clientHello = BuildClientHello(X25519Group, publicKey.Slice(0, 32), ReadOnlySpan<byte>.Empty);
         }
         _offeredExtensions = ExtensionTypes(_clientHello);
-        if (!_records.Write(TlsRecordLayer.Handshake, _clientHello))
+        if (!_records.Write(TlsRecordLayer.Handshake, _clientHello) || !_records.Flush())
             return _records.WriteError;
-        _records.Flush();
 
         // ServerHello, or a HelloRetryRequest
         byte[]? serverHello = Next(out string? error);
@@ -293,9 +292,8 @@ internal sealed class TlsClientHandshake
                 _clientHello = BuildClientHello(P256Group, publicKey, cookie);
             }
             _offeredExtensions = ExtensionTypes(_clientHello);
-            if (!_records.Write(TlsRecordLayer.Handshake, _clientHello))
+            if (!_records.Write(TlsRecordLayer.Handshake, _clientHello) || !_records.Flush())
                 return _records.WriteError;
-            _records.Flush();
 
             serverHello = Next(out error);
             if (serverHello == null)
@@ -404,6 +402,10 @@ internal sealed class TlsClientHandshake
         if (!_stream.HandshakeBufferEmpty)
             return Fail(TlsAlert.UnexpectedMessage, "the server's Finished record carried more than it");
 
+        // Is the certificate one to trust, for this host?
+        if ((problem = CheckTrust()) != null)
+            return problem;
+
         // The application secrets, from the transcript up to the server's Finished.
         _transcript.GetCurrentHash(hash);
         Span<byte> master = stackalloc byte[h];
@@ -412,10 +414,6 @@ internal sealed class TlsClientHandshake
         TlsKeys.DeriveSecret(_suite, master, "c ap traffic"u8, hash, clientApplication);
         TlsKeys.DeriveSecret(_suite, master, "s ap traffic"u8, hash, serverApplication);
         CryptographicOperations.ZeroMemory(master);
-
-        // Is the certificate one to trust, for this host?
-        if ((problem = CheckTrust()) != null)
-            return problem;
 
         // The client's second flight.
         if (!_stream.TestNoChangeCipherSpec)
@@ -447,13 +445,12 @@ internal sealed class TlsClientHandshake
         finished[3] = (byte)h;
         TlsKeys.Finished(_suite, _clientSecret, hash, finished.Slice(4));
         // A record of this flight that couldn't be sent drops the ones after it.
-        if (!_records.Write(TlsRecordLayer.Handshake, finished))
+        if (!_records.Write(TlsRecordLayer.Handshake, finished) || !_records.Flush())
         {
             CryptographicOperations.ZeroMemory(clientApplication);
             CryptographicOperations.ZeroMemory(serverApplication);
             return _records.WriteError;
         }
-        _records.Flush();
 
         _records.SetWriteKey(_suite, clientApplication);
         _records.SetReadKey(_suite, serverApplication);

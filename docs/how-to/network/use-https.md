@@ -102,9 +102,20 @@ That holds whatever the server sends, and also when it hangs up halfway, because
 `NetworkStream` doesn't throw either: a broken connection reads as 0 and drops what is written. Over
 a stream of your own that throws, the throw still ends the program.
 
-After the handshake, a record the connection couldn't send (its `WriteTimeout` ran out, or it broke)
-makes `Write` throw an `IOException`, as in .NET, and the stream can't be used after it: the server
-can't read any record that comes after a missing one.
+After the handshake, a failed send leaves the stream unusable. `Write` throws
+`IOException` and `ShutdownAsync` returns a faulted task if sending the close
+alert fails. After a successful shutdown, calling it again throws
+`InvalidOperationException` immediately. In zero mode `Read` also sends the
+reply when the server requests a key update, so the send error can surface
+there. The .NET OpenSSL backend can defer the reply until the next write.
+
+For a dropped socket write the message starts with
+`Unable to write data to the transport connection:`. The wording after that
+depends on the platform. Check the inner `SocketException.SocketErrorCode`.
+A stream wrapping a zero-mode `NetworkStream` must either throw on failure
+or implement `ISocketWriteStatus` and forward `LastWriteError` after each
+synchronous `Write` and `Flush`. TLS cannot detect a wrapper that silently
+drops bytes.
 
 ## Choosing what to trust
 

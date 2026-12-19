@@ -180,6 +180,10 @@ internal static class SeqSimd
         }
     }
 
+    // .NET 11 ends the empty span Min/Max message with a period.
+    // Its iterator path, like Seq.ThrowNoElements, omits it.
+    static void ThrowEmptySpan() => throw new InvalidOperationException("Sequence contains no elements.");
+
     public static int MinInts(ReadOnlySpan<int> span) => MinMaxInts(span, max: false);
 
     public static int MaxInts(ReadOnlySpan<int> span) => MinMaxInts(span, max: true);
@@ -194,7 +198,7 @@ internal static class SeqSimd
     {
         int n = span.Length;
         if (n == 0)
-            Seq.ThrowNoElements();
+            ThrowEmptySpan();
         unsafe
         {
             fixed (int* p = span)
@@ -247,7 +251,7 @@ internal static class SeqSimd
     {
         int n = span.Length;
         if (n == 0)
-            Seq.ThrowNoElements();
+            ThrowEmptySpan();
         unsafe
         {
             fixed (long* p = span)

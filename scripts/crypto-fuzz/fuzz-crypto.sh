@@ -102,13 +102,9 @@ internal static class File
 {
     internal static bool Exists(string path) => System.IO.File.Exists(path);
 }
-// lib/'s NetworkStream says why its last write failed; .NET's throws instead.
-internal static class NetworkStreamShim
+namespace System.Net.Sockets
 {
-    extension(System.Net.Sockets.NetworkStream stream)
-    {
-        internal System.Net.Sockets.SocketError LastWriteError => System.Net.Sockets.SocketError.Success;
-    }
+    public interface ISocketWriteStatus { SocketError LastWriteError { get; } }
 }
 internal struct DirectoryEntry
 {

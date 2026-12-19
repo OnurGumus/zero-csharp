@@ -4,6 +4,14 @@ using System.Runtime.CompilerServices;
 // Shared by ArenaList<T> and scripts/prove/specs/List.cs.
 internal static class ListStorage
 {
+    // Check after all chunks finish. For queues the second value is the
+    // head offset, for lists it is the capacity of the backing buffer.
+    internal static void CheckUnchanged(int count, int position, int newCount, int newPosition)
+    {
+        if (count != newCount || position != newPosition)
+            throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
+    }
+
     // A live list has 0 <= count <= capacity. Check free slots without
     // adding length to count until the sum is known to fit.
     internal static bool IsFull(int count, int capacity) => count == capacity;

@@ -71,9 +71,9 @@ namespace System.Net.Security
     /// <summary>TLS over another stream, as a client: .NET's SslStream, over a lib/ stream.</summary>
     public class SslStream : Stream
     {
-        readonly Stream _inner;
+        readonly LibStreamForBcl _transport;
         readonly BclSslStream _tls;
-        bool _disposed;
+        bool _disposed, _shutdown;
 
         public SslStream(Stream innerStream) : this(innerStream, false, null) { }
 
@@ -82,11 +82,11 @@ namespace System.Net.Security
         public SslStream(Stream innerStream, bool leaveInnerStreamOpen, RemoteCertificateValidationCallback? userCertificateValidationCallback)
         {
             ArgumentNullException.ThrowIfNull(innerStream);
-            _inner = innerStream;
-            _tls = new BclSslStream(new LibStreamForBcl(innerStream, leaveInnerStreamOpen), false, userCertificateValidationCallback);
+            _transport = new LibStreamForBcl(innerStream, leaveInnerStreamOpen);
+            _tls = new BclSslStream(_transport, false, userCertificateValidationCallback);
         }
 
-        public Stream InnerStream => _inner;
+        public Stream InnerStream => _transport.InnerStream;
         public bool IsAuthenticated => _tls.IsAuthenticated;
         public bool IsEncrypted => _tls.IsEncrypted;
         public bool IsSigned => _tls.IsSigned;
@@ -175,8 +175,18 @@ namespace System.Net.Security
             return policy;
         }
 
-        public override bool CanRead => !_disposed && _tls.CanRead;
-        public override bool CanWrite => !_disposed && _tls.CanWrite;
+        // The platform can still have buffered plaintext or accept a new
+        // record after the transport lost one. Reject both before entering it.
+        void CheckTransport()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(SslStream));
+            if (_transport.WriteFailed)
+                throw new IOException("SslStream: the transport failed during output");
+        }
+
+        public override bool CanRead => !_disposed && !_transport.WriteFailed && _tls.CanRead;
+        public override bool CanWrite => !_disposed && !_transport.WriteFailed && _tls.CanWrite;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
 
@@ -191,37 +201,56 @@ namespace System.Net.Security
 
         public override void Flush()
         {
+            CheckTransport();
             try { _tls.Flush(); }
-            catch (BclIOException e) { throw new IOException(e.Message); }
+            catch (BclIOException e) { throw new IOException(e.Message, e.InnerException ?? e); }
         }
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            CheckTransport();
             try { return _tls.Read(buffer, offset, count); }
-            catch (BclIOException e) { throw new IOException(e.Message); }
+            catch (BclIOException e) { throw new IOException(e.Message, e.InnerException ?? e); }
         }
 
         public override int Read(Span<byte> buffer)
         {
+            CheckTransport();
             try { return _tls.Read(buffer); }
-            catch (BclIOException e) { throw new IOException(e.Message); }
+            catch (BclIOException e) { throw new IOException(e.Message, e.InnerException ?? e); }
         }
 
         public override void Write(byte[] buffer, int offset, int count)
         {
+            CheckTransport();
             try { _tls.Write(buffer, offset, count); }
-            catch (BclIOException e) { throw new IOException(e.Message); }
+            catch (BclIOException e) { throw new IOException(e.Message, e.InnerException ?? e); }
         }
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
+            CheckTransport();
             try { _tls.Write(buffer); }
-            catch (BclIOException e) { throw new IOException(e.Message); }
+            catch (BclIOException e) { throw new IOException(e.Message, e.InnerException ?? e); }
         }
 
         /// <summary>Tells the server no more data comes (close_notify).</summary>
         public virtual Task ShutdownAsync()
-            => Task.Run(() => _tls.ShutdownAsync().GetAwaiter().GetResult());
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(SslStream));
+            if (!_tls.IsAuthenticated)
+                throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
+            if (_shutdown && !_transport.WriteFailed)
+                throw new InvalidOperationException("Write operations are not allowed after the channel was shutdown.");
+            _shutdown = true;
+            return Task.Run(() =>
+            {
+                CheckTransport();
+                try { _tls.ShutdownAsync().GetAwaiter().GetResult(); }
+                catch (BclIOException e) { throw new IOException(e.Message, e.InnerException ?? e); }
+            });
+        }
 
         protected override void Dispose(bool disposing)
         {
@@ -239,8 +268,13 @@ namespace System.Net.Security
     // (see the top of the file).
     sealed class LibStreamForBcl(Stream inner, bool leaveOpen) : BclStream
     {
-        public override bool CanRead => inner.CanRead;
-        public override bool CanWrite => inner.CanWrite;
+        // Shared with the outer stream. An in-flight read can also write
+        // a TLS reply, so record the failure at the transport boundary.
+        volatile bool _writeFailed;
+        internal bool WriteFailed => _writeFailed;
+        internal Stream InnerStream => inner;
+        public override bool CanRead => !_writeFailed && inner.CanRead;
+        public override bool CanWrite => !_writeFailed && inner.CanWrite;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
 
@@ -252,7 +286,7 @@ namespace System.Net.Security
 
         public override long Seek(long offset, BclSeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Flush() => inner.Flush();
+        public override void Flush() => WriteOrFlush(default, flush: true);
 
         // lib/'s IOException isn't .NET's: .NET's SslStream is given its own
         // kind, so that it treats a broken connection as one.
@@ -274,15 +308,40 @@ namespace System.Net.Security
         // lib/'s NetworkStream doesn't throw when a send fails or times out;
         // .NET's does, and .NET's SslStream counts on that: a record that
         // didn't go mustn't pass as sent.
-        public override void Write(ReadOnlySpan<byte> buffer)
+        public override void Write(ReadOnlySpan<byte> buffer) => WriteOrFlush(buffer, flush: false);
+
+        // A buffered stream may first send the record during Flush.
+        // Either call can fail after sending only part of it.
+        void WriteOrFlush(ReadOnlySpan<byte> buffer, bool flush)
         {
-            try { inner.Write(buffer); }
-            catch (IOException e) { throw new BclIOException(e.Message); }
-            if (inner is System.Net.Sockets.NetworkStream network
-                && network.LastWriteError != System.Net.Sockets.SocketError.Success)
-                throw new BclIOException(network.LastWriteError == System.Net.Sockets.SocketError.TimedOut
-                    ? "Unable to write data to the transport connection: Connection timed out."
-                    : "Unable to write data to the transport connection: the connection broke.");
+            if (_writeFailed)
+                throw new BclIOException("SslStream: the transport failed during output");
+            try
+            {
+                if (flush)
+                    inner.Flush();
+                else
+                    inner.Write(buffer);
+                if (inner is System.Net.Sockets.ISocketWriteStatus network)
+                {
+                    var error = network.LastWriteError;
+                    if (error != System.Net.Sockets.SocketError.Success)
+                    {
+                        var cause = new System.Net.Sockets.SocketException((int)error);
+                        throw new BclIOException("Unable to write data to the transport connection: " + cause.Message, cause);
+                    }
+                }
+            }
+            catch (IOException e)
+            {
+                _writeFailed = true;
+                throw new BclIOException(e.Message, e.InnerException ?? e);
+            }
+            catch
+            {
+                _writeFailed = true;
+                throw;
+            }
         }
 
         // .NET's SslStream writes its last record (ShutdownAsync) through

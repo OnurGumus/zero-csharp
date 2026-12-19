@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares Seq's Sum, Min and Max over a span (lib/SeqSimd.cs) with .NET 11's
+# Checks the Count increment at its bounds and compares Sum, Min and Max with .NET 11's
 # System.Linq on the same machine: random spans of ints and longs, many of
 # them near int.MaxValue or long.MinValue, of every length around the vector
 # thresholds, so that the lanes overflow in every way. The answer, or the
@@ -13,17 +13,7 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here/Program.cs" "$root/lib/SeqSimd.cs" "$work/"
-# What SeqSimd needs from lib/Seq.cs.
-cat > "$work/Seq.cs" <<'EOT'
-using System;
-
-static class Seq
-{
-    internal static void ThrowOverflow() => throw new OverflowException("Arithmetic operation resulted in an overflow.");
-    internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements");
-}
-EOT
+cp "$here/Program.cs" "$root/lib/SeqSimd.cs" "$root/lib/SeqCount.cs" "$work/"
 cat > "$work/check.csproj" <<'EOT'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>

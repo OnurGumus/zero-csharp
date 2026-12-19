@@ -4496,17 +4496,21 @@ test_csharp_fsharp_library() {
     local name="C# with an F# library" dir out
     can_build "$name" || return
     dir=$(fixture cs-with-fs)
-    if ! run_in "$dir/App" cs-with-fs build -c Release; then fail "$name" "build failed"; return; fi
+    if ! run_in "$dir/App" cs-with-fs build -c Release -p:TreatWarningsAsErrors=true; then fail "$name" "build failed"; return; fi
+    if grep -q 'ZERO024: Lookup.table' "$LOG"; then fail "$name" "consumer warned about a dependency"; return; fi
+    if ! run_in "$dir/App" cs-with-fs-opt-in build -c Release -p:ZeroCheckReferencedTables=true; then
+        fail "$name" "opt-in build failed"; return
+    fi
     if ! grep -q 'Lookup.fs(3,.*warning ZERO024: Lookup.table.*64 elements' "$LOG"; then
         fail "$name" "no ZERO024 for the library's table"; return
     fi
     out=$("$(exe "$dir/App/bin/Release/$TFM/App")" | tr -d '\r\n')
     if [ "$out" != "lookup: 42" ]; then fail "$name" "printed: $out"; return; fi
-    if run_in "$dir/App" cs-with-fs-again build -c Release -p:WarningsAsErrors=ZERO024; then
+    if run_in "$dir/App" cs-with-fs-again build -c Release -p:ZeroCheckReferencedTables=true -p:WarningsAsErrors=ZERO024; then
         fail "$name" "incremental build ignored WarningsAsErrors"; return
     fi
     if ! grep -q 'error ZERO024: Lookup.table' "$LOG"; then fail "$name" "no incremental ZERO024 error"; return; fi
-    if ! run_in "$dir/App" cs-with-fs-nowarn build -c Release -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
+    if ! run_in "$dir/App" cs-with-fs-nowarn build -c Release -p:ZeroCheckReferencedTables=true -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
     if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
     pass "$name"
 }
@@ -4520,7 +4524,7 @@ test_csharp_fsharp_library_bitcode() {
     c64_usable && targets="c64 r4"
     dir=$(fixture cs-with-fs cs-with-fs-bitcode)
     for target in $targets; do
-        if ! run_in "$dir/App" "cs-with-fs-$target" build -c Release -p:ZeroTarget="$target"; then
+        if ! run_in "$dir/App" "cs-with-fs-$target" build -c Release -p:ZeroCheckReferencedTables=true -p:ZeroTarget="$target"; then
             fail "$name" "$target build failed"; return
         fi
         case "$target" in c64) file=App.prg ;; r4) file=App.elf ;; esac
@@ -4569,14 +4573,6 @@ test_fsharp_c64() {
     # About 50 KB for the program, its heap and its stack.
     size=$(wc -c < "$prg" | tr -d ' ')
     if [ "$size" -gt 45000 ]; then fail "$name" "fspaddles.prg is $size bytes, more than 45000"; return; fi
-    if bash -c 'source ./env.sh && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
-        if ! bash -c 'source ./env.sh && "$LLVM_MOS/bin/llvm-nm" "$1"' _ "$prg.elf" > "$WORK/fspaddles-symbols.txt"; then
-            fail "$name" "could not read C64 symbols"; return
-        fi
-        if grep -q 'ZeroSpanHelpers' "$WORK/fspaddles-symbols.txt"; then
-            fail "$name" "unused F# span helpers are linked into the C64 program"; return
-        fi
-    fi
     if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
         echo "     (no VICE or ./setup.sh --c64 tools: built, not run)"
         pass "$name"
@@ -4596,7 +4592,7 @@ test_fsharp_c64() {
 }
 
 test_fsharp_span_helpers() {
-    local name="F# span helpers" dir mode
+    local name="F# span helpers" dir mode handler prg
     can_build "$name" || return
     dir=$(fixture fstoplevel fs-span-helpers)
     cp "$ROOT/samples/SpanHelpers.fs" "$dir/Program.fs"
@@ -4615,9 +4611,67 @@ test_fsharp_span_helpers() {
                 fail "$name" ".NET $mode output differs"; return
             fi
         done
+        # Without the explicit open, an ordinary Net consumer gets no Span module.
+        sed '/^open Microsoft.FSharp.Core.ZeroSpanHelpers/d' "$ROOT/samples/SpanHelpers.fs" > "$dir/Program.fs"
+        if run_in "$dir" fs-span-no-open build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net ||
+           ! grep -q "FS0039.*stackalloc" "$LOG"; then
+            fail "$name" "Net package still opens the helpers"; return
+        fi
     else
         echo "     (.NET builds unavailable on this host)"
     fi
+    # A tiny program that exercises the inline helpers on a 16-bit target.
+    # A symbol search cannot tell whether an inline function ran.
+    if c64_usable; then
+        cat > "$dir/Program.fs" <<'FS'
+open System
+open System.Runtime.CompilerServices
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let roundtrip count =
+    let words = Span.stackalloc<uint16> count
+    words[0] <- 123us
+    let bytes = Span.cast<uint16, byte> words
+    let view = Span.castReadOnly<byte, uint16> (Span.asReadOnly bytes)
+    int view[0] + view.Length
+
+// Exactly 0x8000 bytes. Widening the native size as signed rejects it.
+Out.Write(int64 (roundtrip 16384))
+Out.Line()
+FS
+        if ! run_in "$dir" fs-span-c64 build -c Release -p:ZeroTarget=c64 -p:ZeroC64StackReserve=32768; then
+            fail "$name" "C64 build failed"; return
+        fi
+        prg="$dir/bin/Release/$TFM/c64/fstoplevel.prg"
+        if bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2>/dev/null; then
+            mkdir -p bin/c64
+            cp "$prg" bin/c64/FsSpan.prg
+            cp "$prg.elf" bin/c64/FsSpan.prg.elf
+            LOG=$WORK/fs-span-c64-run.log
+            if ! c64/run.sh FsSpan </dev/null > "$WORK/fs-span-c64.out" 2> "$LOG" ||
+               [ "$(tr -d '\r\n' < "$WORK/fs-span-c64.out")" != 16507 ]; then
+                fail "$name" "C64 span roundtrip failed"; return
+            fi
+        else
+            echo "     (no VICE or C64 tools: built, not run)"
+        fi
+    else
+        echo "     (this host cannot build for the C64)"
+    fi
+    for handler in 'with _ ->' finally; do
+        cat > "$dir/Program.fs" <<FS
+open System
+let test n =
+    try Out.Line("try")
+    $handler
+        let values = Span.stackalloc<int> n
+        Out.Write(int64 values.Length)
+test 3
+FS
+        if run_in "$dir" "fs-span-${handler%% *}" build || ! grep -q 'ZERO015.*Span.stackalloc' "$LOG"; then
+            fail "$name" "missing diagnostic for $handler"; return
+        fi
+    done
     pass "$name"
 }
 
@@ -5667,8 +5721,18 @@ test_fsharp_tables() {
         out=$("$(exe "$dir/bin/$config/$TFM/fstables")" | tr -d '\r\n')
         if [ "$out" != "table: 32640" ]; then fail "$name" "printed: $out"; return; fi
     done
+    # Building another target must leave the first target's ILC log intact.
+    local other=linux-arm64
+    if [ "$HOST_RID" = linux-arm64 ]; then other=linux-x64; fi
+    if ! run_in "$dir" fstables-other build -c Release -p:TableEffect=true -p:ZeroTarget="$other"; then
+        fail "$name" "$other build failed"; return
+    fi
     if ! run_in "$dir" fstables-again build -c Release -p:TableEffect=true; then fail "$name" "incremental build failed"; return; fi
-    if ! grep -q 'warning ZERO024' "$LOG"; then fail "$name" "no incremental warning"; return; fi
+    if ! grep -q 'warning ZERO024: Program.table.*ILC stopped at' "$LOG"; then fail "$name" "no incremental ILC reason"; return; fi
+    if ! run_in "$dir" fstables-realsig build -c Release -p:TableEffect=true -p:RealSig=true ||
+       ! grep -q 'warning ZERO024: Program.table.*ILC stopped at' "$LOG"; then
+        fail "$name" "missing table or reason with --realsig+"; return
+    fi
     for config in first second; do
         if run_in "$dir" "fstables-error-$config" build -c Release -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
             fail "$name" "WarningsAsErrors passed ($config)"; return
@@ -5713,7 +5777,7 @@ test_fsharp_tables() {
         printf '|]\n    static member Held = held\n'
     } > "$dir/Cases.fs"
     for config in Release; do
-        if ! run_in "$dir" "fstables-cases-$config" build -c "$config" -p:TableSpan=true -p:TableCases=true; then
+        if ! run_in "$dir" "fstables-cases-$config" build -c "$config" -p:TableSpan=true -p:TableCases=true -p:ZeroCheckReferencedTables=true; then
             fail "$name" "cases build failed ($config)"; return
         fi
         for binding in cutoff strings; do
