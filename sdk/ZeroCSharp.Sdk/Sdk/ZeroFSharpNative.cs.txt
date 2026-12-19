@@ -262,6 +262,7 @@ public class ZeroFSharpNative : Task
         if (Check)
         {
             bool ok = CheckScratchStates();
+            if (!CheckStackAllocations()) ok = false;
             Clean = ok;
             try { CheckUnsafeCalls(); }
             catch (Exception e)
@@ -432,6 +433,66 @@ public class ZeroFSharpNative : Task
             File.WriteAllText(DefFile, def.ToString());
         }
         return cs.ToString();
+    }
+
+    // localloc is invalid in handler and filter bodies. Look at emitted
+    // instructions, since inline functions move them into their caller.
+    // The try body itself may allocate on the stack.
+    private bool CheckStackAllocations()
+    {
+        Pdb pdb = null;
+        bool ok = true;
+        for (int m = 1; m <= _rows[MethodDef]; m++)
+        {
+            int code, end;
+            if (!MethodCode(m, out code, out end)) continue;
+            int header = FileOffset(Cell(MethodDef, m, 0));
+            if ((_pe[header] & 0x0B) != 0x0B) continue; // fat header with MoreSects
+            for (int p = code; p < end;)
+            {
+                int offset = p - code;
+                int op = _pe[p++];
+                if (op == 0xFE) op = 0xFE00 | _pe[p++];
+                p += OperandSize(op, p);
+                if (op != 0xFE0F || !InHandler(end, offset)) continue;
+                if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
+                string file;
+                int line, column;
+                if (!pdb.Locate(m, offset, out file, out line, out column)) { file = Assembly; line = column = 0; }
+                Log.LogError(null, "ZERO015", null, file, line, column, 0, 0,
+                    MethodName(m) + " allocates stack memory in a with or finally handler (invalid IL)."
+                    + " Move Span.stackalloc before the try or into a separate non-inlined function.");
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    // Exception sections start on a four-byte boundary. Each small or
+    // fat clause gives the handler range and, for filters, its prelude.
+    private bool InHandler(int end, int offset)
+    {
+        for (;;)
+        {
+            int section = (end + 3) & ~3;
+            int kind = _pe[section];
+            bool fat = (kind & 0x40) != 0;
+            int size = fat ? (int)((uint)U32(section) >> 8) : _pe[section + 1];
+            if (size < 4) return false;
+            end = section + size;
+            if ((kind & 0x3F) == 1)
+            {
+                for (int p = section + 4; p < end; p += fat ? 24 : 12)
+                {
+                    int flags = fat ? U32(p) : U16(p);
+                    int start = fat ? U32(p + 12) : U16(p + 5);
+                    int length = fat ? U32(p + 16) : _pe[p + 7];
+                    int first = (flags & 1) == 0 ? start : U32(p + (fat ? 20 : 8));
+                    if (offset >= first && offset < start + length) return true;
+                }
+            }
+            if ((kind & 0x80) == 0) return false;
+        }
     }
 
     // ---- Check: Arena.Scratch states (ZERO006) ------------------------------
@@ -976,6 +1037,7 @@ public class ZeroFSharpNative : Task
                                     name + " is a constant array of " + count + " elements in a type's static let. F# sets it"
                                     + " from its file's startup class, and the native compiler doesn't store into another type's"
                                     + " statics while compiling, so the array is built at startup whatever else the file holds."
+                                    + (reason != null ? " (ILC stopped at: " + reason + ")" : "")
                                     + " Make it a module-level let in a file of its own that holds only constant numeric arrays,"
                                     + " which folds, or generate a C# ReadOnlySpan<T> literal property"
                                     + " (static ReadOnlySpan<byte> Table => [1, 2, 3];), and read it from F#.");

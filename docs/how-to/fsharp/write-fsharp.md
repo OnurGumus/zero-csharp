@@ -945,6 +945,7 @@ The C64 has about 50 KB for a program and its memory, and some F# costs more the
 | `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh` | Not there. The other math functions are | `Math.Asin` and the rest |
 | `dict` | Not there | .NET's `Dictionary` through `System.Collections.Generic`, `List` (`ResizeArray`), `HashSet`, `Map`, `Set`, and the library's `Dict` and `ArenaList` ([Choose a collection](../memory/choose-a-collection.html)) |
 | `Map` as an `IDictionary` | Not there | `Map`'s own functions |
+| Calling `Span.stackalloc` inside a `with` or `finally` handler | Inlining puts `localloc` in a handler, which is invalid IL (ZERO015) | Bind the span with its own `let` before the `try` or allocate and use it in a separate non-inlined function |
 | Boxing a span, as `span.GetType()` does | The IL isn't valid, and the build stops with ZERO015 rather than build a program that would fail when the method runs: `A method of the program has code the native compiler can't compile (invalid IL), ...` | |
 | Casting an array of arrays to another array type, such as `string[][]` to `obj[][]` | Ends the program. (`string[]` to `obj[]` works, as in .NET.) | |
 | An ordinary NuGet package built for .NET | Restore refuses it (NU1202) | A zero library ([Use libraries](#use-libraries)) |

@@ -187,7 +187,9 @@ array as data, as it does in C#. Where the array is decides whether it can:
 | a type's `static let` | no: with `[<Comptime>]` on the type the build reports ZERO017 ("Store into other static") |
 
 - The build warns with ZERO024 when a module's array of 64 or more constant elements wasn't
-  stored as data. Move it to a file of its own.
+  stored as data. The warning includes the compiler's reason when available.
+  Move the array to a file of its own. To check tables in referenced F# libraries
+  as well, set `ZeroCheckReferencedTables=true` in the consuming project.
 - Or put the finished data in a C# library as a `ReadOnlySpan` property, as
   [above](#write-the-values-out).
 - Wrapping an F# array in a span doesn't help: the array is still allocated at start-up.

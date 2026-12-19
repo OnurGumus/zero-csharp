@@ -4,7 +4,7 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 
 | Path | What |
 |---|---|
-| `core/` | FSharp.Core: the prelude and attributes (from dotnet/fsharp, MIT); `LanguagePrimitives` with structural equality, comparison and hashing through interfaces instead of reflection; `FSharpFunc` and closures; `Option`, `ValueOption`, `Result`, `Choice`, `Ref`, `list`; `MatchFailureException`, which an incomplete match raises (with .NET's message); `Operators`, with ranges of any numeric type and `char`, the math functions (`sqrt`, `round`, `sin`, `pown`, ...) and `decimal`; `seq { }`, list and array comprehensions (`seqcore.fs`: what the compiler calls for them); the `Seq`, `List`, `Array` and `String` modules; `Map` and `Set`; `lazy` (`lazy.fs`, over zerocore's `System.Lazy<T>`); the format types printf uses |
+| `core/` | FSharp.Core: the prelude and attributes (from dotnet/fsharp, MIT); `LanguagePrimitives` with structural equality, comparison and hashing through interfaces instead of reflection; `FSharpFunc` and closures; `Option`, `ValueOption`, `Result`, `Choice`, `Ref`, `list`; `MatchFailureException`, which an incomplete match raises (with .NET's message); `Operators`, with ranges of any numeric type and `char`, the math functions (`sqrt`, `round`, `sin`, `pown`, ...) and `decimal`; `seq { }`, list and array comprehensions (`seqcore.fs`: what the compiler calls for them); the `Seq`, `List`, `Array` and `String` modules; `Map` and `Set`; `lazy` (`lazy.fs`, over zerocore's `System.Lazy<T>`); the span helpers in `span.fs` and the format types printf uses |
 | `core/map.fs`, `core/set.fs` | dotnet/fsharp's own, made by `core/adapt-mapset.py` (edit that, not them): the AVL trees and modules as they are, without serialization, debugger views and `IDictionary` |
 | `printf/` | `FSharp.Printf.dll`: `printf`, `printfn`, `eprintf`, `sprintf`, `Arena.Sprintf`, `failwithf`, `ksprintf` and the others |
 | `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `lock` (on lib's `Monitor`), `arena frame { }` (on lib's object scopes) |
@@ -13,12 +13,25 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 
 `decimal` itself is zerocore's (`zerocore/System/Decimal.cs`), so C# zero programs have it too.
 
-The span helpers are also available on .NET through the SDK's F# libraries:
+The span helpers are also available on .NET through the SDK's F# libraries.
+Use `open Microsoft.FSharp.Core.ZeroSpanHelpers` on all targets. With
+`ZeroDotnetTypes=Net` this is required so that installing a library in
+an ordinary F# project doesn't bring another `Span` module into scope.
+
 `Span.stackalloc<'T> count` allocates unmanaged elements on the caller's stack;
 initialize them before reading, keep allocations small, don't call it in a
 loop (each call grows the frame until the function returns), and never return
 or otherwise use the span after the allocating function returns. F# cannot check
-this stack lifetime. `Span.asReadOnly span` keeps the same storage, and
+this stack lifetime. A negative count or a byte size that overflows an
+`int` or an unsigned native integer raises `OverflowException`.
+
+Bind the span with its own `let` before passing it to a function. F# 10
+can leave earlier arguments on the evaluation stack. Keep the allocation
+outside `with` and `finally` handlers. Inlining puts the `localloc`
+instruction in the caller, where either situation produces invalid IL.
+The SDK reports ZERO015 for a stack allocation inside a handler.
+
+`Span.asReadOnly span` keeps the same storage, and
 `Span.cast<'From, 'To> span` and `Span.castReadOnly<'From, 'To> span` use
 `MemoryMarshal.Cast`: they discard incomplete trailing elements and reject
 types containing references. The address must be aligned for the destination
@@ -80,7 +93,10 @@ element stores, not arbitrary initializer code. It runs with the native
 build's ZERO017 check, not on .NET or unoptimized native builds.
 `WarningsAsErrors=ZERO024` makes it an error; `NoWarn=ZERO024` suppresses it.
 It is checked again on incremental builds, without recompiling the program.
-The check includes linked F# zero libraries, even when the program is written in C#.
+By default it reports only tables in the project being compiled. To inspect
+linked F# libraries too, set `ZeroCheckReferencedTables=true` in the consuming
+project. This also works for a C# program. On bflat targets the SDK saves the
+compiler log alongside the map so incremental warnings retain ILC's reason.
 
 The simplest fix is to move the table to a file of its own that holds only
 constant numeric arrays: that file's startup constructor then folds, whatever
