@@ -1,7 +1,8 @@
 // Example: Interlocked beyond int, long and nint (zerocore/System/Threading.cs):
 // references and the generic methods, the other number types, 8- and 16-bit
 // variables that share a word with their neighbours, a 16-bit one across two
-// words, And and Or, and enums. Core checks the int, long and nint basics.
+// words, packed int and long fields, And and Or, and enums. Core checks the
+// int, long and nint basics.
 // Not among the Uno R4's programs, which stay the size they were; the Pico 2
 // runs it.
 // Exit code = number of failed checks.
@@ -54,6 +55,55 @@ public static class Program
     static string Opaque(string value) => value;
 
     static bool s_straddles;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    struct Packed
+    {
+        public byte Prefix;
+        public int Word;
+        public long Wide;
+    }
+
+    static bool PackedFields()
+    {
+        unsafe
+        {
+            // SAFETY: align 16 bytes inside the buffer so the fields start
+            // at offsets 1 and 5. Inspect the backing bytes through aligned loads.
+            byte* bytes = stackalloc byte[24];
+            long* storage = (long*)(((nuint)bytes + 7) & ~(nuint)7);
+            storage[0] = storage[1] = 0;
+            ref Packed fields = ref *(Packed*)storage;
+#if !ZERO_DOTNET
+            if (RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Arm or Architecture.RiscV32)
+            {
+                return Catch.Run(ref fields, static (ref Packed p) => Interlocked.CompareExchange(ref p.Word, 1, 0)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.Exchange<int>(ref p.Word, 1)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.Increment(ref p.Word)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.Or(ref p.Word, 1)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.CompareExchange<long>(ref p.Wide, 1, 0)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.Exchange(ref p.Wide, 1)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.Add(ref p.Wide, 1)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.And(ref p.Wide, 1)) is DataMisalignedException
+                    && Catch.Run(ref fields, static (ref Packed p) => Interlocked.Read(ref p.Wide)) is DataMisalignedException
+                    && storage[0] == 0 && storage[1] == 0;
+            }
+#else
+            // .NET's ARM64 behaviour depends on the processor. Exercise the
+            // same packed layout with both fields aligned there.
+            if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            {
+                fields = ref *(Packed*)((byte*)storage + 3);
+                return Interlocked.CompareExchange(ref fields.Word, 1, 0) == 0
+                    && Interlocked.Increment(ref fields.Wide) == 1
+                    && storage[0] == 1L << 32 && storage[1] == 1;
+            }
+#endif
+            return Interlocked.CompareExchange(ref fields.Word, 1, 0) == 0
+                && Interlocked.Increment(ref fields.Wide) == 1
+                && storage[0] == 0x0000_0100_0000_0100L && storage[1] == 0;
+        }
+    }
 
     static bool Straddles()
     {
@@ -120,7 +170,8 @@ public static class Program
         Check("a short across two words", noDoubleword
             ? straddleError is DataMisalignedException
             : straddleError == null && s_straddles);
-        Section("8- and 16-bit variables");
+        Check("packed int and long", PackedFields());
+        Section("Small and packed variables");
 
         int bits = Opaque(0b1100);
         long wideBits = 1L << 40 | 1;

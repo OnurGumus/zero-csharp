@@ -369,6 +369,7 @@ namespace Internal.Runtime.CompilerHelpers
         ArgumentOutOfRange,
         ArgumentNull,
         Argument,
+        DataMisaligned,
     }
 
     // What compiled code calls where .NET throws: an index past an array's
@@ -418,7 +419,9 @@ namespace Internal.Runtime.CompilerHelpers
         // .NET's message: a Catch.Run sees it as the exception's Message.
         private static void ThrowArgumentOutOfRangeException()
             => Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values.");
-        private static void ThrowDataMisalignedException() => Environment.FailFast("DataMisalignedException");
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void ThrowDataMisalignedException()
+            => Fail(RuntimeFailure.DataMisaligned, DataMisalignedException.DefaultMessage);
     }
 }
 

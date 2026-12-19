@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Internal.Runtime.CompilerHelpers;
 
 namespace System.Threading
 {
@@ -29,12 +30,38 @@ namespace System.Threading
         [DllImport("*"), SuppressGCTransition] private static extern ulong ZeroAtomicAdd64(void* location, ulong value);
 #endif
 
-        /// <summary>Stores <paramref name="value"/> if the variable equals <paramref name="comparand"/>. Returns what the variable held.</summary>
+        // The compiler replaces an [Intrinsic] call, including its entire
+        // body. Keep the check in the caller and only mark the private
+        // overloads that operate on an already aligned address.
 #if !WASM
         [Intrinsic]
+        private static int CompareExchange(int* location, int value, int comparand) => CompareExchange(location, value, comparand);
+        [Intrinsic]
+        private static long CompareExchange(long* location, long value, long comparand) => CompareExchange(location, value, comparand);
+        [Intrinsic]
+        private static int Exchange(int* location, int value) => Exchange(location, value);
+        [Intrinsic]
+        private static long Exchange(long* location, long value) => Exchange(location, value);
 #endif
+
+        // ARM64 and the microcontrollers can fault on packed fields. x64
+        // accepts unaligned operands; the single-threaded builds use plain
+        // loads and stores. The architecture test folds at compile time.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CheckAlignment<T>(ref readonly T location) where T : unmanaged
+        {
+#if !INTERRUPTS
+            if (!Runtime.Intrinsics.Arm.ArmBase.Arm64.IsSupported)
+                return;
+#endif
+            if (((nuint)Unsafe.AsPointer(ref Unsafe.AsRef(in location)) & (nuint)(sizeof(T) - 1)) != 0)
+                ThrowHelpers.ThrowDataMisalignedException();
+        }
+
+        /// <summary>Stores <paramref name="value"/> if the variable equals <paramref name="comparand"/>. Returns what the variable held.</summary>
         public static int CompareExchange(ref int location, int value, int comparand)
         {
+            CheckAlignment(in location);
 #if INTERRUPTS
             return (int)ZeroAtomicCompareExchange32(Unsafe.AsPointer(ref location), (uint)value, (uint)comparand);
 #elif WASM
@@ -43,15 +70,13 @@ namespace System.Threading
                 location = value;
             return original;
 #else
-            return CompareExchange(ref location, value, comparand);
+            return CompareExchange((int*)Unsafe.AsPointer(ref location), value, comparand);
 #endif
         }
 
-#if !WASM
-        [Intrinsic]
-#endif
         public static long CompareExchange(ref long location, long value, long comparand)
         {
+            CheckAlignment(in location);
 #if INTERRUPTS
             return (long)ZeroAtomicCompareExchange64(Unsafe.AsPointer(ref location), (ulong)value, (ulong)comparand);
 #elif WASM
@@ -60,16 +85,14 @@ namespace System.Threading
                 location = value;
             return original;
 #else
-            return CompareExchange(ref location, value, comparand);
+            return CompareExchange((long*)Unsafe.AsPointer(ref location), value, comparand);
 #endif
         }
 
         /// <summary>Stores <paramref name="value"/> and returns what the variable held.</summary>
-#if !WASM
-        [Intrinsic]
-#endif
         public static int Exchange(ref int location, int value)
         {
+            CheckAlignment(in location);
 #if INTERRUPTS
             return (int)ZeroAtomicExchange32(Unsafe.AsPointer(ref location), (uint)value);
 #elif WASM
@@ -77,15 +100,13 @@ namespace System.Threading
             location = value;
             return original;
 #else
-            return Exchange(ref location, value);
+            return Exchange((int*)Unsafe.AsPointer(ref location), value);
 #endif
         }
 
-#if !WASM
-        [Intrinsic]
-#endif
         public static long Exchange(ref long location, long value)
         {
+            CheckAlignment(in location);
 #if INTERRUPTS
             return (long)ZeroAtomicExchange64(Unsafe.AsPointer(ref location), (ulong)value);
 #elif WASM
@@ -93,7 +114,7 @@ namespace System.Threading
             location = value;
             return original;
 #else
-            return Exchange(ref location, value);
+            return Exchange((long*)Unsafe.AsPointer(ref location), value);
 #endif
         }
 
@@ -132,8 +153,16 @@ namespace System.Threading
         }
 
         /// <summary>Adds and returns the new value.</summary>
-        public static int Add(ref int location, int value) => ExchangeAdd(ref location, value) + value;
-        public static long Add(ref long location, long value) => ExchangeAdd(ref location, value) + value;
+        public static int Add(ref int location, int value)
+        {
+            CheckAlignment(in location);
+            return ExchangeAdd(ref location, value) + value;
+        }
+        public static long Add(ref long location, long value)
+        {
+            CheckAlignment(in location);
+            return ExchangeAdd(ref location, value) + value;
+        }
 
         public static int Increment(ref int location) => Add(ref location, 1);
         public static long Increment(ref long location) => Add(ref location, 1);
@@ -148,12 +177,21 @@ namespace System.Threading
         public static ulong Decrement(ref ulong location) => Add(ref location, ulong.MaxValue);
 
         /// <summary>Reads a 64-bit variable in one piece, also on 32-bit targets.</summary>
-        public static long Read(ref readonly long location) => Volatile.Read(ref Unsafe.AsRef(in location));
-        public static ulong Read(ref readonly ulong location) => Volatile.Read(ref Unsafe.AsRef(in location));
+        public static long Read(ref readonly long location)
+        {
+            CheckAlignment(in location);
+            return Volatile.Read(ref Unsafe.AsRef(in location));
+        }
+        public static ulong Read(ref readonly ulong location)
+        {
+            CheckAlignment(in location);
+            return Volatile.Read(ref Unsafe.AsRef(in location));
+        }
 
         /// <summary>Stores the variable AND <paramref name="value"/>. Returns what the variable held.</summary>
         public static int And(ref int location, int value)
         {
+            CheckAlignment(in location);
             int old = Volatile.Read(ref location);
             while (true)
             {
@@ -179,6 +217,7 @@ namespace System.Threading
         /// <summary>Stores the variable OR <paramref name="value"/>. Returns what the variable held.</summary>
         public static int Or(ref int location, int value)
         {
+            CheckAlignment(in location);
             int old = Volatile.Read(ref location);
             while (true)
             {
@@ -319,10 +358,11 @@ namespace System.Threading
         private static uint StraddlingCompareExchange(void* address, uint value, uint comparand, bool exchange)
         {
 #if INTERRUPTS
-            throw new DataMisalignedException();
+            ThrowHelpers.ThrowDataMisalignedException();
+            return 0; // unreachable
 #else
             if (((nuint)address & 7) == 7)
-                throw new DataMisalignedException();
+                ThrowHelpers.ThrowDataMisalignedException();
             int shift = (int)((nuint)address & 7) * 8;
             // SAFETY: the two 4-byte words that each hold one of the
             // variable's bytes, memory of the same object or stack frame;
