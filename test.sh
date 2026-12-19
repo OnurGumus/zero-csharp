@@ -489,17 +489,18 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    InterruptCatches
     Ticks
     Spi
     Shared
     PioAsm
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
+# these: Blink checks Cortex-M's SysTick registers; Interrupts and InterruptCatches use Arm's
 # interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared uses the Cortex-M's interrupt masking (CriticalSection); Ticks needs
 # a timer, which QEMU's empty machine hasn't (the RISC-V ticks run only on a board).
-NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
+NOT_RISCV=" Blink Interrupts InterruptCatches Spi Shared Ticks "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) and Equality (SmallEquality is its part
@@ -535,6 +536,7 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    InterruptCatches
     Ticks
     Shared
 )
@@ -1052,9 +1054,24 @@ run_all() {
         fi
     fi
 
-    # A throw in an interrupt handler must stop the program, also when the
-    # code it interrupted is inside a Catch.Run (microcontrollers only: the
-    # other targets have no handlers written in C#).
+    # Only programs using both interrupts and Catch.Run need the slots.
+    if [[ " ${samples[*]} " == *" InterruptCatches "* ]]; then
+        if awk '
+            /CatchFrames_InterruptErrors/ {
+                if (FILENAME ~ /\/InterruptCatches\//) found = 1
+                else unexpected = 1
+            }
+            END { exit !(found && !unexpected) }
+        ' "bin/$target/obj/"{InterruptCatches,SmallCatches,Interrupts}/data.s; then
+            echo "ok   interrupt exceptions only with handlers and Catch.Run"
+        else
+            echo "FAIL unexpected interrupt exception storage (see bin/$target/obj/*/data.s)"
+            failures=$((failures + 1))
+        fi
+    fi
+
+    # Without a mark of its own a handler must stop the program, even
+    # when the code it interrupted is inside a Catch.Run.
     if [[ " ${samples[*]} " == *" Blink "* ]]; then
         status=0
         out=$("${run[@]}" Blink throw < /dev/null 2>&1) || status=$?

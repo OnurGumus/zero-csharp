@@ -509,6 +509,7 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    InterruptCatches
     Ticks
     Pins
     Spi
@@ -556,18 +557,19 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    InterruptCatches
     Ticks
     Shared
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
+# these: Blink checks Cortex-M's SysTick registers; Interrupts, InterruptCatches and Pins use
 # Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
 # UsbConsole and PicoHardware attach handlers to the NVIC; Power's clock
 # changes are arm/rp2350.c's. Ticks needs a
 # timer, and QEMU's empty machine has none (riscv/runtime.c: the RISC-V ticks
 # are untested until they run on a board).
-NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware Ticks Power "
+NOT_RISCV=" Blink Interrupts InterruptCatches Pins Spi Shared Cores UsbConsole PicoHardware Ticks Power "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")

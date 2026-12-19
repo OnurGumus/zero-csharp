@@ -149,7 +149,7 @@ public static class RegisterIndex
     /// The offset of register <paramref name="n"/> of the set numbered from
     /// <paramref name="first"/>, <paramref name="count"/> long, each
     /// <paramref name="stride"/> bytes after the one before. A number outside
-    /// the set stops the program.
+    /// the set throws ArgumentOutOfRangeException.
     /// </summary>
     public static nuint Offset(int n, int first, int count, uint stride)
     {
@@ -158,8 +158,8 @@ public static class RegisterIndex
 #if ZERO_DOTNET
             throw new System.ArgumentOutOfRangeException(nameof(n), "no such register in the set");
 #else
-            // As a failed bounds check: in an interrupt handler it ends the
-            // program without making the exception (issue #450).
+            // Like a bounds check, this can reach the interrupt's own
+            // Catch.Run without allocating an exception.
             Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(
                 Internal.Runtime.CompilerHelpers.RuntimeFailure.ArgumentOutOfRange, "no such register in the set (Parameter 'n')");
 #endif

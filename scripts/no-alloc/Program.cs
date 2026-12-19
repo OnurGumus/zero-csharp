@@ -472,9 +472,9 @@ sealed partial class NoAlloc
                         continue;
                     // ThrowHelpers.Fail calls CatchFrames.Fail, which makes
                     // the exception for a failed check (an index out of
-                    // range, a null), but in a handler returns first
-                    // (CatchFrames.InHandler, issue #450), and Fail then ends
-                    // the program: nothing allocated, nothing waited for.
+                    // range, a null). In a handler it uses reserved space
+                    // for an interrupt's own Catch.Run or returns for
+                    // FailFast. Neither path allocates or waits (#450, #512).
                     // "A handler" there is an interrupt's or a fault
                     // signal's: every handler lib/ and zerocore set. A
                     // program's own handler for another signal isn't one,

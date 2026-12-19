@@ -909,14 +909,6 @@ static uint32_t fifo_pop(void)
     return REG(SIO_FIFO_RD);
 }
 
-// Catch.Run's chain of marks for the core that asks (arm/bare-metal.c has
-// the one-core version): the cores run at once, each with its own marks.
-void **ZeroCatchChain(void)
-{
-    static void *chains[2];
-    return &chains[REG(SIO_CPUID) & 1];
-}
-
 // 0, or -1 if core 1 was already started.
 int32_t zero_core1_launch(void (*entry)(void))
 {

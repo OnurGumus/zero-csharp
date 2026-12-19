@@ -258,8 +258,9 @@ mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of f
   there, because the program is ending. That doesn't make a throw safe in a handler:
   `throw new ...` makes its exception on the heap, and if the handler interrupted an allocation
   the program can hang or corrupt memory instead of ending with its message. A failed bounds
-  or null check in an interrupt handler makes no exception; in a signal handler of your own it
-  does. So write no `throw` in code a handler runs.
+  or null check in an interrupt handler uses a reserved exception if the handler has its
+  own `Catch.Run`. In a signal handler of your own the same check can allocate. Avoid
+  `throw new ...` in either kind of handler.
 
 ## An arena or list shared between threads (ZERO028)
 

@@ -825,9 +825,19 @@ and in `ParamName`.
 - **A throw in a `Parallel.For` iteration** ends the program, whichever thread it runs on, and
   also when the loop is inside `Catch.Run`: the loop's other threads would be left working for a
   loop that is gone. A `Catch.Run` inside the iteration catches as usual.
-- **A throw in an interrupt handler** (a microcontroller's `Board.StartTicks`) ends the program,
-  also when the code it interrupted is inside `Catch.Run`. A `Catch.Run` in the handler itself
-  works.
+- **A throw across an interrupt boundary.** On a microcontroller, only a `Catch.Run` inside
+  the handler can catch a throw there. Without one the program ends, even if the interrupted
+  code was inside `Catch.Run`.
+
+  An array index past the end, a null reference or a bad register index can fail while the
+  interrupted code is allocating memory. To avoid calling the allocator again, the runtime
+  reserves one exception per kind of check. Handlers on both cores share it. Its message is
+  the exception type's name, so a bad register index gives `ArgumentOutOfRangeException`
+  without the parameter name. Outside a handler the usual messages still apply.
+
+  Create the callback delegate before enabling interrupts. `throw new ...` still allocates.
+  [InterruptCatches](https://github.com/OnurGumus/zero-csharp/blob/master/samples/InterruptCatches.cs)
+  checks both a timer and an interrupt line.
 - **WebAssembly traps**, such as an out-of-bounds linear memory access, still escape the module.
   `Catch.Run` handles only exceptions raised through the zero runtime.
 - **C code.** A `throw` from a C# callback that C code called (`[UnmanagedCallersOnly]`) jumps
@@ -840,7 +850,7 @@ and in `ParamName`.
 | [.NET](../platforms/build-for-dotnet.html) (`ZeroTarget=dotnet`) | `Catch.Run` is a `try`/`catch`, so `catch` and `finally` blocks and `using` disposals between the throw and `Catch.Run` run. An arena's budget counts only what is allocated in the arena itself: objects go to the garbage collector. |
 | WebAssembly | needs SDK 0.26.0 or later and a host with standard WebAssembly exception handling (below). WebAssembly traps escape. |
 | UEFI | a null dereference can't be caught |
-| Microcontrollers | a throw in an interrupt handler ends the program, as above |
+| Microcontrollers | an interrupt handler can catch only within its own call to `Catch.Run`, as above |
 
 Null dereferences and divisions by zero differ by target and processor too:
 [What differs by target](catch-null-references.html#what-differs-by-target) has that table.
