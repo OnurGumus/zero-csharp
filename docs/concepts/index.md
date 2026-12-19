@@ -5,24 +5,28 @@ index: 0
 
 # Concepts
 
-These pages explain how zero-mode C# works and why it works that way: what is left when the .NET
-runtime is gone, what replaces the garbage collector, and what each build target does with the same
-source. They build a mental model rather than walk through code. For code you can run, start with the
-[tutorial](../tutorial/index.html); for a specific task, see the [task guides](../how-to/index.html).
+Picture a word counter. It reads one line, prints how many words it found
+and exits. Tomorrow you want to run that same counter as a service, reading
+new lines all day. What changes?
 
 ## Start with three facts
 
-Most of what follows comes from three facts about zero mode:
+1. **You can ship a native program.** In [zero mode](zero-mode.html) the
+   compiler builds the code you use into a program for the target machine.
+   The person running the counter doesn't need to install .NET.
+2. **You choose when to reclaim memory.** For one line, the system gets
+   the memory back when the process exits. For a million lines in the same
+   process, use an [object scope](memory.html#ordinary-objects-in-an-arena)
+   per line. The word count can survive as a number. The words can go.
+3. **You choose which failures the service can survive.** If opening one
+   input file fails, you may still want to process the next file. An
+   ordinary `catch` block won't run in zero mode.
+   [Catch.Run](../how-to/errors/recover-from-errors.html) gives you the
+   error so you can report the failed file and continue.
 
-1. **There is no runtime.** The program is C# compiled ahead of time to native code. What runtime code
-   it has comes from the core library, `zerocore/`, which is ordinary C# in this repository.
-2. **Nothing is ever freed for you.** `new` works, but there is no garbage collector to give the
-   memory back, so a program that keeps allocating grows. When that matters, short-lived data goes in
-   arenas, which free everything at once.
-3. **`catch` blocks don't run.** When something goes wrong, including a `throw`, the program prints
-   a message and ends, unless the code runs inside
-   [`Catch.Run`](../how-to/errors/recover-from-errors.html), which gets the exception back as a
-   value.
+To see the same choices in a working program, [build a quiz](../tutorial/index.html)
+that remembers the mistakes and discards everything else. For a specific
+problem, see the [task guides](../how-to/index.html).
 
 ## The vocabulary
 

@@ -5,17 +5,18 @@ index: 2
 
 # Build for .NET
 
-A [zero program](../../concepts/glossary.html#zero-mode) is a small native binary with no
-runtime, and that's also what makes some jobs hard:
+A word counter gives 19 on a file where you expected 20. You'd like
+to stop at a breakpoint and inspect the last word in the .NET debugger.
+You can do that without maintaining a second copy of the program.
 
-- There's no .NET debugger to step through it with, no profiler and no test runner.
-- Its code can't be handed to the much larger number of people who write ordinary .NET
-  programs.
-- When it misbehaves, you can't easily tell whether your code is wrong or the platform is.
+Build with `ZeroTarget=dotnet` and feed both builds the same file.
+If both give 19, check the counting logic first. If only the native
+build gives 19, you now have a small input that exposes a difference
+between the builds.
 
-`ZeroTarget=dotnet` builds the same project as an ordinary .NET program instead, run by .NET's
-own runtime. The source doesn't change. So you can debug and profile it with .NET's tools,
-check that it does what it does natively, and ship a library that any .NET project can install.
+Be careful what you conclude from a successful .NET run. Its garbage
+collector can keep a list alive after the point where an arena would
+have freed it in zero mode. Test memory lifetimes on the native build.
 
 ```text
                     one project, one source

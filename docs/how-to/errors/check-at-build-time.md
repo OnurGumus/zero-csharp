@@ -5,24 +5,27 @@ index: 4
 
 # Let the build check your code
 
-Some mistakes that .NET forgives end a [zero-mode](../../concepts/glossary.html#zero-mode)
-program, or corrupt it without a word. They are also the hardest to catch with a test, because
-they show up only with bad timing:
+A server displays file sizes as `4 KB` or `500 B`. It builds the list
+of unit names once and saves it for every request. That sounds efficient.
+Why could the **second** request be the one that fails?
 
-- a cache filled the first time it's needed, which happens to be inside a block that frees its
-  objects when it ends;
-- an interrupt or signal handler that allocates while the code it interrupted was inside `malloc`;
-- two threads adding to the same arena or list at once.
+```text
+Request 1   make ["B", "KB"] in request memory    save it in a static field
+End         free request memory                  field still points there
+Request 2   look up "KB"                         read freed memory
+```
 
-.NET has nothing like these. Its garbage collector keeps the cache alive, its heap takes locks,
-and its `List<T>` is just as unsafe across threads, but corrupts only itself.
+If the server happens to format a size during startup, the list already
+exists before request 1 and the bug stays hidden. A test can pass every
+time just because it starts the server differently.
 
-So the SDK reads the compiled code of your program after the C# or F# compiler is done, and warns
-where it can make one of these mistakes. The warnings start with `ZERO` and appear in the build
-output and in the editor's error list, with the file and line, like any compiler warning.
+The SDK checks the compiled C# or F# code for mistakes like this during
+`dotnet build`. A warning beginning with `ZERO` points to the line that
+creates the risk. We'll read one warning, repair the cache and then look
+at the rules for interrupts and shared memory.
 
-Here is the most common one. The usual .NET way to make something once is to make it the first
-time it's needed:
+Here is the code that creates the array on the first call. A static field
+keeps the reference between calls.
 
 ```csharp no-sample
 static string[] s_units;

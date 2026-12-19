@@ -5,39 +5,37 @@ index: 1
 
 # Run ordinary .NET code in an arena
 
-Code written for .NET allocates as it goes: `new Dictionary<string, int>()`, `list.Add(...)`,
-`$"{name}: {total}"`, `line.Split(' ')`, a LINQ query with a lambda. All of that compiles in
-[zero mode](../../concepts/glossary.html#zero-mode) and gives .NET's results. But there is no
-garbage collector, so none of it is ever freed.
+Imagine checking a large file for repeated words. On the line `a b a c`, you
+want to report `a x2`. To find that one result, you split the line into words,
+build a table of counts and make a list of the words that occurred twice or
+more. On the next line you start over.
 
-A program that runs once and ends doesn't care. A request handler, a frame loop or a loop over a
-big file does: it grows on every round until memory runs out.
-[Memory without a GC](../../concepts/memory.html) explains why, and the ways to free memory.
+In [zero mode](../../concepts/glossary.html#zero-mode), reassigning the
+variables leaves all those temporary objects on the heap. There is no garbage
+collector to reclaim them. A file with a million lines could leave a million
+tables behind.
 
-You don't have to rewrite that code. Put it in an
-[object scope](../../concepts/glossary.html#object-scope): while the scope is open, every `new` on
-the thread takes its memory from an [arena](../../concepts/glossary.html#arena) instead of from
-`calloc`. An arena is a block of memory the library frees all at once. When the scope ends, it
-frees everything the code inside made. The code inside stays as it is.
+An **arena** lets you reclaim a whole group of objects together. An **object
+scope** tells ordinary code where to put the objects it creates on this thread.
+Open one per line. The same `Split`, `Dictionary` and `List` calls work inside it.
 
 ```text
-  .NET                                  here
-  ----                                  ----
-  void Handle(string line)              void Handle(string line)
-  {                                     {
-      var counts = new Dictionary<..>();    using (requests.OpenObjectScope())
-      ...                                   {
-  }   // the GC frees counts later              var counts = new Dictionary<..>();
-                                                ...
-                                            }   // freed here, all at once
-                                        }
+Read "a b a c"    [words] [counts a=2 b=1 c=1] [report a x2]
+Print the report                              -> a x2
+Close the scope   [space available for the next line       ]
 ```
 
-(The sketch leaves out the `unsafe` the scope needs; the real code is below.)
+If you can print the answer immediately, you're done. If another part of the
+program needs the report later, [keep a copy](#a-round-with-dictionary-list-and-strings)
+before closing the scope. First we'll measure whether a loop really does
+reuse its memory.
 
 ## Wrap the code in an object scope
 
-Here a loop runs 1,000 rounds. Each round makes an array and a string, as .NET code would.
+For this measurement a small array and a string stand in for the work per line.
+The loop repeats 1,000 times. Watch the heap counter and the value `42` stored
+before the loop. We want zero extra heap bytes and the original `42` intact.
+
 `Arena.Create(4096)` makes the arena. `OpenObjectScope()` opens the scope, and the closing brace
 of the `using` block ends it. In F#, `arena scoped { ... }` opens the scope, runs its body and
 closes it:
@@ -127,10 +125,15 @@ A scope applies only to the thread that opens it, so each thread of a
 
 ## A round with Dictionary, List and strings
 
-Here a loop runs the same .NET code 300 times. Each round counts the words of a line in a
-`Dictionary`, collects the repeated ones in a `List<string>` of interpolated strings, and keeps
-that list. The list leaves the scope through
-[`Arena.CopyOut`](#keep-a-result-with-copyout), into a second arena, `keep`:
+Now try the word counter. It cycles through `a b a c`, `x y x x` and `b b c c`
+for 300 rounds. Only the latest report must survive. On the final line both `b`
+and `c` appear twice. Where should those two strings live?
+
+The code uses two arenas. `requests` holds the work for one line. `keep` holds
+the report until the next round replaces it. Follow `repeated` through the
+code. The call to [`requests.CopyOut`](#keep-a-result-with-copyout) copies
+the list and its strings while `keep` is accepting new objects. The table
+of counts stays behind.
 
 <!-- sample: samples/NetCollections.cs object-scope-dotnet -->
 ```csharp

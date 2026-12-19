@@ -5,13 +5,19 @@ index: 2
 
 # Work with paths and directories
 
-A path is text with rules: `/` on Linux, `\` too on Windows, a drive or a share at the start, `.` and
-`..` in the middle. Pulling out a file name with `LastIndexOf('/')`, or joining two paths with `+`,
-works until the first path that breaks one of them. `lib/Path.cs` takes paths apart, joins them and
-tidies them up. It only looks at the text, so it works on every target. `lib/Directory.cs` creates,
-lists, moves and deletes directories, and gets or sets the current directory, where the system has
-directories (see [On each target](read-and-write-files.html#on-each-target)). `samples/Paths.cs` and
-`samples/Directories.cs` run every example below.
+A file picker shows `today.txt`, but opening the file requires
+`logs/2026/today.txt`. To save a backup beside the original, you need
+the folder, the name without its extension and a new ending, `.bak`.
+
+```text
+logs/2026/today.txt   ->   logs/2026  +  today  +  .bak
+                           logs/2026/today.bak
+```
+
+`Path` works on the text alone. It can split the path before the file
+even exists. To find out what's actually in the folder, use `Directory`.
+[Directory support varies by target](read-and-write-files.html#on-each-target).
+The examples come from `samples/Paths.cs` and `samples/Directories.cs`.
 
 ## The parts of a path
 

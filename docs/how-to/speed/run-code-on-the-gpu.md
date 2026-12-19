@@ -5,12 +5,18 @@ index: 3
 
 # Run code on the GPU
 
-A loop over a million elements, each worked out on its own, is what a GPU does best: thousands of
-threads take an element each. In .NET you'd reach for ILGPU, which reads a method's IL while the
-program runs and compiles it for the GPU, or ComputeSharp, which turns C# into shaders for
-DirectX 12 on Windows. Zero mode has no IL to read at run time, so the build does the compiling: on
-an Apple Silicon Mac, a zero program runs C# methods on the GPU through Metal. A **kernel** is
-an ordinary static method that the build compiles twice, once into the program and once for the GPU.
+You have two arrays with a million numbers each. For every position,
+multiply the first number by a scale factor and add the second.
+Position 500 can be calculated before position 1. That's why many GPU
+threads can work on this problem at once.
+
+A **kernel** is the method that tells one GPU thread what to do. The
+example calls this operation `Saxpy`. We'll check every result against
+the CPU, then try a harder problem. To sum the array, threads must
+combine their partial answers. That takes coordination.
+
+The build compiles the C# method for both the program and the GPU.
+On an Apple Silicon Mac it uses Metal.
 
 This is experimental. The kernels are compiled to AIR, the format Apple's Metal compiler reads, which
 Apple doesn't document, so a new version of Xcode can break it. The same kernels can also run on an

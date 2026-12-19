@@ -5,12 +5,18 @@ index: 1
 
 # Read and write files
 
-Most programs touch a file sooner or later: settings to read, a log to add to, a result to save.
-.NET's `File` and `Directory` classes do that in one call each, and the same calls work here:
-`File.ReadAllText`, `WriteAllText`, `ReadAllLines`, `Directory.GetFiles` and the rest, with .NET's
-names, answers and exceptions. Files work on every target but the C64 and a real Pico 2 board;
-directories don't on DOS, UEFI and the microcontrollers. The
-[table at the end](#on-each-target) has each target.
+You need to save two messages and read them back as two separate lines.
+Two easy mistakes can spoil the result. A second write can replace
+the entire file. An append can join the messages into one line if the
+first one has no line ending.
+
+We'll use a fresh sample file so replacing its contents is safe. Look
+for the difference between `WriteAllText` and `AppendAllText`, and for
+the `\n` at the end of each string. It represents a newline character,
+which tells the reader where one message ends and the next begins.
+
+The [target table](#on-each-target) lists where files and directories
+are available.
 
 ## A whole file at once
 
@@ -40,6 +46,15 @@ It prints:
 naïve café
 snow ☃ and a clef 𝄞
 ```
+
+<details class="lesson">
+<summary>What happens if you remove the first <code>\n</code>?</summary>
+
+The file still contains both messages. The reader now sees just one line,
+starting with `naïve cafésnow`. Appending text adds exactly the characters
+you supply. It doesn't insert a separator for you.
+
+</details>
 
 `WriteAllText` replaces a file, `AppendAllText` adds to its end, and `ReadAllText`, `ReadAllLines`
 and `ReadAllBytes` read it back. `WriteAllText` and `AppendAllText` take a string or a

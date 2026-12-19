@@ -5,11 +5,14 @@ index: 0
 
 # Build for another target
 
-A project builds for the machine you're on. To get a program for another machine, such as
-Windows from a Mac or a WebAssembly module from Linux, you usually need neither that machine
-nor a second project: the `ZeroTarget` property picks the [target](../../concepts/glossary.html#target),
-and the same source builds for it. A few targets need more on the machine you build on, such
-as Docker on a Mac ([Targets that download tools](#targets-that-download-tools)).
+You're developing on a Mac and a colleague needs to run `Hello` on a
+Windows x64 computer. Sending your Mac executable won't work. You can
+keep the source and build a Windows executable from the same project.
+
+The **host** is where you build. The **target** is where the result will
+run. In this example the host is your Mac and the target is `win-x64`.
+The first command below produces `Hello.exe`. Send that file to your
+colleague and test it on the destination machine.
 
 In the project's folder, name the target on the command line. Each target you name gets its
 own folder under `bin/Debug/zero03/`, so programs for several targets sit side by side. The

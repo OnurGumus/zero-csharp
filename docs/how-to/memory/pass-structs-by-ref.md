@@ -5,11 +5,22 @@ index: 7
 
 # Pass structs by reference
 
-A struct is copied every time you pass it or return it. For a small struct that costs little, but
-the copy is a different value: changes to it don't reach the original. `ref` passes the address
-instead, so the method works on the caller's struct, wherever it lives: on the stack, in an array or
-in an arena. This guide allocates a struct in an arena, passes it with `ref` and `in`, returns it by
-reference, and shows the two ways such a ref can outlive its memory.
+A point starts at `(1, 2)`. You ask a method to move it ten steps right.
+Inside the method the point is at `(11, 2)`. Back in the caller it's still
+at `(1, 2)`. Where did the change go?
+
+A point here is a **struct**, a value containing two numbers. Passing it
+by value gives the method a copy. Use `ref` to let it change the original.
+
+```text
+Pass by value    caller (1, 2)      method's copy (1, 2) -> (11, 2)
+Pass by ref      caller and method share one point (1, 2) -> (11, 2)
+```
+
+We'll move a point with `ref`, measure it with a read-only reference
+(`in`), then pick the farther of two points and edit it in place.
+If the point lives in an arena, any reference to it must stop being used
+before the arena reclaims its space.
 
 The code comes from [`samples/Refs.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Refs.cs). Put it in a zero project's `Program.cs`
 and `dotnet build`, or in the repository, `./build.sh Refs` and `./run.sh Refs`.
@@ -122,6 +133,10 @@ unsafe
     CheckRefs(ref a, ref b);
 }
 ```
+
+After the move, `a` has a squared distance of `11 × 11 + 2 × 2 = 125` from
+the origin. For `b` the result is `5 × 5 + 5 × 5 = 50`. So `far` refers
+to `a`. Writing `far.Y` changes the very same coordinate as writing `a.Y`.
 
 It prints `a = (11, 99), b = (5, 5)`. Without `ref` on the local, `Point far = Farther(...)` would
 copy the point, and the write would change only the copy. The sample also checks that a thousand

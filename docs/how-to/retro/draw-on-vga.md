@@ -5,10 +5,16 @@ index: 2
 
 # Draw on the VGA screen
 
-`lib/Dos.cs` gives a DOS program the VGA's 320x200 graphics mode with 256 colors, the keyboard, a
-clock, the mouse and the PC speaker. This guide draws frames the way `samples/Vga.cs`, a small game,
-does. It works only in programs built with `./build.sh --dos`: the functions behind `Dos` are in
-`dos/runtime.c`, and a program for another target that calls them won't link.
+You want to move a shape across the screen. If you erase the old shape
+on the visible screen before drawing the new one, the player can see the
+gap. Draw the entire next picture in memory first, then show it.
+
+The VGA mode here has 320 columns and 200 rows. Each pixel stores a single
+byte selecting one of 256 colors. That makes a picture 64,000 bytes.
+Allocate that space once and reuse it for every frame.
+
+The examples come from `samples/Vga.cs`. Build a DOS program with
+`./build.sh --dos` so it links the routines from `dos/runtime.c`.
 
 The sample calls them through the name `Machine`, which is `Dos` in a DOS build and `Uefi` in a UEFI
 one: `lib/Uefi.cs` has the same members, so the game also runs with no operating system (see
@@ -30,6 +36,10 @@ SetPalette();
 `Dos.Graphics()` selects 320x200 with 256 colors (mode 0x13). The picture is one byte per pixel, row
 after row: the pixel at `x, y` is `picture[y * Dos.Width + x]`, and its value is a color number. The
 sample allocates the buffer once with `new`, which is never freed, and keeps it for the whole run.
+
+For example, the first row occupies positions 0 through 319. The first
+pixel on the second row is at 320, so the pixel at `x = 3, y = 1` is at
+323. Changing that one byte changes one pixel.
 
 ## Choose the colors
 

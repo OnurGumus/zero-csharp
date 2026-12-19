@@ -5,15 +5,18 @@ index: 1
 
 # Choose threads, fibers or tasks
 
-A loop that computes something for each of a million items uses one processor, while the others
-sit idle. In .NET you would hand it to `Parallel.For`, which runs it on the thread pool. A zero
-program has no thread pool: one system thread runs it. `Parallel.For` is still there, and it
-starts system threads of its own for the loop.
+Two jobs each take a second. Can you finish both in one second?
 
-The other tools on this page are for other jobs. [Fibers](use-fibers.html) let many functions
-take turns on one thread where they wait, and `Task`, `async` and `await` run on them
-([Use async and await](use-async-and-await.html)). Fibers use one processor. This page is about
-using more than one.
+- If each job is **waiting for a reply**, send both requests before
+  waiting. One thread can handle both replies. [Async and await](use-async-and-await.html)
+  and [fibers](use-fibers.html) let other work run during the wait.
+- If each job **spends the whole second calculating**, taking turns on one
+  processor still takes two seconds. Independent calculations can run at
+  the same time on two processor cores.
+
+This page splits a calculation across cores. In zero mode `Parallel.For`
+starts system threads for the loop. Starting them costs time, so measure
+a realistic amount of work before choosing it over a plain loop.
 
 <a id="spread-a-loop"></a>
 
@@ -32,8 +35,15 @@ var options = new ParallelOptions { MaxDegreeOfParallelism = 1 };
 Parallel.Invoke(options, () => total++, () => total += 2);
 ```
 
-At the end `values` holds 0 to 99, and `total` is 4953: 4950 from `ForEach`, then 1 and 2
-from `Invoke`. `loop.IsCompleted` is true.
+The first loop is safe because each worker writes to a different position.
+The second loop has a trap. If two workers read a total of 10, one adds 3
+and the other adds 5, they could write back 13 and 15. Neither is the
+correct total of 18. `Interlocked.Add` makes each addition one indivisible
+operation so both contributions count.
+
+The sum of 0 through 99 is 4,950. The last two actions use one worker, so
+their ordinary additions of 1 and 2 leave `total` at 4,953.
+`loop.IsCompleted` is true.
 
 ```text
  Parallel.For(0, 100, ...) on four processors

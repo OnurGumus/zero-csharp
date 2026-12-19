@@ -5,12 +5,19 @@ index: 6
 
 # Work with dates and times
 
-Dates are easy to get subtly wrong: January 31 plus a month, a year that is a leap year except when it
-isn't, a meeting at 9:00 that is a different instant in Istanbul and in New York, an hour that happens
-twice on the night the clocks go back. .NET's date types already handle all of that, and the code
-people write with them is everywhere. So zero mode has the same types, with .NET's members, results and
-messages: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `TimeZoneInfo` and
-`ISOWeek`. Code that uses them compiles unchanged.
+A shop opens at 09:00. A customer placed an order at 09:00 in Oslo.
+The cook took nine minutes. Each statement involves time, but they answer
+different questions.
+
+- **When does the shop open each day?** `TimeOnly` stores the clock reading.
+- **On which day is the shop closed?** `DateOnly` stores a calendar date.
+- **Which order came first, even across cities?** Record a date and time
+  with its offset from UTC using `DateTimeOffset`. For a future local
+  appointment, keep the time zone as well. Its offset can change.
+- **How long did preparation take?** `TimeSpan` represents a duration.
+
+The table uses the same date and clock reading so you can see what
+information each .NET type keeps in zero mode.
 
 ```text
   DateOnly  2026-12-24            a day, no time            (days since 0001-01-01)

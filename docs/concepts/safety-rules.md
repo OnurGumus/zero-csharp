@@ -5,11 +5,21 @@ index: 4
 
 # The memory safety rules
 
-Without a garbage collector, memory can be freed while something still points at it. An
-[arena](glossary.html#arena) frees everything in it at once, and a pointer, span or object left
-over from before still reads memory that looks valid
-([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows how). The compiler
-can't tell when that happens. What it can do is make you mark the lines where it might.
+You read an order from an [arena](glossary.html#arena), reset the arena,
+then print the order. The printout might be perfect on your machine.
+The next customer might see someone else's order.
+
+Resetting the arena makes its memory available for reuse. It doesn't
+erase every variable that refers to that memory. Until another allocation
+overwrites the bytes, the program can appear to work.
+[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows
+how to make the error visible.
+
+The compiler can't see when the last customer finished reading. It can
+ask you to mark the decision to reset the arena with `unsafe`. When you
+review that line, ask **which variables might still point into this
+arena, and where were they last used?** The safety comment should answer
+that question.
 
 C# 15 has an [updated memory safety model](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview),
 in preview. A C# project built with the SDK has it on, and so does the library. Under it,

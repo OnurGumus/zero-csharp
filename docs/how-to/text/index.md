@@ -5,22 +5,27 @@ index: 0
 
 # Text and data formats
 
-- [Read input from the user](read-input.html): read a line into a buffer with `In.ReadLine`, and handle
-  the end of input, lines that don't fit, and numbers; or read raw bytes with `In.Read`.
-- [Format text](format-text.html): `$"..."`, `ToString` and `string.Format` with .NET's number
-  formats, written to stdout without a string, into an arena string or into a `StrBuilder`.
-- [Match text with regular expressions](match-patterns.html): compile a pattern into an arena, find
-  matches and groups without allocating, and what the subset can't say.
-- [Read and write JSON](read-and-write-json.html): `Utf8JsonWriter` and `Utf8JsonReader`, as in .NET:
-  JSON written and read a token at a time, with .NET's escaping, numbers, dates and error messages.
-- [Use JSON documents](use-json-documents.html): `JsonDocument` to look at JSON in any order, and
-  `JsonNode` to change it or build it in code, as in .NET.
-- [Turn objects into JSON and back](serialize-json.html): `JsonSerializer` with a
-  generated `[JsonSerializable]` context in C# and Thoth.Json in F#.
-- [Read and write XML](read-and-write-xml.html): `XmlReader`, `XmlWriter`, `XmlDocument` and
-  `XDocument`, as in .NET.
-- [Turn objects into XML and back](serialize-xml.html): `XmlSerializer`'s attributes, with
-  the code written by a source generator at build time.
-- [Use cultures and sort text](use-cultures-and-sort-text.html): `CultureInfo` with about 80
-  built-in cultures, Turkish casing, sorting in a language's order, and number and date formats of
-  your own.
+A customer enters a name and an amount. You want to check the input,
+print a receipt and save the order. Each step needs a different kind of text.
+
+1. [Read the input](read-input.html). Learn what happens to the Enter key
+   and how to give the next customer a fresh line without allocating
+   another string each time.
+2. [Recognize a pattern](match-patterns.html) when a piece of information,
+   such as a date, is buried in a longer line.
+3. [Format the receipt](format-text.html). Line up the quantities and
+   display two decimal places. [Choose the customer's culture](use-cultures-and-sort-text.html)
+   when the decimal separator and date format depend on the reader.
+
+## Choose how to read a saved order
+
+| What the program needs | JSON | XML |
+|---|---|---|
+| Read fields in order without building a document tree | [Read and write tokens](read-and-write-json.html) | [Read and write nodes](read-and-write-xml.html) |
+| Look up a field again or edit a document | [Use JSON documents](use-json-documents.html) | [Work with an XML document](read-and-write-xml.html) |
+| Load and save a whole object with known fields | [Turn objects into JSON and back](serialize-json.html) | [Turn objects into XML and back](serialize-xml.html) |
+
+For example, a sales report can read each order amount and add it to a
+running total. In zero mode, `Utf8JsonReader` needs the [entire JSON
+document in one span](read-and-write-json.html#read) before it starts.
+You save memory by skipping the step of building a tree of objects.

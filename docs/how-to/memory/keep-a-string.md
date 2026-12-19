@@ -5,29 +5,28 @@ index: 4
 
 # Keep a string
 
-In .NET, a string lives as long as something refers to it, and the garbage collector takes the ones
-you drop. Building one per round of a loop is the normal thing to do:
+The quiz asks for an answer, reads `17`, then reads `42` for the next
+question. At the end it should show the first answer in a list of mistakes.
+Why might it show `42` instead?
+
+The quiz reuses a **buffer**, a piece of memory big enough to hold the next
+line of text. A **span** describes which characters to read in that memory.
+Saving a view of the first two characters leaves you looking at those same
+two places when the next answer arrives.
 
 ```text
-  .NET                                   here, if the rounds' strings are dropped
-  ----                                   ----------------------------------------
-  var sb = new StringBuilder();          the same code works, and every
-  foreach (var item in items)            ToString() stays on the heap for good:
-  {                                      a leak per round
-      sb.Clear();
-      sb.Append(item.Name).Append(':');  so build the text where it can be
-      ...                                freed (scratch memory, an arena you
-      string line = sb.ToString();       reset, an object scope) and copy out
-      if (Matches(line))                 only the strings you keep, into an
-          kept.Add(line);                arena that lives as long as they do
-  }
+                         input buffer       separate copy
+First answer             [1][7]             [1][7]
+Next answer              [4][2]             [1][7]
 ```
 
-Most text in a zero-mode program lives somewhere short-lived like that: a line read into a stack
-buffer, text built in `Arena.Scratch`, the contents of a `StrBuilder`, a string made inside an
-object scope. To keep one past that, copy it into an arena that lives as long as you need the text.
-This guide shows the ways to make that copy and how to collect the results. (When every string is
-kept anyway, plain `ToString()` and `+` are fine: there is nothing to free.)
+If you only need to check an answer now, read it straight from the buffer.
+If you need the original text later, copy it while it is still there. A quiz
+with 100 answers and three mistakes needs to keep just three strings.
+
+[Try the quiz](../../tutorial/keep-the-mistakes.html) to see how it preserves each mistake.
+Below we'll choose where the copies live, then see how to keep text you read
+and text you format yourself.
 
 ## Decide where the string will live
 

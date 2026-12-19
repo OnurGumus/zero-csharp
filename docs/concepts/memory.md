@@ -5,24 +5,32 @@ index: 2
 
 # Memory without a GC
 
-In .NET, you allocate and the garbage collector frees: an object goes away some time after nothing
-refers to it. A program built with this SDK, in what these pages call
-[zero mode](glossary.html#zero-mode), has no garbage collector. `new` calls `calloc`, and nothing
-ever frees the result.
+Suppose a café takes 500 orders every lunch. The cook needs each list of
+dishes until the order is served. By closing time the café needs just one
+number for its records, the total dishes sold.
 
-That is less of a problem than it sounds, and this page walks the path most programs take:
+In an ordinary .NET program, the garbage collector eventually reclaims lists
+the program can no longer reach. In [zero mode](glossary.html#zero-mode),
+dropping the last reference to a list on the heap leaves its memory allocated.
+Repeat that for a week and 3,500 lists are taking up space.
 
-```text
- 1. plain .NET code      works as it is; every allocation stays until the end
- 2. an object scope      the same code, but its objects are freed together
- 3. an arena of yours    memory you size and free yourself, for data that
-                         lives a while
- 4. scratch memory       temporary memory for the length of one call
-```
+**When do you last need the data?** That question tells you where to put it.
 
-Most code stops at step 1 or 2. After a table of [which to use](#which-to-use), an
-[advanced part](#advanced) covers freeing part of an arena, running out of memory and putting an
-arena in memory of your own.
+| Data | Last use | Where it can live |
+|---|---|---|
+| Menu loaded once | When the till shuts down | Ordinary objects on the heap |
+| Orders for this lunch | When the last dish is served | One arena, a place where you can free a whole group of objects together |
+| A copy to sort for the report | When the calculation returns | Scratch memory |
+| The total | When you close the books | An integer independent of the lists |
+
+An **object scope** lets the existing code keep using `new`. While it runs,
+the new lists go into the arena. Close the scope after the last dish and
+tomorrow's orders can reuse that space. Closing it after each *sale* would
+be a mistake if the cook still needs the list.
+
+Start with [ordinary objects in an arena](#ordinary-objects-in-an-arena).
+The [choice of storage](#which-to-use) and [advanced examples](#advanced)
+cover the cases where different pieces of data need different lifetimes.
 
 ## Plain code works, and leaks
 
@@ -177,10 +185,11 @@ What to know about object scopes:
   reference that outlives it. The `unsafe` block and its `SAFETY` comment are your promise that none
   does ([unsafe and SAFETY comments](glossary.html#unsafe-and-safety-comments)).
 - **Keeping a result.** Copy it out before the scope ends with `Arena.CopyOut`.
-- **Ownership.** If you hand a buffer to a writer, the writer must finish before
-  the scope frees the buffer. `[Owned]` lets DotNetProve catch the sender using
-  the buffer again. `[NoEscape]` helps catch the writer reading it too late.
-  [Follow one buffer through a scope](../how-to/memory/check-ownership.html#follow-one-buffer-through-a-scope).
+- **Ownership.** Sending a list to the kitchen leaves the list in the same
+  arena. [Why did the cook get an empty ticket?](../how-to/memory/check-ownership.html)
+  shows how to catch the till clearing the list too soon, and how to keep the
+  count after the scope closes.
+
 - **One thread.** A scope applies only to the thread that opens it.
 - **Mistakes are caught in Debug builds.** A static field or queued async work left pointing into
   the scope stops the program. Use of an object after its scope is caught where page protection

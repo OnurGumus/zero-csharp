@@ -5,26 +5,28 @@ index: 5
 
 # State and prove contracts
 
-Tests try the inputs someone thought of. A sum that overflows for one input in four billion
-passes them all. What you want to know is whether there is *any* input that breaks the code.
+An account has a limit of 100. Depositing 50 into an empty account works.
+Now try the same deposit when the balance is 80. The amount is still
+positive, but the new balance would be 130. Testing only an empty account misses this case.
 
-A contract says that in the code. `Contract.Requires` states what a method needs from its
-caller, `Contract.Ensures` what it promises when it returns, and `Contract.Invariant` what is
-always true of an object. These are .NET's own `System.Diagnostics.Contracts` calls, and the
-SDK has them from version 0.22.0. A separate tool,
-[DotNetProve](../../concepts/glossary.html#dotnetprove), reads the compiled program and
-checks each contract for every possible input, without running anything. When an input breaks
-a contract, it names that input.
+How many more balances should you test? Instead of guessing, write down
+the rules the code must obey. A **contract** is a rule like one of these.
 
-```text
-  a test                                DotNetProve
-  ------                                -----------
-  runs the code on inputs   --------->  checks the compiled code for all
-  someone picked                        inputs at once: "is there one where
-                                        this contract fails?"
-  passes, or shows a                    "proved", or names the input,
-  failing input it tried                e.g. amount = 2147483417 (0x7FFFFF19)
-```
+| When | Rule | How to express it |
+|---|---|---|
+| Before a deposit | The amount must be positive and fit in the remaining room. | `Contract.Requires` |
+| After a successful deposit | The new balance equals the old balance plus the amount. | `Contract.Ensures` |
+| Whenever the account is ready for use | The balance stays between zero and the limit. | `Contract.Invariant` |
+
+[DotNetProve](../../concepts/glossary.html#dotnetprove) reads the compiled
+code and looks for **any allowed input that breaks a rule**. A single
+example is enough to explain a failure. A proof covers the allowed inputs
+under the tool's assumptions. An unsupported or timed-out check leaves
+the question open.
+
+The SDK includes `System.Diagnostics.Contracts` from version 0.22.0.
+The prover runs separately. We'll start with a rule that's too weak,
+read the failure and fix the rule.
 
 ## Find a bug a test misses
 
@@ -62,7 +64,9 @@ public sealed class Account
 }
 ```
 
-A test that deposits 50 into an account with a limit of 100 passes. Ask the prover instead.
+Look at `DepositUnchecked`. Its only requirement is `amount > 0`, so our
+second deposit is allowed. The account breaks its own limit. Let's see
+whether the prover can find a failing case on its own.
 For a project called `Bank`, install the tool, build the project with the contracts kept
 in, then run the tool on the DLL ([Set up a project](#set-up-a-project) says what each part
 does):
@@ -103,8 +107,14 @@ Each problem reads as: which rule broke, where, and the inputs that break it.
 | `(IL_000d)`, `(IL_0024)` | which of the two lines: the first is `Balance >= 0`, the second `Balance <= Limit` |
 | `when amount = ..., this = { ... }` | the counterexample: the argument and the object's fields |
 
-The first input is the bug the test missed. 519 + 2147483417 is larger than `int.MaxValue`,
-so the sum wraps to a negative balance. The second goes past the limit.
+There are two ways to break the rule. Our example, 80 + 50, exceeds
+the limit. The second input the tool found does that too. The first
+input reveals a different problem. Adding 2,147,483,417 to 519 exceeds
+`int.MaxValue`. The unchecked sum wraps around to a negative balance.
+
+How can you check the amount without overflowing in the check itself?
+If the limit is 100 and the balance is 80, you have room for 20. Compare
+the amount with that room **before** adding anything.
 
 The fix is a `Requires` that states what the method really needs:
 
@@ -121,8 +131,10 @@ public void Deposit(int amount)
 limit. That is why the run above says `proved` for `Deposit`. Remove `DepositUnchecked`, and
 the tool reports no failure and exits with code 0.
 
-The prover now also checks every caller of `Deposit`: each one must make its `Requires` true,
-or it fails in turn. The rest of the page goes through each kind of contract.
+The new rule puts an obligation on callers. A checked caller must establish
+that the deposit fits. If a user can type 50 when only 20 fits, the program
+still needs to reject the input before calling `Deposit`. Writing a contract
+alone doesn't decide what to tell the user.
 
 ## The kinds of contract
 
@@ -643,10 +655,12 @@ check comes first.
 
 ## Check ownership and borrowing
 
-Use `[Owned]` to transfer a buffer, `[Borrowed]` to lend read access and
-`[BorrowedMut]` to lend exclusive write access. [Check ownership and borrowing](../memory/check-ownership.html)
-shows how to find stale aliases in C# and F# with DotNetProve 0.1.8. The 0.1.3 tool
-used for the contract examples below does not check these annotations.
+A till counts the dishes correctly, then clears the list the kitchen is
+about to read. A test that checks only the count will pass.
+[Check ownership and borrowing](../memory/check-ownership.html) shows how to
+catch the unwanted change and how to keep a count after freeing the list.
+The examples use DotNetProve 0.1.8. The older 0.1.3 contract tool lacks
+these checks.
 
 <a id="check-row-lifetimes"></a>
 

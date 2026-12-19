@@ -5,17 +5,19 @@ index: 3
 
 # Use async and await
 
-A .NET developer expects to write `static async Task Main()`, `await Task.Delay(100)`, and
-`await Task.WhenAll(a, b, c)` to wait for several things at once. All of that works here, with
-the same `Task`, `Task<T>`, `ValueTask`, `async` and `await` and the same code you would write
-for .NET. F# `task { }` works too.
+A screen needs two replies before it can draw. One takes 30 milliseconds,
+the other 10. If you wait for the first reply before sending the second
+request, the waits add up to 40 milliseconds. Start both first and the
+waits overlap. You can have both replies in roughly 30 milliseconds.
 
-What is different is what runs the code. .NET hands the rest of an async method to a thread
-pool. Here there is no thread pool. Instead, every async method of a thread runs on that same
-thread, and the methods take turns where they wait. They take turns on
-[fibers](../../concepts/glossary.html#fiber): a fiber is a function with a small stack of its
-own, and many fibers share one system thread. [Run green threads](use-fibers.html) explains
-fibers in full, but you don't need them to use `async` and `await`.
+A **task** represents a result that might still be on its way. `await`
+lets the current method pause until that result is ready. While it's
+paused, other methods can run on the same thread. Zero mode uses
+[fibers](use-fibers.html) to let them take turns.
+
+We'll use timers in place of the two replies so you can see which method
+runs next without setting up a server. Look for the shorter request
+finishing first, even though we start it second.
 
 Async code that waits runs wherever fibers do, so not on WebAssembly ([Limits](#limits)).
 
@@ -23,7 +25,8 @@ Async code that waits runs wherever fibers do, so not on WebAssembly ([Limits](#
 
 ## Your first async method
 
-This async method writes to a log string, waits, writes again, and returns twice its value:
+The `1` in the log means a request started. The `2` means it finished.
+Doubling the input gives each call a result you can recognize later.
 
 <!-- sample: samples/Tasks.cs order -->
 ```csharp

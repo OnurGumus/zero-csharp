@@ -5,13 +5,17 @@ index: 4
 
 # Fit in 50 KB
 
-A Commodore 64 has 64 KB of memory, and a program gets 50 of them, from `$0801` to `$CFFF`, for its
-code, its data, its heap and its stacks. On a PC nobody counts the kilobytes a `double` costs. Here
-a program that computes with `double` and prints the result doesn't fit.
+Your program file is 48 KB. The Commodore 64 gives you about 50 KB,
+from `$0801` to `$CFFF`. Will the program run?
 
-This page is for a program that is too big for the machine, or whose stack runs out. It says how to
-see what a program takes, what each feature costs, and how to make it smaller.
-[Build for the Commodore 64](build-for-c64.html) covers building and running.
+The file leaves about 2 KB. The shadow stack alone needs 2 KB, and
+you still need room for other fields, the heap and the stack used by
+ordinary function calls. File size alone can make a program look as if
+it fits when there's no space to run it.
+
+We'll measure where the program actually ends in memory, then see which
+features you can trade for more space. For the first build, follow
+[Build for the Commodore 64](build-for-c64.html).
 
 ## See how big a program is
 

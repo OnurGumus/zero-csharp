@@ -5,17 +5,20 @@ index: 39
 
 # Walk a type without reflection
 
-Some code works on values of any type: it prints them for a log, compares
-them, hashes them, or turns them into some format. On .NET that code asks
-reflection what the type is made of while the program runs: `%A` in F#,
-`JsonSerializer`, test libraries that compare objects member by member. In zero mode
-you can [opt into reflection](use-reflection.html) to choose members at run time.
+A log entry should tell you which cards Ann is holding. Printing the
+player's name is easy. Printing a hand means opening its list of cards,
+then reading each card's suit and rank. Now suppose you also want to
+count how many cards belong to each suit. Do you have to write that traversal twice?
 
-For a fixed walk over the members, mark the types with `[Shape]`. A source generator
-writes a *shape* for each while the program builds: a small struct that walks
-the value and tells a *visitor* what it finds. A visitor that prints writes the
-value out, one that hashes mixes it in, and one you write yourself does
-whatever you need, for every type that has a shape:
+Mark the types with `[Shape]`. At build time a generator writes code
+that visits each member in turn. That code is called the **shape**.
+You supply a **visitor**, the code that decides what to do with each
+member. A printer writes the name and cards to the log. A different
+visitor can add one to the count for each suit it sees.
+
+This works well when you know the fields at build time. If a user will
+choose fields by name while the program is running, see
+[Use reflection](use-reflection.html).
 
 ```text
 you write                       the generator writes (at build time)

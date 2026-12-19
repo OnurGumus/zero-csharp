@@ -5,11 +5,23 @@ index: 1
 
 # Read input from the user
 
-A program asks a question and waits for the answer: a name, a number, or a single key. The .NET
-calls for this work here as they do in .NET: `Console.ReadLine`, `int.TryParse` and
-`Console.ReadKey`. This page shows them first. Then it shows how to read many lines without
-making a string for each one, which matters in a program with no garbage collector (see
-[Strings without a GC](../../concepts/strings.html)).
+Type `Ada`, press Enter, then type `x` and press Enter. A program wants
+the whole name but only the first letter on the next line. Should the
+second read give it `x` or the Enter key after `Ada`?
+
+```text
+Input            A   d   a   [end of line]   x   [end of line]
+ReadLine         |-------- consumed ------|   |
+Read                                          ^
+```
+
+A **line ending** is the character or pair of characters that separates
+one line of input from the next. `ReadLine` consumes the ending and leaves
+it out of the returned text. The next read starts at `x`.
+
+We'll use that behavior to greet someone, then read a number. For a long
+session, we'll reuse the same space for each line so the program doesn't
+keep allocating strings.
 
 ## Read a line
 

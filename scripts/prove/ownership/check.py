@@ -10,7 +10,19 @@ import tempfile
 
 # Ownership diagnostics are errors, so check their exact kind as well as
 # requiring a proof for each good case. A skip or a missing method fails.
+orders = {
+    "EmptyOrder": "possible use after move",
+    "CountItems": None,
+    "BadCount": "list mutation requires exclusive access",
+    "Send": None,
+    "ClearAfterSend": "possible use after move",
+    "FirstOrderSize": None,
+    "LateCount": "possible use after object scope disposal",
+    "CountBeforeClosing": None,
+}
+
 expected = {
+    **orders,
     "FinishLine": None,
     "HasNewline": None,
     "CheckLine": None,
@@ -88,6 +100,7 @@ def fsharp(tool, out, source):
         f"-r:{out}/BflatLib.dll", source,
     ], check=True)
     verify(tool, out, assembly, {
+        **{name[0].lower() + name[1:]: reason for name, reason in orders.items()},
         "finishLine": None, "hasNewline": None, "checkLine": None,
         "oldDraft": "possible use after move",
         "expiredLine": "possible use after object scope disposal",

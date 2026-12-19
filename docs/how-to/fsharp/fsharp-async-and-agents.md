@@ -5,9 +5,14 @@ index: 2
 
 # F# async, tasks and agents
 
-`task { }`, `async { }` and `MailboxProcessor` work in a zero F# program
-([Write a program in F#](write-fsharp.html)). The code is the code you would write for .NET, and
-it gives the same results. This computation squares a number after a wait:
+You need five replies. They take 10, 20, 30, 40 and 50 milliseconds.
+Should you have to wait 150 milliseconds? Only if each request depends on
+the previous answer. For independent requests, you can start all five
+and wait for the slowest one.
+
+This example uses `Async.Sleep` to stand in for a reply. The square of
+each request number lets you tell which answer came from which request.
+Calling `square` prepares the work. The next block starts it.
 
 <!-- sample: sdk/test/fixtures/fsasync/Program.fs async -->
 ```fsharp
@@ -32,7 +37,9 @@ printfn "parallel: %s" (String.concat "," (Array.map string squares))
 parallel: 1,4,9,16,25
 ```
 
-The five squares wait at the same time, so that takes 50 ms, not 150.
+The waits overlap. Allow about 50 ms for the slowest timer plus the time
+to run the code. The result array keeps the input order. Squaring the
+numbers still runs on one thread. The saving comes from overlapping waits.
 
 What differs is what runs them. In .NET, `task { }`, `async { }` and agents run on the thread
 pool: a computation that waits gives its thread back, and goes on later on whichever pool thread

@@ -5,17 +5,22 @@ index: 2
 
 # Run green threads
 
-A program often waits on several things at once: a producer and its consumer, a few timers,
-many connections. A .NET program gets threads from the pool for that, and the operating system
-switches between them. A zero program has no thread pool. It runs on one system thread, and
-fibers share that thread out.
+Three customers connect to a server. The first types one letter and
+walks away. If the server waits for the rest of that line before looking
+at another connection, the other two customers wait too.
 
-A fiber is a function with a stack of its own. Many fibers live on one system thread and take
-turns: one runs until it waits for something (a channel, a timer, a socket) or yields, and then
-the next one in line runs. `Task`, `async` and `await` and the timers run on fibers too. If you
-only write async methods, [Use async and await](use-async-and-await.html) is enough. This page
-is for using fibers directly. To use several processors at once, see
-[Choose threads, fibers or tasks](run-in-parallel.html).
+Give each conversation a **fiber**. A fiber keeps its own place in the
+code and its own local variables. When the first conversation waits for
+more input on a fiber-aware socket, another can run. All three can share
+one system thread.
+
+The important part is where the code gives up its turn. A long calculation
+with no waits can still keep everyone else waiting. We'll use a small log
+to see exactly when each turn ends.
+
+For code already written with `await`, start with
+[Use async and await](use-async-and-await.html). For work that needs more
+than one processor, see [Choose threads, fibers or tasks](run-in-parallel.html).
 
 ## What a fiber is
 
@@ -76,8 +81,9 @@ for id in 1 .. 3 do
 Fiber.Run()
 ```
 
-When `Run` returns, the log holds `1 2 3 1 2 3 1 2 3`. `Log` is the sample's own class, an
-array with a count. This is who runs when:
+The numbers are added in the order `1 2 3 1 2 3 1 2 3`. The C# sample appends
+to an array with a count. The F# sample adds to the front of a list, so the
+newest entry comes first in storage. Here is the order of execution.
 
 ```text
  Fiber.Run, on one system thread; time goes down
@@ -91,6 +97,16 @@ array with a count. This is who runs when:
  ...
  after its third round each fiber ends; when all have, Run returns
 ```
+
+<details class="lesson">
+<summary>What would the log show if you removed Yield?</summary>
+
+Each fiber could finish its three additions before the next one started.
+The order of additions would be `1 1 1 2 2 2 3 3 3`. Creating three fibers
+gave each a place to pause. Calling `Yield` is what gave the others a turn
+inside the loop.
+
+</details>
 
 `Fiber.Yield` puts the fiber at the end of the line and runs the next one. No fiber runs while
 another is in the middle of a turn, so the three can share `log` without a lock.

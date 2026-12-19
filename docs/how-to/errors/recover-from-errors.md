@@ -5,10 +5,18 @@ index: 1
 
 # Recover from errors
 
-In .NET, a `throw` unwinds the stack: each `finally` block and `using` on the way runs, and the
-nearest `catch` that matches gets the exception. A [zero-mode](../../concepts/glossary.html#zero-mode)
-program has no runtime to unwind the stack. So a `throw` that nothing is waiting for prints the
-exception's message and ends the program, as Rust's `panic!` does.
+A backup tool has ten files to copy. File three has been deleted since
+the list was made. You want to report its name and keep copying the other
+seven. Where should the program handle the error?
+
+Put the recovery code around **one file at a time**. If you wrap the
+whole loop, a failure in the third copy jumps past the remaining copies.
+
+In ordinary .NET, a `throw` works back through the calls to find a matching
+`catch`, running the intervening `finally` blocks and `using` cleanups.
+That's called *unwinding*. [Zero mode](../../concepts/glossary.html#zero-mode)
+doesn't unwind. We'll first see what happens when a small program relies
+on `catch`, then make the backup tool continue with `Catch.Run`.
 
 `try`, `catch` and `finally` still compile. But the `catch` block below never runs:
 

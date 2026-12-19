@@ -5,13 +5,18 @@ index: 8
 
 # Turn objects into XML and back
 
-[XmlWriter and XmlReader](read-and-write-xml.html) handle XML one node at a time, which means a few
-lines of code for every element and attribute, both ways, and a loop that skips what it doesn't know.
-.NET's `XmlSerializer` does it from the classes: it looks at their fields and properties when the
-serializer is made, writes code that turns them into XML and back, and compiles it. That needs
-general .NET reflection and a compiler at run time, and zero mode has neither.
+A shop sends order 42 to a supplier. The supplier expects the order
+number inside the opening tag, the customer's name in its own element
+and no sign of the internal `Dirty` flag. How do you get all three
+details right every time an order is saved?
 
-So here the code is written while the program is built. A source generator finds every
+With [XmlWriter and XmlReader](read-and-write-xml.html), you'd handle each
+field in the code that writes and reads the file. With `XmlSerializer`,
+you describe the file format on the `Order` class itself. Look for
+`XmlAttribute` on `Id`, the plain `Customer` field and `XmlIgnore` on
+`Dirty`. Then compare them with the output below.
+
+In zero mode a source generator runs during the build. It finds every
 `new XmlSerializer(typeof(T))` in the program and writes, for `T` and every type `T` reaches through
 its members, the code .NET would write for it:
 

@@ -5,24 +5,29 @@ index: 3
 
 # Strings without a GC
 
-.NET code makes strings all the time. `Substring`, `Split`, `ToString`, `string.Format`, `+` and
-`$"..."` each return a new string, and the garbage collector takes the old ones away later. A
-[zero-mode](glossary.html#zero-mode) program has no garbage collector. So what happens to all
-those strings?
-
-They work, and they give .NET's results. But each new string stays in memory until the program
-ends. A program that runs and ends doesn't notice. A loop that runs for hours does:
+A counter prints `n=1`, then `n=2`, then `n=3`. Does it need to keep a
+copy of the previous lines? The terminal has already received them. Yet
+a program that builds a new string for each line on the ordinary heap in
+[zero mode](glossary.html#zero-mode) leaves that memory allocated.
 
 ```text
- a loop that makes one string per round, with nothing to free them:
-
- round 1    round 2    round 3                 memory
- "n=1"      "n=2"      "n=3"     ...      ->   | n=1 | n=2 | n=3 | ... |
-                                               grows until it runs out
+What the user sees       What the program needs after printing
+n=1                      the next number
+n=2                      the next number
+n=3                      the next number
 ```
 
-This page shows which string code allocates, the three ways to keep a loop from growing, and
-then the details: spans, parsing, the console, comparing, characters and encodings.
+Where the text goes determines how to write the code.
+
+- **Show it once.** In C#, pass the interpolated text directly to
+  `Console.WriteLine`. It can write the pieces without building the whole
+  string first. Assigning that text to a string variable first creates a
+  string even though the screen looks the same.
+- **Read part of it.** A span is a view of existing characters. Use one to
+  parse the number while the original text is available.
+- **Keep it for a report.** Make a string in an arena that lasts until you
+  print the report. [Keep a string](../how-to/memory/keep-a-string.html)
+  shows why saving a view of a reusable buffer can lose the answer.
 
 ## What allocates
 
@@ -37,7 +42,7 @@ then the details: spans, parsing, the console, comparing, characters and encodin
 
 The allocating calls in the fifth row work with .NET's results and format strings (see
 [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat)).
-Each allocates its new string with `calloc`, and nothing frees it. That is fine for strings made
+Outside an object scope, the new strings stay on the heap. That is fine for strings made
 once, and for a program that runs and ends. In F#, `sprintf` and an interpolated string are the
 same: a string on the heap for good.
 

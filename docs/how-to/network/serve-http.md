@@ -5,10 +5,20 @@ index: 4
 
 # Serve an HTTP API
 
-A native program sometimes needs to answer HTTP requests: a small local API, a status page, a
-stream of progress events for a browser. ASP.NET Core needs the .NET runtime, so it isn't there
-for a native program. The `ZeroCSharp.HttpServer` package fills the gap. It uses the routing
-style of ASP.NET Core Minimal APIs (`MapGet`, `Results.Text`).
+Type `/hello/Ada` after the server address and get back `Hello Ada`.
+Change the last word to `Sam` and the same code should greet Sam.
+You only need one rule for all the names.
+
+```text
+Browser asks for     GET /hello/Ada
+Server matches       GET /hello/{name}
+Your code receives   name = Ada
+Browser displays     Hello Ada
+```
+
+The rule is a **route**. The function that builds the reply is its
+**handler**. We'll register both in a small native program with
+`ZeroCSharp.HttpServer` and test it from a second terminal.
 
 The server is built on the library's [TCP sockets](use-the-network.html) and serves requests
 on a small pool of [fibers](../../concepts/glossary.html#fiber). You can host it on Linux,
@@ -67,7 +77,11 @@ The response is `Hello Ada`. `curl http://127.0.0.1:5080/` gets `Hello!`, and
 `curl -d hello http://127.0.0.1:5080/echo` posts `hello` to the C# version's `/echo`, which
 sends it back.
 
-Two rules for the set-up:
+Try `/hello/Ada/Lovelace` next. The `{name}` part stands for one piece
+of the path. The extra slash starts a second piece, so the greeting route
+no longer matches.
+
+The server needs its routes and handlers for as long as it accepts requests.
 
 - Register handlers before starting the server.
 - Create the handler delegates and any state they capture in storage that lives as long as the

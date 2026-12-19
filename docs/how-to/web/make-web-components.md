@@ -5,15 +5,18 @@ index: 1
 
 # Make web components
 
-A page that wants C# in the browser usually gets a whole runtime with it. Blazor WebAssembly ships
-.NET's runtime, compiled to WebAssembly, and the framework's assemblies, to download and start
-before anything shows (the `wasm-tools` workload compiles the app ahead of time, but still with the
-runtime), and it puts a framework between the code and the DOM: using an ordinary custom element, an
-attribute or a DOM event means going through its interop layer.
+Drag a card from “To do” to “Done”. The page needs to redraw the card.
+The program also has to remember which column it belongs in. Where should
+each job happen?
 
-A zero-mode module is small enough to skip all that: tens of kilobytes, started in a few
-milliseconds, and the page talks to it as to any other JavaScript module. That leaves two ways to
-split the work between the page and the module.
+In the board below, a JavaScript library called Lit draws the cards. It
+sends the card number and its new position to a small C# program compiled
+to WebAssembly. C# updates the board and sends back the result. That split
+lets you test the rules for moving cards without dragging anything in a
+browser.
+
+For a single widget, such as a counter, you can put both the click handler
+and the update to the displayed number in C# or F#. Compare the two paths.
 
 ```text
 Lit for the view, C# for the state               web/Kanban, about 63 KB
