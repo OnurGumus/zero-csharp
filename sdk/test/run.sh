@@ -316,6 +316,7 @@ test_payload_complete() {
              ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm}.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
+             native/linux-musl-{x64,arm64}/{crt1.o,crti.o,crtbegin.o,zerocore.o,runtime.o,libc.a,builtins.a,crtend.o,crtn.o} \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
              native/win-x64/start.obj native/win-x64/runtime.obj native/win-x64/library.obj native/win-x64/zerocore.obj \
              native/win-arm64/start.obj native/win-arm64/runtime.obj native/win-arm64/library.obj native/win-arm64/zerocore.obj \
@@ -444,6 +445,120 @@ test_native_hello_runs() {
     if ! is_host_program "$exe"; then fail "$name" "not a program for $HOST_RID"; return; fi
     pass "$name"
 }
+
+# ELF64, little endian. The program headers are still there after trimming.
+# No PT_INTERP (3) or PT_DYNAMIC (2), even on hosts without readelf.
+is_static_elf() {
+    local offset size count type
+    offset=$(od -An -tu8 -j32 -N8 "$1")
+    size=$(od -An -tu2 -j54 -N2 "$1")
+    count=$(od -An -tu2 -j56 -N2 "$1")
+    (( size == 56 && count > 0 )) || return 1
+    while (( count > 0 )); do
+        type=$(od -An -tu4 -j"$((offset))" -N4 "$1") || return 1
+        (( type != 2 && type != 3 )) || return 1
+        offset=$((offset + size))
+        count=$((count - 1))
+    done
+}
+
+# The SDK links musl, including for C# and F# cross-builds. Build both
+# architectures everywhere. Linux also runs the program for its own CPU.
+test_musl() {
+    local name="static musl" dir fs cfg arch cpu target exe lib
+    can_build "$name" || return
+    dir=$(fixture native musl)
+    fs=$(fixture fstoplevel musl-fs)
+    for cfg in "$dir/native.csproj" "$fs/fstoplevel.fsproj"; do
+        sed -i.bak 's|</PropertyGroup>|<ZeroTargets>linux-musl-x64;linux-musl-arm64</ZeroTargets></PropertyGroup>|' "$cfg"
+    done
+    for cfg in Debug Release; do
+        if ! run_in "$dir" musl-$cfg build -c "$cfg"; then fail "$name" "$cfg build failed"; return; fi
+        if ! run_in "$fs" musl-fs-$cfg build -c "$cfg"; then fail "$name" "$cfg F# build failed"; return; fi
+        for arch in x64 arm64; do
+            target=linux-musl-$arch
+            cpu=x86-64
+            [ "$arch" = arm64 ] && cpu=aarch64
+            for exe in "$dir/bin/$cfg/$TFM/$target/native" "$fs/bin/$cfg/$TFM/$target/fstoplevel"; do
+                if ! is_elf "$exe" "$cpu"; then fail "$name" "wrong ELF architecture for $exe"; return; fi
+                if [ "$cfg" = Release ] && [ "$(byte_at "$exe" 60)" != 0 ]; then fail "$name" "section headers remain in $exe"; return; fi
+                if ! is_static_elf "$exe"; then fail "$name" "$exe is not static"; return; fi
+            done
+        done
+        if [ "$HOST_OS" = Linux ]; then
+            target=linux-musl-$HOST_ARCH_NAME
+            if [ "$("$dir/bin/$cfg/$TFM/$target/native")" != hi ] ||
+               [ "$("$fs/bin/$cfg/$TFM/$target/fstoplevel")" != 'Hello, top-level F#!' ]; then
+                fail "$name" "$cfg program failed"; return
+            fi
+        fi
+    done
+    target=linux-musl-$HOST_ARCH_NAME
+    lib="$dir/custom musl"
+    mkdir -p "$lib"
+    cp "$ROOT/sdk/ZeroCSharp.Sdk/payload/native/$target/"{crt1.o,crti.o,crtn.o,libc.a} "$lib/"
+    if ! run_in "$dir" musl-custom build -p:ZeroTarget="$target" "-p:ZeroMuslDir=custom musl" ||
+       ! grep -q 'custom musl/libc.a' "$dir/obj/Debug/$TFM/zero-link.$target.args"; then
+        fail "$name" "custom musl directory not used"; return
+    fi
+    mv "$lib/libc.a" "$lib/absent"
+    if run_in "$dir" musl-missing build -p:ZeroTarget="$target" "-p:ZeroMuslDir=custom musl" ||
+       ! grep -q 'ZeroMuslDir must contain' "$LOG"; then
+        fail "$name" "missing custom libc.a was not diagnosed"; return
+    fi
+    dir=$(fixture nativelib musl-shared)
+    if run_in "$dir" musl-shared build -p:ZeroTarget="$target" || ! grep -q 'has no shared libraries' "$LOG"; then
+        fail "$name" "NativeLib=Shared was not diagnosed"; return
+    fi
+    pass "$name"
+}
+
+# The two Linux SDK jobs run these once each, on their own CPU.
+test_musl_samples() {
+    local name="musl samples" target=linux-musl-$HOST_ARCH_NAME sample dir cfg expected
+    linux_only "$name" || return
+    for sample in Directories Network Threads Fibers Processes Timers Cultures Locales SmallExceptionTrace; do
+        dir=$(fixture native "musl-$sample")
+        cp "$ROOT/samples/$sample.cs" "$dir/Program.cs"
+        cfg=Release
+        expected=$ROOT/tests/expected/$sample.txt
+        if [ "$sample" = SmallExceptionTrace ]; then
+            cfg=Debug
+            if [ "$HOST_ARCH_NAME" = x64 ]; then expected=$ROOT/tests/expected/ExceptionTraceOff.txt; fi
+        fi
+        if ! run_in "$dir" musl-$sample build -p:Nullable=enable -c "$cfg" -p:ZeroTarget="$target"; then fail "$name" "$sample build failed"; return; fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 90 "$LOG" "$dir/bin/$cfg/$TFM/$target/native"); then fail "$name" "$sample failed"; return; fi
+        # Fibers prints timings.
+        if [ "$sample" != Fibers ] && ! same_output "$LOG" "$expected" "$dir/diff"; then
+            fail "$name" "$sample: $(cat "$dir/diff")"; return
+        fi
+    done
+    pass "$name"
+}
+
+
+test_musl_archive() {
+    local name="musl static archive" dir target=linux-musl-$HOST_ARCH_NAME cpu=aarch64
+    can_build "$name" || return
+    if ! command -v clang >/dev/null || ! command -v ar >/dev/null; then skip "$name" "needs clang and ar"; return; fi
+    [ "$HOST_ARCH_NAME" = x64 ] && cpu=x86_64
+    dir=$(fixture linklib-app musl-archive)
+    # S leaves out the index. Apple's ar writes an empty one for ELF.
+    if ! echo 'int nl_add(int a, int b) { return a+b; }' | clang -target "$cpu-linux-musl" -x c - -c -o "$dir/add.o" ||
+       ! ar rcS "$dir/libzlink.a" "$dir/add.o"; then fail "$name" "cannot build the archive"; return; fi
+    touch "$dir/libzlink.so"
+    if ! run_in "$dir" musl-archive build -p:ZeroTarget="$target" -p:ZeroLibraryPath=.; then fail "$name" "link by name failed"; return; fi
+    if [ "$HOST_OS" = Linux ] && [ "$("$dir/bin/Debug/$TFM/$target/linklib-app")" != 'add 5' ]; then fail "$name" "archive call failed"; return; fi
+    if run_in "$dir" musl-dynamic build -p:ZeroTarget="$target" -p:ZlinkPath=./libzlink.so || ! grep -q 'requires a static .a' "$LOG"; then
+        fail "$name" "shared dependency was not diagnosed"; return
+    fi
+    dir=$(fixture nativesource musl-source)
+    if ! run_in "$dir" musl-source build -p:ZeroTarget="$target" -p:EveryTarget=true; then fail "$name" "native source failed"; return; fi
+    if [ "$HOST_OS" = Linux ] && [ "$("$dir/bin/Debug/$TFM/$target/nativesource")" != 'answer: 90' ]; then fail "$name" "native source call failed"; return; fi
+    pass "$name"
+}
+
 
 test_cross_targets() {
     local name="cross targets" dir other other_arch
@@ -1664,7 +1779,7 @@ test_bad_target() {
         fail "$name" "UEFI missing from the first compile"; return
     fi
     if run_in "$dir" badtarget build -p:ZeroTarget=mac-arm64; then fail "$name" "the build succeeded"; return; fi
-    if ! grep -q 'linux-x64, linux-arm64, win-x64' "$LOG"; then fail "$name" "the error doesn't list the targets"; return; fi
+    if ! grep -q 'linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64, win-x64' "$LOG"; then fail "$name" "the error doesn't list the targets"; return; fi
     pass "$name"
 }
 
@@ -4631,7 +4746,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared 
     pipelines http_server authentication script logging
     database
     fsharp_wasm
-    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

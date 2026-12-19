@@ -103,6 +103,7 @@ library that isn't found stops the build with error `ZERO010`, which lists the f
 
 | Target | File it looks for | Folders, after `ZeroLibraryPath` |
 |---|---|---|
+| [Static Linux](build-for-another-target.html#build-a-static-linux-program) (`linux-musl-x64`, `linux-musl-arm64`) | `lib<name>.a` | only `ZeroLibraryPath` |
 | Linux (`linux-x64`, `linux-arm64`), built on Linux | `lib<name>.so` | `/usr/local/lib`, `/usr/lib/<architecture>-linux-gnu`, `/usr/lib64`, `/usr/lib` |
 | macOS (`osx-arm64`), built on a Mac | `lib<name>.tbd`, then `lib<name>.dylib` | `/opt/homebrew/lib`, `/usr/local/lib` |
 | iOS simulator | `lib<name>.tbd`, then `lib<name>.dylib` | none |

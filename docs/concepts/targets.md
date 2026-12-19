@@ -30,7 +30,8 @@ at once.
 
 | Target | `ZeroTarget` | What you get | The SDK builds it on | Docker on a Mac |
 |---|---|---|---|---|
-| Linux x64, arm64 | `linux-x64`, `linux-arm64` | one executable that needs only the C library | any SDK host | no |
+| Linux x64, arm64 | `linux-x64`, `linux-arm64` | one executable that uses the system's glibc | any SDK host | no |
+| Static Linux x64, arm64 | `linux-musl-x64`, `linux-musl-arm64` | one executable with musl linked in | any SDK host | no |
 | macOS, Apple Silicon | `osx-arm64` | a macOS program, macOS 12 or newer | any SDK host | no |
 | iOS simulator | `iossimulator-arm64` | a command-line program for the simulator | any SDK host; it runs on an Apple Silicon Mac with Xcode | no |
 | Android arm64 | `android-arm64` | a command-line program, no app | any SDK host | no |
@@ -131,12 +132,13 @@ prints with what it should print. They run on every pull request.
 
 ## Native Linux
 
-A Linux program for x64 or arm64 is one executable that links only the system's C library.
-This is the reference target: every other target's output is compared with its output.
+The default Linux targets, `linux-x64` and `linux-arm64`, link the system's GNU C
+library (glibc). These are the reference builds for the other targets.
 [Your first program](../get-started/install-with-dotnet.html) builds one.
 
-- **glibc, not musl.** The program links the GNU C library (glibc), as most Linux
-  distributions have; it doesn't start on musl-based ones such as Alpine.
+- **Static linking.** For Alpine or a system without a C library,
+  [build a static Linux program](../how-to/platforms/build-for-another-target.html#build-a-static-linux-program).
+  The SDK links musl into the executable. On x64 this leaves crash traces without frames.
 - **Instruction sets come only from the build.** The program doesn't ask the processor what it
   supports, so `Avx2.IsSupported` is `false` unless the project names that instruction set in
   `ZeroInstructionSet` ([Use SIMD](../how-to/speed/use-simd.html)).
