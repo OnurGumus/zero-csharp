@@ -104,9 +104,10 @@ a stream of your own that throws, the throw still ends the program.
 
 After the handshake, a failed send leaves the stream unusable. `Write` throws
 `IOException` and `ShutdownAsync` returns a faulted task if sending the close
-alert fails. In zero mode `Read` also sends the reply when the server requests
-a key update, so the send error can surface there. The .NET OpenSSL backend
-can defer the reply until the next write.
+alert fails. After a successful shutdown, calling it again throws
+`InvalidOperationException` immediately. In zero mode `Read` also sends the
+reply when the server requests a key update, so the send error can surface
+there. The .NET OpenSSL backend can defer the reply until the next write.
 
 For a dropped socket write the message starts with
 `Unable to write data to the transport connection:`. The wording after that

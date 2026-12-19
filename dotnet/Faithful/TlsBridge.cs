@@ -73,7 +73,7 @@ namespace System.Net.Security
     {
         readonly LibStreamForBcl _transport;
         readonly BclSslStream _tls;
-        bool _disposed;
+        bool _disposed, _shutdown;
 
         public SslStream(Stream innerStream) : this(innerStream, false, null) { }
 
@@ -241,6 +241,9 @@ namespace System.Net.Security
                 throw new ObjectDisposedException(nameof(SslStream));
             if (!_tls.IsAuthenticated)
                 throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
+            if (_shutdown && !_transport.WriteFailed)
+                throw new InvalidOperationException("Write operations are not allowed after the channel was shutdown.");
+            _shutdown = true;
             return Task.Run(() =>
             {
                 CheckTransport();

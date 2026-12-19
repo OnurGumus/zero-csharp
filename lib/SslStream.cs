@@ -596,6 +596,8 @@ namespace System.Net.Security
         {
             // Usage errors escape the call. A failed send faults the task.
             CheckUsage();
+            if (_sentClose && _failure == null)
+                throw new InvalidOperationException("Write operations are not allowed after the channel was shutdown.");
             Exception? error = TrySend(s_shutdown, default, 0);
             if (error == null) return Task.CompletedTask;
             var failed = new TaskCompletionSource();

@@ -216,6 +216,8 @@ static partial class Program
             if (ssl.Read(back, 0, back.Length) != 0)
                 Fail("Read after close_notify wasn't 0");
             ssl.ShutdownAsync().GetAwaiter().GetResult();
+            try { ssl.ShutdownAsync(); Fail("second shutdown returned a task"); }
+            catch (InvalidOperationException) { }
             try { ssl.Write(data); Fail("write after shutdown succeeded"); }
             catch (IOException) { if (!ssl.CanRead) Fail("rejected write disabled reads after shutdown"); }
             if (Hex(wire.Written.ToArray()) != Hex(H(ClientHelloRecord, ClientFinishedRecord, ClientDataRecord, ClientCloseRecord)))
