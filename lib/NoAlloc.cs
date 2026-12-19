@@ -13,8 +13,10 @@ using System;
 /// Interrupt handlers (Interrupts.Attach, Board.StartTicks, Pin.OnChange)
 /// are checked as if marked with this and [NoLock].
 /// Constructing an exception in the program counts even on a throw path.
-/// Implicit checks and library argument failures are not proved safe.
-/// A failed bounds check can allocate outside an interrupt handler.
+/// The check cannot prove implicit checks or library argument failures safe.
+/// In an interrupt handler, a failed bounds or null check gives the handler's
+/// own Catch.Run a shared exception. Without one, the program stops without
+/// allocating. In a signal handler of your own, the same check can allocate.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
 public sealed class NoAllocAttribute : Attribute { }

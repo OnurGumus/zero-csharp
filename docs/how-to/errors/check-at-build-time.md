@@ -253,10 +253,11 @@ mutex on Linux, and holds interrupts off on a Pico 2. So the check uses one of f
   `[NoAlloc, NoLock]` in its library, which is checked where it's built.
 - **Shared state.** Printing a literal from a handler allocates nothing, but if the main program
   was in the middle of printing, the handler's text lands inside its line.
-- **Implicit checks.** A failed bounds check in an interrupt handler makes no exception.
-  In your own signal handler it can allocate. The build warns about constructing an
-  exception explicitly in the program, even when a handler calls a helper that throws.
-  Library summaries omit allocations confined to failure paths.
+- **Implicit checks.** A failed bounds or null check in an interrupt handler gives the
+  handler's own `Catch.Run` a shared exception. Without one, the program stops without
+  allocating. In your own signal handler the check can allocate. The build warns about
+  constructing an exception explicitly in the program, even when a handler calls a helper
+  that throws. Library summaries omit allocations confined to failure paths.
 
 ## An arena or list shared between threads (ZERO028)
 

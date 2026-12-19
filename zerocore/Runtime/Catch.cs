@@ -15,9 +15,7 @@
 // leaves them. In assembly next to ZeroFiberSwitch on x64 and arm64
 // (native/*.S), with setjmp in C on DOS, microcontrollers and the C64
 // (dos, arm and c64/runtime.c). WebAssembly uses a private exception tag
-// and restores the linear stack pointer (wasm/catch.s). ZeroCatchJump
-// returns on a microcontroller if the throw is in an interrupt and the mark in
-// the code it interrupted (arm/runtime.c).
+// and restores the linear stack pointer (wasm/catch.s).
 //
 // They're runtime imports rather than P/Invokes so that on the targets that
 // pass a shadow stack (see wasm/runtime.c) ZeroCatchCall gets the caller's,
@@ -59,11 +57,8 @@ namespace System.Runtime
         internal static bool SupportsWasmExceptions() => true;
 #endif
 #if WASM && INTERRUPTS
-        // The microcontrollers: one thread, but the Pico 2 has two cores,
-        // which run at once. With one chain for both, a throw on one core
-        // could jump to a mark on the other's stack, and marks unlinked out
-        // of order left a dead one in the chain. ZeroCatchChain gives this
-        // core's own (arm/bare-metal.c; arm/rp2350.c on the real chip).
+        // A chain per core and a separate one for its interrupt handlers.
+        // Neither can jump to a mark on another stack (arm/bare-metal.c).
         [DllImport("*"), SuppressGCTransition]
         private static extern CatchFrame** ZeroCatchChain();
 
@@ -99,10 +94,7 @@ namespace System.Runtime
         [RuntimeImport("*", "ZeroCatchJump"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchJump(void* saved);
 
-        // Whether this is a fault's or an interrupt's handler, which a failed
-        // check must not malloc in: on a microcontroller any interrupt, even
-        // one inside a Catch.Run of its own (it may have stopped malloc);
-        // elsewhere, a fault's signal handler (Faults.InHandler).
+        // A handler may have stopped malloc halfway through.
         private static bool InHandler()
         {
 #if WASM && INTERRUPTS
@@ -120,6 +112,23 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Run(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
+#if WASM && INTERRUPTS
+            // A handler can interrupt the first Run between any two stores.
+            // Publish the last hook with release ordering. A second caller
+            // either sees all the hooks or installs the same values itself,
+            // never waiting for the code it interrupted.
+            fixed (delegate*<object, void>* hook = &s_throw)
+            {
+                if (System.Threading.Volatile.Read(ref *(nint*)hook) == 0)
+                {
+                    s_outOfMemory = &ThrowOutOfMemory;
+                    s_swap = &Swap;
+                    s_fail = &Fail;
+                    System.Threading.Volatile.Write(ref *(nint*)hook,
+                        (nint)(delegate*<object, void>)&Throw);
+                }
+            }
+#else
             if (s_throw == null)
             {
                 // Straight from calloc, whatever allocator is set, with no
@@ -158,6 +167,7 @@ namespace System.Runtime
 #endif
                 s_throw = &Throw;
             }
+#endif
             RunInner(frame, body, argument);
         }
 
@@ -235,7 +245,17 @@ namespace System.Runtime
             CatchFrame* frame = t_innermost;
             if (frame == null)
                 return;
+#if WASM && INTERRUPTS
+            // Explicit throw null needs the same treatment as a null check.
+            if (exception == null && InInterrupt)
+            {
+                if (!HasPublicMark(frame))
+                    return; // RhpThrowEx has a fixed message for null.
+                exception = InterruptException(RuntimeFailure.NullReference);
+            }
+#endif
             frame->Exception = exception as Exception ?? new NullReferenceException();
+#if !WASM
             if (ExceptionTrace.Supported)
             {
                 // Each throw records where it was, as .NET's `throw e`, but
@@ -244,6 +264,7 @@ namespace System.Runtime
                 ExceptionTrace.Capture(thrown,
                     Unsafe.As<Exception, nint>(ref thrown) == s_outOfMemoryException);
             }
+#endif
             // Before the jump, while the frames it leaves are still there:
             // an arena in a stackalloc'd buffer keeps its busy word in them.
             if (sizeof(nuint) == 8)
@@ -256,6 +277,10 @@ namespace System.Runtime
             ZeroCatchJump(frame->Saved);
         }
 
+#if WASM && INTERRUPTS
+        private static void ThrowOutOfMemory()
+            => Throw(Reserved(ref Oom.Slot, MethodTable.Of<OutOfMemoryException>(), OutOfMemoryException.DefaultMessage));
+#else
         // The one OutOfMemoryException every out-of-memory throws, made by
         // the first Run: making one when memory has run out could fail too.
         // Threads can share it; with crash tracing on, only its first throw
@@ -277,23 +302,115 @@ namespace System.Runtime
             if (made != 0) // 0 only on a thread that saw s_outOfMemory first: its caller stops
                 Throw(Unsafe.As<nint, Exception>(ref made));
         }
+#endif
 
-        // From ThrowHelpers.Fail (Runtime/Startup.cs): the exception .NET
-        // throws for the failure, with line as its message. Made here, where
-        // ILC's scanner sees it made.
-        //
-        // Not in a handler (InHandler): it may have stopped the program in
-        // the middle of malloc, and a malloc for the exception would corrupt
-        // the heap or wait forever for its lock (issue #450); nor may a throw
-        // leave it. Returns there, before reading a thread static (whose
-        // first read on a thread allocates), and ThrowHelpers.Fail ends the
-        // program with the message, as it does with no Catch.Run.
-        // scripts/no-alloc counts on this: it doesn't follow this function
-        // from ThrowHelpers.Fail.
+        // If neither Board.StartTicks nor Interrupts.Attach is linked,
+        // ILC sees no store and drops the interrupt path from Fail. With
+        // no Catch.Run the flag is never read and no slots are linked either.
+        internal static void PrepareInterrupts()
+        {
+#if WASM && INTERRUPTS
+            InterruptSupport.Enabled = true;
+#endif
+        }
+
+        internal static bool InInterrupt
+        {
+            get
+            {
+#if WASM && INTERRUPTS
+                return InterruptSupport.Enabled && InHandler();
+#else
+                return false;
+#endif
+            }
+        }
+
+#if WASM && INTERRUPTS
+        // ILC groups a type's statics. An interrupt-only program must
+        // not keep the catch hooks just because it sets this switch.
+        private static class InterruptSupport { internal static bool Enabled; }
+
+        // Lazy and collections use internal marks to repair their own
+        // state and rethrow. Without a public mark that rethrow would
+        // allocate the unhandled-exception message in the interrupt.
+        [NoAlloc, NoLock]
+        private static bool HasPublicMark(CatchFrame* frame)
+        {
+            while (frame != null && frame->Inner)
+                frame = frame->Outer;
+            return frame != null;
+        }
+
+        // Reserve one zeroed object per type in the image. The largest is
+        // ArgumentOutOfRangeException: method table, message, inner exception,
+        // actual value and the header word counted by BaseSize. No trace on
+        // these targets. Unlike a managed static initializer, this needs no
+        // malloc, even on the second core or with a full heap.
+        [InlineArray(5)]
+        private struct ExceptionSlot { private nint _first; }
+
+        private static class Oom { internal static ExceptionSlot Slot; }
+        private static class InterruptErrors
+        {
+            internal static ExceptionSlot NullReference, IndexOutOfRange, Overflow,
+                DivideByZero, ArrayTypeMismatch, InvalidCast, ArgumentOutOfRange,
+                ArgumentNull, Argument;
+        }
+
+        // Both cores can get here first. Install each word only once,
+        // always with the same value. Neither core waits for the other.
+        [NoAlloc, NoLock]
+        private static Exception Reserved(ref ExceptionSlot slot, MethodTable* type, string message)
+        {
+            if (type->BaseSize > sizeof(ExceptionSlot))
+                Environment.FailFast("Interrupt exception too large");
+            nint address = (nint)Unsafe.AsPointer(ref slot);
+            Exception error = Unsafe.As<nint, Exception>(ref address);
+            System.Threading.Interlocked.CompareExchange(ref *(nint*)address, (nint)type, 0);
+            System.Threading.Interlocked.CompareExchange(
+                ref Unsafe.As<string?, nint>(ref Exception.MessageOf(error)), Unsafe.As<string, nint>(ref message), 0);
+            return error;
+        }
+
+        [NoAlloc, NoLock]
+        private static Exception InterruptException(RuntimeFailure failure) => failure switch
+        {
+            RuntimeFailure.NullReference => Reserved(ref InterruptErrors.NullReference,
+                MethodTable.Of<NullReferenceException>(), nameof(NullReferenceException)),
+            RuntimeFailure.IndexOutOfRange => Reserved(ref InterruptErrors.IndexOutOfRange,
+                MethodTable.Of<IndexOutOfRangeException>(), nameof(IndexOutOfRangeException)),
+            RuntimeFailure.Overflow => Reserved(ref InterruptErrors.Overflow,
+                MethodTable.Of<OverflowException>(), nameof(OverflowException)),
+            RuntimeFailure.DivideByZero => Reserved(ref InterruptErrors.DivideByZero,
+                MethodTable.Of<DivideByZeroException>(), nameof(DivideByZeroException)),
+            RuntimeFailure.ArrayTypeMismatch => Reserved(ref InterruptErrors.ArrayTypeMismatch,
+                MethodTable.Of<ArrayTypeMismatchException>(), nameof(ArrayTypeMismatchException)),
+            RuntimeFailure.InvalidCast => Reserved(ref InterruptErrors.InvalidCast,
+                MethodTable.Of<InvalidCastException>(), nameof(InvalidCastException)),
+            RuntimeFailure.ArgumentOutOfRange => Reserved(ref InterruptErrors.ArgumentOutOfRange,
+                MethodTable.Of<ArgumentOutOfRangeException>(), nameof(ArgumentOutOfRangeException)),
+            RuntimeFailure.ArgumentNull => Reserved(ref InterruptErrors.ArgumentNull,
+                MethodTable.Of<ArgumentNullException>(), nameof(ArgumentNullException)),
+            _ => Reserved(ref InterruptErrors.Argument,
+                MethodTable.Of<ArgumentException>(), nameof(ArgumentException)),
+        };
+#endif
+
+        // From ThrowHelpers.Fail (Runtime/Startup.cs). In a handler, never
+        // allocate or touch a thread static (scripts/no-alloc relies on
+        // this). Throw can only find the interrupt's own marks. With none,
+        // or in a fault signal handler, return for FailFast's original line.
         private static void Fail(RuntimeFailure failure, string line)
         {
             if (InHandler())
+            {
+#if WASM && INTERRUPTS
+                if (InterruptSupport.Enabled && HasPublicMark(t_innermost))
+                    Throw(InterruptException(failure));
+#endif
                 return;
+            }
             Exception exception;
             switch (failure)
             {

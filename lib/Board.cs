@@ -61,14 +61,17 @@ public static class Board
     /// Calls <paramref name="handler"/> <paramref name="hz"/> times a second,
     /// from the SysTick timer's interrupt, until StopTicks. The handler is a
     /// static method marked [UnmanagedCallersOnly], with no parameters.
-    /// A throw in it ends the program, also when the code it interrupted
-    /// is inside a Catch.Run; a Catch.Run in the handler itself works.
+    /// A throw can reach only a Catch.Run inside the handler. Without
+    /// one the program ends. Failed runtime checks use shared exceptions.
     /// From the first start on, static constructors run with interrupts held
     /// off (see Hardware.Interrupts): keep them short, and wait in Main.
     /// Returns false if the timer can't count that rate.
     /// </summary>
     public static unsafe bool StartTicks(int hz, delegate* unmanaged<void> handler)
     {
+#if !ZERO_DOTNET
+        System.Runtime.CatchFrames.PrepareInterrupts();
+#endif
         // SAFETY: the caller passes a static [UnmanagedCallersOnly] method,
         // which lives as long as the program.
         unsafe { return zero_tick_start(hz, handler) == 0; }
