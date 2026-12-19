@@ -249,6 +249,37 @@ public sealed class Cases
         list.Add(2);
     }
 
+    public static void WaitAllAfterRefWrite()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ref Task slot = ref tasks[0];
+        slot = Task.CompletedTask;
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    static void Replace(Task[] tasks) => tasks[0] = Task.CompletedTask;
+    static void Replace(ref Task task) => task = Task.CompletedTask;
+
+    public static void WaitAllAfterHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        Replace(tasks);
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitAllAfterRefHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        Replace(ref tasks[0]);
+        Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
     // ---- RunOnThread: fine ----
 
     public static void LockedOnBothSides()
@@ -294,6 +325,34 @@ public sealed class Cases
         ArenaList<int> list = ArenaList<int>.Create(s_arena);
         tasks[0] = Task.RunOnThread(() => { list.Add(1); });
         Task.WaitAll(tasks);
+        list.Add(2);
+    }
+
+    public static void WaitAlias(bool flag, Task[] tasks)
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] alias = tasks;
+        tasks[0] = Task.RunOnThread(() => { list.Add(1); });
+        Task.WaitAll(flag ? tasks : alias);
+        list.Add(2);
+    }
+
+    public static void WhenAllBeforeHelper()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        Task all = Task.WhenAll(tasks);
+        Replace(tasks);
+        all.Wait();
+        list.Add(2);
+    }
+
+    public static void WaitRefElement()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task[] tasks = { Task.RunOnThread(() => { list.Add(1); }) };
+        ref Task slot = ref tasks[0];
+        slot.Wait();
         list.Add(2);
     }
 

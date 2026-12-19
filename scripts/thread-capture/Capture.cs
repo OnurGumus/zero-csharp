@@ -21,7 +21,7 @@ using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
-enum VKind : byte { Plain, Index, Shared, LocalAddress, Obj, Fn, Delegate, Task, Unknown }
+enum VKind : byte { Plain, Index, Shared, LocalAddress, ElementAddress, Obj, Fn, Delegate, Task, Unknown }
 
 // What a stack slot or local holds. Shared: reached from what the threads
 // share (Key: how, for reports). Obj: an object or struct the method can
@@ -44,6 +44,12 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
     {
         if (a == b)
             return a;
+        // An argument and its local alias can have different Src values
+        // but still name the same array. A merged ref may name any slot.
+        if (a.Kind == VKind.Obj && b.Kind == VKind.Obj && a.Key == b.Key)
+            return a with { Src = null };
+        if (a.Kind == VKind.ElementAddress && b.Kind == VKind.ElementAddress && a.Key == b.Key)
+            return a with { Id = TaskSlot.Any };
         if (a.Kind == VKind.Shared)
             return a;
         if (b.Kind == VKind.Shared)
@@ -449,9 +455,13 @@ sealed class Capture
                 {
                     V index = Pop(s);
                     V array = Seen(s, Pop(s));
-                    if (HandOffRun && array.Kind == VKind.Obj && index.Kind == VKind.Index && op != 0x8F)
+                    if (HandOffRun && array.Kind == VKind.Obj)
                     {
-                        s.Stack.Add(Snapshot(s, array.Key, index.Id));
+                        int slot = index.Kind == VKind.Index ? index.Id : TaskSlot.Any;
+                        if (op == 0x8F)
+                            s.Stack.Add(new V(VKind.ElementAddress, Key: array.Key, Id: slot));
+                        else
+                            s.Stack.Add(slot == TaskSlot.Any ? V.Plain : Snapshot(s, array.Key, slot));
                         return true;
                     }
                     // An element of a shared array is shared, unless it's data.
@@ -482,15 +492,19 @@ sealed class Capture
                     bool returns = sig.ReadSignatureTypeCode() != SignatureTypeCode.Void;
                     Pop(s);
                     for (int a = 0; a < count; a++)
-                        Pop(s);
+                        InvalidateArray(s, Pop(s));
                     if (returns)
                         s.Stack.Add(V.Plain);
                     return true;
                 }
-                case 0x71:                                                                                              // ldobj
+                case 0x50 when HandOffRun: // ldind.ref
+                case 0x71: // ldobj
                 {
                     V address = Seen(s, Pop(s));
-                    s.Stack.Add(address.Kind is VKind.Shared or VKind.Obj ? address : V.Plain);
+                    if (address.Kind == VKind.ElementAddress && address.Id != TaskSlot.Any)
+                        s.Stack.Add(Snapshot(s, address.Key, address.Id));
+                    else
+                        s.Stack.Add(address.Kind is VKind.Shared or VKind.Obj ? address : V.Plain);
                     return true;
                 }
                 case 0x7B or 0x7C:                                                                                      // ldfld, ldflda
@@ -540,6 +554,8 @@ sealed class Capture
                     V address = Pop(s);
                     if (address.Kind == VKind.LocalAddress)
                         Store(s, address.Local, v);
+                    else if (address.Kind == VKind.ElementAddress)
+                        StoreTask(s, address.Key, address.Id, v);
                     else
                         Lose(s, v);
                     return true;
@@ -580,6 +596,8 @@ sealed class Capture
                     V address = Pop(s);
                     if (address.Kind == VKind.LocalAddress)
                         Store(s, address.Local, V.Plain);
+                    else if (address.Kind == VKind.ElementAddress)
+                        StoreTask(s, address.Key, address.Id, V.Plain);
                     return true;
                 }
                 case 0xFE06: s.Stack.Add(new V(VKind.Fn, Token: i.Token)); return true;                                // ldftn
@@ -591,6 +609,19 @@ sealed class Capture
             for (int p = 0; p < pushes; p++)
                 s.Stack.Add(V.Plain);
             return true;
+        }
+
+        // An unknown callee may overwrite an array or a slot passed by
+        // reference. Keep the hand-offs and any earlier WhenAll snapshots.
+        static void InvalidateArray(FlowState s, V argument)
+        {
+            if (s.Handed.Count == 0)
+                return;
+            V v = Seen(s, argument);
+            if (v.Kind == VKind.Obj)
+                StoreTask(s, v.Key, TaskSlot.Any, V.Plain);
+            else if (v.Kind == VKind.ElementAddress)
+                StoreTask(s, v.Key, v.Id, V.Plain);
         }
 
         static void StoreTask(FlowState s, string array, int index, V value)
@@ -684,7 +715,12 @@ sealed class Capture
                 s.Held--;
 
             if (HandOffRun)
+            {
                 HandOff(n, s, callee, args, newobj);
+                if (name is not ("Task::WaitAll" or "Task::WhenAll" or "Task::WhenAny"))
+                    foreach (V arg in args)
+                        InvalidateArray(s, arg);
+            }
             else
                 Change(s, callee, args, newobj, type, member);
 
