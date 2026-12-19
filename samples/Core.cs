@@ -195,6 +195,9 @@ public static class Program
             Marshal.FreeCoTaskMem(text);
             Check("null strings", Marshal.PtrToStringUTF8(0) == null && Marshal.StringToCoTaskMemUTF8(null) == 0);
 
+            nint empty = Marshal.ReAllocCoTaskMem(0, 0);
+            Check("ReAllocCoTaskMem from null allocates even at size zero", empty != 0);
+            Marshal.FreeCoTaskMem(empty);
             nint task = Marshal.AllocCoTaskMem(4);
             Marshal.WriteInt16(task, 2, 'x');
             Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
