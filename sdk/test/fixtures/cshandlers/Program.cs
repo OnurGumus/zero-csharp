@@ -26,6 +26,9 @@ unsafe
     Board.StartTicks(1000, saved = &Handlers.ViaAssignment);
     Board.StartTicks(500, saved);
     Board.StartTicks(1000, Handlers.Callback);
+    Board.StartTicks(1000, Callbacks<int>.Handler);
+    Board.StartTicks(1000, Callbacks<long>.Get());
+    Board.StartTicks(1000, Callbacks<int>.Conflicting); // warns
     Board.StartTicks(1000, Handlers.GetCallback());
     Handlers.Attach(local);
     Interrupts.Attach(Line.First, &Handlers.OnLine);
@@ -38,8 +41,31 @@ Console.WriteLine(Handlers.Marked(2) + Handlers.MarkedFine(1) + Handlers.MarkedT
 
 enum Line { First = 26 }
 
+static class Callbacks<T>
+{
+    public static unsafe readonly delegate* unmanaged<void> Handler = &Handlers.ViaGenericField;
+    public static unsafe delegate* unmanaged<void> Get() => &Handlers.ViaGenericHelper;
+    public static unsafe readonly delegate* unmanaged<void> Conflicting;
+
+    static Callbacks()
+    {
+        // SAFETY: both addresses are static unmanaged entry points.
+        unsafe
+        {
+            Conflicting = &Handlers.Counts;
+            Conflicting = &Handlers.Says;
+        }
+    }
+}
+
 static class Handlers
 {
+    [UnmanagedCallersOnly]
+    public static void ViaGenericField() => s_last = new int[6]; // warns
+
+    [UnmanagedCallersOnly]
+    public static void ViaGenericHelper() => s_last = new int[7]; // warns
+
     [UnmanagedCallersOnly]
     public static void OnLine() => s_last = new int[2]; // warns
 

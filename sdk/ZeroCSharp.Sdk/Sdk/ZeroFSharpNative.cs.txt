@@ -1309,8 +1309,7 @@ public class ZeroFSharpNative : Task
                 int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
                 if (op == 0x80 || op == 0x7F)
                 {
-                    // A field of a generic type of this assembly: a MemberRef.
-                    int field = table == Field ? row : table == MemberRef ? MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 4, Field) : 0;
+                    int field = OwnField(table, row);
                     if (field == 0) continue;
                     if (op == 0x80 && previous != 0x14 && previous != 0x72 && previous != 0x7E)
                         stores.Add(new[] { m, field, offset });    // stsfld, but not ldnull, ldstr or ldsfld before it
@@ -1531,6 +1530,15 @@ public class ZeroFSharpNative : Task
             parentRow = coded >> 2;
         }
         return parentTable == TypeDef ? parentRow : 0;
+    }
+
+    // A generic type's static constructor and its callers can refer to
+    // the same field through different MemberRefs. Use its definition.
+    private int OwnField(int table, int row)
+    {
+        if (table == Field) return row;
+        if (table != MemberRef) return 0;
+        return MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 4, Field);
     }
 
     // The type's only field (column 4, table Field) or method (column 5,
@@ -2401,20 +2409,21 @@ public class ZeroFSharpNative : Task
                 // copies of the same value at the top of the stack.
                 if (op == 0x25) { copiesBelow++; continue; } // dup
                 if (op == 0x00 || op == 0xD3 || op == 0xE0) continue; // nop, conv.i/u
+                int field = op == 0x7E || op == 0x80 ? OwnField(table, row) : 0;
                 bool storeLocal = op >= 0x0A && op <= 0x0D || op == 0x13 || op == 0xFE0E;
                 if (storeLocal || op == 0x80 || op == 0x26) // stloc, stsfld, pop
                 {
                     if (storeLocal) locals[op <= 0x0D ? op - 0x0A : token] = source;
-                    else if (op == 0x80 && table == Field && (Cell(Field, row, 0) & 0x20) != 0)
-                        RecordTarget(fieldTargets, token, source);
+                    else if (field != 0 && (Cell(Field, field, 0) & 0x20) != 0)
+                        RecordTarget(fieldTargets, (Field << 24) | field, source);
                     if (copiesBelow > 0) copiesBelow--;
                     else source = 0;
                     continue;
                 }
                 int argument = source;
                 source = copiesBelow = 0;
-                if (op == 0xFE06 || op == 0x7E || op == 0x28) // ldftn, ldsfld, call
-                    source = op == 0xFE06 ? token : -token;
+                if (op == 0xFE06) source = token; // ldftn
+                else if (op == 0x7E && field != 0) source = -((Field << 24) | field); // ldsfld
                 else if (op == 0x16 || op == 0x14) source = nullPointer; // ldc.i4.0, ldnull
                 else if (op >= 0x06 && op <= 0x09 || op == 0x11 || op == 0xFE0C)
                     locals.TryGetValue(op <= 0x09 ? op - 0x06 : token, out source);
@@ -2469,6 +2478,9 @@ public class ZeroFSharpNative : Task
                 }
                 if (table == MethodDef)
                 {
+                    // Key a helper by its definition, including calls through
+                    // a generic type's MemberRef resolved above.
+                    if (op == 0x28) source = -((MethodDef << 24) | row);
                     int owner = _methodOwner[row];
                     if (op == 0x73 && !IsOwnValueType(owner))
                         Direct(0, "new " + RuntimeTypeName(owner).Replace("+", "."));
@@ -2582,6 +2594,16 @@ public class ZeroFSharpNative : Task
                 sources.TryGetValue(token, out target);
             }
             if (target == nullPointer) continue;
+            if ((target >> 24) == MemberRef)
+            {
+                int row = target & 0xFFFFFF;
+                int owner = MemberRefOwnType(row);
+                if (owner != 0)
+                {
+                    int method = OwnMethodOf(owner, row);
+                    target = method == 0 ? 0 : (MethodDef << 24) | method;
+                }
+            }
             if (target > 0 && (target >> 24) == MethodDef)
             {
                 int method = target & 0xFFFFFF;
