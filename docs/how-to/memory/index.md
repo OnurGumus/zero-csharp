@@ -30,6 +30,8 @@ index: 2
   checks.
 - [Catch arena mistakes](catch-arena-mistakes.html) shows how to catch stale references
   and writes before or after a buffer.
+- [Check ownership and borrowing](check-ownership.html) with `[Owned]`, `[Borrowed]`
+  and DotNetProve to find uses after a handoff or scope disposal.
 - [Find memory leaks](find-memory-leaks.html) helps locate missing calls to `Destroy`, growing
   arenas and objects that accumulate on the heap.
 - [Test memory usage](test-memory-usage.html) shows how to enforce a budget and check a loop

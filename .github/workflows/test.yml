@@ -90,7 +90,7 @@ jobs:
           # Include the arithmetic helpers, their callers and the row checks.
           proved = [r"zerocore/.*", r"scripts/prove/.*", r"lib/Arena(Bounds)?\.cs",
                     r"lib/(InboxState|ThreadCompletion|WorkBounds|Threads|Fibers)\.cs",
-                    r"lib/NoAlloc\.cs", r"lib/Path(Bounds)?\.cs",
+                    r"lib/(NoAlloc|Ownership|ArenaDiagnostics)\.cs", r"lib/Path(Bounds)?\.cs",
                     r"web/TodoMvc/Rules\.cs",
                     r"sdk/ZeroCSharp\.Data/[^/]+\.cs",
                     r"lib/List(Storage)?\.cs", r"lib/Str(Bounds|Builder)?\.cs",
@@ -1008,6 +1008,9 @@ jobs:
         if: matrix.variant == 'host'
         run: |
           DOTNET_PROVE="$RUNNER_TEMP/mutations/dotnet-prove" python3 scripts/prove/mutate.py
+      - name: Check ownership in C# and F# at 32 and 64 bits
+        if: matrix.variant == 'host'
+        run: DOTNET_PROVE="$RUNNER_TEMP/mutations/dotnet-prove" python3 scripts/prove/ownership/check.py
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.

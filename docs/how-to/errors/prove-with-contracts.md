@@ -641,6 +641,13 @@ The prover's `ClearRejectsNull` spec calls `Array.Clear(null!, index, length)` w
 of `int` values. Even a negative index must give `ArgumentNullException`, because the null
 check comes first.
 
+## Check ownership and borrowing
+
+Use `[Owned]` to transfer a buffer, `[Borrowed]` to lend read access and
+`[BorrowedMut]` to lend exclusive write access. [Check ownership and borrowing](../memory/check-ownership.html)
+shows how to find stale aliases in C# and F# with DotNetProve 0.1.8. The 0.1.3 tool
+used for the contract examples below does not check these annotations.
+
 <a id="check-row-lifetimes"></a>
 
 ## Check row lifetimes with `NoEscape`
