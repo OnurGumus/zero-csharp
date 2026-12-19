@@ -1,5 +1,6 @@
 <!-- dotnet build makes ZeroApp1 in bin/Debug/zero03/, a native program.
      dotnet build -p:ZeroTarget=win-x64 makes win-x64/ZeroApp1.exe for Windows.
+     Use linux-musl-x64 or linux-musl-arm64 for a static Linux executable.
      Guide: https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html -->
 <Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>

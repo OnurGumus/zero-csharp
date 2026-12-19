@@ -2695,6 +2695,7 @@ case "$TARGET" in
         rm -rf "$PAYLOAD_DIR"
         mkdir -p "$PAYLOAD_DIR/native/win-x64" "$PAYLOAD_DIR/native/win-arm64"
         run sdk-payload "$PAYLOAD_DIR"
+        sdk/musl.sh "$PAYLOAD_DIR/native" "$WIN_CLANG"
         # F# projects: zerocore as fsc wants it, the BCL types fsc needs, and
         # FSharp.Core. Only the .NET SDK is needed, so it runs on the host.
         fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"

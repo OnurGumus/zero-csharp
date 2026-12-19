@@ -118,7 +118,9 @@
     <ZeroHostRid Condition="$([MSBuild]::IsOSPlatform('Linux')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">linux-arm64</ZeroHostRid>
     <ZeroHostRid Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">win-x64</ZeroHostRid>
     <ZeroHostRid Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">osx-arm64</ZeroHostRid>
-    <!-- linux-x64, linux-arm64, win-x64, win-arm64, osx-arm64, iossimulator-arm64 (the
+    <!-- linux-x64, linux-arm64, linux-musl-x64 and linux-musl-arm64 (static
+         executables, ZeroMuslDir overrides the bundled musl lib directory),
+         win-x64, win-arm64, osx-arm64, iossimulator-arm64 (the
          iOS simulator on an Apple Silicon Mac: a console program, no app
          bundle; ZeroIosMinimum, default 17.0, is the oldest iOS it starts on,
          and dotnet run runs it in ZeroIosSimulator, a simulator's name or

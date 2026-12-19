@@ -41,7 +41,8 @@ macOS, with the .NET SDK 11.0.100 or newer.
 
 | `ZeroTarget` | Makes | More |
 |---|---|---|
-| `linux-x64`, `linux-arm64` | a Linux program, needing only the C library (glibc, not musl) | [Targets](../../concepts/targets.html#native-linux) |
+| `linux-x64`, `linux-arm64` | a Linux program that uses the system's glibc | [Targets](../../concepts/targets.html#native-linux) |
+| `linux-musl-x64`, `linux-musl-arm64` | a static Linux program for Alpine, scratch or a glibc system | [Static Linux](#build-a-static-linux-program) |
 | `osx-arm64` | a macOS program for Apple Silicon, macOS 12 or newer; no Mac or Xcode needed to build it | [Targets](../../concepts/targets.html#macos-on-apple-silicon) |
 | `win-x64`, `win-arm64` | a Windows program | [Targets](../../concepts/targets.html#windows-x64-and-arm64) |
 | `iossimulator-arm64`, `android-arm64` | a command-line program for the iOS simulator or Android | [Build for Android and the iOS simulator](build-for-android-and-ios.html) |
@@ -61,6 +62,53 @@ macOS, with the .NET SDK 11.0.100 or newer.
 
 [Targets](../../concepts/targets.html) compares the targets: what works on each and how each
 one is tested.
+
+## Build a static Linux program
+
+Use the musl targets when the destination has no C library or uses Alpine.
+The SDK includes musl 1.2.5 and LLVM compiler-rt for each architecture.
+The same commands work for C# and F#.
+
+```bash
+dotnet build -c Release -p:ZeroTarget=linux-musl-x64
+dotnet build -c Release -p:ZeroTarget=linux-musl-arm64
+```
+
+Copy the executable from `bin/Release/zero03/linux-musl-x64/` or
+`bin/Release/zero03/linux-musl-arm64/`. For example, a Dockerfile for
+the x64 build of `Hello` can contain just these lines.
+
+```dockerfile
+FROM scratch
+COPY bin/Release/zero03/linux-musl-x64/Hello /Hello
+ENTRYPOINT ["/Hello"]
+```
+
+The program needs no dynamic loader. Supply any data files your program
+uses, such as CA certificates for HTTPS. On arm64 the kernel must use 4 KB
+pages. On x64, musl has no `backtrace`, so crash messages have no stack
+frames. Arm64 uses its own stack walker.
+
+To use your own build of musl, point `ZeroMuslDir` at its library folder.
+It must contain `crt1.o`, `crti.o`, `libc.a` and `crtn.o` for the target CPU.
+A relative path starts at the project directory. The SDK still supplies the
+compiler runtime. For a project that builds both architectures, use a
+directory per target.
+
+```xml
+<PropertyGroup>
+  <ZeroTargets>linux-musl-x64;linux-musl-arm64</ZeroTargets>
+  <ZeroMuslDir>vendor/$(ZeroTarget)/lib</ZeroMuslDir>
+</PropertyGroup>
+```
+
+For other C libraries, give [`ZeroLinkLibrary`](call-c-libraries.html) a
+static `.a` archive built for musl, or set `ZeroLibraryPath` to the folder
+containing `lib<name>.a`. These targets build executables only.
+`NativeLib=Shared` and dynamic linking are unsupported.
+
+The SDK package includes `musl-COPYRIGHT.txt` and `compiler-rt-LICENSE.txt`.
+Keep the notices with your distribution.
 
 ## Targets that download tools
 

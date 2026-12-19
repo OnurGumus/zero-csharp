@@ -35,6 +35,8 @@ static class NativeObjects
         // Android runs nothing else.
         "linux-x64" => ("x86_64-unknown-linux-gnu", "x86-64", ["-fPIC"]),
         "linux-arm64" => ("aarch64-unknown-linux-gnu", "aarch64", ["-fPIC"]),
+        "linux-musl-x64" => ("x86_64-unknown-linux-musl", "x86-64", ["-fPIC"]),
+        "linux-musl-arm64" => ("aarch64-unknown-linux-musl", "aarch64", ["-fPIC"]),
         "android-arm64" => ("aarch64-unknown-linux-android21", "aarch64", ["-fPIC"]),
         "win-x64" => ("x86_64-pc-windows-msvc", "x86-64", []),
         "win-arm64" => ("aarch64-pc-windows-msvc", "aarch64", []),
