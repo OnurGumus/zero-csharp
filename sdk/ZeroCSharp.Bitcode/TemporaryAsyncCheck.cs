@@ -4,6 +4,10 @@ using Op = Mono.Cecil.Cil.Instruction;
 
 namespace ZeroBitcode;
 
+// The async checks catch mistakes in source code, so they match what the
+// C# and F# compilers emit for it. Code the compilers never emit is
+// refused when it does not match; code edited by hand after compiling is
+// out of scope and is not something these checks try to defend against.
 static partial class TemporaryCheck
 {
     static bool NeedsCheck(MethodReference call) =>
@@ -222,11 +226,20 @@ static partial class TemporaryCheck
                         call.Name == ".ctor") continue;
                     if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String)) continue;
+                    // A wait in a leaf helper suspends the same way as a
+                    // helper call, so check its exit too.
+                    if (type.Scope.Name == "BflatLib" && type.FullName == AsyncBuilder &&
+                        call.Name == "AwaitUnsafeOnCompleted")
+                    {
+                        if (builder == null || !DirectSuspension(step, op, builder))
+                            throw Unknown(step, op, "a wait that does not return straight to the caller");
+                        continue;
+                    }
                     if (type.Scope.Name == "BflatLib" && (type.FullName, call.Name) is
                         ("System.Threading.Tasks.Task", "Yield") or
                         ("System.Runtime.CompilerServices.YieldAwaitable", "GetAwaiter") or
                         ("System.Runtime.CompilerServices.YieldAwaitable/YieldAwaiter", "get_IsCompleted" or "GetResult") or
-                        (AsyncBuilder, "AwaitUnsafeOnCompleted" or "SetException" or "SetResult"))
+                        (AsyncBuilder, "SetException" or "SetResult"))
                         continue;
                     if (type.Scope.Name == "BflatLib" && (type.FullName, call.Name) is
                         ("System.Threading.CancellationToken", "ThrowIfCancellationRequested" or "get_IsCancellationRequested") or

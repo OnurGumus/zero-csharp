@@ -4344,13 +4344,14 @@ test_temporary_async() {
                 if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
                     --exec "$dir/EarlyCompletion.fsx" "$dir/obj/Debug/$TFM/$project.dll" \
                     "$dir/early.dll" "$dir/resume.dll" "$dir/awaiter.dll" "$dir/builder.dll" \
-                    "$dir/factory.dll" > "$LOG" 2>&1; then
+                    "$dir/factory.dll" "$dir/leaf.dll" > "$LOG" 2>&1; then
                     fail "$name" "altering state machine with Optimize=$opt"; return
                 fi
                 local reason
-                for case in early resume awaiter builder factory; do
+                for case in early resume awaiter builder factory leaf; do
                     reason="Suspended without a direct await"
                     if [ "$case" = factory ]; then reason="nonstandard async method builder"; fi
+                    if [ "$case" = leaf ]; then reason="wait that does not return straight"; fi
                     LOG=$WORK/$project-$opt-$case.log
                     if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
                         "$dir/$case.dll" > "$LOG" 2>&1 ||

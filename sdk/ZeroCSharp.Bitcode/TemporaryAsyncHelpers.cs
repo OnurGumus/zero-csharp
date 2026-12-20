@@ -72,6 +72,24 @@ static partial class TemporaryCheck
         return Target(second.Next.Next.Operand as Op);
     }
 
+    // Every C# wait, on a helper, Yield, a gate or a delay, registers the
+    // machine with the caller's builder and then returns to the caller.
+    // Leave may instead branch to SetResult or run a finally on the way
+    // out: the task would complete with the continuation still queued.
+    static bool DirectSuspension(MethodDefinition step, Op register, FieldDefinition builder)
+    {
+        if (register.Operand is not GenericInstanceMethod { Name: "AwaitUnsafeOnCompleted" } m ||
+            m.GenericArguments is not [_, var machine] || machine != step.DeclaringType ||
+            !IntTaskType(m.DeclaringType, AsyncBuilder) ||
+            register.Previous?.Previous?.Previous is not { OpCode.Code: Code.Ldflda } address ||
+            address.Operand != builder) return false;
+        var exit = register.Next?.OpCode.Code == Code.Nop ? register.Next.Next : register.Next;
+        return exit is { OpCode.Code: Code.Leave or Code.Leave_S, Operand: Op { OpCode.Code: Code.Ret } } &&
+            !step.Body.ExceptionHandlers.Any(h =>
+                h.HandlerType is ExceptionHandlerType.Finally or ExceptionHandlerType.Fault &&
+                h.TryStart.Offset <= exit.Offset && (h.TryEnd == null || exit.Offset < h.TryEnd.Offset));
+    }
+
     // GetAwaiter alone does not wait. On the fast path Roslyn reads the
     // result. On the pending path it saves and registers this same awaiter
     // with the current state machine before leaving MoveNext.
@@ -138,19 +156,9 @@ static partial class TemporaryCheck
             if (!Take(Code.Ldarg_0)) return false;
         }
         else if (op == null || Local(op) != self || !Take(Code.Ldloca_S)) return false;
-        if (op?.Operand is not GenericInstanceMethod { Name: "AwaitUnsafeOnCompleted" } register ||
-            register.GenericArguments is not [var awaiter, var machine] || machine != step.DeclaringType ||
-            !IntTaskType(awaiter, TaskAwaiter) ||
-            !IntTaskType(register.DeclaringType, AsyncBuilder) ||
-            !Take(Code.Call)) return false;
-        Take(Code.Nop);
-        // Leave may branch to SetResult or execute a finally on the
-        // way out. Only allow suspension to return directly to the caller.
-        if (op is not { OpCode.Code: Code.Leave or Code.Leave_S, Operand: Op { OpCode.Code: Code.Ret } }
-            || step.Body.ExceptionHandlers.Any(h =>
-                h.HandlerType is ExceptionHandlerType.Finally or ExceptionHandlerType.Fault &&
-                h.TryStart.Offset <= op.Offset && (h.TryEnd == null || op.Offset < h.TryEnd.Offset)))
-            return false;
+        if (op is not { OpCode.Code: Code.Call, Operand: GenericInstanceMethod register } ||
+            register.GenericArguments is not [var awaiter, _] || !IntTaskType(awaiter, TaskAwaiter) ||
+            !DirectSuspension(step, op, builder)) return false;
 
         // On resumption, restore this awaiter into the original local,
         // clear its field and rejoin the very same GetResult as above.

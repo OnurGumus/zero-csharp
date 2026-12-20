@@ -70,3 +70,27 @@ if returned.OpCode.Code <> Code.Ldflda || returned.Operand <> builder then
     failwith "expected builder before get_Task"
 returned.Operand <- second
 program.Write(fsi.CommandLineArgs.[6])
+
+// A leaf helper's own wait must also return straight to the caller.
+// Redirect the gate wait in Suspended, which calls no other helper.
+returned.Operand <- builder
+machine.Fields.Remove(second) |> ignore
+let leaf =
+    program.GetTypes()
+    |> Seq.find (fun t -> t.Name.StartsWith("<Suspended>"))
+    |> fun t -> t.Methods |> Seq.find (fun m -> m.Name = "MoveNext")
+let leafCall name =
+    leaf.Body.Instructions
+    |> Seq.find (fun op ->
+        match op.Operand with
+        | :? MethodReference as m -> m.Name = name
+        | _ -> false)
+let leafRegister = leafCall "AwaitUnsafeOnCompleted"
+let leafExit =
+    if leafRegister.Next.OpCode.Code = Code.Nop then leafRegister.Next.Next
+    else leafRegister.Next
+let leafSuccess = (leafCall "SetResult").Previous.Previous.Previous
+if (leafExit.OpCode.Code <> Code.Leave && leafExit.OpCode.Code <> Code.Leave_S) ||
+   leafSuccess.OpCode.Code <> Code.Ldarg_0 then failwith "unexpected leaf helper output"
+leafExit.Operand <- leafSuccess
+program.Write(fsi.CommandLineArgs.[7])
