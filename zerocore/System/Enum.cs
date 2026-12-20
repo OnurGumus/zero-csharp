@@ -6,7 +6,7 @@ namespace System;
 
 public abstract unsafe partial class Enum
 {
-    // C# supplies only the enums queried by the program. The indirect
+    // The SDK supplies the enum tables used by the program. The indirect
     // call keeps name and flags formatting out of numeric-only programs.
     private static delegate*<Enum, string> s_format;
     private static Info? s_first;

@@ -72,7 +72,7 @@ static class Program
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]
-               zero-bitcode reflect INPUT OUTPUT API [--entry] [--full] [@REFERENCES]
+               zero-bitcode reflect INPUT OUTPUT API [--entry] [--full] [--fsharp] [@REFERENCES]
                zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]
                zero-bitcode mac-loops OBJECT ASSEMBLY CLANG
                zero-bitcode wasm-loops OBJDIR...
@@ -82,7 +82,7 @@ static class Program
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
                zero-bitcode check-temporary ASSEMBLY.dll...
-               zero-bitcode temporary-loops ASSEMBLY.dll OUTPUT.dll|--diagnose-only CONTROL.dll
+               zero-bitcode temporary-loops ASSEMBLY.dll OUTPUT.dll|--diagnose-only CONTROL.dll [REFERENCE.dll...]
                zero-bitcode check-volatile ASSEMBLY.dll...
                zero-bitcode tools ilc|llvm-mos|arm|wasi-sdk|wasmtime
                zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll...
@@ -224,8 +224,8 @@ static class Program
                 case "feature-switches" when args.Length >= 2:
                     FeatureSwitches.Run(args[1..]);
                     return 0;
-                case "temporary-loops" when args.Length == 4:
-                    return TemporaryCheck.Run(args[1], args[2] == "--diagnose-only" ? null : args[2], args[3]);
+                case "temporary-loops" when args.Length >= 4:
+                    return TemporaryCheck.Run(args[1], args[2] == "--diagnose-only" ? null : args[2], args[3], args[4..]);
                 case "check-temporary" when args.Length >= 2:
                     return args.Skip(1).Distinct().Any(file => TemporaryCheck.Run(file) != 0) ? 1 : 0;
                 case "check-volatile" when args.Length >= 2:

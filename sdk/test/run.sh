@@ -3986,6 +3986,31 @@ bcl_sample() {
     pass "$name"
 }
 test_enum_events() { bcl_sample EnumEvents "C# enum names and multicast delegates"; }
+# The F# compiler emits different IL with optimizations on. Test both
+# forms and the separate assembly rewrite used by ZeroReflection.
+test_fsharp_enum_events() {
+    local name="F# enum names and multicast delegates" dir program mode
+    can_build "$name" || return
+    dir=$(fixture fsenumevents)
+    for mode in Optimize=false Optimize=true ZeroReflection=Automatic; do
+        if ! run_in "$dir" fsenumevents build -t:Rebuild "-p:$mode"; then
+            fail "$name" "build failed ($mode)"; return
+        fi
+        program=$(exe "$dir/bin/Debug/$TFM/fsenumevents")
+        if ! "$program" > "$WORK/fsenumevents.out" ||
+           ! same_output "$WORK/fsenumevents.out" "$ROOT/tests/expected/EnumEvents.txt" "$WORK/fsenumevents.diff"; then
+            fail "$name" "unexpected output or exit status ($mode)"; return
+        fi
+    done
+    if dotnet_target_usable; then
+        if ! run_in "$dir" fsenumevents-dotnet build -p:ZeroTarget=dotnet ||
+           ! dotnet "$dir/bin/Debug/net11.0/fsenumevents.dll" > "$WORK/fsenumevents.out" ||
+           ! same_output "$WORK/fsenumevents.out" "$ROOT/tests/expected/EnumEvents.txt" "$WORK/fsenumevents.diff"; then
+            fail "$name" ".NET comparison failed"; return
+        fi
+    fi
+    pass "$name"
+}
 test_large_integers() { bcl_sample LargeIntegers "BigInteger arithmetic and arena rounds"; }
 test_generic_numbers() { bcl_sample GenericNumbers "Generic math conversions"; }
 test_network_uris() { bcl_sample NetworkUris "Network URIs"; }
@@ -5112,7 +5137,7 @@ ALL_TESTS=(temporary temporary_async temporary_vector temporary_friend temporary
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events large_integers generic_numbers network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events large_integers generic_numbers network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     reflection
     csharp_fsharp_library csharp_fsharp_library_bitcode
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors

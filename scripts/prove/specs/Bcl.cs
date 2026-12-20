@@ -4,6 +4,15 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool SignedEnumStorage(long value)
+    {
+        return ZeroCSharp.Shapes.EnumBits.Signed(value, 8) == unchecked((byte)value)
+            && ZeroCSharp.Shapes.EnumBits.Signed(value, 16) == unchecked((ushort)value)
+            && ZeroCSharp.Shapes.EnumBits.Signed(value, 32) == unchecked((uint)value)
+            && ZeroCSharp.Shapes.EnumBits.Signed(value, 64) == unchecked((ulong)value);
+    }
+
+    [Prove, NoAlloc]
     static bool SegmentSliceBounds(int arrayLength, int offset, int count, int start, int length)
     {
         Prove.Assume(offset >= 0 && count >= 0 && (long)offset + count <= arrayLength);

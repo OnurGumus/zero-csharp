@@ -33,13 +33,23 @@ static partial class TemporaryCheck
         (call.DeclaringType.FullName, call.DeclaringType.Scope.Name) is
             ("Temporary", "BflatLib") or (Builder, "FSharp.Control");
 
-    public static int Run(string file, string? output = null, string? controlFile = null)
+    public static int Run(string file, string? output = null, string? controlFile = null, string[]? references = null)
     {
-        using var module = ModuleDefinition.ReadModule(file);
+        using var resolver = new DefaultAssemblyResolver();
+        if (controlFile != null)
+        {
+            string refs = Path.GetDirectoryName(Path.GetFullPath(controlFile))!;
+            resolver.AddSearchDirectory(refs);
+            resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
+            foreach (string dir in (references ?? []).Select(r => Path.GetDirectoryName(Path.GetFullPath(r))!).Distinct())
+                resolver.AddSearchDirectory(dir);
+        }
+        using var module = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = resolver });
         if (File.Exists(output)) File.Delete(output);
         var calls = module.GetMemberReferences().OfType<MethodReference>();
         bool inspectLoops = controlFile != null && calls.Any(IsRequest);
-        if (!inspectLoops && !calls.Any(NeedsCheck))
+        bool registrations = output != null && calls.Any(FSharpInvocations.Needed);
+        if (!registrations && !inspectLoops && !calls.Any(NeedsCheck))
             return 0;
         if (File.Exists(Path.ChangeExtension(file, ".pdb")))
         {
@@ -95,15 +105,21 @@ static partial class TemporaryCheck
                 errors++;
             }
         }
-        if (errors == 0 && loops.Count != 0)
+        if (errors != 0) return 1;
+        bool registered = registrations && FSharpInvocations.Add(module,
+            Path.Combine(Path.GetDirectoryName(controlFile!)!, "System.Private.CoreLib.dll"));
+        if (loops.Count != 0)
         {
             using var control = ModuleDefinition.ReadModule(controlFile!);
             foreach (var (site, call) in loops) LowerLoop(module, site, call, control);
+        }
+        if (registered || loops.Count != 0)
+        {
             if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
                 Directory.CreateDirectory(directory);
             module.Write(output, new WriterParameters { WriteSymbols = module.HasSymbols });
         }
-        return errors == 0 ? 0 : 1;
+        return 0;
     }
 
     // C# using and the optimized F# builder. Match the exact finally and

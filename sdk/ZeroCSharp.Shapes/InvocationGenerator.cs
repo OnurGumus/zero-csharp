@@ -96,12 +96,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     static void EnumTable(StringBuilder init, INamedTypeSymbol type, string name)
     {
         var fields = type.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue)
-            .Select(f => (f.Name, Bits: f.ConstantValue switch
-            {
-                sbyte v => unchecked((byte)v), short v => unchecked((ushort)v),
-                int v => unchecked((uint)v), long v => unchecked((ulong)v),
-                _ => Convert.ToUInt64(f.ConstantValue)
-            })).OrderBy(f => f.Bits).ToArray();
+            .Select(f => (f.Name, Bits: EnumConstant.Bits(f.ConstantValue))).OrderBy(f => f.Bits).ToArray();
         bool flags = type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute");
         init.Append("global::System.Enum.RegisterNames<").Append(name).Append(">(new string[] {")
             .Append(string.Join(",", fields.Select(f => SymbolDisplay.FormatLiteral(f.Name, true))))
