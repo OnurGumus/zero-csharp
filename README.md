@@ -14,7 +14,7 @@ Start with ordinary `Main`. For a loop, a [temporary scope](docs/how-to/memory/t
 lets the Zero SDK check when it can reclaim a group of objects together.
 
 The SDK's experimental [Zero.Reflection](docs/how-to/libraries/use-reflection.md) lets C# and F#
-programs inspect and call members of types chosen at build time. It was added after SDK 0.26.0.
+programs inspect and call members of types chosen at build time. It requires SDK 0.27.0 or later.
 
 Documentation: <https://onurgumus.github.io/zero-csharp/>
 

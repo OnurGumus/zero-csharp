@@ -379,8 +379,8 @@ These instructions cover the explicit arena examples. To prove
 build with temporary-scope support and matching Zero assemblies. The
 pinned version below predates that support. A skipped proof is unresolved.
 
-The [ownership attributes](../../reference/ownership.html) ship in `BflatLib.dll` in
-SDK builds after 0.26.0. From a checkout of zero-csharp, use Python 3 and the .NET 11
+The [ownership attributes](../../reference/ownership.html) ship in `BflatLib.dll` with
+SDK 0.27.0 and later. From a checkout of zero-csharp, use Python 3 and the .NET 11
 SDK with the .NET 10 runtime. The host CI job uses DotNetProve 0.1.8 for ownership.
 The older tool pinned for [contract proofs](../errors/prove-with-contracts.html) lacks these checks.
 

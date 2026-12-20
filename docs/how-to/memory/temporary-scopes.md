@@ -16,9 +16,8 @@ When the list is finished after each order, put just that work in a
 **temporary scope**. If the kitchen still needs the list, wait until
 the order has been served.
 
-This guide requires a Zero SDK build with `Temporary.Open()` and the
-native lifetime checker. The examples use the SDK test projects in this
-checkout. An older package can lack these APIs.
+Use Zero SDK 0.27.0 or later for `Temporary.Open()` and the native lifetime
+checker. The examples use the SDK test projects in this checkout.
 See the [Temporary API](../../reference/temporary.html) for the overloads.
 
 ## Count one order

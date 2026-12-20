@@ -15,8 +15,8 @@ members you ask for. At run time the program chooses among those members. The us
 .NET calls such as `typeof(Order).GetProperties()` remain unavailable in zero mode.
 
 **Experimental.** The [`ZeroCSharp.Reflection` project](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/ZeroCSharp.Reflection)
-was added after the SDK 0.26.0 release. Use an SDK build that includes it. The SDK
-supplies `Zero.Reflection.dll` when you enable it. No separate NuGet package is needed.
+ships with SDK 0.27.0 and later. When you enable reflection, the SDK supplies
+`Zero.Reflection.dll`. No separate NuGet package is needed.
 
 ## Read a property by name
 

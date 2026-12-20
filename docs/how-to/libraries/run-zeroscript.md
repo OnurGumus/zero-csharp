@@ -107,7 +107,7 @@ with 0.25.0.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="ZeroCSharp.Script" Version="0.26.0" />
+  <PackageReference Include="ZeroCSharp.Script" Version="0.27.0" />
 </ItemGroup>
 ```
 

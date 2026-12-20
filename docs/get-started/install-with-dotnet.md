@@ -219,7 +219,7 @@ file names that SDK in its `<Project>` line, after a comment (an F# project's fi
 `Program.fs`):
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.26.0">
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
