@@ -82,6 +82,7 @@ public sealed class Decoder
     // At most three bytes of an incomplete UTF-8, UTF-16 or UTF-32 scalar.
     private readonly byte[] _pending = new byte[3];
     private int _length;
+    internal bool HasState => _length != 0;
     internal Decoder(Encoding encoding) => _encoding = encoding;
     public void Reset() => _length = 0;
 

@@ -18,7 +18,7 @@ sources=(
     zerocore/System/Text/Incremental.cs
     zerocore/System/Collections/Generic/{PriorityQueue,Ordered,LinkedList}.cs
     zerocore/System/{CollectionBounds,Uri,ArraySegment,Buffers/SearchValues}.cs
-    lib/{BinaryStreams,BufferExtensions}.cs
+    lib/{BinaryStreams,BinaryReadBounds,BufferExtensions}.cs
 )
 # Put the portable implementations beside the reference types. The host GC
 # replaces arena allocation here. Native samples still exercise CollectionHome.
@@ -26,6 +26,7 @@ for source in "${sources[@]}"; do
     sed -E '
         s/^namespace System[.A-Za-z]*;/namespace ZeroTest;/
         /^public readonly partial struct BigInteger :/s/: INumber<BigInteger>/: ISpanFormattable, IComparable<BigInteger>, IEquatable<BigInteger>/
+        s/_encoding.GetDecoder\(\)/new Decoder(_encoding)/g
         /!T.IsBuiltIn/d
         /static [^ ]+ I(NumberBase|AdditiveIdentity|MultiplicativeIdentity)</d
         s/Number.AsSpan\(([a-z]+)\)/\1.AsSpan()/g

@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
+using System.Collections.Generic;
 
 namespace System.IO;
 
@@ -153,8 +154,18 @@ public class BinaryWriter : IDisposable
     }
 }
 
+/// <summary>Reads binary values, encoded characters and byte-length-prefixed strings.</summary>
 public class BinaryReader : IDisposable
+#if !ZERO_DOTNET
+    , IHasCollectionHome
+#endif
 {
+#if !ZERO_DOTNET
+    // The first character read may happen inside a shorter-lived arena.
+    private CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+#endif
+    private Decoder? _decoder;
     private readonly Stream _stream;
     private readonly Encoding _encoding;
     private readonly bool _leaveOpen;
@@ -175,6 +186,139 @@ public class BinaryReader : IDisposable
         if (!_disposed && !_leaveOpen) _stream.Dispose();
         _disposed = true;
     }
+    private bool Utf16 => _encoding.CodePage == 1200 || _encoding.CodePage == 1201;
+
+    private Decoder CharacterDecoder
+    {
+        get
+        {
+            if (_decoder != null) return _decoder;
+#if !ZERO_DOTNET
+            using var home = _home.Enter();
+#endif
+            return _decoder = _encoding.GetDecoder();
+        }
+    }
+
+    /// <summary>Returns the next character without advancing a seekable stream,
+    /// or -1 at the end or when the stream cannot seek.</summary>
+    public virtual int PeekChar()
+    {
+        Stream stream = Input;
+        if (!stream.CanSeek) return -1;
+        long position = stream.Position;
+        int value = Read();
+        stream.Position = position;
+        return value;
+    }
+
+    /// <summary>Reads one UTF-16 code unit, or -1 at the end of the stream.</summary>
+    public virtual int Read()
+    {
+        Stream stream = Input;
+        var state = new SingleRead { Reader = this };
+        if (!stream.CanSeek) return ReadOne(ref state.Decoding);
+        long position = stream.Position;
+        // A native throw skips catch and finally blocks. Recover here so
+        // a failed single-character decode can put the bytes back.
+        Exception? error = Catch.Run(ref state, SingleRead.Decode);
+        if (error != null)
+        {
+            if (state.Decoding) stream.Position = position;
+            throw error;
+        }
+        return state.Value;
+    }
+
+    private struct SingleRead
+    {
+        internal BinaryReader Reader;
+        internal int Value;
+        internal bool Decoding;
+        internal static readonly CatchAction<SingleRead> Decode =
+            static (ref SingleRead state) => state.Value = state.Reader.ReadOne(ref state.Decoding);
+    }
+
+    private int ReadOne(ref bool decoding)
+    {
+        Decoder decoder = CharacterDecoder;
+        Span<byte> bytes = stackalloc byte[2];
+        Span<char> character = stackalloc char[1];
+        while (true)
+        {
+            int first = _stream.ReadByte();
+            if (first < 0) return -1;
+            bytes[0] = (byte)first;
+            int count = 1;
+            if (Utf16)
+            {
+                int second = _stream.ReadByte();
+                if (second >= 0) bytes[count++] = (byte)second;
+            }
+            decoding = true;
+            int written = decoder.GetChars(bytes.Slice(0, count), character, false);
+            decoding = false;
+            if (written != 0) return character[0];
+        }
+    }
+
+    public virtual char ReadChar()
+    {
+        int value = Read();
+        return value < 0 ? throw new EndOfStreamException() : (char)value;
+    }
+
+    public virtual int Read(char[] buffer, int index, int count)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (index > buffer.Length - count) throw new ArgumentException("Invalid offset or count.");
+        return ReadCharacters(new Span<char>(buffer, index, count));
+    }
+
+    public virtual int Read(Span<char> buffer) => ReadCharacters(buffer);
+
+    public virtual char[] ReadChars(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        _ = Input;
+        if (count == 0) return Array.Empty<char>();
+        char[] chars = new char[count];
+        int read = ReadCharacters(chars);
+        return read == count ? chars : chars.AsSpan(0, read).ToArray();
+    }
+
+    // Keep incomplete scalars across short reads. Never flush at EOF:
+    // a later read may supply the remaining bytes.
+    private int ReadCharacters(Span<char> buffer)
+    {
+        Stream stream = Input;
+        if (buffer.IsEmpty) return 0;
+#if ZERO_DOTNET
+        // The host decoder doesn't expose pending state. Reserve room
+        // after the first chunk even when it ended on a scalar boundary.
+        bool pending = _decoder != null;
+#endif
+        Decoder decoder = CharacterDecoder;
+        Span<byte> bytes = stackalloc byte[BinaryReadBounds.BufferSize];
+        int written = 0;
+        while (written < buffer.Length)
+        {
+#if !ZERO_DOTNET
+            bool pending = decoder.HasState;
+#endif
+            int count = BinaryReadBounds.NextBlock(buffer.Length - written, Utf16, pending);
+            int read = stream.Read(bytes.Slice(0, count));
+            if (read == 0) break;
+            written += decoder.GetChars(bytes.Slice(0, read), buffer.Slice(written), false);
+#if ZERO_DOTNET
+            pending = true;
+#endif
+        }
+        return written;
+    }
+
     public virtual int Read(byte[] buffer, int index, int count) => Input.Read(buffer, index, count);
     public virtual int Read(Span<byte> buffer) => Input.Read(buffer);
     public virtual byte[] ReadBytes(int count)

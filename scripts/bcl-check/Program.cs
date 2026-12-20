@@ -5,6 +5,7 @@ global using System.Collections.Generic;
 global using System.IO;
 global using System.Numerics;
 global using System.Text;
+using System.Linq;
 using ConvertNumber = ZeroTest.NumberConversion;
 using Conversion = ZeroTest.Conversion;
 using ZeroInt = ZeroTest.BigInteger;
@@ -430,6 +431,62 @@ var map = new SortedDictionary<int, int>();
 var zeroMap = new ZeroTest.SortedDictionary<int, int>();
 Encoding[] encodings = [Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode,
     Encoding.UTF32, new UTF32Encoding(true, false), Encoding.ASCII, Encoding.Latin1];
+// A failed single-character decode rewinds a seekable stream. A block
+// read leaves the bytes it fetched consumed, even on a short output buffer.
+void CompareCharacters(Encoding encoding, byte[] bytes, int count, int chunk)
+{
+    using var a = new ShortReads(bytes, chunk);
+    using var b = new ShortReads(bytes, chunk);
+    using var expected = new BinaryReader(a, encoding, true);
+    using var actual = new ZeroTest.BinaryReader(b, encoding, true);
+    static string Result(Func<string> read)
+    {
+        try { return read(); }
+        catch (ArgumentException ex) { return ex.GetType().Name; }
+        catch (EndOfStreamException) { return "EOF"; }
+    }
+    void Compare(string operation, Func<string> reference, Func<string> portable)
+    {
+        string left = Result(reference);
+        string right = Result(portable);
+        Check(left == right && a.Position == b.Position,
+            $"{operation} {encoding.WebName} chunk {chunk} {Convert.ToHexString(bytes)}: " +
+            $"{left} at {a.Position} vs {right} at {b.Position}");
+    }
+    Compare($"ReadChars({count})", () => new string(expected.ReadChars(count)),
+        () => new string(actual.ReadChars(count)));
+
+    a.Position = b.Position = 0;
+    using var first = new BinaryReader(a, encoding, true);
+    using var second = new ZeroTest.BinaryReader(b, encoding, true);
+    Compare("PeekChar", () => first.PeekChar().ToString(), () => second.PeekChar().ToString());
+    Compare("Read", () => first.Read().ToString(), () => second.Read().ToString());
+    Compare("ReadChar", () => first.ReadChar().ToString(), () => second.ReadChar().ToString());
+}
+
+// A stream failure after the first byte is not a decoding error.
+using (var a = new FailingRead())
+using (var b = new FailingRead())
+using (var reference = new BinaryReader(a))
+using (var portable = new ZeroTest.BinaryReader(b))
+{
+    bool expected = false, actual = false;
+    try { reference.Read(); } catch (ArgumentException) { expected = true; }
+    try { portable.Read(); } catch (ArgumentException) { actual = true; }
+    Check(expected && actual && a.Position == b.Position, "Read after stream failure");
+}
+
+foreach (var encoding in encodings.Append(new UTF8Encoding(false, true)))
+{
+    foreach (string text in new[] { "", "aéλ", "😀abc", "a😀b", new string('a', 127) + "😀λ!" })
+    {
+        var bytes = encoding.GetBytes(text);
+        foreach (int chunk in new[] { 1, 3, 128 })
+        foreach (int count in new[] { 1, 2, 3, 127, 128, 129, 130, 140 })
+            CompareCharacters(encoding, bytes, count, chunk);
+    }
+}
+
 for (int i = 0; i < iterations; i++)
 {
     byte[] bytes = new byte[random.Next(1, 80)];
@@ -523,6 +580,7 @@ for (int i = 0; i < iterations; i++)
         "byte searches");
 
     char[] chars = new char[encoding.GetMaxCharCount(bytes.Length) + 4];
+    CompareCharacters(encoding, bytes, i % 39, 1 + i % 11);
     var decoder = new ZeroTest.Decoder(encoding);
     int first = decoder.GetChars(bytes.AsSpan(0, split), chars, false);
     int rest = decoder.GetChars(bytes.AsSpan(split), chars.AsSpan(first), true);
@@ -576,4 +634,27 @@ sealed class NumericSymbols : IFormatProvider
     public object? GetFormat(Type? type) =>
         type == typeof(NumberFormatInfo) ? reference :
         type == typeof(ZeroTest.NumberFormatInfo) ? portable : null;
+}
+
+// Use managed exception handling in place of the native recovery frame.
+delegate void CatchAction<T>(ref T state);
+static class Catch
+{
+    public static Exception? Run<T>(ref T state, CatchAction<T> body)
+    {
+        try { body(ref state); return null; }
+        catch (Exception error) { return error; }
+    }
+}
+
+sealed class ShortReads(byte[] bytes, int limit) : MemoryStream(bytes)
+{
+    public override int Read(Span<byte> destination) =>
+        base.Read(destination[..Math.Min(limit, destination.Length)]);
+}
+
+sealed class FailingRead() : MemoryStream("λ"u8.ToArray())
+{
+    public override int ReadByte() =>
+        Position == 1 ? throw new ArgumentException() : base.ReadByte();
 }

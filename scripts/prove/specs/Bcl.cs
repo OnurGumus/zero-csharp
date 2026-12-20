@@ -4,6 +4,18 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool BinaryCharacterReadSize(int remaining, bool utf16, bool pending)
+    {
+        Prove.Assume(remaining > 0);
+        int count = System.IO.BinaryReadBounds.NextBlock(remaining, utf16, pending);
+        long budget = utf16 ? 2L * remaining : remaining;
+        if (pending) budget -= utf16 ? 3 : 1;
+        return count > 0 && count <= System.IO.BinaryReadBounds.BufferSize &&
+            (budget < 1 ? count == 1 : budget > System.IO.BinaryReadBounds.BufferSize
+                ? count == System.IO.BinaryReadBounds.BufferSize : count == budget);
+    }
+
+    [Prove, NoAlloc]
     static bool NativeUnsignedLimits(nuint value)
     {
         return nuint.MinValue == 0 && value >= nuint.MinValue && value <= nuint.MaxValue &&

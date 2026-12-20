@@ -34,8 +34,77 @@ public static class Program
         if (decoder.GetChars(new byte[] { 0xf0, 0x9f }, output, false) != 0 ||
             decoder.GetChars(ReadOnlySpan<byte>.Empty, output, true) != 1 || output[0] != '�') return 5;
         if (!RetryDecoder()) return 6;
+        if (!Characters(Encoding.UTF8) || !Characters(Encoding.Unicode) ||
+            !Characters(Encoding.BigEndianUnicode) || !Characters(Encoding.UTF32)) return 7;
+        if (!CharacterErrors()) return 8;
+        if (!ShortReads()) return 9;
         Console.WriteLine("PASS binary and incremental text");
         return 0;
+    }
+
+    static bool Characters(Encoding encoding)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, encoding, true))
+        {
+            writer.Write('λ');
+            writer.Write("a😀Z".AsSpan());
+            writer.Write(0x12345678);
+            writer.Write("end".AsSpan());
+        }
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream, encoding);
+        if (reader.PeekChar() != 'λ' || reader.PeekChar() != 'λ' ||
+            stream.Position != 0 || reader.ReadChar() != 'λ' || reader.Read() != 'a')
+            return false;
+        Span<char> pair = stackalloc char[2];
+        if (reader.Read(pair) != 2 || !pair.SequenceEqual("😀".AsSpan())) return false;
+        char[] chars = ['.', '.', '.'];
+        if (reader.Read(chars, 1, 1) != 1 || new string(chars) != ".Z." ||
+            reader.ReadInt32() != 0x12345678 || new string(reader.ReadChars(8)) != "end")
+            return false;
+        return reader.PeekChar() == -1 && reader.Read() == -1 &&
+            reader.Read(pair) == 0 && reader.ReadChars(1).Length == 0 &&
+            Catch.Run(() => reader.ReadChar()) is EndOfStreamException;
+    }
+
+    static bool CharacterErrors()
+    {
+        using var stream = new MemoryStream("😀"u8.ToArray());
+        using var reader = new BinaryReader(stream);
+        if (Catch.Run(() => reader.ReadChar()) is not ArgumentException ||
+            stream.Position != 0) return false;
+        using var strict = new BinaryReader(new MemoryStream([0xFF]), new UTF8Encoding(false, true));
+        if (Catch.Run(() => strict.PeekChar()) is not DecoderFallbackException ||
+            strict.BaseStream.Position != 0) return false;
+        if (Catch.Run(() => reader.ReadChars(-1)) is not ArgumentOutOfRangeException ||
+            Catch.Run(() => reader.Read(new char[2], 1, 2)) is not ArgumentException) return false;
+        reader.Dispose();
+        return Catch.Run(() => reader.PeekChar()) is ObjectDisposedException &&
+            Catch.Run(() => reader.ReadChars(0)) is ObjectDisposedException;
+    }
+
+    static bool ShortReads()
+    {
+        using var reader = new BinaryReader(new OneByteStream("α😀z"u8.ToArray()));
+        if (reader.PeekChar() != -1 || new string(reader.ReadChars(3)) != "α😀" ||
+            reader.ReadChar() != 'z') return false;
+        using var stream = new MemoryStream();
+        stream.WriteByte(0xCE);
+        stream.Position = 0;
+        using var partial = new BinaryReader(stream);
+        // The first read leaves half of a UTF-8 character in the decoder.
+        // SAFETY: the reader and its decoder belong to the outer allocator.
+        Arena arena = Arena.Create(1024);
+        int result;
+        unsafe
+        {
+            using (arena.AllocateObjectsHere()) result = partial.Read();
+            arena.Destroy();
+        }
+        stream.WriteByte(0xBB);
+        stream.Position = 1;
+        return result == -1 && partial.ReadChar() == 'λ';
     }
 
     // A failed GetChars must leave the UTF-16 high surrogate available
@@ -70,4 +139,11 @@ public static class Program
         }
         return true;
     }
+}
+
+sealed class OneByteStream(byte[] data) : MemoryStream(data)
+{
+    public override bool CanSeek => false;
+    public override int Read(Span<byte> buffer) =>
+        base.Read(buffer.Length > 1 ? buffer.Slice(0, 1) : buffer);
 }
