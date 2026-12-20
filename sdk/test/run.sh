@@ -4328,7 +4328,27 @@ test_temporary_async() {
                     fail "$name" "$project execution ($level $mode)"; return
                 fi
             done
+            # Fail the first allocation between starting a pending helper
+            # and registering its caller, with and without guard pages.
+            if ! run_in "$dir" "$project-$opt-join" build --no-incremental \
+                -p:Optimize=$opt -p:ZeroOptimizeFor=$level -p:DefineConstants=HELPER_OOM \
+                -p:ZeroGuardPages=$opt -p:ZeroDebugChecks=$opt; then
+                fail "$name" "$project join failure build ($level)"; return
+            fi
+            LOG=$WORK/$project-$opt-join.out
+            if ! run_limited 90 "$LOG" "$program" || grep -qi 'unobserved' "$LOG"; then
+                fail "$name" "$project join failure execution ($level)"; return
+            fi
             if [ "$project" = cstemporaryasync ]; then
+                LOG=$WORK/$project-$opt-early.log
+                if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
+                    --exec "$dir/EarlyCompletion.fsx" "$dir/obj/Debug/$TFM/$project.dll" \
+                    "$dir/early.dll" > "$LOG" 2>&1 ||
+                    dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+                    "$dir/early.dll" >> "$LOG" 2>&1 ||
+                    ! grep -q 'ZERO036: .*Suspended without a direct await' "$LOG"; then
+                    fail "$name" "early completion with Optimize=$opt"; return
+                fi
                 local reason
                 for case in MACHINE_CTOR MACHINE_STEP; do
                     reason="state machine constructor"

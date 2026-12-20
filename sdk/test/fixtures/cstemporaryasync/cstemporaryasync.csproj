@@ -3,4 +3,9 @@
     <OutputType>Exe</OutputType>
     <AllowUnsafeBlocks Condition="'$(ZeroTarget)' != 'dotnet'">false</AllowUnsafeBlocks>
   </PropertyGroup>
+  <Target Name="FailJoin" BeforeTargets="ZeroNativeCommand" Condition="$(DefineConstants.Contains('HELPER_OOM'))">
+    <PropertyGroup>
+      <_ZeroBflatNativeFeatures>--feature Zero.Test.FailTemporaryJoin=true</_ZeroBflatNativeFeatures>
+    </PropertyGroup>
+  </Target>
 </Project>

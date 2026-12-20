@@ -294,8 +294,30 @@ static class Program
     }
 #endif
 
+#if HELPER_OOM
+    static async Task<int> Suspended(int id)
+    {
+        var items = new List<int> { id };
+        int n = await Resume.Task;
+        return items[0] + n;
+    }
+
+    static async Task<int> JoinAsync(int id) => await Suspended(id);
+#endif
+
     static int Main()
     {
+#if HELPER_OOM
+        var handler = new Temporary.AsyncHandler(JoinAsync);
+        var waiting = handler.RunAsync(7);
+        Fiber.Run();
+        if (waiting.IsCompleted || handler.Outstanding != 1) return 33;
+        Resume.SetResult(5);
+        var failure = Catch.Run(() => { _ = waiting.Result; });
+        if (!(failure is OutOfMemoryException) || handler.Outstanding != 0 ||
+            handler.LiveCapacity != 0) return 34;
+        return handler.RunAsync(7).Result == 12 ? 0 : 35;
+#else
 #if MACHINE_CTOR || MACHINE_STEP
         _ = new Temporary.AsyncHandler(ManualHandler);
 #endif
@@ -343,5 +365,6 @@ static class Program
         if (!Stable(a, 2).Result) return 8;
 #endif
         return Groups();
+#endif
     }
 }

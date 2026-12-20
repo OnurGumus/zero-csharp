@@ -402,8 +402,34 @@ let timers () =
     (stable a 3 size).Wait()
 #endif
 
+#if HELPER_OOM
+let suspended (id: int) = task {
+    let items = ResizeArray<int>()
+    items.Add(id)
+    let! n = resume.Task
+    return items.[0] + n
+}
+
+let joinAsync (id: int) = task {
+    let! value = suspended id
+    return value + id
+}
+#endif
+
 [<EntryPoint>]
 let main _ =
+#if HELPER_OOM
+    let handler = Temporary.AsyncHandler(fun id -> joinAsync id)
+    let waiting = handler.RunAsync(7)
+    Fiber.Run()
+    if waiting.IsCompleted || handler.Outstanding <> 1 then failwith "early cleanup"
+    resume.SetResult(5)
+    let failure = Catch.Run(Action(fun () -> waiting.Result |> ignore))
+    if not (failure :? OutOfMemoryException) || handler.Outstanding <> 0 ||
+       handler.LiveCapacity <> 0un then failwith "join failure"
+    if handler.RunAsync(7).Result <> 19 then failwith "reuse"
+    0
+#else
 #if NATIVE_TEST || MEASURE
     timerBudgets ()
 #endif
@@ -467,3 +493,4 @@ let main _ =
     loops a
     groups ()
     0
+#endif

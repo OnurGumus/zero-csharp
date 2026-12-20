@@ -102,7 +102,12 @@ static partial class TemporaryCheck
             !IntTaskType(register.DeclaringType, "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1") ||
             !Take(Code.Call)) return false;
         Take(Code.Nop);
-        return op?.OpCode.Code is Code.Leave or Code.Leave_S;
+        // Leave may branch to SetResult or execute a finally on the
+        // way out. Only allow suspension to return directly to the caller.
+        return op is { OpCode.Code: Code.Leave or Code.Leave_S, Operand: Op { OpCode.Code: Code.Ret } }
+            && !step.Body.ExceptionHandlers.Any(h =>
+                h.HandlerType is ExceptionHandlerType.Finally or ExceptionHandlerType.Fault &&
+                h.TryStart.Offset <= op.Offset && (h.TryEnd == null || op.Offset < h.TryEnd.Offset));
     }
 
     static bool BindCall(Op? op) =>

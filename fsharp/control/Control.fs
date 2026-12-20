@@ -657,8 +657,14 @@ namespace Microsoft.FSharp.Control
             // What the code doesn't catch faults the task, as in .NET.
             let r = Runner()
             r.Error <- (fun e -> source.TrySetException e |> ignore)
+#if ZERO_CHECKED_TEMPORARY
+            let work = Arena.ReserveRequestWork()
+#endif
             r.Start(fun () -> code r (fun v -> source.SetResult v))
             Arena.SetAllocator before
+#if ZERO_CHECKED_TEMPORARY
+            if not (isNull work) then work.Publish(source.Task)
+#endif
             source.Task
 
 #if ZERO_CHECKED_TEMPORARY
