@@ -161,61 +161,102 @@ public static partial class Temporary
 #if !ZERO_DOTNET
 public partial struct Arena
 {
-    // Each active round owns its arena. One idle first block per process.
+    // A synchronous program still needs only one idle first block.
+    // Async callers can hold a loop iteration, a request and two children
+    // at once. Keep up to three more first blocks for those callers.
     internal static class TemporaryPool
     {
         static nint s_idle;
 
-        internal static nuint IdleCapacity
+        static class Extra
         {
-            get
-            {
-                // Claim the block before reading it. A concurrent caller
-                // could otherwise take and destroy it under the reader.
-                nint idle = Interlocked.Exchange(ref s_idle, 0);
-                if (idle == 0) return 0;
-                var memory = new Arena { _state = (State*)idle };
-                nuint capacity = memory.Capacity;
-                if (Interlocked.CompareExchange(ref s_idle, idle, 0) != 0)
-                {
-                    // SAFETY: another thread returned a different block.
-                    unsafe { memory.Destroy(); }
-                }
-                return capacity;
-            }
+            internal static nint Second, Third, Fourth;
+            internal static long Created;
         }
 
-        internal static Arena Take()
+        internal static long AsyncCreated => Volatile.Read(ref Extra.Created);
+
+        internal static nuint IdleCapacity => CapacityOf(ref s_idle) + CapacityOf(ref Extra.Second)
+            + CapacityOf(ref Extra.Third) + CapacityOf(ref Extra.Fourth);
+
+        static nuint CapacityOf(ref nint slot)
         {
-            nint idle = Interlocked.Exchange(ref s_idle, 0);
+            // Claim before reading. A concurrent caller could otherwise
+            // take and destroy this arena under the reader.
+            nint idle = Interlocked.Exchange(ref slot, 0);
+            if (idle == 0) return 0;
+            var memory = new Arena { _state = (State*)idle };
+            nuint capacity = memory.Capacity;
+            if (Interlocked.CompareExchange(ref slot, idle, 0) != 0)
+            {
+                // SAFETY: another thread returned a different block.
+                unsafe { memory.Destroy(); }
+            }
+            return capacity;
+        }
+
+        static Arena Claim(nint idle, out bool created)
+        {
             if (idle != 0)
             {
                 var cached = new Arena { _state = (State*)idle };
                 if (!DebugChecks && PageProtection == PageProtection.None)
+                {
+                    created = false;
                     return cached;
+                }
                 // SAFETY: only this thread took the idle arena.
                 unsafe { cached.Destroy(); }
             }
+            created = true;
             Arena memory = Create(getpagesize() <= 1024 ? 512u : 16384u,
                 "temporary", throwOnOutOfMemory: true);
             KeptForGood(memory);
             return memory;
         }
 
-        internal static void Return(Arena memory)
+        internal static Arena Take()
+            => Claim(Interlocked.Exchange(ref s_idle, 0), out _);
+
+        internal static Arena TakeAsync()
         {
+            nint idle = Interlocked.Exchange(ref s_idle, 0);
+            if (idle == 0) idle = Interlocked.Exchange(ref Extra.Second, 0);
+            if (idle == 0) idle = Interlocked.Exchange(ref Extra.Third, 0);
+            if (idle == 0) idle = Interlocked.Exchange(ref Extra.Fourth, 0);
+            Arena memory = Claim(idle, out bool created);
+            if (created) Interlocked.Increment(ref Extra.Created);
+            return memory;
+        }
+
+        static bool Prepare(Arena memory)
+        {
+            // SAFETY: all steps have finished. Guarded and debug arenas
+            // retain the settings they were created with and cannot pool.
             unsafe
             {
-                // SAFETY: no active scope uses this storage. Guarded and
-                // debug arenas retain the settings they were created with.
-                if (!memory._state->Poison && !memory._state->Guard)
-                {
-                    memory.Reset(keepCapacity: false);
-                    if (Interlocked.CompareExchange(ref s_idle, (nint)memory._state, 0) == 0)
-                        return;
-                }
-                memory.Destroy();
+                if (memory._state->Poison || memory._state->Guard) return false;
+                memory.Reset(keepCapacity: false);
             }
+            return true;
+        }
+
+        static bool Store(ref nint slot, Arena memory)
+            => Interlocked.CompareExchange(ref slot, (nint)memory._state, 0) == 0;
+
+        internal static void Return(Arena memory)
+        {
+            if (Prepare(memory) && Store(ref s_idle, memory)) return;
+            // SAFETY: the caller still owns this unclaimed arena.
+            unsafe { memory.Destroy(); }
+        }
+
+        internal static void ReturnAsync(Arena memory)
+        {
+            if (Prepare(memory) && (Store(ref s_idle, memory) || Store(ref Extra.Second, memory)
+                || Store(ref Extra.Third, memory) || Store(ref Extra.Fourth, memory))) return;
+            // SAFETY: the caller still owns this unclaimed arena.
+            unsafe { memory.Destroy(); }
         }
     }
 }

@@ -104,6 +104,7 @@ let cost count =
 let stable (handler: Temporary.AsyncHandler) delta = task {
     let mutable completed = 0L
     let mutable children = 0L
+    let mutable created = 0L
     let mutable retained = 0un
     let mutable used = 0un
     let mutable capacity = 0un
@@ -116,6 +117,7 @@ let stable (handler: Temporary.AsyncHandler) delta = task {
         if i = 1 then
             completed <- handler.Completed
             children <- handler.ChildrenCompleted
+            created <- Temporary.AsyncHandler.ArenasCreated
             retained <- Temporary.AsyncHandler.RetainedCapacity
             used <- handler.PeakUsed
             capacity <- handler.PeakCapacity
@@ -123,6 +125,7 @@ let stable (handler: Temporary.AsyncHandler) delta = task {
         if i = 10001 || i = 20001 then
             completed <- completed + 10000L
             if delta = 1 then children <- children + 20000L
+            if created = 0L || Temporary.AsyncHandler.ArenasCreated <> created then failwith "arena churn"
             if handler.ChildrenCompleted <> children || handler.Outstanding <> 0 ||
                retained = 0un || Temporary.AsyncHandler.RetainedCapacity <> retained then failwith "child leak"
             if GC.GetTotalAllocatedBytes() <> heap then failwith "heap grew"

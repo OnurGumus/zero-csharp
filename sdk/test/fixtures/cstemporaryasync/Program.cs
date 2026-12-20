@@ -130,6 +130,7 @@ static class Program
     {
         if (await handler.RunAsync(1) != 1 + delta) return false;
         long completed = handler.Completed, children = handler.ChildrenCompleted;
+        long created = Temporary.AsyncHandler.ArenasCreated;
         nuint retained = Temporary.AsyncHandler.RetainedCapacity;
         nuint used = handler.PeakUsed, capacity = handler.PeakCapacity;
         long heap = GC.GetTotalAllocatedBytes();
@@ -139,6 +140,7 @@ static class Program
                 if (await handler.RunAsync(i) != i + delta) return false;
             completed += 10000;
             if (delta == 1) children += 20000;
+            if (created == 0 || Temporary.AsyncHandler.ArenasCreated != created) return false;
             if (handler.ChildrenCompleted != children || handler.Outstanding != 0 ||
                 retained == 0 || Temporary.AsyncHandler.RetainedCapacity != retained) return false;
             long growth = GC.GetTotalAllocatedBytes() - heap;

@@ -91,6 +91,8 @@ public static partial class Temporary
         public int Outstanding => _round.Active;
         /// <summary>Number of child arenas reclaimed by this handler.</summary>
         public long ChildrenCompleted => _round.Children;
+        /// <summary>Number of new arenas created for async rounds across the process.</summary>
+        public static long ArenasCreated => Arena.TemporaryPool.AsyncCreated;
         /// <summary>Bytes retained by the shared pool at an idle checkpoint.</summary>
         public static nuint RetainedCapacity => Arena.TemporaryPool.IdleCapacity;
 
@@ -139,7 +141,7 @@ public static partial class Temporary
                     return _signal;
                 }
 
-                _memory = Arena.TemporaryPool.Take();
+                _memory = Arena.TemporaryPool.TakeAsync();
                 _root.Active++;
                 _signal.Reset();
                 _token = token;
@@ -189,7 +191,7 @@ public static partial class Temporary
                 }
                 if (_memory.Used > _root.PeakUsed) _root.PeakUsed = _memory.Used;
                 if (_memory.Capacity > _root.PeakCapacity) _root.PeakCapacity = _memory.Capacity;
-                Arena.TemporaryPool.Return(_memory);
+                Arena.TemporaryPool.ReturnAsync(_memory);
                 _root.Active--;
                 if (this == _root) Reclaimed++;
                 else _root.Children++;

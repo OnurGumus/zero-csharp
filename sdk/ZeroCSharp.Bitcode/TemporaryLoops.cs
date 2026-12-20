@@ -31,7 +31,8 @@ static partial class TemporaryCheck
         var type = call.DeclaringType;
         return (type.Scope.Name, type.FullName, call.Name) is
             ("BflatLib", "Temporary/AsyncHandler", "RunAsync" or "get_Completed" or "get_ChildrenCompleted"
-                or "get_Outstanding" or "get_LiveCapacity" or "get_PeakCapacity" or "get_PeakUsed" or "get_RetainedCapacity")
+                or "get_Outstanding" or "get_LiveCapacity" or "get_PeakCapacity" or "get_PeakUsed" or "get_RetainedCapacity"
+                or "get_ArenasCreated")
             or ("System.Private.CoreLib", "System.GC", "GetTotalAllocatedBytes")
             or ("System.Private.CoreLib", "System.Exception", ".ctor")
             or ("FSharp.Core", "Microsoft.FSharp.Core.Operators", "Failure") ||
