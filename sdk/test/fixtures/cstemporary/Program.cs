@@ -287,6 +287,37 @@ static class Program
     }
 #endif
 
+    // The starting array belongs to the caller's allocator. Its replacements
+    // stay alive until the entire loop has finished.
+    [NoEscape, CheckOwnership]
+    static int SumLengths(int size)
+    {
+        var data = new int[1];
+        int sum = 0;
+        using (Temporary.Open())
+        {
+            for (int i = 0; i < size; i++)
+            {
+                sum += data.Length;
+                data = new int[2];
+            }
+        }
+        return sum;
+    }
+
+#if CARRY_DIRECT
+    static void Reopen(int n)
+    {
+        var data = new int[1];
+        while (true)
+        {
+            using var scope = Temporary.Open();
+            if (data.Length >= n) return;
+            data = new int[n];
+        }
+    }
+#endif
+
     static int SizeFor(int n)
     {
         using var scope = Temporary.Open();
@@ -386,6 +417,7 @@ static class Program
         var config = new Config();
         if (ReadPair() != 16 || FillPair() != 42) return 1;
         if (RequestLength() != 6 || Labels() != 13) return 1;
+        if (SumLengths(0) != 0 || SumLengths(3) != 5) return 1;
         if (SizeFor(1) != 4 || SizeFor(9) != -1) return 1;
         if (CountDigits([]) != 0 || CountDigits([1, 2, 1, 0]) != 3 ||
             CountDigits([9, 10]) != -1 || CountDigits([-1]) != -1) return 1;

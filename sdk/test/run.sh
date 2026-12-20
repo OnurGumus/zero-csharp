@@ -4522,7 +4522,7 @@ test_temporary() {
             if grep -q 'ZERO007' "$LOG"; then
                 fail "$name" "$project unexpectedly requires a safety annotation"; return
             fi
-            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER \
+            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY CARRY_DIRECT NATIVE_LEAK START_TASK START_FIBER \
                 CTOR_THIS CTOR_ARGUMENT CTOR_ALIAS CTOR_LIST CTOR_CALL URI_STRING URI_LATE \
                 BRANCH_LEAK LOOP_LEAK EARLY_LEAK MIXED_OWNER \
                 DICT_LEAK LOOKUP_LEAK TEXT_LEAK URI_LEAK DICT_ALIAS TEXT_OUTER URI_OUTER \
@@ -4560,7 +4560,7 @@ test_temporary() {
                     CTOR_CALL) expect='ZERO036: .*Console.WriteLine' ;;
                     URI_STRING) expect='ZERO035: .*s_host' ;;
                     BRANCH_LEAK|LOOP_LEAK) expect='ZERO035: .*s_cache' ;;
-                    LATE|CARRY|URI_LATE|EARLY_LEAK|LOOKUP_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
+                    LATE|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;

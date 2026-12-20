@@ -266,6 +266,20 @@ static partial class TemporaryCheck
         }
     }
 
+    // A second Open requires a jump back before the protected body. Include
+    // leave instructions inside it: an optimized loop can jump straight to
+    // Open through the finally. A loop back to the first body instruction
+    // stays in the same round.
+    static bool CanReopen(Op first)
+    {
+        for (var op = first; op != null; op = op.Next)
+        {
+            if (op.Operand is Op target && target.Offset < first.Offset) return true;
+            if (op.Operand is Op[] cases && cases.Any(t => t.Offset < first.Offset)) return true;
+        }
+        return false;
+    }
+
     static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope)
     {
         if (body.Length == 0) throw Unknown(method, method.Body.Instructions.First(), "an empty body");
@@ -290,6 +304,7 @@ static partial class TemporaryCheck
         var entries = new Dictionary<Op, Frame>();
         var pending = new Queue<(Op At, Frame Frame)>();
         pending.Enqueue((body[0], new Frame(new Slot[method.Body.Variables.Count], [])));
+        bool canReopen = scope >= 0 && CanReopen(body[0]);
         var readBeforeWrite = new Dictionary<int, Op>();
         var temporaryWrites = new Dictionary<int, string?>();
         Value? returned = null;
@@ -386,7 +401,7 @@ static partial class TemporaryCheck
                         : op.OpCode.Code - Code.Ldarg_0;
                     stack.Add(args.ElementAtOrDefault(arg));
                     break;
-                case Code.Ldsfld when LoopConstructor(op) is { } singleton &&
+                case Code.Ldsfld when FunctionConstructor(op) is { } singleton &&
                     FSharpInvoke(singleton) is { } invoke:
                     stack.Add(new Value(TemporaryOrigin.Outside, null,
                         Function: new Callback(invoke, TemporaryOrigin.Outside)));
@@ -398,7 +413,7 @@ static partial class TemporaryCheck
                 case Code.Ldloc: case Code.Ldloc_S: case Code.Ldloc_0: case Code.Ldloc_1:
                 case Code.Ldloc_2: case Code.Ldloc_3:
                     if (local == scope) throw Unknown(method, op, "a scope copy");
-                    if (scope >= 0 && !frame.Locals[local].Written)
+                    if (canReopen && !frame.Locals[local].Written)
                         readBeforeWrite.TryAdd(local, op);
                     stack.Add(frame.Locals[local].Value);
                     break;
