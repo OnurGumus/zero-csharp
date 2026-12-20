@@ -16,8 +16,16 @@ public static class Program
             queue.Enqueue(i);
         });
         if (counts.Count != 4 || queue.Count != 256) return 1;
+        var keys = counts.Keys;
+        var values = counts.Values;
+        if (!keys.IsReadOnly || !values.IsReadOnly ||
+            Catch.Run(() => keys.Clear()) is not NotSupportedException ||
+            Catch.Run(() => values.Add(0)) is not NotSupportedException ||
+            Catch.Run(() => values.Remove(64)) is not NotSupportedException) return 6;
         for (int i = 0; i < 4; i++)
             if (!counts.TryRemove(i, out int n) || n != 64) return 2;
+        if (keys.Count != 4 || !keys.Contains(3) ||
+            values.Count != 4 || !values.Contains(64)) return 7;
         bool[] seen = new bool[256];
         while (queue.TryDequeue(out int index))
         {

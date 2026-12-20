@@ -34,8 +34,24 @@ public class ConcurrentDictionary<TKey, TValue> : IReadOnlyDictionary<TKey, TVal
         IEqualityComparer<TKey>? comparer = null) => _items = new(collection, comparer);
     public int Count { get { lock (_gate) return _items.Count; } }
     public bool IsEmpty => Count == 0;
-    public ICollection<TKey> Keys { get { lock (_gate) return new List<TKey>(_items.Keys); } }
-    public ICollection<TValue> Values { get { lock (_gate) return new List<TValue>(_items.Values); } }
+    public ICollection<TKey> Keys { get { lock (_gate) return new Snapshot<TKey>(_items.Keys); } }
+    public ICollection<TValue> Values { get { lock (_gate) return new Snapshot<TValue>(_items.Values); } }
+
+    // Keep the copy private so callers cannot mutate it through a list cast.
+    private sealed class Snapshot<T>(ICollection<T> source) : ICollection<T>, IReadOnlyCollection<T>
+    {
+        private readonly List<T> _copy = new(source);
+        public int Count => _copy.Count;
+        public bool IsReadOnly => true;
+        public bool Contains(T item) => _copy.Contains(item);
+        public void CopyTo(T[] array, int index) => _copy.CopyTo(array, index);
+        public IEnumerator<T> GetEnumerator() => _copy.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        public void Add(T item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+        public bool Remove(T item) => throw new NotSupportedException();
+    }
+
     IEnumerable<TKey> IReadOnlyDictionary<TKey, TValue>.Keys => Keys;
     IEnumerable<TValue> IReadOnlyDictionary<TKey, TValue>.Values => Values;
     public TValue this[TKey key]
