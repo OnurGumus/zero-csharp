@@ -735,10 +735,11 @@ The request arena stays live across waits. To overlap work, register
 `group.Run(id)`. Each child has its own arena on the same thread. A fault
 or cancellation still waits for every child before the parent closes.
 
-The experimental checker accepts `Task.Yield()` and a small set of other
-operations. The timer examples on this page use `Task.Delay`, which is
-outside that set. Keep synchronous `Temporary.Open()` scopes inside
-helpers that finish before the next wait.
+For a finite wait in a checked handler, use
+[`Temporary.Delay`](../memory/temporary-scopes.html#wait-for-a-timer).
+The timer examples elsewhere on this page use `Task.Delay`, which starts
+immediately and remains outside the checked subset. Keep synchronous
+`Temporary.Open()` scopes inside helpers that finish before the next wait.
 
 ## Limits
 

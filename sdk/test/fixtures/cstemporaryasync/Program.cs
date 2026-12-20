@@ -57,6 +57,8 @@ static class Program
         _ = Task.RunOnThread(Work);
 #elif OPAQUE
         Console.WriteLine(items.Count);
+#elif REGISTER
+        Temporary.Delay(1).GetAwaiter().OnCompleted(null);
 #elif IGNORE
         _ = Task.Delay(10);
 #endif
@@ -64,6 +66,49 @@ static class Program
         if (id == -2) throw new InvalidOperationException(string.Concat("af", "ter"));
         var copy = new List<int> { items[0] };
         return copy[0] + items.Count;
+    }
+
+    static async Task<int> Timed(int id)
+    {
+        // Neither construction nor GetAwaiter may put a timer on the queue.
+        _ = Temporary.Delay(int.MaxValue).GetAwaiter();
+        var items = new List<int> { id };
+        await Temporary.Delay(0);
+        if (id == 0) return items[0];
+        await Temporary.Delay(1);
+        if (id < 0) throw new InvalidOperationException("timer");
+        items.Add(3);
+        return items[0] + items[1];
+    }
+
+    static int Timers()
+    {
+        var a = new Temporary.AsyncHandler(Timed);
+        var b = new Temporary.AsyncHandler(Timed);
+        if (a.RunAsync(0).Result != 0) return 21;
+        var source = new CancellationTokenSource();
+        long start = Clock.Monotonic;
+        var first = a.RunAsync(7, source.Token);
+        var second = b.RunAsync(8);
+        source.Cancel();
+#if NATIVE_TEST || MEASURE
+        if (first.IsCompleted || second.IsCompleted || a.Outstanding != 1) return 22;
+#endif
+        if (second.Result != 11 || Clock.Monotonic - start < 1_000_000) return 23;
+        var canceled = Catch.Run(() => { _ = first.Result; });
+        if (!(canceled is OperationCanceledException)) return 24;
+        var fault = Catch.Run(() => { _ = a.RunAsync(-1).Result; });
+        if (a.RunAsync(9).Result != 12 || fault?.Message != "timer") return 25;
+        var invalid = Catch.Run(() => { _ = Temporary.Delay(-1); });
+        if (!(invalid is ArgumentOutOfRangeException)) return 26;
+#if NATIVE_TEST || MEASURE
+        if (a.Outstanding != 0 || a.Completed != 4 || b.Completed != 1) return 27;
+#endif
+#if MEASURE
+        int size = Environment.GetEnvironmentVariable("ZERO_TIMER_STRESS") == "1" ? 10000 : 32;
+        if (!Stable(a, 3, size).Result) return 28;
+#endif
+        return 0;
     }
 
     // docs:async-order
@@ -94,6 +139,11 @@ static class Program
     {
         var items = new List<int> { id };
         if (id == -4) throw new InvalidOperationException("launch");
+        if (id == -6)
+        {
+            await Temporary.Delay(1);
+            return items[0];
+        }
         if (id < 0) return await Gate.Task + items[0];
         await Task.Yield();
         if (id == 0) throw new InvalidOperationException("child");
@@ -118,6 +168,16 @@ static class Program
 
     static int Groups()
     {
+        // The parent returns without awaiting this child.
+        var timed = new Temporary.AsyncHandler(Parent, Child);
+        var early = timed.RunAsync(-6);
+#if NATIVE_TEST || MEASURE
+        if (early.IsCompleted || timed.Outstanding != 2) return 29;
+#endif
+        if (early.Result != 42) return 30;
+#if NATIVE_TEST || MEASURE
+        if (timed.Outstanding != 0 || timed.ChildrenCompleted != 1) return 31;
+#endif
         var success = new Temporary.AsyncHandler(Parent, Child);
         var fault = new Temporary.AsyncHandler(Parent, Child);
         var sibling = new Temporary.AsyncHandler(Parent, Child);
@@ -155,7 +215,7 @@ static class Program
     }
 
 #if MEASURE
-    static async Task<bool> Stable(Temporary.AsyncHandler handler, int delta)
+    static async Task<bool> Stable(Temporary.AsyncHandler handler, int delta, int size = 10000)
     {
         if (await handler.RunAsync(1) != 1 + delta) return false;
         long completed = handler.Completed, children = handler.ChildrenCompleted;
@@ -165,10 +225,10 @@ static class Program
         long heap = GC.GetTotalAllocatedBytes();
         for (int batch = 0; batch < 2; batch++)
         {
-            for (int i = 1; i <= 10000; ++i)
+            for (int i = 1; i <= size; ++i)
                 if (await handler.RunAsync(i) != i + delta) return false;
-            completed += 10000;
-            if (delta == 1) children += 20000;
+            completed += size;
+            if (delta == 1) children += 2 * size;
             if (created == 0 || Temporary.AsyncHandler.ArenasCreated != created) return false;
             if (handler.ChildrenCompleted != children || handler.Outstanding != 0 ||
                 retained == 0 || Temporary.AsyncHandler.RetainedCapacity != retained) return false;
@@ -187,6 +247,8 @@ static class Program
 #if MACHINE_CTOR || MACHINE_STEP
         _ = new Temporary.AsyncHandler(ManualHandler);
 #endif
+        int timers = Timers();
+        if (timers != 0) return timers;
         var count = new Temporary.AsyncHandler(CountAsync);
         if (count.RunAsync(7).Result != 2) return 18;
         var a = new Temporary.AsyncHandler(Handle);

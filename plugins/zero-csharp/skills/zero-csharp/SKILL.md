@@ -99,8 +99,11 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
   method or a noncapturing F# task function with integer input and result.
   Consume `handler.RunAsync(id)` exactly once with `await` or `let!` on the
   owning thread before reuse. Keep `temporary { ... }` synchronous.
-  The checked subset includes `Task.Yield()` and static read-only integer
-  completion gates. It excludes timers, detached tasks, threads and fibers.
+  The checked subset includes `Task.Yield()`, `Temporary.Delay(ms)` and
+  static read-only integer completion gates. Use `await Temporary.Delay(10);`
+  or `do! Temporary.Delay(10)` for a finite timer. Request cancellation
+  waits for it to finish. The checker excludes `Task.Delay`, explicit
+  callback registration, detached tasks, threads and fibers.
 - **Register children with `group.Run(id)`** in a handler prepared with
   parent and child functions. Each child gets its own arena on the same
   scheduler thread. Keep child tasks inside the group. The parent waits for
