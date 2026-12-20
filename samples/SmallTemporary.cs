@@ -19,8 +19,21 @@ public static class Program
         return Read(data);
     }
 
-    public static int Main()
+    public static int Main(string[] args)
     {
+        // Run this Guards.fail case here so Guards need not link Temporary.
+        if (args.Length != 0 && args[0] == "temporary-order")
+        {
+            // SAFETY: deliberately violate the disposal order to test the guard.
+            unsafe
+            {
+                var outer = Temporary.Open();
+                using var inner = Temporary.Open();
+                outer.Dispose();
+            }
+            return 0;
+        }
+
         s_length = 10;
         int[] config = new int[1];
         config[0] = 42;
