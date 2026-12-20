@@ -90,6 +90,51 @@ let choose (outside: int[]) n =
     s_cache <- if n > 0 then outside else Array.zeroCreate 2
 #endif
 
+// docs:temporary-callback
+let countAbove (limit: int) =
+    use scope = Temporary.Open()
+    let readings = Array.init 6 (fun i -> i * 2)
+    let high = readings |> Array.filter (fun x -> x > limit)
+    high.Length
+// docs:end
+
+let checkCallbacks (offset: int) =
+    use scope = Temporary.Open()
+    let cells: int[] = Array.zeroCreate 2
+    let read i = cells.[i] + offset
+    let values = Array.map (fun n -> n + offset) cells
+    Array.iter (fun n -> cells.[0] <- n) values
+    Array.exists (fun n -> n > 0) values &&
+    Array.forall (fun n -> n = offset) values && read 0 = offset * 2
+
+let checkRows (width: int) =
+    use scope = Temporary.Open()
+    let rows = Array.init 3 (fun i -> Array.zeroCreate<int> (width + i))
+#if CALLBACK_ELEMENT
+    Array.exists (fun row -> s_cache <- row; true) rows
+#else
+    let copied = Array.map (fun row -> row) rows
+    copied.[2].Length = width + 2
+#endif
+
+#if CALLBACK_STORE
+let publish (limit: int) =
+    use scope = Temporary.Open()
+    let cells: int[] = Array.zeroCreate 2
+    Array.filter (fun n -> s_cache <- cells; n > limit) cells
+    |> Array.length
+#endif
+#if CALLBACK_SINGLETON
+let publishSingleton (cells: int[]) =
+    use scope = Temporary.Open()
+    Array.exists (fun n -> s_cache <- Array.zeroCreate n; true) cells
+#endif
+#if CALLBACK_UNKNOWN
+let unknown (predicate: int -> bool) (cells: int[]) =
+    use scope = Temporary.Open()
+    Array.exists predicate cells
+#endif
+
 // docs:temporary-builders
 let requestLength () =
     use scope = Temporary.Open()
@@ -121,6 +166,7 @@ let readPort (text: string) =
 [<EntryPoint>]
 let main _ =
     let valid =
+        countAbove 4 = 3 && checkCallbacks 5 && checkRows 2 &&
         requestLength () = 6 &&
         countDigits [||] = 0 && countDigits [|1; 2; 1; 0|] = 3 &&
         countDigits [|9; 10|] = -1 && countDigits [|-1|] = -1

@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 
 static class Program
 {
-#if LEAK || (NATIVE_LEAK && BFLAT) || BRANCH_LEAK || LOOP_LEAK
+#if LEAK || (NATIVE_LEAK && BFLAT) || BRANCH_LEAK || LOOP_LEAK || CALLBACK_STORE || CALLBACK_RESULT
     static int[]? s_cache;
 #endif
     sealed class Config
@@ -102,6 +102,104 @@ static class Program
         return count;
     }
     // docs:end
+
+    // docs:temporary-callback
+    static int SumPair(Func<int, int> read) => read(0) + read(1);
+
+    static int ReadPair()
+    {
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            cells[0] = 7;
+            cells[1] = 9;
+            return SumPair(i => cells[i]);
+        }
+    }
+    // docs:end
+
+    static int FillPair()
+    {
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            Action<int> fill = n => cells[1] = n;
+            fill(42);
+            return cells[1];
+        }
+    }
+
+#if CALLBACK_STORE
+    static void Publish()
+    {
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            Action save = () => s_cache = cells;
+            save();
+        }
+    }
+#elif CALLBACK_ARRAY
+    static void StoreInOlderArray(int[][] older)
+    {
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            Action<int[][]> store = rows => rows[0] = cells;
+            store(older);
+        }
+    }
+#elif CALLBACK_RESULT
+    static void SaveResult()
+    {
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            Func<int[]> read = () => cells;
+            s_cache = read();
+        }
+    }
+#elif CALLBACK_TARGET
+    sealed class Receiver
+    {
+        public int[]? Saved;
+        public void Set(int[] cells) => Saved = cells;
+    }
+    static void Send(Receiver older, bool choose)
+    {
+        using var scope = Temporary.Open();
+        var local = new Receiver();
+        var set = choose ? new Action<int[]>(local.Set) : new Action<int[]>(older.Set);
+        set(new int[2]);
+    }
+#elif CALLBACK_UNKNOWN
+    static void Unknown(Action<int[]> save)
+    {
+        using var scope = Temporary.Open();
+        save(new int[1]);
+    }
+#elif CALLBACK_MIX
+    static int Pick(bool choose)
+    {
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            Func<int> read = choose ? () => cells[0] : () => cells[1];
+            return read();
+        }
+    }
+#elif CALLBACK_LATE
+    static int Late()
+    {
+        Func<int> read;
+        using (Temporary.Open())
+        {
+            var cells = new int[2];
+            read = () => cells.Length;
+        }
+        return read();
+    }
+#endif
 
     // docs:temporary-builders
     static int RequestLength()
@@ -286,6 +384,7 @@ static class Program
     static int Main()
     {
         var config = new Config();
+        if (ReadPair() != 16 || FillPair() != 42) return 1;
         if (RequestLength() != 6 || Labels() != 13) return 1;
         if (SizeFor(1) != 4 || SizeFor(9) != -1) return 1;
         if (CountDigits([]) != 0 || CountDigits([1, 2, 1, 0]) != 3 ||

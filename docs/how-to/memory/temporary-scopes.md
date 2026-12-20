@@ -194,6 +194,60 @@ The checker rejects a mutation if the receiver might belong to the
 caller. For example, putting an older builder in a new dictionary and
 reading it back does not make the builder safe to grow in this scope.
 
+## Use a lambda before closing the scope
+
+The C# helper `SumPair` calls its callback twice and returns `16`. The
+callback captures `cells`, so keeping it after disposal would also keep
+a reference to the freed array. In the F# example the predicate captures
+a threshold. `countAbove 4` returns `3` because the readings above four
+are 6, 8 and 10.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-callback -->
+```csharp
+static int SumPair(Func<int, int> read) => read(0) + read(1);
+
+static int ReadPair()
+{
+    using (Temporary.Open())
+    {
+        var cells = new int[2];
+        cells[0] = 7;
+        cells[1] = 9;
+        return SumPair(i => cells[i]);
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-callback -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countAbove (limit: int) =
+    use scope = Temporary.Open()
+    let readings = Array.init 6 (fun i -> i * 2)
+    let high = readings |> Array.filter (fun x -> x > limit)
+    high.Length
+```
+
+In C#, use an explicit `using` block for this pattern. With a `using var`
+declaration, C# can create the object holding the captures before
+`Temporary.Open()`. Capturing a method parameter alongside the array can
+also put both values in an older object. Assigning the temporary array to
+that object can trigger `ZERO035`.
+
+The synchronous checker follows local `Func` and `Action` delegates
+and single-argument F# functions. It checks the function body even
+when F# keeps it as a separate object. Supported array calls include
+`Array.init`, `map`, `filter`, `where`, `iter`, `exists` and `forall`.
+A callback can return an array to be used inside the scope. Storing
+it in an older array, or saving one of its temporary elements outside
+the scope, fails the lifetime check.
+
+If the target comes from an unknown caller or a branch can choose
+different functions, the checker reports `ZERO036`. Saving a new delegate
+in a static field can trigger `ZERO035`, including when the compiler
+caches a noncapturing lambda. Keep callbacks local to the round.
+
 ## Decide what can leave
 
 | What the caller needs | What to do |

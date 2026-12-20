@@ -4450,9 +4450,16 @@ test_temporary() {
                 CTOR_THIS CTOR_ARGUMENT CTOR_ALIAS CTOR_LIST CTOR_CALL URI_STRING URI_LATE \
                 BRANCH_LEAK LOOP_LEAK EARLY_LEAK MIXED_OWNER \
                 DICT_LEAK LOOKUP_LEAK TEXT_LEAK URI_LEAK DICT_ALIAS TEXT_OUTER URI_OUTER \
-                DICT_OUTER CUSTOM_KEY OBJECT_APPEND CUSTOM_COMPARER URI_CACHE LOOKUP_LATE; do
+                DICT_OUTER CUSTOM_KEY OBJECT_APPEND CUSTOM_COMPARER URI_CACHE LOOKUP_LATE \
+                CALLBACK_STORE CALLBACK_RESULT CALLBACK_TARGET CALLBACK_LATE CALLBACK_MIX \
+                CALLBACK_UNKNOWN CALLBACK_SINGLETON CALLBACK_ELEMENT CALLBACK_ARRAY; do
                 if [ "$project" = fstemporary ]; then
-                    case "$case" in LEAK|LATE|OPAQUE|BRANCH_LEAK|TEXT_LEAK) ;; *) continue ;; esac
+                    case "$case" in
+                        LEAK|LATE|OPAQUE|BRANCH_LEAK|TEXT_LEAK|CALLBACK_STORE|CALLBACK_UNKNOWN|CALLBACK_SINGLETON|CALLBACK_ELEMENT) ;;
+                        *) continue ;;
+                    esac
+                elif [ "$case" = CALLBACK_SINGLETON ] || [ "$case" = CALLBACK_ELEMENT ]; then
+                    continue
                 fi
                 local native=false
                 case "$case" in
@@ -4461,6 +4468,10 @@ test_temporary() {
                     NATIVE_LEAK) native=true; expect='ZERO035: .*s_cache' ;;
                     UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
                     LEAK) expect='ZERO035: .*cells.*s_cache' ;;
+                    CALLBACK_STORE|CALLBACK_RESULT|CALLBACK_SINGLETON|CALLBACK_ELEMENT) expect='ZERO035: .*s_cache' ;;
+                    CALLBACK_ARRAY) expect='ZERO035: .*array element' ;;
+                    CALLBACK_TARGET) expect='ZERO035: .*Saved' ;;
+                    CALLBACK_UNKNOWN|CALLBACK_MIX) expect='ZERO036: .*unresolved callback' ;;
                     DICT_LEAK|LOOKUP_LEAK|TEXT_LEAK|URI_LEAK) expect='ZERO035: .*s_text' ;;
                     DICT_ALIAS|TEXT_OUTER|OBJECT_APPEND) expect='ZERO036: .*StringBuilder.Append' ;;
                     URI_OUTER) expect='ZERO036: .*UriBuilder.set_Query' ;;
@@ -4473,7 +4484,7 @@ test_temporary() {
                     CTOR_CALL) expect='ZERO036: .*Console.WriteLine' ;;
                     URI_STRING) expect='ZERO035: .*s_host' ;;
                     BRANCH_LEAK|LOOP_LEAK) expect='ZERO035: .*s_cache' ;;
-                    LATE|CARRY|URI_LATE|EARLY_LEAK|LOOKUP_LATE) expect='ZERO035: .*after disposal' ;;
+                    LATE|CARRY|URI_LATE|EARLY_LEAK|LOOKUP_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;

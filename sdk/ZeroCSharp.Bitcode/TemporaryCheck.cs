@@ -223,14 +223,15 @@ static partial class TemporaryCheck
     }
 
     readonly record struct Value(TemporaryOrigin Origin, string? Source,
-        TemporaryReceiver Receiver = TemporaryReceiver.Unknown)
+        TemporaryReceiver Receiver = TemporaryReceiver.Unknown, Callback? Function = null)
     {
         public bool IsAllocation => Origin == TemporaryOrigin.Allocation;
         public bool Is(TemporaryReceiver type) => TemporaryFlow.CanUse(Origin, Receiver, type);
         public Value Read(bool scalar = false) => new(TemporaryFlow.Read(Origin, scalar), scalar ? null : Source);
         public Value Join(Value other) =>
             new(TemporaryFlow.Join(Origin, other.Origin), Source ?? other.Source,
-                TemporaryFlow.JoinReceiver(Receiver, other.Receiver));
+                TemporaryFlow.JoinReceiver(Receiver, other.Receiver),
+                Callback.Join(Function, other.Function));
     }
 
     readonly record struct Slot(Value Value, bool Written);
@@ -385,6 +386,11 @@ static partial class TemporaryCheck
                         : op.OpCode.Code - Code.Ldarg_0;
                     stack.Add(args.ElementAtOrDefault(arg));
                     break;
+                case Code.Ldsfld when LoopConstructor(op) is { } singleton &&
+                    FSharpInvoke(singleton) is { } invoke:
+                    stack.Add(new Value(TemporaryOrigin.Outside, null,
+                        Function: new Callback(invoke, TemporaryOrigin.Outside)));
+                    break;
                 case Code.Ldnull: case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
                     stack.Add(default);
@@ -427,6 +433,16 @@ static partial class TemporaryCheck
                     stack.Add(copy);
                     break;
                 case Code.Pop: Pop(); break;
+                // Keep ldftn and the delegate constructor indivisible. A
+                // function pointer cannot otherwise travel through the stack.
+                case Code.Ldftn when op.Operand is MethodDefinition targetMethod &&
+                    op.Next is { } create && region.Contains(create) && !targets.Contains(create) &&
+                    create.OpCode.Code == Code.Newobj && create.Operand is MethodReference delegateCtor &&
+                    BindsDelegate(delegateCtor, targetMethod):
+                    var bound = Pop();
+                    stack.Add(Fresh() with { Function = new Callback(targetMethod, bound.Origin) });
+                    Follow(create.Next, frame);
+                    continue;
                 case Code.Newobj:
                     var ctor = (MethodReference)op.Operand;
                     if (!ctor.HasThis || ctor.Name != ".ctor")
@@ -442,10 +458,13 @@ static partial class TemporaryCheck
                         if (ctor is not MethodDefinition localCtor || !localCtor.HasBody ||
                             localCtor.Body.HasExceptionHandlers || depth >= 12 ||
                             localCtor.DeclaringType.IsValueType || localCtor.DeclaringType.IsExplicitLayout ||
-                            localCtor.DeclaringType.BaseType?.FullName != "System.Object" ||
+                            (localCtor.DeclaringType.BaseType?.FullName != "System.Object" &&
+                             FSharpInvoke(localCtor) == null) ||
                             localCtor.DeclaringType.Methods.Any(m => m.Name is ".cctor" or "Finalize"))
                             throw Unknown(method, op, ctor.DeclaringType.Name + ".ctor");
                         Analyze(localCtor, localCtor.Body.Instructions.ToArray(), init, depth + 1, -1);
+                        if (FSharpInvoke(localCtor) is { } function)
+                            init[0] = init[0] with { Function = new Callback(function, TemporaryOrigin.Allocation) };
                     }
                     stack.Add(init[0]);
                     break;
@@ -457,10 +476,13 @@ static partial class TemporaryCheck
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
                 case Code.And: case Code.Or: case Code.Xor:
                 case Code.Rem: case Code.Rem_Un: case Code.Div_Un:
-                case Code.Ldelem_Ref:
                     var right = Pop();
                     var left = Pop();
                     stack.Add((left.Origin == TemporaryOrigin.Outside ? right : left).Read());
+                    break;
+                case Code.Ldelem_Ref: case Code.Ldelem_Any:
+                    Pop(); // index
+                    stack.Add(Pop().Read(op.Operand is TypeReference elementType && CollectionScalar(elementType)));
                     break;
                 case Code.Ceq: case Code.Clt: case Code.Clt_Un: case Code.Cgt: case Code.Cgt_Un:
                 case >= Code.Ldelem_I1 and <= Code.Ldelem_R8:
@@ -472,15 +494,33 @@ static partial class TemporaryCheck
                         op.OpCode.Code == Code.Stfld ? Pop() : default);
                     break;
                 case >= Code.Stelem_I and <= Code.Stelem_Ref:
-                    Store(Pop(), "an array element");
-                    Pop(); Pop();
+                case Code.Stelem_Any:
+                    // Inlined F# Array.init and Array.map store each callback
+                    // result directly. Only a local array can retain it.
+                    var item = Pop();
+                    Pop(); // index
+                    Store(item, "an array element", Pop());
                     break;
                 case Code.Call: case Code.Callvirt:
                     var call = (MethodReference)op.Operand;
                     var inputs = Inputs(call);
                     Value result;
                     var type = call.DeclaringType.FullName;
-                    if (call.HasThis && TryCollectionCall(call, inputs[0], out var collectionResult))
+                    if (call.HasThis && call.Name == "Invoke" &&
+                        (IsDelegate(call.DeclaringType) || IsFSharpFunction(call.DeclaringType)))
+                        result = Apply(method, op, inputs[0], inputs[1..], depth);
+                    else if (call.HasThis && call.Name == ".ctor" && inputs.Length == 1 &&
+                             inputs[0].IsAllocation && IsFSharpFunction(call.DeclaringType))
+                        result = default;
+                    else if (call is GenericInstanceMethod arrayCall && IsArrayCallback(arrayCall))
+                    {
+                        bool initialize = call.Name == "Initialize";
+                        var element = initialize ? default :
+                            inputs[1].Read(CollectionScalar(arrayCall.GenericArguments[0]));
+                        Apply(method, op, inputs[initialize ? 1 : 0], [element], depth);
+                        result = call.Name is "Initialize" or "Map" or "Filter" or "Where" ? Fresh() : default;
+                    }
+                    else if (call.HasThis && TryCollectionCall(call, inputs[0], out var collectionResult))
                         result = collectionResult;
                     else if (call.HasThis && inputs[0].IsAllocation && call.FullName == "System.Void System.Object::.ctor()" &&
                         call.DeclaringType.Scope.Name is "System.Private.CoreLib" or "System.Runtime")

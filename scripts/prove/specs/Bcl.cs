@@ -5,6 +5,25 @@ using ZeroBitcode;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool TemporaryCallbackLifetime(int left, int right, int source, bool scalar)
+    {
+        // Two delegates for the same method may bind different objects.
+        // A callback may save an array element only if both receivers
+        // belong to the round, or the element carries no temporary reference.
+        var a = (TemporaryOrigin)left;
+        var b = (TemporaryOrigin)right;
+        var array = (TemporaryOrigin)source;
+        var receiver = TemporaryFlow.Join(a, b);
+        var element = TemporaryFlow.Read(array, scalar);
+        bool bothLocal = a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation;
+        bool independent = scalar || array == TemporaryOrigin.Outside;
+        return TemporaryFlow.CanStore(receiver, element) == (bothLocal || independent) &&
+            TemporaryFlow.CanStore(receiver, TemporaryOrigin.Allocation) == bothLocal &&
+            TemporaryFlow.CanStore(TemporaryOrigin.Outside, element) == independent &&
+            !TemporaryFlow.CanStore(element, TemporaryOrigin.Allocation);
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;
