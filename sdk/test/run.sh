@@ -10,6 +10,7 @@
 #         ZERO_HOSTS                      the host packages to expect (default: all,
 #                                         "linux-x64 linux-arm64 win-x64"); also passed to pack.sh
 #
+#         ZERO_TIMER_STRESS=1             run two batches of 10,000 timer waits in temporary_async
 #         ZERO_TEST_POSTGRES               optional disposable database connection string
 # Exit code: the number of failed tests.
 set -uo pipefail
@@ -4339,7 +4340,7 @@ test_temporary_async() {
                     fi
                 done
             fi
-            for case in LEAK DETACH OPAQUE IGNORE FIBER THREAD; do
+            for case in LEAK DETACH OPAQUE IGNORE REGISTER FIBER THREAD; do
                 if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
                     -p:Optimize=$opt -p:DefineConstants="$case" ||
                     ! grep -Eq 'ZERO03[56]:' "$LOG"; then

@@ -35,8 +35,14 @@ with integer input and result. Consume `handler.RunAsync(id)` exactly
 once with `await` or `let!` on the owning thread before reusing that slot.
 
 The checked subset includes local integer lists, `Task.Yield()` and
-static read-only `TaskCompletionSource<int>` gates. It excludes timers,
-detached tasks, threads and fibers. For registered children prepare
+static read-only `TaskCompletionSource<int>` gates. For a finite timer
+in a handler or registered child, check that the SDK includes
+`Temporary.Delay` (added after 0.27.0). Use `await Temporary.Delay(10);`
+or `do! Temporary.Delay(10)` for ten milliseconds. Each await starts a
+timer. Request cancellation waits for it to finish. The checker rejects
+`Task.Delay`, manual callback registration, detached tasks, threads and fibers.
+
+For registered children prepare
 parent and child functions together and call `group.Run(id)`. Children
 have separate arenas on the same scheduler thread. Keep child tasks
 inside the group. A fault or cancellation still waits for every child.
