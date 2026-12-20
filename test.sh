@@ -74,6 +74,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallBuffers
     SmallOrdering
     SmallLinq
     SmallDicts
@@ -117,11 +118,16 @@ SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Platform
     Bits
     Tables
@@ -156,6 +162,7 @@ SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
     Fibers
     Timers
     Tasks
@@ -199,6 +206,7 @@ SAMPLES=(
     NBody
     TensorTypes
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -243,11 +251,16 @@ DOS_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Bits
     Files
     Paths
@@ -271,6 +284,7 @@ DOS_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
     Records
     Equality
     Shapes
@@ -306,6 +320,7 @@ DOS_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -361,6 +376,7 @@ CX16_SAMPLES=(
     SvmRepro
     SmallArena
     SmallLists
+    SmallBuffers
     SmallDicts
     SmallStrDicts
     SmallText
@@ -416,6 +432,10 @@ ARM_SAMPLES=(
     Hello
     Arena
     Collections
+    GenericNumbers
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
@@ -441,6 +461,7 @@ ARM_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
     Fibers
     Timers
     Tasks
@@ -475,6 +496,7 @@ ARM_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing

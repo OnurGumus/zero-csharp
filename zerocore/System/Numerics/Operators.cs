@@ -1,0 +1,529 @@
+using System.Numerics;
+
+namespace System.Numerics
+{
+    // The common arithmetic, comparison and parsing members. Conversion
+    // factories and the floating-point and binary-integer hierarchies are
+    // separate parts of the BCL.
+    public interface INumberBase<TSelf> : IEquatable<TSelf>, ISpanParsable<TSelf>,
+        IAdditionOperators<TSelf, TSelf, TSelf>, ISubtractionOperators<TSelf, TSelf, TSelf>,
+        IMultiplyOperators<TSelf, TSelf, TSelf>, IDivisionOperators<TSelf, TSelf, TSelf>,
+        IEqualityOperators<TSelf, TSelf, bool>, IAdditiveIdentity<TSelf, TSelf>,
+        IMultiplicativeIdentity<TSelf, TSelf>, IUnaryPlusOperators<TSelf, TSelf>,
+        IUnaryNegationOperators<TSelf, TSelf>
+        where TSelf : INumberBase<TSelf>
+    {
+        static abstract TSelf Zero { get; }
+        static abstract TSelf One { get; }
+        static abstract int Radix { get; }
+        static abstract TSelf Abs(TSelf value);
+        static abstract bool IsNegative(TSelf value);
+        static abstract bool IsZero(TSelf value);
+    }
+
+    public interface INumber<TSelf> : INumberBase<TSelf>, IComparable<TSelf>,
+        IComparisonOperators<TSelf, TSelf, bool>, IModulusOperators<TSelf, TSelf, TSelf>
+        where TSelf : INumber<TSelf>
+    {
+        static abstract TSelf Min(TSelf x, TSelf y);
+        static abstract TSelf Max(TSelf x, TSelf y);
+        static abstract TSelf Clamp(TSelf value, TSelf min, TSelf max);
+    }
+
+    public interface IUnaryPlusOperators<TSelf, TResult> where TSelf : IUnaryPlusOperators<TSelf, TResult>?
+    {
+        static abstract TResult operator +(TSelf value);
+    }
+
+    public interface IUnaryNegationOperators<TSelf, TResult> where TSelf : IUnaryNegationOperators<TSelf, TResult>?
+    {
+        static abstract TResult operator -(TSelf value);
+    }
+
+    public interface IAdditionOperators<TSelf, TOther, TResult>
+        where TSelf : IAdditionOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator +(TSelf left, TOther right);
+    }
+
+    public interface ISubtractionOperators<TSelf, TOther, TResult>
+        where TSelf : ISubtractionOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator -(TSelf left, TOther right);
+    }
+
+    public interface IMultiplyOperators<TSelf, TOther, TResult>
+        where TSelf : IMultiplyOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator *(TSelf left, TOther right);
+    }
+
+    public interface IDivisionOperators<TSelf, TOther, TResult>
+        where TSelf : IDivisionOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator /(TSelf left, TOther right);
+    }
+
+    public interface IModulusOperators<TSelf, TOther, TResult>
+        where TSelf : IModulusOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator %(TSelf left, TOther right);
+    }
+
+    public interface IEqualityOperators<TSelf, TOther, TResult>
+        where TSelf : IEqualityOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator ==(TSelf left, TOther right);
+        static abstract TResult operator !=(TSelf left, TOther right);
+    }
+
+    public interface IComparisonOperators<TSelf, TOther, TResult> : IEqualityOperators<TSelf, TOther, TResult>
+        where TSelf : IComparisonOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator <(TSelf left, TOther right);
+        static abstract TResult operator >(TSelf left, TOther right);
+        static abstract TResult operator <=(TSelf left, TOther right);
+        static abstract TResult operator >=(TSelf left, TOther right);
+    }
+
+    public interface IBitwiseOperators<TSelf, TOther, TResult>
+        where TSelf : IBitwiseOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator &(TSelf left, TOther right);
+        static abstract TResult operator |(TSelf left, TOther right);
+        static abstract TResult operator ^(TSelf left, TOther right);
+        static abstract TResult operator ~(TSelf value);
+    }
+
+    public interface IAdditiveIdentity<TSelf, TResult> where TSelf : IAdditiveIdentity<TSelf, TResult>?
+    {
+        static abstract TResult AdditiveIdentity { get; }
+    }
+
+    public interface IMultiplicativeIdentity<TSelf, TResult> where TSelf : IMultiplicativeIdentity<TSelf, TResult>?
+    {
+        static abstract TResult MultiplicativeIdentity { get; }
+    }
+
+    public interface IMinMaxValue<TSelf> where TSelf : IMinMaxValue<TSelf>?
+    {
+        static abstract TSelf MinValue { get; }
+        static abstract TSelf MaxValue { get; }
+    }
+}
+
+namespace System
+{
+    public partial struct SByte : INumber<sbyte>, IBitwiseOperators<sbyte, sbyte, sbyte>, IMinMaxValue<sbyte>
+    {
+        static sbyte INumberBase<sbyte>.Zero => 0;
+        static sbyte INumberBase<sbyte>.One => 1;
+        static int INumberBase<sbyte>.Radix => 2;
+        static bool INumberBase<sbyte>.IsZero(sbyte value) => value == 0;
+        static bool INumberBase<sbyte>.IsNegative(sbyte value) => value < 0;
+        static sbyte IUnaryPlusOperators<sbyte, sbyte>.operator +(sbyte value) => value;
+        static sbyte IUnaryNegationOperators<sbyte, sbyte>.operator -(sbyte value) => unchecked((sbyte)(-value));
+        static sbyte INumber<sbyte>.Min(sbyte x, sbyte y) => (sbyte)Math.Min(x, y);
+        static sbyte INumber<sbyte>.Max(sbyte x, sbyte y) => (sbyte)Math.Max(x, y);
+        static sbyte INumber<sbyte>.Clamp(sbyte value, sbyte min, sbyte max) => (sbyte)Math.Clamp(value, min, max);
+        static sbyte IAdditionOperators<sbyte, sbyte, sbyte>.operator +(sbyte a, sbyte b) => unchecked((sbyte)(a + b));
+        static sbyte ISubtractionOperators<sbyte, sbyte, sbyte>.operator -(sbyte a, sbyte b) => unchecked((sbyte)(a - b));
+        static sbyte IMultiplyOperators<sbyte, sbyte, sbyte>.operator *(sbyte a, sbyte b) => unchecked((sbyte)(a * b));
+        static sbyte IDivisionOperators<sbyte, sbyte, sbyte>.operator /(sbyte a, sbyte b) => unchecked((sbyte)(a / b));
+        static sbyte IModulusOperators<sbyte, sbyte, sbyte>.operator %(sbyte a, sbyte b) => unchecked((sbyte)(a % b));
+        static bool IEqualityOperators<sbyte, sbyte, bool>.operator ==(sbyte a, sbyte b) => a == b;
+        static bool IEqualityOperators<sbyte, sbyte, bool>.operator !=(sbyte a, sbyte b) => a != b;
+        static bool IComparisonOperators<sbyte, sbyte, bool>.operator <(sbyte a, sbyte b) => a < b;
+        static bool IComparisonOperators<sbyte, sbyte, bool>.operator >(sbyte a, sbyte b) => a > b;
+        static bool IComparisonOperators<sbyte, sbyte, bool>.operator <=(sbyte a, sbyte b) => a <= b;
+        static bool IComparisonOperators<sbyte, sbyte, bool>.operator >=(sbyte a, sbyte b) => a >= b;
+        static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator &(sbyte a, sbyte b) => unchecked((sbyte)(a & b));
+        static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator |(sbyte a, sbyte b) => unchecked((sbyte)(a | b));
+        static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator ^(sbyte a, sbyte b) => unchecked((sbyte)(a ^ b));
+        static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator ~(sbyte value) => unchecked((sbyte)(~value));
+        static sbyte IAdditiveIdentity<sbyte, sbyte>.AdditiveIdentity => 0;
+        static sbyte IMultiplicativeIdentity<sbyte, sbyte>.MultiplicativeIdentity => 1;
+        static sbyte IMinMaxValue<sbyte>.MinValue => MinValue;
+        static sbyte IMinMaxValue<sbyte>.MaxValue => MaxValue;
+    }
+
+    public partial struct Byte : INumber<byte>, IBitwiseOperators<byte, byte, byte>, IMinMaxValue<byte>
+    {
+        static byte INumberBase<byte>.Zero => 0;
+        static byte INumberBase<byte>.One => 1;
+        static int INumberBase<byte>.Radix => 2;
+        static bool INumberBase<byte>.IsZero(byte value) => value == 0;
+        static bool INumberBase<byte>.IsNegative(byte value) => false;
+        static byte INumberBase<byte>.Abs(byte value) => value;
+        static byte IUnaryPlusOperators<byte, byte>.operator +(byte value) => value;
+        static byte IUnaryNegationOperators<byte, byte>.operator -(byte value) => unchecked((byte)(-value));
+        static byte INumber<byte>.Min(byte x, byte y) => (byte)Math.Min(x, y);
+        static byte INumber<byte>.Max(byte x, byte y) => (byte)Math.Max(x, y);
+        static byte INumber<byte>.Clamp(byte value, byte min, byte max) => (byte)Math.Clamp(value, min, max);
+        static byte IAdditionOperators<byte, byte, byte>.operator +(byte a, byte b) => unchecked((byte)(a + b));
+        static byte ISubtractionOperators<byte, byte, byte>.operator -(byte a, byte b) => unchecked((byte)(a - b));
+        static byte IMultiplyOperators<byte, byte, byte>.operator *(byte a, byte b) => unchecked((byte)(a * b));
+        static byte IDivisionOperators<byte, byte, byte>.operator /(byte a, byte b) => unchecked((byte)(a / b));
+        static byte IModulusOperators<byte, byte, byte>.operator %(byte a, byte b) => unchecked((byte)(a % b));
+        static bool IEqualityOperators<byte, byte, bool>.operator ==(byte a, byte b) => a == b;
+        static bool IEqualityOperators<byte, byte, bool>.operator !=(byte a, byte b) => a != b;
+        static bool IComparisonOperators<byte, byte, bool>.operator <(byte a, byte b) => a < b;
+        static bool IComparisonOperators<byte, byte, bool>.operator >(byte a, byte b) => a > b;
+        static bool IComparisonOperators<byte, byte, bool>.operator <=(byte a, byte b) => a <= b;
+        static bool IComparisonOperators<byte, byte, bool>.operator >=(byte a, byte b) => a >= b;
+        static byte IBitwiseOperators<byte, byte, byte>.operator &(byte a, byte b) => unchecked((byte)(a & b));
+        static byte IBitwiseOperators<byte, byte, byte>.operator |(byte a, byte b) => unchecked((byte)(a | b));
+        static byte IBitwiseOperators<byte, byte, byte>.operator ^(byte a, byte b) => unchecked((byte)(a ^ b));
+        static byte IBitwiseOperators<byte, byte, byte>.operator ~(byte value) => unchecked((byte)(~value));
+        static byte IAdditiveIdentity<byte, byte>.AdditiveIdentity => 0;
+        static byte IMultiplicativeIdentity<byte, byte>.MultiplicativeIdentity => 1;
+        static byte IMinMaxValue<byte>.MinValue => MinValue;
+        static byte IMinMaxValue<byte>.MaxValue => MaxValue;
+    }
+
+    public partial struct Int16 : INumber<short>, IBitwiseOperators<short, short, short>, IMinMaxValue<short>
+    {
+        static short INumberBase<short>.Zero => 0;
+        static short INumberBase<short>.One => 1;
+        static int INumberBase<short>.Radix => 2;
+        static bool INumberBase<short>.IsZero(short value) => value == 0;
+        static bool INumberBase<short>.IsNegative(short value) => value < 0;
+        static short IUnaryPlusOperators<short, short>.operator +(short value) => value;
+        static short IUnaryNegationOperators<short, short>.operator -(short value) => unchecked((short)(-value));
+        static short INumber<short>.Min(short x, short y) => (short)Math.Min(x, y);
+        static short INumber<short>.Max(short x, short y) => (short)Math.Max(x, y);
+        static short INumber<short>.Clamp(short value, short min, short max) => (short)Math.Clamp(value, min, max);
+        static short IAdditionOperators<short, short, short>.operator +(short a, short b) => unchecked((short)(a + b));
+        static short ISubtractionOperators<short, short, short>.operator -(short a, short b) => unchecked((short)(a - b));
+        static short IMultiplyOperators<short, short, short>.operator *(short a, short b) => unchecked((short)(a * b));
+        static short IDivisionOperators<short, short, short>.operator /(short a, short b) => unchecked((short)(a / b));
+        static short IModulusOperators<short, short, short>.operator %(short a, short b) => unchecked((short)(a % b));
+        static bool IEqualityOperators<short, short, bool>.operator ==(short a, short b) => a == b;
+        static bool IEqualityOperators<short, short, bool>.operator !=(short a, short b) => a != b;
+        static bool IComparisonOperators<short, short, bool>.operator <(short a, short b) => a < b;
+        static bool IComparisonOperators<short, short, bool>.operator >(short a, short b) => a > b;
+        static bool IComparisonOperators<short, short, bool>.operator <=(short a, short b) => a <= b;
+        static bool IComparisonOperators<short, short, bool>.operator >=(short a, short b) => a >= b;
+        static short IBitwiseOperators<short, short, short>.operator &(short a, short b) => unchecked((short)(a & b));
+        static short IBitwiseOperators<short, short, short>.operator |(short a, short b) => unchecked((short)(a | b));
+        static short IBitwiseOperators<short, short, short>.operator ^(short a, short b) => unchecked((short)(a ^ b));
+        static short IBitwiseOperators<short, short, short>.operator ~(short value) => unchecked((short)(~value));
+        static short IAdditiveIdentity<short, short>.AdditiveIdentity => 0;
+        static short IMultiplicativeIdentity<short, short>.MultiplicativeIdentity => 1;
+        static short IMinMaxValue<short>.MinValue => MinValue;
+        static short IMinMaxValue<short>.MaxValue => MaxValue;
+    }
+
+    public partial struct UInt16 : INumber<ushort>, IBitwiseOperators<ushort, ushort, ushort>, IMinMaxValue<ushort>
+    {
+        static ushort INumberBase<ushort>.Zero => 0;
+        static ushort INumberBase<ushort>.One => 1;
+        static int INumberBase<ushort>.Radix => 2;
+        static bool INumberBase<ushort>.IsZero(ushort value) => value == 0;
+        static bool INumberBase<ushort>.IsNegative(ushort value) => false;
+        static ushort INumberBase<ushort>.Abs(ushort value) => value;
+        static ushort IUnaryPlusOperators<ushort, ushort>.operator +(ushort value) => value;
+        static ushort IUnaryNegationOperators<ushort, ushort>.operator -(ushort value) => unchecked((ushort)(-value));
+        static ushort INumber<ushort>.Min(ushort x, ushort y) => (ushort)Math.Min(x, y);
+        static ushort INumber<ushort>.Max(ushort x, ushort y) => (ushort)Math.Max(x, y);
+        static ushort INumber<ushort>.Clamp(ushort value, ushort min, ushort max) => (ushort)Math.Clamp(value, min, max);
+        static ushort IAdditionOperators<ushort, ushort, ushort>.operator +(ushort a, ushort b) => unchecked((ushort)(a + b));
+        static ushort ISubtractionOperators<ushort, ushort, ushort>.operator -(ushort a, ushort b) => unchecked((ushort)(a - b));
+        static ushort IMultiplyOperators<ushort, ushort, ushort>.operator *(ushort a, ushort b) => unchecked((ushort)(a * b));
+        static ushort IDivisionOperators<ushort, ushort, ushort>.operator /(ushort a, ushort b) => unchecked((ushort)(a / b));
+        static ushort IModulusOperators<ushort, ushort, ushort>.operator %(ushort a, ushort b) => unchecked((ushort)(a % b));
+        static bool IEqualityOperators<ushort, ushort, bool>.operator ==(ushort a, ushort b) => a == b;
+        static bool IEqualityOperators<ushort, ushort, bool>.operator !=(ushort a, ushort b) => a != b;
+        static bool IComparisonOperators<ushort, ushort, bool>.operator <(ushort a, ushort b) => a < b;
+        static bool IComparisonOperators<ushort, ushort, bool>.operator >(ushort a, ushort b) => a > b;
+        static bool IComparisonOperators<ushort, ushort, bool>.operator <=(ushort a, ushort b) => a <= b;
+        static bool IComparisonOperators<ushort, ushort, bool>.operator >=(ushort a, ushort b) => a >= b;
+        static ushort IBitwiseOperators<ushort, ushort, ushort>.operator &(ushort a, ushort b) => unchecked((ushort)(a & b));
+        static ushort IBitwiseOperators<ushort, ushort, ushort>.operator |(ushort a, ushort b) => unchecked((ushort)(a | b));
+        static ushort IBitwiseOperators<ushort, ushort, ushort>.operator ^(ushort a, ushort b) => unchecked((ushort)(a ^ b));
+        static ushort IBitwiseOperators<ushort, ushort, ushort>.operator ~(ushort value) => unchecked((ushort)(~value));
+        static ushort IAdditiveIdentity<ushort, ushort>.AdditiveIdentity => 0;
+        static ushort IMultiplicativeIdentity<ushort, ushort>.MultiplicativeIdentity => 1;
+        static ushort IMinMaxValue<ushort>.MinValue => MinValue;
+        static ushort IMinMaxValue<ushort>.MaxValue => MaxValue;
+    }
+
+    public partial struct Int32 : INumber<int>, IBitwiseOperators<int, int, int>, IMinMaxValue<int>
+    {
+        static int INumberBase<int>.Zero => 0;
+        static int INumberBase<int>.One => 1;
+        static int INumberBase<int>.Radix => 2;
+        static bool INumberBase<int>.IsZero(int value) => value == 0;
+        static bool INumberBase<int>.IsNegative(int value) => value < 0;
+        static int IUnaryPlusOperators<int, int>.operator +(int value) => value;
+        static int IUnaryNegationOperators<int, int>.operator -(int value) => unchecked((int)(-value));
+        static int INumber<int>.Min(int x, int y) => Math.Min(x, y);
+        static int INumber<int>.Max(int x, int y) => Math.Max(x, y);
+        static int INumber<int>.Clamp(int value, int min, int max) => Math.Clamp(value, min, max);
+        static int IAdditionOperators<int, int, int>.operator +(int a, int b) => a + b;
+        static int ISubtractionOperators<int, int, int>.operator -(int a, int b) => a - b;
+        static int IMultiplyOperators<int, int, int>.operator *(int a, int b) => a * b;
+        static int IDivisionOperators<int, int, int>.operator /(int a, int b) => a / b;
+        static int IModulusOperators<int, int, int>.operator %(int a, int b) => a % b;
+        static bool IEqualityOperators<int, int, bool>.operator ==(int a, int b) => a == b;
+        static bool IEqualityOperators<int, int, bool>.operator !=(int a, int b) => a != b;
+        static bool IComparisonOperators<int, int, bool>.operator <(int a, int b) => a < b;
+        static bool IComparisonOperators<int, int, bool>.operator >(int a, int b) => a > b;
+        static bool IComparisonOperators<int, int, bool>.operator <=(int a, int b) => a <= b;
+        static bool IComparisonOperators<int, int, bool>.operator >=(int a, int b) => a >= b;
+        static int IBitwiseOperators<int, int, int>.operator &(int a, int b) => a & b;
+        static int IBitwiseOperators<int, int, int>.operator |(int a, int b) => a | b;
+        static int IBitwiseOperators<int, int, int>.operator ^(int a, int b) => a ^ b;
+        static int IBitwiseOperators<int, int, int>.operator ~(int value) => ~value;
+        static int IAdditiveIdentity<int, int>.AdditiveIdentity => 0;
+        static int IMultiplicativeIdentity<int, int>.MultiplicativeIdentity => 1;
+        static int IMinMaxValue<int>.MinValue => MinValue;
+        static int IMinMaxValue<int>.MaxValue => MaxValue;
+    }
+
+    public partial struct UInt32 : INumber<uint>, IBitwiseOperators<uint, uint, uint>, IMinMaxValue<uint>
+    {
+        static uint INumberBase<uint>.Zero => 0;
+        static uint INumberBase<uint>.One => 1;
+        static int INumberBase<uint>.Radix => 2;
+        static bool INumberBase<uint>.IsZero(uint value) => value == 0;
+        static bool INumberBase<uint>.IsNegative(uint value) => false;
+        static uint INumberBase<uint>.Abs(uint value) => value;
+        static uint IUnaryPlusOperators<uint, uint>.operator +(uint value) => value;
+        static uint IUnaryNegationOperators<uint, uint>.operator -(uint value) => unchecked((uint)(-value));
+        static uint INumber<uint>.Min(uint x, uint y) => Math.Min(x, y);
+        static uint INumber<uint>.Max(uint x, uint y) => Math.Max(x, y);
+        static uint INumber<uint>.Clamp(uint value, uint min, uint max) => Math.Clamp(value, min, max);
+        static uint IAdditionOperators<uint, uint, uint>.operator +(uint a, uint b) => a + b;
+        static uint ISubtractionOperators<uint, uint, uint>.operator -(uint a, uint b) => a - b;
+        static uint IMultiplyOperators<uint, uint, uint>.operator *(uint a, uint b) => a * b;
+        static uint IDivisionOperators<uint, uint, uint>.operator /(uint a, uint b) => a / b;
+        static uint IModulusOperators<uint, uint, uint>.operator %(uint a, uint b) => a % b;
+        static bool IEqualityOperators<uint, uint, bool>.operator ==(uint a, uint b) => a == b;
+        static bool IEqualityOperators<uint, uint, bool>.operator !=(uint a, uint b) => a != b;
+        static bool IComparisonOperators<uint, uint, bool>.operator <(uint a, uint b) => a < b;
+        static bool IComparisonOperators<uint, uint, bool>.operator >(uint a, uint b) => a > b;
+        static bool IComparisonOperators<uint, uint, bool>.operator <=(uint a, uint b) => a <= b;
+        static bool IComparisonOperators<uint, uint, bool>.operator >=(uint a, uint b) => a >= b;
+        static uint IBitwiseOperators<uint, uint, uint>.operator &(uint a, uint b) => a & b;
+        static uint IBitwiseOperators<uint, uint, uint>.operator |(uint a, uint b) => a | b;
+        static uint IBitwiseOperators<uint, uint, uint>.operator ^(uint a, uint b) => a ^ b;
+        static uint IBitwiseOperators<uint, uint, uint>.operator ~(uint value) => ~value;
+        static uint IAdditiveIdentity<uint, uint>.AdditiveIdentity => 0;
+        static uint IMultiplicativeIdentity<uint, uint>.MultiplicativeIdentity => 1;
+        static uint IMinMaxValue<uint>.MinValue => MinValue;
+        static uint IMinMaxValue<uint>.MaxValue => MaxValue;
+    }
+
+    public partial struct Int64 : INumber<long>, IBitwiseOperators<long, long, long>, IMinMaxValue<long>
+    {
+        static long INumberBase<long>.Zero => 0;
+        static long INumberBase<long>.One => 1;
+        static int INumberBase<long>.Radix => 2;
+        static bool INumberBase<long>.IsZero(long value) => value == 0;
+        static bool INumberBase<long>.IsNegative(long value) => value < 0;
+        static long IUnaryPlusOperators<long, long>.operator +(long value) => value;
+        static long IUnaryNegationOperators<long, long>.operator -(long value) => unchecked((long)(-value));
+        static long INumber<long>.Min(long x, long y) => Math.Min(x, y);
+        static long INumber<long>.Max(long x, long y) => Math.Max(x, y);
+        static long INumber<long>.Clamp(long value, long min, long max) => Math.Clamp(value, min, max);
+        static long IAdditionOperators<long, long, long>.operator +(long a, long b) => a + b;
+        static long ISubtractionOperators<long, long, long>.operator -(long a, long b) => a - b;
+        static long IMultiplyOperators<long, long, long>.operator *(long a, long b) => a * b;
+        static long IDivisionOperators<long, long, long>.operator /(long a, long b) => a / b;
+        static long IModulusOperators<long, long, long>.operator %(long a, long b) => a % b;
+        static bool IEqualityOperators<long, long, bool>.operator ==(long a, long b) => a == b;
+        static bool IEqualityOperators<long, long, bool>.operator !=(long a, long b) => a != b;
+        static bool IComparisonOperators<long, long, bool>.operator <(long a, long b) => a < b;
+        static bool IComparisonOperators<long, long, bool>.operator >(long a, long b) => a > b;
+        static bool IComparisonOperators<long, long, bool>.operator <=(long a, long b) => a <= b;
+        static bool IComparisonOperators<long, long, bool>.operator >=(long a, long b) => a >= b;
+        static long IBitwiseOperators<long, long, long>.operator &(long a, long b) => a & b;
+        static long IBitwiseOperators<long, long, long>.operator |(long a, long b) => a | b;
+        static long IBitwiseOperators<long, long, long>.operator ^(long a, long b) => a ^ b;
+        static long IBitwiseOperators<long, long, long>.operator ~(long value) => ~value;
+        static long IAdditiveIdentity<long, long>.AdditiveIdentity => 0;
+        static long IMultiplicativeIdentity<long, long>.MultiplicativeIdentity => 1;
+        static long IMinMaxValue<long>.MinValue => MinValue;
+        static long IMinMaxValue<long>.MaxValue => MaxValue;
+    }
+
+    public partial struct UInt64 : INumber<ulong>, IBitwiseOperators<ulong, ulong, ulong>, IMinMaxValue<ulong>
+    {
+        static ulong INumberBase<ulong>.Zero => 0;
+        static ulong INumberBase<ulong>.One => 1;
+        static int INumberBase<ulong>.Radix => 2;
+        static bool INumberBase<ulong>.IsZero(ulong value) => value == 0;
+        static bool INumberBase<ulong>.IsNegative(ulong value) => false;
+        static ulong INumberBase<ulong>.Abs(ulong value) => value;
+        static ulong IUnaryPlusOperators<ulong, ulong>.operator +(ulong value) => value;
+        static ulong IUnaryNegationOperators<ulong, ulong>.operator -(ulong value) => unchecked((ulong)(0UL - value));
+        static ulong INumber<ulong>.Min(ulong x, ulong y) => Math.Min(x, y);
+        static ulong INumber<ulong>.Max(ulong x, ulong y) => Math.Max(x, y);
+        static ulong INumber<ulong>.Clamp(ulong value, ulong min, ulong max) => Math.Clamp(value, min, max);
+        static ulong IAdditionOperators<ulong, ulong, ulong>.operator +(ulong a, ulong b) => a + b;
+        static ulong ISubtractionOperators<ulong, ulong, ulong>.operator -(ulong a, ulong b) => a - b;
+        static ulong IMultiplyOperators<ulong, ulong, ulong>.operator *(ulong a, ulong b) => a * b;
+        static ulong IDivisionOperators<ulong, ulong, ulong>.operator /(ulong a, ulong b) => a / b;
+        static ulong IModulusOperators<ulong, ulong, ulong>.operator %(ulong a, ulong b) => a % b;
+        static bool IEqualityOperators<ulong, ulong, bool>.operator ==(ulong a, ulong b) => a == b;
+        static bool IEqualityOperators<ulong, ulong, bool>.operator !=(ulong a, ulong b) => a != b;
+        static bool IComparisonOperators<ulong, ulong, bool>.operator <(ulong a, ulong b) => a < b;
+        static bool IComparisonOperators<ulong, ulong, bool>.operator >(ulong a, ulong b) => a > b;
+        static bool IComparisonOperators<ulong, ulong, bool>.operator <=(ulong a, ulong b) => a <= b;
+        static bool IComparisonOperators<ulong, ulong, bool>.operator >=(ulong a, ulong b) => a >= b;
+        static ulong IBitwiseOperators<ulong, ulong, ulong>.operator &(ulong a, ulong b) => a & b;
+        static ulong IBitwiseOperators<ulong, ulong, ulong>.operator |(ulong a, ulong b) => a | b;
+        static ulong IBitwiseOperators<ulong, ulong, ulong>.operator ^(ulong a, ulong b) => a ^ b;
+        static ulong IBitwiseOperators<ulong, ulong, ulong>.operator ~(ulong value) => ~value;
+        static ulong IAdditiveIdentity<ulong, ulong>.AdditiveIdentity => 0;
+        static ulong IMultiplicativeIdentity<ulong, ulong>.MultiplicativeIdentity => 1;
+        static ulong IMinMaxValue<ulong>.MinValue => MinValue;
+        static ulong IMinMaxValue<ulong>.MaxValue => MaxValue;
+    }
+
+    public partial struct IntPtr : INumber<nint>, IBitwiseOperators<nint, nint, nint>, IMinMaxValue<nint>
+    {
+        static nint INumberBase<nint>.Zero => 0;
+        static nint INumberBase<nint>.One => 1;
+        static int INumberBase<nint>.Radix => 2;
+        static bool INumberBase<nint>.IsZero(nint value) => value == 0;
+        static bool INumberBase<nint>.IsNegative(nint value) => value < 0;
+        static nint IUnaryPlusOperators<nint, nint>.operator +(nint value) => value;
+        static nint IUnaryNegationOperators<nint, nint>.operator -(nint value) => unchecked((nint)(-value));
+        static nint INumber<nint>.Clamp(nint value, nint min, nint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
+        static nint IAdditionOperators<nint, nint, nint>.operator +(nint a, nint b) => a + b;
+        static nint ISubtractionOperators<nint, nint, nint>.operator -(nint a, nint b) => a - b;
+        static nint IMultiplyOperators<nint, nint, nint>.operator *(nint a, nint b) => a * b;
+        static nint IDivisionOperators<nint, nint, nint>.operator /(nint a, nint b) => a / b;
+        static nint IModulusOperators<nint, nint, nint>.operator %(nint a, nint b) => a % b;
+        static bool IEqualityOperators<nint, nint, bool>.operator ==(nint a, nint b) => a == b;
+        static bool IEqualityOperators<nint, nint, bool>.operator !=(nint a, nint b) => a != b;
+        static bool IComparisonOperators<nint, nint, bool>.operator <(nint a, nint b) => a < b;
+        static bool IComparisonOperators<nint, nint, bool>.operator >(nint a, nint b) => a > b;
+        static bool IComparisonOperators<nint, nint, bool>.operator <=(nint a, nint b) => a <= b;
+        static bool IComparisonOperators<nint, nint, bool>.operator >=(nint a, nint b) => a >= b;
+        static nint IBitwiseOperators<nint, nint, nint>.operator &(nint a, nint b) => a & b;
+        static nint IBitwiseOperators<nint, nint, nint>.operator |(nint a, nint b) => a | b;
+        static nint IBitwiseOperators<nint, nint, nint>.operator ^(nint a, nint b) => a ^ b;
+        static nint IBitwiseOperators<nint, nint, nint>.operator ~(nint value) => ~value;
+        static nint IAdditiveIdentity<nint, nint>.AdditiveIdentity => 0;
+        static nint IMultiplicativeIdentity<nint, nint>.MultiplicativeIdentity => 1;
+        static nint IMinMaxValue<nint>.MinValue => MinValue;
+        static nint IMinMaxValue<nint>.MaxValue => MaxValue;
+    }
+
+    public partial struct UIntPtr : INumber<nuint>, IBitwiseOperators<nuint, nuint, nuint>, IMinMaxValue<nuint>
+    {
+        static nuint INumberBase<nuint>.Zero => 0;
+        static nuint INumberBase<nuint>.One => 1;
+        static int INumberBase<nuint>.Radix => 2;
+        static bool INumberBase<nuint>.IsZero(nuint value) => value == 0;
+        static bool INumberBase<nuint>.IsNegative(nuint value) => false;
+        static nuint INumberBase<nuint>.Abs(nuint value) => value;
+        static nuint IUnaryPlusOperators<nuint, nuint>.operator +(nuint value) => value;
+        static nuint IUnaryNegationOperators<nuint, nuint>.operator -(nuint value) => unchecked((nuint)((nuint)0 - value));
+        static nuint INumber<nuint>.Min(nuint x, nuint y) => Math.Min(x, y);
+        static nuint INumber<nuint>.Max(nuint x, nuint y) => Math.Max(x, y);
+        static nuint INumber<nuint>.Clamp(nuint value, nuint min, nuint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
+        static nuint IAdditionOperators<nuint, nuint, nuint>.operator +(nuint a, nuint b) => a + b;
+        static nuint ISubtractionOperators<nuint, nuint, nuint>.operator -(nuint a, nuint b) => a - b;
+        static nuint IMultiplyOperators<nuint, nuint, nuint>.operator *(nuint a, nuint b) => a * b;
+        static nuint IDivisionOperators<nuint, nuint, nuint>.operator /(nuint a, nuint b) => a / b;
+        static nuint IModulusOperators<nuint, nuint, nuint>.operator %(nuint a, nuint b) => a % b;
+        static bool IEqualityOperators<nuint, nuint, bool>.operator ==(nuint a, nuint b) => a == b;
+        static bool IEqualityOperators<nuint, nuint, bool>.operator !=(nuint a, nuint b) => a != b;
+        static bool IComparisonOperators<nuint, nuint, bool>.operator <(nuint a, nuint b) => a < b;
+        static bool IComparisonOperators<nuint, nuint, bool>.operator >(nuint a, nuint b) => a > b;
+        static bool IComparisonOperators<nuint, nuint, bool>.operator <=(nuint a, nuint b) => a <= b;
+        static bool IComparisonOperators<nuint, nuint, bool>.operator >=(nuint a, nuint b) => a >= b;
+        static nuint IBitwiseOperators<nuint, nuint, nuint>.operator &(nuint a, nuint b) => a & b;
+        static nuint IBitwiseOperators<nuint, nuint, nuint>.operator |(nuint a, nuint b) => a | b;
+        static nuint IBitwiseOperators<nuint, nuint, nuint>.operator ^(nuint a, nuint b) => a ^ b;
+        static nuint IBitwiseOperators<nuint, nuint, nuint>.operator ~(nuint value) => ~value;
+        static nuint IAdditiveIdentity<nuint, nuint>.AdditiveIdentity => 0;
+        static nuint IMultiplicativeIdentity<nuint, nuint>.MultiplicativeIdentity => 1;
+        static nuint IMinMaxValue<nuint>.MinValue => 0;
+        static nuint IMinMaxValue<nuint>.MaxValue => ~(nuint)0;
+    }
+
+    public partial struct Single : INumber<float>, IMinMaxValue<float>
+    {
+        static float INumberBase<float>.Zero => 0;
+        static float INumberBase<float>.One => 1;
+        static int INumberBase<float>.Radix => 2;
+        static bool INumberBase<float>.IsZero(float value) => value == 0;
+        static float INumberBase<float>.Abs(float value) => Math.Abs(value);
+        static float IUnaryPlusOperators<float, float>.operator +(float value) => value;
+        static float IUnaryNegationOperators<float, float>.operator -(float value) => unchecked((float)(-value));
+        static float INumber<float>.Min(float x, float y) => Math.Min(x, y);
+        static float INumber<float>.Max(float x, float y) => Math.Max(x, y);
+        static float INumber<float>.Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
+        static float IAdditionOperators<float, float, float>.operator +(float a, float b) => a + b;
+        static float ISubtractionOperators<float, float, float>.operator -(float a, float b) => a - b;
+        static float IMultiplyOperators<float, float, float>.operator *(float a, float b) => a * b;
+        static float IDivisionOperators<float, float, float>.operator /(float a, float b) => a / b;
+        static float IModulusOperators<float, float, float>.operator %(float a, float b) => a % b;
+        static bool IEqualityOperators<float, float, bool>.operator ==(float a, float b) => a == b;
+        static bool IEqualityOperators<float, float, bool>.operator !=(float a, float b) => a != b;
+        static bool IComparisonOperators<float, float, bool>.operator <(float a, float b) => a < b;
+        static bool IComparisonOperators<float, float, bool>.operator >(float a, float b) => a > b;
+        static bool IComparisonOperators<float, float, bool>.operator <=(float a, float b) => a <= b;
+        static bool IComparisonOperators<float, float, bool>.operator >=(float a, float b) => a >= b;
+        static float IAdditiveIdentity<float, float>.AdditiveIdentity => 0;
+        static float IMultiplicativeIdentity<float, float>.MultiplicativeIdentity => 1;
+        static float IMinMaxValue<float>.MinValue => MinValue;
+        static float IMinMaxValue<float>.MaxValue => MaxValue;
+    }
+
+    public partial struct Double : INumber<double>, IMinMaxValue<double>
+    {
+        static double INumberBase<double>.Zero => 0;
+        static double INumberBase<double>.One => 1;
+        static int INumberBase<double>.Radix => 2;
+        static bool INumberBase<double>.IsZero(double value) => value == 0;
+        static double INumberBase<double>.Abs(double value) => Math.Abs(value);
+        static double IUnaryPlusOperators<double, double>.operator +(double value) => value;
+        static double IUnaryNegationOperators<double, double>.operator -(double value) => unchecked((double)(-value));
+        static double INumber<double>.Min(double x, double y) => Math.Min(x, y);
+        static double INumber<double>.Max(double x, double y) => Math.Max(x, y);
+        static double INumber<double>.Clamp(double value, double min, double max) => Math.Clamp(value, min, max);
+        static double IAdditionOperators<double, double, double>.operator +(double a, double b) => a + b;
+        static double ISubtractionOperators<double, double, double>.operator -(double a, double b) => a - b;
+        static double IMultiplyOperators<double, double, double>.operator *(double a, double b) => a * b;
+        static double IDivisionOperators<double, double, double>.operator /(double a, double b) => a / b;
+        static double IModulusOperators<double, double, double>.operator %(double a, double b) => a % b;
+        static bool IEqualityOperators<double, double, bool>.operator ==(double a, double b) => a == b;
+        static bool IEqualityOperators<double, double, bool>.operator !=(double a, double b) => a != b;
+        static bool IComparisonOperators<double, double, bool>.operator <(double a, double b) => a < b;
+        static bool IComparisonOperators<double, double, bool>.operator >(double a, double b) => a > b;
+        static bool IComparisonOperators<double, double, bool>.operator <=(double a, double b) => a <= b;
+        static bool IComparisonOperators<double, double, bool>.operator >=(double a, double b) => a >= b;
+        static double IAdditiveIdentity<double, double>.AdditiveIdentity => 0;
+        static double IMultiplicativeIdentity<double, double>.MultiplicativeIdentity => 1;
+        static double IMinMaxValue<double>.MinValue => MinValue;
+        static double IMinMaxValue<double>.MaxValue => MaxValue;
+    }
+
+    public partial struct Decimal : INumber<decimal>, IMinMaxValue<decimal>
+    {
+        static decimal INumberBase<decimal>.Zero => 0;
+        static decimal INumberBase<decimal>.One => 1;
+        static int INumberBase<decimal>.Radix => 10;
+        static bool INumberBase<decimal>.IsZero(decimal value) => value == 0;
+        static decimal IAdditiveIdentity<decimal, decimal>.AdditiveIdentity => 0;
+        static decimal IMultiplicativeIdentity<decimal, decimal>.MultiplicativeIdentity => 1;
+        static decimal IMinMaxValue<decimal>.MinValue => MinValue;
+        static decimal IMinMaxValue<decimal>.MaxValue => MaxValue;
+    }
+
+    public partial struct Half : INumber<Half>, IMinMaxValue<Half>
+    {
+        static int INumberBase<Half>.Radix => 2;
+        static bool INumberBase<Half>.IsZero(Half value) => value == Zero;
+        static Half IAdditiveIdentity<Half, Half>.AdditiveIdentity => Zero;
+        static Half IMultiplicativeIdentity<Half, Half>.MultiplicativeIdentity => One;
+        static Half INumber<Half>.Clamp(Half value, Half min, Half max) =>
+            min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
+    }
+}

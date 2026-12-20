@@ -1,0 +1,81 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+
+namespace System.Buffers;
+
+public abstract class ArrayPool<T>
+{
+    public static ArrayPool<T> Shared { get; } = new Pool(1048576, 8);
+    public static ArrayPool<T> Create() => new Pool(1048576, 50);
+    public static ArrayPool<T> Create(int maxArrayLength, int maxArraysPerBucket) =>
+        new Pool(maxArrayLength, maxArraysPerBucket);
+    public abstract T[] Rent(int minimumLength);
+    public abstract void Return(T[] array, bool clearArray = false);
+
+    // Each slot owns a single buffer. Remembering its identity lets Return
+    // reject foreign storage without ever saving a scoped array in Shared.
+    private sealed class Pool : ArrayPool<T>
+    {
+        private struct Slot
+        {
+            internal T[]? Array;
+            internal int Busy;
+        }
+        private readonly Slot[] _slots;
+        private readonly int _width;
+        internal Pool(int maximum, int width)
+        {
+            if (maximum <= 0 || width <= 0) throw new ArgumentOutOfRangeException();
+            int buckets = 1;
+            while (buckets < 27 && (16 << (buckets - 1)) < maximum) buckets++;
+            _width = width;
+            _slots = new Slot[checked(buckets * width)];
+        }
+
+        private int Bucket(int length, out int size)
+        {
+            size = 16;
+            int start = 0;
+            while (size < length && start < _slots.Length)
+            {
+                start += _width;
+                if (start < _slots.Length) size <<= 1;
+            }
+            return start;
+        }
+
+        public override T[] Rent(int minimumLength)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(minimumLength);
+            if (minimumLength == 0) return Array.Empty<T>();
+            // In an arena, use its own bulk reclamation. No cross-scope reuse.
+            if (!CollectionHome.Here().IsHeap) return new T[minimumLength];
+            int start = Bucket(minimumLength, out int size);
+            if (start == _slots.Length) return new T[minimumLength];
+            for (int i = start; i < start + _width; i++)
+            {
+                ref Slot slot = ref _slots[i];
+                if (Interlocked.CompareExchange(ref slot.Busy, 1, 0) == 0)
+                    return slot.Array ??= new T[size];
+            }
+            return new T[size];
+        }
+
+        public override void Return(T[] array, bool clearArray = false)
+        {
+            if (array == null) throw new ArgumentNullException(nameof(array));
+            if (clearArray || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                new Span<T>(array).Clear();
+            int start = Bucket(array.Length, out _);
+            if (start == _slots.Length) return;
+            for (int i = start; i < start + _width; i++)
+            {
+                ref Slot slot = ref _slots[i];
+                if (slot.Array != array) continue;
+                Interlocked.Exchange(ref slot.Busy, 0);
+                return;
+            }
+        }
+    }
+}

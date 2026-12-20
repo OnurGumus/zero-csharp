@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 
 namespace System
 {
-    public readonly unsafe struct Decimal : IEquatable<Decimal>, IComparable<Decimal>, IComparable, ISpanFormattable, IKeepsNoArgument
+    public readonly unsafe partial struct Decimal : IEquatable<Decimal>, IComparable<Decimal>, IComparable, ISpanFormattable, IKeepsNoArgument
     {
         private const int SignMask = unchecked((int)0x80000000);
         private const int ScaleShift = 16;

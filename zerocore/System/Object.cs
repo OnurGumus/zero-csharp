@@ -412,9 +412,11 @@ namespace System
     }
 
     // With no names to look up, an enum prints its number.
-    public abstract unsafe class Enum : ValueType
+    public abstract unsafe partial class Enum : ValueType
     {
-        public override string ToString()
+        public override string ToString() => s_format == null ? DecimalText() : s_format(this);
+
+        private string DecimalText()
         {
             ref byte data = ref Unsafe.As<RawData>(this).Data;
             switch (m_pEEType->ElementTypeKind)
@@ -511,7 +513,7 @@ namespace System
 
     // The fields and the Initialize methods are the compiler's contract for
     // creating and invoking delegates.
-    public abstract class Delegate
+    public abstract partial class Delegate
     {
         private object? _firstParameter;
         private object? _helperObject;
@@ -521,7 +523,8 @@ namespace System
         /// <summary>The object an instance method is called on, or the first
         /// argument a closed static delegate binds; null for a static method
         /// (as .NET).</summary>
-        public object? Target => _firstParameter == (object)this ? _helperObject : _firstParameter;
+        public object? Target => _firstParameter is Invocation list ? list.Items[list.Items.Length - 1].Target :
+            _firstParameter == (object)this ? _helperObject : _firstParameter;
 
         // A delegate to an instance method: call _functionPointer with _firstParameter as `this`.
         private void InitializeClosedInstance(object firstParameter, nint functionPointer)

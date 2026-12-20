@@ -42,7 +42,7 @@ For WebAssembly, see `build_wasm` in `../build.sh`: the library is built with `-
 | `Runtime/ObjectAllocator.cs` | Where each thread's objects come from: `calloc` by default, or a function a library sets for that thread (`../lib/Arena.cs`'s `AllocateObjectsHere` sends them to an arena); and a scan of static fields for debug checks |
 | `System/Equality.cs` | `IEquatable<T>`, `IComparable<T>`, `IEqualityComparer<T>`, `IComparer<T>`, and `EqualityComparer<T>.Default` and `Comparer<T>.Default`, which the compiler fills in for each T (its `[Intrinsic] Create()`) with the class that fits it: `Generic…`, `Enum…`, `Nullable…`, `Object…` or `StringEqualityComparer`, so structs aren't boxed. Every primitive and `string` (ordinal) implements `IComparable<T>`, and the non-generic `IComparable`, which F# needs for its `comparison` constraint |
 | `System/Char.cs`, `System/Globalization/` | `char`'s methods with .NET's results: `IsLetter`, `IsDigit`, `IsWhiteSpace`, `ToUpper`, `GetNumericValue`, `GetUnicodeCategory`, the `IsAscii…` family, surrogates and `ConvertFromUtf32`/`ConvertToUtf32`; `CharUnicodeInfo` and `UnicodeCategory`. Casing is invariant until a program sets `CultureInfo.CurrentCulture` (Turkish and Azeri then case their own way). `UnicodeData.cs` holds the tables, generated from .NET 10's data (Unicode 16.0) by `../scripts/gen-unicode`: categories (16 KB), casing (1.6 KB), numeric values (3 KB), each linked only if used |
-| `System/Text/Encoding.cs`, `UTF8Encoding.cs`, `UnicodeEncoding.cs`, `UTF32Encoding.cs`, `ASCIIEncoding.cs` | `Encoding.UTF8`, `ASCII`, `Latin1`, `Unicode`, `BigEndianUnicode`, `UTF32` and `Default`, with .NET's members and replacements for invalid input (U+FFFD, `?`, Latin-1's best fit). The span and pointer overloads allocate nothing; those returning arrays or strings allocate them. No `Encoder`, `Decoder` or fallback objects |
+| `System/Text/Encoding.cs`, `UTF8Encoding.cs`, `UnicodeEncoding.cs`, `UTF32Encoding.cs`, `ASCIIEncoding.cs` | `Encoding.UTF8`, `ASCII`, `Latin1`, `Unicode`, `BigEndianUnicode`, `UTF32` and `Default`, with .NET's members and replacements for invalid input (U+FFFD, `?`, Latin-1's best fit). The span and pointer overloads allocate nothing; those returning arrays or strings allocate them. `Incremental.cs` adds stateful encoders and decoders for split input. Custom fallback objects are unsupported |
 | `System/Lazy.cs` | `Lazy<T>` (what F#'s `lazy` makes): the factory runs once; other readers spin on a thread or yield in a fiber. Reading `Value` recursively from its own factory throws, as in .NET. |
 | `System/EventArgs.cs` | `EventArgs`, `EventHandler` and `EventHandler<T>`. Delegates are single-target (no `Delegate.Combine`), so an event needs its own `add` and `remove`, as `../lib/Timers.cs`'s does |
 | `System/TimeSpan.cs` | `TimeSpan`: ticks, parts and totals, `From*`, arithmetic and comparisons with .NET's overflow checks, and the constant (`"c"`) text form. See `System/DateParse.cs` for parsing |
@@ -114,6 +114,26 @@ Most of the library is a contract with the compiler: it looks types, methods and
 - `throw`, as a panic: it prints the exception's message to stderr and aborts, unless lib/'s `Catch.Run` is waiting for it
 
 A failure that would throw in .NET (a failed cast, an index out of range, an arithmetic overflow in `checked` code) prints its name to stderr and aborts. A null dereference is a plain segmentation fault. Integer division by zero aborts with a message on arm64 and is a hardware trap on x64.
+
+### BCL coverage and limits
+
+The samples below run as zero programs and on .NET. Each exercises a subset
+of its APIs. The .NET runtime still has additional members and overloads.
+
+| Sample | What it covers | Limits |
+|---|---|---|
+| [EnumEvents](../samples/EnumEvents.cs) | Generic enum names, values, parsing, flags and formatting. Multicast delegates, combination, removal and C# events. | The C# generator in `sdk/ZeroCSharp.Shapes` needs a visible, closed type at a supported call site and a target that runs module initializers. It cannot see F# declarations, open generic uses or private nested types. Delegate parameters must be passed by value. Raw bflat builds need the generated source. |
+| [NetworkUris](../samples/NetworkUris.cs) | Hierarchical network URIs, relative references, escaping, query strings, fragments and `UriBuilder`. | Intended for common HTTP and WebSocket addresses. File paths, opaque schemes, internationalized host handling and full host validation remain outside this subset. |
+| [GenericNumbers](../samples/GenericNumbers.cs) | String, span and UTF-8 parsing interfaces. Generic arithmetic, comparisons, identities and common `INumber<T>` members. | The numeric conversion factories and specialized integer and floating-point interface hierarchies remain incomplete. |
+| [LargeIntegers](../samples/LargeIntegers.cs) | Signed `BigInteger` arithmetic, division with remainder, powers and decimal text. | Arithmetic allocates digit arrays. Use an explicit arena for intermediate results. The SDK cannot yet check these operators in `Temporary.Open()`. Binary formats and bitwise operators are missing. |
+| [BinaryData](../samples/BinaryData.cs) | Little-endian primitives, 7-bit integers, length-prefixed strings and incremental text conversion. | `BinaryReader` reads bytes and strings. Individual character reads and peeking are missing. |
+| [SmallBuffers](../samples/SmallBuffers.cs) | Shared array views, renting and returning arrays, and byte and character searches. | The pool caches a bounded number of heap arrays. Inside an arena it rents fresh arrays reclaimed with that arena. |
+| [OrderedCollections](../samples/OrderedCollections.cs) | Four-way priority heap, linked nodes, ordered sets and dictionaries. | Sorted collections use binary search over compact arrays. Updates can move a linear number of entries. |
+| [ConcurrentCollections](../samples/ConcurrentCollections.cs) | Concurrent queue and dictionary operations, including atomic updates. | Each collection has one lock. Factories run outside the lock and may run more than once. Enumeration takes a snapshot. |
+
+Run `scripts/bcl-check/check-bcl.sh` for randomized comparisons with .NET 11.
+The harness uses the host's encoding and storage primitives. Run the samples
+to exercise zerocore's implementations of those primitives too.
 
 ## What doesn't
 

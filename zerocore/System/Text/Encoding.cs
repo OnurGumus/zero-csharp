@@ -20,7 +20,7 @@ namespace System.Text
     // A destination too small ends the program, as .NET throws; TryGetBytes
     // and TryGetChars return false instead.
     //
-    // There are no Encoder, Decoder or fallback objects, and no code pages
+    // There are no configurable fallback objects, and no code pages
     // besides these. Classes outside zerocore can't derive from Encoding.
     public abstract unsafe class Encoding
     {
@@ -59,6 +59,9 @@ namespace System.Text
 
         // UTF-8 without a byte order mark, as .NET (Core) has it.
         public static Encoding Default => Utf8NoBom.Value;
+
+        public Encoder GetEncoder() => new Encoder(this);
+        public Decoder GetDecoder() => new Decoder(this);
 
         public static Encoding ASCII => Ascii.Value;
 

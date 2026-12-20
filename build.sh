@@ -91,6 +91,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallBuffers
     SmallOrdering
     SmallLinq
     SmallDicts
@@ -134,11 +135,16 @@ ALL_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Platform
     Bits
     Tables
@@ -173,6 +179,7 @@ ALL_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
     Fibers
     Timers
     Tasks
@@ -217,6 +224,7 @@ ALL_SAMPLES=(
     NBody
     TensorTypes
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -254,11 +262,16 @@ DOS_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Bits
     Files
     Paths
@@ -282,6 +295,7 @@ DOS_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
     Records
     Equality
     Shapes
@@ -317,6 +331,7 @@ DOS_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -374,6 +389,7 @@ CX16_SAMPLES=(
     SvmRepro
     SmallArena
     SmallLists
+    SmallBuffers
     SmallDicts
     SmallStrDicts
     SmallText
@@ -436,6 +452,10 @@ ARM_SAMPLES=(
     Hello
     Arena
     Collections
+    GenericNumbers
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
@@ -461,6 +481,7 @@ ARM_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
     Fibers
     Timers
     Tasks
@@ -495,6 +516,7 @@ ARM_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -848,8 +870,9 @@ sample_sources() {
     else
         echo "samples/$1.cs"
     fi
-    # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
-    if needs_generators "samples/$1.cs"; then
+    # A syntax match may be a comment or a type the generator cannot use.
+    # zero-generate deletes the output when no generator emitted code.
+    if needs_generators "samples/$1.cs" && [ -f "bin/gen/$1.g.cs" ]; then
         echo "bin/gen/$1.g.cs"
     fi
     if [ "$1" = Llama ]; then
@@ -1291,7 +1314,8 @@ zero_bitcode() {
 # host before the build, for the samples that need them, and writes what they
 # generate to bin/gen/<sample>.g.cs (sample_sources).
 needs_generators() {
-    grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
+    grep -Eq '\[JsonSerializable|new XmlSerializer\(|\[Shape\(|Enum\.|Delegate\.|event[[:space:]]|enum[[:space:]]' "$1" ||
+        { grep -Eq 'Action|Func<|delegate ' "$1" && grep -Eq '[+-]=' "$1"; }
 }
 
 needs_layouts() {
