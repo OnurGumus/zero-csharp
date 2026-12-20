@@ -13,6 +13,9 @@ with all its dishes missing. Those are two different bugs.
 you only need a count after each iteration. The SDK checks the lifetime
 of the list while you keep using ordinary C# or F#.
 
+[Keep a receipt](temporary-scopes.html#keep-a-receipt) when you need a string
+afterward. If an order has to survive a wait, [use a temporary async handler](temporary-async.html).
+
 ## Follow an order from the till to the kitchen
 
 1. [Choose a collection](choose-a-collection.html). Keep dishes in a list,
