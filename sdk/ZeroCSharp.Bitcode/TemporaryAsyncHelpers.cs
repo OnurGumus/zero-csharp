@@ -1,3 +1,4 @@
+using System.Diagnostics.Contracts;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Op = Mono.Cecil.Cil.Instruction;
@@ -40,6 +41,33 @@ static partial class TemporaryCheck
 
     const string TaskAwaiter = "System.Runtime.CompilerServices.TaskAwaiter`1";
 
+    // Follow the compiler's entry dispatch for this saved state. Roslyn
+    // uses comparisons for one or two waits and a switch for more. Debug
+    // machines can add one unconditional branch at each destination.
+    static Op? ResumeTarget(MethodDefinition step, FieldDefinition state, int value)
+    {
+        Contract.Ensures(Contract.Result<Op?>() == null || value >= 0);
+
+        static Op? Target(Op? op) =>
+            op?.OpCode.Code is Code.Br or Code.Br_S ? op.Operand as Op : op;
+
+        if (value < 0 || step.Body.Instructions is not
+            [{ OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Ldfld, Operand: var field },
+             { OpCode.Code: Code.Stloc_0 }, { OpCode.Code: Code.Ldloc_0 }, var dispatch, ..] ||
+            field != state) return null;
+
+        if (dispatch is { OpCode.Code: Code.Switch, Operand: Op[] targets })
+            return value < targets.Length ? Target(targets[value]) : null;
+
+        if (dispatch.OpCode.Code is not (Code.Brfalse or Code.Brfalse_S)) return null;
+        if (value == 0) return Target(dispatch.Operand as Op);
+        var second = Target(dispatch.Next);
+        if (value != 1 || second?.OpCode.Code != Code.Ldloc_0 ||
+            second.Next?.OpCode.Code != Code.Ldc_I4_1 ||
+            second.Next.Next?.OpCode.Code is not (Code.Beq or Code.Beq_S)) return null;
+        return Target(second.Next.Next.Operand as Op);
+    }
+
     // GetAwaiter alone does not wait. On the fast path Roslyn reads the
     // result. On the pending path it saves and registers this same awaiter
     // with the current state machine before leaving MoveNext.
@@ -72,12 +100,20 @@ static partial class TemporaryCheck
         }
         if (!Take(Code.Ldarg_0) || op?.OpCode.Code is not (>= Code.Ldc_I4_0 and <= Code.Ldc_I4))
             return false;
+        int value = op.Operand switch
+        {
+            int i => i,
+            sbyte b => b,
+            _ => op.OpCode.Code - Code.Ldc_I4_0
+        };
         op = op.Next;
-        if (!Take(Code.Dup) || !Take(Code.Stloc_0) || !Take(Code.Stfld) || !Take(Code.Ldarg_0) ||
+        if (!Take(Code.Dup) || !Take(Code.Stloc_0) || op?.Operand is not FieldDefinition state ||
+            !Take(Code.Stfld) || !Take(Code.Ldarg_0) ||
             op?.OpCode.Code is not (Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3) || Local(op) != slot)
             return false;
         op = op.Next;
-        if (!Take(Code.Stfld) || !Take(Code.Ldarg_0)) return false;
+        if (op?.Operand is not FieldDefinition saved || !Take(Code.Stfld) || !Take(Code.Ldarg_0))
+            return false;
 
         // A class machine passes a local holding 'this' by reference.
         // A struct machine already has 'this' by reference.
@@ -104,10 +140,22 @@ static partial class TemporaryCheck
         Take(Code.Nop);
         // Leave may branch to SetResult or execute a finally on the
         // way out. Only allow suspension to return directly to the caller.
-        return op is { OpCode.Code: Code.Leave or Code.Leave_S, Operand: Op { OpCode.Code: Code.Ret } }
-            && !step.Body.ExceptionHandlers.Any(h =>
+        if (op is not { OpCode.Code: Code.Leave or Code.Leave_S, Operand: Op { OpCode.Code: Code.Ret } }
+            || step.Body.ExceptionHandlers.Any(h =>
                 h.HandlerType is ExceptionHandlerType.Finally or ExceptionHandlerType.Fault &&
-                h.TryStart.Offset <= op.Offset && (h.TryEnd == null || op.Offset < h.TryEnd.Offset));
+                h.TryStart.Offset <= op.Offset && (h.TryEnd == null || op.Offset < h.TryEnd.Offset)))
+            return false;
+
+        // On resumption, restore this awaiter into the original local,
+        // clear its field and rejoin the very same GetResult as above.
+        op = ResumeTarget(step, state, value);
+        if (!Take(Code.Ldarg_0) || op?.Operand != saved || !Take(Code.Ldfld) ||
+            op == null || !StoreLocal(op) || Local(op) != slot) return false;
+        op = op.Next;
+        return Take(Code.Ldarg_0) && op?.Operand == saved && Take(Code.Ldflda) &&
+            op?.Operand is TypeReference t && IntTaskType(t, TaskAwaiter) && Take(Code.Initobj) &&
+            Take(Code.Ldarg_0) && Take(Code.Ldc_I4_M1) && Take(Code.Dup) && Take(Code.Stloc_0) &&
+            op?.Operand == state && Take(Code.Stfld) && op == ready;
     }
 
     static bool BindCall(Op? op) =>

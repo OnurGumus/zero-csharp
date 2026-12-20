@@ -22,5 +22,31 @@ let exit =
 let success = (call "SetResult").Previous.Previous.Previous
 if (exit.OpCode.Code <> Code.Leave && exit.OpCode.Code <> Code.Leave_S) ||
    success.OpCode.Code <> Code.Ldarg_0 then failwith "unexpected compiler output"
+let original = exit.Operand
 exit.Operand <- success
 program.Write(fsi.CommandLineArgs.[2])
+
+// Leave suspension intact but redirect state zero past GetResult. The
+// caller would silently turn a faulted helper into a successful result.
+exit.Operand <- original
+let dispatch =
+    step.Body.Instructions
+    |> Seq.find (fun op -> op.OpCode.Code = Code.Brfalse || op.OpCode.Code = Code.Brfalse_S)
+// Stay inside the try block and take its normal exit to SetResult.
+let normalExit = step.Body.ExceptionHandlers.[0].TryEnd.Previous
+if normalExit.OpCode.Code <> Code.Leave && normalExit.OpCode.Code <> Code.Leave_S then
+    failwith "expected normal exit from MoveNext"
+let resume = dispatch.Operand
+dispatch.OpCode <- OpCodes.Brfalse
+dispatch.Operand <- normalExit
+program.Write(fsi.CommandLineArgs.[3])
+
+// Keep the control flow and GetResult, but load a different awaiter.
+dispatch.Operand <- resume
+let restore = exit.Next.Next
+if restore.OpCode.Code <> Code.Ldfld then failwith "expected awaiter restore"
+let saved = restore.Operand :?> FieldDefinition
+let other = FieldDefinition("other", FieldAttributes.Private, saved.FieldType)
+machine.Fields.Add(other)
+restore.Operand <- other
+program.Write(fsi.CommandLineArgs.[4])
