@@ -84,6 +84,19 @@ Do not leave references in a cache, an outer object, a queued callback
 or another thread. Only the explicitly scoped work is reclaimed. `Main`
 does not reset between iterations.
 
+## What if a task or fiber needs the data?
+
+Start the worker **outside** the scope. Pass it a value such as an order
+number or data that will stay live for the whole job. Inside the worker,
+use a synchronous helper like `CountDishes` and let it close its scope
+before the next wait. Each worker can do this independently.
+
+The native checker refuses `Task.Run` and `Fiber.Spawn` inside the scope
+with `ZERO036`, even for a delegate created earlier. Closing the scope
+does not wait for child work. A [fiber](../concurrency/use-fibers.html)
+has its own allocator, but passing a list to it does not copy the list
+or extend its lifetime.
+
 ## When the SDK refuses a scope
 
 The native Zero SDK checks compiled code during the build. It follows

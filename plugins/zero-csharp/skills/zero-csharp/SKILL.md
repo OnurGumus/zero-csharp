@@ -87,7 +87,9 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
   No `unsafe` or `[<Safety>]` is needed for those forms in a checked SDK build.
   Take a count before disposal. The F# builder copies out a returned string.
   A lexical `using` or `use` never copies a result automatically. Keep references
-  out of caches, outer objects, queued work and other threads.
+  out of caches, outer objects, queued work and other threads. Start tasks and
+  fibers outside. Open a fresh scope inside a synchronous worker helper and
+  close it before awaiting. Disposal never joins workers.
 - **Read the native build diagnostic.** ZERO035 means a possible escape or late use.
   ZERO036 means unverified behavior. Move opaque calls such as logging outside
   the scope. Neither a .NET build nor direct bflat runs this SDK check.

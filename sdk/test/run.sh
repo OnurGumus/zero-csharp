@@ -4264,10 +4264,12 @@ test_temporary() {
             if grep -q 'ZERO007' "$LOG"; then
                 fail "$name" "$project unexpectedly requires a safety annotation"; return
             fi
-            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK; do
+            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER; do
                 [ "$project" = cstemporary ] || [ "$case" = LEAK ] || [ "$case" = LATE ] || [ "$case" = OPAQUE ] || continue
                 local native=false
                 case "$case" in
+                    START_TASK) expect='ZERO036: .*Task.Run' ;;
+                    START_FIBER) expect='ZERO036: .*Fiber.Spawn' ;;
                     NATIVE_LEAK) native=true; expect='ZERO035: .*s_cache' ;;
                     UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
                     LEAK) expect='ZERO035: .*cells.*s_cache' ;;

@@ -55,6 +55,20 @@ static class Program
     static Func<int>? s_read;
 #endif
 
+#if START_TASK
+    static void StartTask(Action work)
+    {
+        using var scope = Temporary.Open();
+        System.Threading.Tasks.Task.Run(work);
+    }
+#elif START_FIBER
+    static void StartFiber(Action<int> work)
+    {
+        using var scope = Temporary.Open();
+        Fiber.Spawn(42, work);
+    }
+#endif
+
     static int Main()
     {
         var config = new Config();
