@@ -42,6 +42,9 @@ public static class Program
     static bool Signed<T>() where T : ISignedNumber<T> =>
         T.IsNegative(T.NegativeOne) && T.NegativeOne + T.One == T.Zero;
 
+    static bool Limits<T>(T min, T max) where T : IBinaryInteger<T>, IMinMaxValue<T> =>
+        min == T.MinValue && max == T.MaxValue && min == T.Zero && max == T.AllBitsSet;
+
     static bool Unsigned<T>() where T : IBinaryInteger<T>, IUnsignedNumber<T> =>
         !T.TryReadBigEndian(new byte[] { 255 }, false, out _) &&
         T.ReadLittleEndian(new byte[] { 255 }, true) == T.CreateChecked(255);
@@ -141,6 +144,7 @@ public static class Program
             !Narrow((Half)(-3.5f), 0) || !Narrow(-3.5m, 0)) return 15;
         Half small = (Half)0.0001f;
         if (Half.LogP1(small) == Half.Zero || Half.ExpM1(small) == Half.Zero) return 16;
+        if (!Limits(nuint.MinValue, nuint.MaxValue)) return 17;
         Console.WriteLine("PASS generic numbers");
         return 0;
     }

@@ -4,6 +4,13 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool NativeUnsignedLimits(nuint value)
+    {
+        return nuint.MinValue == 0 && value >= nuint.MinValue && value <= nuint.MaxValue &&
+            (nuint.MaxValue ^ value) == ~value;
+    }
+
+    [Prove, NoAlloc]
     static bool SignedMagnitudeOrder(long x, long y, bool max)
     {
         bool first = NumberBounds.PreferSigned(x, y, max);

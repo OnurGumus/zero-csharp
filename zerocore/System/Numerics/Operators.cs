@@ -656,8 +656,8 @@ namespace System
         static nuint IBitwiseOperators<nuint, nuint, nuint>.operator ~(nuint value) => ~value;
         static nuint IAdditiveIdentity<nuint, nuint>.AdditiveIdentity => 0;
         static nuint IMultiplicativeIdentity<nuint, nuint>.MultiplicativeIdentity => 1;
-        static nuint IMinMaxValue<nuint>.MinValue => 0;
-        static nuint IMinMaxValue<nuint>.MaxValue => ~(nuint)0;
+        public static nuint MinValue => 0;
+        public static nuint MaxValue => ~(nuint)0;
     }
 
     public partial struct Single : INumber<float>, IMinMaxValue<float>
