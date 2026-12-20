@@ -1,7 +1,9 @@
 // Use one [temporary scope](../how-to/memory/temporary-scopes.html) per
-// synchronous round. The native Zero SDK checks these calls during the
+// synchronous round. Use AsyncHandler for a round that suspends.
+// The native Zero SDK checks these calls during the
 // build. The signatures below show that SDK surface. In direct native
-// bflat builds, Open and Run require unsafe. On .NET the GC owns objects.
+// bflat builds, Open, Run and AsyncHandler constructors require unsafe.
+// On .NET the GC owns objects.
 //
 // A using block never copies a result automatically. Run can copy out a
 // string or a flat array of supported elements. Keep all other references
@@ -10,8 +12,8 @@
 using System;
 using System.Threading;
 
-/// <summary>Short-lived, synchronous work with storage supplied by Zero.</summary>
-public static class Temporary
+/// <summary>Short-lived work with storage supplied by Zero.</summary>
+public static partial class Temporary
 {
 #if ZERO_CHECKED_TEMPORARY
     // The SDK enables this only on the checked native build path. A raw
@@ -164,6 +166,25 @@ public partial struct Arena
     {
         static nint s_idle;
 
+        internal static nuint IdleCapacity
+        {
+            get
+            {
+                // Claim the block before reading it. A concurrent caller
+                // could otherwise take and destroy it under the reader.
+                nint idle = Interlocked.Exchange(ref s_idle, 0);
+                if (idle == 0) return 0;
+                var memory = new Arena { _state = (State*)idle };
+                nuint capacity = memory.Capacity;
+                if (Interlocked.CompareExchange(ref s_idle, idle, 0) != 0)
+                {
+                    // SAFETY: another thread returned a different block.
+                    unsafe { memory.Destroy(); }
+                }
+                return capacity;
+            }
+        }
+
         internal static Arena Take()
         {
             nint idle = Interlocked.Exchange(ref s_idle, 0);
@@ -222,6 +243,14 @@ public static partial class Catch
             static (ref Promotion p) => p.Error = p.Source.CopyOut(p.Error);
     }
 
+    internal static Exception PromoteTemporary(Arena memory, Exception error)
+    {
+        var promotion = new Promotion { Source = memory, Error = error };
+        // A bounded parent can run out of space. Still finish closing
+        // every ticket on the original mark if the copy throws.
+        return Run(ref promotion, Promote.Copy) ?? promotion.Error;
+    }
+
     static unsafe Exception? CloseTemporary(nint value, Exception? error, bool inner)
     {
         TemporaryCleanup cleanup;
@@ -231,10 +260,7 @@ public static partial class Catch
         {
             var current = Arena.CurrentAllocator();
             Arena.SetAllocator(cleanup.Parent);
-            var promotion = new Promotion { Source = cleanup.Memory, Error = error };
-            // A bounded parent can run out of space. Still finish closing
-            // every ticket on the original mark if the copy throws.
-            error = Run(ref promotion, Promote.Copy) ?? promotion.Error;
+            error = PromoteTemporary(cleanup.Memory, error);
             // Public Catch.Run already restored its entry allocator.
             // An inner mark still has the abandoned factory's allocator.
             // Leave each parent active as its child is reclaimed.

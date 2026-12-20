@@ -4250,6 +4250,48 @@ test_temporary_dotnet() {
     if ! dotnet "$dir/bin/Debug/net11.0/fstemporary.dll" > /dev/null; then
         fail "$name" "the .NET inner build failed to run"; return
     fi
+    local project
+    for project in cstemporaryasync fstemporaryasync; do
+        dir=$(fixture "$project" "$project-dotnet")
+        if ! run_in "$dir" "$project-dotnet" build -p:ZeroTarget=dotnet ||
+           ! ZERO_GC_STRESS=1 run_limited 90 "$WORK/$project-dotnet.out" dotnet "$dir/bin/Debug/net11.0/$project.dll"; then
+            fail "$name" "$project failed on .NET"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_async() {
+    local name="async temporary lifetimes" project dir opt level guard mode case program
+    can_build "$name" || return
+    for project in cstemporaryasync fstemporaryasync; do
+        dir=$(fixture "$project")
+        program=$(exe "$dir/bin/Debug/$TFM/$project")
+        for opt in true false; do
+            level=None
+            if [ "$opt" = true ]; then level=Speed; fi
+            for guard in true false; do
+                mode=NATIVE_TEST
+                if [ "$guard" = false ]; then mode=MEASURE; fi
+                if ! run_in "$dir" "$project-$opt-$mode" build --no-incremental \
+                    -p:Optimize=$opt -p:ZeroOptimizeFor=$level -p:DefineConstants=$mode \
+                    -p:ZeroGuardPages=$guard -p:ZeroDebugChecks=$guard; then
+                    fail "$name" "$project build ($level $mode)"; return
+                fi
+                LOG=$WORK/$project-$opt-$mode.out
+                if ! run_limited 90 "$LOG" "$program" || grep -qi 'unobserved' "$LOG"; then
+                    fail "$name" "$project execution ($level $mode)"; return
+                fi
+            done
+            for case in LEAK DETACH OPAQUE IGNORE FIBER THREAD; do
+                if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
+                    -p:Optimize=$opt -p:DefineConstants="$case" ||
+                    ! grep -Eq 'ZERO03[56]:' "$LOG"; then
+                    fail "$name" "$project missed $case with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
     pass "$name"
 }
 
@@ -4967,7 +5009,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_async temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

@@ -8,7 +8,7 @@ using Op = Mono.Cecil.Cil.Instruction;
 
 namespace ZeroBitcode;
 
-static class TemporaryCheck
+static partial class TemporaryCheck
 {
     const string Builder = "Microsoft.FSharp.Control.TemporaryBuilder";
     sealed class Refusal(MethodDefinition method, Op at, string code, string reason) : Exception(reason)
@@ -35,7 +35,7 @@ static class TemporaryCheck
     {
         using var module = ModuleDefinition.ReadModule(file);
         if (!module.GetMemberReferences().OfType<MethodReference>()
-                .Any(c => IsTemporary(c) && c.Name is "Open" or "Run"))
+                .Any(NeedsCheck))
             return 0;
         if (File.Exists(Path.ChangeExtension(file, ".pdb")))
         {
@@ -47,11 +47,15 @@ static class TemporaryCheck
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
         foreach (var op in method.Body.Instructions)
         {
-            if (op.Operand is not MethodReference call || !IsTemporary(call)
-                || call.Name is not ("Open" or "Run"))
+            if (op.Operand is not MethodReference call || !NeedsCheck(call))
                 continue;
             try
             {
+                if (call.Name == ".ctor")
+                {
+                    CheckAsync(method, op, call);
+                    continue;
+                }
                 if (op.OpCode.Code != Code.Call)
                     throw Unknown(method, op, "an indirect reference to " + call.Name);
                 if (call.Name == "Open")
@@ -117,16 +121,8 @@ static class TemporaryCheck
         _ => (op.Operand as VariableDefinition)?.Index ?? -1
     };
 
-    static void CheckCallback(MethodDefinition method, Op at, MethodReference call)
+    static Op UnwrapCache(MethodDefinition method, Op at, Op value)
     {
-        // Unoptimized F# emits a generated function object followed by
-        // Delay and Run. Follow its Invoke, including module setters.
-        if (call is GenericInstanceMethod generic && !SupportedResult(generic.GenericArguments[0]))
-            throw Unknown(method, at, "unverified result type " + generic.GenericArguments[0].FullName);
-        var value = at.Previous;
-        if (call.DeclaringType.FullName == Builder && value.Operand is MethodReference delay &&
-            IsTemporary(delay) && delay.Name == "Delay")
-            value = value.Previous;
         // Roslyn caches a noncapturing lambda. Match its initialization
         // and the branch from the same generated cache field to this call.
         var incoming = method.Body.Instructions.Where(i => i.Operand == at ||
@@ -142,6 +138,20 @@ static class TemporaryCheck
                 throw Unknown(method, at, "multiple callback targets");
             value = value.Previous.Previous;
         }
+        return value;
+    }
+
+    static void CheckCallback(MethodDefinition method, Op at, MethodReference call)
+    {
+        // Unoptimized F# emits a generated function object followed by
+        // Delay and Run. Follow its Invoke, including module setters.
+        if (call is GenericInstanceMethod generic && !SupportedResult(generic.GenericArguments[0]))
+            throw Unknown(method, at, "unverified result type " + generic.GenericArguments[0].FullName);
+        var value = at.Previous;
+        if (call.DeclaringType.FullName == Builder && value.Operand is MethodReference delay &&
+            IsTemporary(delay) && delay.Name == "Delay")
+            value = value.Previous;
+        value = UnwrapCache(method, at, value);
         MethodDefinition? body = null;
         if (call.DeclaringType.FullName == Builder && value.OpCode.Code == Code.Newobj &&
             value.Operand is MethodDefinition constructor)
