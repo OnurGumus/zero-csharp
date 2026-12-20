@@ -725,6 +725,21 @@ freed all at once (see [Memory](../../concepts/memory.html)):
   have finished.
 - A fiber started with `Task.Run` has its own allocator.
 
+### Reuse storage between requests
+
+For repeated integer requests on a native target with fibers, prepare a
+[`Temporary.AsyncHandler`](../memory/temporary-scopes.html#keep-an-order-across-a-wait)
+outside the loop. Await each result once before reusing that handler.
+The request arena stays live across waits. To overlap work, register
+[children](../memory/temporary-scopes.html#wait-for-every-child) with
+`group.Run(id)`. Each child has its own arena on the same thread. A fault
+or cancellation still waits for every child before the parent closes.
+
+The experimental checker accepts `Task.Yield()` and a small set of other
+operations. The timer examples on this page use `Task.Delay`, which is
+outside that set. Keep synchronous `Temporary.Open()` scopes inside
+helpers that finish before the next wait.
+
 ## Limits
 
 Async code, channels and timers work wherever fibers do. Fibers need a way to switch stacks,

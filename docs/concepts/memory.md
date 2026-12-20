@@ -37,6 +37,11 @@ and let the scope close. For control over the storage, see
 The [choice of storage](#which-to-use) and [advanced examples](#advanced)
 cover the cases where different pieces of data need different lifetimes.
 
+If counting one order involves a wait, a
+[temporary async handler](../how-to/memory/temporary-scopes.html#keep-an-order-across-a-wait)
+keeps the order's arena alive across the wait. Each registered child uses
+a separate arena. The order finishes only after all its children finish.
+
 ## Plain code works, and leaks
 
 Write the code as you would for .NET. Classes, virtual methods, interfaces, `List<T>`,

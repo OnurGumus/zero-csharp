@@ -182,6 +182,11 @@ scope without C# `unsafe` or F# `[<Safety>]`. See
 [Reclaim temporary objects in a loop](docs/how-to/memory/temporary-scopes.md)
 for the limits, including direct bflat builds.
 
+When a request needs the list across an `await` or F# `let!`, prepare a
+[`Temporary.AsyncHandler`](docs/how-to/memory/temporary-scopes.md#keep-an-order-across-a-wait)
+before the loop. This experimental API handles integer requests and joins
+registered children. The synchronous scopes still close before a wait.
+
 ### Choose the arena yourself
 
 Short-lived data goes in an arena: memory handed out by moving a pointer forward and freed in one call.

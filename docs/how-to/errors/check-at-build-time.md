@@ -338,7 +338,7 @@ member without a `[<Safety "why">]` mark
 ## Checked temporary scopes
 
 A native SDK build checks [temporary scopes](../memory/temporary-scopes.html)
-even without `[NoEscape]`. Both diagnostics stop the build.
+even without `[NoEscape]`. Two errors stop the build.
 
 - **ZERO035** identifies a possible escape or a read after disposal.
   If a report needs a count, read it before the scope closes and save the number.
@@ -346,6 +346,13 @@ even without `[NoEscape]`. Both diagnostics stop the build.
   its own allocations even if you only pass it a number. Move logging outside
   the scope. If you need to supply an arena yourself, review the
   [manual lifetime rules](../memory/run-dotnet-code-in-an-arena.html).
+
+**ZERO037** is a warning. A recognized F# request loop will use ordinary
+caller storage. The handler still reclaims its request, but the caller's
+`let!` continuations can accumulate. Keep only scalar counters and the
+handler in the [request loop](../memory/temporary-scopes.html#await-requests-in-an-f-loop).
+To reject a fallback in CI, run `dotnet build -warnaserror:ZERO037`.
+Measure the loop too, since indirect calls can go undetected.
 
 The .NET target uses the GC and skips this pass. Direct bflat builds
 also bypass it. The pass does not check arbitrary `OpenObjectScope()` calls.
@@ -401,6 +408,7 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO034 | invalid `ZeroReflection` settings, an unsupported query or no candidate types for a run-time lookup | [When a query fails](../libraries/use-reflection.html#when-a-query-fails) |
 | ZERO035 | possible temporary escape or use after disposal | [Checked temporary scopes](#checked-temporary-scopes) |
 | ZERO036 | unable to verify a temporary scope | [Checked temporary scopes](#checked-temporary-scopes) |
+| ZERO037 | an F# request loop can retain continuations | [Checked temporary scopes](#checked-temporary-scopes) |
 
 A few numbers name more than one message: ZERO019 is also a `volatile` field on a target where
 it doesn't work yet, and ZERO022 also comes from naming a crash trace without the files it needs.

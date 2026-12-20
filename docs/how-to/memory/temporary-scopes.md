@@ -229,9 +229,12 @@ create additional arenas, which are destroyed when the pool is full.
 Larger requests can allocate additional blocks. Guard pages and debug
 checks disable reuse.
 
-Compare `Temporary.AsyncHandler.ArenasCreated` across batches to see
+On native builds, compare `Temporary.AsyncHandler.ArenasCreated` across batches to see
 whether async rounds still create arenas. Check `RetainedCapacity`
-when the pool is idle. Both counters cover the process. Measure
+when the pool is idle. Both counters cover the process. After draining
+the requests, each handler should report zero `Outstanding` and zero
+`LiveCapacity`. Compare `PeakUsed` and `PeakCapacity` for fixed inputs.
+Measure
 `GC.GetTotalAllocatedBytes()` separately for allocations outside arenas.
 
 The pooled tests measure C# `await` and F# `let!` across two batches of
