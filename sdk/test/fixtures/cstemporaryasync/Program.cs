@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+static class Program
+{
+#if LEAK
+    static List<int> saved;
+#endif
+    static readonly TaskCompletionSource<int> Resume = new();
+
+#if MACHINE_CTOR || MACHINE_STEP
+    // The checker must verify how the builder actually constructs and
+    // invokes the machine, even when both compiler attributes are present.
+    [CompilerGenerated]
+    sealed class Manual : IAsyncStateMachine
+    {
+        public AsyncTaskMethodBuilder<int> Builder;
+
+#if MACHINE_CTOR
+        public Manual() { _ = Task.Run(Work); }
+#endif
+        public void MoveNext() { }
+#if MACHINE_STEP
+        void IAsyncStateMachine.MoveNext() { _ = Task.Run(Work); }
+#endif
+        public void SetStateMachine(IAsyncStateMachine machine) { }
+    }
+
+    [AsyncStateMachine(typeof(Manual))]
+    static Task<int> ManualHandler(int id)
+    {
+        var machine = new Manual();
+        machine.Builder = AsyncTaskMethodBuilder<int>.Create();
+        machine.Builder.Start(ref machine);
+        return machine.Builder.Task;
+    }
+#endif
+
+    static async Task<int> Handle(int id)
+    {
+        var items = new List<int> { id };
+        if (id == -1) throw new InvalidOperationException("before");
+        if (id == 0) return 0;
+        await Task.Yield();
+        if (id == -9) items.Add(await Resume.Task);
+        items.Add(id);
+#if LEAK
+        saved = items;
+#elif DETACH
+        _ = Task.Run(Work);
+#elif FIBER
+        Fiber.Spawn(1, static _ => Work());
+#elif THREAD
+        _ = Task.RunOnThread(Work);
+#elif OPAQUE
+        Console.WriteLine(items.Count);
+#elif IGNORE
+        _ = Task.Delay(10);
+#endif
+        await Task.Yield();
+        if (id == -2) throw new InvalidOperationException(string.Concat("af", "ter"));
+        var copy = new List<int> { items[0] };
+        return copy[0] + items.Count;
+    }
+
+    // docs:async-order
+    static async Task<int> CountAsync(int dish)
+    {
+        var order = new List<int> { dish };
+        await Task.Yield();
+        order.Add(dish);
+        return order.Count;
+    }
+    // docs:end
+
+#if NATIVE_TEST || MEASURE
+    static async Task<int> Unrelated()
+    {
+        await Task.Yield();
+        long heap = GC.GetTotalAllocatedBytes();
+        var items = new List<int> { 1 };
+        return GC.GetTotalAllocatedBytes() > heap ? items.Count : -1;
+    }
+#endif
+
+    static void Work() { }
+
+    static readonly TaskCompletionSource<int> Gate = new();
+
+    static async Task<int> Child(int id, CancellationToken token)
+    {
+        var items = new List<int> { id };
+        if (id == -4) throw new InvalidOperationException("launch");
+        if (id < 0) return await Gate.Task + items[0];
+        await Task.Yield();
+        if (id == 0) throw new InvalidOperationException("child");
+        token.ThrowIfCancellationRequested();
+        return items[0];
+    }
+
+    static async Task<int> Parent(Temporary.Group group, int id)
+    {
+        var first = group.Run(id);
+        if (id == -2) throw new InvalidOperationException("parent");
+        if (id == -3) _ = group.Run(0);
+        if (id == -5)
+        {
+            _ = group.Run(-4);
+            _ = group.Run(2); // refused once the first launch fails
+        }
+        if (id < 0) return 42;
+        var second = group.Run(1);
+        return await first + await second;
+    }
+
+    static int Groups()
+    {
+        var success = new Temporary.AsyncHandler(Parent, Child);
+        var fault = new Temporary.AsyncHandler(Parent, Child);
+        var sibling = new Temporary.AsyncHandler(Parent, Child);
+        var launch = new Temporary.AsyncHandler(Parent, Child);
+        var stop = new Temporary.AsyncHandler(Parent, Child);
+        var source = new CancellationTokenSource();
+        var a = success.RunAsync(-1);
+        var b = fault.RunAsync(-2);
+        var c = sibling.RunAsync(-3);
+        var e = launch.RunAsync(-5);
+        var d = stop.RunAsync(-1, source.Token);
+        source.Cancel();
+        // Drain all runnable steps. Only the five blocked children remain.
+        Fiber.Run();
+        if (a.IsCompleted || b.IsCompleted || c.IsCompleted || d.IsCompleted || e.IsCompleted) return 10;
+#if NATIVE_TEST || MEASURE
+        if (success.Outstanding != 2 || success.Completed != 0 ||
+            success.LiveCapacity == 0 || sibling.ChildrenCompleted != 1) return 15;
+#endif
+        Gate.SetResult(5);
+        if (a.Result != 42) return 11;
+        var launchError = Catch.Run(() => { _ = e.Result; });
+        if (launchError?.Message != "launch") return 16;
+        var parentError = Catch.Run(() => { _ = b.Result; });
+        var childError = Catch.Run(() => { _ = c.Result; });
+        var canceled = Catch.Run(() => { _ = d.Result; });
+        if (parentError?.Message != "parent" || childError?.Message != "child"
+            || !(canceled is OperationCanceledException)) return 12;
+        var reused = success.RunAsync(12);
+        if (Gate.TrySetResult(123) || reused.Result != 13) return 13;
+#if MEASURE
+        if (!Stable(success, 1).Result) return 14;
+#endif
+        return 0;
+    }
+
+#if MEASURE
+    static async Task<bool> Stable(Temporary.AsyncHandler handler, int delta)
+    {
+        if (await handler.RunAsync(1) != 1 + delta) return false;
+        long completed = handler.Completed, children = handler.ChildrenCompleted;
+        long created = Temporary.AsyncHandler.ArenasCreated;
+        nuint retained = Temporary.AsyncHandler.RetainedCapacity;
+        nuint used = handler.PeakUsed, capacity = handler.PeakCapacity;
+        long heap = GC.GetTotalAllocatedBytes();
+        for (int batch = 0; batch < 2; batch++)
+        {
+            for (int i = 1; i <= 10000; ++i)
+                if (await handler.RunAsync(i) != i + delta) return false;
+            completed += 10000;
+            if (delta == 1) children += 20000;
+            if (created == 0 || Temporary.AsyncHandler.ArenasCreated != created) return false;
+            if (handler.ChildrenCompleted != children || handler.Outstanding != 0 ||
+                retained == 0 || Temporary.AsyncHandler.RetainedCapacity != retained) return false;
+            long growth = GC.GetTotalAllocatedBytes() - heap;
+            if (growth != 0) Console.WriteLine(growth);
+            if (growth != 0 || handler.Completed != completed ||
+                handler.LiveCapacity != 0 || used == 0 || handler.PeakUsed != used ||
+                handler.PeakCapacity != capacity) return false;
+        }
+        return true;
+    }
+#endif
+
+    static int Main()
+    {
+#if MACHINE_CTOR || MACHINE_STEP
+        _ = new Temporary.AsyncHandler(ManualHandler);
+#endif
+        var count = new Temporary.AsyncHandler(CountAsync);
+        if (count.RunAsync(7).Result != 2) return 18;
+        var a = new Temporary.AsyncHandler(Handle);
+        var b = new Temporary.AsyncHandler(Handle);
+        if (a.RunAsync(0).Result != 0) return 1;
+        var first = a.RunAsync(7);
+        var second = b.RunAsync(13);
+#if NATIVE_TEST || MEASURE
+        if (first.IsCompleted || second.IsCompleted) return 2;
+        if (Unrelated().Result != 1) return 19;
+#endif
+        if (second.Result != 15 || first.Result != 9) return 3;
+#if NATIVE_TEST || MEASURE
+        var busy = a.RunAsync(3);
+        var rejected = Catch.Run(() => { _ = a.RunAsync(4); });
+        if (!(rejected is InvalidOperationException) || busy.Result != 5) return 17;
+#endif
+        var before = Catch.Run(() => { _ = a.RunAsync(-1).Result; });
+        var after = Catch.Run(() => { _ = a.RunAsync(-2).Result; });
+        var source = new CancellationTokenSource();
+        var pending = a.RunAsync(-9, source.Token);
+#if NATIVE_TEST || MEASURE
+        Fiber.Run();
+        long completed = a.Completed;
+#endif
+        source.Cancel();
+        if (pending.IsCompleted) return 4;
+        Resume.SetResult(1);
+        var canceled = Catch.Run(() => { _ = pending.Result; });
+        if (!(canceled is OperationCanceledException)) return 5;
+#if NATIVE_TEST || MEASURE
+        if (a.Completed != completed + 1 || a.Outstanding != 0) return 20;
+#endif
+        var next = a.RunAsync(1);
+        if (Resume.TrySetResult(2) || next.Result != 3 || before?.Message != "before" ||
+            after?.Message != "after") return 6;
+#if MEASURE
+        if (!Stable(a, 2).Result) return 8;
+#endif
+        return Groups();
+    }
+}

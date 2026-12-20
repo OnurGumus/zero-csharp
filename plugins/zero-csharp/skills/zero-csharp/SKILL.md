@@ -1,6 +1,6 @@
 ---
 name: zero-csharp
-description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`, `ZeroTargets` or `ZeroReflection`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
+description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, temporary scopes, async request handlers, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`, `ZeroTargets` or `ZeroReflection`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
 ---
 
 # Zero-mode C# and F#
@@ -53,7 +53,9 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
 |---|---|
 | Install, templates, choosing a target | `docs/get-started/install-with-dotnet.md`, `docs/how-to/platforms/build-for-another-target.md`, `docs/concepts/how-a-project-builds.md`; every MSBuild property: `docs/concepts/sdk-properties.md` |
 | .NET habit → what to use here, a worked port, porting a big program | `docs/from-dotnet/` (`what-to-use-instead.md`, `first-port.md`, `port-a-dotnet-program.md`) |
-| Arenas, scopes, lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
+| Repeated work in SDK projects, `Temporary.Open()`, F# `temporary { }`, ZERO035 or ZERO036 | Start with `docs/how-to/memory/temporary-scopes.md` and `sdk/test/fixtures/{cstemporary,fstemporary}/`. See `docs/how-to/errors/check-at-build-time.md` for refusals. |
+| Requests across waits, registered children, F# `let!` in a loop, ZERO037 | Read the async sections in `docs/how-to/memory/temporary-scopes.md`, `lib/TemporaryAsync.cs` and `sdk/test/fixtures/{cstemporaryasync,fstemporaryasync}/`. |
+| Explicit arenas, scratch space, custom lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
 | Ownership, moves, borrowed references and spans | `docs/how-to/memory/check-ownership.md`, `lib/Ownership.cs`, `scripts/prove/ownership/` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
 | What's missing, known issues; what works | `docs/concepts/limits.md`, `docs/concepts/what-works.md` |
@@ -78,23 +80,58 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
 
 ## 3. Rules to follow without looking them up
 
-- **`new` is never freed** outside an object scope: no GC. That also covers boxing, string `+`,
-  `$"..."` kept as a string, `Console.ReadLine()` and capturing lambdas. That's fine once, but in a
-  loop, a request handler or a frame it leaks. Put short-lived work in an arena or
-  `OpenObjectScope()`, read lines with `In.ReadLine(span)`, format with `Str.Format(arena, ...)`,
-  `StrBuilder` or `TryFormat`, and use `static` lambdas that take state.
-  **This is the mistake nothing catches.** In one test (SDK 0.17.0, December 2026), a program with
-  `Console.ReadLine()` in its input loop built, gave the right output, and needed 274 MB for 1M
-  input lines where the `In.ReadLine` version needed 1.7 MB. So correct output proves nothing here. Run every program that loops
-  over input on a large input, and check that peak memory stays flat (`/usr/bin/time -l` on macOS,
-  `/usr/bin/time -v` on Linux).
-- **Freeing is `unsafe`**, and each `unsafe { }` block gets a `// SAFETY:` comment that says why
-  nothing uses the memory afterwards.
+- **Start with ordinary `Main`.** In native Zero mode ordinary heap objects live until
+  exit. Keep one-time configuration outside loops. There is no implicit reset.
+- **Use one checked temporary scope per synchronous round** when the project's
+  Zero SDK supports it. Put `using var scope = Temporary.Open();` inside a C#
+  loop or helper. In F# use `temporary { ... }` or `use scope = Temporary.Open()`.
+  Use the lexical `use` form when optimization is off. The native SDK refuses
+  a retained builder closure with ZERO036 because it can allocate before Open.
+  No `unsafe` or `[<Safety>]` is needed for those forms in a checked SDK build.
+  Take a count before disposal. The F# builder copies out a returned string.
+  A lexical `using` or `use` never copies a result automatically. Keep references
+  out of caches, outer objects, queued work and other threads. Start tasks and
+  fibers outside. Open a fresh scope inside a synchronous worker helper and
+  close it before awaiting. Disposal never joins workers.
+- **For a request that suspends**, check the SDK has the experimental
+  `Temporary.AsyncHandler` and the native target supports fibers. Prepare one
+  handler per concurrent request slot outside the loop. Use a static C# async
+  method or a noncapturing F# task function with integer input and result.
+  Consume `handler.RunAsync(id)` exactly once with `await` or `let!` on the
+  owning thread before reuse. Keep `temporary { ... }` synchronous.
+  The checked subset includes `Task.Yield()` and static read-only integer
+  completion gates. It excludes timers, detached tasks, threads and fibers.
+- **Register children with `group.Run(id)`** in a handler prepared with
+  parent and child functions. Each child gets its own arena on the same
+  scheduler thread. Keep child tasks inside the group. The parent waits for
+  all children even on fault or cancellation. A stuck child holds the group open.
+- **Check the F# caller as well.** A verified integer `for` or `while` loop in a
+  native entry assembly with reflection off can reclaim its `let!` continuations
+  each iteration. ZERO037 warns when a recognized request loop falls back to
+  ordinary caller storage. Use `dotnet build -warnaserror:ZERO037` to reject it.
+  Indirect calls can hide a request. Measure two batches after warm-up with
+  normal pooling. Check heap bytes, `Temporary.AsyncHandler.ArenasCreated`,
+  idle `RetainedCapacity` and each handler's `Outstanding` count. Run guard
+  checks separately. Use `sdk/test/run.sh temporary_async temporary_vector`
+  in the repository. Never infer bounded memory from task completion alone.
+- **Read the native build diagnostic.** ZERO035 means a possible escape or late use.
+  ZERO036 means unverified behavior. Move opaque calls such as logging outside
+  the scope. Neither a .NET build nor direct bflat runs this SDK check.
+  For a custom lifetime, explicit capacity or unsupported work, review all
+  stores and use an explicit arena when justified. Direct native bflat scopes
+  and manual `OpenObjectScope()` still need safety review. Give every C#
+  `unsafe` block a `// SAFETY:` comment and F# unsafe calls a `[<Safety>]` reason.
+- **Measure a long loop.** Reuse a buffer with `In.ReadLine(span)` or `TryFormat`
+  when possible. Check peak memory on large inputs with `/usr/bin/time -l` on
+  macOS or `/usr/bin/time -v` on Linux. Correct output alone can hide a leak.
 - **Ownership checks** use the library's `[Owned]`, `[Borrowed]` and `[BorrowedMut]` attributes
   in SDK 0.27.0 and later. Use `[CheckOwnership]` on callers with unmarked signatures.
   A move leaves the storage in its original scope. Add `[NoEscape]` for scope lifetimes.
-  Run DotNetProve 0.1.8 separately and inspect each verdict. A successful build alone
-  gives no ownership guarantee. In the repository run `python3 scripts/prove/ownership/check.py`.
+  The pinned DotNetProve 0.1.8 checks the explicit examples via
+  `python3 scripts/prove/ownership/check.py`. For temporary scopes, use a prover
+  build that supports them and matching Zero libraries. Check both widths and
+  both F# optimization modes. Report skips as unresolved. The SDK lifetime
+  pass does not establish ownership transfers.
 - **`throw` ends the program.** `catch` and the `finally` blocks on the way out never run. Return
   outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`,
   or `Catch.RunAsync` in async code, where C# `catch` doesn't run either.
@@ -112,7 +149,7 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
 - **No `Thread`.** Use `Task`/`async` on fibers (one thread), `Task.RunOnThread` for a blocking call,
   and `Parallel.For` for CPU work. Arenas and `lib/` collections are single-thread: give each thread
   its own.
-- **Prefer arena collections** (`ArenaList<T>`, `Dict<K,V>`, `RefList`, `StrDict`, `RefDict`, made
+- **For explicit storage, consider arena collections** (`ArenaList<T>`, `Dict<K,V>`, `RefList`, `StrDict`, `RefDict`, made
   with `Create(arena)`) for anything rebuilt often, except on the C64 (below). `new ArenaList<int>()` is an uncreated list whose
   `Add` returns `false`. .NET's `List<T>`/`Dictionary` also work.
 - **LINQ** is `lib/Seq.cs`: start from `.AsQuery()`.
@@ -138,8 +175,8 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
   target adds `ZERO_DOTNET`; a `Microsoft.NET.Sdk` project defines neither, even when a package
   brings it lib (`ZeroCSharp.Dotnet`). `#if ZERO` = built with this SDK; `#if ZERO && !ZERO_DOTNET`
   = zero mode alone.
-- **F#** follows the same rules with its own names: `Arena.Sprintf` or an `arena { }` builder instead
-  of `Str.Format`. `try ... with` catches inside `async`/`task` (they run on `Catch.Run`), but
+- **F#** follows the same rules with its own names: `Arena.Sprintf` for arena text and
+  `arena frame { }` for an explicit object scope. `try ... with` catches inside `async`/`task` (they run on `Catch.Run`), but
   outside them it never catches, so use `Catch.result` there. `[<Safety>]` for unsafe calls,
   and each `printf` call site leaves heap memory each time it runs: 40 B with no values, about 100 B
   with up to three, 200 B with four, 600 B with eight (`write-fsharp.md`, "What printf leaves
@@ -206,8 +243,7 @@ dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
   QEMU, VICE...). Tell the user plainly which targets were built but not run (real Windows, real
   boards, real NVIDIA GPU, a real C64).
 - For a small target, report the output size against its limit.
-- For a program that loops or serves requests, check that memory doesn't grow per iteration (an
-  arena/scope per iteration). `Arena.DebugChecks` and guard pages find mistakes
+- For a program that loops or serves requests, check that memory stays bounded across iterations. `Arena.DebugChecks` and guard pages find mistakes
   (`catch-arena-mistakes.md`).
 - If you hit a library bug, as opposed to a usage mistake, say so and point to the repo's issues.
   Don't paper over it in the user's code without telling them.

@@ -32,3 +32,18 @@ static class ConcurrencySpecs
         return start < stop && stop <= end && length <= chunk && (stop == end || length == chunk);
     }
 }
+
+static class TemporarySpecs
+{
+    [Prove, NoAlloc]
+    static bool TemporaryJoin(bool closed, bool canceled, bool haveError,
+        bool previousCancellation, bool childCancellation)
+    {
+        bool start = TemporaryOutcome.CanStart(closed, canceled);
+        bool replace = TemporaryOutcome.Replace(haveError, previousCancellation, childCancellation);
+        bool cancellation = replace ? childCancellation : previousCancellation;
+        return (start == !(closed || canceled)) &&
+            (cancellation == (childCancellation && (!haveError || previousCancellation))) &&
+            (!haveError || previousCancellation || !replace);
+    }
+}

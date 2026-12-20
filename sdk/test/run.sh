@@ -4216,6 +4216,188 @@ test_fsharp_decimal() {
     pass "$name"
 }
 
+test_temporary_friend() {
+    local name="temporary check preserves friend access" dir
+    can_build "$name" || return
+    dir=$(app_with_lib temporary-friend)
+    # Roslyn and bflat use App. On macOS bflat emits an object first
+    # and names the assembly after that object.
+    cat > "$dir/Geometry/Friend.cs" <<'CS'
+using System.Runtime.CompilerServices;
+[assembly: InternalsVisibleTo("App")]
+[assembly: InternalsVisibleTo("zero-native.osx-arm64")]
+public static class Friend { internal static int Count() => 42; }
+CS
+    echo 'class Program { static int Main() => Friend.Count() - 42; }' > "$dir/App/Program.cs"
+    if ! run_in "$dir/App" temporary-friend build ||
+       ! "$(exe "$dir/App/bin/Debug/$TFM/App")"; then
+        fail "$name" "friend access failed during build or execution"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_dotnet() {
+    local name="temporary on a GC-owned target" dir
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then
+        skip "$name" "needs the .NET 11 SDK on macOS or Linux"; return
+    fi
+    dir=$(fixture fstemporary temporary-dotnet)
+    sed -i.bak 's|<OutputType>|<TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks><OutputType>|' "$dir/fstemporary.fsproj"
+    # Native builds reject the opaque call below. The GC target permits it.
+    if ! run_in "$dir" temporary-dotnet build -f net11.0 -p:Optimize=false -p:DefineConstants=OPAQUE; then
+        fail "$name" "the .NET inner build failed"; return
+    fi
+    if ! dotnet "$dir/bin/Debug/net11.0/fstemporary.dll" > /dev/null; then
+        fail "$name" "the .NET inner build failed to run"; return
+    fi
+    local project
+    for project in cstemporaryasync fstemporaryasync; do
+        dir=$(fixture "$project" "$project-dotnet")
+        if ! run_in "$dir" "$project-dotnet" build -p:ZeroTarget=dotnet ||
+           ! ZERO_GC_STRESS=1 run_limited 90 "$WORK/$project-dotnet.out" dotnet "$dir/bin/Debug/net11.0/$project.dll"; then
+            fail "$name" "$project failed on .NET"; return
+        fi
+    done
+    pass "$name"
+}
+
+# The guarded array-loop pass emits another IL copy. Its input must
+# already contain the checked F# loop even when the array is unrelated.
+test_temporary_vector() {
+    local name="F# temporary loops with native array vectorization" dir target action obj
+    can_build "$name" || return
+    if ! command -v clang >/dev/null; then skip "$name" "needs clang"; return; fi
+    target=linux-arm64
+    action=build
+    case "$HOST_RID" in
+        linux-*|win-*) target=$HOST_RID; action=run ;;
+    esac
+    dir=$(fixture wasmloops temporary-vector)
+    cp scripts/nbody-autovec/Kernel.fs "$dir/"
+    cp sdk/test/fixtures/fstemporaryasync/Vectorized.fs "$dir/Program.fs"
+    obj="$dir/obj/Release/$TFM/$target/loops"
+    # dotnet run can suppress build messages. Check the native import
+    # and the checked F# call in the same assembly passed to the linker.
+    if ! run_in "$dir" temporary-vector "$action" -c Release -p:ZeroTarget="$target" ||
+       ! grep -aq zero_simd_ "$obj/wasmloops.dll" ||
+       ! grep -aq ForTemporary "$obj/wasmloops.dll" ||
+       grep -q 'ZERO037:' "$LOG"; then
+        fail "$name" "the final assembly must contain both transformations"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_async() {
+    local name="async temporary lifetimes" project dir opt level guard mode case program
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    can_build "$name" || return
+    for project in cstemporaryasync fstemporaryasync; do
+        dir=$(fixture "$project")
+        program=$(exe "$dir/bin/Debug/$TFM/$project")
+        for opt in true false; do
+            level=None
+            if [ "$opt" = true ]; then level=Speed; fi
+            for guard in true false; do
+                mode=NATIVE_TEST
+                if [ "$guard" = false ]; then mode=MEASURE; fi
+                if ! run_in "$dir" "$project-$opt-$mode" build --no-incremental \
+                    -p:Optimize=$opt -p:ZeroOptimizeFor=$level -p:DefineConstants=$mode \
+                    -p:ZeroGuardPages=$guard -p:ZeroDebugChecks=$guard; then
+                    fail "$name" "$project build ($level $mode)"; return
+                fi
+                # Only keep captures a list. Verified loops, including
+                # integer remainder, must stay on the bounded path.
+                if [ "$project" = fstemporaryasync ] &&
+                    { ! grep -q "warning ZERO037: .*keep@" "$LOG" ||
+                      grep "warning ZERO037:" "$LOG" | grep -qv "keep@"; }; then
+                    fail "$name" "unexpected request loop diagnostics ($level $mode)"; return
+                fi
+                # A direct invocation can write the checked copy in the
+                # current directory without naming a parent directory.
+                if [ "$project-$opt-$mode" = fstemporaryasync-true-MEASURE ]; then
+                    LOG=$WORK/temporary-loop-filename.log
+                    if ! (cd "$dir" && dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" temporary-loops \
+                            "obj/Debug/$TFM/$project.dll" output.dll "$payload/ref/FSharp.Control.dll") > "$LOG" 2>&1 ||
+                       ! grep -aq ForTemporary "$dir/output.dll"; then
+                        fail "$name" "rewrite to a bare filename"; return
+                    fi
+                fi
+                LOG=$WORK/$project-$opt-$mode.out
+                if ! run_limited 90 "$LOG" "$program" || grep -qi 'unobserved' "$LOG"; then
+                    fail "$name" "$project execution ($level $mode)"; return
+                fi
+            done
+            if [ "$project" = cstemporaryasync ]; then
+                local reason
+                for case in MACHINE_CTOR MACHINE_STEP; do
+                    reason="state machine constructor"
+                    if [ "$case" = MACHINE_STEP ]; then reason="IAsyncStateMachine.MoveNext"; fi
+                    if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
+                        -p:Optimize=$opt -p:DefineConstants="$case" ||
+                        ! grep -q "ZERO036: .*$reason" "$LOG"; then
+                        fail "$name" "$project missed $case with Optimize=$opt"; return
+                    fi
+                done
+            fi
+            for case in LEAK DETACH OPAQUE IGNORE FIBER THREAD; do
+                if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
+                    -p:Optimize=$opt -p:DefineConstants="$case" ||
+                    ! grep -Eq 'ZERO03[56]:' "$LOG"; then
+                    fail "$name" "$project missed $case with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
+test_temporary() {
+    local name="checked temporary scopes" project dir opt exe case expect
+    can_build "$name" || return
+    for project in cstemporary fstemporary; do
+        dir=$(fixture "$project")
+        for opt in true false; do
+            local constants=CHECK_HEAP
+            if [ "$project" = fstemporary ] && [ "$opt" = false ]; then
+                # The closure would be allocated before Run opens its scope.
+                if run_in "$dir" "$project-retained" build --no-incremental -p:Optimize=false -p:ZeroBuildsNative=false ||
+                   ! grep -q 'ZERO036: .*not inlined.*Temporary.Open' "$LOG"; then
+                    fail "$name" "expected a lexical scope suggestion for the retained F# closure"; return
+                fi
+                constants=LEXICAL
+            fi
+            if ! run_in "$dir" "$project-$opt" build --no-incremental -p:Optimize=$opt -p:DefineConstants="$constants"; then
+                fail "$name" "$project failed to build with Optimize=$opt"; return
+            fi
+            exe=$(exe "$dir/bin/Debug/$TFM/$project")
+            if ! "$exe"; then fail "$name" "$project failed to run"; return; fi
+            if grep -q 'ZERO007' "$LOG"; then
+                fail "$name" "$project unexpectedly requires a safety annotation"; return
+            fi
+            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER; do
+                [ "$project" = cstemporary ] || [ "$case" = LEAK ] || [ "$case" = LATE ] || [ "$case" = OPAQUE ] || continue
+                local native=false
+                case "$case" in
+                    START_TASK) expect='ZERO036: .*Task.Run' ;;
+                    START_FIBER) expect='ZERO036: .*Fiber.Spawn' ;;
+                    NATIVE_LEAK) native=true; expect='ZERO035: .*s_cache' ;;
+                    UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
+                    LEAK) expect='ZERO035: .*cells.*s_cache' ;;
+                    LATE|CARRY) expect='ZERO035: .*after disposal' ;;
+                    OUTER) expect='ZERO035: .*Saved' ;;
+                    OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
+                    CAPTURE) expect='ZERO03[56]: .*' ;;
+                esac
+                if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative="$native" -p:Optimize=$opt -p:DefineConstants="$case" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$project $case expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
 # Memory lifetimes from F#: an arena, F# lists and closures in an object
 # scope (static constructors that first run inside it allocate outside it,
 # or DebugChecks stops the program), Arena.Scratch. Both ways fsc optimizes.
@@ -4883,7 +5065,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_async temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

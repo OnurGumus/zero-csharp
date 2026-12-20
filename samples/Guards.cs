@@ -6,7 +6,8 @@
 // on stderr and a non-zero exit code. Each case below makes one such mistake
 // on purpose. test.sh runs them all and checks the message of each against
 // tests/expected/Guards.fail, so a guard that stops working is noticed.
-// The random-* cases run in RandomApi.cs to keep Guards within the R4 flash budget.
+// The random-* cases run in RandomApi.cs and temporary-order runs in
+// SmallTemporary.cs to keep Guards within the R4 flash budget.
 //
 // Debug.Assert and Debug.Fail only exist where DEBUG is defined (the SDK
 // defines it in Debug builds); build.sh doesn't, so this file does. The same

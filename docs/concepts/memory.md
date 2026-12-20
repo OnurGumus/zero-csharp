@@ -19,7 +19,7 @@ Repeat that for a week and 3,500 lists are taking up space.
 | Data | Last use | Where it can live |
 |---|---|---|
 | Menu loaded once | When the till shuts down | Ordinary objects on the heap |
-| Orders for this lunch | When the last dish is served | One arena, a place where you can free a whole group of objects together |
+| Orders for this lunch | When the last dish is served | A scope that stays open until the last dish is served |
 | A copy to sort for the report | When the calculation returns | Scratch memory |
 | The total | When you close the books | An integer independent of the lists |
 
@@ -28,9 +28,19 @@ the new lists go into the arena. Close the scope after the last dish and
 tomorrow's orders can reuse that space. Closing it after each *sale* would
 be a mistake if the cook still needs the list.
 
-Start with [ordinary objects in an arena](#ordinary-objects-in-an-arena).
+For a single run, ordinary `Main` is enough. In a Zero SDK loop, start with
+[a checked temporary scope](../how-to/memory/temporary-scopes.html).
+Zero supplies the arena. Use `using var scope = Temporary.Open();` inside a
+C# loop or `temporary { ... }` in F#. Keep the count, finish using the list
+and let the scope close. For control over the storage, see
+[ordinary objects in an arena](#ordinary-objects-in-an-arena).
 The [choice of storage](#which-to-use) and [advanced examples](#advanced)
 cover the cases where different pieces of data need different lifetimes.
+
+If counting one order involves a wait, a
+[temporary async handler](../how-to/memory/temporary-scopes.html#keep-an-order-across-a-wait)
+keeps the order's arena alive across the wait. Each registered child uses
+a separate arena. The order finishes only after all its children finish.
 
 ## Plain code works, and leaks
 
@@ -83,8 +93,8 @@ report](../how-to/memory/find-memory-leaks.html#read-the-exit-report) list them.
 
 ## Ordinary objects in an arena
 
-The fix for such a loop doesn't need new code inside it. Put the loop's body in an
-**object scope** with `OpenObjectScope()`. While the scope is open, ordinary objects on
+If you need to supply your own arena, put the loop's body in an
+**object scope** with `OpenObjectScope()`. Here you check the lifetime yourself. While the scope is open, ordinary objects on
 this thread come from an [arena](glossary.html#arena). Closing the scope frees the memory
 taken from that arena since the scope opened.
 
@@ -337,7 +347,8 @@ Pick per piece of code, not per program: one program often uses several of these
 | | Use it for | Who makes sure nothing is used after it's freed |
 |---|---|---|
 | Plain `new`, `List<T>`, `string` + | Whatever lives as long as the program, and programs that run and end | Nothing is freed, so there is nothing to check |
-| The same code in an [object scope](../how-to/memory/run-dotnet-code-in-an-arena.html), with `Arena.CopyOut` for what to keep | .NET code you don't want to rewrite, per request, frame or round: `List<T>`, `Dictionary`, strings, your classes | You: nothing made inside may outlive the scope. Debug builds catch statics and queued async work that do, and page protection catches the rest when it runs |
+| [Checked temporary scope](../how-to/memory/temporary-scopes.html) | One synchronous calculation, order or frame | The native SDK checks supported operations and refuses unknown effects. |
+| An [explicit object scope](../how-to/memory/run-dotnet-code-in-an-arena.html), with `Arena.CopyOut` for what to keep | .NET code you don't want to rewrite, per request, frame or round: `List<T>`, `Dictionary`, strings, your classes | You: nothing made inside may outlive the scope. Debug builds catch statics and queued async work that do, and page protection catches the rest when it runs |
 | [`Arena.Scratch`](../how-to/memory/use-scratch-memory.html) | Temporary work inside one call: buffers, lists, dictionaries, building a string | The compiler, plus a check when the program runs for one nesting case |
 | An arena of yours with [arena collections](../how-to/memory/choose-a-collection.html) (`ArenaList`, `Dict`, `StrBuilder`, `Pool`) | Data that lives for a while, with memory you size and bound; small machines | You, when you call `Reset` or `Restore`, which are `unsafe`; `Arena.DebugChecks` catches mistakes while testing |
 | [`NativeMemory`](../how-to/memory/free-memory-yourself.html) | One block with a lifetime of its own, or code shared with .NET that already uses it | You, entirely: nothing checks |
@@ -357,8 +368,8 @@ write.
   an object lives while referenced      an object lives as long as its arena
   IDisposable + using for a resource    using (arena.OpenScope()) frees what
                                         the block allocated
-  a request's objects, collected later  using (arena.OpenObjectScope()) around
-                                        the request's ordinary code
+  short-lived objects in a loop         Temporary.Open() inside each iteration
+  storage with a chosen capacity        arena.OpenObjectScope()
   ArrayPool<T>.Shared.Rent / Return     Arena.Scratch: scratch.AllocSpan<T>(n)
   string a + b, $"...", string.Format   the same (never freed), or
                                         Str.Format(arena, $"...") in a loop
@@ -646,6 +657,8 @@ shows both checks on the same frame.
 
 ## Where to go next
 
+- [Reclaim temporary objects in a loop](../how-to/memory/temporary-scopes.html)
+  with an SDK-checked scope.
 - [Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html): object
   scopes, `Arena.CopyOut`, and caches filled on first use.
 - [Use scratch memory](../how-to/memory/use-scratch-memory.html): `Arena.Scratch`, the temporary

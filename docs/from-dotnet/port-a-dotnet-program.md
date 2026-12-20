@@ -330,7 +330,11 @@ printfn "1000 reports: the heap grew %s" growth
 1000 reports: the heap grew every round
 ```
 
-The fix is an [object scope](../concepts/glossary.html#object-scope): a `using` block inside
+First try [one checked temporary scope per iteration](../how-to/memory/temporary-scopes.html).
+For this report the SDK cannot verify the exception handling inside the helper.
+Here we supply the arena and review the lifetime ourselves.
+
+An [object scope](../concepts/glossary.html#object-scope) is a `using` block inside
 which `new` takes its memory from an [arena](../concepts/glossary.html#arena), a block of memory
 freed all at once. Everything the round made is freed when the block ends. The counting and
 sorting code doesn't change:
@@ -535,9 +539,10 @@ entries from the application.
 `TargetFrameworks` builds the library twice: once for zero mode and once for .NET 11.
 [`ZeroDotnetTypes`](../concepts/glossary.html#zerodotnettypes) chooses what the .NET half is built
 on. With `Net` it uses .NET's own `Task`, streams and sockets, so any .NET application, C# or
-F#, can use it. On .NET, F# uses the standard FSharp.Core builders. The zero-only `arena { }`
-builder and `Catch.result` helper are not there in this configuration: use
-`OpenObjectScope` and `Catch.Run` in shared code. See
+F#, can use it. On .NET, F# uses the standard FSharp.Core builders. This configuration lacks the `temporary { }` and
+`arena frame { }` builders and the `Catch.result` helper. In shared code use
+`use scope = Temporary.Open()` for checked rounds, `OpenObjectScope` for an
+explicit arena and `Catch.Run` for recovery. See
 [Build for .NET](../how-to/platforms/build-for-dotnet.html#libraries).
 
 Keep the application's SDK, `net11.0` and `PublishAot`. Add this reference to its project file.

@@ -20,6 +20,7 @@ WIDTH = 80
 # The file can be a tuple of files, for partial classes split across them: the page's header comment
 # is the first file's, and a type's members come from every file, in order.
 PAGES = [
+    (('Temporary.cs', 'TemporaryAsync.cs'), ['Temporary'], 'temporary', 'Checked synchronous scopes, asynchronous handlers and child operations.'),
     (('Arena.cs', 'ArenaGuard.cs', 'ArenaDiagnostics.cs'), ['Arena', 'ArenaDiagnostics', 'PageProtection', 'NoEscapeAttribute'], 'arena', 'Growable bump allocator: allocation, scopes, reset, debug checks.'),
     ('Ownership.cs', ['OwnedAttribute', 'CheckOwnershipAttribute', 'OwnedElementsAttribute',
                       'BorrowedAttribute', 'BorrowedMutAttribute', 'BorrowedFromAttribute',
@@ -211,6 +212,9 @@ def signature(lines, start):
             break
         if not following or following.startswith('//'):
             break
+    # Document the checked SDK signatures. Raw native callers see the
+    # conditional unsafe modifier instead (see the Temporary page).
+    text = text.replace('#if !ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET unsafe #endif ', '')
     text = text.split(';', 1)[0]
     text = re.split(r'\s*=>', text, 1)[0]
     text = re.split(r'\s*\{', text, 1)[0]
@@ -291,7 +295,7 @@ def collect(path, wanted):
                 found[key] = (decl[3] or '').strip() + decl[4], doc_markdown(comment, f'{path.name}:{index + 1}'), []
             comment = []
             continue
-        if stripped.startswith('public ') and public.get(indent - 4):
+        if (stripped == 'public' or stripped.startswith('public ')) and public.get(indent - 4):
             sig = signature(lines, index)
             owner = owners[indent - 4]
             if not comment:

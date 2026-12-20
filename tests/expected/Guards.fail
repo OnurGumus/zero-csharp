@@ -22,6 +22,7 @@ out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 copy-out-root-outside|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
 copy-out-heap-list|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
+temporary-order|Temporary.Open: close the innermost scope first
 copy-out-same-arena|Arena.CopyOut: objects are being allocated in this arena; open AllocateObjectsHere on another one first
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
 lambda-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free

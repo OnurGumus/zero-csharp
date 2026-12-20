@@ -130,6 +130,8 @@ public static class Program
         Closure();
         Model();
         Edges();
+        TemporaryResults();
+        LazyFailure();
     }
 
     // Ten thousand nodes: deep, so a copy by recursion would need ten
@@ -323,6 +325,120 @@ public static class Program
         moves = int.MaxValue; // .NET's collector frees the old boards; the arenas stay empty
 #endif
         Console.WriteLine($"Memory stayed bounded: {moves > 10 && peak < 2 * Limit}");
+    }
+
+    // These delegates must exist before any temporary scope opens.
+    static readonly int[] s_input = { 7, 8 };
+    static readonly Func<int[]> s_row = static () => new[] { Echo(10), 12, 20 };
+    static readonly Func<string> s_name = static () => "Ada " + Echo(42);
+    static readonly Func<int> s_failure = static () =>
+        throw new InvalidOperationException("bad row " + Echo(42));
+
+    static int Nested()
+    {
+        // SAFETY: the inner results are read only inside the outer call.
+        unsafe
+        {
+            int[] row = Temporary.Run(s_row);
+            string name = Temporary.Run(s_name);
+            return name == "Ada 42" ? row[0] + row[1] + row[2] : -1;
+        }
+    }
+
+    static void FailingRound()
+    {
+        // SAFETY: only the exception crosses the two scope boundaries.
+        unsafe
+        {
+            using var outer = Temporary.Open();
+            string message = "outer " + Echo(42);
+            using var inner = Temporary.Open();
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    static void TemporaryResults()
+    {
+        // SAFETY: all delegates already exist or are created outside Run.
+        // Only flat results and the copied exception survive a call.
+        unsafe
+        {
+            Func<int[]> input = static () => s_input;
+            Func<int> nested = Nested;
+            Action failNested = FailingRound;
+            Action fail = static () => { Temporary.Run(s_failure); };
+            if (!ReferenceEquals(Temporary.Run(input), s_input))
+                Environment.FailFast("input identity");
+            Temporary.Run(nested);
+            long before = GC.GetTotalAllocatedBytes();
+            int result = Temporary.Run(nested);
+#if !ZERO_DOTNET
+            if (GC.GetTotalAllocatedBytes() != before)
+                Environment.FailFast("inner results escaped to the heap");
+#endif
+            if (result != 42)
+                Environment.FailFast("nested result");
+            using (Into(s_first))
+            {
+                var first = Temporary.Open();
+                var copy = first;
+                first.Dispose();
+                using (Temporary.Open())
+                {
+                    copy.Dispose();
+                    int[] scratch = new int[3];
+#if !ZERO_DOTNET
+                    if (In(s_first, scratch))
+                        Environment.FailFast("a stale scope closed a newer round");
+#endif
+                }
+                Exception? nestedError = Catch.Run(failNested);
+                using (Temporary.Open())
+                    Nested();
+                if (nestedError is not InvalidOperationException
+                    || !In(s_first, nestedError) || !In(s_first, nestedError.Message)
+                    || nestedError.Message != "outer 42")
+                    Environment.FailFast("nested exception after reuse");
+                int[] row = Temporary.Run(s_row);
+                string name = Temporary.Run(s_name);
+                Exception? error = Catch.Run(fail);
+                if (Temporary.Run(nested) != 42 || !In(s_first, row)
+                    || !In(s_first, name) || row[2] != 20 || name != "Ada 42"
+                    || error is not InvalidOperationException
+                    || !In(s_first, error) || error.Message != "bad row 42")
+                    Environment.FailFast("temporary result after reuse");
+            }
+        }
+    }
+
+    static int ThrowInFactory()
+    {
+        // SAFETY: only the promoted exception leaves the temporary scope.
+        unsafe
+        {
+            using var scope = Temporary.Open();
+            return new List<int>(Echo(-1)).Count;
+        }
+    }
+
+    static void LazyFailure()
+    {
+        // Lazy must cache the promoted exception before rethrowing it.
+        var lazy = new Lazy<int>(ThrowInFactory);
+        Action read = () => { _ = lazy.Value; };
+        Exception? first = Catch.Run(read);
+        if (first is not ArgumentOutOfRangeException)
+            Environment.FailFast("temporary factory did not throw");
+        // Reuse the round before the second read, even without guard pages.
+        unsafe
+        {
+            // SAFETY: the array is discarded before disposal.
+            using var scope = Temporary.Open();
+            _ = new int[128];
+        }
+        Exception? second = Catch.Run(read);
+        if (!ReferenceEquals(first, second) || second is not ArgumentOutOfRangeException)
+            Environment.FailFast("Lazy cached an expired temporary exception");
     }
 
     static void Edges()

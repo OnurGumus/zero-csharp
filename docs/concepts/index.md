@@ -16,7 +16,7 @@ new lines all day. What changes?
    The person running the counter doesn't need to install .NET.
 2. **You choose when to reclaim memory.** For one line, the system gets
    the memory back when the process exits. For a million lines in the same
-   process, use an [object scope](memory.html#ordinary-objects-in-an-arena)
+   process, use a [temporary scope](../how-to/memory/temporary-scopes.html)
    per line. The word count can survive as a number. The words can go.
 3. **You choose which failures the service can survive.** If opening one
    input file fails, you may still want to process the next file. An

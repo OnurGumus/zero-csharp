@@ -307,3 +307,35 @@ namespace Microsoft.FSharp.Control
         /// inside may be stored into something from outside.
         [<RequiresUnsafe>]
         let arena (frame: Arena) = ArenaScope.Open frame
+
+    /// A synchronous temporary scope. Return the same values as arena.
+    [<Struct>]
+    type TemporaryBuilder =
+        member _.Zero() : ArenaResult<unit> = ArenaResult((), false)
+        member _.Return(value: 'T) : ArenaResult<'T> when 'T: unmanaged = ArenaResult(value, false)
+        member _.Return(text: string) : ArenaResult<string> = ArenaResult(text, true)
+        member inline _.Delay([<InlineIfLambda>] body: unit -> ArenaResult<'T>) = body
+
+        static member Finish(scope: byref<Temporary.Scope>, result: ArenaResult<'T>) : 'T =
+#if ZERO
+            if result.IsString then
+                let text: string = unbox (box result.Value)
+                unbox (box (scope.CopyResult(text)))
+            else
+                result.Value
+#else
+            result.Value
+#endif
+
+#if ZERO && !ZERO_CHECKED_TEMPORARY
+        [<RequiresUnsafe>]
+#endif
+        member inline _.Run([<InlineIfLambda>] body: unit -> ArenaResult<'T>) : 'T =
+            let mutable scope = Temporary.Open()
+            try TemporaryBuilder.Finish(&scope, body ())
+            finally scope.Dispose()
+
+    [<AutoOpen>]
+    module TemporaryBuilders =
+        /// Allocate inside one round, then reclaim it. Keep references local.
+        let temporary = TemporaryBuilder()

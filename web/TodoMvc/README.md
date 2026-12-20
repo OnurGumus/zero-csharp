@@ -93,9 +93,10 @@ For the HTTP response, break on `if (!reply.IsSuccessStatusCode)` in
 symbols use auto-property names such as `StatusCode` and `Headers`.
 Computed properties still require stepping through their code.
 
-Both client configurations use the compiler tool and WASM runtime from
-this worktree because ZeroCSharp.Sdk 0.25.0 predates `ZeroWasmDebug` and
-WASM support for `Catch.Run`. The regular `dotnet run` command and both
+Both clients and servers use the compiler tool from this worktree so
+the temporary scope check matches the imported SDK targets. Both client
+configurations also use the local WASM runtime because ZeroCSharp.Sdk
+0.25.0 predates `ZeroWasmDebug` and WASM support for `Catch.Run`. The regular `dotnet run` command and both
 server-only profiles serve the optimized Release page.
 
 ## Follow a change

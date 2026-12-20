@@ -86,6 +86,12 @@ everything allocated since. It is how a part of an arena is freed.
 `Save` and `Restore` as a `using` block: `arena.OpenScope()` saves, and the end of the block
 restores. Everything allocated in the arena inside the block is freed when the block ends.
 
+### temporary scope
+
+One synchronous block whose ordinary objects can be reclaimed together.
+The Zero SDK supplies the arena and checks supported uses in native builds.
+Use [`Temporary.Open()` in C# or `temporary { }` in F#](../how-to/memory/temporary-scopes.html).
+
 ### object scope
 
 A block in which ordinary objects, including strings and lists, come from an arena.

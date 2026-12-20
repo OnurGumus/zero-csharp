@@ -82,6 +82,16 @@ let addLater (a: int) (b: int) =
   uses in a ref cell.
 - .NET events work too: `timer.Elapsed.Add(fun _ -> ...)` subscribes, as in .NET.
 
+### Reuse a request handler in a task loop
+
+In a long-running native `task` loop, `let!` can create a continuation
+in the caller before the request completes. Prepare a
+[`Temporary.AsyncHandler`](../memory/temporary-scopes.html#keep-an-order-across-a-wait)
+once and use `let! n = handler.RunAsync(i)`. The native SDK can reclaim
+those continuations in [checked request loops](../memory/temporary-scopes.html#await-requests-in-an-f-loop).
+Keep the handler and scalar counters local. A `ZERO037` warning means
+the caller's storage can grow even if every request finishes.
+
 ## Run async computations
 
 An `async` computation runs when it's started, as `square` above does under `Async.Parallel`, and

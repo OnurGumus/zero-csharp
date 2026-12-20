@@ -595,6 +595,7 @@ with an F# tab beside the C#:
 
 | Way | What it does | Read |
 |---|---|---|
+| [Temporary scope](../memory/temporary-scopes.html) | `temporary { ... }` reclaims ordinary objects after synchronous work. The native SDK checks supported uses. | [Count one order](../memory/temporary-scopes.html#count-one-order) |
 | [Arena](../../concepts/glossary.html#arena) | A block of memory that frees everything made for one lifetime at once. The library's `ArenaList`, `Dict` and `StrBuilder` live in the arena you give them | [Arenas free by lifetime](../../concepts/memory.html#arenas-free-by-lifetime) |
 | [Object scope](../../concepts/glossary.html#object-scope) | `OpenObjectScope` sends ordinary `new`, and so every list, closure and option, into an arena until the scope closes, and frees it then | [Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena) |
 | [Scratch memory](../../concepts/glossary.html#scratch-memory) | Memory for one call, which the compiler keeps from leaving it | [Use scratch memory](../memory/use-scratch-memory.html), and [below](#temporary-memory-f-checks) for what F# checks differently |
@@ -604,6 +605,20 @@ C# writes `unsafe`, how F#'s rules for scratch memory differ, what printf leaves
 costs most on the C64.
 
 ### Free F# values with an arena scope
+
+Start with [`temporary { ... }`](../memory/temporary-scopes.html)
+for a short calculation. Return a count or a string. The builder copies a
+string result out. A lexical `use scope = Temporary.Open()` leaves copying
+to you. In native SDK builds neither form needs `[<Safety>]`. If the compiler leaves a separate body closure, the SDK refuses it with
+`ZERO036` because it can allocate before the scope opens. Use the
+[lexical form](../memory/temporary-scopes.html#f-with-optimization-off)
+when optimization is off.
+
+Keep waits outside these synchronous scopes. For `let!` in a `task` loop,
+see [Reuse a request handler](fsharp-async-and-agents.html#reuse-a-request-handler-in-a-task-loop).
+
+If you already own an arena or need a custom lifetime, use the explicit
+builder below. Its result rule still leaves you responsible for stores.
 
 `arena frame { ... }` opens an object scope of the arena `frame` (made with
 `Arena.Create(4096un, "frame")`), frees it when the body ends, and lets out only a value that can't

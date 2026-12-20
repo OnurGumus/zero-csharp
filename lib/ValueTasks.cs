@@ -244,7 +244,8 @@ namespace System.Runtime.CompilerServices
         public TResult GetResult() => _value.Result;
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(_value._task ?? (Task)Task.CompletedTask, continuation);
         public void UnsafeOnCompleted(Action continuation) => AsyncMethods.OnCompleted(_value._task ?? (Task)Task.CompletedTask, continuation, false);
-        Task IWaitTarget.WaitTarget => _value._task!; // not completed, so there's a task
+        Task IWaitTarget.WaitTarget => Target;
+        internal Task Target => _value._task!; // not completed, so there's a task
     }
 
     public readonly struct ConfiguredValueTaskAwaitable

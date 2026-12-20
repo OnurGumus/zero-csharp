@@ -29,7 +29,8 @@ what happens to other work when a function waits.
 
 ## [Memory and collections](memory/index.html)
 
-**When can the program discard the data?** [Free a whole round together](memory/run-dotnet-code-in-an-arena.html),
+**When can the program discard the data?** [Check one temporary scope per round](memory/temporary-scopes.html),
+[supply an arena](memory/run-dotnet-code-in-an-arena.html),
 [borrow space for one calculation](memory/use-scratch-memory.html),
 [keep just the strings you need](memory/keep-a-string.html) or
 [remove jobs independently](memory/remove-items-one-by-one.html).

@@ -6,7 +6,7 @@
 # A sample with a tests/input/<Sample>.txt reads it as standard input; the
 # others get an empty one.
 #
-# Guards (RandomApi for random-*) runs for each tests/expected/Guards.fail
+# Guards (or the sample selected below) runs for each tests/expected/Guards.fail
 # case with the first field as its argument. Each run makes a mistake that
 # lib/ must end the program for: the exit code must not be 0, and the output
 # must hold every other field of the line (fields are separated by "|").
@@ -95,6 +95,7 @@ SMALL_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallTemporary
     SmallCatches
     SmallExceptionTrace
     SmallOutOfMemory
@@ -811,9 +812,12 @@ run_all() {
             esac
         fi
         status=0
-        # Keep the random generators out of Guards on flash-limited boards.
-        guard_sample=Guards
-        if [[ "$name" == random-* ]]; then guard_sample=RandomApi; fi
+        # Keep these features out of Guards on flash-limited boards.
+        case "$name" in
+            random-*) guard_sample=RandomApi ;;
+            temporary-order) guard_sample=SmallTemporary ;;
+            *) guard_sample=Guards ;;
+        esac
         out=$("${run[@]}" "$guard_sample" "$name" < /dev/null 2>&1) || status=$?
         missing=
         for ((i = 1; i < ${#fields[@]}; i++)); do

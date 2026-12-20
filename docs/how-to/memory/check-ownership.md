@@ -209,6 +209,11 @@ There is no garbage collector to reclaim those lists. If 500 customers come
 in each day and we keep allocating on the ordinary heap, a week of lunches
 leaves 3,500 lists allocated.
 
+If the list only needs to live until you count it, start with
+[a checked temporary scope](temporary-scopes.html#count-one-order).
+The native SDK checks that scope even without attributes. A queue that
+keeps the list until the cook is ready needs a longer lifetime.
+
 Suppose every order is served by the end of lunch. We can give all the lists
 one place to live, an **arena**. Opening an **object scope** sends ordinary
 allocations on this thread into the arena. Closing it lets the arena reuse
@@ -230,6 +235,12 @@ memory. Following that reference can read somebody else's data or crash.
 Let's isolate the report from the queue. Suppose we had just one customer
 at lunch. The report needs the number of dishes. This version saves the
 list and waits until after lunch to count them.
+
+The examples below use the explicit API so you can reproduce the lifetime
+verdicts with the pinned prover. With a checked SDK you can instead put
+`using var scope = Temporary.Open();` or `use scope = Temporary.Open()`
+around the work. The same late read then fails the native build with
+[ZERO035](../errors/check-at-build-time.html#checked-temporary-scopes).
 
 The caller supplies an [arena called `lunch`](run-dotnet-code-in-an-arena.html#wrap-the-code-in-an-object-scope).
 `OpenObjectScope()` starts allocating objects there. The `using` in C# or
@@ -362,6 +373,11 @@ together. The queue examples above check ownership separately from the examples
 that check closing time.
 
 ## Run the checks
+
+These instructions cover the explicit arena examples. To prove
+`Temporary.Open()` or F# `temporary { }` separately, use a DotNetProve
+build with temporary-scope support and matching Zero assemblies. The
+pinned version below predates that support. A skipped proof is unresolved.
 
 The [ownership attributes](../../reference/ownership.html) ship in `BflatLib.dll` with
 SDK 0.27.0 and later. From a checkout of zero-csharp, use Python 3 and the .NET 11
