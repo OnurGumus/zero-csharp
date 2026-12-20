@@ -26,5 +26,36 @@ available APIs and the behavior of the native program determine what needs to ch
 | Give the program a missing file | Ordinary `catch` and synchronous `try/with` handlers are skipped. Use `Catch.Run` or return errors as values. |
 | Print or serialize a record | Select fields explicitly or use generated serializers. For run-time member selection, see [Zero.Reflection](../how-to/libraries/use-reflection.html). |
 
+## Keep ordinary code in the loop
+
+If a .NET helper allocates a list and returns only a number, try opening a
+temporary scope at the start of the helper. Here the list is finished by
+the time the caller gets the count.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs count -->
+```csharp
+static int CountDishes()
+{
+    using var scope = Temporary.Open();
+    var order = new List<string> { "Soup", "Bread" };
+    return order.Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.fs count -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+let countDishes () =
+    use scope = Temporary.Open()
+    let order = ResizeArray<string>()
+    order.Add("Soup")
+    order.Add("Bread")
+    order.Count
+```
+
+The native SDK checks the scope during the build. [Your first port](first-port.html#step-2-free-each-round)
+applies this to strings and compares heap growth before and after.
+
 See [Memory without a GC](../concepts/memory.html), [Recover from errors](../how-to/errors/recover-from-errors.html)
 and [Build for .NET](../how-to/platforms/build-for-dotnet.html) for the details.

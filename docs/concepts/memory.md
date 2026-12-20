@@ -23,22 +23,47 @@ Repeat that for a week and 3,500 lists are taking up space.
 | A copy to sort for the report | When the calculation returns | Scratch memory |
 | The total | When you close the books | An integer independent of the lists |
 
-An **object scope** lets the existing code keep using `new`. While it runs,
-the new lists go into the arena. Close the scope after the last dish and
-tomorrow's orders can reuse that space. Closing it after each *sale* would
-be a mistake if the cook still needs the list.
-
 For a single run, ordinary `Main` is enough. In a Zero SDK loop, start with
 [a checked temporary scope](../how-to/memory/temporary-scopes.html).
-Zero supplies the arena. Use `using var scope = Temporary.Open();` inside a
-C# loop or `temporary { ... }` in F#. Keep the count, finish using the list
-and let the scope close. For control over the storage, see
+Call this helper once for each order you can finish immediately.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs count -->
+```csharp
+static int CountDishes()
+{
+    using var scope = Temporary.Open();
+    var order = new List<string> { "Soup", "Bread" };
+    return order.Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.fs count -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+let countDishes () =
+    use scope = Temporary.Open()
+    let order = ResizeArray<string>()
+    order.Add("Soup")
+    order.Add("Bread")
+    order.Count
+```
+
+Zero supplies the storage. A **temporary scope** redirects ordinary
+allocations into an arena, a block of memory that can be reused all at
+once. The native SDK checks the code at build time. When this function
+returns, the caller has an integer and Zero can reuse the space taken by
+the list. The string literals were already there before the call.
+
+If the cook still needs the list after the till returns, the scope ends
+too early. The lifetime has to cover *every* use, including in other
+parts of the program. For control over the storage, see
 [ordinary objects in an arena](#ordinary-objects-in-an-arena).
 The [choice of storage](#which-to-use) and [advanced examples](#advanced)
 cover the cases where different pieces of data need different lifetimes.
 
 If counting one order involves a wait, a
-[temporary async handler](../how-to/memory/temporary-scopes.html#keep-an-order-across-a-wait)
+[temporary async handler](../how-to/memory/temporary-async.html)
 keeps the order's arena alive across the wait. Each registered child uses
 a separate arena. The order finishes only after all its children finish.
 
@@ -273,13 +298,14 @@ answer, the list of mistakes and the scores need to last for different amounts o
 ```text
                      first player                  second player
 input buffer       [ 0 ] [ 5 ]                   [ 46 ] [ 5 ]
-mistakes           [ list + string ] -> reset    [ empty list ]
+mistakes           [ 1 used slot ] -> print      [ 0 used slots ]
 scores             [             1             ,      2       ]
 ```
 
-Each read overwrites the previous answer. Each report needs all the mistakes from one round, so
-their arena is reset after each round. The scores outlive both reports, so they stay outside the
-arena you reset. [Try the two rounds yourself](../tutorial/another-round.html).
+Each read overwrites the previous answer. The quiz reuses the same array of
+mistakes and starts each round with zero used slots. Both scores survive the
+reports. A final temporary scope holds the table used to count perfect scores.
+[Try the two rounds yourself](../tutorial/another-round.html).
 
 ### What an arena is like
 
@@ -360,28 +386,16 @@ write.
 
 ## Coming from .NET
 
-```text
-  .NET                                  here
-  ----                                  ----
-  the GC frees an object later          nothing frees it; an arena frees a
-                                        group of objects at once
-  an object lives while referenced      an object lives as long as its arena
-  IDisposable + using for a resource    using (arena.OpenScope()) frees what
-                                        the block allocated
-  short-lived objects in a loop         Temporary.Open() inside each iteration
-  storage with a chosen capacity        arena.OpenObjectScope()
-  ArrayPool<T>.Shared.Rent / Return     Arena.Scratch: scratch.AllocSpan<T>(n)
-  string a + b, $"...", string.Format   the same (never freed), or
-                                        Str.Format(arena, $"...") in a loop
-  new StringBuilder() ... ToString()    StrBuilder.Create(arena), or
-                                        scratch.Text() ... ToArenaString(arena)
-  OutOfMemoryException                  null or false from an arena, or the
-                                        exception with throwOnOutOfMemory
-  GC.GetTotalAllocatedBytes()           bytes allocated outside arenas so far
-```
+Start by identifying the last use of the objects your loop creates.
+The same C# and F# collection types work in a Zero project. What changes
+is when Zero can reclaim their storage.
 
-`OpenScope` and `throwOnOutOfMemory` are in the advanced part below. [Strings without a
-GC](strings.html) covers `Str.Format` and `StrBuilder`.
+| In a .NET program | In a native Zero SDK build |
+|---|---|
+| Let the GC collect each order's list | [Open a temporary scope](../how-to/memory/temporary-scopes.html) inside the loop and finish using the list there. |
+| Return a string to the caller | [Copy the result out](../how-to/memory/temporary-scopes.html#keep-a-receipt) with `Temporary.Run` in C# or `temporary { ... }` in F#. |
+| Keep an object across an `await` | First see if all uses can come after the wait. For the supported subset, use a [temporary async handler](../how-to/memory/temporary-async.html). |
+| Inspect `GC.GetTotalAllocatedBytes()` | It counts ordinary heap allocations. [Measure the loop](../from-dotnet/first-port.html#step-2-free-each-round) on the native target. |
 
 ## Advanced
 

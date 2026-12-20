@@ -1,0 +1,11 @@
+2 questions. An empty answer skips one.
+Q1: 38 + 8 = no, it's 46
+Q2: 5 + 0 = right
+1 of 2 right
+Mistakes:
+  38 + 8 = 46, not 0
+2 questions. An empty answer skips one.
+Q1: 38 + 8 = right
+Q2: 5 + 0 = right
+2 of 2 right
+Perfect scores: 1

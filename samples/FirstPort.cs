@@ -3,13 +3,14 @@
 // prints the most common ones.
 // Step 1: the program as written for .NET, LINQ included, unchanged. It
 //         works, and leaks: nothing it makes with new is ever freed.
-// Step 2: the same work in a loop, first leaking on every round, then in an
-//         object scope that frees each round's objects.
+// Step 2: prepare the report once and make a labelled copy per recipient,
+//         first on the heap and then in a temporary scope.
 // Step 3: a missing file, recovered from with Catch.Run where .NET would
 //         use try/catch.
 // Writes notes.tmp. Exit code = number of failed checks.
 // Build: ./build.sh FirstPort
 
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -94,39 +95,53 @@ public static class Program
         Check("the report", Report(Notes, 1) ==
             "8 different words in notes.tmp\n  the    5\n");
 
-        // Step 2, before: a loop that makes a report each round. Every
-        // round's strings, dictionary and list stay on the heap.
-        // docs:loop-leaks
-        long before = GC.GetTotalAllocatedBytes();
-        int length = 0;
-        for (int round = 0; round < 1000; round++)
-            length += Report(Notes, 3).Length;
-        long grew = GC.GetTotalAllocatedBytes() - before;
-        Console.WriteLine(
-            $"1000 reports: the heap grew {(grew > 0 ? "every round" : "0")}");
-        // docs:end
-        Check("each round allocates", grew >= 1000 * 1024);
-
-        // Step 2, after: the same loop, each round in an object scope, which
-        // frees what the round made when its block ends.
-        // docs:loop-scope
-        Arena work = Arena.Create(16 * 1024);
-        before = GC.GetTotalAllocatedBytes();
-        length = 0;
-        for (int round = 0; round < 1000; round++)
+        // Step 2. All recipients get the same report with their own heading.
+        int copies = args.Length == 0 ? 1000 : int.Parse(args[0]);
+        if (copies <= 0 || copies > int.MaxValue / 72)
+            throw new ArgumentOutOfRangeException(nameof(copies));
+        bool scopedOnly = args.Length > 1 && args[1] == "scoped-only";
+        int expected = copies * 72;
+        string report = Report(Notes, 3);
+        string[] headings = { "For Ann\n", "For Ben\n" };
+        if (!scopedOnly)
         {
-            Arena.ObjectScope objects;
-            // SAFETY: only a number leaves the block, nothing made in it.
-            unsafe { objects = work.OpenObjectScope(); }
-            using (objects)
+            // docs:loop-leaks
+            long before = GC.GetTotalAllocatedBytes(true);
+            int length = 0;
+            for (int i = 0; i < copies; i++)
             {
-                length += Report(Notes, 3).Length;
-            }   // the round's strings, dictionary and list are freed here
+                string copy = headings[i % 2] + report;
+                length += copy.Length;
+            }
+            long grew = GC.GetTotalAllocatedBytes(true) - before;
+            string growth = grew > 0 ? "every round" : "0";
+            Console.WriteLine($"{copies} reports: the heap grew {growth}");
+            // docs:end
+            Check("each round allocates", grew >= (long)expected * sizeof(char));
+            Check("unscoped report lengths", length == expected);
         }
-        grew = GC.GetTotalAllocatedBytes() - before;
-        Console.WriteLine($"1000 reports in a scope: the heap grew {grew}");
-        // docs:end
-        Check("the scope's rounds report the same", length == 1000 * 64);
+
+#if !ZERO
+        // SAFETY: direct bflat builds lack the SDK check. Only lengths survive.
+        unsafe
+#endif
+        {
+            // docs:loop-scope
+            long before = GC.GetTotalAllocatedBytes(true);
+            int length = 0;
+            for (int i = 0; i < copies; i++)
+            {
+                string heading = headings[i % 2];
+                using var scope = Temporary.Open();
+                string copy = heading + report;
+                length += copy.Length;
+            }
+            long grew = GC.GetTotalAllocatedBytes(true) - before;
+            Console.WriteLine(
+                $"{copies} reports in a scope: the heap grew {grew}");
+            // docs:end
+            Check("scoped report lengths", length == expected);
+        }
 
         // Step 3: the missing file, with Catch.Run instead of try/catch.
         // docs:catch-run

@@ -4288,6 +4288,51 @@ test_temporary_vector() {
     pass "$name"
 }
 
+# Compile each complete program printed in the guides as the only source file.
+test_temporary_docs() {
+    local name="temporary scope guide examples" lang example expected project dir
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        for example in Receipt Group Orders OrdersAsync; do
+            case "$example" in
+                Orders) expected=2000 ;;
+                OrdersAsync) expected=4 ;;
+                Receipt) expected='Dish: Soup x 2' ;;
+                Group) expected=2 ;;
+            esac
+            dir=$(fixture "$project" "docs-$example-$lang")
+            cp "sdk/test/fixtures/temporarydocs/$example.$lang" "$dir/Program.$lang"
+            if ! run_in "$dir" "docs-$example-$lang" build; then
+                fail "$name" "$example.$lang failed to build"; return
+            fi
+            LOG="$dir/output.txt"
+            if ! run_limited 30 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$project")" ||
+               [ "$(tr -d '\r' < "$LOG")" != "$expected" ]; then
+                fail "$name" "$example.$lang should print $expected"; return
+            fi
+        done
+        dir=$(fixture "$project" "docs-Quiz-$lang")
+        cp "sdk/test/fixtures/temporarydocs/Quiz.$lang" "$dir/Program.$lang"
+        if ! run_in "$dir" "docs-Quiz-$lang" build ||
+           ! "$(exe "$dir/bin/Debug/$TFM/$project")" < tests/input/Quiz.txt > "$dir/out" ||
+           ! same_output "$dir/out" tests/expected/Quiz.txt "$dir/diff"; then
+            fail "$name" "Quiz.$lang step 4"; return
+        fi
+        sed -i.bak 's/Questions = 6/Questions = 2/;s/Players = 1/Players = 2/' "$dir/Program.$lang"
+        if ! run_in "$dir" "docs-pair-$lang" build ||
+           ! printf '0\n5\n46\n5\n' | "$(exe "$dir/bin/Debug/$TFM/$project")" > "$dir/out" ||
+           ! same_output "$dir/out" sdk/test/fixtures/temporarydocs/pair.txt "$dir/diff"; then
+            fail "$name" "Quiz.$lang step 5"; return
+        fi
+        if ! printf '46\n5\n46\n5\n' | "$(exe "$dir/bin/Debug/$TFM/$project")" > "$dir/out" ||
+           ! grep -q 'Perfect scores: 2' "$dir/out" || grep -q 'Mistakes:' "$dir/out"; then
+            fail "$name" "Quiz.$lang tied scores"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_http() {
     local name="temporary HTTP requests" project dir opt case expect cases
     can_build "$name" || return
@@ -5104,7 +5149,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_async temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_docs temporary_async temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database
@@ -5122,7 +5167,7 @@ ALL_TESTS=(temporary temporary_async temporary_http temporary_vector temporary_f
     native_array_loops mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    port_check first_port
+    zero_skill port_check first_port
     tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
@@ -5810,6 +5855,49 @@ test_extended_layout_dotnet() {
     pass "$name"
 }
 
+# Use a real tool install under a path with spaces. A copied, versioned tool
+# directory in the agent's skill would break on the next dotnet tool update.
+test_zero_skill() {
+    local name="dotnet zero skill" dir skill source file installed target loader code targets
+    dir=$(fixture portcheck "zero skill")
+    if ! run_in "$dir" skill-install tool install ZeroCSharp.Check --version "$VERSION" --source "$(native_path "$FEED")" --tool-path installed; then
+        fail "$name" "tool install failed"; return
+    fi
+    local PATH="$dir/installed:$PATH"
+    if ! run_in "$dir" skill-path zero skill; then fail "$name" "lookup failed"; return; fi
+    skill=$(tr -d '\r' < "$LOG")
+    if [ "$HOST_OS" = Windows ]; then skill=$(cygpath -u "$skill"); fi
+    source=$ROOT/plugins/zero-csharp/skills/zero-csharp
+    for file in "$source"/SKILL.md "$source"/references/*.md; do
+        installed="$skill/${file#"$source"/}"
+        if [ ! -s "$installed" ] || ! same_output "$installed" "$file" "$WORK/skill.diff"; then
+            fail "$name" "missing or stale $file"; return
+        fi
+    done
+    targets=$(sed -n 's|.*<_ZeroKnownTargets>\(.*\)</_ZeroKnownTargets>.*|\1|p' "$ROOT/sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets")
+    if [ -z "$targets" ]; then fail "$name" "could not read SDK targets"; return; fi
+    for target in $(echo "$targets" | tr ';' ' ') dotnet; do
+        if ! grep -Fq "\`$target\`" "$skill/references/targets.md"; then
+            fail "$name" "missing SDK target $target"; return
+        fi
+    done
+    loader="$dir/agent skills/zero-csharp/SKILL.md"
+    if ! run_in "$dir" skill-help zero skill install --help || [ -e "$dir/--help" ]; then
+        fail "$name" "installer help failed"; return
+    fi
+    if ! run_in "$dir" skill-loader zero skill install "agent skills" ||
+       ! run_in "$dir" skill-again zero skill install "agent skills" ||
+       ! same_output "$loader" "$ROOT/sdk/ZeroCSharp.Check/loader/SKILL.md" "$WORK/loader.diff"; then
+        fail "$name" "loader installation failed"; return
+    fi
+    echo "user skill" > "$loader"
+    code=0; run_in "$dir" skill-existing zero skill install "agent skills" || code=$?
+    if [ "$code" != 2 ] || [ "$(cat "$loader")" != "user skill" ]; then
+        fail "$name" "did not protect an existing skill"; return
+    fi
+    pass "$name"
+}
+
 # Exercise the installed command on ordinary projects, including linked F#
 # sources, conditional Compile items, SDK imports and an excluded C# file.
 test_port_check() {
@@ -5851,29 +5939,62 @@ test_port_check() {
     pass "$name"
 }
 
-# FirstPort.fs prints the C# sample's output. On .NET object scopes leave
-# allocations to the GC, so only the measured byte count can differ.
+# The allocation comparison in port-a-dotnet-program.md uses the same
+# executable twice. Check the lengths via the exit status and both labels
+# via the output, including the absence of the first loop in scoped-only.
+first_port_batches() {
+    local dir=$1 program=$2 label=$3 expected="$WORK/$3-2000.expected"
+    sed 's/^1000 reports/2000 reports/' "$ROOT/tests/expected/FirstPort.txt" > "$expected"
+    (cd "$dir" && "$program" 2000) > "$WORK/$label-2000.out" &&
+        same_output "$WORK/$label-2000.out" "$expected" "$WORK/$label-2000.diff" &&
+        sed '/^2000 reports:/d' "$expected" > "$expected.scoped" &&
+        (cd "$dir" && "$program" 2000 scoped-only) > "$WORK/$label-scoped.out" &&
+        same_output "$WORK/$label-scoped.out" "$expected.scoped" "$WORK/$label-scoped.diff"
+}
+
+# On .NET both loops allocate on the GC heap. An approximate counter can
+# miss a single copy, so require a positive reading before normalizing it.
+first_port_dotnet() {
+    local dir=$1 project=$2
+    local label=first-port-net-$project dll=bin/Debug/net11.0/$project.dll
+    run_in "$dir" "$label" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net || return 1
+    run_in "$dir" "$label-one" "$dll" 1 || return 1
+    grep -qx '1 reports: the heap grew every round' "$LOG" || return 1
+    grep -Eq '^1 reports in a scope: the heap grew [1-9][0-9]*$' "$LOG" || return 1
+    run_in "$dir" "$label-default" "$dll" || return 1
+    grep -Eq '^1000 reports in a scope: the heap grew [1-9][0-9]*$' "$LOG" || return 1
+    sed '/^1000 reports in a scope:/s/[0-9]*$/0/' "$LOG" > "$LOG.normalized"
+    same_output "$LOG.normalized" "$ROOT/tests/expected/FirstPort.txt" "$WORK/$label.diff"
+}
+
 test_first_port() {
-    local name="F# first port" dir
+    local name="first port" dir cs_dir
     can_build "$name" || return
+    dir=$(fixture cstemporary first-port-cs)
+    cp "$ROOT/samples/FirstPort.cs" "$dir/Program.cs"
+    if ! run_in "$dir" first-port-cs build ||
+       ! (cd "$dir" && "$(exe "bin/Debug/$TFM/cstemporary")") > "$WORK/first-port-cs.out" ||
+       ! same_output "$WORK/first-port-cs.out" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port-cs.diff" ||
+       ! first_port_batches "$dir" "$(exe "bin/Debug/$TFM/cstemporary")" first-port-cs; then
+        fail "$name" "C# native build or output"; return
+    fi
+    cs_dir=$dir
     dir=$(fixture fstoplevel first-port)
     cp "$ROOT/samples/FirstPort.fs" "$dir/Program.fs"
     if ! run_in "$dir" first-port build; then fail "$name" "native build failed"; return; fi
     LOG=$WORK/first-port.out
     if ! (cd "$dir" && "$(exe "bin/Debug/$TFM/fstoplevel")") > "$LOG" ||
-       ! same_output "$LOG" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port.diff"; then
+       ! same_output "$LOG" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port.diff" ||
+       ! first_port_batches "$dir" "$(exe "bin/Debug/$TFM/fstoplevel")" first-port; then
         fail "$name" "native output differs"; return
     fi
     if [ "$HOST_OS" = Windows ] || ! has_dotnet_11 ||
        { [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
         pass "$name (native only)"; return
     fi
-    if ! run_in "$dir" first-port-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" ".NET build failed"; return; fi
-    LOG=$WORK/first-port-net.out
-    if ! (cd "$dir" && dotnet bin/Debug/net11.0/fstoplevel.dll) > "$LOG"; then fail "$name" ".NET run failed"; return; fi
-    sed 's/^1000 reports in a scope: the heap grew [0-9][0-9]*/1000 reports in a scope: the heap grew 0/' "$LOG" > "$LOG.normalized"
-    if ! same_output "$LOG.normalized" "$ROOT/tests/expected/FirstPort.txt" "$WORK/first-port-net.diff"; then
-        fail "$name" ".NET output differs"; return
+    if ! first_port_dotnet "$cs_dir" cstemporary ||
+       ! first_port_dotnet "$dir" fstoplevel; then
+        fail "$name" ".NET build, allocation count or output"; return
     fi
     pass "$name (native and .NET)"
 }

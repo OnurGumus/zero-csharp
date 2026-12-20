@@ -19,14 +19,14 @@ prints, and the program's source is below it. Change the arguments or the input 
     <button type="button" data-sample="Llama" data-args="-n 200 -t 0.8 -s 7 -i &quot;The dragon&quot;" data-note="A language model of 260,000 parameters telling a story. Its weights are compiled into the 1.1 MB module. Change the length (-n), the seed (-s) or the start (-i).">Story model</button>
     <button type="button" data-sample="Llama" data-args="-c -s 3" data-stdin="Tom found a tiny robot in the garden.&#10;The robot said hello.&#10;&#10;Then they went home.&#10;" data-note="The same model taking turns: each line of standard input joins the story, and the model continues it. An empty line lets it go on by itself.">Take turns</button>
     <button type="button" data-sample="Quiz" data-stdin="46&#10;seven&#10;5&#10;17&#10;44&#10;&#10;74&#10;" data-note="The tutorial's quiz, answered from standard input: one line per question, and an empty line skips one.">Quiz</button>
-    <button type="button" data-sample="Queries" data-note="Where, Select, GroupBy and friends over arenas, allocating nothing while they run.">Queries</button>
+    <button type="button" data-sample="Queries" data-note="Where, Select and GroupBy with no allocations during the query.">Queries</button>
     <button type="button" data-sample="Records" data-note="Records, anonymous types and the ToString they generate.">Records</button>
     <button type="button" data-sample="Core" data-note="Math, Interlocked, extension members and C# 15 unions.">C# 15</button>
     <button type="button" data-sample="Strings" data-note="Strings without a garbage collector.">Strings</button>
-    <button type="button" data-sample="Collections" data-note="Lists and maps in arenas.">Collections</button>
+    <button type="button" data-sample="Collections" data-note="Lists and maps.">Collections</button>
     <button type="button" data-sample="Casts" data-note="Casts, is, as and type patterns.">Casts</button>
     <button type="button" data-sample="Threads" data-note="Parallel.For. WebAssembly in a page has one thread, so the loop runs on it.">Threads</button>
-    <button type="button" data-sample="Guards" data-args="restore-order" data-note="Restore arena marks out of order. Try throw as the argument too.">Guards</button>
+    <button type="button" data-sample="Guards" data-args="restore-order" data-note="See how a failed memory check stops the program. Try throw as the argument too.">Guards</button>
     <button type="button" data-sample="Tiny" data-note="The smallest program.">Tiny</button>
   </div>
   <p data-sample-note></p>

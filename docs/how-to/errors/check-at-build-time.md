@@ -350,7 +350,7 @@ even without `[NoEscape]`. Two errors stop the build.
 **ZERO037** is a warning. A recognized F# request loop will use ordinary
 caller storage. The handler still reclaims its request, but the caller's
 `let!` continuations can accumulate. Keep only scalar counters and the
-handler in the [request loop](../memory/temporary-scopes.html#await-requests-in-an-f-loop).
+handler in the [request loop](../memory/temporary-async.html#await-requests-in-an-f-loop).
 To reject a fallback in CI, run `dotnet build -warnaserror:ZERO037`.
 Measure the loop too, since indirect calls can go undetected.
 

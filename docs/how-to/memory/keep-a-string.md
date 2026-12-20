@@ -24,9 +24,11 @@ If you only need to check an answer now, read it straight from the buffer.
 If you need the original text later, copy it while it is still there. A quiz
 with 100 answers and three mistakes needs to keep just three strings.
 
-[Try the quiz](../../tutorial/keep-the-mistakes.html) to see how it preserves each mistake.
-Below we'll choose where the copies live, then see how to keep text you read
-and text you format yourself.
+The [quiz tutorial](../../tutorial/keep-the-mistakes.html) saves numbers and
+formats them later. If you need one finished string from a temporary
+calculation, start with [Keep a receipt](temporary-scopes.html#keep-a-receipt).
+This guide uses the repository's alternative quiz implementation, which
+stores formatted lines and controls where those strings live.
 
 ## Decide where the string will live
 

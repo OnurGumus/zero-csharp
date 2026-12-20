@@ -17,20 +17,43 @@ one of your own. You need to know how to write a loop and call a function in C# 
 
 ## The biggest difference
 
-An ordinary .NET program has a garbage collector: memory your program no longer uses is freed
-for you. A native zero-mode program has none. Start with an ordinary `Main`.
-Objects on the default heap live until exit. For repeated work in a Zero SDK
-project, try [one temporary scope per iteration](../how-to/memory/temporary-scopes.html).
-Keep configuration outside the loop and return just the result you need.
+On .NET, the garbage collector reclaims objects you stop using. In native
+Zero, objects on the default heap live until the program exits. That works
+well for a menu loaded once. What about a new list for every order?
 
-Things your program makes once and keeps until the end cost nothing extra. It matters when
-something is made again and again, in a loop. In one test (with SDK 0.17.0), a program that read a million lines with
-`Console.ReadLine()` made a million strings and kept them all: it needed 274 MB. The same task
-written to read each line into one reused buffer needed 1.7 MB.
+**Use a temporary scope for work you repeat.** The list below lasts for
+one call. The count is an ordinary number you can keep.
 
-So the habits to learn are these: reuse a buffer where you can, copy out only what you need to
-keep, and free a whole batch of objects at once when you're done with them (with an
-[arena](../concepts/memory.html)). The tutorial teaches them one step at a time.
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs count -->
+```csharp
+static int CountDishes()
+{
+    using var scope = Temporary.Open();
+    var order = new List<string> { "Soup", "Bread" };
+    return order.Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.fs count -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+let countDishes () =
+    use scope = Temporary.Open()
+    let order = ResizeArray<string>()
+    order.Add("Soup")
+    order.Add("Bread")
+    order.Count
+```
+
+Call this function 1,000 times and add the results. You get 2,000 dishes,
+and Zero can reuse the first list's space on the very next call. The native
+SDK checks the lifetime when you build. [Run the full loop](../how-to/memory/temporary-scopes.html#count-one-order)
+to see where the total goes.
+
+The [quiz tutorial](../tutorial/index.html) shows both ways to keep memory
+use down. Reuse one input buffer for every answer. Open a temporary scope
+when you need a fresh table of scores for a calculation.
 
 Two more things differ: `catch` blocks don't run (a `throw` ends the program, unless
 [`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it), and there is no

@@ -266,14 +266,14 @@
 <pre class="code lang-pane" data-lang="csharp" aria-label="C# example"><code><span class="k">using</span> System;
 <span class="k">using</span> System.Collections.Generic;
 
-<span class="c">// Ordinary .NET code: no arenas, nothing to free.</span>
+<span class="c">// Count the words once and exit.</span>
 <span class="k">var</span> counts = <span class="k">new</span> <span class="t">Dictionary</span>&lt;<span class="k">string</span>, <span class="k">int</span>&gt;();
 <span class="k">foreach</span> (<span class="k">var</span> word <span class="k">in</span> <span class="s">"the cat saw the dog"</span>.Split(<span class="s">' '</span>))
     counts[word] = counts.GetValueOrDefault(word) + <span class="s">1</span>;
 
 <span class="k">foreach</span> (<span class="k">var</span> (word, n) <span class="k">in</span> counts)
     <span class="t">Console</span>.WriteLine(<span class="s">$"</span>{word}<span class="s">: </span>{n}<span class="s">"</span>);</code></pre>
-<pre class="code lang-pane" data-lang="fsharp" aria-label="F# example"><code><span class="c">// Ordinary F#: no arenas, nothing to free.</span>
+<pre class="code lang-pane" data-lang="fsharp" aria-label="F# example"><code><span class="c">// Count the words once and exit.</span>
 <span class="k">type</span> <span class="t">Count</span> = { Word: <span class="t">string</span>; Times: <span class="t">int</span> }
 
 <span class="k">let</span> counts =
@@ -283,7 +283,7 @@
 
 <span class="k">for</span> c <span class="k">in</span> counts <span class="k">do</span>
     printfn <span class="s">$"</span>{c.Word}<span class="s">: </span>{c.Times}<span class="s">"</span></code></pre>
-        <p class="code-caption">Built with <code>dotnet build</code> and run as it is. Memory is freed when the program ends; <a href="concepts/memory.html">a scope</a> frees it sooner.</p>
+        <p class="code-caption">Built with <code>dotnet build</code> and run as it is. This program exits after one report. For repeated work, try a <a href="how-to/memory/temporary-scopes.html">temporary scope</a>.</p>
       </div>
     </section>
 
@@ -398,18 +398,18 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
         <p class="section-intro">Without a runtime, a few things work differently. Each has a page that explains why and what to do instead.</p>
         <ul class="idea-list">
           <li>
-            <h3>Memory is freed all at once</h3>
-            <p>Without a scope, nothing is freed until the program ends, which suits tools and short programs. Put a loop or a request in a scope, and everything it allocated, in your code and in the libraries it calls, is freed when the scope ends.</p>
-            <a href="concepts/memory.html">Memory without a garbage collector</a>
+            <h3>One temporary scope per iteration</h3>
+            <p>Call <code>Temporary.Open()</code> inside a loop. Make a list, keep its count and let Zero reclaim the list. The native SDK checks that the list stays inside the scope.</p>
+            <a href="how-to/memory/temporary-scopes.html">Count 1,000 orders in C# or F#</a>
           </li>
           <li>
             <h3>Text without throwaway strings</h3>
-            <p><code>Out.Line($"...")</code> formats straight into the output buffer, and <code>In.ReadLine</code> reads into a span. Strings that must last go into an arena.</p>
+            <p><code>Out.Line($"...")</code> formats straight into the output buffer, and <code>In.ReadLine</code> reads into a span. Keep just the text you need after the next read.</p>
             <a href="concepts/strings.html">Strings without a garbage collector</a>
           </li>
           <li>
-            <h3>Collections that live in arenas</h3>
-            <p><code>ArenaList</code>, <code>Dict</code>, and their versions for references and string keys, all handles into an arena. .NET's <code>List&lt;T&gt;</code> and <code>Dictionary</code> are there too.</p>
+            <h3>Familiar collections</h3>
+            <p>Use <code>List&lt;T&gt;</code> for the dishes in an order, a queue for waiting tickets and a dictionary for the day’s sales totals.</p>
             <a href="how-to/memory/choose-a-collection.html">Choose a collection</a>
           </li>
           <li>
