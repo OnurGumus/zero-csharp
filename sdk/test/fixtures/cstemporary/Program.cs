@@ -13,7 +13,66 @@ static class Program
 #if OUTER
         public int[]? Saved;
 #endif
+#if CTOR_ARGUMENT || CTOR_ALIAS
+        public Uri? Address;
+#endif
+#if CTOR_LIST
+        public readonly List<int> Numbers = new List<int>();
+#endif
         public int Count = 16;
+    }
+
+    sealed class Endpoint
+    {
+        public readonly Uri Address;
+        public readonly int Port;
+#if CTOR_THIS
+        static Endpoint? s_endpoint;
+#elif CTOR_ALIAS || CTOR_LIST
+        readonly Config _owner;
+#endif
+
+        public Endpoint(Config owner, Uri address)
+        {
+            Address = address;
+            Port = address.Port;
+#if CTOR_THIS
+            s_endpoint = this;
+#elif CTOR_ARGUMENT
+            owner.Address = address;
+#elif CTOR_ALIAS
+            _owner = owner;
+            _owner.Address = address;
+#elif CTOR_LIST
+            _owner = owner;
+            _owner.Numbers.Add(1);
+#elif CTOR_CALL
+            Console.WriteLine(Port);
+#endif
+        }
+    }
+
+#if URI_STRING
+    static string? s_host;
+#endif
+    static int ReadEndpoint(Config owner)
+    {
+        Endpoint endpoint;
+        using (Temporary.Open())
+        {
+            var root = new Uri("https://example.org/", UriKind.Absolute);
+            endpoint = new Endpoint(owner, new Uri(root, "path"));
+#if URI_STRING
+            s_host = endpoint.Address.Host;
+#endif
+#if !URI_LATE
+            return endpoint.Port + endpoint.Address.Host.Length +
+                endpoint.Address.GetComponents(UriComponents.Path, UriFormat.UriEscaped).Length;
+#endif
+        }
+#if URI_LATE
+        return endpoint.Port;
+#endif
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -72,6 +131,7 @@ static class Program
     static int Main()
     {
         var config = new Config();
+        if (ReadEndpoint(config) != 443 + 11 + 4) return 1;
         if (CountDishes() != 2 || CountLunch() != 2) return 1;
         if (Temporary.Run(static () => Receive(8).Length) != 8) return 1;
         if (Temporary.Run(static () => Receive(4)).Length != 4) return 1;

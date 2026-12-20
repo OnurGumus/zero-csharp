@@ -220,24 +220,35 @@ static partial class TemporaryCheck
                 "Use 'use scope = Temporary.Open()' or compile with optimization enabled.");
     }
 
-    // Null means there is no reference from this round in the value.
-    // A string names its allocation or the source local when PDBs exist.
-    static string? Analyze(MethodDefinition method, Op[] body, string?[] args, int depth, int scope)
+    readonly record struct Value(TemporaryOrigin Origin, string? Source)
     {
-        var stack = new Stack<string?>();
-        var locals = new Dictionary<int, string?>();
+        public bool IsAllocation => Origin == TemporaryOrigin.Allocation;
+        public Value Read(bool scalar = false) => new(TemporaryFlow.Read(Origin, scalar), scalar ? null : Source);
+    }
+
+    static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope)
+    {
+        var stack = new Stack<Value>();
+        var locals = new Dictionary<int, Value>();
         // A value read before this iteration writes the slot can be
         // the previous iteration's allocation, even if all loads are
         // textually inside the protected block.
         var readBeforeWrite = new Dictionary<int, Op>();
         foreach (var op in body)
         {
-            string? Pop() => stack.TryPop(out var v) ? v : throw Unknown(method, op, "an unsupported stack shape");
-            string Fresh() => $"allocation at {method.Name} IL_{op.Offset:x4}";
-            void Store(string? source, string target)
+            Value Pop() => stack.TryPop(out var v) ? v : throw Unknown(method, op, "an unsupported stack shape");
+            Value Fresh() => new(TemporaryOrigin.Allocation, $"allocation at {method.Name} IL_{op.Offset:x4}");
+            Value[] Inputs(MethodReference call, bool construct = false)
             {
-                if (source != null)
-                    throw new Refusal(method, op, "ZERO035", $"'{source}' can outlive its temporary scope through {target}. Keep it local or copy it to longer-lived storage.");
+                var inputs = new Value[call.Parameters.Count + (call.HasThis ? 1 : 0)];
+                for (int i = inputs.Length - 1; i >= (construct ? 1 : 0); --i) inputs[i] = Pop();
+                if (construct) inputs[0] = Fresh();
+                return inputs;
+            }
+            void Store(Value value, string target, Value receiver = default)
+            {
+                if (!TemporaryFlow.CanStore(receiver.Origin, value.Origin))
+                    throw new Refusal(method, op, "ZERO035", $"'{value.Source}' can outlive its temporary scope through {target}. Keep it local or copy it to longer-lived storage.");
             }
             int local = Local(op);
             switch (op.OpCode.Code)
@@ -254,7 +265,7 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldnull: case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
-                    stack.Push(null);
+                    stack.Push(default);
                     break;
                 case Code.Ldloc: case Code.Ldloc_S: case Code.Ldloc_0: case Code.Ldloc_1:
                 case Code.Ldloc_2: case Code.Ldloc_3:
@@ -267,10 +278,10 @@ static partial class TemporaryCheck
                 case Code.Stloc_2: case Code.Stloc_3:
                     if (local == scope) throw Unknown(method, op, "scope replacement");
                     var source = Pop();
-                    if (source != null)
+                    if (source.Origin != TemporaryOrigin.Outside)
                     {
                         if (method.DebugInformation.TryGetName(method.Body.Variables[local], out var name))
-                            source = name;
+                            source = source with { Source = name };
                         // The same slot can be read on a back edge. Check both
                         // sides of the region and refuse address-taken aliases.
                         if (scope >= 0)
@@ -280,7 +291,7 @@ static partial class TemporaryCheck
                                     i.OpCode.Name.StartsWith("ldloc") && !body.Contains(i));
                             if (read != null)
                                 throw new Refusal(method, read, "ZERO035",
-                                    $"'{source}' may be used after disposal. Use it before closing the scope.");
+                                    $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                             if (method.Body.Instructions.Any(i => Local(i) == local &&
                                 i.OpCode.Code is Code.Ldloca or Code.Ldloca_S))
                                 throw Unknown(method, op, "an address-taken temporary local");
@@ -291,21 +302,36 @@ static partial class TemporaryCheck
                 case Code.Ldloca: case Code.Ldloca_S:
                     if (local != scope && method.Body.Variables[local].VariableType.FullName != Builder)
                         throw Unknown(method, op, "a local address");
-                    stack.Push(null);
+                    stack.Push(default);
                     break;
                 case Code.Ldfld: case Code.Ldflda:
-                    stack.Push(Pop());
+                    bool scalar = op.OpCode.Code == Code.Ldfld &&
+                        ((FieldReference)op.Operand).FieldType.MetadataType is >= MetadataType.Boolean and <= MetadataType.Double;
+                    stack.Push(Pop().Read(scalar));
                     break;
                 case Code.Dup: stack.Push(stack.Peek()); break;
                 case Code.Pop: Pop(); break;
-                case Code.Newobj when op.Operand is MethodReference ctor && IsList(ctor) &&
-                    (ctor.Parameters.Count == 0 || (ctor.Parameters.Count == 1 &&
-                     ctor.Parameters[0].ParameterType.MetadataType == MetadataType.Int32)):
-                    if (ctor.Parameters.Count == 1) Pop();
-                    stack.Push(Fresh());
+                case Code.Newobj:
+                    var ctor = (MethodReference)op.Operand;
+                    if (!ctor.HasThis || ctor.Name != ".ctor")
+                        throw Unknown(method, op, "a nonstandard constructor");
+                    // newobj consumes only explicit arguments. The implicit
+                    // receiver is fresh even when all arguments came from outside.
+                    var init = Inputs(ctor, construct: true);
+                    if (!KnownConstructor(ctor))
+                    {
+                        if (ctor is not MethodDefinition localCtor || !localCtor.HasBody ||
+                            localCtor.Body.HasExceptionHandlers || depth >= 12 ||
+                            localCtor.DeclaringType.IsValueType || localCtor.DeclaringType.IsExplicitLayout ||
+                            localCtor.DeclaringType.BaseType?.FullName != "System.Object" ||
+                            localCtor.DeclaringType.Methods.Any(m => m.Name is ".cctor" or "Finalize"))
+                            throw Unknown(method, op, ctor.DeclaringType.Name + ".ctor");
+                        Analyze(localCtor, localCtor.Body.Instructions.ToArray(), init, depth + 1, -1);
+                    }
+                    stack.Push(init[0]);
                     break;
                 case Code.Newarr: Pop(); stack.Push(Fresh()); break;
-                case Code.Ldlen: Pop(); stack.Push(null); break;
+                case Code.Ldlen: Pop(); stack.Push(default); break;
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
                 case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 case Code.Castclass: case Code.Isinst: break;
@@ -313,14 +339,16 @@ static partial class TemporaryCheck
                 case Code.And: case Code.Or: case Code.Xor: case Code.Ceq:
                 case Code.Ldelem_Ref:
                     var right = Pop();
-                    stack.Push(Pop() ?? right);
+                    var left = Pop();
+                    stack.Push((left.Origin == TemporaryOrigin.Outside ? right : left).Read());
                     break;
                 case >= Code.Ldelem_I1 and <= Code.Ldelem_R8:
-                    Pop(); Pop(); stack.Push(null);
+                    Pop(); Pop(); stack.Push(default);
                     break;
                 case Code.Stfld: case Code.Stsfld:
-                    Store(Pop(), $"field '{((FieldReference)op.Operand).Name.Split('@')[0]}'");
-                    if (op.OpCode.Code == Code.Stfld) Pop();
+                    var value = Pop();
+                    Store(value, $"field '{((FieldReference)op.Operand).Name.Split('@')[0]}'",
+                        op.OpCode.Code == Code.Stfld ? Pop() : default);
                     break;
                 case >= Code.Stelem_I and <= Code.Stelem_Ref:
                     Store(Pop(), "an array element");
@@ -328,21 +356,25 @@ static partial class TemporaryCheck
                     break;
                 case Code.Call: case Code.Callvirt:
                     var call = (MethodReference)op.Operand;
-                    var inputs = new string?[call.Parameters.Count + (call.HasThis ? 1 : 0)];
-                    for (int i = inputs.Length - 1; i >= 0; --i) inputs[i] = Pop();
-                    string? result;
+                    var inputs = Inputs(call);
+                    Value result;
                     var type = call.DeclaringType.FullName;
-                    if (IsList(call) && call.Name == "get_Count") result = null;
+                    if (call.HasThis && inputs[0].IsAllocation && call.FullName == "System.Void System.Object::.ctor()" &&
+                        call.DeclaringType.Scope.Name is "System.Private.CoreLib" or "System.Runtime")
+                        result = default;
+                    else if (IsUriRead(call))
+                        result = call.ReturnType.MetadataType == MetadataType.String ? Fresh().Read() : default;
+                    else if (IsList(call) && call.Name == "get_Count") result = default;
                     else if (IsList(call) && call.Name == "Add" && inputs.Length == 2)
                     {
                         // A receiver reached through a temporary alias
                         // could still be a list owned by an outer object.
                         Store(inputs[1], "a list element");
-                        if (inputs[0] == null)
+                        if (!inputs[0].IsAllocation)
                             throw Unknown(method, op, "growth of an outer list");
-                        result = null;
+                        result = default;
                     }
-                    else if (IsString(call) && call.Name == "get_Length") result = null;
+                    else if (IsString(call) && call.Name == "get_Length") result = default;
                     else if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String))
                         result = Fresh();
@@ -354,7 +386,7 @@ static partial class TemporaryCheck
                         if (call is GenericInstanceMethod g && !SupportedResult(g.GenericArguments[0]))
                             throw Unknown(method, op, "unverified result type " + g.GenericArguments[0].FullName);
                         // Return wraps the string. Only Finish copies it.
-                        result = call.Name == "Return" ? inputs[^1] : null;
+                        result = call.Name == "Return" ? inputs[^1] : default;
                     }
                     else if (op.OpCode.Code == Code.Call && call is MethodDefinition helper &&
                              helper.HasBody && !helper.Body.HasExceptionHandlers && depth < 12)
@@ -370,7 +402,7 @@ static partial class TemporaryCheck
                     if (call.ReturnType.MetadataType != MetadataType.Void) stack.Push(result);
                     break;
                 case Code.Ret:
-                    string? returned = method.ReturnType.MetadataType == MetadataType.Void ? null : Pop();
+                    Value returned = method.ReturnType.MetadataType == MetadataType.Void ? default : Pop();
                     // A root callback returns through Run, which copies its result.
                     return returned;
                 default:
@@ -380,8 +412,29 @@ static partial class TemporaryCheck
         }
         if (stack.Count != 0 || scope < 0)
             throw Unknown(method, method.Body.Instructions.Last(), "an incomplete body");
-        return null;
+        return default;
     }
+
+    static bool KnownConstructor(MethodReference ctor) =>
+        IsList(ctor) && (ctor.Parameters.Count == 0 || (ctor.Parameters.Count == 1 &&
+            ctor.Parameters[0].ParameterType.MetadataType == MetadataType.Int32)) ||
+        ctor.DeclaringType.Scope.Name == "System.Private.CoreLib" && ctor.FullName is
+            "System.Void System.Uri::.ctor(System.String)" or
+            "System.Void System.Uri::.ctor(System.String,System.UriKind)" or
+            "System.Void System.Uri::.ctor(System.Uri,System.String)" or
+            "System.Void System.Uri::.ctor(System.Uri,System.Uri)";
+
+    // These zerocore members only read the URI. Even an older URI can
+    // produce a new string here. Never infer that the result is lasting.
+    static bool IsUriRead(MethodReference call) =>
+        call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&
+        call.DeclaringType.FullName == "System.Uri" && call.HasThis &&
+        (call.Parameters.Count == 0 && call.Name is
+            "get_OriginalString" or "get_IsAbsoluteUri" or "get_Scheme" or "get_Host" or
+            "get_HostNameType" or "get_IsLoopback" or "get_DnsSafeHost" or "get_UserInfo" or
+            "get_Port" or "get_IsDefaultPort" or "get_Authority" or "get_AbsolutePath" or
+            "get_Query" or "get_Fragment" or "get_PathAndQuery" or "get_AbsoluteUri" ||
+         call.FullName == "System.String System.Uri::GetComponents(System.UriComponents,System.UriFormat)");
 
     static bool IsString(MethodReference call) =>
         call.DeclaringType.FullName == "System.String" &&

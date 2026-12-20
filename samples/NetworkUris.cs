@@ -6,7 +6,8 @@ public static class Program
 {
     public static int Main()
     {
-        // The SDK cannot verify Uri constructors inside Temporary.Open().
+        // The groups branch and open nested scopes, which Temporary.Open()
+        // cannot check as a single straight-line body.
         // Reuse one explicit arena so the cases also fit on the R4.
         var scratch = Arena.Create();
         int status = CheckGroups(scratch);

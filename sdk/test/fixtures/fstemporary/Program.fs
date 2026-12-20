@@ -65,8 +65,14 @@ let fill n =
     }
 #endif
 
+let readPort (text: string) =
+    use scope = Temporary.Open()
+    let uri = Uri(text)
+    uri.Port
+
 [<EntryPoint>]
 let main _ =
+    let port = readPort "https://example.org/"
     let config = [| 16 |]
 #if !LEXICAL
     let dishes = countDishes ()
@@ -89,4 +95,4 @@ let main _ =
     // The GC target can allocate and collect these arrays normally.
     let stable = true
 #endif
-    if stable && examplesOk && countLunch () = 2 && warm = 16 && total = 16000 then 0 else 1
+    if port = 443 && stable && examplesOk && countLunch () = 2 && warm = 16 && total = 16000 then 0 else 1

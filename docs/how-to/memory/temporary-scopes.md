@@ -247,6 +247,17 @@ Measure the actual request loop before relying on bounded memory.
 The native Zero SDK checks compiled code during the build. It follows
 simple operations and direct local helpers. It requires no proof attributes.
 
+In a synchronous scope you can construct a `System.Uri` and return its
+`Port`. Use strings such as `uri.Host` or the result of `GetComponents`
+inside the scope. Even an older URI can produce a new string when you
+read a property.
+
+The checker also follows simple class constructors in the same assembly.
+A new object can keep the URI in a field for the rest of the round.
+If the constructor saves `this` in a static field, the object could
+outlive the round. The same risk applies if it writes the URI into an
+older object, even when it reaches that object through its own field.
+
 | Error | Example | Change |
 |---|---|---|
 | `ZERO035` | A helper saves the list in a static field, or the caller reads the list after disposal. | Keep the list local and save the count instead. |

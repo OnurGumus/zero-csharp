@@ -4446,7 +4446,8 @@ test_temporary() {
             if grep -q 'ZERO007' "$LOG"; then
                 fail "$name" "$project unexpectedly requires a safety annotation"; return
             fi
-            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER; do
+            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER \
+                CTOR_THIS CTOR_ARGUMENT CTOR_ALIAS CTOR_LIST CTOR_CALL URI_STRING URI_LATE; do
                 [ "$project" = cstemporary ] || [ "$case" = LEAK ] || [ "$case" = LATE ] || [ "$case" = OPAQUE ] || continue
                 local native=false
                 case "$case" in
@@ -4455,7 +4456,12 @@ test_temporary() {
                     NATIVE_LEAK) native=true; expect='ZERO035: .*s_cache' ;;
                     UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
                     LEAK) expect='ZERO035: .*cells.*s_cache' ;;
-                    LATE|CARRY) expect='ZERO035: .*after disposal' ;;
+                    CTOR_THIS) expect='ZERO035: .*s_endpoint' ;;
+                    CTOR_ARGUMENT|CTOR_ALIAS) expect='ZERO035: .*Address' ;;
+                    CTOR_LIST) expect='ZERO036: .*growth of an outer list' ;;
+                    CTOR_CALL) expect='ZERO036: .*Console.WriteLine' ;;
+                    URI_STRING) expect='ZERO035: .*s_host' ;;
+                    LATE|CARRY|URI_LATE) expect='ZERO035: .*after disposal' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;

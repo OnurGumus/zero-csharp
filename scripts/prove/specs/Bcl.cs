@@ -1,8 +1,24 @@
 using System;
 using System.Numerics;
+using ZeroBitcode;
 
 static class BclSpecs
 {
+    [Prove, NoAlloc]
+    static bool TemporaryFieldLifetime(int kind, bool scalar)
+    {
+        // Include unknown origins so a new kind must opt in to ownership.
+        var owner = (TemporaryOrigin)kind;
+        var read = TemporaryFlow.Read(owner, scalar);
+        bool local = owner == TemporaryOrigin.Allocation;
+        bool mayEscape = !scalar && owner != TemporaryOrigin.Outside;
+        return TemporaryFlow.CanStore(owner, TemporaryOrigin.Allocation) == local &&
+            TemporaryFlow.CanStore(owner, TemporaryOrigin.Alias) == local &&
+            TemporaryFlow.CanStore(owner, TemporaryOrigin.Outside) &&
+            TemporaryFlow.CanStore(TemporaryOrigin.Outside, read) == !mayEscape &&
+            !TemporaryFlow.CanStore(read, TemporaryOrigin.Allocation);
+    }
+
     [Prove, NoAlloc]
     static bool UriComponentPort(int mask, int port, bool isDefault)
     {
