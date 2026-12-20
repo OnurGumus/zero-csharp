@@ -494,6 +494,10 @@
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedEntry>$(ZeroFSharpEntrySource)</_ZeroGuardedEntry>
       <_ZeroGuardedOptions Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroGuardedOptions>
+      <!-- Vectorize the same F# assembly the native link would otherwise
+           consume, including any checked temporary loop transformations. -->
+      <_ZeroGuardedInput>@(IntermediateAssembly)</_ZeroGuardedInput>
+      <_ZeroGuardedInput Condition="'$(ZeroLanguage)' == 'FSharp'">@(_ZeroFSharpProgram)</_ZeroGuardedInput>
       <!-- Match the tool's input path, which can use a custom TargetName. -->
       <_ZeroGuardedAssembly>@(IntermediateAssembly->'%(Filename)')</_ZeroGuardedAssembly>
       <_ZeroGuardedFile>@(IntermediateAssembly->'%(Filename)%(Extension)')</_ZeroGuardedFile>
@@ -507,7 +511,7 @@
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroGuardedIlArgs)' != ''" File="$(_ZeroLoopDir)il.args" Overwrite="true" Lines="$(_ZeroGuardedIlArgs)" />
     <Exec Condition="'$(_ZeroGuardedLoops)' == 'true'" IgnoreStandardErrorWarningFormat="true"
-          Command="$(_ZeroBitcode) native-loops $(ZeroTarget) &quot;@(IntermediateAssembly)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroGuardedOptions)" />
+          Command="$(_ZeroBitcode) native-loops $(ZeroTarget) &quot;$(_ZeroGuardedInput)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroGuardedOptions)" />
     <ItemGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedArg Include="@(_ZeroArg)" Exclude="@(_ZeroGuardedSource)" />
     </ItemGroup>

@@ -4261,6 +4261,30 @@ test_temporary_dotnet() {
     pass "$name"
 }
 
+# The guarded array-loop pass emits another IL copy. Its input must
+# already contain the checked F# loop even when the array is unrelated.
+test_temporary_vector() {
+    local name="F# temporary loops with native array vectorization" dir target action obj
+    can_build "$name" || return
+    if ! command -v clang >/dev/null; then skip "$name" "needs clang"; return; fi
+    target=linux-arm64
+    action=build
+    case "$HOST_RID" in
+        linux-*|win-*) target=$HOST_RID; action=run ;;
+    esac
+    dir=$(fixture wasmloops temporary-vector)
+    cp scripts/nbody-autovec/Kernel.fs "$dir/"
+    cp sdk/test/fixtures/fstemporaryasync/Vectorized.fs "$dir/Program.fs"
+    obj="$dir/obj/Release/$TFM/$target/loops"
+    if ! run_in "$dir" temporary-vector "$action" -c Release -p:ZeroTarget="$target" ||
+       ! grep -q 'vectorized ' "$LOG" ||
+       ! grep -aq ForTemporary "$obj/wasmloops.dll" ||
+       grep -q 'ZERO037:' "$LOG"; then
+        fail "$name" "the final assembly must contain both transformations"; return
+    fi
+    pass "$name"
+}
+
 test_temporary_async() {
     local name="async temporary lifetimes" project dir opt level guard mode case program
     can_build "$name" || return
@@ -5009,7 +5033,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_async temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_async temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database
