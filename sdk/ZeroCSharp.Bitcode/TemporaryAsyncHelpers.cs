@@ -23,9 +23,9 @@ static partial class TemporaryCheck
         readonly HashSet<MethodDefinition> active = [];
         readonly HashSet<MethodDefinition> verified = [];
 
-        public void Check(MethodDefinition step, Op call, MethodDefinition helper)
+        public void Check(MethodDefinition step, Op call, MethodDefinition helper, FieldDefinition? builder)
         {
-            if (!CSharpAwait(step, call) && !FSharpBind(step, call))
+            if (builder == null ? !FSharpBind(step, call) : !CSharpAwait(step, call, builder))
                 throw Unknown(step, call, $"a call to {helper.Name} without a direct await or F# binding");
             if (verified.Contains(helper)) return;
             if (active.Count >= 32 || !active.Add(helper))
@@ -75,7 +75,7 @@ static partial class TemporaryCheck
     // GetAwaiter alone does not wait. On the fast path Roslyn reads the
     // result. On the pending path it saves and registers this same awaiter
     // with the current state machine before leaving MoveNext.
-    static bool CSharpAwait(MethodDefinition step, Op call)
+    static bool CSharpAwait(MethodDefinition step, Op call, FieldDefinition builder)
     {
         if (step.Name != "MoveNext" ||
             call.Next is not { OpCode.Code: Code.Callvirt, Operand: MethodReference { Name: "GetAwaiter" } get } ||
@@ -129,7 +129,9 @@ static partial class TemporaryCheck
             op = op.Next;
             if (!Take(Code.Ldarg_0)) return false;
         }
-        if (!Take(Code.Ldflda) || !Address(op)) return false;
+        // On first suspension a struct machine is copied. Registering
+        // through another builder would leave the factory's task pending.
+        if (op?.Operand != builder || !Take(Code.Ldflda) || !Address(op)) return false;
         op = op.Next;
         if (self < 0)
         {
@@ -139,7 +141,7 @@ static partial class TemporaryCheck
         if (op?.Operand is not GenericInstanceMethod { Name: "AwaitUnsafeOnCompleted" } register ||
             register.GenericArguments is not [var awaiter, var machine] || machine != step.DeclaringType ||
             !IntTaskType(awaiter, TaskAwaiter) ||
-            !IntTaskType(register.DeclaringType, "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1") ||
+            !IntTaskType(register.DeclaringType, AsyncBuilder) ||
             !Take(Code.Call)) return false;
         Take(Code.Nop);
         // Leave may branch to SetResult or execute a finally on the

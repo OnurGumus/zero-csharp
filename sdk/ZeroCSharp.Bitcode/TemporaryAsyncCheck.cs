@@ -72,6 +72,8 @@ static partial class TemporaryCheck
         return step;
     }
 
+    const string AsyncBuilder = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1";
+
     static void CheckFactory(MethodDefinition body, bool group, int depth, AsyncHelpers helpers)
     {
         var il = body.Body.Instructions.Where(i => i.OpCode.Code is not (Code.Nop or Code.Tail)).ToArray();
@@ -83,7 +85,10 @@ static partial class TemporaryCheck
             var step = MachineStep(body, il[0], type);
             // The attribute alone need not describe the code that runs.
             // Match the builder and the exact machine passed to Start.
-            bool started = false;
+            FieldDefinition? builder = null;
+            bool started = false, returned = false;
+            bool UsesBuilder(Op? op) => builder != null && op?.OpCode.Code == Code.Ldflda &&
+                op.Operand == builder;
             foreach (var op in il)
             {
                 if (op.OpCode.Code is Code.Ldloc_0 or Code.Stloc_0 or Code.Ldloca_S or
@@ -94,12 +99,24 @@ static partial class TemporaryCheck
                     ctor.DeclaringType == type && ctor.IsConstructor)
                     continue;
                 if (op.OpCode.Code == Code.Call && op.Operand is MethodReference call &&
-                    call.DeclaringType.Scope.Name == "BflatLib" &&
-                    call.DeclaringType.GetElementType().FullName == "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1")
+                    IntTaskType(call.DeclaringType, AsyncBuilder))
                 {
-                    if (call.Name is "Create" or "get_Task") continue;
+                    if (builder == null && call.Name == "Create" && op.Next is
+                        { OpCode.Code: Code.Stfld, Operand: FieldDefinition { IsStatic: false } created } &&
+                        created.DeclaringType == type && IntTaskType(created.FieldType, AsyncBuilder))
+                    {
+                        builder = created;
+                        continue;
+                    }
+                    if (started && call.Name == "get_Task" && UsesBuilder(op.Previous) &&
+                        op == il[^2] && il[^1].OpCode.Code == Code.Ret)
+                    {
+                        returned = true;
+                        continue;
+                    }
                     if (!started && call is GenericInstanceMethod { Name: "Start" } start &&
-                        start.GenericArguments[0] == type)
+                        start.GenericArguments is [var targetType] && targetType == type &&
+                        op.Previous?.OpCode.Code == Code.Ldloca_S && UsesBuilder(op.Previous.Previous))
                     {
                         started = true;
                         continue;
@@ -107,8 +124,8 @@ static partial class TemporaryCheck
                 }
                 throw Unknown(body, op, "a nonstandard async method builder");
             }
-            if (!started) throw Unknown(body, il[0], "a missing state machine");
-            CheckStep(step, group, false, [], helpers: helpers);
+            if (!returned) throw Unknown(body, il[0], "a nonstandard async method builder");
+            CheckStep(step, group, false, [], helpers: helpers, builder: builder);
             return;
         }
         // Unoptimized fsc can emit a static forwarding Invoke.
@@ -138,7 +155,7 @@ static partial class TemporaryCheck
     // Caller loops can update scalar cells but cannot publish references.
     // An additional task expression could be ignored and outlive either.
     static void CheckStep(MethodDefinition step, bool group, bool factory, HashSet<MethodDefinition> seen,
-        bool loop = false, AsyncHelpers? helpers = null)
+        bool loop = false, AsyncHelpers? helpers = null, FieldDefinition? builder = null)
     {
         if (!seen.Add(step)) return;
         if (loop && (!step.DeclaringType.IsSealed || step.DeclaringType.Fields.Any(f => !f.IsStatic && !LoopCapture(f.FieldType))))
@@ -195,7 +212,7 @@ static partial class TemporaryCheck
                     if (helpers != null && op.OpCode.Code == Code.Call && call is MethodDefinition local &&
                         IsAsyncHelper(local))
                     {
-                        helpers.Check(step, op, local);
+                        helpers.Check(step, op, local, builder);
                         continue;
                     }
                     if (!loop && IsList(call) && ((GenericInstanceType)call.DeclaringType).GenericArguments[0].MetadataType == MetadataType.Int32 &&
@@ -209,7 +226,7 @@ static partial class TemporaryCheck
                         ("System.Threading.Tasks.Task", "Yield") or
                         ("System.Runtime.CompilerServices.YieldAwaitable", "GetAwaiter") or
                         ("System.Runtime.CompilerServices.YieldAwaitable/YieldAwaiter", "get_IsCompleted" or "GetResult") or
-                        ("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1", "AwaitUnsafeOnCompleted" or "SetException" or "SetResult"))
+                        (AsyncBuilder, "AwaitUnsafeOnCompleted" or "SetException" or "SetResult"))
                         continue;
                     if (type.Scope.Name == "BflatLib" && (type.FullName, call.Name) is
                         ("System.Threading.CancellationToken", "ThrowIfCancellationRequested" or "get_IsCancellationRequested") or

@@ -4343,18 +4343,21 @@ test_temporary_async() {
                 LOG=$WORK/$project-$opt-alter.log
                 if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
                     --exec "$dir/EarlyCompletion.fsx" "$dir/obj/Debug/$TFM/$project.dll" \
-                    "$dir/early.dll" "$dir/resume.dll" "$dir/awaiter.dll" > "$LOG" 2>&1; then
+                    "$dir/early.dll" "$dir/resume.dll" "$dir/awaiter.dll" "$dir/builder.dll" \
+                    "$dir/factory.dll" > "$LOG" 2>&1; then
                     fail "$name" "altering state machine with Optimize=$opt"; return
                 fi
-                for case in early resume awaiter; do
+                local reason
+                for case in early resume awaiter builder factory; do
+                    reason="Suspended without a direct await"
+                    if [ "$case" = factory ]; then reason="nonstandard async method builder"; fi
                     LOG=$WORK/$project-$opt-$case.log
                     if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
                         "$dir/$case.dll" > "$LOG" 2>&1 ||
-                        ! grep -q 'ZERO036: .*Suspended without a direct await' "$LOG"; then
+                        ! grep -q "ZERO036: .*$reason" "$LOG"; then
                         fail "$name" "missed altered $case path with Optimize=$opt"; return
                     fi
                 done
-                local reason
                 for case in MACHINE_CTOR MACHINE_STEP; do
                     reason="state machine constructor"
                     if [ "$case" = MACHINE_STEP ]; then reason="IAsyncStateMachine.MoveNext"; fi

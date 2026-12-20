@@ -50,3 +50,23 @@ let other = FieldDefinition("other", FieldAttributes.Private, saved.FieldType)
 machine.Fields.Add(other)
 restore.Operand <- other
 program.Write(fsi.CommandLineArgs.[4])
+
+// The builder used on first suspension must own the task returned
+// to the caller. Change one end at a time.
+restore.Operand <- saved
+machine.Fields.Remove(other) |> ignore
+let address = register.Previous.Previous.Previous
+if address.OpCode.Code <> Code.Ldflda then failwith "expected builder address"
+let builder = address.Operand :?> FieldDefinition
+let second = FieldDefinition("second", builder.Attributes, builder.FieldType)
+machine.Fields.Add(second)
+address.Operand <- second
+program.Write(fsi.CommandLineArgs.[5])
+
+address.Operand <- builder
+let factory = machine.DeclaringType.Methods |> Seq.find (fun m -> m.Name = "JoinAsync")
+let returned = factory.Body.Instructions |> Seq.last |> fun op -> op.Previous.Previous
+if returned.OpCode.Code <> Code.Ldflda || returned.Operand <> builder then
+    failwith "expected builder before get_Task"
+returned.Operand <- second
+program.Write(fsi.CommandLineArgs.[6])
