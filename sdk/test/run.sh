@@ -4276,8 +4276,10 @@ test_temporary_vector() {
     cp scripts/nbody-autovec/Kernel.fs "$dir/"
     cp sdk/test/fixtures/fstemporaryasync/Vectorized.fs "$dir/Program.fs"
     obj="$dir/obj/Release/$TFM/$target/loops"
+    # dotnet run can suppress build messages. Check the native import
+    # and the checked F# call in the same assembly passed to the linker.
     if ! run_in "$dir" temporary-vector "$action" -c Release -p:ZeroTarget="$target" ||
-       ! grep -q 'vectorized ' "$LOG" ||
+       ! grep -aq zero_simd_ "$obj/wasmloops.dll" ||
        ! grep -aq ForTemporary "$obj/wasmloops.dll" ||
        grep -q 'ZERO037:' "$LOG"; then
         fail "$name" "the final assembly must contain both transformations"; return
