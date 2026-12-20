@@ -486,7 +486,13 @@
       <_ZeroTemporaryInput Condition="'$(_ZeroReflectionEnabled)' == 'true'">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
       <_ZeroTemporaryInput Condition="'$(_ZeroTemporaryInput)' == ''">@(IntermediateAssembly)</_ZeroTemporaryInput>
     </PropertyGroup>
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroTemporaryInput)&quot; @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <!-- Keep referenced projects' paths out of the shell, as in ZeroTemporaryCheck. -->
+    <WriteLinesToFile File="$(ZeroNativeArgsFile).check-temporary" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="&quot;$(_ZeroTemporaryInput)&quot;;@(ZeroLibraryReference->'&quot;%(FullPath)&quot;')" />
+    <ItemGroup>
+      <FileWrites Include="$(ZeroNativeArgsFile).check-temporary" />
+    </ItemGroup>
+    <Exec Command="$(_ZeroBitcode) check-temporary &quot;@$(ZeroNativeArgsFile).check-temporary&quot;" />
     <!-- The arguments as a response file: cmd.exe (Exec on Windows) stops at
          8191 characters, which a project's full source paths can pass. -->
     <!-- bflat can resolve local calls before linking on Linux and Windows. Use
@@ -2354,7 +2360,14 @@
       <_ZeroTemporaryDotnet>$(DOTNET_HOST_PATH)</_ZeroTemporaryDotnet>
       <_ZeroTemporaryDotnet Condition="'$(_ZeroTemporaryDotnet)' == ''">dotnet</_ZeroTemporaryDotnet>
     </PropertyGroup>
-    <Exec Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot; check-temporary &quot;@(IntermediateAssembly->'%(FullPath)')&quot;" />
+    <!-- A full assembly path can include shell syntax such as a literal
+         dollar sign and parentheses in a parent directory. -->
+    <WriteLinesToFile File="$(IntermediateOutputPath)zero-temporary.rsp" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="@(IntermediateAssembly->'&quot;%(FullPath)&quot;')" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-temporary.rsp" />
+    </ItemGroup>
+    <Exec Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot; check-temporary &quot;@$(IntermediateOutputPath)zero-temporary.rsp&quot;" />
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
