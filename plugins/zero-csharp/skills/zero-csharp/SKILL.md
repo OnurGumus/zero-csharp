@@ -84,6 +84,8 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
 - **Use one checked temporary scope per synchronous round** when the project's
   Zero SDK supports it. Put `using var scope = Temporary.Open();` inside a C#
   loop or helper. In F# use `temporary { ... }` or `use scope = Temporary.Open()`.
+  Use the lexical `use` form when optimization is off. The native SDK refuses
+  a retained builder closure with ZERO036 because it can allocate before Open.
   No `unsafe` or `[<Safety>]` is needed for those forms in a checked SDK build.
   Take a count before disposal. The F# builder copies out a returned string.
   A lexical `using` or `use` never copies a result automatically. Keep references

@@ -609,8 +609,10 @@ costs most on the C64.
 Start with [`temporary { ... }`](../memory/temporary-scopes.html)
 for a short calculation. Return a count or a string. The builder copies a
 string result out. A lexical `use scope = Temporary.Open()` leaves copying
-to you. In native SDK builds neither form needs `[<Safety>]`. The checker
-can still refuse a helper or a closure it cannot follow.
+to you. In native SDK builds neither form needs `[<Safety>]`. If the compiler leaves a separate body closure, the SDK refuses it with
+`ZERO036` because it can allocate before the scope opens. Use the
+[lexical form](../memory/temporary-scopes.html#f-with-optimization-off)
+when optimization is off.
 
 If you already own an arena or need a custom lifetime, use the explicit
 builder below. Its result rule still leaves you responsible for stores.

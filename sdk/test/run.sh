@@ -4247,6 +4247,9 @@ test_temporary_dotnet() {
     if ! run_in "$dir" temporary-dotnet build -f net11.0 -p:Optimize=false -p:DefineConstants=OPAQUE; then
         fail "$name" "the .NET inner build failed"; return
     fi
+    if ! dotnet "$dir/bin/Debug/net11.0/fstemporary.dll" > /dev/null; then
+        fail "$name" "the .NET inner build failed to run"; return
+    fi
     pass "$name"
 }
 
@@ -4256,7 +4259,16 @@ test_temporary() {
     for project in cstemporary fstemporary; do
         dir=$(fixture "$project")
         for opt in true false; do
-            if ! run_in "$dir" "$project-$opt" build --no-incremental -p:Optimize=$opt; then
+            local constants=CHECK_HEAP
+            if [ "$project" = fstemporary ] && [ "$opt" = false ]; then
+                # The closure would be allocated before Run opens its scope.
+                if run_in "$dir" "$project-retained" build --no-incremental -p:Optimize=false -p:ZeroBuildsNative=false ||
+                   ! grep -q 'ZERO036: .*not inlined.*Temporary.Open' "$LOG"; then
+                    fail "$name" "expected a lexical scope suggestion for the retained F# closure"; return
+                fi
+                constants=LEXICAL
+            fi
+            if ! run_in "$dir" "$project-$opt" build --no-incremental -p:Optimize=$opt -p:DefineConstants="$constants"; then
                 fail "$name" "$project failed to build with Optimize=$opt"; return
             fi
             exe=$(exe "$dir/bin/Debug/$TFM/$project")

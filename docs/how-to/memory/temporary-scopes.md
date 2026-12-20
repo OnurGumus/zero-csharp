@@ -63,6 +63,27 @@ before the loop keeps every order until the loop ends. In F#, `temporary`
 closes when the expression finishes. Both examples return `2` and need
 neither a C# `unsafe` block nor an F# `[<Safety>]` annotation.
 
+## F# with optimization off
+
+The native SDK defaults to optimization on. If the compiler keeps the
+builder body as a separate function object, that object can be created
+before the scope opens. In a loop you would keep paying for one closure
+per iteration. The SDK rejects this form with `ZERO036`.
+
+Use an F# `use` binding for the same lifetime in either compiler mode.
+This version can count the cells and release the array on every call.
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-lexical -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let round n =
+    use scope = Temporary.Open()
+    let cells: int[] = Array.zeroCreate n
+    cells.Length
+```
+
+This form cannot automatically copy a returned string. Return a number
+or do the string work in the caller.
+
 ## Decide what can leave
 
 | What the caller needs | What to do |

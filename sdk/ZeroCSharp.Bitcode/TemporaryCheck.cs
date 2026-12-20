@@ -151,6 +151,13 @@ static class TemporaryCheck
         if (body == null || !body.HasBody || body.Body.HasExceptionHandlers)
             throw Unknown(method, at, "an unresolved " + call.DeclaringType.Name + ".Run callback");
         Analyze(body, body.Body.Instructions.ToArray(), [], 0, -1);
+        // Diagnose a store or unsupported call at its source first. Even
+        // a safe body can retain one heap closure per round when fsc
+        // leaves Delay/Run in the IL. The closure precedes Run's Open.
+        if (call.DeclaringType.FullName == Builder)
+            throw new Refusal(method, at, "ZERO036",
+                "the F# temporary body was not inlined and can allocate a closure before the scope opens. " +
+                "Use 'use scope = Temporary.Open()' or compile with optimization enabled.");
     }
 
     // Null means there is no reference from this round in the value.
