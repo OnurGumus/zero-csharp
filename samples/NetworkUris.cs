@@ -6,8 +6,8 @@ public static class Program
 {
     public static int Main()
     {
-        // The groups branch and open nested scopes, which Temporary.Open()
-        // cannot check as a single straight-line body.
+        // The groups use nested scopes and UriBuilder, which the SDK
+        // cannot yet verify inside Temporary.Open().
         // Reuse one explicit arena so the cases also fit on the R4.
         var scratch = Arena.Create();
         int status = CheckGroups(scratch);

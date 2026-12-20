@@ -83,6 +83,56 @@ let round n =
 This form cannot automatically copy a returned string. Return a number
 or do the string work in the caller.
 
+## Loop over one temporary array
+
+Count the distinct digits in an array. For `[1, 2, 1, 0]` the result
+is `3`. An input outside the range 0 through 9 ends the scan with `-1`.
+Open one scope around the loop because every iteration needs the same
+array of flags. Only the count or error code leaves the scope.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-loop -->
+```csharp
+static int CountDigits(int[] digits)
+{
+    using var scope = Temporary.Open();
+    var seen = new bool[10];
+    int count = 0;
+    for (int i = 0; i < digits.Length; i++)
+    {
+        int digit = digits[i];
+        if (digit < 0 || digit > 9) return -1;
+        if (seen[digit]) continue;
+        seen[digit] = true;
+        count++;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-loop -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countDigits (digits: int[]) =
+    use scope = Temporary.Open()
+    let seen: bool[] = Array.zeroCreate 10
+    let mutable count = 0
+    let mutable i = 0
+    while i < digits.Length && count >= 0 do
+        let digit = digits.[i]
+        if digit < 0 || digit > 9 then count <- -1
+        elif not seen.[digit] then
+            seen.[digit] <- true
+            count <- count + 1
+        i <- i + 1
+    count
+```
+
+The scope closes even on an early return. If you allocate a new array on every
+iteration instead, opening the scope outside the loop keeps **all** of
+those arrays until the loop ends. Put the scope inside the loop when
+each iteration can release its own work.
+
 ## Decide what can leave
 
 | What the caller needs | What to do |
@@ -263,10 +313,16 @@ older object, even when it reaches that object through its own field.
 | `ZERO035` | A helper saves the list in a static field, or the caller reads the list after disposal. | Keep the list local and save the count instead. |
 | `ZERO036` | The checker cannot establish what a call does. Even `Console.WriteLine(order.Count)` inside the scope can fail because the call could allocate and retain an object. | Return the count and print it outside. For more complex work, review the lifetime in an [explicit object scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope). |
 
-The second error means the lifetime is unresolved. The SDK handles
-straight-line code. A branch inside a scope can cause ZERO036 even when
-a separate `NoEscape` proof succeeds. A manual arena makes
-you responsible for checking every use, including on the first call when
+The synchronous checker follows both sides of a branch and checks
+loop iterations until the possible lifetimes stop changing. For example,
+if a variable starts with an older array and receives a temporary array
+at the end of the loop, saving it to a static field on the next iteration
+can trigger `ZERO035`. The checker considers both paths even if the inputs
+you normally use take only one of them.
+
+`ZERO036` means the lifetime is unresolved. Nested exception handlers and
+calls with unknown effects can still cause it. A manual arena makes you
+responsible for checking every use, including on the first call when
 a helper may populate a cache. [Measure the loop](test-memory-usage.html)
 and [check for stale references](catch-arena-mistakes.html).
 

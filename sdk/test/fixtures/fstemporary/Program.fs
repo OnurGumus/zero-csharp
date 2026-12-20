@@ -65,6 +65,29 @@ let fill n =
     }
 #endif
 
+[<NoEscape>]
+// docs:temporary-loop
+let countDigits (digits: int[]) =
+    use scope = Temporary.Open()
+    let seen: bool[] = Array.zeroCreate 10
+    let mutable count = 0
+    let mutable i = 0
+    while i < digits.Length && count >= 0 do
+        let digit = digits.[i]
+        if digit < 0 || digit > 9 then count <- -1
+        elif not seen.[digit] then
+            seen.[digit] <- true
+            count <- count + 1
+        i <- i + 1
+    count
+// docs:end
+
+#if BRANCH_LEAK
+let choose (outside: int[]) n =
+    use scope = Temporary.Open()
+    s_cache <- if n > 0 then outside else Array.zeroCreate 2
+#endif
+
 let readPort (text: string) =
     use scope = Temporary.Open()
     let uri = Uri(text)
@@ -72,6 +95,9 @@ let readPort (text: string) =
 
 [<EntryPoint>]
 let main _ =
+    let valid =
+        countDigits [||] = 0 && countDigits [|1; 2; 1; 0|] = 3 &&
+        countDigits [|9; 10|] = -1 && countDigits [|-1|] = -1
     let port = readPort "https://example.org/"
     let config = [| 16 |]
 #if !LEXICAL
@@ -95,4 +121,4 @@ let main _ =
     // The GC target can allocate and collect these arrays normally.
     let stable = true
 #endif
-    if port = 443 && stable && examplesOk && countLunch () = 2 && warm = 16 && total = 16000 then 0 else 1
+    if valid && port = 443 && stable && examplesOk && countLunch () = 2 && warm = 16 && total = 16000 then 0 else 1

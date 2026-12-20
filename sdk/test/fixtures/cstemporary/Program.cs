@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 
 static class Program
 {
-#if LEAK || (NATIVE_LEAK && BFLAT)
+#if LEAK || (NATIVE_LEAK && BFLAT) || BRANCH_LEAK || LOOP_LEAK
     static int[]? s_cache;
 #endif
     sealed class Config
@@ -83,6 +83,74 @@ static class Program
     static void Remember(int[] value) => s_cache = value;
 
 #endif
+    [NoEscape]
+    // docs:temporary-loop
+    static int CountDigits(int[] digits)
+    {
+        using var scope = Temporary.Open();
+        var seen = new bool[10];
+        int count = 0;
+        for (int i = 0; i < digits.Length; i++)
+        {
+            int digit = digits[i];
+            if (digit < 0 || digit > 9) return -1;
+            if (seen[digit]) continue;
+            seen[digit] = true;
+            count++;
+        }
+        return count;
+    }
+    // docs:end
+
+    static int SizeFor(int n)
+    {
+        using var scope = Temporary.Open();
+        int[] cells;
+        switch (n % 10)
+        {
+            case 0: cells = Receive(8); break;
+            case 1: cells = Receive(4); break;
+            case 2: cells = Receive(2); break;
+            case 3: cells = Receive(1); break;
+            case 4: cells = Receive(0); break;
+            default: return -1;
+        }
+        return cells.Length;
+    }
+
+#if BRANCH_LEAK || LOOP_LEAK || EARLY_LEAK
+    static int[] Choose(int[] outside, int n)
+    {
+        using var scope = Temporary.Open();
+#if BRANCH_LEAK
+        s_cache = n > 0 ? outside : Receive(2);
+#elif LOOP_LEAK
+        var current = outside;
+        for (int i = 0; i < n; i++)
+        {
+            // Only the second iteration can publish a temporary.
+            s_cache = current;
+            current = Receive(2);
+        }
+#elif EARLY_LEAK
+        if (n < 0) return Receive(1);
+#endif
+        return outside;
+    }
+#elif MIXED_OWNER
+    static List<int> Select(List<int> outside, int n)
+    {
+        if (n > 0) return new List<int>();
+        return outside;
+    }
+
+    static void Append(List<int> outside, int n)
+    {
+        using var scope = Temporary.Open();
+        Select(outside, n).Add(1);
+    }
+#endif
+
     // docs:temporary
     static int CountDishes()
     {
@@ -131,6 +199,9 @@ static class Program
     static int Main()
     {
         var config = new Config();
+        if (SizeFor(1) != 4 || SizeFor(9) != -1) return 1;
+        if (CountDigits([]) != 0 || CountDigits([1, 2, 1, 0]) != 3 ||
+            CountDigits([9, 10]) != -1 || CountDigits([-1]) != -1) return 1;
         if (ReadEndpoint(config) != 443 + 11 + 4) return 1;
         if (CountDishes() != 2 || CountLunch() != 2) return 1;
         if (Temporary.Run(static () => Receive(8).Length) != 8) return 1;

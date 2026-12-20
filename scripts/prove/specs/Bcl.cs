@@ -5,6 +5,24 @@ using ZeroBitcode;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool TemporaryBranchLifetime(int first, int second, int third)
+    {
+        var a = (TemporaryOrigin)first;
+        var b = (TemporaryOrigin)second;
+        var c = (TemporaryOrigin)third;
+        var merged = TemporaryFlow.Join(a, b);
+        // Either path may execute. A store must be safe on both paths.
+        return TemporaryFlow.CanStore(merged, c) ==
+                (TemporaryFlow.CanStore(a, c) && TemporaryFlow.CanStore(b, c)) &&
+            TemporaryFlow.CanStore(c, merged) ==
+                (TemporaryFlow.CanStore(c, a) && TemporaryFlow.CanStore(c, b)) &&
+            TemporaryFlow.Join(a, a) == a &&
+            merged == TemporaryFlow.Join(b, a) &&
+            TemporaryFlow.Join(merged, c) == TemporaryFlow.Join(a, TemporaryFlow.Join(b, c)) &&
+            TemporaryFlow.Join(merged, a) == merged;
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryFieldLifetime(int kind, bool scalar)
     {
         // Include unknown origins so a new kind must opt in to ownership.
