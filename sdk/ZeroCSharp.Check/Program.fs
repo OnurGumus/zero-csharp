@@ -190,14 +190,41 @@ let check path framework temp =
     printfn "\nSource check only. Build and run on the native target to check behavior and memory."
     if diagnostics.IsEmpty && review.IsEmpty && project.Dependencies.IsEmpty then 0 else 1
 
-let usage = "Usage: dotnet zero check <project.csproj|project.fsproj> [--framework <tfm>]"
+let skillDirectory () =
+    let dir = Path.Combine(AppContext.BaseDirectory, "skills", "zero-csharp")
+    if not (File.Exists(Path.Combine(dir, "SKILL.md"))) then
+        failwith $"Missing Zero C# skill in {dir}."
+    dir
+
+// Agent discovery needs a stable file. Only the loader lives outside the tool.
+let installSkill (skills: string) =
+    skillDirectory () |> ignore
+    let dir = Path.Combine(Path.GetFullPath skills, "zero-csharp")
+    let source = Path.Combine(AppContext.BaseDirectory, "loader", "SKILL.md")
+    let target = Path.Combine(dir, "SKILL.md")
+    Directory.CreateDirectory dir |> ignore
+    if File.Exists target then
+        if File.ReadAllText target <> File.ReadAllText source then
+            failwith $"A different skill already exists at {target}. Left it unchanged."
+    else
+        File.Copy(source, target, overwrite = false)
+    printfn "%s" target
+
+let usage = """Usage: dotnet zero check <project.csproj|project.fsproj> [--framework <tfm>]
+       dotnet zero skill                            Print the bundled skill directory
+       dotnet zero skill install <skills-directory> Install a loader that follows tool updates"""
 
 [<EntryPoint>]
 let main args =
     try
         match args with
         | [| "--version" |] -> printfn "%s" version; 0
-        | [| "--help" |] | [| "check"; "--help" |] -> printfn "%s" usage; 0
+        | [| "--help" |] | [| "check"; "--help" |]
+        | [| "skill"; "--help" |] | [| "skill"; "install"; "--help" |] -> printfn "%s" usage; 0
+        | [| "skill" |] -> printfn "%s" (skillDirectory ()); 0
+        | [| "skill"; "install"; skills |] when not (skills.StartsWith("-", StringComparison.Ordinal)) ->
+            installSkill skills
+            0
         | [| "check"; path |] | [| "check"; path; "--framework"; _ |] ->
             let framework = if args.Length = 4 then args[3] else ""
             if not (Regex.IsMatch(framework, "^[A-Za-z0-9.-]*$")) then failwith "Invalid target framework."
@@ -206,5 +233,6 @@ let main args =
             finally temp.Delete(true)
         | _ -> eprintfn "%s" usage; 2
     with e ->
-        eprintfn "Zero check failed. %s" e.Message
+        let command = if Array.tryHead args = Some "skill" then "skill" else "check"
+        eprintfn "Zero %s failed. %s" command e.Message
         2

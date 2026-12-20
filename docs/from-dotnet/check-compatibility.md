@@ -24,6 +24,9 @@ newer, as the zero SDK does.
 dotnet tool install --global ZeroCSharp.Check
 ```
 
+To use the bundled skill with Codex or Claude Code, see
+[Follow tool updates](../how-to/write-with-claude-code.html#follow-tool-updates).
+
 The tool's version is the version of `ZeroCSharp.Sdk` it checks against. The first check
 downloads that SDK package and, for C#, the compiler package it uses. NuGet caches them.
 

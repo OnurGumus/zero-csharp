@@ -143,5 +143,5 @@ For banked memory, try the [Commander X16](retro/build-for-cx16.html).
 
 ## Tools
 
-- [Write programs with Claude Code](write-with-claude-code.html): a plugin that teaches an AI
-  assistant the rules of zero mode, the targets' commands and which page to read first.
+- [Write programs with Codex or Claude Code](write-with-claude-code.html)
+  and keep the Zero skill up to date with the .NET tool.
