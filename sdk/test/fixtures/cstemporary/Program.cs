@@ -1,6 +1,7 @@
 #nullable enable
 using System.Collections.Generic;
 using System;
+using System.Text;
 using System.Runtime.CompilerServices;
 
 static class Program
@@ -102,6 +103,92 @@ static class Program
     }
     // docs:end
 
+    // docs:temporary-builders
+    static int RequestLength()
+    {
+        using var scope = Temporary.Open();
+        var counts = new Dictionary<string, int>();
+        counts.Add("n", 1);
+        counts["n"]++;
+        if (!counts.TryGetValue("n", out int n)) return -1;
+        var text = new StringBuilder().Append("n=").Append(n);
+        var url = new UriBuilder("https", "example.org");
+        url.Path = "/a";
+        url.Query = text.ToString();
+        return url.Uri.PathAndQuery.Length;
+    }
+    // docs:end
+
+    static int Labels()
+    {
+        using var scope = Temporary.Open();
+        var text = new StringBuilder(8);
+        text.Append('a', 2).AppendLine("bc").Replace('a', 'x');
+        var labels = new Dictionary<int, string>(1);
+        if (!labels.TryAdd(1, text.ToString())) return -1;
+        if (!labels.TryGetValue(1, out var label)) return -1;
+        var url = new UriBuilder(new Uri("https://example.org"));
+        url.Port = 8080;
+        url.Fragment = text.Clear().Append("id").ToString();
+        if (!labels.ContainsKey(1) || url.Uri.Port != 8080) return -1;
+        return labels[1].Length + label.Length + url.Fragment.Length;
+    }
+
+#if DICT_LEAK || LOOKUP_LEAK || TEXT_LEAK || URI_LEAK
+    static string? s_text;
+#endif
+#if LOOKUP_LATE
+    static string? LateLookup()
+    {
+        string? value;
+        using (Temporary.Open())
+        {
+            var d = new Dictionary<int, string>();
+            d.Add(1, new StringBuilder("a").ToString());
+            d.TryGetValue(1, out value);
+        }
+        return value;
+    }
+#endif
+#if DICT_LEAK || LOOKUP_LEAK || TEXT_LEAK || URI_LEAK || DICT_ALIAS || TEXT_OUTER || URI_OUTER || DICT_OUTER || CUSTOM_KEY || OBJECT_APPEND || CUSTOM_COMPARER || URI_CACHE
+    static void Reject(StringBuilder oldText, UriBuilder oldUri,
+        Dictionary<string, int> oldCounts, object item, IEqualityComparer<int> comparer)
+    {
+        using var scope = Temporary.Open();
+#if DICT_LEAK
+        var d = new Dictionary<int, string>();
+        d.Add(1, new StringBuilder("a").ToString());
+        s_text = d[1];
+#elif LOOKUP_LEAK
+        var d = new Dictionary<int, string>();
+        d.Add(1, new StringBuilder("a").ToString());
+        if (d.TryGetValue(1, out var value)) s_text = value;
+#elif TEXT_LEAK
+        s_text = new StringBuilder().Append("hello").ToString();
+#elif URI_LEAK
+        s_text = new UriBuilder("https://example.org").Uri.Host;
+#elif DICT_ALIAS
+        var d = new Dictionary<int, StringBuilder>();
+        d.Add(1, oldText);
+        d[1].Append("!");
+#elif TEXT_OUTER
+        oldText.Append("!");
+#elif URI_OUTER
+        oldUri.Query = new StringBuilder("n=1").ToString();
+#elif DICT_OUTER
+        oldCounts.Add("n", 1);
+#elif CUSTOM_COMPARER
+        _ = new Dictionary<int, int>(comparer);
+#elif URI_CACHE
+        _ = oldUri.Uri;
+#elif CUSTOM_KEY
+        _ = new Dictionary<object, int>();
+#elif OBJECT_APPEND
+        new StringBuilder().Append(item);
+#endif
+    }
+#endif
+
     static int SizeFor(int n)
     {
         using var scope = Temporary.Open();
@@ -199,6 +286,7 @@ static class Program
     static int Main()
     {
         var config = new Config();
+        if (RequestLength() != 6 || Labels() != 13) return 1;
         if (SizeFor(1) != 4 || SizeFor(9) != -1) return 1;
         if (CountDigits([]) != 0 || CountDigits([1, 2, 1, 0]) != 3 ||
             CountDigits([9, 10]) != -1 || CountDigits([-1]) != -1) return 1;

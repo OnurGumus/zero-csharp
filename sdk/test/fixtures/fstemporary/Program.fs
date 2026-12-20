@@ -1,5 +1,7 @@
 module Program
 open System
+open System.Collections.Generic
+open System.Text
 open System.Runtime.CompilerServices
 let mutable s_cache : int[] = [||]
 #if LEXICAL
@@ -88,6 +90,29 @@ let choose (outside: int[]) n =
     s_cache <- if n > 0 then outside else Array.zeroCreate 2
 #endif
 
+// docs:temporary-builders
+let requestLength () =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    counts.Add("n", 1)
+    counts.["n"] <- counts.["n"] + 1
+    let mutable n = 0
+    if not (counts.TryGetValue("n", &n)) then -1
+    else
+        let text = StringBuilder().Append("n=").Append(n)
+        let url = UriBuilder("https", "example.org")
+        url.Path <- "/a"
+        url.Query <- text.ToString()
+        url.Uri.PathAndQuery.Length
+// docs:end
+
+#if TEXT_LEAK
+let mutable s_text = ""
+let retain () =
+    use scope = Temporary.Open()
+    s_text <- StringBuilder().Append("hello").ToString()
+#endif
+
 let readPort (text: string) =
     use scope = Temporary.Open()
     let uri = Uri(text)
@@ -96,6 +121,7 @@ let readPort (text: string) =
 [<EntryPoint>]
 let main _ =
     let valid =
+        requestLength () = 6 &&
         countDigits [||] = 0 && countDigits [|1; 2; 1; 0|] = 3 &&
         countDigits [|9; 10|] = -1 && countDigits [|-1|] = -1
     let port = readPort "https://example.org/"

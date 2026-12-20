@@ -133,6 +133,67 @@ iteration instead, opening the scope outside the loop keeps **all** of
 those arrays until the loop ends. Put the scope inside the loop when
 each iteration can release its own work.
 
+## Build a query and keep its length
+
+Suppose a request needs a count in its query string. Build the dictionary,
+the query and the URI inside the scope. The path and query `/a?n=2` have
+six characters. The caller can use that length after the scope closes.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-builders -->
+```csharp
+static int RequestLength()
+{
+    using var scope = Temporary.Open();
+    var counts = new Dictionary<string, int>();
+    counts.Add("n", 1);
+    counts["n"]++;
+    if (!counts.TryGetValue("n", out int n)) return -1;
+    var text = new StringBuilder().Append("n=").Append(n);
+    var url = new UriBuilder("https", "example.org");
+    url.Path = "/a";
+    url.Query = text.ToString();
+    return url.Uri.PathAndQuery.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-builders -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let requestLength () =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    counts.Add("n", 1)
+    counts.["n"] <- counts.["n"] + 1
+    let mutable n = 0
+    if not (counts.TryGetValue("n", &n)) then -1
+    else
+        let text = StringBuilder().Append("n=").Append(n)
+        let url = UriBuilder("https", "example.org")
+        url.Path <- "/a"
+        url.Query <- text.ToString()
+        url.Uri.PathAndQuery.Length
+```
+
+The synchronous checker recognizes these operations on objects made in
+the scope.
+
+- Use a `Dictionary` with string or primitive numeric, character or Boolean
+  keys and the default comparer. You can add, update, look up and remove
+  entries. For `TryGetValue`, pass a local as the output. Treat a reference
+  read from the dictionary as temporary, even if you think it came from
+  outside the scope.
+- Chain `StringBuilder` calls with strings, characters and primitive values.
+  The object overload of `Append` can run user code through `ToString()`,
+  so the checker rejects it.
+- Set `UriBuilder` properties and read `Uri` inside the scope. Reading
+  `Uri` can cache a new object on the builder. Use a builder created in
+  the scope for this step.
+
+The checker rejects a mutation if the receiver might belong to the
+caller. For example, putting an older builder in a new dictionary and
+reading it back does not make the builder safe to grow in this scope.
+
 ## Decide what can leave
 
 | What the caller needs | What to do |

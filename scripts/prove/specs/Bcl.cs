@@ -5,6 +5,27 @@ using ZeroBitcode;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
+    {
+        var a = (TemporaryOrigin)first;
+        var b = (TemporaryOrigin)second;
+        var x = (TemporaryReceiver)left;
+        var y = (TemporaryReceiver)right;
+        var required = (TemporaryReceiver)expected;
+        var origin = TemporaryFlow.Join(a, b);
+        var receiver = TemporaryFlow.JoinReceiver(x, y);
+        bool allowed = TemporaryFlow.CanUse(origin, receiver, required);
+        bool known = required == TemporaryReceiver.Dictionary ||
+            required == TemporaryReceiver.StringBuilder || required == TemporaryReceiver.UriBuilder;
+        // Both paths must allocate exactly the supported type. An element
+        // read from it may refer to an older object even if its type matches.
+        return allowed == (known && a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation &&
+                x == required && y == required) &&
+            !TemporaryFlow.CanUse(TemporaryFlow.Read(origin, false), receiver, required) &&
+            (!allowed || !TemporaryFlow.CanStore(TemporaryOrigin.Outside, TemporaryFlow.Read(origin, false)));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryBranchLifetime(int first, int second, int third)
     {
         var a = (TemporaryOrigin)first;

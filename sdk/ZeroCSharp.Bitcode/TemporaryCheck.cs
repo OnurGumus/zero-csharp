@@ -222,12 +222,15 @@ static partial class TemporaryCheck
                 "Use 'use scope = Temporary.Open()' or compile with optimization enabled.");
     }
 
-    readonly record struct Value(TemporaryOrigin Origin, string? Source)
+    readonly record struct Value(TemporaryOrigin Origin, string? Source,
+        TemporaryReceiver Receiver = TemporaryReceiver.Unknown)
     {
         public bool IsAllocation => Origin == TemporaryOrigin.Allocation;
+        public bool Is(TemporaryReceiver type) => TemporaryFlow.CanUse(Origin, Receiver, type);
         public Value Read(bool scalar = false) => new(TemporaryFlow.Read(Origin, scalar), scalar ? null : Source);
         public Value Join(Value other) =>
-            new(TemporaryFlow.Join(Origin, other.Origin), Source ?? other.Source);
+            new(TemporaryFlow.Join(Origin, other.Origin), Source ?? other.Source,
+                TemporaryFlow.JoinReceiver(Receiver, other.Receiver));
     }
 
     readonly record struct Slot(Value Value, bool Written);
@@ -272,6 +275,14 @@ static partial class TemporaryCheck
             if (i.Operand is Op target) targets.Add(target);
             if (i.Operand is Op[] cases) targets.UnionWith(cases);
         }
+
+        // Only accept a direct out local. Consume both instructions as
+        // one operation so the address cannot be copied or passed on.
+        bool DictionaryOutput(Op address) =>
+            address.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
+            region.Contains(address) && address.Next is { } call && region.Contains(call) &&
+            !targets.Contains(call) && call.OpCode.Code is Code.Call or Code.Callvirt &&
+            call.Operand is MethodReference m && IsDictionaryLookup(m);
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
@@ -323,6 +334,28 @@ static partial class TemporaryCheck
                     throw new Refusal(method, op, "ZERO035", $"'{value.Source}' can outlive its temporary scope through {target}. Keep it local or copy it to longer-lived storage.");
             }
             int local = Local(op);
+            void Assign(Value source)
+            {
+                if (local == scope) throw Unknown(method, op, "scope replacement");
+                if (source.Origin != TemporaryOrigin.Outside)
+                {
+                    if (method.DebugInformation.TryGetName(method.Body.Variables[local], out var name))
+                        source = source with { Source = name };
+                    // Check outside uses and address aliases once per slot.
+                    if (scope >= 0 && temporaryWrites.TryAdd(local, source.Source))
+                    {
+                        var read = method.Body.Instructions.FirstOrDefault(i => Local(i) == local &&
+                            i.OpCode.Name.StartsWith("ldloc") && !region.Contains(i));
+                        if (read != null)
+                            throw new Refusal(method, read, "ZERO035",
+                                $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
+                        if (method.Body.Instructions.Any(i => Local(i) == local &&
+                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i)))
+                            throw Unknown(method, op, "an address-taken temporary local");
+                    }
+                }
+                frame.Locals[local] = new Slot(source, true);
+            }
             switch (op.OpCode.Code)
             {
                 case Code.Nop: case Code.Tail: break;
@@ -365,28 +398,20 @@ static partial class TemporaryCheck
                     break;
                 case Code.Stloc: case Code.Stloc_S: case Code.Stloc_0: case Code.Stloc_1:
                 case Code.Stloc_2: case Code.Stloc_3:
-                    if (local == scope) throw Unknown(method, op, "scope replacement");
-                    var source = Pop();
-                    if (source.Origin != TemporaryOrigin.Outside)
-                    {
-                        if (method.DebugInformation.TryGetName(method.Body.Variables[local], out var name))
-                            source = source with { Source = name };
-                        // Check outside uses and address aliases once per slot.
-                        if (scope >= 0 && temporaryWrites.TryAdd(local, source.Source))
-                        {
-                            var read = method.Body.Instructions.FirstOrDefault(i => Local(i) == local &&
-                                i.OpCode.Name.StartsWith("ldloc") && !region.Contains(i));
-                            if (read != null)
-                                throw new Refusal(method, read, "ZERO035",
-                                    $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
-                            if (method.Body.Instructions.Any(i => Local(i) == local &&
-                                i.OpCode.Code is Code.Ldloca or Code.Ldloca_S))
-                                throw Unknown(method, op, "an address-taken temporary local");
-                        }
-                    }
-                    frame.Locals[local] = new Slot(source, true);
+                    Assign(Pop());
                     break;
                 case Code.Ldloca: case Code.Ldloca_S:
+                    if (DictionaryOutput(op))
+                    {
+                        Pop(); // key
+                        var dictionary = Pop();
+                        if (!dictionary.Is(TemporaryReceiver.Dictionary))
+                            throw Unknown(method, op, "lookup on an unverified dictionary");
+                        Assign(DictionaryValue((MethodReference)op.Next.Operand, dictionary));
+                        stack.Add(default); // found
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (local != scope && method.Body.Variables[local].VariableType.FullName != Builder)
                         throw Unknown(method, op, "a local address");
                     stack.Add(default);
@@ -409,7 +434,10 @@ static partial class TemporaryCheck
                     // newobj consumes only explicit arguments. The implicit
                     // receiver is fresh even when all arguments came from outside.
                     var init = Inputs(ctor, construct: true);
-                    if (!KnownConstructor(ctor))
+                    var receiver = CollectionConstructor(ctor);
+                    if (receiver != TemporaryReceiver.Unknown)
+                        init[0] = init[0] with { Receiver = receiver };
+                    else if (!KnownConstructor(ctor))
                     {
                         if (ctor is not MethodDefinition localCtor || !localCtor.HasBody ||
                             localCtor.Body.HasExceptionHandlers || depth >= 12 ||
@@ -452,7 +480,9 @@ static partial class TemporaryCheck
                     var inputs = Inputs(call);
                     Value result;
                     var type = call.DeclaringType.FullName;
-                    if (call.HasThis && inputs[0].IsAllocation && call.FullName == "System.Void System.Object::.ctor()" &&
+                    if (call.HasThis && TryCollectionCall(call, inputs[0], out var collectionResult))
+                        result = collectionResult;
+                    else if (call.HasThis && inputs[0].IsAllocation && call.FullName == "System.Void System.Object::.ctor()" &&
                         call.DeclaringType.Scope.Name is "System.Private.CoreLib" or "System.Runtime")
                         result = default;
                     else if (IsUriRead(call))

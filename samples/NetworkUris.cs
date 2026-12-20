@@ -6,7 +6,7 @@ public static class Program
 {
     public static int Main()
     {
-        // The groups use nested scopes and UriBuilder, which the SDK
+        // The groups use nested scopes and Catch.Run callbacks, which the SDK
         // cannot yet verify inside Temporary.Open().
         // Reuse one explicit arena so the cases also fit on the R4.
         var scratch = Arena.Create();
