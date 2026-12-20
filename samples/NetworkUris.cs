@@ -92,6 +92,14 @@ public static class Program
     static bool RelativePaths()
     {
         var origin = new Uri("https://h/a/b/file?q#old");
+        if (!Uri.TryCreate(origin, "https:next", out var next) ||
+            next.AbsoluteUri != "https://h/a/b/next" ||
+            new Uri(origin, "HTTPS:../next").AbsoluteUri != "https://h/a/next" ||
+            new Uri(origin, "https:/next").AbsoluteUri != "https://h/next" ||
+            new Uri(origin, "https:?p").AbsoluteUri != "https://h/a/b/?p" ||
+            new Uri(origin, "https:").AbsoluteUri != origin.AbsoluteUri ||
+            new Uri(origin, "https://other").Host != "other" ||
+            Uri.TryCreate(origin, "http:next", out _)) return false;
         var target = new Uri("https://h/a/c%2Fd x?z#f");
         var path = origin.MakeRelativeUri(target);
         if (path.IsAbsoluteUri || path.OriginalString != "../c%2Fd%20x?z#f" ||
@@ -146,6 +154,10 @@ public static class Program
 
     static bool Builder()
     {
+        if (new UriBuilder("example.com/path?next=https://other.test").Uri.AbsoluteUri !=
+            "http://example.com/path?next=https://other.test" ||
+            new UriBuilder("example.com/#https://other.test").Host != "example.com" ||
+            new UriBuilder("https://example.com").Scheme != "https") return false;
         if (new UriBuilder(scheme: "ws", host: "::1", portNumber: 81).Host != "[::1]" ||
             new UriBuilder(scheme: "http", host: "host", port: 80, pathValue: "x").Path != "x")
             return false;

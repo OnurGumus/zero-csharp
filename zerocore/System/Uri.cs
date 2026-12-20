@@ -77,9 +77,9 @@ public partial class Uri : IEquatable<Uri>
         result = null;
         if (relativeUri == null) return false;
         relativeUri = relativeUri.Trim();
-        if (HasScheme(relativeUri)) return TryCreate(relativeUri, UriKind.Absolute, out result);
-        return baseUri != null && baseUri.IsAbsoluteUri &&
-            TryCreate(Resolve(baseUri, relativeUri), UriKind.Absolute, out result);
+        if (baseUri == null || !baseUri.IsAbsoluteUri)
+            return TryCreate(relativeUri, UriKind.Absolute, out result);
+        return TryCreate(Resolve(baseUri, relativeUri), UriKind.Absolute, out result);
     }
 
     private static int DefaultPort(string scheme) => scheme switch
@@ -93,22 +93,37 @@ public partial class Uri : IEquatable<Uri>
             if (!char.IsAsciiLetterOrDigit(c) && c != '+' && c != '-' && c != '.') return false;
         return true;
     }
-    private static bool HasScheme(string text)
+    internal static int SchemeEnd(string text)
     {
         int colon = text.IndexOf(':');
-        return colon > 0 && CheckSchemeName(text.Substring(0, colon));
+        return colon > 0 && CheckSchemeName(text.Substring(0, colon)) ? colon : -1;
     }
+    internal static bool HasAuthority(string text, int colon) =>
+        colon >= 0 && colon <= text.Length - 3 && text[colon + 1] == '/' && text[colon + 2] == '/';
+
     private static string Resolve(Uri baseUri, string relative)
     {
         ArgumentNullException.ThrowIfNull(baseUri);
         baseUri.Absolute();
         relative = relative.Trim();
-        if (HasScheme(relative)) return relative;
+        int colon = SchemeEnd(relative);
+        if (colon >= 0)
+        {
+            // With the same scheme but no authority, .NET resolves the
+            // remainder against the base directory, even for a bare query.
+            if (HasAuthority(relative, colon) ||
+                !relative.Substring(0, colon).Equals(baseUri.Scheme, StringComparison.OrdinalIgnoreCase))
+                return relative;
+            relative = relative.Substring(colon + 1);
+        }
+        else
+        {
+            if (relative.StartsWith("//", StringComparison.Ordinal)) return baseUri.Scheme + ":" + relative;
+            if (relative.StartsWith("?", StringComparison.Ordinal)) return baseUri.Origin + baseUri.AbsolutePath + relative;
+            if (relative.StartsWith("#", StringComparison.Ordinal)) return baseUri.Origin + baseUri.PathAndQuery + relative;
+        }
         if (relative.Length == 0) return baseUri.AbsoluteUri;
-        if (relative.StartsWith("//", StringComparison.Ordinal)) return baseUri.Scheme + ":" + relative;
-        if (relative[0] == '/') return baseUri.Origin + relative;
-        if (relative[0] == '?') return baseUri.Origin + baseUri.AbsolutePath + relative;
-        if (relative[0] == '#') return baseUri.Origin + baseUri.PathAndQuery + relative;
+        if (relative[0] == '/' || relative[0] == '\\') return baseUri.Origin + "/" + relative.Substring(1);
         string path = baseUri.AbsolutePath;
         return baseUri.Origin + path.Substring(0, path.LastIndexOf('/') + 1) + relative;
     }
@@ -117,10 +132,9 @@ public partial class Uri : IEquatable<Uri>
     {
         if ((uint)kind > 2) throw new ArgumentException("Invalid URI kind.");
         string text = OriginalString.Trim();
-        if (!HasScheme(text)) return kind != UriKind.Absolute;
-        int colon = text.IndexOf(':');
-        if (kind == UriKind.Relative || colon + 3 > text.Length ||
-            text[colon + 1] != '/' || text[colon + 2] != '/') return false;
+        int colon = SchemeEnd(text);
+        if (colon < 0) return kind != UriKind.Absolute;
+        if (kind == UriKind.Relative || !HasAuthority(text, colon)) return false;
         _scheme = text.Substring(0, colon).ToLowerInvariant();
         EscapeMode mode = CanonicalMode(text);
         int start = colon + 3, end = start;
@@ -341,7 +355,10 @@ public class UriBuilder : IHasCollectionHome
     public UriBuilder(string uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        Load(new Uri(uri.IndexOf("://", StringComparison.Ordinal) < 0 ? "http://" + uri : uri));
+        uri = uri.Trim();
+        // A URL embedded in the path, query or fragment is not the scheme.
+        bool absolute = Uri.HasAuthority(uri, Uri.SchemeEnd(uri));
+        Load(new Uri(absolute ? uri : "http://" + uri));
     }
     public UriBuilder(Uri uri)
     {
