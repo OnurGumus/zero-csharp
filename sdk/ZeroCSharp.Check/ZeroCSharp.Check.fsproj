@@ -8,7 +8,7 @@
     <ToolCommandName>dotnet-zero</ToolCommandName>
     <Version>$(ZeroSdkVersion)</Version>
     <Authors>Zero C# contributors</Authors>
-    <Description>Check a C# or F# .NET project for porting to zero mode.</Description>
+    <Description>Check a C# or F# project for porting to zero mode and use the bundled Zero C# agent skill.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/from-dotnet/</PackageProjectUrl>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -18,6 +18,10 @@
     <Compile Include="Review.fs" />
     <Compile Include="Program.fs" />
     <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../plugins/zero-csharp/skills/zero-csharp/**/*.md"
+          Link="skills/zero-csharp/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="loader/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageReference Include="FSharp.Compiler.Service" Version="43.14.102" />
     <PackageReference Update="FSharp.Core" Version="11.0.102" />

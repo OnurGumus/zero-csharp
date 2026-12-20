@@ -5084,7 +5084,7 @@ ALL_TESTS=(temporary temporary_async temporary_vector temporary_friend temporary
     native_array_loops mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    port_check first_port
+    zero_skill port_check first_port
     tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
@@ -5769,6 +5769,49 @@ test_extended_layout_dotnet() {
     LOG=$WORK/extended-layout-dotnet.txt
     if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/extended-layout.dll); then fail "$name" "the program failed"; return; fi
     if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4\n0\n8')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
+    pass "$name"
+}
+
+# Use a real tool install under a path with spaces. A copied, versioned tool
+# directory in the agent's skill would break on the next dotnet tool update.
+test_zero_skill() {
+    local name="dotnet zero skill" dir skill source file installed target loader code targets
+    dir=$(fixture portcheck "zero skill")
+    if ! run_in "$dir" skill-install tool install ZeroCSharp.Check --version "$VERSION" --source "$(native_path "$FEED")" --tool-path installed; then
+        fail "$name" "tool install failed"; return
+    fi
+    local PATH="$dir/installed:$PATH"
+    if ! run_in "$dir" skill-path zero skill; then fail "$name" "lookup failed"; return; fi
+    skill=$(tr -d '\r' < "$LOG")
+    if [ "$HOST_OS" = Windows ]; then skill=$(cygpath -u "$skill"); fi
+    source=$ROOT/plugins/zero-csharp/skills/zero-csharp
+    for file in "$source"/SKILL.md "$source"/references/*.md; do
+        installed="$skill/${file#"$source"/}"
+        if [ ! -s "$installed" ] || ! same_output "$installed" "$file" "$WORK/skill.diff"; then
+            fail "$name" "missing or stale $file"; return
+        fi
+    done
+    targets=$(sed -n 's|.*<_ZeroKnownTargets>\(.*\)</_ZeroKnownTargets>.*|\1|p' "$ROOT/sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets")
+    if [ -z "$targets" ]; then fail "$name" "could not read SDK targets"; return; fi
+    for target in $(echo "$targets" | tr ';' ' ') dotnet; do
+        if ! grep -Fq "\`$target\`" "$skill/references/targets.md"; then
+            fail "$name" "missing SDK target $target"; return
+        fi
+    done
+    loader="$dir/agent skills/zero-csharp/SKILL.md"
+    if ! run_in "$dir" skill-help zero skill install --help || [ -e "$dir/--help" ]; then
+        fail "$name" "installer help failed"; return
+    fi
+    if ! run_in "$dir" skill-loader zero skill install "agent skills" ||
+       ! run_in "$dir" skill-again zero skill install "agent skills" ||
+       ! same_output "$loader" "$ROOT/sdk/ZeroCSharp.Check/loader/SKILL.md" "$WORK/loader.diff"; then
+        fail "$name" "loader installation failed"; return
+    fi
+    echo "user skill" > "$loader"
+    code=0; run_in "$dir" skill-existing zero skill install "agent skills" || code=$?
+    if [ "$code" != 2 ] || [ "$(cat "$loader")" != "user skill" ]; then
+        fail "$name" "did not protect an existing skill"; return
+    fi
     pass "$name"
 }
 
