@@ -6,11 +6,20 @@ using System.IO.Pipelines;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace System.Net.Http;
 
 public enum HttpCompletionOption { ResponseContentRead, ResponseHeadersRead }
+
+// Capture the budget before scheduling so time queued behind other work counts.
+internal readonly struct RequestDeadline(int timeout)
+{
+    readonly long _start = OperatingSystem.IsWasi() ? 0 : Clock.Monotonic;
+    internal int Remaining => OperatingSystem.IsWasi() ? timeout :
+        HttpTimeout.RemainingMilliseconds(timeout, (Clock.Monotonic - _start) / 1_000_000);
+}
 
 public sealed class HttpClient : IDisposable
 {
@@ -55,7 +64,7 @@ public sealed class HttpClient : IDisposable
     {
         if (OperatingSystem.IsWasi())
         {
-            response = SendCore(request, null);
+            response = SendCore(request, null, Deadline(), default);
             error = response == null ? FetchError : null;
             return response != null;
         }
@@ -64,22 +73,40 @@ public sealed class HttpClient : IDisposable
         return failure == null;
     }
 
-    public HttpResponseMessage Send(HttpRequestMessage request) =>
-        SendCore(request, null) ?? throw new HttpRequestException(FetchError);
+    RequestDeadline Deadline() => new((int)_timeout.TotalMilliseconds);
 
-    public HttpResponseMessage Send(HttpRequestMessage request, HttpCompletionOption completionOption)
+    // Keep the streaming implementation out of clients that only buffer.
+    StreamLease Lease(HttpCompletionOption completionOption)
     {
-        if (completionOption == HttpCompletionOption.ResponseContentRead) return Send(request);
+        if (completionOption == HttpCompletionOption.ResponseContentRead) return null;
         if (completionOption != HttpCompletionOption.ResponseHeadersRead)
             throw new ArgumentOutOfRangeException(nameof(completionOption));
-        if (OperatingSystem.IsWasi()) return Send(request);
-        return SendCore(request, new StreamingContent(_handler, (int)_limit));
+        return OperatingSystem.IsWasi() ? null : new StreamingContent(_handler, (int)_limit);
     }
 
-    HttpResponseMessage SendCore(HttpRequestMessage request, StreamLease lease)
+    public HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken = default) =>
+        Send(request, null, cancellationToken);
+
+    public HttpResponseMessage Send(HttpRequestMessage request, HttpCompletionOption completionOption,
+        CancellationToken cancellationToken = default) => Send(request, Lease(completionOption), cancellationToken);
+
+    HttpResponseMessage Send(HttpRequestMessage request, StreamLease lease, CancellationToken token)
+    {
+        // Blocking the scheduler's own stack would also block the timer.
+        if (!OperatingSystem.IsWasi() && Fiber.Id == 0)
+        {
+            token.ThrowIfCancellationRequested();
+            return SendAsync(request, lease, token).GetAwaiter().GetResult();
+        }
+        return SendCore(request, lease, Deadline(), token) ?? throw new HttpRequestException(FetchError);
+    }
+
+    HttpResponseMessage SendCore(HttpRequestMessage request, StreamLease lease,
+        RequestDeadline deadline, CancellationToken token)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(HttpClient));
         ArgumentNullException.ThrowIfNull(request);
+        token.ThrowIfCancellationRequested();
         string url = request.RequestUri;
         Endpoint endpoint = null;
         if (OperatingSystem.IsWasi() && url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal))
@@ -107,7 +134,7 @@ public sealed class HttpClient : IDisposable
         }
         string headers = fields.ToString();
         byte[] body = request.Content?.Bytes;
-        int limit = (int)_limit, timeout = (int)_timeout.TotalMilliseconds;
+        int limit = (int)_limit, timeout = deadline.Remaining;
 
         // IsWasi is a build-time constant. Only one transport is linked.
         if (OperatingSystem.IsWasi())
@@ -115,8 +142,18 @@ public sealed class HttpClient : IDisposable
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ||
             OperatingSystem.IsWindows() || OperatingSystem.IsAndroid())
         {
-            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit, timeout, lease),
-                out HttpResponseMessage response);
+            if (timeout == 0) throw new TaskCanceledException("HTTP request timed out.");
+            var stop = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token)
+                : new CancellationTokenSource();
+            stop.CancelAfter(timeout);
+            // A native throw skips finally. Always remove the timer and parent
+            // registration outside the catch boundary, before releasing request storage.
+            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit,
+                deadline, stop.Token, lease), out HttpResponseMessage response);
+            stop.Dispose();
+            token.ThrowIfCancellationRequested();
+            if (stop.IsCancellationRequested || failure is OperationCanceledException)
+                throw new TaskCanceledException("HTTP request timed out.");
             if (failure == null)
             {
                 if (cookies != null && response.Headers.TryGetValues("Set-Cookie", out var values))
@@ -136,9 +173,11 @@ public sealed class HttpClient : IDisposable
     public byte[] GetByteArray(string requestUri) =>
         Get(requestUri).EnsureSuccessStatusCode().Content.Bytes;
 
-    public Stream GetStream(string requestUri)
+    public Stream GetStream(string requestUri) =>
+        OpenStream(Get(requestUri, HttpCompletionOption.ResponseHeadersRead));
+
+    static Stream OpenStream(HttpResponseMessage response)
     {
-        var response = Get(requestUri, HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
             response.Dispose();
@@ -159,39 +198,53 @@ public sealed class HttpClient : IDisposable
         });
     }
 
-    public Task<Stream> GetStreamAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetStream(requestUri)) : RunInCallerScope(() => GetStream(requestUri));
+    public async Task<Stream> GetStreamAsync(string requestUri, CancellationToken cancellationToken = default) =>
+        OpenStream(await GetAsync(requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken));
 
     public HttpResponseMessage Get(string requestUri) => Send(new HttpRequestMessage(HttpMethod.Get, requestUri));
 
     public HttpResponseMessage Get(string requestUri, HttpCompletionOption completionOption) =>
         Send(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
 
-    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) =>
-        SendAsync(request, HttpCompletionOption.ResponseContentRead);
+    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default) =>
+        SendAsync(request, null, cancellationToken);
 
-    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(Send(request, completionOption)) :
-            RunInCallerScope(() => Send(request, completionOption));
+    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption,
+        CancellationToken cancellationToken = default) => SendAsync(request, Lease(completionOption), cancellationToken);
 
-    public Task<HttpResponseMessage> GetAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri));
+    Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, StreamLease lease, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<HttpResponseMessage>(cancellationToken);
+        var deadline = Deadline();
+        return OperatingSystem.IsWasi()
+            ? Task.FromResult(Send(request, lease, cancellationToken))
+            : RunInCallerScope(() => SendCore(request, lease, deadline, cancellationToken));
+    }
 
-    public Task<HttpResponseMessage> GetAsync(string requestUri, HttpCompletionOption completionOption) =>
-        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
+    public Task<HttpResponseMessage> GetAsync(string requestUri, CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), cancellationToken);
 
-    public Task<HttpResponseMessage> DeleteAsync(string requestUri) => SendAsync(new HttpRequestMessage(HttpMethod.Delete, requestUri));
+    public Task<HttpResponseMessage> GetAsync(string requestUri, HttpCompletionOption completionOption,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption, cancellationToken);
 
-    public Task<HttpResponseMessage> PostAsync(string requestUri, HttpContent content) =>
-        SendAsync(new HttpRequestMessage(HttpMethod.Post, requestUri) { Content = content });
+    public Task<HttpResponseMessage> DeleteAsync(string requestUri, CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Delete, requestUri), cancellationToken);
 
-    public Task<HttpResponseMessage> PutAsync(string requestUri, HttpContent content) =>
-        SendAsync(new HttpRequestMessage(HttpMethod.Put, requestUri) { Content = content });
+    public Task<HttpResponseMessage> PostAsync(string requestUri, HttpContent content,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Post, requestUri) { Content = content }, cancellationToken);
 
-    public Task<string> GetStringAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetString(requestUri)) : RunInCallerScope(() => GetString(requestUri));
+    public Task<HttpResponseMessage> PutAsync(string requestUri, HttpContent content,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Put, requestUri) { Content = content }, cancellationToken);
 
-    public Task<byte[]> GetByteArrayAsync(string requestUri) =>
-        OperatingSystem.IsWasi() ? Task.FromResult(GetByteArray(requestUri)) : RunInCallerScope(() => GetByteArray(requestUri));
+    public async Task<string> GetStringAsync(string requestUri, CancellationToken cancellationToken = default) =>
+        (await GetAsync(requestUri, cancellationToken)).EnsureSuccessStatusCode().Content.ReadAsString();
+
+    public async Task<byte[]> GetByteArrayAsync(string requestUri, CancellationToken cancellationToken = default) =>
+        (await GetAsync(requestUri, cancellationToken)).EnsureSuccessStatusCode().Content.Bytes;
 
     public void Dispose()
     {

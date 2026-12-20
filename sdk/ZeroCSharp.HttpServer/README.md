@@ -37,10 +37,11 @@ Supply `Content-Length` or, on HTTP/1.1, `Transfer-Encoding: chunked`.
 The server combines repeated `Sec-WebSocket-Protocol` offers in order.
 It rejects other duplicate headers, conflicting framing, other transfer
 codings and `Expect`. The request line and up to 100 fields
-must fit in 16 KiB. Defaults are up to four cooperative workers, a 1 MiB body limit
+must fit in 16 KiB. Defaults are up to four active requests, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
 Each response write has its own timeout. Configure `MaxConcurrentRequests`,
-`MaxRequestBodySize` and `IoTimeoutMilliseconds` before starting. TLS and
+`MaxIdleConnections`, `MaxRequestBodySize` and `IoTimeoutMilliseconds`
+before starting. TLS and
 browser WebAssembly hosting are unsupported. Reference the optional
 `ZeroCSharp.Authentication` package for cookie sessions, bearer validation
 callbacks and route authorization.
@@ -77,8 +78,19 @@ HTTP/1.1 connections stay open by default. Send `Connection: close` for a
 single exchange. HTTP/1.0 always closes. One worker handles each connection,
 including the wait for the next request. A connection-level pipe retains any
 bytes read ahead. Each request runs in a fresh scope and replies go out in
-order. The deadline resets for each request and includes the idle wait.
-`Stop()` releases idle keep-alive connections.
+order. An idle connection releases its active request slot. The server keeps
+up to `MaxIdleConnections` (default 16, range 0 to 4096), closing the oldest
+idle connection first. Set it to zero to disable reuse. The idle wait has
+its own `IoTimeoutMilliseconds` timeout. The header and body deadline starts
+when the request gets an active slot.
+
+## Cancellation
+
+Pass `context.RequestAborted` to work that can stop when the client disconnects
+or the application calls `Stop()`. Finish that work before returning. Reading
+the token starts a shared disconnect watch. It preserves up to 16 KiB of
+pipelined input. Pending upload data or a full buffer can delay detection
+of EOF. After a WebSocket upgrade, socket operations report aborts instead.
 
 ## Streaming
 
@@ -164,5 +176,6 @@ operation is already receiving the reply. `Stop()` sends code 1001 and
 aborts sockets still waiting for a reply one second later.
 
 One worker stays with each socket until its handler returns. The pool grows
-on demand up to `MaxConcurrentRequests` (1 to 4096) and retains workers for
-reuse. Allow enough memory and file descriptors for that many connections.
+on demand up to `MaxConcurrentRequests` (1 to 4096) plus `MaxIdleConnections`
+and retains workers for reuse. Allow enough memory and file descriptors
+for that many connections.

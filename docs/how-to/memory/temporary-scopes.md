@@ -184,6 +184,30 @@ needs to be responsive.
 pointing into a closed arena. The native checker still refuses `Task.Delay`
 and manual callback registration inside handlers.
 
+### Read a buffered HTTP response
+
+If you only need a status code or a body length, reuse an `HttpClient`
+from `ZeroCSharp.Http` and let each round reclaim its response. Create
+the client before the first round and dispose it after the last one.
+The client's connection pool and cookie storage survive between rounds.
+
+- Inside `Temporary.Open()`, call `client.Get(url)` and read
+  `response.StatusCode` or `response.IsSuccessStatusCode` before leaving
+  the scope. You can also take the length of `GetString(url)` or
+  `GetByteArray(url)`. Returning the response or keeping it in a field
+  fails the lifetime check.
+- In a `Temporary.AsyncHandler`, keep the client in a static read-only
+  field or an immutable F# module binding. Await the call directly with
+  `var response = await Client.GetAsync(Url);` in C# or
+  `let! (response: HttpResponseMessage) = client.GetAsync(url)` in F#.
+  The checker also recognizes directly awaited `GetStringAsync` and
+  `GetByteArrayAsync`. Return an integer from the handler.
+
+The SDK checks that the handler waits for the request before the round
+ends. Saving the task to await later, polling its awaiter or dropping
+the task fails with `ZERO036`. For streaming, use a separate scope that
+stays open until you have finished reading and disposed the stream.
+
 ### Wait for every child
 
 Prepare `new Temporary.AsyncHandler(Parent, Child)`. The parent receives

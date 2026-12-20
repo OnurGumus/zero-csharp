@@ -368,13 +368,14 @@ static class Program
         bool canceled = false;
         app.MapGet("/cancel", async ctx =>
         {
+            var aborted = ctx.RequestAborted;
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
             using var source = new CancellationTokenSource();
             var receive = socket.ReceiveAsync(new byte[1], source.Token).AsTask();
             await Task.Delay(15);
             source.Cancel();
             await ((Task)receive).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            canceled = receive.IsCanceled && socket.State == WebSocketState.Aborted;
+            canceled = receive.IsCanceled && socket.State == WebSocketState.Aborted && aborted.IsCancellationRequested;
             return Results.Ok();
         });
         app.MapGet("/duplex", async ctx =>

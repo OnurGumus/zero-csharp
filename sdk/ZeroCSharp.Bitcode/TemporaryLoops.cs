@@ -56,14 +56,14 @@ static partial class TemporaryCheck
         return null;
     }
 
-    static void CheckLoopFunction(MethodDefinition method, Op value, HashSet<MethodDefinition> seen)
+    static void CheckTaskFunction(MethodDefinition method, Op value, HashSet<MethodDefinition> seen, bool loop, bool group)
     {
         if (LoopConstructor(value) is not { } ctor ||
             ctor.DeclaringType.BaseType?.GetElementType().FullName != "Microsoft.FSharp.Core.FSharpFunc`2" ||
             ctor.DeclaringType.Methods.FirstOrDefault(m => m.Name == "Invoke" && m.HasBody) is not { } body)
             throw Unknown(method, value, "an indirect task function");
-        CheckStep(ctor, false, false, seen, true);
-        CheckStep(body, false, false, seen, true);
+        CheckStep(ctor, group, false, seen, loop);
+        CheckStep(body, group, false, seen, loop);
     }
 
     static bool StaticHandler(Op load) => load.OpCode.Code == Code.Ldsfld &&
@@ -124,7 +124,7 @@ static partial class TemporaryCheck
             throw Unknown(method, site, "an indirect task loop");
 
         HashSet<MethodDefinition> seen = [];
-        CheckLoopFunction(method, value, seen);
+        CheckTaskFunction(method, value, seen, true, false);
         if (!seen.Any(m => m.Body.Instructions.Any(i => i.Operand is MethodReference c && IsRequest(c))))
             throw Unknown(method, site, "a loop without a temporary request");
     }

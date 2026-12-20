@@ -87,6 +87,8 @@ public readonly struct WebSocketManager
         };
         // Take ownership before the first write. Even a failed handshake
         // must never be followed by a second HTTP response or request.
+        // Join any middleware's HTTP read before transferring the pipe.
+        _context.EndWatch(upgrade: true);
         _context.Request.KeepAlive = false;
         response.StatusCode = 101;
         response.HasStarted = true;

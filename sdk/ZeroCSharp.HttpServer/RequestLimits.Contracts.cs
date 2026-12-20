@@ -4,6 +4,16 @@ namespace Microsoft.AspNetCore.Http;
 
 internal static class RequestLimits
 {
+    // Each connection owns one worker, including while idle. The extra
+    // workers cannot increase the number of simultaneous request handlers.
+    [Pure, NoAlloc, NoLock]
+    internal static int ConnectionCapacity(int concurrent, int idle)
+    {
+        Contract.Requires(concurrent >= 1 && concurrent <= 4096 && idle >= 0 && idle <= 4096);
+        Contract.Ensures(Contract.Result<int>() == (long)concurrent + idle);
+        return concurrent + idle;
+    }
+
     // A negative result means the next decimal digit would exceed the
     // configured limit. Never multiply the prefix until it fits.
     [Pure, NoAlloc, NoLock]
@@ -28,17 +38,6 @@ internal static class RequestLimits
 
         if (c < '0' || c > '9') return -1;
         return AppendDecimal(prefix, c - '0', 65535);
-    }
-
-    // Zero means the request deadline has passed. Never pass a zero
-    // timeout to a socket, where it would mean an unbounded wait.
-    [Pure, NoAlloc, NoLock]
-    internal static int RemainingMilliseconds(int timeout, long elapsed)
-    {
-        Contract.Requires(timeout > 0 && elapsed >= 0);
-        Contract.Ensures(Contract.Result<int>() ==
-            (elapsed >= timeout ? 0 : timeout - elapsed));
-        return elapsed >= timeout ? 0 : timeout - (int)elapsed;
     }
 
     // A read can contain the end of the headers, the body and bytes

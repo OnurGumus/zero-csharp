@@ -217,7 +217,13 @@ On Linux, macOS, Windows and Android the client uses TCP with
 [TLS 1.3](../network/use-https.html) for HTTPS. On a web page it uses the browser's Fetch
 ([WebAssembly pages](#webassembly-pages)).
 
-- The timeout applies to socket reads and writes.
+- On native targets, `HttpClient.Timeout` gives the whole request one deadline (100 seconds
+  by default). This includes waiting for DNS, connecting, negotiating TLS and buffering
+  the response. Pass a cancellation token to `Send` or the async methods to stop sooner.
+  Cancellation and timeout close the active connection. Await the task before releasing
+  its request scope.
+- On a web page, an already canceled token skips Fetch. Once Fetch starts, the module
+  stays suspended until the browser finishes the request or the timeout expires.
 - The native client does not follow redirects or decompress responses automatically.
 - The client accepts HTTP/1.1 responses framed by length, chunks or connection close.
 - The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server share a chunk
@@ -251,7 +257,7 @@ the status or send a POST, pass `HttpCompletionOption.ResponseHeadersRead` to `G
 Read one block at a time. Pass a cancellation token to `ReadAsync` to bound the wait for data.
 Dispose the stream or response when finished.
 
-- The client timeout stops applying after the headers.
+- For streaming, the send token and client timeout stop applying after the headers.
 - Reading through the end lets the client reuse a healthy connection. Canceling a pending read
   or disposing a partially read body closes the connection.
 - By default, `GetAsync` and `SendAsync` buffer the entire body, including all chunks.

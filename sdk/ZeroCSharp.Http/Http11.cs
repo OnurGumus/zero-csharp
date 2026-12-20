@@ -5,6 +5,7 @@ using System.IO.Pipelines;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 
 namespace System.Net.Http;
 
@@ -27,7 +28,10 @@ internal sealed class HttpConnection
     internal long Returned;
     internal bool Healthy => _network.Error == SocketError.Success;
     internal bool Drained => !_input.TryRead(out _);
-    internal void Abort() => _client.Client.Close();
+    internal void Abort() => _client?.Client?.Close();
+    static readonly Action<object> s_abort = static state => ((HttpConnection)state).Abort();
+    internal CancellationTokenRegistration AbortOnCancel(CancellationToken token) =>
+        token.Register(s_abort, this);
 
     HttpConnection(Arena arena, Endpoint endpoint)
     {
@@ -41,7 +45,7 @@ internal sealed class HttpConnection
         _secure == endpoint.Secure && _port == endpoint.Port &&
         _host.Equals(endpoint.Host, StringComparison.OrdinalIgnoreCase);
 
-    internal static HttpConnection Open(Endpoint endpoint, int timeout)
+    internal static HttpConnection Open(Endpoint endpoint, CancellationToken token)
     {
         Arena arena = Arena.Create(16384);
         HttpConnection connection;
@@ -53,7 +57,9 @@ internal sealed class HttpConnection
             using (arena.AllocateObjectsHere())
             {
                 connection = new HttpConnection(arena, endpoint);
-                error = Catch.Run(() => connection.Connect(timeout));
+                var registration = connection.AbortOnCancel(token);
+                error = Catch.Run(() => connection.Connect(token));
+                registration.Dispose();
             }
         }
         if (error == null) return connection;
@@ -62,10 +68,20 @@ internal sealed class HttpConnection
         throw failure;
     }
 
-    void Connect(int timeout)
+    void Connect(CancellationToken token)
     {
-        _client = new TcpClient(_host, _port);
-        _client.SendTimeout = _client.ReceiveTimeout = timeout;
+        var addresses = Dns.GetHostAddressesAsync(_host, token).GetAwaiter().GetResult();
+        SocketError failure = SocketError.HostNotFound;
+        foreach (var address in addresses)
+        {
+            token.ThrowIfCancellationRequested();
+            // Publish the socket before TryConnect so a cancellation wakes its wait.
+            _client = new TcpClient(address.AddressFamily);
+            if (_client.Client.TryConnect(new IPEndPoint(address, _port), out failure)) break;
+            _client.Dispose();
+        }
+        token.ThrowIfCancellationRequested();
+        if (failure != SocketError.Success) throw new SocketException((int)failure);
         _network = new Transport(_client.Client);
         if (_secure)
         {
@@ -170,9 +186,8 @@ internal sealed class HttpConnection
     }
 
     internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, int timeout, StreamLease lease, out bool reusable)
+        byte[] body, int limit, StreamLease lease, out bool reusable)
     {
-        _client.SendTimeout = _client.ReceiveTimeout = timeout;
         string length = body != null || method == "POST" || method == "PUT" || method == "PATCH"
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
         string head = method + " " + endpoint.Path + " HTTP/1.1\r\nHost: " + endpoint.Authority +
@@ -204,7 +219,6 @@ internal sealed class HttpConnection
         HttpResponseMessage response = parser.Read(method, lease, this);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
         reusable = parser.CanReuse;
-        if (response.Content == lease) _client.ReceiveTimeout = 0;
         return response;
     }
 }

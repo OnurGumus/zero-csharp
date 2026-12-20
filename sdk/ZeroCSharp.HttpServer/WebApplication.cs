@@ -43,11 +43,13 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
     Socket _server;
     Http11.Connection[] _connections;
     Task[] _tasks;
-    int _started, _active;
+    int _started, _connected, _idle;
+    FiberChannel<bool> _permits;
     readonly FiberChannel<bool> _accept = new(1);
     bool _stopped;
     int _limit = 1024 * 1024;
-    int _workers = 4;
+    int _concurrent = 4;
+    int _maxIdle = 16;
     int _timeout = 15000;
     bool _streamRequestBodies;
 
@@ -75,12 +77,24 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
 
     public int MaxConcurrentRequests
     {
-        get => _workers;
+        get => _concurrent;
         set
         {
             Configuring();
             if (value < 1 || value > 4096) throw new ArgumentOutOfRangeException(nameof(value));
-            _workers = value;
+            _concurrent = value;
+        }
+    }
+
+    /// <summary>How many HTTP/1.1 connections can wait between requests. Zero disables reuse.</summary>
+    public int MaxIdleConnections
+    {
+        get => _maxIdle;
+        set
+        {
+            Configuring();
+            if (value < 0 || value > 4096) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxIdle = value;
         }
     }
 
@@ -191,8 +205,11 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         listener.Start();
         _server = listener.Server;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        _connections = new Http11.Connection[_workers];
-        _tasks = new Task[_workers];
+        int capacity = RequestLimits.ConnectionCapacity(_concurrent, _maxIdle);
+        _connections = new Http11.Connection[capacity];
+        _tasks = new Task[capacity];
+        _permits = new FiberChannel<bool>(_concurrent);
+        for (int i = 0; i < _concurrent; i++) _permits.Send(true);
         _accept.Send(true);
         StartWorker();
         return JoinWorkers();
@@ -229,6 +246,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         if (_stopped) return;
         _stopped = true;
         _accept.Close();
+        _permits?.Close();
         _server?.Close();
         _server = null;
         // Event sources receive cancellation. Upgrades initiate their own closing
@@ -266,7 +284,7 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
                 if (_connections[slot] != null)
                 {
                     _connections[slot] = null;
-                    _active--;
+                    _connected--;
                 }
                 // A peer can disappear while its stream is being set up.
                 if (error != null && error is not SocketException)
@@ -292,10 +310,10 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
                 ? SocketError.Success : failure;
         using var stream = new NetworkStream(peer, true);
         stream.WriteTimeout = _timeout;
-        var connection = new Http11.Connection(stream, _timeout);
+        var connection = new Http11.Connection(stream, _timeout) { DisableReuse = _maxIdle == 0 };
         _connections[slot] = connection;
-        _active++;
-        if (_active == _started && _started < _workers && !_stopped) StartWorker();
+        _connected++;
+        if (_connected == _started && _started < _connections.Length && !_stopped) StartWorker();
         bool reused = false;
         while (!_stopped)
         {
@@ -303,12 +321,53 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
             unsafe { request = requests.OpenObjectScope(); } // SAFETY: only the connection retains bytes.
             using (request)
             {
-                if (!Handle(connection, reused)) break;
+                connection.ReadingHeaders = true;
+                if (reused && !WaitForNext(connection)) break;
+                // A waiting keep-alive socket owns its pipe, but no request
+                // permit. A pipelined request queues behind existing waiters too.
+                if (!_permits.Receive(out _) || _stopped) break;
+                bool keep = Handle(connection, reused);
+                if (!_stopped) _permits.Send(true);
+                if (!keep) break;
             }
             reused = true;
         }
         connection.Input.Complete();
         return SocketError.Success;
+    }
+
+    bool WaitForNext(Http11.Connection connection)
+    {
+        if (_maxIdle == 0) return false;
+        // Never park a connection that has a request ready in its pipe.
+        if (connection.Input.TryRead(out var read))
+        {
+            connection.Input.AdvanceTo(read.Buffer.Start);
+            return !read.Buffer.IsEmpty;
+        }
+        if (_idle == _maxIdle)
+        {
+            // Only scan on overflow. Never evict an active handler, an
+            // upgrade, or a connection already queued for a permit.
+            Http11.Connection oldest = null;
+            foreach (var other in _connections)
+                if (other != null && other.IdleSince >= 0 &&
+                    (oldest == null || other.IdleSince < oldest.IdleSince)) oldest = other;
+            oldest.IdleSince = -1;
+            oldest.Stop();
+            _idle--;
+        }
+        _idle++;
+        connection.IdleSince = Clock.Monotonic;
+        connection.Stream.ReadTimeout = _timeout;
+        Span<byte> first = stackalloc byte[1];
+        int count = connection.Stream.Socket.Receive(first, SocketFlags.Peek, out var error);
+        if (connection.IdleSince >= 0)
+        {
+            connection.IdleSince = -1;
+            _idle--;
+        }
+        return count == 1 && error == SocketError.Success && !connection.Stopping;
     }
 
     bool Handle(Http11.Connection connection, bool reused)
@@ -317,7 +376,6 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         HttpContext context = null;
         Exception error = Catch.Run(() =>
         {
-            connection.ReadingHeaders = true;
             var request = Http11.ReadRequest(connection, _limit, _streamRequestBodies, reused);
             connection.ReadingHeaders = false;
             if (request == null || _stopped) return;
@@ -337,6 +395,8 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         connection.CancelStream = null;
         connection.Upgrade?.Dispose();
         connection.Upgrade = null;
+        context?.EndWatch();
+        if (error is OperationCanceledException && context?.Aborted == true) return false;
         // Once a streaming response has started, only close the connection.
         if (error != null && context?.Response.HasStarted != true)
         {

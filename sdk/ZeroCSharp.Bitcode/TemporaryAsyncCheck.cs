@@ -108,7 +108,7 @@ static partial class TemporaryCheck
                 throw Unknown(body, op, "a nonstandard async method builder");
             }
             if (!started) throw Unknown(body, il[0], "a missing state machine");
-            CheckStep(step, group, false, []);
+            CheckStep(step, group, false, [], machine: true);
             return;
         }
         // Unoptimized fsc can emit a static forwarding Invoke.
@@ -137,7 +137,8 @@ static partial class TemporaryCheck
     // Handlers can write their own state and local integer lists.
     // Caller loops can update scalar cells but cannot publish references.
     // An additional task expression could be ignored and outlive either.
-    static void CheckStep(MethodDefinition step, bool group, bool factory, HashSet<MethodDefinition> seen, bool loop = false)
+    static void CheckStep(MethodDefinition step, bool group, bool factory,
+        HashSet<MethodDefinition> seen, bool loop = false, bool machine = false)
     {
         if (!seen.Add(step)) return;
         if (loop && (!step.DeclaringType.IsSealed || step.DeclaringType.Fields.Any(f => !f.IsStatic && !LoopCapture(f.FieldType))))
@@ -146,6 +147,7 @@ static partial class TemporaryCheck
         {
             switch (op.OpCode.Code)
             {
+                case Code.Ldlen or Code.Conv_I4 when !loop:
                 case Code.Nop or Code.Tail or Code.Ret or Code.Leave or Code.Leave_S or Code.Throw:
                 case Code.Dup or Code.Pop or Code.Ldstr or Code.Ldnull or Code.Switch:
                 case >= Code.Ldarg_0 and <= Code.Stloc_S:
@@ -166,10 +168,10 @@ static partial class TemporaryCheck
                     continue;
                 case Code.Initobj when op.Operand is TypeReference t && t.Scope.Name == "BflatLib":
                     continue;
-                case Code.Ldsfld when Gate(op) || loop && StaticHandler(op):
+                case Code.Ldsfld when Gate(op) || (loop ? StaticHandler(op) : HttpInput(op)):
                     continue;
-                case Code.Ldsfld when loop:
-                    CheckLoopFunction(step, op, seen);
+                case Code.Ldsfld when loop || !machine && LoopConstructor(op) != null:
+                    CheckTaskFunction(step, op, seen, loop, group);
                     continue;
                 case Code.Stsfld:
                     throw new Refusal(step, op, "ZERO035", "a static store can outlive the async temporary scope.");
@@ -184,9 +186,17 @@ static partial class TemporaryCheck
                     // fsc reads module-level gates and handlers through getters.
                     if (call is MethodDefinition { IsGetter: true, IsStatic: true, HasBody: true } getter &&
                         getter.Body.Instructions is [var load, var ret] &&
-                        (Gate(load) || loop && StaticHandler(load)) && ret.OpCode.Code == Code.Ret)
+                        (Gate(load) || (loop ? StaticHandler(load) : HttpInput(load))) && ret.OpCode.Code == Code.Ret)
                         continue;
                     if (loop && LoopCall(call)) continue;
+                    if (!loop && HttpStatus(call)) continue;
+                    if (!loop && BufferedGet(call, true))
+                    {
+                        if (!AwaitsHttp(step, op, machine))
+                            throw Unknown(step, op, "an HTTP request without a direct await or let!");
+                        continue;
+                    }
+                    if (!loop && IsString(call) && call.Name == "get_Length") continue;
                     if (!loop && IsList(call) && ((GenericInstanceType)call.DeclaringType).GenericArguments[0].MetadataType == MetadataType.Int32 &&
                         call.Name is ".ctor" or "get_Item" or "Add" or "get_Count") continue;
                     if (type.Scope.Name == "System.Private.CoreLib" &&

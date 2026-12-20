@@ -143,15 +143,22 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
     }
 
     internal HttpResponseMessage Send(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, int timeout, StreamLease lease)
+        byte[] body, int limit, RequestDeadline deadline, CancellationToken token, StreamLease lease)
     {
-        var connection = Rent(endpoint) ?? HttpConnection.Open(endpoint, timeout);
+        var connection = Rent(endpoint) ?? HttpConnection.Open(endpoint, token);
         // zero mode skips finally on a throw. An exchange never gives a
         // partially written or partially parsed connection back to the pool.
         bool reusable = false;
+        var registration = connection.AbortOnCancel(token);
         Exception error = Catch.Run(() => connection.Exchange(endpoint, method, headers,
-            body, limit, timeout, lease, out reusable),
-            out HttpResponseMessage response);
+            body, limit, lease, out reusable), out HttpResponseMessage response);
+        // No callback may reach a returned socket or a caller-owned response stream.
+        registration.Dispose();
+        if (token.IsCancellationRequested || deadline.Remaining == 0)
+        {
+            connection.Close();
+            throw new OperationCanceledException(token);
+        }
         if (error != null)
         {
             // A TLS error may have been allocated in the connection arena.
