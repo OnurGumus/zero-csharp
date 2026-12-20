@@ -2,6 +2,10 @@ namespace System.Numerics;
 
 internal static class NumberBounds
 {
+    // Input digits run most significant first, storage groups least first.
+    internal static int DigitGroup(int length, int index, int perGroup) =>
+        (length - 1 - index) / perGroup;
+
     // IEEE magnitudes are ordered by their unsigned representation.
     internal static ulong FloatStep(ulong bits, ulong sign, ulong infinity, bool up)
     {

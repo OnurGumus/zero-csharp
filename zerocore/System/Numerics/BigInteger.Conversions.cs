@@ -20,10 +20,13 @@ public readonly partial struct BigInteger
     public static explicit operator sbyte(BigInteger value) => checked((sbyte)(long)value);
 
     public static BigInteger CreateChecked<T>(T value) where T : INumberBase<T> =>
+        !T.IsBuiltIn ? INumberBase<BigInteger>.FromChecked(value) :
         NumberConversion.Big(value, Conversion.Checked);
     public static BigInteger CreateSaturating<T>(T value) where T : INumberBase<T> =>
+        !T.IsBuiltIn ? INumberBase<BigInteger>.FromSaturating(value) :
         NumberConversion.Big(value, Conversion.Saturating);
     public static BigInteger CreateTruncating<T>(T value) where T : INumberBase<T> =>
+        !T.IsBuiltIn ? INumberBase<BigInteger>.FromTruncating(value) :
         NumberConversion.Big(value, Conversion.Truncating);
 
     internal ulong IntegerBits(long min, ulong max, Conversion mode)

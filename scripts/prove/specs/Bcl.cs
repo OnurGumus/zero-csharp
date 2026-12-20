@@ -4,6 +4,17 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool ParsedDigitGroup(int length, int index, int width)
+    {
+        Prove.Assume(index >= 0 && index < length);
+        Prove.Assume(width == 9 || width == 8 || width == 32);
+        int group = NumberBounds.DigitGroup(length, index, width);
+        return group >= 0 && group < 1 + (length - 1) / width &&
+            (long)group * width <= length - 1 - index &&
+            (long)(group + 1) * width > length - 1 - index;
+    }
+
+    [Prove, NoAlloc]
     static bool FloatingPointNeighbour(ulong bits, ulong sign, ulong infinity, bool up)
     {
         Prove.Assume((sign == 0x8000 && infinity == 0x7C00) ||

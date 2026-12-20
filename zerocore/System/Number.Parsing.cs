@@ -571,7 +571,7 @@ namespace System
             return Parsed;
         }
 
-        private static int BitsDigit(char c, int digitBits)
+        internal static int BitsDigit(char c, int digitBits)
         {
             if (digitBits == 1)
                 return c == '0' ? 0 : c == '1' ? 1 : -1;
@@ -595,6 +595,7 @@ namespace System
             public bool NonZeroTail; // a digit past Capacity wasn't zero
             public bool Integer;
             public bool Decimal;     // keeps trailing zeros and a zero's scale
+            public int Consumed;     // -1 on entry requests a prefix rather than the whole input
             public bool Utf8;        // from UTF-8: a space isn't a no-break space
         }
 
@@ -610,6 +611,14 @@ namespace System
         private static bool IsWhite(char c) => c == ' ' || (uint)(c - '\t') <= '\r' - '\t';
         private static bool IsDigit(char c) => (uint)(c - '0') <= 9;
         private static char At(ReadOnlySpan<char> s, int i) => i < s.Length ? s[i] : '\0';
+
+        private static bool FinishScan(ReadOnlySpan<char> s, int p, ref NumberText n)
+        {
+            if (n.Consumed != -1) return OnlyNulls(s, p);
+            while (p < s.Length && s[p] == '\0') p++;
+            n.Consumed = p;
+            return true;
+        }
 
         private static bool OnlyNulls(ReadOnlySpan<char> s, int p)
         {
@@ -770,7 +779,7 @@ namespace System
                 if (n.Integer && (state & StateDecimal) == 0)
                     n.Negative = false;
             }
-            return OnlyNulls(s, p);
+            return FinishScan(s, p, ref n);
         }
 
         // ---- decimal -------------------------------------------------------------

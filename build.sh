@@ -136,6 +136,7 @@ ALL_SAMPLES=(
     ArenaCopies
     Collections
     GenericNumbers
+    NumericParsing
     NetworkUris
     LargeIntegers
     BinaryData
@@ -263,6 +264,7 @@ DOS_SAMPLES=(
     ArenaCopies
     Collections
     GenericNumbers
+    NumericParsing
     NetworkUris
     LargeIntegers
     BinaryData
@@ -453,6 +455,7 @@ ARM_SAMPLES=(
     Arena
     Collections
     GenericNumbers
+    NumericParsing
     NetworkUris
     LargeIntegers
     BinaryData

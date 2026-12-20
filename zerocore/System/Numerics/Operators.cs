@@ -3,7 +3,8 @@ using System.Numerics;
 namespace System.Numerics
 {
     // Arithmetic, comparison, parsing and conversions for built-in numbers.
-    public interface INumberBase<TSelf> : IEquatable<TSelf>, ISpanParsable<TSelf>,
+    public partial interface INumberBase<TSelf> : IEquatable<TSelf>, ISpanParsable<TSelf>,
+        IUtf8SpanParsable<TSelf>,
         IAdditionOperators<TSelf, TSelf, TSelf>, ISubtractionOperators<TSelf, TSelf, TSelf>,
         IMultiplyOperators<TSelf, TSelf, TSelf>, IDivisionOperators<TSelf, TSelf, TSelf>,
         IEqualityOperators<TSelf, TSelf, bool>, IAdditiveIdentity<TSelf, TSelf>,
@@ -11,9 +12,6 @@ namespace System.Numerics
         IUnaryNegationOperators<TSelf, TSelf>, IIncrementOperators<TSelf>, IDecrementOperators<TSelf>
         where TSelf : INumberBase<TSelf>
     {
-        static abstract TSelf CreateChecked<TOther>(TOther value) where TOther : INumberBase<TOther>;
-        static abstract TSelf CreateSaturating<TOther>(TOther value) where TOther : INumberBase<TOther>;
-        static abstract TSelf CreateTruncating<TOther>(TOther value) where TOther : INumberBase<TOther>;
         static abstract TSelf Zero { get; }
         static abstract TSelf One { get; }
         static abstract int Radix { get; }
@@ -158,10 +156,13 @@ namespace System
         static sbyte INumberBase<sbyte>.Zero => 0;
         static sbyte INumberBase<sbyte>.One => 1;
         public static sbyte CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<sbyte>.FromChecked(value) :
             unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static sbyte CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<sbyte>.FromSaturating(value) :
             unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static sbyte CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<sbyte>.FromTruncating(value) :
             unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<sbyte>.Radix => 2;
         static bool INumberBase<sbyte>.IsZero(sbyte value) => value == 0;
@@ -200,10 +201,13 @@ namespace System
         static byte INumberBase<byte>.Zero => 0;
         static byte INumberBase<byte>.One => 1;
         public static byte CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<byte>.FromChecked(value) :
             unchecked((byte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static byte CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<byte>.FromSaturating(value) :
             unchecked((byte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static byte CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<byte>.FromTruncating(value) :
             unchecked((byte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<byte>.Radix => 2;
         static bool INumberBase<byte>.IsZero(byte value) => value == 0;
@@ -243,10 +247,13 @@ namespace System
         static short INumberBase<short>.Zero => 0;
         static short INumberBase<short>.One => 1;
         public static short CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<short>.FromChecked(value) :
             unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static short CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<short>.FromSaturating(value) :
             unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static short CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<short>.FromTruncating(value) :
             unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<short>.Radix => 2;
         static bool INumberBase<short>.IsZero(short value) => value == 0;
@@ -285,10 +292,13 @@ namespace System
         static ushort INumberBase<ushort>.Zero => 0;
         static ushort INumberBase<ushort>.One => 1;
         public static ushort CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<ushort>.FromChecked(value) :
             unchecked((ushort)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static ushort CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<ushort>.FromSaturating(value) :
             unchecked((ushort)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static ushort CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<ushort>.FromTruncating(value) :
             unchecked((ushort)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<ushort>.Radix => 2;
         static bool INumberBase<ushort>.IsZero(ushort value) => value == 0;
@@ -328,10 +338,13 @@ namespace System
         static char INumberBase<char>.Zero => (char)0;
         static char INumberBase<char>.One => (char)1;
         public static char CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<char>.FromChecked(value) :
             unchecked((char)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static char CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<char>.FromSaturating(value) :
             unchecked((char)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static char CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<char>.FromTruncating(value) :
             unchecked((char)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<char>.Radix => 2;
         static bool INumberBase<char>.IsZero(char value) => value == 0;
@@ -371,10 +384,13 @@ namespace System
         static int INumberBase<int>.Zero => 0;
         static int INumberBase<int>.One => 1;
         public static int CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<int>.FromChecked(value) :
             unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static int CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<int>.FromSaturating(value) :
             unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static int CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<int>.FromTruncating(value) :
             unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<int>.Radix => 2;
         static bool INumberBase<int>.IsZero(int value) => value == 0;
@@ -413,10 +429,13 @@ namespace System
         static uint INumberBase<uint>.Zero => 0;
         static uint INumberBase<uint>.One => 1;
         public static uint CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<uint>.FromChecked(value) :
             unchecked((uint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static uint CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<uint>.FromSaturating(value) :
             unchecked((uint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static uint CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<uint>.FromTruncating(value) :
             unchecked((uint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<uint>.Radix => 2;
         static bool INumberBase<uint>.IsZero(uint value) => value == 0;
@@ -456,10 +475,13 @@ namespace System
         static long INumberBase<long>.Zero => 0;
         static long INumberBase<long>.One => 1;
         public static long CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<long>.FromChecked(value) :
             unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static long CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<long>.FromSaturating(value) :
             unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static long CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<long>.FromTruncating(value) :
             unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<long>.Radix => 2;
         static bool INumberBase<long>.IsZero(long value) => value == 0;
@@ -498,10 +520,13 @@ namespace System
         static ulong INumberBase<ulong>.Zero => 0;
         static ulong INumberBase<ulong>.One => 1;
         public static ulong CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<ulong>.FromChecked(value) :
             unchecked((ulong)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static ulong CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<ulong>.FromSaturating(value) :
             unchecked((ulong)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static ulong CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<ulong>.FromTruncating(value) :
             unchecked((ulong)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<ulong>.Radix => 2;
         static bool INumberBase<ulong>.IsZero(ulong value) => value == 0;
@@ -541,10 +566,13 @@ namespace System
         static nint INumberBase<nint>.Zero => 0;
         static nint INumberBase<nint>.One => 1;
         public static nint CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<nint>.FromChecked(value) :
             unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
         public static nint CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<nint>.FromSaturating(value) :
             unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
         public static nint CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<nint>.FromTruncating(value) :
             unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<nint>.Radix => 2;
         static bool INumberBase<nint>.IsZero(nint value) => value == 0;
@@ -581,10 +609,13 @@ namespace System
         static nuint INumberBase<nuint>.Zero => 0;
         static nuint INumberBase<nuint>.One => 1;
         public static nuint CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<nuint>.FromChecked(value) :
             unchecked((nuint)NumberConversion.Integer(value, 0, (ulong)~(nuint)0, Conversion.Checked));
         public static nuint CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<nuint>.FromSaturating(value) :
             unchecked((nuint)NumberConversion.Integer(value, 0, (ulong)~(nuint)0, Conversion.Saturating));
         public static nuint CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<nuint>.FromTruncating(value) :
             unchecked((nuint)NumberConversion.Integer(value, 0, (ulong)~(nuint)0, Conversion.Truncating));
         static int INumberBase<nuint>.Radix => 2;
         static bool INumberBase<nuint>.IsZero(nuint value) => value == 0;
@@ -624,10 +655,13 @@ namespace System
         static float INumberBase<float>.Zero => 0;
         static float INumberBase<float>.One => 1;
         public static float CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<float>.FromChecked(value) :
             NumberConversion.Single(value);
         public static float CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<float>.FromSaturating(value) :
             NumberConversion.Single(value);
         public static float CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<float>.FromTruncating(value) :
             NumberConversion.Single(value);
         static int INumberBase<float>.Radix => 2;
         static bool INumberBase<float>.IsZero(float value) => value == 0;
@@ -659,10 +693,13 @@ namespace System
         static double INumberBase<double>.Zero => 0;
         static double INumberBase<double>.One => 1;
         public static double CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<double>.FromChecked(value) :
             NumberConversion.Double(value);
         public static double CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<double>.FromSaturating(value) :
             NumberConversion.Double(value);
         public static double CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<double>.FromTruncating(value) :
             NumberConversion.Double(value);
         static int INumberBase<double>.Radix => 2;
         static bool INumberBase<double>.IsZero(double value) => value == 0;
@@ -694,10 +731,13 @@ namespace System
         static decimal INumberBase<decimal>.Zero => 0;
         static decimal INumberBase<decimal>.One => 1;
         public static decimal CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<decimal>.FromChecked(value) :
             NumberConversion.DecimalValue(value, Conversion.Checked);
         public static decimal CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<decimal>.FromSaturating(value) :
             NumberConversion.DecimalValue(value, Conversion.Saturating);
         public static decimal CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<decimal>.FromTruncating(value) :
             NumberConversion.DecimalValue(value, Conversion.Truncating);
         static int INumberBase<decimal>.Radix => 10;
         static bool INumberBase<decimal>.IsZero(decimal value) => value == 0;
@@ -710,10 +750,13 @@ namespace System
     public partial struct Half : INumber<Half>, IMinMaxValue<Half>
     {
         public static Half CreateChecked<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<Half>.FromChecked(value) :
             (Half)NumberConversion.Double(value);
         public static Half CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<Half>.FromSaturating(value) :
             (Half)NumberConversion.Double(value);
         public static Half CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            !T.IsBuiltIn ? INumberBase<Half>.FromTruncating(value) :
             (Half)NumberConversion.Double(value);
         static int INumberBase<Half>.Radix => 2;
         static bool INumberBase<Half>.IsZero(Half value) => value == Zero;

@@ -516,7 +516,7 @@ namespace System
                     if (n.Integer && (state & StateDecimal) == 0)
                         n.Negative = false;
                 }
-                return OnlyNulls(s, p);
+                return FinishScan(s, p, ref n);
             }
 
             // "Infinity", "-Infinity" and "NaN" by the NumberFormatInfo's

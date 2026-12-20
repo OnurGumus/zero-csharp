@@ -1,4 +1,5 @@
 global using System;
+global using System.Globalization;
 global using System.Collections;
 global using System.Collections.Generic;
 global using System.IO;
@@ -117,6 +118,63 @@ foreach (double d in new[] { -0.125, -134.75, double.MaxValue, double.NaN, doubl
 }
 foreach (decimal d in new[] { decimal.MinValue, -0.9m, 1.2m, decimal.MaxValue })
     Compare(() => new BigInteger(d).ToString(), () => new ZeroInt(d).ToString(), "decimal constructor");
+
+void CheckPartial<T>(string text, NumberStyles style) where T : INumberBase<T>
+{
+    bool ok = T.TryParsePartial(text, style, CultureInfo.InvariantCulture, out var expected, out int count);
+    bool read = ZeroTest.Number.Partial<T>(text.AsSpan(), style, CultureInfo.InvariantCulture, out T? result, out int used);
+    Check(ok == read && count == used && Equals(expected, result),
+        $"partial {typeof(T)} '{text}' {style}: expected {expected}/{count}, got {result}/{used}");
+    byte[] bytes = Encoding.UTF8.GetBytes(text);
+    ok = T.TryParsePartial(bytes, style, CultureInfo.InvariantCulture, out expected, out count);
+    read = ZeroTest.Number.Partial<T>(bytes, style, CultureInfo.InvariantCulture, out result, out used);
+    Check(ok == read && count == used && Equals(expected, result), $"partial UTF-8 {typeof(T)} '{text}' {style}");
+}
+
+void CheckStyledBig(string text, NumberStyles style)
+{
+    bool ok = BigInteger.TryParse(text, style, CultureInfo.InvariantCulture, out var expected);
+    bool read = ZeroInt.TryParse(text, style, null, out var result);
+    Check(ok == read && expected.ToString(CultureInfo.InvariantCulture) == result.ToString(),
+        $"styled BigInteger '{text}' {style}");
+    bool utf8 = ZeroInt.TryParse(Encoding.UTF8.GetBytes(text), style, null, out var bytes);
+    Check(utf8 == read && bytes == result, "BigInteger UTF-8");
+}
+
+foreach (string s in new[] { "", "  -123.00!", "1e+", "12\0\0!", "1,,2.0e3", "1.3x",
+    "NaN!", " -Infinity x", "¤123.45x", "(12", "4294967296!", "0000.00001e+9", "0.00e-5",
+    "1.23e37", new string('9', 280), "(123,456.00)", "1e-99", "111110001", "FF", "0FF" })
+{
+    CheckPartial<int>(s, NumberStyles.Any);
+    CheckPartial<decimal>(s, NumberStyles.Any);
+    CheckPartial<double>(s, NumberStyles.Float);
+    CheckPartial<byte>(s, NumberStyles.HexNumber);
+    CheckStyledBig(s, NumberStyles.Any);
+    CheckStyledBig(s, NumberStyles.HexNumber);
+    CheckStyledBig(s, NumberStyles.BinaryNumber);
+}
+
+var symbols = new NumericSymbols();
+foreach (string s in new[] { "∞", "∞x", " +∞ ", "−∞!", "−12x", "123,5€", "−NaN" })
+{
+    byte[] bytes = Encoding.UTF8.GetBytes(s);
+    bool ok = double.TryParsePartial(bytes, NumberStyles.Any, symbols, out var expected, out int count);
+    bool read = ZeroTest.Number.Partial<double>(bytes, NumberStyles.Any, symbols, out var result, out int used);
+    Check(ok == read && count == used && expected.Equals(result), $"UTF-8 symbols '{s}'");
+}
+
+var prefixes = new Random(817);
+for (int i = 0; i < iterations; i++)
+{
+    string digits = prefixes.NextInt64().ToString(CultureInfo.InvariantCulture);
+    string text = digits.Insert(prefixes.Next(digits.Length + 1), ".") + "e" + prefixes.Next(-35, 80);
+    CheckPartial<int>(text + "!", NumberStyles.Any);
+    CheckPartial<float>(text + "!", NumberStyles.Float);
+    CheckPartial<decimal>(text + "!", NumberStyles.Any);
+    CheckStyledBig(text, NumberStyles.Any);
+    CheckStyledBig(digits, NumberStyles.HexNumber);
+    CheckStyledBig(Convert.ToString(prefixes.NextInt64(), 2), NumberStyles.BinaryNumber);
+}
 
 void CheckFloating<T>(ZeroTest.FloatingBits format, T x, T y, T z, int n,
     Func<T, ulong> bits, Func<ulong, T> number) where T : IFloatingPointIeee754<T>
@@ -456,3 +514,22 @@ for (int i = 0; i < iterations; i++)
         encoding.GetString(encoding.GetBytes(text)), "binary read");
 }
 Console.WriteLine($"{checks} checks passed");
+
+// Each scanner asks for the NumberFormatInfo from its own assembly.
+sealed class NumericSymbols : IFormatProvider
+{
+    readonly NumberFormatInfo reference = new()
+    {
+        PositiveInfinitySymbol = "∞", NegativeInfinitySymbol = "−∞",
+        NegativeSign = "−", CurrencySymbol = "€", CurrencyDecimalSeparator = ","
+    };
+    readonly ZeroTest.NumberFormatInfo portable = new()
+    {
+        PositiveInfinitySymbol = "∞", NegativeInfinitySymbol = "−∞",
+        NegativeSign = "−", CurrencySymbol = "€", CurrencyDecimalSeparator = ","
+    };
+
+    public object? GetFormat(Type? type) =>
+        type == typeof(NumberFormatInfo) ? reference :
+        type == typeof(ZeroTest.NumberFormatInfo) ? portable : null;
+}
