@@ -3,7 +3,7 @@ using System.Globalization;
 namespace System.Numerics;
 
 /// <summary>Signed arbitrary-precision integers, in little-endian groups of nine decimal digits.</summary>
-public readonly partial struct BigInteger : INumber<BigInteger>
+public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
 {
     static int INumberBase<BigInteger>.Radix => 2;
     static bool INumberBase<BigInteger>.IsZero(BigInteger value) => value.IsZero;
@@ -70,6 +70,8 @@ public readonly partial struct BigInteger : INumber<BigInteger>
         return 0;
     }
     public static int Compare(BigInteger left, BigInteger right) => left.CompareTo(right);
+    public int CompareTo(object? obj) => obj == null ? 1 :
+        obj is BigInteger other ? CompareTo(other) : throw new ArgumentException();
     public int CompareTo(BigInteger other) => Sign == other.Sign ?
         Sign * Magnitude(this, other) : Sign.CompareTo(other.Sign);
     public bool Equals(BigInteger other) => CompareTo(other) == 0;

@@ -110,6 +110,68 @@ foreach (double d in new[] { -0.8, 256.9, double.NaN, double.NegativeInfinity, d
     double.MaxValue, double.Epsilon, (double)long.MinValue, (double)long.MaxValue, (double)ulong.MaxValue })
     CheckConversions(d);
 
+foreach (double d in new[] { -0.125, -134.75, double.MaxValue, double.NaN, double.NegativeInfinity })
+{
+    Compare(() => new BigInteger(d).ToString(), () => new ZeroInt(d).ToString(), "double constructor");
+    Compare(() => new BigInteger((float)d).ToString(), () => new ZeroInt((float)d).ToString(), "float constructor");
+}
+foreach (decimal d in new[] { decimal.MinValue, -0.9m, 1.2m, decimal.MaxValue })
+    Compare(() => new BigInteger(d).ToString(), () => new ZeroInt(d).ToString(), "decimal constructor");
+
+void CheckBytes(BigInteger value, ZeroInt zero)
+{
+    Check(value.GetBitLength() == zero.GetBitLength(), "bit length");
+    Check(value.ToByteArray().AsSpan().SequenceEqual(zero.ToByteArray()), "default signed encoding");
+    foreach (bool unsigned in new[] { false, true })
+    {
+        Compare(() => value.GetByteCount(unsigned), () => zero.GetByteCount(unsigned), "byte count");
+        foreach (bool big in new[] { false, true })
+        {
+            if (unsigned && value.Sign < 0)
+            {
+                Compare(() => value.ToByteArray(true, big), () => zero.ToByteArray(true, big), "negative unsigned bytes");
+                Compare(() => value.TryWriteBytes(default, out _, true, big),
+                    () => zero.TryWriteBytes(default, out _, true, big), "negative unsigned write");
+                continue;
+            }
+            byte[] bytes = value.ToByteArray(unsigned, big);
+            Check(bytes.AsSpan().SequenceEqual(zero.ToByteArray(unsigned, big)), "encoded bytes");
+            Check(new ZeroInt(bytes, unsigned, big) == zero, "byte round trip");
+            foreach (int size in new[] { bytes.Length - 1, bytes.Length, bytes.Length + 2 })
+            {
+                var expected = new byte[size + 2];
+                expected.AsSpan().Fill(42);
+                var actual = (byte[])expected.Clone();
+                bool ok = value.TryWriteBytes(expected.AsSpan(1, size), out int n, unsigned, big);
+                bool got = zero.TryWriteBytes(actual.AsSpan(1, size), out int count, unsigned, big);
+                Check(ok == got && n == count && expected.AsSpan().SequenceEqual(actual), "span write");
+            }
+        }
+    }
+}
+
+void CheckInput(byte[] bytes)
+{
+    Check(new BigInteger(bytes).ToString() == new ZeroInt(bytes).ToString(), "byte array");
+    foreach (bool unsigned in new[] { false, true })
+    foreach (bool big in new[] { false, true })
+        Check(new BigInteger(bytes, unsigned, big).ToString() ==
+              new ZeroInt(bytes, unsigned, big).ToString(), "byte span");
+}
+
+try { _ = new ZeroInt((byte[])null!); throw new Exception("null input accepted"); }
+catch (ArgumentNullException e) { Check(e.ParamName == "value", "byte array parameter"); }
+CheckInput([]);
+foreach (int length in new[] { 1, 2, 3, 4, 5, 7, 8, 9, 255, 256, 257, 1024 })
+{
+    var bytes = new byte[length];
+    CheckInput(bytes);
+    bytes.AsSpan().Fill(255);
+    CheckInput(bytes);
+    bytes[length - 1] = 128;
+    CheckInput(bytes);
+}
+
 void CheckShift(BigInteger value, ZeroInt zero, int count)
 {
     Check((value << count).ToString() == (zero << count).ToString(), $"left {value} by {count}");
@@ -117,12 +179,22 @@ void CheckShift(BigInteger value, ZeroInt zero, int count)
     Check((value >>> count).ToString() == (zero >>> count).ToString(), $"logical {value} by {count}");
 }
 
-foreach (int power in new[] { 0, 1, 30, 31, 32, 63, 64, 95, 127, 128, 256, 2048 })
+foreach (int power in new[] { 0, 1, 7, 8, 15, 16, 23, 24, 30, 31, 32, 63, 64, 95, 127, 128, 256, 2048 })
 foreach (int delta in new[] { -1, 0, 1 })
 foreach (int sign in new[] { -1, 1 })
 {
     BigInteger a = ((BigInteger.One << power) + delta) * sign;
     var x = ZeroInt.Parse(a.ToString());
+    CheckBytes(a, x);
+    Compare(() => (byte)a, () => (byte)x, "byte cast");
+    Compare(() => (sbyte)a, () => (sbyte)x, "sbyte cast");
+    Compare(() => (ushort)a, () => (ushort)x, "ushort cast");
+    Compare(() => (short)a, () => (short)x, "short cast");
+    Compare(() => (uint)a, () => (uint)x, "uint cast");
+    Compare(() => (ulong)a, () => (ulong)x, "ulong cast");
+    Compare(() => (float)a, () => (float)x, "float cast");
+    Compare(() => (double)a, () => (double)x, "double cast");
+    Compare(() => (decimal)a, () => (decimal)x, "decimal cast");
     foreach (int count in new[] { -129, -64, -1, 0, 1, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257 })
         CheckShift(a, x, count);
     Check((a << int.MinValue).ToString() == (x << int.MinValue).ToString(), "minimum left shift");
@@ -154,6 +226,8 @@ for (int i = 0; i < iterations; i++)
     if ((i & 1) != 0) b = -b;
     var x = ZeroInt.Parse(a.ToString());
     var y = ZeroInt.Parse(b.ToString());
+    CheckInput(bytes);
+    CheckBytes(a, x);
     if ((i & 31) == 0)
     {
         CheckConversions(BitConverter.Int64BitsToDouble(long.CreateTruncating(a)));

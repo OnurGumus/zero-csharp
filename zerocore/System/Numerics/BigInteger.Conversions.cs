@@ -2,6 +2,23 @@ namespace System.Numerics;
 
 public readonly partial struct BigInteger
 {
+    public BigInteger(float value) => this = CreateChecked(value);
+    public BigInteger(double value) => this = CreateChecked(value);
+    public BigInteger(decimal value) => this = CreateChecked(value);
+
+    public static explicit operator BigInteger(float value) => new(value);
+    public static explicit operator BigInteger(double value) => new(value);
+    public static explicit operator BigInteger(decimal value) => new(value);
+    public static explicit operator float(BigInteger value) => (float)value.AsDouble();
+    public static explicit operator double(BigInteger value) => value.AsDouble();
+    public static explicit operator decimal(BigInteger value) => value.AsDecimal(Conversion.Checked);
+    public static explicit operator ulong(BigInteger value) => value.IntegerBits(0, ulong.MaxValue, Conversion.Checked);
+    public static explicit operator uint(BigInteger value) => checked((uint)(ulong)value);
+    public static explicit operator ushort(BigInteger value) => checked((ushort)(ulong)value);
+    public static explicit operator short(BigInteger value) => checked((short)(long)value);
+    public static explicit operator byte(BigInteger value) => checked((byte)(ulong)value);
+    public static explicit operator sbyte(BigInteger value) => checked((sbyte)(long)value);
+
     public static BigInteger CreateChecked<T>(T value) where T : INumberBase<T> =>
         NumberConversion.Big(value, Conversion.Checked);
     public static BigInteger CreateSaturating<T>(T value) where T : INumberBase<T> =>

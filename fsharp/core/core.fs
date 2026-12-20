@@ -16,6 +16,8 @@ namespace Microsoft.FSharp.Core
     [<MeasureAnnotatedAbbreviation>] type int64<[<Measure>] 'Measure> = int64
     [<MeasureAnnotatedAbbreviation>] type decimal<[<Measure>] 'Measure> = decimal
 
+    type bigint = System.Numerics.BigInteger
+
     module ByRefKinds =
         [<Sealed>] type Out() = class end
         [<Sealed>] type In() = class end

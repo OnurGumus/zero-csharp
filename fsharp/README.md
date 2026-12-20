@@ -39,6 +39,25 @@ type on targets that require alignment.
 
 Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict`, `Map`'s `IDictionary` view, and `try ... with` outside `async` and `task` (it compiles, but a raised exception ends the program; `Catch.result` gets it back, and inside `async` and `task` `try ... with` works, on lib's `Catch.Run`).
 
+## Arbitrary-precision integers
+
+Use `bigint` for integers beyond the range of `int64`. The type is an alias
+for `System.Numerics.BigInteger`. Write a literal such as
+`123456789012345678901234567890I`, convert a number with `bigint value`,
+or parse decimal text with `bigint.Parse(text)`.
+
+By default, `value.ToByteArray()` and `bigint bytes` use signed little-endian
+two’s complement. For example, `128I` needs a zero sign byte after `0x80`.
+The [F# example](../sdk/test/fixtures/fsbigint/Program.fs) shows how to
+select unsigned big-endian bytes in both directions. Negative values
+cannot be written unsigned. `TryWriteBytes` leaves a short destination
+unchanged and reports zero bytes written.
+
+Arithmetic allocates digit arrays. Create long-lived integers before
+opening an explicit arena scope. Consume any results allocated inside
+that scope before it closes. The temporary scope checker cannot yet
+verify these operations.
+
 ## Enums and multicast delegates
 
 Use `Enum.Parse<Access>("Read")`, `Enum.GetNames<Access>()`, `string value`

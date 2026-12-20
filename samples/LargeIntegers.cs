@@ -57,6 +57,24 @@ public static class Program
         if (decimal.CreateChecked(BigInteger.CreateChecked(decimal.MaxValue)) !=
             decimal.MaxValue || double.CreateChecked(high) != Math.Pow(2, 130))
             return 12;
+        if (new BigInteger(new byte[0]) != 0 || BigInteger.Zero.GetByteCount() != 1 ||
+            BigInteger.MinusOne.GetBitLength() != 0 || (-high).GetBitLength() != 130)
+            return 13;
+        var signed = new BigInteger(-129).ToByteArray();
+        if (signed.Length != 2 || signed[0] != 127 || signed[1] != 255 ||
+            new BigInteger(signed) != -129) return 14;
+        var bytes = high.ToByteArray(isUnsigned: true, isBigEndian: true);
+        if (bytes.Length != 17 || bytes[0] != 4 ||
+            new BigInteger(bytes, true, true) != high) return 15;
+        Span<byte> buffer = stackalloc byte[3];
+        buffer.Fill(42);
+        if (new BigInteger(128).TryWriteBytes(buffer.Slice(0, 1), out int count) ||
+            count != 0 || buffer[0] != 42) return 16;
+        if (!new BigInteger(128).TryWriteBytes(buffer, out count, false, true) ||
+            count != 2 || buffer[0] != 0 || buffer[1] != 128 || buffer[2] != 42)
+            return 17;
+        if (new BigInteger(buffer.Slice(1, 1), true) != 128 ||
+            new BigInteger(buffer.Slice(1, 1), false) != -128) return 18;
         Console.WriteLine("PASS large integers");
         return 0;
     }

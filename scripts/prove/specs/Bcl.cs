@@ -4,6 +4,17 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool BigIntegerByteIndex(int index, int length, bool bigEndian)
+    {
+        Prove.Assume(index >= 0 && index < length);
+        int offset = NumberBounds.ByteIndex(index, length, bigEndian);
+        return offset >= 0 && offset < length &&
+            (bigEndian ? (long)index + offset == length - 1 : offset == index) &&
+            NumberBounds.ByteIndex(offset, length, bigEndian) == index &&
+            index / 4 < 1 + (length - 1) / 4;
+    }
+
+    [Prove, NoAlloc]
     static bool SignedEnumStorage(long value)
     {
         return ZeroCSharp.Shapes.EnumBits.Signed(value, 8) == unchecked((byte)value)

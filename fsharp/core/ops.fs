@@ -1286,3 +1286,14 @@ namespace Microsoft.FSharp.Core
     [<StructuralEquality; NoComparison>]
     exception MatchFailureException of string * int * int with
         override _.Message = "The match cases were incomplete"
+
+    // fsc selects the entry point by the size of the literal. Keep large
+    // literals as decimal text until the target builds the integer.
+    [<AutoOpen>]
+    module NumericLiterals =
+        module NumericLiteralI =
+            let FromZero () = bigint.Zero
+            let FromOne () = bigint.One
+            let FromInt32 (value: int) = bigint value
+            let FromInt64 (value: int64) = bigint value
+            let FromString (value: string) = bigint.Parse(value)

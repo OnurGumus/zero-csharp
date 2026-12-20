@@ -2,6 +2,9 @@ namespace System.Numerics;
 
 internal static class NumberBounds
 {
+    internal static int ByteIndex(int index, int length, bool bigEndian) =>
+        bigEndian ? length - 1 - index : index;
+
     // Extract the word starting 'bits' positions into the low word.
     // Both shift loops call this only for a nonzero sub-word shift.
     internal static uint ShiftPair(uint low, uint high, int bits) =>

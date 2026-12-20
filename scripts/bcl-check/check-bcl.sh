@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$here/Program.cs" "$work/"
 sources=(
-    zerocore/System/Numerics/BigInteger{,.Bits,.Conversions}.cs
+    zerocore/System/Numerics/BigInteger{,.Bits,.Bytes,.Conversions}.cs
     zerocore/System/Numerics/{NumberConversion,NumberBounds}.cs
     zerocore/System/Text/Incremental.cs
     zerocore/System/Collections/Generic/{PriorityQueue,Ordered,LinkedList}.cs
