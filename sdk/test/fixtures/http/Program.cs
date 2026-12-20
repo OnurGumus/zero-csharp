@@ -135,9 +135,12 @@ static class Program
         stream.Write(Encoding.ASCII.GetBytes(response));
     }
 
-    static void Closed(NetworkStream stream)
+    static void Closed(NetworkStream stream, [CallerLineNumber] int line = 0)
     {
-        Check(stream.ReadByte() == -1 && stream.Error == SocketError.Success, "expected client close");
+        int value = stream.ReadByte();
+        if (value != -1 || stream.Error != SocketError.Success)
+            throw new Exception("expected client close at line " + line +
+                ", read " + value + ", socket error " + (int)stream.Error);
     }
 
     static void ServeStreams(TcpListener listener, Channel<bool> resume)
@@ -592,22 +595,24 @@ static class Program
             stop.Cancel();
             Canceled(pending, stop.Token, "cancel TLS handshake");
         }
-        // Every gap is shorter than Timeout. Together they exceed it.
-        client.Timeout = TimeSpan.FromMilliseconds(250);
+        // A 600 ms deadline leaves 200 ms after the first byte. A fresh
+        // timeout per read would keep the socket open past our 400 ms wait.
+        // Wait for EOF instead of racing a second write against the close.
+        client.Timeout = TimeSpan.FromMilliseconds(600);
         {
             var pending = client.GetAsync(url + "/slow");
             using var peer = await listener.AcceptTcpClientAsync();
             var wire = peer.GetStream();
-            Respond(wire, "GET /slow", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n");
-            for (int i = 0; i < 3 && !pending.IsCompleted; i++)
-            {
-                await Task.Delay(115);
-                if (!pending.IsCompleted) wire.Write("x"u8);
-            }
+            Respond(wire, "GET /slow", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n");
+            await Task.Delay(400);
+            Check(!pending.IsCompleted, "still waiting for the first byte");
+            wire.Write("x"u8);
+            wire.ReadTimeout = 400;
+            Closed(wire);
             Check(Catch.Run(() => pending.Wait()) is TaskCanceledException &&
                 pending.IsCanceled, "single deadline for all reads");
-            Closed(wire);
         }
+        client.Timeout = TimeSpan.FromMilliseconds(250);
         using (var stop = new CancellationTokenSource())
         {
             var pending = client.GetStreamAsync(url + "/stream", stop.Token);
