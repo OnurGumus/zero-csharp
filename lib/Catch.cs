@@ -40,6 +40,8 @@
 //   or a pooled connection: it closes both. Open what should outlive a
 //   failure outside any Catch.Run, or take it off the list with Catch.Keep.
 // - Arena.Scratch calls jumped out of free their memory.
+// - Temporary scopes close after copying a thrown exception into the
+//   enclosing allocator. An exception created inside can change identity.
 // - Catch.Defer callbacks run newest first. They belong to the callback
 //   or async method that registered them, and expire on success.
 // - Objects go where they went when Run was called (AllocateObjectsHere
@@ -501,7 +503,8 @@ public static partial class Catch
             ScratchForCatch? scratchRules = interrupt ? null : ScratchForCatch.s_instance;
             if (scratchRules != null)
                 scratchRules.After(scratch, scratchBuffer, scratchMark, scratchDepth);
-            return error;
+            // A temporary scope may have copied the exception out.
+            return mark.Exception;
         }
     }
 
@@ -711,6 +714,9 @@ public static partial class Catch
         internal static Tracker? s_instance;
 
         internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake);
+#if !ZERO_DOTNET
+        internal abstract Ticket TrackTemporary(Arena memory);
+#endif
         internal abstract bool Claim(Ticket ticket);
         internal abstract void Unlist(Ticket ticket);
         internal abstract unsafe void HoldLock(nint entry, delegate*<nint, void> leave);
@@ -726,6 +732,25 @@ public static partial class Catch
             unsafe { return Catch.Track(value, close, wake); } // SAFETY: Opened's caller's
         }
 
+#if !ZERO_DOTNET
+        // Only link exception graph copying if both features are used.
+        internal override Ticket TrackTemporary(Arena memory)
+        {
+            unsafe
+            {
+                // SAFETY: the record lives until CloseTemporary or Dispose.
+                CatchFrame* frame = CatchFrames.Innermost;
+                if (frame == null)
+                    return default;
+                TemporaryCleanup* cleanup = memory.Alloc<TemporaryCleanup>();
+                cleanup->Memory = memory;
+                cleanup->Parent = Arena.CurrentAllocator();
+                s_closeTemporary = &CloseTemporary;
+                CatchFrames.s_innerCleanup = &HandlesAfter;
+                return Catch.Track((nint)cleanup, null, null, temporaryFrame: frame);
+            }
+        }
+#endif
         internal override bool Claim(Ticket ticket) => Catch.Claim(ticket);
 
         internal override void Unlist(Ticket ticket) => Catch.Unlist(ticket);
@@ -779,14 +804,15 @@ public static partial class Catch
         }
     }
 
-    static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake, bool deferred = false)
+    static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake,
+        bool deferred = false, CatchFrame* temporaryFrame = null)
     {
         unsafe
         {
             // SAFETY: the marks are in frames still running on this stack,
             // and Invoke empties a mark's list before its frame returns.
             // Records are calloc's, and never freed.
-            CatchFrame* frame = Listing(CatchFrames.Innermost);
+            CatchFrame* frame = temporaryFrame != null ? temporaryFrame : Listing(CatchFrames.Innermost);
             if (frame == null)
                 return default;
             // The resource is already open. Throwing here would skip its
@@ -813,8 +839,8 @@ public static partial class Catch
         }
     }
 
-    // The first mark from frame outwards that keeps a list: zerocore's own
-    // marks (Lazy's) don't.
+    // Ordinary resources and locks belong to the first public Catch.Run.
+    // Only temporary scopes must unwind before an inner handler runs.
     static unsafe CatchFrame* Listing(CatchFrame* frame)
     {
         unsafe
@@ -1093,6 +1119,12 @@ public static partial class Catch
         }
     }
 
+#if !ZERO_DOTNET
+    // Only TrackTemporary records have a null Close. They may need to
+    // replace the exception before releasing its backing storage.
+    static unsafe delegate*<nint, Exception?, bool, Exception?> s_closeTemporary;
+#endif
+
     // Something threw: close what's still open, newest first. The records
     // are taken under the lock (their tickets stop matching there, so an
     // owner closing at the same moment leaves its handle to this), and the
@@ -1136,7 +1168,12 @@ public static partial class Catch
                 Unlock();
                 if (!busy)
                 {
-                    taken->Close(taken->Value);
+#if !ZERO_DOTNET
+                    if (taken->Close == null)
+                        mark->Exception = s_closeTemporary(taken->Value, mark->Exception, mark->Inner);
+                    else
+#endif
+                        taken->Close(taken->Value);
                     Lock();
                     taken->Next = s_spare;
                     s_spare = taken;

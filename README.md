@@ -10,7 +10,8 @@ operating system at all. Programs that are small enough run on a Commodore 64.
 You keep C#'s syntax, generics, spans, interfaces and lambdas, and F#'s unions, pattern matching,
 `async` and `task` (see [F#](#f) below). You lose the garbage collector,
 catchable exceptions, general-purpose .NET reflection and almost all of the base class library.
-Memory you want back goes in an arena and is freed all at once.
+Start with ordinary `Main`. For a loop, a [temporary scope](docs/how-to/memory/temporary-scopes.md)
+lets the Zero SDK check when it can reclaim a group of objects together.
 
 The SDK's experimental [Zero.Reflection](docs/how-to/libraries/use-reflection.md) lets C# and F#
 programs inspect and call members of types chosen at build time. It was added after SDK 0.26.0.
@@ -162,7 +163,7 @@ An `.fsproj` with `ZeroCSharp.Sdk` builds the same way, against a small FSharp.C
   `Seq`, `List`, `Array` and `String` modules
 - `printfn`, `sprintf`, `failwithf` and the rest of printf, checked and built at compile time
 - `async`, `task` and `MailboxProcessor`, on `lib/`'s tasks and fibers, with `try ... with` inside them
-- `arena frame { }` for object scopes, and Thoth.Json's decoders, encoders and codecs
+- `temporary { }` for checked scopes, `arena frame { }` for an arena you supply, and Thoth.Json's decoders, encoders and codecs
 - The rest of `lib/` (collections, files, sockets, JSON, dates, cultures) from F# as from C#
 
 Not there yet: `%A` (it needs reflection), `dict` and `ResizeArray` (.NET's `List` and
@@ -172,6 +173,16 @@ exception ends the program; `Catch.result` gets it back).
 details.
 
 ## Memory
+
+For one run, ordinary heap objects can live until exit. For repeated work,
+put `using var scope = Temporary.Open();` inside the loop or use
+`temporary { ... }` in F#. Keep configuration outside and take out a value
+such as a count. The native SDK in this checkout checks each supported
+scope without C# `unsafe` or F# `[<Safety>]`. See
+[Reclaim temporary objects in a loop](docs/how-to/memory/temporary-scopes.md)
+for the limits, including direct bflat builds.
+
+### Choose the arena yourself
 
 Short-lived data goes in an arena: memory handed out by moving a pointer forward and freed in one call.
 `lib/Arena.cs` is the allocator, and the collections and strings in `lib/` take the arena to allocate
@@ -187,7 +198,7 @@ string line = Str.Format(frame, $"{x}, {y}");
 unsafe { frame.Reset(); }                    // SAFETY: line is not used after this
 ```
 
-Freeing is `unsafe`, because it is what can leave a pointer dangling. `OpenScope()` frees what a
+Manually resetting an arena is `unsafe`, because it is what can leave a pointer dangling. `OpenScope()` frees what a
 `using` block allocated.
 
 ### Ordinary `new` in an arena

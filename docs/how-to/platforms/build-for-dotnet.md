@@ -135,13 +135,18 @@ scheduler, so the SDK stops the build (error ZERO016).
 
 In F#:
 
-- With `Zero`, the `task { }`, `async { }`, `MailboxProcessor` and `arena { }` builders are
-  zero's, on the library's tasks and fibers.
-- With `Net` they're FSharp.Core's, on .NET's tasks (`arena { }` isn't there yet).
+- With `Zero`, the library supplies `task`, `async`, `MailboxProcessor`,
+  `temporary { }` and `arena frame { }`.
+- With `Net`, use the standard FSharp.Core builders and `use scope = Temporary.Open()`
+  for shared code. The two Zero scope builders are absent.
 - `[<Safety "why">]` and `[<RequiresUnsafe>]` work in both, and so does the unsafe-call check
   (ZERO007).
 
 ## What's different on .NET
+
+The GC owns objects inside [temporary scopes](../memory/temporary-scopes.html).
+`Temporary.Open()` does nothing on this target. Run the native SDK build to
+check for escapes and reads after disposal.
 
 The program does the same things, with these exceptions:
 

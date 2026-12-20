@@ -43,7 +43,7 @@ namespace System.Runtime
         public CatchFrame* Outer;    // the mark further up the stack, if any
         public Exception? Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
-        public bool Inner;           // one of zerocore's own (Lazy's): it has no Handles
+        public bool Inner;           // zerocore's own marks only track temporary scopes
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
         public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
         public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
@@ -79,6 +79,7 @@ namespace System.Runtime
 
         // Null until the first Run: see the top of the file.
         internal static delegate*<object, void> s_throw;                              // Throw
+        internal static delegate*<CatchFrame*, bool, void> s_innerCleanup;
         internal static delegate*<void*, void*> s_swap;                               // Swap
         internal static delegate*<RuntimeFailure, string, void> s_fail;               // Fail
         internal static delegate*<void> s_outOfMemory;                                // ThrowOutOfMemory
@@ -194,6 +195,10 @@ namespace System.Runtime
             // that never calls Own has none of the freeing code.
             if (frame->Natives != null)
                 s_freeOwned(frame);
+            // A Lazy factory can throw from a temporary scope. Finish its
+            // scopes before the caller can publish the caught exception.
+            if (frame->Inner && frame->Handles != null)
+                s_innerCleanup(frame, frame->Exception != null);
         }
 
         private static void FreeOwned(CatchFrame* frame)

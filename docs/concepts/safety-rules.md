@@ -21,6 +21,11 @@ review that line, ask **which variables might still point into this
 arena, and where were they last used?** The safety comment should answer
 that question.
 
+If all the work fits one synchronous scope, try a
+[checked temporary scope](../how-to/memory/temporary-scopes.html) first.
+The native SDK checks this form without `unsafe` or `[<Safety>]`.
+The manual reset and pointer operations below still need review.
+
 C# 15 has an [updated memory safety model](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview),
 in preview. A C# project built with the SDK has it on, and so does the library. Under it,
 `unsafe` marks the lines that use a pointer and the calls that can free memory something else

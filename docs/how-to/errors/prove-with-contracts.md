@@ -671,7 +671,10 @@ A database reader can allocate a string for each row in an
 If a helper saves the string in a static field, the field points to freed memory after that.
 Mark the method that opens the scope **`[NoEscape]`** and run DotNetProve on the compiled
 assembly. It follows supported helper calls without needing a database. The attribute comes
-with the arena library. An ordinary SDK build leaves the check to you.
+with the arena library. For this explicit row scope you run the prover
+separately. The native SDK automatically checks [temporary scopes](../memory/temporary-scopes.html).
+Its supported calls differ from DotNetProve's. A proof of this reader loop does
+not guarantee the SDK can check the same loop inside `Temporary.Open()`.
 
 A length can leave the scope directly. To keep a string, call `CopyOut` while the scope is
 live. Here `Name(reader)` calls `reader.GetString(0)`. The copy belongs to the previous

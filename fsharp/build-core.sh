@@ -89,10 +89,14 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
 # lib's types in this library's signatures would be "not referenced" (FS0074).
 control=$(dirname "$lib")/FSharp.Control.dll
 echo "[fsc]   fsharp/control/ -> $control"
+temporary_flag=()
+if [ "${ZERO_CHECKED_TEMPORARY:-}" = 1 ]; then
+    temporary_flag=(--define:ZERO_CHECKED_TEMPORARY)
+fi
 dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:netcore \
     --reflectionfree --optimize+ --deterministic+ --metadataversion:v4.0.30319 --nowarn:75,3370 --define:ZERO \
     --target:library -r:"$out/System.Runtime.dll" -r:"$out/System.Runtime.Extensions.dll" -r:"$out/FSharp.Core.dll" -r:"$lib" \
-    --out:"$control" "$here/control/Control.fs" "$here/control/Arena.fs"
+    ${temporary_flag[@]+"${temporary_flag[@]}"} --out:"$control" "$here/control/Control.fs" "$here/control/Arena.fs"
 
 # Thoth.Json (thoth/): JSON decoders and encoders for F#, on lib/'s
 # JsonDocument and Utf8JsonWriter. Next to lib, as FSharp.Control is, for the

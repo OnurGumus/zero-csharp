@@ -8,8 +8,9 @@ index: 4
 The language is the one you know, and most of the library you reach for is here under its .NET name.
 This page is a map: for each thing you'd use in .NET, what to use here, and the page that explains
 it. "The same" means the .NET code compiles and gives .NET's results. It still allocates as it does
-on .NET, and here nothing frees that: fine for a program that runs once, and
-[Your first port](first-port.html) shows what to do in a loop.
+on .NET, and ordinary heap objects stay until exit. For a loop, start with
+[checked temporary scopes](../how-to/memory/temporary-scopes.html).
+[Your first port](first-port.html) shows a more complex case.
 
 After the map come the things that compile as in .NET but behave differently, and what no longer
 compiles.
@@ -38,7 +39,7 @@ compiles.
 
 | In .NET | Here | More |
 |---|---|---|
-| The garbage collector | None: `new` is never freed; arenas and object scopes where it matters | [Memory without a GC](../concepts/memory.html) |
+| The garbage collector | Ordinary `Main` for a single run, [temporary scopes](../how-to/memory/temporary-scopes.html) for repeated work, explicit arenas for custom lifetimes | [Memory without a GC](../concepts/memory.html) |
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same; or `ArenaList<T>`, `Dict`, `RefList<T>` in an arena | [Choose a collection](../how-to/memory/choose-a-collection.html) |
 | `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
 | `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
