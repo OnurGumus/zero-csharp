@@ -4,6 +4,23 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool FloatingPointNeighbour(ulong bits, ulong sign, ulong infinity, bool up)
+    {
+        Prove.Assume((sign == 0x8000 && infinity == 0x7C00) ||
+            (sign == 0x80000000 && infinity == 0x7F800000) ||
+            (sign == 0x8000000000000000 && infinity == 0x7FF0000000000000));
+        Prove.Assume(bits <= (sign | (sign - 1)));
+        ulong next = NumberBounds.FloatStep(bits, sign, infinity, up);
+        ulong magnitude = bits & (sign - 1);
+        if (magnitude > infinity) return next == bits;
+        if (magnitude == 0) return next == (up ? 1UL : sign + 1);
+        bool increase = up != (bits >= sign);
+        if (increase && magnitude == infinity) return next == bits;
+        return (next & sign) == (bits & sign) &&
+            (next & (sign - 1)) == (increase ? magnitude + 1 : magnitude - 1);
+    }
+
+    [Prove, NoAlloc]
     static bool IntegerRotationIndex(int output, int skip, int words)
     {
         Prove.Assume(output >= 0 && output < words && skip >= 0 && skip < words);

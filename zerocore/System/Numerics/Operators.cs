@@ -24,6 +24,19 @@ namespace System.Numerics
         static abstract bool IsEvenInteger(TSelf value);
         static abstract bool IsOddInteger(TSelf value);
         static abstract bool IsZero(TSelf value);
+        static virtual bool IsCanonical(TSelf value) => true;
+        static virtual bool IsComplexNumber(TSelf value) => false;
+        static virtual bool IsImaginaryNumber(TSelf value) => false;
+        static virtual bool IsFinite(TSelf value) => true;
+        static virtual bool IsInfinity(TSelf value) => false;
+        static virtual bool IsNaN(TSelf value) => false;
+        static virtual bool IsNegativeInfinity(TSelf value) => false;
+        static virtual bool IsNormal(TSelf value) => !TSelf.IsZero(value);
+        static virtual bool IsPositiveInfinity(TSelf value) => false;
+        static virtual bool IsRealNumber(TSelf value) => !TSelf.IsNaN(value);
+        static virtual bool IsSubnormal(TSelf value) => false;
+        static virtual TSelf MultiplyAddEstimate(TSelf left, TSelf right, TSelf addend) =>
+            left * right + addend;
     }
 
     public interface INumber<TSelf> : INumberBase<TSelf>, IComparable, IComparable<TSelf>,
@@ -32,6 +45,17 @@ namespace System.Numerics
     {
         static virtual int Sign(TSelf value) => value == TSelf.Zero ? 0 : value < TSelf.Zero ? -1 :
             value > TSelf.Zero ? 1 : throw new ArithmeticException();
+        static virtual TSelf CopySign(TSelf value, TSelf sign)
+        {
+            if (TSelf.IsNegative(value) == TSelf.IsNegative(sign)) return value;
+            TSelf result = -value;
+            if (TSelf.IsNegative(result) && !TSelf.IsNegative(sign)) throw new OverflowException();
+            return result;
+        }
+        static virtual TSelf MaxNumber(TSelf x, TSelf y) =>
+            TSelf.IsNaN(y) ? x : TSelf.IsNaN(x) ? y : TSelf.Max(x, y);
+        static virtual TSelf MinNumber(TSelf x, TSelf y) =>
+            TSelf.IsNaN(y) ? x : TSelf.IsNaN(x) ? y : TSelf.Min(x, y);
         static abstract TSelf Min(TSelf x, TSelf y);
         static abstract TSelf Max(TSelf x, TSelf y);
         static abstract TSelf Clamp(TSelf value, TSelf min, TSelf max);

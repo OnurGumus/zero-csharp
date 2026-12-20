@@ -118,6 +118,65 @@ foreach (double d in new[] { -0.125, -134.75, double.MaxValue, double.NaN, doubl
 foreach (decimal d in new[] { decimal.MinValue, -0.9m, 1.2m, decimal.MaxValue })
     Compare(() => new BigInteger(d).ToString(), () => new ZeroInt(d).ToString(), "decimal constructor");
 
+void CheckFloating<T>(ZeroTest.FloatingBits format, T x, T y, T z, int n,
+    Func<T, ulong> bits, Func<ulong, T> number) where T : IFloatingPointIeee754<T>
+{
+    ulong raw = bits(x);
+    void Same(T expected, ulong actual, string op)
+    {
+        Check(bits(expected) == actual || (T.IsNaN(expected) && T.IsNaN(number(actual))),
+            $"{typeof(T)} {op} {raw:X} {bits(y):X} {bits(z):X} {n}: {bits(expected):X} vs {actual:X}");
+    }
+    Same(T.BitIncrement(x), format.Step(raw, true), "increment");
+    Same(T.BitDecrement(x), format.Step(raw, false), "decrement");
+    Same(T.ScaleB(x, n), format.ScaleB(raw, n), "scale");
+    Same(T.FusedMultiplyAdd(x, y, z), format.FusedMultiplyAdd(raw, bits(y), bits(z)), "fma");
+    Check(T.ILogB(x) == format.ILogB(raw), "ILogB");
+    Span<byte> bytes = stackalloc byte[8];
+    int size = x.WriteExponentLittleEndian(bytes);
+    ulong exponent = (ulong)format.Exponent(raw) & (size == 1 ? 255UL : 65535UL);
+    Check(bytes[0] == (byte)exponent && (size == 1 || bytes[1] == (byte)(exponent >> 8)), "exponent");
+    Check(x.GetExponentShortestBitLength() == ZeroTest.FloatingBits.ExponentLength(
+        size == 1 ? (sbyte)exponent : (short)exponent), "exponent length");
+    bytes.Clear();
+    x.WriteSignificandLittleEndian(bytes);
+    Check(BitConverter.ToUInt64(bytes) == format.Significand(raw), "significand");
+}
+
+// Force cancellation, subnormal ties, overflow avoided by the addend,
+// and a tiny addend breaking a tie in either direction.
+double productDelta = double.ScaleB(1, -27);
+foreach (var (x, y, z) in new (double, double, double)[]
+{
+    (1 + productDelta, 1 - productDelta, -1), (double.MaxValue, 2, -double.MaxValue),
+    (double.Epsilon, 0.5, 0), (double.Epsilon, 0.5, double.Epsilon),
+    (double.BitIncrement(1), 1.5, double.Epsilon),
+    (double.BitIncrement(1), 1.5, -double.Epsilon),
+    (double.NegativeZero, 1, double.NegativeZero), (double.PositiveInfinity, 0, 1),
+    (1, double.PositiveInfinity, double.NegativeInfinity), (1, 1, -1)
+})
+    CheckFloating(ZeroTest.FloatingBits.Binary64, x, y, z, -1,
+        BitConverter.DoubleToUInt64Bits, BitConverter.UInt64BitsToDouble);
+
+var floats = new Random(314159);
+ulong Raw() => (ulong)floats.NextInt64() | ((ulong)floats.Next(2) << 63);
+for (int i = 0; i <= ushort.MaxValue; i++)
+{
+    CheckFloating(ZeroTest.FloatingBits.Binary16, BitConverter.UInt16BitsToHalf((ushort)i),
+        BitConverter.UInt16BitsToHalf((ushort)Raw()), BitConverter.UInt16BitsToHalf((ushort)Raw()),
+        i % 85 - 42, x => BitConverter.HalfToUInt16Bits(x), x => BitConverter.UInt16BitsToHalf((ushort)x));
+}
+for (int i = 0; i < iterations * 10; i++)
+{
+    int n = i % 8 == 0 ? int.MaxValue : i % 8 == 1 ? int.MinValue : floats.Next(-2200, 2200);
+    CheckFloating(ZeroTest.FloatingBits.Binary32, BitConverter.UInt32BitsToSingle((uint)Raw()),
+        BitConverter.UInt32BitsToSingle((uint)Raw()), BitConverter.UInt32BitsToSingle((uint)Raw()),
+        n, x => BitConverter.SingleToUInt32Bits(x), x => BitConverter.UInt32BitsToSingle((uint)x));
+    CheckFloating(ZeroTest.FloatingBits.Binary64, BitConverter.UInt64BitsToDouble(Raw()),
+        BitConverter.UInt64BitsToDouble(Raw()), BitConverter.UInt64BitsToDouble(Raw()),
+        n, BitConverter.DoubleToUInt64Bits, BitConverter.UInt64BitsToDouble);
+}
+
 void CheckBinary<T>(T value, ZeroInt zero) where T : IBinaryInteger<T>
 {
     Check(T.PopCount(value).ToString() == ZeroInt.PopCount(zero).ToString(), $"popcount {value}");

@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 cp "$here/Program.cs" "$work/"
 sources=(
     zerocore/System/Numerics/BigInteger{,.Bits,.Binary,.Bytes,.Conversions}.cs
-    zerocore/System/Numerics/{NumberConversion,NumberBounds,BinaryIntegerBytes}.cs
+    zerocore/System/Numerics/{NumberConversion,NumberBounds,BinaryIntegerBytes,FloatingBits}.cs
     zerocore/System/Text/Incremental.cs
     zerocore/System/Collections/Generic/{PriorityQueue,Ordered,LinkedList}.cs
     zerocore/System/{CollectionBounds,Uri,ArraySegment,Buffers/SearchValues}.cs

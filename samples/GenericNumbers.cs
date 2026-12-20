@@ -1,13 +1,14 @@
 using System;
+using System.Globalization;
 using System.Numerics;
 
 namespace GenericNumbersSample;
 
 public static class Program
 {
-    static T Parse<T>(string text) where T : IParsable<T> => T.Parse(text, null);
-    static T Span<T>(ReadOnlySpan<char> text) where T : ISpanParsable<T> => T.Parse(text, null);
-    static T Bytes<T>(ReadOnlySpan<byte> text) where T : IUtf8SpanParsable<T> => T.Parse(text, null);
+    static T Parse<T>(string text) where T : IParsable<T> => T.Parse(text, CultureInfo.InvariantCulture);
+    static T Span<T>(ReadOnlySpan<char> text) where T : ISpanParsable<T> => T.Parse(text, CultureInfo.InvariantCulture);
+    static T Bytes<T>(ReadOnlySpan<byte> text) where T : IUtf8SpanParsable<T> => T.Parse(text, CultureInfo.InvariantCulture);
     static T Sum<T>(T a, T b) where T : IAdditionOperators<T, T, T>, IAdditiveIdentity<T, T> =>
         T.AdditiveIdentity + a + b;
 
@@ -58,6 +59,53 @@ public static class Program
             T.Remainder(x, -y, DivisionRounding.Euclidean) == y - T.One;
     }
 
+    static bool Floating<T>(T x, int sigBytes, int precision, int exponent)
+        where T : IFloatingPoint<T>
+    {
+        if (T.Round(x) != T.CreateChecked(2) || T.Floor(-x) != T.CreateChecked(-3) ||
+            T.Round(x, 0, MidpointRounding.AwayFromZero) != T.CreateChecked(3) ||
+            T.Truncate(-x) != T.Ceiling(-x) || T.ConvertToInteger<int>(-x) != -2 ||
+            T.ConvertToIntegerNative<int>(x) != 2 || T.Pi + T.Pi != T.Tau) return false;
+        byte[] buffer = new byte[14];
+        int n = x.WriteExponentBigEndian(buffer, 1);
+        if (n != x.GetExponentByteCount() || buffer[n] != exponent ||
+            x.GetSignificandByteCount() != sigBytes || x.GetSignificandBitLength() != precision)
+            return false;
+        if (x.TryWriteSignificandBigEndian(new Span<byte>(buffer, 0, sigBytes - 1), out n) ||
+            n != 0 || buffer[0] != 0 || buffer[x.GetExponentByteCount()] != exponent) return false;
+        if (x.WriteSignificandLittleEndian(buffer, 1) != sigBytes) return false;
+        Span<byte> big = stackalloc byte[12];
+        if (!x.TryWriteSignificandBigEndian(big, out n) || n != sigBytes) return false;
+        for (int i = 0; i < n; i++)
+            if (big[i] != buffer[n - i]) return false;
+        return precision == 96 ? buffer[1] == 25 : buffer[(precision + 7) / 8] != 0;
+    }
+
+    static bool Ieee<T>(int smallest) where T : IFloatingPointIeee754<T>
+    {
+        T one = T.One, two = one + one, three = two + one;
+        if (!T.IsNegative(T.NegativeZero) || T.IsFinite(T.PositiveInfinity) ||
+            !T.IsNaN(T.NaN) || !T.IsSubnormal(T.Epsilon) || T.IsNormal(T.Epsilon) ||
+            T.IsRealNumber(T.NaN) || T.MaxNumber(one, T.NaN) != one) return false;
+        if (T.BitIncrement(T.NegativeZero) != T.Epsilon ||
+            !T.IsNegative(T.BitIncrement(-T.Epsilon)) ||
+            T.BitDecrement(T.Zero) != -T.Epsilon || T.ILogB(T.Epsilon) != smallest ||
+            T.ScaleB(one, smallest) != T.Epsilon || T.ScaleB(one, int.MinValue) != T.Zero ||
+            T.ILogB(T.Zero) != int.MinValue || T.ILogB(T.NaN) != int.MaxValue) return false;
+        if (T.Sqrt(two * two) != two || T.RootN(-T.CreateChecked(8), 3) != -two ||
+            T.Hypot(three, two * two) != T.CreateChecked(5) ||
+            T.FusedMultiplyAdd(two, three, -one) != T.CreateChecked(5) ||
+            T.Ieee754Remainder(three, two) != -one || T.Lerp(one, three, one / two) != two)
+            return false;
+        var pair = T.SinCosPi(one / two);
+        return pair.SinPi == one && pair.CosPi == T.Zero && T.TanPi(one / two) == T.PositiveInfinity &&
+            T.Log2(T.Exp2(three)) == three && T.Pow(two, three) == T.CreateChecked(8) &&
+            T.Cosh(T.Zero) == one && T.SinPi(one) == T.Zero;
+    }
+
+    static bool Narrow<T>(T x, byte native) where T : IFloatingPoint<T> =>
+        T.ConvertToInteger<byte>(x) == 0 && T.ConvertToIntegerNative<byte>(x) == native;
+
     public static int Main()
     {
         if (Sum(Parse<int>("41"), Bytes<int>("1"u8)) != 42) return 1;
@@ -83,6 +131,16 @@ public static class Program
         if (!Power(4f) || !Power(4d) || !Power((Half)4f) ||
             !float.IsPow2(float.Epsilon) || double.IsPow2(-4d)) return 10;
         if (!Division(-7, 3) || !Division(-7L, 3L)) return 11;
+        if (!Floating(2.5m, 12, 96, 94) || !Floating((Half)2.5f, 2, 11, 1) ||
+            !Floating(2.5f, 4, 24, 1) || !Floating(2.5d, 8, 53, 1)) return 12;
+        if (!Ieee<Half>(-24) || !Ieee<float>(-149) || !Ieee<double>(-1074)) return 13;
+        // A separately rounded product would lose the low bit and give zero.
+        double delta = double.ScaleB(1, -27);
+        if (double.FusedMultiplyAdd(1 + delta, 1 - delta, -1) != -delta * delta) return 14;
+        if (!Narrow(-3.5d, 253) || !Narrow(-3.5f, 253) ||
+            !Narrow((Half)(-3.5f), 0) || !Narrow(-3.5m, 0)) return 15;
+        Half small = (Half)0.0001f;
+        if (Half.LogP1(small) == Half.Zero || Half.ExpM1(small) == Half.Zero) return 16;
         Console.WriteLine("PASS generic numbers");
         return 0;
     }
