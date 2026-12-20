@@ -1,0 +1,136 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Op = Mono.Cecil.Cil.Instruction;
+
+namespace ZeroBitcode;
+
+static partial class TemporaryCheck
+{
+    static bool IntTaskType(TypeReference t, string name) =>
+        t is GenericInstanceType g && g.Scope.Name == "BflatLib" && g.ElementType.FullName == name &&
+        g.GenericArguments is [{ MetadataType: MetadataType.Int32 }];
+
+    static bool IsAsyncHelper(MethodDefinition m) =>
+        m.IsStatic && m.HasBody && !m.HasGenericParameters && !m.DeclaringType.HasGenericParameters &&
+        m.Parameters is [] or [{ ParameterType.MetadataType: MetadataType.Int32 }] &&
+        IntTaskType(m.ReturnType, "System.Threading.Tasks.Task`1");
+
+    // The task belongs to the current round. A call is safe only if its
+    // caller must join it AND the helper itself passes the handler checks.
+    // Check every use, even when we have already checked the callee.
+    sealed class AsyncHelpers
+    {
+        readonly HashSet<MethodDefinition> active = [];
+        readonly HashSet<MethodDefinition> verified = [];
+
+        public void Check(MethodDefinition step, Op call, MethodDefinition helper)
+        {
+            if (!CSharpAwait(step, call) && !FSharpBind(step, call))
+                throw Unknown(step, call, $"a call to {helper.Name} without a direct await or F# binding");
+            if (verified.Contains(helper)) return;
+            if (active.Count >= 32 || !active.Add(helper))
+                throw Unknown(step, call, "a recursive or deeply nested async helper");
+            CheckFactory(helper, false, 0, this);
+            active.Remove(helper);
+            verified.Add(helper);
+        }
+    }
+
+    static bool StoreLocal(Op op) => op.OpCode.Code is Code.Stloc_S or >= Code.Stloc_0 and <= Code.Stloc_3;
+
+    const string TaskAwaiter = "System.Runtime.CompilerServices.TaskAwaiter`1";
+
+    // GetAwaiter alone does not wait. On the fast path Roslyn reads the
+    // result. On the pending path it saves and registers this same awaiter
+    // with the current state machine before leaving MoveNext.
+    static bool CSharpAwait(MethodDefinition step, Op call)
+    {
+        if (step.Name != "MoveNext" ||
+            call.Next is not { OpCode.Code: Code.Callvirt, Operand: MethodReference { Name: "GetAwaiter" } get } ||
+            !IntTaskType(get.DeclaringType, "System.Threading.Tasks.Task`1") ||
+            call.Next.Next is not { } store || !StoreLocal(store)) return false;
+        int slot = Local(store);
+        bool Address(Op? op) => op?.OpCode.Code == Code.Ldloca_S && Local(op) == slot;
+        bool Read(Op? op, string name) => Address(op) && op!.Next is
+            { OpCode.Code: Code.Call, Operand: MethodReference m } && m.Name == name &&
+            IntTaskType(m.DeclaringType, TaskAwaiter);
+
+        if (!Read(store.Next, "get_IsCompleted") ||
+            store.Next.Next.Next is not { OpCode.Code: Code.Brtrue or Code.Brtrue_S, Operand: Op ready } branch)
+            return false;
+        // Debug builds can spill the result into a field of this machine.
+        if (!Read(ready.OpCode.Code == Code.Ldarg_0 ? ready.Next : ready, "GetResult")) return false;
+
+        // Match the state and awaiter spills. Reject branches, a different
+        // awaiter, or user code between starting the helper and joining it.
+        var op = branch.Next;
+        bool Take(Code code)
+        {
+            if (op?.OpCode.Code != code) return false;
+            op = op.Next;
+            return true;
+        }
+        if (!Take(Code.Ldarg_0) || op?.OpCode.Code is not (>= Code.Ldc_I4_0 and <= Code.Ldc_I4))
+            return false;
+        op = op.Next;
+        if (!Take(Code.Dup) || !Take(Code.Stloc_0) || !Take(Code.Stfld) || !Take(Code.Ldarg_0) ||
+            op?.OpCode.Code is not (Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3) || Local(op) != slot)
+            return false;
+        op = op.Next;
+        if (!Take(Code.Stfld) || !Take(Code.Ldarg_0)) return false;
+
+        // A class machine passes a local holding 'this' by reference.
+        // A struct machine already has 'this' by reference.
+        int self = -1;
+        if (!step.DeclaringType.IsValueType)
+        {
+            if (op == null || !StoreLocal(op) || Local(op) == slot) return false;
+            self = Local(op);
+            op = op.Next;
+            if (!Take(Code.Ldarg_0)) return false;
+        }
+        if (!Take(Code.Ldflda) || !Address(op)) return false;
+        op = op.Next;
+        if (self < 0)
+        {
+            if (!Take(Code.Ldarg_0)) return false;
+        }
+        else if (op == null || Local(op) != self || !Take(Code.Ldloca_S)) return false;
+        if (op?.Operand is not GenericInstanceMethod { Name: "AwaitUnsafeOnCompleted" } register ||
+            register.GenericArguments is not [var awaiter, var machine] || machine != step.DeclaringType ||
+            !IntTaskType(awaiter, TaskAwaiter) ||
+            !IntTaskType(register.DeclaringType, "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1") ||
+            !Take(Code.Call)) return false;
+        Take(Code.Nop);
+        return op?.OpCode.Code is Code.Leave or Code.Leave_S;
+    }
+
+    static bool BindCall(Op? op) =>
+        op is { OpCode.Code: Code.Callvirt, Operand: GenericInstanceMethod { Name: "Bind" } bind } &&
+        bind.DeclaringType.Scope.Name == "FSharp.Control" && bind.DeclaringType.FullName == TaskBuilder &&
+        bind.Parameters is [var task, _] && task.ParameterType.GetElementType().FullName == "System.Threading.Tasks.Task`1";
+
+    // fsc pushes the task, constructs a continuation and returns Bind's
+    // TaskCode to the runner. Dropping either the task or that code would
+    // leave work running after the caller returns.
+    static bool FSharpBind(MethodDefinition step, Op call)
+    {
+        if (step.Name != "Invoke" || step.DeclaringType.BaseType?.GetElementType().FullName !=
+            "Microsoft.FSharp.Core.FSharpFunc`2") return false;
+        // Count the loads above the helper task. The constructor must
+        // consume exactly these values, never the task itself as a capture.
+        int captures = 0;
+        var op = call.Next;
+        while (op?.OpCode.Code is Code.Ldarg_0 or Code.Ldarg_1 or Code.Ldloc_0 or Code.Ldloc_1 or
+               Code.Ldloc_2 or Code.Ldloc_3 or Code.Ldloc_S)
+        {
+            if (op.OpCode.Code == Code.Ldarg_0 && op.Next?.OpCode.Code == Code.Ldfld)
+                op = op.Next;
+            ++captures;
+            op = op.Next;
+        }
+        return op != null && FunctionConstructor(op) is { } ctor && ctor.Parameters.Count == captures &&
+            ctor.DeclaringType.BaseType?.GetElementType().FullName == "Microsoft.FSharp.Core.FSharpFunc`2" &&
+            BindCall(op.Next) && op.Next.Next?.OpCode.Code == Code.Ret;
+    }
+}

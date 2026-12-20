@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 static class Program
 {
-#if LEAK
+#if LEAK || HELPER_LEAK
     static List<int> saved;
 #endif
     static readonly TaskCompletionSource<int> Resume = new();
@@ -39,14 +39,52 @@ static class Program
     }
 #endif
 
+    // A single request owns all three state machines. Exercise faults
+    // and a suspended cancellation at the innermost wait.
+    static async Task<int> ReadAsync(int id)
+    {
+        var values = new List<int> { id };
+        await Task.Yield();
+#if HELPER_LEAK
+        saved = values;
+#elif HELPER_DETACH
+        _ = Task.Run(Work);
+#elif HELPER_CYCLE
+        return await ReadAsync(id);
+#endif
+        if (id == -9) values.Add(await Resume.Task);
+        if (id == -2) throw new InvalidOperationException(string.Concat("af", "ter"));
+        return values[0];
+    }
+
+    static async Task<int> OffsetAsync()
+    {
+        await Task.Yield();
+        return 0;
+    }
+
+    static async Task<int> LoadAsync(int id)
+    {
+        int offset = await OffsetAsync();
+        return await ReadAsync(id + offset);
+    }
+
     static async Task<int> Handle(int id)
     {
         var items = new List<int> { id };
         if (id == -1) throw new InvalidOperationException("before");
         if (id == 0) return 0;
         await Task.Yield();
-        if (id == -9) items.Add(await Resume.Task);
-        items.Add(id);
+        items.Add(await LoadAsync(id));
+#if HELPER_DROP
+        _ = LoadAsync(id);
+#elif HELPER_AWAITER
+        _ = LoadAsync(id).GetAwaiter().IsCompleted;
+#elif HELPER_LATER
+        var pending = LoadAsync(id);
+        await Task.Yield();
+        items.Add(await pending);
+#endif
 #if LEAK
         saved = items;
 #elif DETACH
@@ -63,7 +101,6 @@ static class Program
         _ = Task.Delay(10);
 #endif
         await Task.Yield();
-        if (id == -2) throw new InvalidOperationException(string.Concat("af", "ter"));
         var copy = new List<int> { items[0] };
         return copy[0] + items.Count;
     }
@@ -110,6 +147,21 @@ static class Program
 #endif
         return 0;
     }
+
+    // docs:await-helper
+    static async Task<int> LoadDishAsync(int dish)
+    {
+        await Task.Yield();
+        return dish;
+    }
+
+    static async Task<int> CountOrderAsync(int dish)
+    {
+        var order = new List<int> { dish };
+        order.Add(await LoadDishAsync(dish));
+        return order.Count;
+    }
+    // docs:end
 
     // docs:async-order
     static async Task<int> CountAsync(int dish)
@@ -249,6 +301,8 @@ static class Program
 #endif
         int timers = Timers();
         if (timers != 0) return timers;
+        var order = new Temporary.AsyncHandler(CountOrderAsync);
+        if (order.RunAsync(7).Result != 2) return 32;
         var count = new Temporary.AsyncHandler(CountAsync);
         if (count.RunAsync(7).Result != 2) return 18;
         var a = new Temporary.AsyncHandler(Handle);

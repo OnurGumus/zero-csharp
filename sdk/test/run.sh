@@ -4340,7 +4340,8 @@ test_temporary_async() {
                     fi
                 done
             fi
-            for case in LEAK DETACH OPAQUE IGNORE REGISTER FIBER THREAD; do
+            for case in LEAK DETACH OPAQUE IGNORE REGISTER FIBER THREAD \
+                HELPER_LEAK HELPER_DETACH HELPER_DROP HELPER_AWAITER HELPER_LATER HELPER_CYCLE; do
                 if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
                     -p:Optimize=$opt -p:DefineConstants="$case" ||
                     ! grep -Eq 'ZERO03[56]:' "$LOG"; then

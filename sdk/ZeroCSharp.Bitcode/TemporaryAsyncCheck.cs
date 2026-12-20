@@ -27,7 +27,7 @@ static partial class TemporaryCheck
                 ctor.Previous.Operand is not MethodDefinition { HasBody: true, IsStatic: true } body ||
                 ctor.Previous.Previous?.OpCode.Code != Code.Ldnull)
                 throw Unknown(method, at, "an unresolved async handler. Use a static method");
-            CheckFactory(body, i == 0 && call.Parameters.Count == 2, 0);
+            CheckFactory(body, i == 0 && call.Parameters.Count == 2, 0, new AsyncHelpers());
             var start = ctor.Previous.Previous;
             if (ctor != end.Previous)
             {
@@ -72,7 +72,7 @@ static partial class TemporaryCheck
         return step;
     }
 
-    static void CheckFactory(MethodDefinition body, bool group, int depth)
+    static void CheckFactory(MethodDefinition body, bool group, int depth, AsyncHelpers helpers)
     {
         var il = body.Body.Instructions.Where(i => i.OpCode.Code is not (Code.Nop or Code.Tail)).ToArray();
         var machine = body.CustomAttributes.FirstOrDefault(a =>
@@ -108,7 +108,7 @@ static partial class TemporaryCheck
                 throw Unknown(body, op, "a nonstandard async method builder");
             }
             if (!started) throw Unknown(body, il[0], "a missing state machine");
-            CheckStep(step, group, false, []);
+            CheckStep(step, group, false, [], helpers: helpers);
             return;
         }
         // Unoptimized fsc can emit a static forwarding Invoke.
@@ -116,13 +116,13 @@ static partial class TemporaryCheck
             il[^2].OpCode.Code == Code.Call && il[^2].Operand is MethodDefinition { IsStatic: true, HasBody: true } target &&
             il[..^2].All(i => i.OpCode.Code is >= Code.Ldarg_0 and <= Code.Ldarg_3))
         {
-            CheckFactory(target, group, depth + 1);
+            CheckFactory(target, group, depth + 1, helpers);
             return;
         }
         if (il.Length < 2 || il[^1].OpCode.Code != Code.Ret ||
             il[^2].Operand is not MethodReference { Name: "Run", DeclaringType.FullName: TaskBuilder })
             throw Unknown(body, il[0], "an unrecognized task factory");
-        CheckStep(body, group, true, []);
+        CheckStep(body, group, true, [], helpers: helpers);
     }
 
     static bool Gate(Op op) =>
@@ -137,7 +137,8 @@ static partial class TemporaryCheck
     // Handlers can write their own state and local integer lists.
     // Caller loops can update scalar cells but cannot publish references.
     // An additional task expression could be ignored and outlive either.
-    static void CheckStep(MethodDefinition step, bool group, bool factory, HashSet<MethodDefinition> seen, bool loop = false)
+    static void CheckStep(MethodDefinition step, bool group, bool factory, HashSet<MethodDefinition> seen,
+        bool loop = false, AsyncHelpers? helpers = null)
     {
         if (!seen.Add(step)) return;
         if (loop && (!step.DeclaringType.IsSealed || step.DeclaringType.Fields.Any(f => !f.IsStatic && !LoopCapture(f.FieldType))))
@@ -168,8 +169,12 @@ static partial class TemporaryCheck
                     continue;
                 case Code.Ldsfld when Gate(op) || loop && StaticHandler(op):
                     continue;
-                case Code.Ldsfld when loop:
-                    CheckLoopFunction(step, op, seen);
+                // Optimized fsc shares noncapturing continuations. Inspect
+                // the singleton's constructor and Invoke just like newobj.
+                case Code.Ldsfld when loop || op.Next?.Operand is MethodReference
+                    { DeclaringType.Scope.Name: "FSharp.Control", DeclaringType.FullName: TaskBuilder,
+                      Name: "Bind" or "Delay" }:
+                    CheckFunction(step, op, group, seen, loop, helpers);
                     continue;
                 case Code.Stsfld:
                     throw new Refusal(step, op, "ZERO035", "a static store can outlive the async temporary scope.");
@@ -187,6 +192,12 @@ static partial class TemporaryCheck
                         (Gate(load) || loop && StaticHandler(load)) && ret.OpCode.Code == Code.Ret)
                         continue;
                     if (loop && LoopCall(call)) continue;
+                    if (helpers != null && op.OpCode.Code == Code.Call && call is MethodDefinition local &&
+                        IsAsyncHelper(local))
+                    {
+                        helpers.Check(step, op, local);
+                        continue;
+                    }
                     if (!loop && IsList(call) && ((GenericInstanceType)call.DeclaringType).GenericArguments[0].MetadataType == MetadataType.Int32 &&
                         call.Name is ".ctor" or "get_Item" or "Add" or "get_Count") continue;
                     if (type.Scope.Name == "System.Private.CoreLib" &&
@@ -222,11 +233,9 @@ static partial class TemporaryCheck
                     if (step.IsConstructor && type.Scope.Name == "FSharp.Core" &&
                         type.FullName == "Microsoft.FSharp.Core.FSharpFunc`2" && call.Name == ".ctor") continue;
                     if (op.OpCode.Code == Code.Newobj && call is MethodDefinition ctor &&
-                        ctor.DeclaringType.BaseType?.GetElementType().FullName == "Microsoft.FSharp.Core.FSharpFunc`2" &&
-                        ctor.DeclaringType.Methods.FirstOrDefault(m => m.Name == "Invoke" && m.HasBody) is { } invoke)
+                        ctor.DeclaringType.BaseType?.GetElementType().FullName == "Microsoft.FSharp.Core.FSharpFunc`2")
                     {
-                        CheckStep(ctor, group, false, seen, loop);
-                        CheckStep(invoke, group, false, seen, loop);
+                        CheckFunction(step, op, group, seen, loop, helpers);
                         continue;
                     }
                     throw Unknown(step, op, call.DeclaringType.Name + "." + call.Name);
