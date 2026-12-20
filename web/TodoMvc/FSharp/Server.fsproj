@@ -14,5 +14,5 @@
     <PackageReference Include="ZeroCSharp.HttpServer" Version="$(ZeroSdkVersion)" />
     <PackageReference Include="ZeroCSharp.Data.Sqlite" Version="$(ZeroSdkVersion)" />
   </ItemGroup>
-  <Import Project="$(TodoRoot)../../sdk/ZeroCSharp.Sdk/Sdk/Sdk.targets" />
+  <Import Project="$(TodoRoot)Worktree.targets" />
 </Project>

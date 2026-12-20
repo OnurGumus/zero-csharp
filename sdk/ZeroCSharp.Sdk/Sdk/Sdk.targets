@@ -5,6 +5,9 @@
        !ZERO there, ZERO && !ZERO_DOTNET in zero mode. -->
   <PropertyGroup>
     <DefineConstants>$(DefineConstants);ZERO</DefineConstants>
+    <!-- Projects importing the checkout's targets with older SDK props
+         need the matching tool for the IL check and native build. -->
+    <_ZeroBitcodeTool Condition="'$(_ZeroBitcodeTool)' == ''">$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll</_ZeroBitcodeTool>
   </PropertyGroup>
 
   <!-- ZeroTarget=dotnet (see Sdk.props): an ordinary .NET program with lib/
@@ -483,7 +486,13 @@
       <_ZeroTemporaryInput Condition="'$(_ZeroReflectionEnabled)' == 'true'">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
       <_ZeroTemporaryInput Condition="'$(_ZeroTemporaryInput)' == ''">@(IntermediateAssembly)</_ZeroTemporaryInput>
     </PropertyGroup>
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroTemporaryInput)&quot; @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <!-- Keep referenced projects' paths out of the shell, as in ZeroTemporaryCheck. -->
+    <WriteLinesToFile File="$(ZeroNativeArgsFile).check-temporary" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="&quot;$(_ZeroTemporaryInput)&quot;;@(ZeroLibraryReference->'&quot;%(FullPath)&quot;')" />
+    <ItemGroup>
+      <FileWrites Include="$(ZeroNativeArgsFile).check-temporary" />
+    </ItemGroup>
+    <Exec Command="$(_ZeroBitcode) check-temporary &quot;@$(ZeroNativeArgsFile).check-temporary&quot;" />
     <!-- The arguments as a response file: cmd.exe (Exec on Windows) stops at
          8191 characters, which a project's full source paths can pass. -->
     <!-- bflat can resolve local calls before linking on Linux and Windows. Use
@@ -903,7 +912,7 @@
     <PropertyGroup>
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
-      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot;</_ZeroBitcode>
     </PropertyGroup>
     <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
@@ -960,7 +969,7 @@
     <PropertyGroup>
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
-      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot;</_ZeroBitcode>
       <_ZeroArmBoard Condition="'$(ZeroTarget)' == 'pico2'">&quot;$(ZeroArmBoardElf)&quot; &quot;$(ZeroNativeOutput)&quot;</_ZeroArmBoard>
     </PropertyGroup>
     <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
@@ -1012,7 +1021,7 @@
     half, and the project's page (wwwroot/) next to it.
   -->
   <PropertyGroup Condition="'$(ZeroTarget)' == 'wasm'">
-    <ZeroWasmTool Condition="'$(ZeroWasmTool)' == ''">$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll</ZeroWasmTool>
+    <ZeroWasmTool Condition="'$(ZeroWasmTool)' == ''">$(_ZeroBitcodeTool)</ZeroWasmTool>
     <_ZeroWasmDebug Condition="'$(ZeroWasmDebug)' == 'true'">--debug</_ZeroWasmDebug>
   </PropertyGroup>
   <Target Name="ZeroWasmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
@@ -1472,7 +1481,7 @@
       <!-- The SDK's own tool (sdk/ZeroCSharp.Bitcode), run by this dotnet. -->
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
-      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot;</_ZeroBitcode>
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroLinux)' == 'true'">true</_ZeroTrimElf>
@@ -2363,12 +2372,23 @@
       <_ZeroLoopOutput>$(_ZeroLoopAssembly)</_ZeroLoopOutput>
       <_ZeroLoopOutput Condition="'$(_ZeroLoopOutput)' == ''">--diagnose-only</_ZeroLoopOutput>
     </PropertyGroup>
-    <Exec Condition="'$(_ZeroLoopOutput)' != ''" Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; temporary-loops &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot;" />
+    <!-- Keep assembly paths in the response file, including paths with
+         spaces or literal shell characters in a parent directory. -->
+    <PropertyGroup>
+      <_ZeroTemporaryCommand>check-temporary</_ZeroTemporaryCommand>
+      <_ZeroTemporaryCommand Condition="'$(_ZeroLoopOutput)' != ''">temporary-loops</_ZeroTemporaryCommand>
+      <_ZeroLoopArgs Condition="'$(_ZeroLoopOutput)' != ''">&quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot;</_ZeroLoopArgs>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)zero-temporary.rsp" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="$(_ZeroTemporaryCommand);@(IntermediateAssembly->'&quot;%(FullPath)&quot;');$(_ZeroLoopArgs)" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-temporary.rsp" />
+    </ItemGroup>
+    <Exec Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot; &quot;@$(IntermediateOutputPath)zero-temporary.rsp&quot;" />
     <ItemGroup Condition="'$(_ZeroLoopAssembly)' != '' and Exists('$(_ZeroLoopAssembly)')">
       <_ZeroCheckedLoops Include="$(_ZeroLoopAssembly)" />
       <FileWrites Include="$(_ZeroLoopAssembly);$([System.IO.Path]::ChangeExtension('$(_ZeroLoopAssembly)', 'pdb'))" />
     </ItemGroup>
-    <Exec Condition="'$(_ZeroLoopOutput)' == ''" Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; check-temporary &quot;@(IntermediateAssembly->'%(FullPath)')&quot;" />
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>

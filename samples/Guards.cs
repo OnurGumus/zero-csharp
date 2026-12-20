@@ -6,7 +6,8 @@
 // on stderr and a non-zero exit code. Each case below makes one such mistake
 // on purpose. test.sh runs them all and checks the message of each against
 // tests/expected/Guards.fail, so a guard that stops working is noticed.
-// The random-* cases run in RandomApi.cs to keep Guards within the R4 flash budget.
+// The random-* cases run in RandomApi.cs and temporary-order runs in
+// SmallTemporary.cs to keep Guards within the R4 flash budget.
 //
 // Debug.Assert and Debug.Fail only exist where DEBUG is defined (the SDK
 // defines it in Debug builds); build.sh doesn't, so this file does. The same
@@ -55,7 +56,6 @@ public static class Program
                   copy-out-root-outside  Arena.CopyOut of a heap object that holds an arena's objects
                   copy-out-heap-list  Arena.CopyOut of a heap List whose items are an arena's objects
                   copy-out-same-arena  Arena.CopyOut while objects go into the same arena
-                  temporary-order      closing an outer temporary scope first
                   lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
                   lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
                   cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
@@ -202,14 +202,6 @@ public static class Program
             case "copy-out-root-outside": CopyOutRootOutside(); break;
             case "copy-out-heap-list": CopyOutHeapList(); break;
             case "copy-out-same-arena": CopyOutSameArena(); break;
-            case "temporary-order":
-                unsafe
-                {
-                    var outer = Temporary.Open();
-                    using var inner = Temporary.Open();
-                    outer.Dispose(); // deliberately out of order
-                }
-                break;
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "cache-in-scope": CacheInScope(); break;

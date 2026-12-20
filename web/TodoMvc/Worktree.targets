@@ -1,12 +1,15 @@
 <Project>
-  <!-- SDK 0.25.0 predates WASM symbols and Catch.Run. Until the next
-       release, stage the worktree runtime beside the SDK's core library. -->
+  <!-- SDK 0.25.0 predates the temporary scope check and WASM symbols.
+       Build the tool before the first check, including server-only builds. -->
   <PropertyGroup>
-    <ZeroWasmTool>$(TodoRoot)../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</ZeroWasmTool>
+    <_ZeroBitcodeTool>$(TodoRoot)../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</_ZeroBitcodeTool>
   </PropertyGroup>
-  <Target Name="BuildWasmTool" BeforeTargets="ZeroWasmBuild"
-          Condition="'$(DesignTimeBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroBitcodeDir)' != ''">
+  <Target Name="BuildTodoTool" BeforeTargets="ZeroTemporaryCheck;ZeroWasmBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true'">
     <Exec Command="dotnet build &quot;$(TodoRoot)../../sdk/ZeroCSharp.Bitcode&quot; -c Release --nologo" />
+  </Target>
+  <Target Name="StageTodoWasmRuntime" BeforeTargets="ZeroWasmBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroBitcodeDir)' != ''">
     <ItemGroup>
       <_WasmRuntime Include="$(TodoRoot)../../wasm/runtime.c;$(TodoRoot)../../wasm/catch.s" />
       <ZeroNativeInput Include="@(_WasmRuntime)" />
