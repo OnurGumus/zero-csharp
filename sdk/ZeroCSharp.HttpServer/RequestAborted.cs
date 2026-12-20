@@ -104,10 +104,9 @@ public sealed partial class HttpContext
             _done.Dispose();
             _done = null;
         }
-        if (!upgrade)
-        {
-            Response.Connection.Observed = null;
-            _aborted?.Dispose();
-        }
+        // The WebSocket reports aborts through the connection, even
+        // before the handler first asks for its cancellation token.
+        Response.Connection.Observed = upgrade ? this : null;
+        if (!upgrade) _aborted?.Dispose();
     }
 }

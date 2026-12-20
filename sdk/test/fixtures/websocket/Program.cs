@@ -248,6 +248,9 @@ static class Program
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "missed heartbeat");
         }
         using (var client = new TcpClient("127.0.0.1", port))
+        using (var stream = Open(client, [], "/abort"))
+            Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "aborted socket");
+        using (var client = new TcpClient("127.0.0.1", port))
         using (var stream = Open(client, [], "/cancel"))
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "canceled receive");
     }
@@ -389,6 +392,14 @@ static class Program
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
             await socket.SendAsync(new byte[65536], WebSocketMessageType.Binary, true);
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye");
+            return Results.Ok();
+        });
+        bool abortedBeforeRead = false;
+        app.MapGet("/abort", async ctx =>
+        {
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            socket.Abort();
+            abortedBeforeRead = ctx.RequestAborted.IsCancellationRequested;
             return Results.Ok();
         });
         bool canceled = false;
@@ -537,6 +548,7 @@ static class Program
                 clients[i] = new TcpClient("127.0.0.1", app.Port);
                 Open(clients[i], []);
             }
+            Check(abortedBeforeRead, "RequestAborted first read after abort");
             Check(canceled, "receive task was not canceled");
             app.Stop();
             for (int i = 0; i < clients.Length; i++)
