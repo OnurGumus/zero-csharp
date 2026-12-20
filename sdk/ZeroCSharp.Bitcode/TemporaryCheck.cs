@@ -8,20 +8,22 @@ using Op = Mono.Cecil.Cil.Instruction;
 
 namespace ZeroBitcode;
 
-static class TemporaryCheck
+static partial class TemporaryCheck
 {
     const string Builder = "Microsoft.FSharp.Control.TemporaryBuilder";
     sealed class Refusal(MethodDefinition method, Op at, string code, string reason) : Exception(reason)
     {
         public string Id => code;
 
-        public string Diagnostic(string file)
-        {
-            var point = method.DebugInformation.SequencePoints
-                .LastOrDefault(p => !p.IsHidden && p.Offset <= at.Offset);
-            string location = point == null ? file : $"{point.Document.Url}({point.StartLine},{point.StartColumn})";
-            return $"{location}: error {code}: {method.DeclaringType.Name}.{method.Name} IL_{at.Offset:x4}: {Message}";
-        }
+        public string Diagnostic(string file) =>
+            $"{Location(file, method, at)}: error {code}: {method.DeclaringType.Name}.{method.Name} IL_{at.Offset:x4}: {Message}";
+    }
+
+    static string Location(string file, MethodDefinition method, Op at)
+    {
+        var point = method.DebugInformation.SequencePoints
+            .LastOrDefault(p => !p.IsHidden && p.Offset <= at.Offset);
+        return point == null ? file : $"{point.Document.Url}({point.StartLine},{point.StartColumn})";
     }
 
     static Refusal Unknown(MethodDefinition method, Op at, string what) =>
@@ -31,11 +33,13 @@ static class TemporaryCheck
         (call.DeclaringType.FullName, call.DeclaringType.Scope.Name) is
             ("Temporary", "BflatLib") or (Builder, "FSharp.Control");
 
-    public static int Run(string file)
+    public static int Run(string file, string? output = null, string? controlFile = null)
     {
         using var module = ModuleDefinition.ReadModule(file);
-        if (!module.GetMemberReferences().OfType<MethodReference>()
-                .Any(c => IsTemporary(c) && c.Name is "Open" or "Run"))
+        if (File.Exists(output)) File.Delete(output);
+        var calls = module.GetMemberReferences().OfType<MethodReference>();
+        bool inspectLoops = controlFile != null && calls.Any(IsRequest);
+        if (!inspectLoops && !calls.Any(NeedsCheck))
             return 0;
         if (File.Exists(Path.ChangeExtension(file, ".pdb")))
         {
@@ -44,14 +48,40 @@ static class TemporaryCheck
             catch (SymbolsNotFoundException) { }
         }
         int errors = 0;
+        List<(Op, MethodReference)> loops = [];
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
         foreach (var op in method.Body.Instructions)
         {
-            if (op.Operand is not MethodReference call || !IsTemporary(call)
-                || call.Name is not ("Open" or "Run"))
+            if (op.Operand is not MethodReference call)
                 continue;
             try
             {
+                if (IsLoop(call))
+                {
+                    if (NeedsCheck(call)) CheckLoop(method, op, call);
+                    else if (inspectLoops)
+                    {
+                        if (output == null)
+                        {
+                            WarnLoop(file, op, call, "The SDK can only rewrite native entry assemblies with reflection disabled.");
+                            continue;
+                        }
+                        try { CheckLoop(method, op, call); }
+                        catch (Refusal why)
+                        {
+                            WarnLoop(file, op, call, why.Message);
+                            continue;
+                        }
+                        loops.Add((op, call));
+                    }
+                    continue;
+                }
+                if (!NeedsCheck(call)) continue;
+                if (call.Name == ".ctor")
+                {
+                    CheckAsync(method, op, call);
+                    continue;
+                }
                 if (op.OpCode.Code != Code.Call)
                     throw Unknown(method, op, "an indirect reference to " + call.Name);
                 if (call.Name == "Open")
@@ -64,6 +94,14 @@ static class TemporaryCheck
                 Console.Error.WriteLine(failure.Diagnostic(file));
                 errors++;
             }
+        }
+        if (errors == 0 && loops.Count != 0)
+        {
+            using var control = ModuleDefinition.ReadModule(controlFile!);
+            foreach (var (site, call) in loops) LowerLoop(module, site, call, control);
+            if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
+                Directory.CreateDirectory(directory);
+            module.Write(output, new WriterParameters { WriteSymbols = module.HasSymbols });
         }
         return errors == 0 ? 0 : 1;
     }
@@ -117,16 +155,8 @@ static class TemporaryCheck
         _ => (op.Operand as VariableDefinition)?.Index ?? -1
     };
 
-    static void CheckCallback(MethodDefinition method, Op at, MethodReference call)
+    static Op UnwrapCache(MethodDefinition method, Op at, Op value)
     {
-        // Unoptimized F# emits a generated function object followed by
-        // Delay and Run. Follow its Invoke, including module setters.
-        if (call is GenericInstanceMethod generic && !SupportedResult(generic.GenericArguments[0]))
-            throw Unknown(method, at, "unverified result type " + generic.GenericArguments[0].FullName);
-        var value = at.Previous;
-        if (call.DeclaringType.FullName == Builder && value.Operand is MethodReference delay &&
-            IsTemporary(delay) && delay.Name == "Delay")
-            value = value.Previous;
         // Roslyn caches a noncapturing lambda. Match its initialization
         // and the branch from the same generated cache field to this call.
         var incoming = method.Body.Instructions.Where(i => i.Operand == at ||
@@ -142,6 +172,20 @@ static class TemporaryCheck
                 throw Unknown(method, at, "multiple callback targets");
             value = value.Previous.Previous;
         }
+        return value;
+    }
+
+    static void CheckCallback(MethodDefinition method, Op at, MethodReference call)
+    {
+        // Unoptimized F# emits a generated function object followed by
+        // Delay and Run. Follow its Invoke, including module setters.
+        if (call is GenericInstanceMethod generic && !SupportedResult(generic.GenericArguments[0]))
+            throw Unknown(method, at, "unverified result type " + generic.GenericArguments[0].FullName);
+        var value = at.Previous;
+        if (call.DeclaringType.FullName == Builder && value.Operand is MethodReference delay &&
+            IsTemporary(delay) && delay.Name == "Delay")
+            value = value.Previous;
+        value = UnwrapCache(method, at, value);
         MethodDefinition? body = null;
         if (call.DeclaringType.FullName == Builder && value.OpCode.Code == Code.Newobj &&
             value.Operand is MethodDefinition constructor)

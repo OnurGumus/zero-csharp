@@ -1,0 +1,6 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks Condition="'$(ZeroTarget)' != 'dotnet'">false</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

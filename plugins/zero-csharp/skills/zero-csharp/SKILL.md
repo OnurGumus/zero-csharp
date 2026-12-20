@@ -1,6 +1,6 @@
 ---
 name: zero-csharp
-description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, temporary scopes, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`, `ZeroTargets` or `ZeroReflection`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
+description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, temporary scopes, async request handlers, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`, `ZeroTargets` or `ZeroReflection`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
 ---
 
 # Zero-mode C# and F#
@@ -54,6 +54,7 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
 | Install, templates, choosing a target | `docs/get-started/install-with-dotnet.md`, `docs/how-to/platforms/build-for-another-target.md`, `docs/concepts/how-a-project-builds.md`; every MSBuild property: `docs/concepts/sdk-properties.md` |
 | .NET habit → what to use here, a worked port, porting a big program | `docs/from-dotnet/` (`what-to-use-instead.md`, `first-port.md`, `port-a-dotnet-program.md`) |
 | Repeated work in SDK projects, `Temporary.Open()`, F# `temporary { }`, ZERO035 or ZERO036 | Start with `docs/how-to/memory/temporary-scopes.md` and `sdk/test/fixtures/{cstemporary,fstemporary}/`. See `docs/how-to/errors/check-at-build-time.md` for refusals. |
+| Requests across waits, registered children, F# `let!` in a loop, ZERO037 | Read the async sections in `docs/how-to/memory/temporary-scopes.md`, `lib/TemporaryAsync.cs` and `sdk/test/fixtures/{cstemporaryasync,fstemporaryasync}/`. |
 | Explicit arenas, scratch space, custom lifetimes | `docs/concepts/memory.md`; `docs/how-to/memory/run-dotnet-code-in-an-arena.md`, `use-scratch-memory.md`, `free-memory-yourself.md`, `keep-a-string.md` |
 | Ownership, moves, borrowed references and spans | `docs/how-to/memory/check-ownership.md`, `lib/Ownership.cs`, `scripts/prove/ownership/` |
 | `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
@@ -92,6 +93,27 @@ Find answers with `grep -rn` in `docs/`, `samples/` and `sdk/test/fixtures/`. Fo
   out of caches, outer objects, queued work and other threads. Start tasks and
   fibers outside. Open a fresh scope inside a synchronous worker helper and
   close it before awaiting. Disposal never joins workers.
+- **For a request that suspends**, check the SDK has the experimental
+  `Temporary.AsyncHandler` and the native target supports fibers. Prepare one
+  handler per concurrent request slot outside the loop. Use a static C# async
+  method or a noncapturing F# task function with integer input and result.
+  Consume `handler.RunAsync(id)` exactly once with `await` or `let!` on the
+  owning thread before reuse. Keep `temporary { ... }` synchronous.
+  The checked subset includes `Task.Yield()` and static read-only integer
+  completion gates. It excludes timers, detached tasks, threads and fibers.
+- **Register children with `group.Run(id)`** in a handler prepared with
+  parent and child functions. Each child gets its own arena on the same
+  scheduler thread. Keep child tasks inside the group. The parent waits for
+  all children even on fault or cancellation. A stuck child holds the group open.
+- **Check the F# caller as well.** A verified integer `for` or `while` loop in a
+  native entry assembly with reflection off can reclaim its `let!` continuations
+  each iteration. ZERO037 warns when a recognized request loop falls back to
+  ordinary caller storage. Use `dotnet build -warnaserror:ZERO037` to reject it.
+  Indirect calls can hide a request. Measure two batches after warm-up with
+  normal pooling. Check heap bytes, `Temporary.AsyncHandler.ArenasCreated`,
+  idle `RetainedCapacity` and each handler's `Outstanding` count. Run guard
+  checks separately. Use `sdk/test/run.sh temporary_async temporary_vector`
+  in the repository. Never infer bounded memory from task completion alone.
 - **Read the native build diagnostic.** ZERO035 means a possible escape or late use.
   ZERO036 means unverified behavior. Move opaque calls such as logging outside
   the scope. Neither a .NET build nor direct bflat runs this SDK check.

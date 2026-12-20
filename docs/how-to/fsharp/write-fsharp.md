@@ -614,6 +614,9 @@ to you. In native SDK builds neither form needs `[<Safety>]`. If the compiler le
 [lexical form](../memory/temporary-scopes.html#f-with-optimization-off)
 when optimization is off.
 
+Keep waits outside these synchronous scopes. For `let!` in a `task` loop,
+see [Reuse a request handler](fsharp-async-and-agents.html#reuse-a-request-handler-in-a-task-loop).
+
 If you already own an arena or need a custom lifetime, use the explicit
 builder below. Its result rule still leaves you responsible for stores.
 

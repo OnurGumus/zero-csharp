@@ -503,6 +503,10 @@
     <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedEntry>$(ZeroFSharpEntrySource)</_ZeroGuardedEntry>
       <_ZeroGuardedOptions Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroGuardedOptions>
+      <!-- Vectorize the same F# assembly the native link would otherwise
+           consume, including any checked temporary loop transformations. -->
+      <_ZeroGuardedInput>@(IntermediateAssembly)</_ZeroGuardedInput>
+      <_ZeroGuardedInput Condition="'$(ZeroLanguage)' == 'FSharp'">@(_ZeroFSharpProgram)</_ZeroGuardedInput>
       <!-- Match the tool's input path, which can use a custom TargetName. -->
       <_ZeroGuardedAssembly>@(IntermediateAssembly->'%(Filename)')</_ZeroGuardedAssembly>
       <_ZeroGuardedFile>@(IntermediateAssembly->'%(Filename)%(Extension)')</_ZeroGuardedFile>
@@ -516,7 +520,7 @@
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroGuardedIlArgs)' != ''" File="$(_ZeroLoopDir)il.args" Overwrite="true" Lines="$(_ZeroGuardedIlArgs)" />
     <Exec Condition="'$(_ZeroGuardedLoops)' == 'true'" IgnoreStandardErrorWarningFormat="true"
-          Command="$(_ZeroBitcode) native-loops $(ZeroTarget) &quot;@(IntermediateAssembly)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroGuardedOptions)" />
+          Command="$(_ZeroBitcode) native-loops $(ZeroTarget) &quot;$(_ZeroGuardedInput)&quot; &quot;$(_ZeroLoopDir).&quot; &quot;$(_ZeroLoopClang)&quot; $(_ZeroGuardedOptions)" />
     <ItemGroup Condition="'$(_ZeroGuardedLoops)' == 'true'">
       <_ZeroGuardedArg Include="@(_ZeroArg)" Exclude="@(_ZeroGuardedSource)" />
     </ItemGroup>
@@ -1606,7 +1610,8 @@
       <_ZeroReflectCommand>$(_ZeroBitcode) reflect &quot;$(_ZeroReflectInput)&quot; &quot;$(_ZeroReflectOutput)&quot; &quot;$(ZeroRefDir)Zero.Reflection.dll&quot; $(_ZeroReflectOption) @&quot;$(_ZeroReflectRefs)&quot;</_ZeroReflectCommand>
     </PropertyGroup>
     <ItemGroup>
-      <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true'" />
+      <_ZeroFSharpProgram Include="@(_ZeroCheckedLoops)" />
+      <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '@(_ZeroCheckedLoops)' == ''" />
       <_ZeroFSharpProgram Include="$(_ZeroReflectOutput)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' == 'true'" />
       <!-- Zero libraries: every resolved reference that isn't zerocore or lib/
            (project references and packages; NuGet only lets zero ones in). -->
@@ -2360,14 +2365,30 @@
       <_ZeroTemporaryDotnet>$(DOTNET_HOST_PATH)</_ZeroTemporaryDotnet>
       <_ZeroTemporaryDotnet Condition="'$(_ZeroTemporaryDotnet)' == ''">dotnet</_ZeroTemporaryDotnet>
     </PropertyGroup>
-    <!-- A full assembly path can include shell syntax such as a literal
-         dollar sign and parentheses in a parent directory. -->
+    <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '$(ZeroBuildsNative)' == 'true'">
+      <_ZeroLoopAssembly>$(IntermediateOutputPath)zero-task-loops/$(TargetName).dll</_ZeroLoopAssembly>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroBuildEachTarget)' != 'true'">
+      <_ZeroLoopOutput>$(_ZeroLoopAssembly)</_ZeroLoopOutput>
+      <_ZeroLoopOutput Condition="'$(_ZeroLoopOutput)' == ''">--diagnose-only</_ZeroLoopOutput>
+    </PropertyGroup>
+    <!-- Keep assembly paths in the response file, including paths with
+         spaces or literal shell characters in a parent directory. -->
+    <PropertyGroup>
+      <_ZeroTemporaryCommand>check-temporary</_ZeroTemporaryCommand>
+      <_ZeroTemporaryCommand Condition="'$(_ZeroLoopOutput)' != ''">temporary-loops</_ZeroTemporaryCommand>
+      <_ZeroLoopArgs Condition="'$(_ZeroLoopOutput)' != ''">&quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot;</_ZeroLoopArgs>
+    </PropertyGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)zero-temporary.rsp" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="@(IntermediateAssembly->'&quot;%(FullPath)&quot;')" />
+                      Lines="$(_ZeroTemporaryCommand);@(IntermediateAssembly->'&quot;%(FullPath)&quot;');$(_ZeroLoopArgs)" />
     <ItemGroup>
       <FileWrites Include="$(IntermediateOutputPath)zero-temporary.rsp" />
     </ItemGroup>
-    <Exec Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot; check-temporary &quot;@$(IntermediateOutputPath)zero-temporary.rsp&quot;" />
+    <Exec Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(_ZeroBitcodeTool)&quot; &quot;@$(IntermediateOutputPath)zero-temporary.rsp&quot;" />
+    <ItemGroup Condition="'$(_ZeroLoopAssembly)' != '' and Exists('$(_ZeroLoopAssembly)')">
+      <_ZeroCheckedLoops Include="$(_ZeroLoopAssembly)" />
+      <FileWrites Include="$(_ZeroLoopAssembly);$([System.IO.Path]::ChangeExtension('$(_ZeroLoopAssembly)', 'pdb'))" />
+    </ItemGroup>
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>

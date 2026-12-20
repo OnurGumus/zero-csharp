@@ -506,6 +506,14 @@ namespace Microsoft.FSharp.Control
     /// Code inside task { }: given the runner and what comes next.
     type TaskCode<'T> = Runner -> ('T -> unit) -> unit
 
+    module private ValueTaskWait =
+        // Observe the source itself. AsTask would allocate a permanent
+        // copy for a pending reusable operation. Consume exactly once,
+        // including on fault and cancellation, before running user code.
+        [<NoAlloc; NoThrow>]
+        let PendingValueTask (source: Task) (completed: bool) =
+            if completed then null else source
+
     /// Builds task { }: starts at once, on the caller's stack, and gives a
     /// Task with the result, as a C# async method does.
     [<Sealed>]
@@ -541,13 +549,24 @@ namespace Microsoft.FSharp.Control
         // takes any: a ValueTask (Channel.SendAsync), Task.Yield(), and
         // ConfigureAwait's (SuppressThrowing).
 
-        member b.Bind(t: ValueTask<'T>, f: 'T -> TaskCode<'U>) : TaskCode<'U> =
-            if t.IsCompletedSuccessfully then (fun r k -> (f t.Result) r k)
-            else b.Bind(t.AsTask(), f)
+        member _.Bind(t: ValueTask<'T>, f: 'T -> TaskCode<'U>) : TaskCode<'U> =
+            (fun r k ->
+                match ValueTaskWait.PendingValueTask t._task t.IsCompleted with
+                | null -> (f t.Result) r k
+                | source ->
+                    source.CheckVersion(t._version)
+                    r.Await(source, fun () -> (f t.Result) r k))
 
-        member b.Bind(t: ValueTask, f: unit -> TaskCode<'U>) : TaskCode<'U> =
-            if t.IsCompletedSuccessfully then (fun r k -> (f ()) r k)
-            else b.Bind(t.AsTask(), f)
+        member _.Bind(t: ValueTask, f: unit -> TaskCode<'U>) : TaskCode<'U> =
+            (fun r k ->
+                let next () =
+                    t.GetAwaiter().GetResult()
+                    (f ()) r k
+                match ValueTaskWait.PendingValueTask t._task t.IsCompleted with
+                | null -> next ()
+                | source ->
+                    source.CheckVersion(t._version)
+                    r.Await(source, next))
 
         /// Lets the others run first, as await Task.Yield() does.
         member _.Bind(_: System.Runtime.CompilerServices.YieldAwaitable, f: unit -> TaskCode<'U>) : TaskCode<'U> =
@@ -629,6 +648,48 @@ namespace Microsoft.FSharp.Control
             r.Start(fun () -> code r (fun v -> source.SetResult v))
             Arena.SetAllocator before
             source.Task
+
+#if ZERO_CHECKED_TEMPORARY
+        // Only the SDK can select these paths, after checking all the
+        // iteration's steps. Even creating the first Bind continuation
+        // must happen inside the round. Keep the enumerator, driver and
+        // wait for the round's signal in the enclosing task instead.
+        member private b.Iterations(move: unit -> bool, body: unit -> TaskCode<unit>) : TaskCode<unit> =
+            (fun r k ->
+                let round = Temporary.AsyncHandler(fun _ ->
+                    b.Run(fun inner done' -> (body ()) inner (fun () -> done' 0)))
+                let mutable pending = Unchecked.defaultof<ValueTask<int>>
+                let mutable advance = Unchecked.defaultof<unit -> unit>
+                let resume () =
+                    pending.Result |> ignore
+                    r.Step advance
+                advance <- fun () ->
+                    if move () then
+                        pending <- round.RunAsync(0)
+                        match ValueTaskWait.PendingValueTask pending._task pending.IsCompleted with
+                        | null -> resume ()
+                        | source -> r.Await(source, resume)
+                    else k ()
+                advance ())
+
+        [<RequiresUnsafe>]
+        member b.ForTemporary(items: seq<'T>, body: 'T -> TaskCode<unit>) : TaskCode<unit> =
+            (fun r k ->
+                let e = items.GetEnumerator()
+                // Even Current can call application code. Read it before
+                // entering the iteration, just like MoveNext and Dispose.
+                let mutable value = Unchecked.defaultof<'T>
+                let move () =
+                    if e.MoveNext() then
+                        value <- e.Current
+                        true
+                    else false
+                b.TryFinally(b.Iterations(move, (fun () -> body value)), e.Dispose) r k)
+
+        [<RequiresUnsafe>]
+        member b.WhileTemporary(cond: unit -> bool, body: TaskCode<unit>) : TaskCode<unit> =
+            b.Iterations(cond, (fun () -> body))
+#endif
 
     // ------------------------------------------------------------- mailbox
 

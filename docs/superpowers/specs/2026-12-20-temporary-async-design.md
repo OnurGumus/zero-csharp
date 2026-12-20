@@ -1,10 +1,41 @@
 # Temporary storage across awaits and child tasks
 
 **Design proposal, 2026-12-20.** The API names below are illustrative.
-The current [temporary scopes](../../how-to/memory/temporary-scopes.md)
-are synchronous. Keep that contract, including the refusal of `Task.Run`
-and `Fiber.Spawn` inside a checked scope. Today, start the worker outside
-and use a synchronous temporary helper within it.
+[Synchronous scopes](../../how-to/memory/temporary-scopes.md)
+keep their existing contract, including the refusal of `Task.Run` and
+`Fiber.Spawn` inside a checked scope.
+
+## Running the spike
+
+The spike uses `Temporary.AsyncHandler` in both languages. Preparing it
+once puts the callback and the reusable completion outside the request
+loop. Supply the parent and child functions at preparation time so the
+SDK can inspect both. Each call to `group.Run` starts a child on the
+same scheduler thread. Inputs and results are integers.
+
+- Run `sdk/test/run.sh temporary_async temporary_dotnet` on macOS ARM64
+  and `sdk/test/linux.sh temporary_async` on Linux ARM64 via Docker.
+  Both native runs build C# and F# with `Optimize=true` and
+  `ZeroOptimizeFor=Speed`, then `Optimize=false` and `ZeroOptimizeFor=None`.
+  Each pair runs once with debug checks and guard pages and once with
+  normal pooling. The .NET 11 run checks behavior under the GC.
+- The pooled tests compare two batches of 10,000 requests after warm-up,
+  first with one handler and then with two children per request. The
+  C# caller uses `await`. The F# caller uses `let!` inside a `task` loop.
+  Its first iteration warms the driver. Checkpoints after iterations
+  10,001 and 20,001 include the caller's continuation allocations.
+  Check that the process-wide count of new async arenas stays flat
+  as well. A stable heap alone can hide repeated native arena creation.
+  A separate conditional loop checks `while` and a captured counter.
+  The measurement excludes repeated fault promotion and
+  creating a new handler or cancellation source per request.
+- Run `sdk/test/run.sh temporary_vector` and
+  `sdk/test/linux.sh temporary_vector` with Clang installed. An unrelated
+  array kernel must vectorize while the request loop keeps its checked
+  iteration storage. The async tests also check integer remainder and
+  expect warning `ZERO037` for a loop that deliberately retains a list.
+- Run `scripts/prove/check.sh TemporaryJoin` to check admission and fault
+  precedence. The proof does not model scheduling or arena reclamation.
 
 ## The problem
 

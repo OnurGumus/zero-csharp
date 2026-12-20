@@ -118,6 +118,131 @@ does not wait for child work. A [fiber](../concurrency/use-fibers.html)
 has its own allocator, but passing a list to it does not copy the list
 or extend its lifetime.
 
+## Keep an order across a wait
+
+A request can suspend while it still needs the list. Prepare one
+`Temporary.AsyncHandler` for each request that can run at the same time.
+The handler opens an arena before calling your function. Each step
+resumes with that arena. Other requests run with their own allocators.
+
+<!-- sample: sdk/test/fixtures/cstemporaryasync/Program.cs async-order -->
+```csharp
+static async Task<int> CountAsync(int dish)
+{
+    var order = new List<int> { dish };
+    await Task.Yield();
+    order.Add(dish);
+    return order.Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporaryasync/Program.fs async-order -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary_async"
+let countAsync (dish: int) = task {
+    let order = ResizeArray<int>()
+    order.Add(dish)
+    do! Task.Yield()
+    order.Add(dish)
+    return order.Count
+}
+```
+
+In C#, prepare `var count = new Temporary.AsyncHandler(CountAsync);`
+**before the loop**. In the loop, use `int n = await count.RunAsync(dish);`.
+In F#, use `let count = Temporary.AsyncHandler(fun dish -> countAsync dish)`
+and `let! n = count.RunAsync(dish)` inside a `task` expression.
+
+Consume the returned `ValueTask<int>` once on the owning thread before
+reusing the handler. The signal belongs to the handler. The list and the
+task the function returns belong to the round. After the last step
+returns, Zero preserves the integer or copies a supported exception to
+the handler's storage, releases the arena and signals the caller.
+
+This experiment supports integer inputs and results, local lists of
+integers, `Task.Yield()` and gates made with a static, read-only
+`TaskCompletionSource<int>`. Prepare the handler with a direct static
+method or a noncapturing F# task function. The native SDK checks the
+compiled steps and rejects unrecognized calls, including timers,
+detached tasks, threads and fibers. Use a native target with fibers.
+
+### Wait for every child
+
+Prepare `new Temporary.AsyncHandler(Parent, Child)`. The parent receives
+a `Temporary.Group` and the integer input. Each `group.Run(id)` starts
+the child function with its own arena, an integer and a cancellation
+token. The parent can await its `Task<int>` inside the group. The
+operations interleave on one scheduler thread.
+
+```text
+Parent    open --- Run(1) --- Run(2) --- return --- join ----- close
+Child 1            open --- wait -------------------- close
+Child 2                       open --- close
+Caller    start --------------------------------------------- result
+```
+
+Returning or throwing seals the group. Even an ignored child task must
+finish before the parent closes. A fault requests cancellation of the
+other children. A fault takes precedence over cancellation. Cancellation
+before entry skips the round. Once work has started, cancellation waits
+for the handler and its children. A child that never finishes can hold
+the group open indefinitely.
+
+### Await requests in an F# loop
+
+Prepare the handler outside the loop. In a native F# executable the SDK
+can give each iteration its own temporary storage. This covers the
+continuation closures F# creates in the caller before the handler result
+arrives. The task builder waits directly on the reusable signal.
+
+<!-- sample: sdk/test/fixtures/fstemporaryasync/Program.fs request-loop -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary_async"
+let sumOrders (handler: Temporary.AsyncHandler) count = task {
+    let mutable total = 0
+    for i in 1 .. count do
+        let! n = handler.RunAsync(i)
+        total <- total + n
+    return total
+}
+```
+
+This optimization applies to verified integer `for` and `while` loops in
+the native entry assembly with reflection disabled. Keep the handler
+and scalar counters in local variables. Integer arithmetic such as
+`total <- total + n % 2` can stay inside the loop.
+
+If an iteration saves a list in an outer collection, its storage must
+survive the iteration. The SDK leaves that loop alone. It reports
+`ZERO037` when it recognizes a request loop that will use ordinary caller
+storage, including in a native library. The caller's continuations can
+then accumulate even when every request finishes. Use
+`dotnet build -warnaserror:ZERO037` to fail the build on this warning.
+Indirect calls can hide a request from the checker.
+
+### Measure reuse after warm-up
+
+With normal pooling, the process can retain four first blocks for async
+work. One F# iteration, its request and two children can each use one.
+Synchronous scopes use only the first slot. More concurrent work can
+create additional arenas, which are destroyed when the pool is full.
+Larger requests can allocate additional blocks. Guard pages and debug
+checks disable reuse.
+
+On native builds, compare `Temporary.AsyncHandler.ArenasCreated` across batches to see
+whether async rounds still create arenas. Check `RetainedCapacity`
+when the pool is idle. Both counters cover the process. After draining
+the requests, each handler should report zero `Outstanding` and zero
+`LiveCapacity`. Compare `PeakUsed` and `PeakCapacity` for fixed inputs.
+Measure
+`GC.GetTotalAllocatedBytes()` separately for allocations outside arenas.
+
+The pooled tests measure C# `await` and F# `let!` across two batches of
+10,000 requests each, including the caller. Both reuse a prepared handler.
+Creating handlers or tasks outside the loop's temporary storage, retaining
+exceptions and holding disposable resources can still grow memory.
+Measure the actual request loop before relying on bounded memory.
+
 ## When the SDK refuses a scope
 
 The native Zero SDK checks compiled code during the build. It follows
