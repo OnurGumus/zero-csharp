@@ -29,6 +29,17 @@ same scheduler thread. Inputs and results are integers.
   A separate conditional loop checks `while` and a captured counter.
   The measurement excludes repeated fault promotion and
   creating a new handler or cancellation source per request.
+- The timer case uses two batches of 32 one-millisecond waits in each
+  language to keep slow clocks practical in CI. Set `ZERO_TIMER_STRESS=1`
+  when running `temporary_async` for two batches of 10,000 timer waits
+  per language and optimization level. It checks cancellation
+  while waiting, fault promotion, reuse and a child the parent ignores.
+  The checker rejects both a discarded `Task.Delay` and direct callback
+  registration. Only suspension starts a `Temporary.Delay` timer.
+  The F# fixture also checks 305 consecutive zero delays for synchronous
+  completion. It varies the arena budget during a positive wait and
+  checks that failed setup leaves no timer fiber to drain. The runner
+  must attach its continuation before adding the timer to the queue.
 - Run `sdk/test/run.sh temporary_vector` and
   `sdk/test/linux.sh temporary_vector` with Clang installed. An unrelated
   array kernel must vectorize while the request loop keeps its checked

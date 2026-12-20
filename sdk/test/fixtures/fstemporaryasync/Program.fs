@@ -35,6 +35,9 @@ let handle (id: int) = task {
 #if OPAQUE
         Console.WriteLine(items.Count)
 #endif
+#if REGISTER
+        Temporary.Delay(1).GetAwaiter().OnCompleted(null)
+#endif
 #if IGNORE
         Task.Delay(10) |> ignore
 #endif
@@ -43,6 +46,18 @@ let handle (id: int) = task {
         let copy = ResizeArray<int>()
         copy.Add(items.[0])
         return copy.[0] + items.Count
+}
+
+let timed (id: int) = task {
+    let items = ResizeArray<int>()
+    items.Add(id)
+    do! Temporary.Delay(0)
+    if id = 0 then return items.[0]
+    else
+        do! Temporary.Delay(1)
+        if id < 0 then raise (InvalidOperationException("timer"))
+        items.Add(3)
+        return items.[0] + items.[1]
 }
 
 // docs:async-order
@@ -61,7 +76,10 @@ let child (id: int) (token: CancellationToken) = task {
     let items = ResizeArray<int>()
     items.Add(id)
     if id = -4 then raise (InvalidOperationException("launch"))
-    if id < 0 then
+    if id = -6 then
+        do! Temporary.Delay(1)
+        return items.[0]
+    elif id < 0 then
         let! value = gate.Task
         return value + items.[0]
     else
@@ -101,7 +119,7 @@ let cost count =
     (discard count).Wait()
     GC.GetTotalAllocatedBytes() - before
 
-let stable (handler: Temporary.AsyncHandler) delta = task {
+let stable (handler: Temporary.AsyncHandler) delta size = task {
     let mutable completed = 0L
     let mutable children = 0L
     let mutable created = 0L
@@ -111,7 +129,7 @@ let stable (handler: Temporary.AsyncHandler) delta = task {
     let mutable heap = 0L
     // Warm the same loop that performs both measured batches. Every
     // iteration, including the warm-up, awaits a genuinely pending call.
-    for i in 1 .. 20001 do
+    for i in 1 .. 2 * size + 1 do
         let! result = handler.RunAsync(i)
         if result <> i + delta then failwith "result"
         if (result % 2) <> ((i + delta) &&& 1) || result / 2 <> ((i + delta) >>> 1) then
@@ -124,9 +142,9 @@ let stable (handler: Temporary.AsyncHandler) delta = task {
             used <- handler.PeakUsed
             capacity <- handler.PeakCapacity
             heap <- GC.GetTotalAllocatedBytes()
-        if i = 10001 || i = 20001 then
-            completed <- completed + 10000L
-            if delta = 1 then children <- children + 20000L
+        if i = size + 1 || i = 2 * size + 1 then
+            completed <- completed + int64 size
+            if delta = 1 then children <- children + 2L * int64 size
             if created = 0L || Temporary.AsyncHandler.ArenasCreated <> created then failwith "arena churn"
             if handler.ChildrenCompleted <> children || handler.Outstanding <> 0 ||
                retained = 0un || Temporary.AsyncHandler.RetainedCapacity <> retained then failwith "child leak"
@@ -223,6 +241,15 @@ let loops (handler: Temporary.AsyncHandler) =
 let groups () =
     let make () =
         Temporary.AsyncHandler((fun g id -> parent g id), (fun id token -> child id token))
+    let timer = make ()
+    let early = timer.RunAsync(-6)
+#if NATIVE_TEST || MEASURE
+    if early.IsCompleted || timer.Outstanding <> 2 then failwith "early timer join"
+#endif
+    if early.Result <> 42 then failwith "timer parent"
+#if NATIVE_TEST || MEASURE
+    if timer.Outstanding <> 0 || timer.ChildrenCompleted <> 1L then failwith "timer child"
+#endif
     let success, fault, sibling, stop = make (), make (), make (), make ()
     let source = new CancellationTokenSource()
     let launch = make ()
@@ -250,11 +277,82 @@ let groups () =
     let reused = success.RunAsync(12)
     if gate.TrySetResult(123) || reused.Result <> 13 then failwith "late"
 #if MEASURE
-    (stable success 1).Wait()
+    (stable success 1 10000).Wait()
+#endif
+
+#if NATIVE_TEST || MEASURE
+// Exercise the same bind in a bounded arena. Vary the budget to hit
+// allocations between timer construction and suspension on each build.
+let waitOnce (ms: int) = task {
+    do! Temporary.Delay(ms)
+    return ms
+}
+
+[<Safety "Drain all work before destroying the arena, even on a failed setup.">]
+let tryTimerBudget budget =
+    let size = unativeint budget
+    let memory = Arena.Create(size, throwOnOutOfMemory = true, maxCapacity = size)
+    let error = Catch.Run(Action(fun () ->
+        use scope = memory.AllocateObjectsHere()
+        (waitOnce 1).Result |> ignore))
+    let failed = error :? OutOfMemoryException
+    let unexpected = not (isNull error) && not failed
+    let queued = Fiber.Count <> 0
+    Fiber.Run()
+    memory.Destroy()
+    if unexpected then failwith "unexpected timer setup error"
+    if failed && queued then failwith "failed bind left a timer queued"
+    failed
+
+let timerBudgets () =
+    let mutable budget = 256
+    while budget < 4096 && tryTimerBudget budget do
+        budget <- budget + 16
+    if budget = 256 || budget = 4096 then failwith "timer budget missed transition"
+#endif
+
+let zeroDelays () =
+    let handler = Temporary.AsyncHandler(fun id -> timed id)
+    // Cross the F# runner's periodic yield threshold several times.
+    use source = new CancellationTokenSource()
+    for i in 1 .. 305 do
+        let pending = handler.RunAsync(0, source.Token)
+        if not pending.IsCompleted then failwith "zero delay suspended"
+        if i = 305 then source.Cancel()
+        if pending.Result <> 0 then failwith "zero delay changed after cancellation"
+
+let timers () =
+    let a = Temporary.AsyncHandler(fun id -> timed id)
+    let b = Temporary.AsyncHandler(fun id -> timed id)
+    if a.RunAsync(0).Result <> 0 then failwith "zero delay"
+    let source = new CancellationTokenSource()
+    let start = Clock.Monotonic
+    let first = a.RunAsync(7, source.Token)
+    let second = b.RunAsync(8)
+    source.Cancel()
+#if NATIVE_TEST || MEASURE
+    if first.IsCompleted || second.IsCompleted || a.Outstanding <> 1 then failwith "early timer"
+#endif
+    if second.Result <> 11 || Clock.Monotonic - start < 1000000L then failwith "timer"
+    let canceled = Catch.Run(Action(fun () -> first.Result |> ignore))
+    if not (canceled :? OperationCanceledException) then failwith "timer cancellation"
+    let fault = Catch.Run(Action(fun () -> a.RunAsync(-1).Result |> ignore))
+    if a.RunAsync(9).Result <> 12 || fault.Message <> "timer" then failwith "timer reuse"
+#if NATIVE_TEST || MEASURE
+    if a.Outstanding <> 0 || a.Completed <> 4L || b.Completed <> 1L then failwith "timer leak"
+#endif
+#if MEASURE
+    let size = if Environment.GetEnvironmentVariable("ZERO_TIMER_STRESS") = "1" then 10000 else 32
+    (stable a 3 size).Wait()
 #endif
 
 [<EntryPoint>]
 let main _ =
+#if NATIVE_TEST || MEASURE
+    timerBudgets ()
+#endif
+    zeroDelays ()
+    timers ()
     let count = Temporary.AsyncHandler(fun dish -> countAsync dish)
     if count.RunAsync(7).Result <> 2 then failwith "order"
     let a = Temporary.AsyncHandler(fun id -> handle id)
@@ -304,7 +402,7 @@ let main _ =
     if resume.TrySetResult(2) || next.Result <> 3 || before.Message <> "before" ||
        after.Message <> "after" then failwith "fault"
 #if MEASURE
-    (stable a 2).Wait()
+    (stable a 2 10000).Wait()
     cost 1 |> ignore
     if cost 10 <> cost 10000 || shared.Completed <> 10011L then failwith "shared continuation grew"
 #endif

@@ -206,6 +206,12 @@ static partial class TemporaryCheck
                         ("System.Threading.Tasks.Task`1", "GetAwaiter") or
                         ("System.Runtime.CompilerServices.TaskAwaiter`1", "get_IsCompleted" or "GetResult"))
                         continue;
+                    // Only the builder may register a timer. Reading or
+                    // discarding an awaiter cannot enqueue anything.
+                    if (!loop && type.Scope.Name == "BflatLib" && (type.FullName, call.Name) is
+                        ("Temporary", "Delay") or
+                        ("Temporary/DelayAwaitable", "GetAwaiter" or "get_IsCompleted" or "GetResult"))
+                        continue;
                     if (group && type.Scope.Name == "BflatLib" && type.FullName == "Temporary/Group" && call.Name == "Run")
                         continue;
                     if (type.Scope.Name == "FSharp.Control" &&

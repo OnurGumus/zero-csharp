@@ -9,6 +9,50 @@ using System.Threading.Tasks;
 public static partial class Temporary
 {
     /// <summary>
+    /// Wait for a finite number of milliseconds. Only awaiting the value
+    /// starts a timer. Zero completes synchronously. Cancellation of the
+    /// request does not interrupt a wait already in progress.
+    /// </summary>
+    public static DelayAwaitable Delay(int milliseconds)
+    {
+        if (milliseconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(milliseconds));
+        return new DelayAwaitable(milliseconds);
+    }
+
+    /// <summary>A duration that starts a fresh timer at each suspension.</summary>
+    public readonly struct DelayAwaitable : ICriticalNotifyCompletion
+#if !ZERO_DOTNET_BCL
+        , IWaitTarget
+#endif
+    {
+        internal readonly int Milliseconds;
+        internal DelayAwaitable(int milliseconds) => Milliseconds = milliseconds;
+
+        [NoAlloc]
+        public DelayAwaitable GetAwaiter() => this;
+        public bool IsCompleted => Milliseconds == 0;
+        public void GetResult() { }
+
+        // The native builder requests the target only when suspending.
+        // DelayTimer unlinks the timer before waking the continuation.
+#if !ZERO_DOTNET_BCL
+        Task IWaitTarget.WaitTarget => Task.Delay(Milliseconds);
+#endif
+        public void OnCompleted(Action continuation)
+        {
+            ArgumentNullException.ThrowIfNull(continuation);
+            Task.Delay(Milliseconds).GetAwaiter().OnCompleted(continuation);
+        }
+
+        public void UnsafeOnCompleted(Action continuation)
+        {
+            ArgumentNullException.ThrowIfNull(continuation);
+            Task.Delay(Milliseconds).GetAwaiter().UnsafeOnCompleted(continuation);
+        }
+    }
+
+    /// <summary>
     /// Prepare once, outside the request loop. Each call starts the body
     /// in fresh temporary storage. Native SDK builds check the body at
     /// the constructor call. The result is a single-consumer ValueTask.

@@ -160,11 +160,29 @@ returns, Zero preserves the integer or copies a supported exception to
 the handler's storage, releases the arena and signals the caller.
 
 This experiment supports integer inputs and results, local lists of
-integers, `Task.Yield()` and gates made with a static, read-only
-`TaskCompletionSource<int>`. Prepare the handler with a direct static
-method or a noncapturing F# task function. The native SDK checks the
-compiled steps and rejects unrecognized calls, including timers,
-detached tasks, threads and fibers. Use a native target with fibers.
+integers, `Task.Yield()`, `Temporary.Delay` and gates made with a static,
+read-only `TaskCompletionSource<int>`. Prepare the handler with a direct
+static method or a noncapturing F# task function. The native SDK checks
+the compiled steps and rejects unrecognized calls, detached tasks,
+threads and fibers. Use a native target with fibers.
+
+### Wait for a timer
+
+Inside the handler above, replace the yield with
+`await Temporary.Delay(10);` in C# or `do! Temporary.Delay(10)` in F#.
+The list stays live until the handler finishes. The same wait works in
+a registered child.
+
+`Temporary.Delay` describes a duration in milliseconds. Each await starts
+a fresh timer. Discarding the value schedules nothing. Zero milliseconds
+completes immediately. Negative durations, including `-1`, are rejected.
+Canceling the request waits for the timer and the rest of the handler to
+finish before releasing storage. Choose a short delay when cancellation
+needs to be responsive.
+
+`Task.Delay` starts immediately, so ignoring its task could leave a timer
+pointing into a closed arena. The native checker still refuses `Task.Delay`
+and manual callback registration inside handlers.
 
 ### Wait for every child
 
