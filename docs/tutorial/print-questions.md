@@ -56,7 +56,7 @@ for i in 1 .. Questions do
 
 `Console.WriteLine($"...")` reads as it does in .NET, but no string is built. In .NET, `$"..."`
 makes a string on the heap, and the garbage collector frees it later. Zero mode has no garbage
-collector: a string made with `new` is never freed. So `Console.WriteLine` takes the interpolated
+collector. A string on the ordinary heap stays until exit. So `Console.WriteLine` takes the interpolated
 string through a handler that formats each hole straight into its output buffer. The
 literal parts are copied in, `{a,2}` is formatted into the buffer padded to two characters, and the
 whole line goes to the C library's `write` when the line ends (or sooner, in pieces, if it doesn't fit
@@ -71,8 +71,7 @@ format (`{x:D4}`, `{x:X}`, `{price:F2}`). [Format text](../how-to/text/format-te
 
 `printfn` reads as it does in .NET. In .NET it builds each line as a string, and the garbage
 collector frees it later. Zero mode has no garbage collector, so `printfn` does its work in the
-thread's scratch arena instead, and frees it all as it returns: the values, the text and everything
-in between. What stays on the heap is what the F# compiler makes where `printfn` is called: the
+temporary storage it releases on return. What stays on the heap is what the F# compiler makes where `printfn` is called: the
 format, and a closure per value from the fourth on, about 200 bytes for these lines. This step
 leaves 1.4 KB behind, where building each line as a string would leave 13 KB.
 

@@ -91,8 +91,9 @@ for (int i = 0; i < 1_000_000; i++)
 For a program that runs and ends, such as a tool or a test, that is fine: the memory goes back
 when the program exits. In a loop that runs for long, it is a leak. Here
 `Console.WriteLine($"n={i}")` writes the line without making a string at all. When the program
-does need the objects for a while, an [arena](glossary.html#arena) holds them and frees them
-all at once. [Memory without a GC](memory.html) explains both, and it is the page to read next.
+needs temporary objects, open a [temporary scope](../how-to/memory/temporary-scopes.html)
+inside the loop. The native SDK checks that the code finishes using them
+before the scope closes. [Memory without a GC](memory.html) explains what can survive.
 
 ## catch blocks don't run
 

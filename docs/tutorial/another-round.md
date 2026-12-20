@@ -5,101 +5,108 @@ index: 5
 
 # Step 5: play another round
 
-A second player wants a turn. Give both players the same two questions in a single
-run. Each player should see only their own mistakes. Can you do it with one arena?
+Two players answer the same two questions. We want a separate report for
+each and one final number. **How many players got every question right?**
 
-Start with the complete [C# program](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Quiz.cs)
-or [F# program](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Quiz.fs)
-from [step 4](keep-the-mistakes.html). You'll edit it in your
-[local Quiz project](index.html#before-you-start). Running the browser example twice
-would start two independent programs, so it couldn't catch a mistake carried over
-from the first player.
+Start with the [complete step 4 program](keep-the-mistakes.html#run-locally)
+in your local project. Set `Questions` to 2 and `Players` to 2. The code
+below is already in the file. Predict what it prints before you run it.
 
-## Decide what survives
+## Give both players a turn
 
-Change `Questions` to 2. Before writing the loop or calling a function twice, decide
-where to create the list. Can both players use the same list if you reset its arena
-between turns?
+Each call starts the same sequence of questions with fresh counters.
+Only the score comes back. The helper `PerfectScores` (`perfectScores` in F#)
+is defined in the next section. The second player can overwrite the first
+player's mistakes because the first report is already printed.
 
-<details class="lesson">
-<summary>Trace the lifetime of the list</summary>
-
-```text
-program       create arena ---------------------------------- exit
-player 1            [list and one string]  print
-arena                                             reset
-player 2                                               [list] print
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.cs play -->
+```csharp
+public static void Main()
+{
+    int first = Play();
+    if (Players == 2)
+    {
+        int second = Play();
+        int perfect = PerfectScores(first, second);
+        Console.WriteLine($"Perfect scores: {perfect}");
+    }
+}
 ```
 
-`Reset()` keeps the arena available for reuse. It invalidates **everything allocated
-in it**, including the first list's storage. Even an empty list from the first
-round is unsafe to use. Create the next list after the reset.
+<div class="fs-alt"></div>
 
-</details>
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.fs play -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+let first = play ()
+if Players = 2 then
+    let second = play ()
+    let perfect = perfectScores first second
+    printfn "Perfect scores: %d" perfect
+```
 
-## Make the change
+## Give the calculation a temporary scope
 
-1. Create the arena once, before either player starts.
-2. Move the work for one player into a function. Start the generator at 2026 each
-   time, create a fresh list, play the questions and print that player's report.
-3. Call the function, reset the arena after the function returns and call it again.
-   Let the program exit after the second report, as in step 4.
+Suppose we want a table showing how many players scored zero, one or two.
+We need it just long enough to look up one number. Create it inside
+`PerfectScores` (`perfectScores` in F#) and open a temporary scope
+**before** allocating the array.
 
-Try it before opening the hints. A reset is an unsafe operation. The reason it's
-safe here is that the report has finished and no reference to the list or its
-strings leaves the function.
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.cs score -->
+```csharp
+static int PerfectScores(int first, int second)
+{
+    using var scope = Temporary.Open();
+    var counts = new int[Questions + 1];
+    counts[first] = counts[first] + 1;
+    counts[second] = counts[second] + 1;
+    return counts[Questions];
+}
+```
 
-<details class="lesson">
-<summary>C# hints</summary>
+<div class="fs-alt"></div>
 
-Leave `Arena keep = Arena.Create(4096);` in `Main`. Move the rest of `Main`,
-from `RefList<string> mistakes` through `return 0;`, into a new method
-`static int Play(Arena keep)`. Put `s_seed = 2026;` at the start of that method.
-Keep the `Done:` label with its loop.
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.fs score -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+let perfectScores first second =
+    use scope = Temporary.Open()
+    let counts = Array.zeroCreate<int> (Questions + 1)
+    counts[first] <- counts[first] + 1
+    counts[second] <- counts[second] + 1
+    counts[Questions]
+```
 
-Finish `Main` with these three lines, in order.
+Each score is an index from zero through `Questions`, so we need
+`Questions + 1` slots. With two questions and scores of 1 and 2,
+the table changes like this.
 
-1. `if (Play(keep) != 0) return 1;`
-2. `unsafe { keep.Reset(); } // SAFETY: no list or string escaped Play.`
-3. `return Play(keep);`
+```text
+                       score 0    score 1    score 2
+Open and allocate          0          0          0
+First player scores 1      0          1          0
+Second player scores 2     0          1          1
+Read the last slot                               1  -> return 1
+Close the scope        all three slots can be reused
+```
 
-Only the exit code comes back. The stack buffer belongs to each call of `Play`.
+The function returns a number. On the way out, `using` or `use` closes
+the scope. Zero reclaims the array before the caller prints the number.
+The native SDK checks that the array doesn't escape. Returning the array
+itself would leave the caller looking at storage Zero can already reuse.
 
-</details>
-
-<details class="lesson">
-<summary>F# hints</summary>
-
-Keep `let keep = Arena.Create(4096un)` at the top level. Below it, define
-`let play () =`. Start its body with `seed <- 2026u`, then indent everything from
-`let mistakes` through the last line of the file into that function. This puts
-`remember` and `quiz` where they can see the new list. The original input array
-can stay at the top level because it holds characters and lives outside the arena.
-
-Back at the top level, put `[<Safety "no list or string escaped play">]` on the
-line immediately above `let reset () = keep.Reset()`. Finish the file with
-`play ()`, `reset ()` and `play ()` on separate lines.
-
-This reset frees the list and its strings. F# can also allocate outside the arena,
-for example when formatting output. For a game that runs indefinitely, see
-[free F# values with a scope](../how-to/fsharp/write-fsharp.html#free-f-values-with-an-arena-scope).
-
-</details>
+The scope covers just the score table. Reading input, branching on
+answers and printing reports stay outside. Putting the whole game in
+the scope would hit `ZERO036` because the checker can't verify all those
+operations. [See what the SDK checks](../how-to/memory/temporary-scopes.html#when-the-sdk-refuses-a-scope).
 
 ## Test both reports
 
-Run `dotnet run`. Type these four lines, pressing Enter after each one.
-
-```text
-0
-5
-46
-5
-```
-
+Run `dotnet run`. Enter `0`, `5`, `46` and `5`, one per line.
 The first player gets one wrong. The second gets both right.
 
 ```text
+2 questions. An empty answer skips one.
+Q1: 38 + 8 = no, it's 46
+Q2: 5 + 0 = right
 1 of 2 right
 Mistakes:
   38 + 8 = 46, not 0
@@ -107,17 +114,15 @@ Mistakes:
 Q1: 38 + 8 = right
 Q2: 5 + 0 = right
 2 of 2 right
+Perfect scores: 1
 ```
 
-At a terminal you also see the answers you type. Check the **last line**. There
-should be no second list of mistakes.
+- Different questions in round two? Check that each call starts the seed at 2026.
+- A repeated mistake? Check that `wrong` starts at zero on **each** call.
+- A perfect count of zero? Check that the lookup uses slot 2.
 
-- Different questions in round two? Reset the seed inside the function.
-- A score of `3 of 4`? Start both counters at zero inside the function.
-- A repeated mistake? Check where you create the list. Clearing its count alone
-  would still leave its old strings occupying the arena.
+**Try a tie.** Enter `46`, `5`, `46`, `5`. Both players increment
+the same slot. You should see `Perfect scores: 2` and no mistakes.
+Then try two imperfect rounds. The final number should be zero.
 
-**Try the reverse.** Enter `46`, `5`, `46`, `0`. Only the second report should
-list a mistake, for `5 + 0`. This catches a program that simply hides the second report.
-
-Next, [keep a score history](projects.html) that survives the reset.
+Next, [keep a history](projects.html) of scores after the temporary table is gone.

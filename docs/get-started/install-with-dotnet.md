@@ -228,6 +228,9 @@ file names that SDK in its `<Project>` line, after a comment (an F# project's fi
 
 ## Next
 
+- [Run your first temporary scope](../how-to/memory/temporary-scopes.html).
+  Replace the greeting with a loop that counts 1,000 orders and keeps just the total.
+
 - **[Build the quiz](../tutorial/index.html).** Make one project and keep going: read
   answers into a buffer you reuse and decide which ones to keep.
 - **[Build for another target](../how-to/platforms/build-for-another-target.html)**, such as

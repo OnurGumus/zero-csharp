@@ -86,9 +86,9 @@ let addLater (a: int) (b: int) =
 
 In a long-running native `task` loop, `let!` can create a continuation
 in the caller before the request completes. Prepare a
-[`Temporary.AsyncHandler`](../memory/temporary-scopes.html#keep-an-order-across-a-wait)
+[`Temporary.AsyncHandler`](../memory/temporary-async.html)
 once and use `let! n = handler.RunAsync(i)`. The native SDK can reclaim
-those continuations in [checked request loops](../memory/temporary-scopes.html#await-requests-in-an-f-loop).
+those continuations in [checked request loops](../memory/temporary-async.html#await-requests-in-an-f-loop).
 Keep the handler and scalar counters local. A `ZERO037` warning means
 the caller's storage can grow even if every request finishes.
 

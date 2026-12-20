@@ -22,152 +22,124 @@ contains `0`, even though the quiz has reused the input buffer twice.
 
 ## Choose a lifetime
 
-This step lists the wrong answers at the end. That is the first time the program has to keep
-text: each mistake is known when it's made, and printed only after the last question. The buffer
-can't hold it, since the next answer overwrites it. A string made with `new` would never be freed.
-The program needs memory that lives exactly as long as the list of mistakes.
+Each read overwrites the last answer. The report needs the two numbers in
+the question and the player's answer. All three are already numbers, so
+save them together as a value and format the line when you print it.
 
-Written as for .NET, with `var mistakes = new List<string>();` and
-`mistakes.Add($"  {a} + {b} = {a + b}, not {value}");`, the program would work here too and print the
-same list. But the list and each string are made with `new`, which nothing frees. For one quiz that
-costs nothing, since the system takes the memory back when the program ends; a quiz that went round
-after round would grow with every mistake. This step uses an arena, a `RefList` and `Str.Format`
-instead, so that the list and its strings can be freed together.
+Can we put the mistakes in a [temporary scope](../how-to/memory/temporary-scopes.html)
+that ends after each answer? That would lose the first mistake before we
+print the report. Keep the mistakes outside that calculation. In step 5
+we'll use `Temporary.Open()` for a table we can discard immediately.
 
-That is what an arena is for. An arena hands out memory from blocks it allocates as needed, and frees
-it all at once. One arena per lifetime is the pattern: here, one for the data that lasts until the end
-of the program.
+## Make room for six mistakes
 
-<!-- sample: samples/Quiz.cs keep -->
+A player can get at most one answer wrong per question. Create one array
+with that many slots. Both languages store the three numbers directly in
+each slot.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.cs keep -->
 ```csharp
-// Lives until the end: the mistakes are kept here, the list and its strings.
-Arena keep = Arena.Create(4096);
-RefList<string> mistakes = RefList<string>.Create(keep);
-if (!mistakes.IsCreated)
+struct Mistake
 {
-    Console.WriteLine("Arena.Create failed");
-    return 1;
+    public int A, B;
+    public long Answer;
 }
+
+static readonly Mistake[] mistakes = new Mistake[Questions];
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Quiz.fs keep -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Lives until the end: the mistakes are kept here, the list and its strings.
-let keep = Arena.Create(4096un)
-let mistakes = RefList<string>.Create(keep)
-if not mistakes.IsCreated then
-    printfn "Arena.Create failed"
-    exit 1
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.fs keep -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+[<Struct>]
+type Mistake = { A: int; B: int; Answer: int64 }
+
+let mistakes = Array.zeroCreate<Mistake> Questions
 ```
 
-`Arena.Create` makes the arena, with a first block of 4 KB that grows if needed.
-`RefList<string>.Create(keep)` makes an empty list in it. The list holds references, which the plain
-`ArenaList<T>` can't: `ArenaList<T>` stores items by value and only takes types without references.
+## Record a wrong answer
 
-If the arena couldn't be created, nothing built on it can be either, so checking the list is enough.
-C# returns 1 from `Main`; F# calls `exit 1`.
+Move one player's quiz into a function called `Play` in C# or `play` in F#.
+Set the seed back to 2026 and start a counter named `wrong` at zero
+inside the function. It tells us both how many mistakes we have and
+where to write the next one.
 
-## Record a mistake
-
-<!-- sample: samples/Quiz.cs record -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.cs record -->
 ```csharp
 else
 {
     Console.WriteLine($"no, it's {a + b}");
-    // Kept until the end, so the string is built in `keep`, not in
-    // the buffer the next answer overwrites.
-    mistakes.Add(Str.Format(keep, $"  {a} + {b} = {a + b}, not {value}")!);
+    mistakes[wrong] = new Mistake
+    {
+        A = a, B = b, Answer = value
+    };
+    wrong++;
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Quiz.fs record -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Kept until the end, so the line is made in `keep`, not on the heap for
-// good (sprintf's) or in the buffer the next answer overwrites.
-let remember a b (answer: int64) =
-    let line = keep.Sprintf "  %d + %d = %d, not %d" a b (a + b) answer
-    mistakes.Add(line) |> ignore
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.fs record -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+let remember a b answer =
+    mistakes[wrong] <- { A = a; B = b; Answer = answer }
+    wrong <- wrong + 1
 ```
-
-<div class="lang-text" data-lang="csharp">
-
-`Str.Format(keep, $"...")` is the one place in the program that builds a string. It formats the line,
-like `Console.WriteLine` would, into a new string allocated in `keep`. The string lives as long as the arena,
-and the list holds a reference to it.
-
-</div>
 
 <div class="lang-text" data-lang="fsharp">
 
-`keep.Sprintf "..."` is the one place in the program that keeps a string. It formats the line, as
-`sprintf` would, into a new string allocated in `keep`, where `sprintf`'s would go on the heap for
-good. The string lives as long as the arena, and the list holds a reference to it. (C#'s
-`Str.Format` takes its text through a C# interpolated string handler, which F# can't call, hence a
-method of its own.)
+Change the `Wrong` case to `Wrong of answer: int64`. Return `Wrong value`
+from `ask`. In the quiz loop, match `Wrong answer` and call
+`remember a b answer` before asking the next question. A skip still
+advances the question without recording a mistake.
 
 </div>
 
-Both must live in an arena that outlives their use. The list could live in `keep` while its strings
-lived in a scratch arena that was reset: the list would then point at freed memory. Keeping the list
-and its strings in the same arena avoids that.
+```text
+Answer    Input buffer     Saved mistakes             wrong
+0         [0]              [(38, 8, 0)]                   1
+5         [5]              [(38, 8, 0)]                   1
+9         [9]              [(38, 8, 0), (12, 5, 9)]       2
+```
 
-## Report
+## Print the report
 
-<!-- sample: samples/Quiz.cs report -->
+Read only the first `wrong` slots. Format each line from its saved
+numbers. Return the score so that the caller can use it in the next step.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.cs report -->
 ```csharp
 Console.WriteLine($"{right} of {asked} right");
-if (mistakes.Count > 0)
-{
+if (wrong > 0)
     Console.WriteLine("Mistakes:");
-    foreach (string mistake in mistakes)
-        Console.WriteLine(mistake);
+for (int i = 0; i < wrong; i++)
+{
+    Mistake m = mistakes[i];
+    Console.Write($"  {m.A} + {m.B} = {m.A + m.B}");
+    Console.WriteLine($", not {m.Answer}");
 }
+return right;
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Quiz.fs report -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
+<!-- sample: sdk/test/fixtures/temporarydocs/Quiz.fs report -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
 printfn "%d of %d right" right asked
-if mistakes.Count > 0 then
-    printfn "Mistakes:"
-    for mistake in mistakes do
-        printfn "%s" mistake
+if wrong > 0 then printfn "Mistakes:"
+for i in 0 .. wrong - 1 do
+    let m = mistakes[i]
+    printfn "  %d + %d = %d, not %d" m.A m.B (m.A + m.B) m.Answer
+right
 ```
-
-`foreach` (F#'s `for ... in`) works on `RefList`, as it does on `Dict`, `StrDict` and `RefDict`; an
-`ArenaList` is looped over with `Count` and `Get`. When the program ends, the operating system takes back
-its memory, arena included. A program that kept running would free it once it no longer needs the
-mistakes, with `keep.Destroy()`, or call `Reset()` to reuse the memory for the next round. Both are
-`unsafe`: they leave every pointer into the arena dangling, so the call has to say why nothing uses
-the mistakes afterwards. In C# that's an `unsafe { }` block with a comment; in F#, a `[<Safety
-"...">]` attribute on the function that calls it ([the memory safety
-rules](../concepts/safety-rules.html), [Write a program in
-F#](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
-
-## Follow the first mistake
-
-```text
-                   input buffer      arena called keep
-first answer       [0]               list -> "38 + 8 = 46, not 0"
-second answer      [5]               list -> "38 + 8 = 46, not 0"
-third answer       [9]               list -> "38 + 8 = 46, not 0"
-                                          -> "12 + 5 = 17, not 9"
-```
-
-The list holds references. If you put only the list in `keep`, could you make
-its strings in a temporary arena and reset that arena after each question?
 
 <details class="lesson">
-<summary>Check which memory the list owns</summary>
+<summary>What happens if the next player gets everything right?</summary>
 
-No. Adding a reference to the list leaves the string where it was made.
-Resetting the temporary arena would invalidate that string before the report.
-Make each line in `keep` so it survives as long as the list needs it.
+The next call starts with `wrong` equal to zero. Even if the array still
+contains old numbers, the report reads no slots. The first new mistake
+will overwrite slot zero.
 
 </details>
 
@@ -176,7 +148,10 @@ Make each line in `keep` so it survives as long as the list needs it.
 
 Use the [Quiz project](index.html#before-you-start) for this step.
 
-Put [`samples/Quiz.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Quiz.cs) in `Program.cs`, or [`samples/Quiz.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Quiz.fs) in `Program.fs`, build, and give it step 3's answers:
+Copy the complete [C# file](https://github.com/OnurGumus/zero-csharp/blob/master/sdk/test/fixtures/temporarydocs/Quiz.cs)
+or [F# file](https://github.com/OnurGumus/zero-csharp/blob/master/sdk/test/fixtures/temporarydocs/Quiz.fs)
+into `Program.cs` or `Program.fs`. Leave `Players` at 1. The file includes
+the two-player calculation for the next step. Build and try step 3's answers.
 
 ```bash
 dotnet build
@@ -198,13 +173,5 @@ Mistakes:
 
 ## Play again
 
-[Play another round](another-round.html) in the same process. Decide what to keep,
-what to reset and how to prove the second report starts empty.
-
-## Further reading
-
-- [Memory without a garbage collector](../concepts/memory.html) explains arenas and lifetimes,
-  including how to free temporary work inside a longer-lived arena.
-- [Keep a string](../how-to/memory/keep-a-string.html) and [choose a collection](../how-to/memory/choose-a-collection.html)
-  cover the other ways to hold on to text.
-- The [reference](../reference/index.html) lists everything in `In`, `Out`, `Arena` and `RefList`.
+[Play another round](another-round.html) in the same process and use
+a temporary scope to count perfect scores.

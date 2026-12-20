@@ -6,8 +6,8 @@ index: 0
 # Tutorial: a quiz
 
 What if a quiz could remember your mistakes without keeping every answer you typed?
-Build one in C# or F#. You'll learn when to reuse a buffer, when to make a copy and
-when it's safe to free a whole round of work.
+Build one in C# or F#. You'll learn when to reuse a buffer, what to keep for the report and
+how to [use a temporary scope](../how-to/memory/temporary-scopes.html) for a calculation.
 
 **[Start with the first question](print-questions.html)** in your browser. You need
 only a little familiarity with functions and loops. For the first four steps, predict
@@ -22,14 +22,14 @@ Switch the code tabs to see the F# program that produces the same results.
 3. [Handle bad input](handle-bad-input.html). Should a typo count as a wrong answer?
 4. [Keep the mistakes](keep-the-mistakes.html). What should survive the next read?
 5. [Play another round](another-round.html). Change the program yourself and check
-   that the first round's mistakes disappear.
+   that the first round's mistakes disappear. Count perfect scores with `Temporary.Open()`.
 
 Then [build on the quiz](projects.html) with a score history, a file and a second target.
 
 ## Before you start
 
 To edit the code or tackle step 5, [install the SDK and templates](../get-started/install-with-dotnet.html).
-Make one project for all the steps. For F#, use `dotnet new zero -lang F# -o Quiz`
+Use Zero SDK 0.27.0 or later. Make one project for all the steps. For F#, use `dotnet new zero -lang F# -o Quiz`
 in place of the first command.
 
 ```bash
@@ -61,7 +61,7 @@ cmd /c "bin\Debug\zero03\Quiz.exe < answers.txt"
 
 With the [repository](../how-to/platforms/build-from-the-repository.html) instead, the first four steps are samples: `./build.sh
 QuizStep1` and `./run.sh QuizStep1`. There every step also runs on WebAssembly and on DOS: add
-`--wasm` or `--dos` to both. The F# steps are built by the SDK's tests, which check that each prints
-what its C# twin prints.
+`--wasm` or `--dos` to both. The SDK tests check both languages. Step 4 uses the same input and output
+as the repository's Quiz sample, with the score calculation for step 5 included.
 
 </details>

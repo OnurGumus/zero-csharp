@@ -728,15 +728,15 @@ freed all at once (see [Memory](../../concepts/memory.html)):
 ### Reuse storage between requests
 
 For repeated integer requests on a native target with fibers, prepare a
-[`Temporary.AsyncHandler`](../memory/temporary-scopes.html#keep-an-order-across-a-wait)
+[`Temporary.AsyncHandler`](../memory/temporary-async.html)
 outside the loop. Await each result once before reusing that handler.
 The request arena stays live across waits. To overlap work, register
-[children](../memory/temporary-scopes.html#wait-for-every-child) with
+[children](../memory/temporary-async.html#wait-for-every-child) with
 `group.Run(id)`. Each child has its own arena on the same thread. A fault
 or cancellation still waits for every child before the parent closes.
 
 For a finite wait in a checked handler, use
-[`Temporary.Delay`](../memory/temporary-scopes.html#wait-for-a-timer).
+[`Temporary.Delay`](../memory/temporary-async.html#wait-for-a-timer).
 The timer examples elsewhere on this page use `Task.Delay`, which starts
 immediately and remains outside the checked subset. Keep synchronous
 `Temporary.Open()` scopes inside helpers that finish before the next wait.
