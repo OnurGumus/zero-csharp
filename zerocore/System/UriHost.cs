@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace System;
 
 public enum UriHostNameType { Unknown, Basic, Dns, IPv4, IPv6 }
@@ -118,5 +120,76 @@ internal static class UriHost
         int length = 1 + IpLiteral.WriteV6(text.Slice(1), groups, dotted);
         text[length++] = ']';
         return new string(text.Slice(0, length));
+    }
+
+    // NormalizedHost is a display form. Keep the wire host and URI
+    // identity unchanged, even when individual labels decode successfully.
+    internal static string Normalized(string host)
+    {
+        if (host[0] == '[') return host;
+        host = host.Replace('。', '.').Replace('．', '.').Replace('｡', '.');
+        if (host[host.Length - 1] == '.') host = host.Substring(0, host.Length - 1);
+        if (host.IndexOf("xn--", StringComparison.Ordinal) < 0) return host;
+        string[] labels = host.Split('.');
+        for (int i = 0; i < labels.Length; i++)
+        {
+            string label = labels[i];
+            if (label.Length <= 63 && label.StartsWith("xn--", StringComparison.Ordinal))
+                labels[i] = DecodeLabel(label);
+        }
+        return string.Join(".", labels);
+    }
+
+    // RFC 3492 section 6.2. Each delta inserts one Unicode scalar into
+    // the basic prefix. Invalid or overflowing labels stay in ASCII form.
+    private static string DecodeLabel(string label)
+    {
+        Span<int> points = stackalloc int[63];
+        int count = 0;
+        int dash = label.LastIndexOf('-');
+        if (dash == 4 || dash == label.Length - 1) return label;
+        int index = 4;
+        while (index < dash)
+        {
+            if (!char.IsAscii(label[index])) return label;
+            points[count++] = label[index++];
+        }
+        if (dash > 4) index++;
+        int scalar = 128, bias = 72, position = 0;
+        while (index < label.Length)
+        {
+            int previous = position;
+            int weight = 1;
+            for (int k = 36; ; k += 36)
+            {
+                if (index == label.Length) return label;
+                char c = label[index++];
+                int digit = c >= 'a' && c <= 'z' ? c - 'a' : char.IsAsciiDigit(c) ? c - '0' + 26 : -1;
+                if (digit < 0 || digit > (int.MaxValue - position) / weight) return label;
+                position += digit * weight;
+                int threshold = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+                if (digit < threshold) break;
+                if (weight > int.MaxValue / (36 - threshold)) return label;
+                weight *= 36 - threshold;
+            }
+            int size = count + 1;
+            int delta = (position - previous) / (previous == 0 ? 700 : 2);
+            delta += delta / size;
+            bias = 0;
+            while (delta > 455) { delta /= 35; bias += 36; }
+            bias += 36 * delta / (delta + 38);
+            if (position / size > 0x10ffff - scalar) return label;
+            scalar += position / size;
+            if (scalar < 0xa0 || !Rune.IsValid(scalar)) return label;
+            position %= size;
+            for (int j = count; j > position; j--) points[j] = points[j - 1];
+            points[position++] = scalar;
+            count++;
+        }
+        Span<char> chars = stackalloc char[126];
+        int written = 0;
+        for (int i = 0; i < count; i++)
+            written += new Rune(points[i]).EncodeToUtf16(chars.Slice(written));
+        return new string(chars.Slice(0, written));
     }
 }

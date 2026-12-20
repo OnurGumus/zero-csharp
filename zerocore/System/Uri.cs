@@ -14,7 +14,7 @@ public class UriFormatException : FormatException
 }
 
 /// <summary>Hierarchical network URIs and relative references.</summary>
-public class Uri
+public partial class Uri : IEquatable<Uri>
 {
     public const string UriSchemeHttp = "http", UriSchemeHttps = "https", UriSchemeWs = "ws",
         UriSchemeWss = "wss", UriSchemeFtp = "ftp";
@@ -30,7 +30,7 @@ public class Uri
     public string Scheme { get { Absolute(); return _scheme; } }
     public string Host { get { Absolute(); return _host; } }
     private UriHostNameType _hostType;
-    private bool _loopback;
+    private bool _loopback, _hasUser, _canonicalHost;
     public UriHostNameType HostNameType { get { Absolute(); return _hostType; } }
     public bool IsLoopback { get { Absolute(); return _loopback; } }
     public string DnsSafeHost => HostNameType == UriHostNameType.IPv6
@@ -50,7 +50,7 @@ public class Uri
     public string Query { get { Absolute(); return _query; } }
     public string Fragment { get { Absolute(); return _fragment; } }
     public string PathAndQuery => AbsolutePath + Query;
-    private string Origin => Scheme + "://" + (UserInfo.Length == 0 ? "" : UserInfo + "@") + Authority;
+    private string Origin => Scheme + "://" + (_hasUser ? UserInfo + "@" : "") + Authority;
     public string AbsoluteUri => Origin + PathAndQuery + Fragment;
     public override string ToString() => IsAbsoluteUri ? Unescape(AbsoluteUri, EscapeMode.Display) : OriginalString;
 
@@ -122,6 +122,7 @@ public class Uri
         if (kind == UriKind.Relative || colon + 3 > text.Length ||
             text[colon + 1] != '/' || text[colon + 2] != '/') return false;
         _scheme = text.Substring(0, colon).ToLowerInvariant();
+        EscapeMode mode = CanonicalMode(text);
         int start = colon + 3, end = start;
         while (end < text.Length && text[end] != '/' && text[end] != '?' && text[end] != '#') end++;
         string authority = text.Substring(start, end - start);
@@ -129,7 +130,8 @@ public class Uri
         if (at >= 0)
         {
             if (authority.IndexOf('@') != at) return false;
-            _user = Escape(Unescape(authority.Substring(0, at), EscapeMode.Canonical), ":[]");
+            _hasUser = true;
+            _user = Escape(Unescape(authority.Substring(0, at), mode), ":[]");
             authority = authority.Substring(at + 1);
         }
         int port = authority.LastIndexOf(':');
@@ -177,22 +179,23 @@ public class Uri
                 _loopback = _host == "localhost";
                 break;
         }
+        _canonicalHost = authority == _host;
         int fragment = text.IndexOf('#', end);
         if (fragment < 0) fragment = text.Length;
-        else _fragment = "#" + Escape(Unescape(text.Substring(fragment + 1), EscapeMode.Canonical), ":@/?#[]");
+        else _fragment = "#" + Escape(Unescape(text.Substring(fragment + 1), mode), ":@/?#[]");
         int query = text.IndexOf('?', end, fragment - end);
         if (query < 0) query = fragment;
-        else _query = "?" + Escape(Unescape(text.Substring(query + 1, fragment - query - 1), EscapeMode.Canonical), ":@/?[]");
-        _path = NormalizePath(text.Substring(end, query - end));
+        else _query = "?" + Escape(Unescape(text.Substring(query + 1, fragment - query - 1), mode, query: true), ":@/?[]");
+        _path = NormalizePath(text.Substring(end, query - end), mode);
         return true;
     }
 
-    private static string NormalizePath(string path)
+    private static string NormalizePath(string path, EscapeMode mode)
     {
         if (path.Length == 0) return "/";
         // Decode unreserved escapes before removing dot segments. An escaped
         // slash is data and must never separate two segments.
-        path = Unescape(path, EscapeMode.Canonical).Replace('\\', '/');
+        path = Unescape(path, mode).Replace('\\', '/');
         var parts = path.Split('/');
         int count = 0;
         for (int i = 1; i < parts.Length; i++)
@@ -238,13 +241,44 @@ public class Uri
 
     private enum EscapeMode { Canonical, Display, Data }
 
+    private static bool DisplaySafe(int value) => value >= 32 && value < 127 &&
+        ":/?#[]@!$&'()*+,;=%\\".IndexOf((char)value) < 0;
+
     private static int EscapedByte(byte[] data, int i) =>
         i <= data.Length - 3 && data[i] == '%' && char.IsAsciiHexDigit((char)data[i + 1]) &&
         char.IsAsciiHexDigit((char)data[i + 2]) ? Hex(data[i + 1]) * 16 + Hex(data[i + 2]) : -1;
 
+    // RFC 3987 ucschar. Private-use characters are also allowed in a query.
+    private static bool DisplayScalar(int scalar, bool query)
+    {
+        if (scalar < 0xa0) return false;
+        if (scalar < 0x10000)
+            return scalar <= 0xd7ff || (query && scalar <= 0xf8ff) ||
+                scalar is >= 0xf900 and <= 0xfdcf or >= 0xfdf0 and <= 0xffef;
+        if ((scalar & 0xffff) >= 0xfffe) return false;
+        return scalar < 0xe0000 || (scalar >= 0xe1000 && (query || scalar < 0xf0000));
+    }
+
+    // When a URI needs Unicode or unreserved escape normalization,
+    // .NET re-escapes display-safe punctuation too, preserving reserved bytes.
+    private static EscapeMode CanonicalMode(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (!char.IsAscii(text[i])) return EscapeMode.Display;
+            if (text[i] != '%') continue;
+            if (i > text.Length - 3 || !char.IsAsciiHexDigit(text[i + 1]) ||
+                !char.IsAsciiHexDigit(text[i + 2])) return EscapeMode.Display;
+            int value = Hex((byte)text[i + 1]) * 16 + Hex((byte)text[i + 2]);
+            if (value >= 128 || Unreserved((char)value)) return EscapeMode.Display;
+            i += 2;
+        }
+        return EscapeMode.Canonical;
+    }
+
     // Leave a malformed sequence escaped, including the original hex case.
     // Decode one complete scalar at a time so a bad prefix can't swallow the next one.
-    private static string Unescape(string text, EscapeMode mode)
+    private static string Unescape(string text, EscapeMode mode, bool query = false)
     {
         if (text.IndexOf('%') < 0) return text;
         byte[] data = Encoding.UTF8.GetBytes(text);
@@ -255,8 +289,7 @@ public class Uri
             if (first >= 0 && first < 128)
             {
                 if (mode == EscapeMode.Data || Unreserved((char)first) ||
-                    (mode == EscapeMode.Display && first >= 32 && first < 127 &&
-                     ":/?#[]@!$&'()*+,;=%\\".IndexOf((char)first) < 0))
+                    (mode == EscapeMode.Display && DisplaySafe(first)))
                 {
                     data[written++] = (byte)first;
                     i += 2;
@@ -277,7 +310,8 @@ public class Uri
                         scalar = (scalar << 6) | (next & 63);
                     }
                     int minimum = width == 2 ? 0x80 : width == 3 ? 0x800 : 0x10000;
-                    if (j == width && scalar >= minimum && Rune.IsValid(scalar))
+                    if (j == width && scalar >= minimum && Rune.IsValid(scalar) &&
+                        (mode == EscapeMode.Data || DisplayScalar(scalar, query)))
                     {
                         for (j = 0; j < width; j++)
                             data[written++] = (byte)EscapedByte(data, i + 3 * j);
@@ -458,6 +492,9 @@ public class UriBuilder : IHasCollectionHome
             return _uri = uri;
         }
     }
+
+    public override bool Equals(object? rparam) => rparam is not null && Uri.Equals(rparam.ToString());
+    public override int GetHashCode() => Uri.GetHashCode();
 
     private static string EscapeUser(string value) =>
         value.Replace("@", "%40").Replace("/", "%2F").Replace("\\", "%5C")

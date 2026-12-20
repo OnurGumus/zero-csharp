@@ -4,6 +4,14 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool UriComponentPort(int mask, int port, bool isDefault)
+    {
+        int selected = UriComponentRules.SelectPort((UriComponents)mask, port, isDefault);
+        bool requested = (mask & 128) != 0 || ((mask & 8) != 0 && !isDefault);
+        return selected == (requested && port >= 0 ? port : -1);
+    }
+
+    [Prove, NoAlloc]
     static bool UriIPv4Component(uint value, int part, bool last)
     {
         bool allowed = last

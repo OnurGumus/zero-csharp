@@ -22,6 +22,7 @@
     <Compile Include="../../../lib/InboxState.cs" Link="InboxState.cs" />
     <Compile Include="List.cs" />
     <Compile Include="Bcl.cs" />
+    <Compile Include="../../../zerocore/System/UriComponentRules.cs" Link="UriComponentRules.cs" />
     <Compile Include="../../../zerocore/System/IpLiteral.cs" Link="IpLiteral.cs" />
     <Compile Include="../../../lib/BinaryReadBounds.cs" Link="BinaryReadBounds.cs" />
     <Compile Include="../../../zerocore/System/Numerics/NumberBounds.cs" Link="NumberBounds.cs" />

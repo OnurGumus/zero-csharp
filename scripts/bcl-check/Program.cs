@@ -38,6 +38,76 @@ foreach (string path in new[] { "", "../x", " ./a ", "/x", "//example.net:8080/y
     Check(expected.AbsoluteUri == actual.AbsoluteUri && expected.ToString() == actual.ToString(),
         $"relative URI {path} expected {expected.AbsoluteUri} ({expected}), got {actual.AbsoluteUri} ({actual})");
 }
+void CompareComponents(string text)
+{
+    var a = new Uri(text, UriKind.RelativeOrAbsolute);
+    var b = new ZeroTest.Uri(text, ZeroTest.UriKind.RelativeOrAbsolute);
+    static string Result(Func<string> get)
+    {
+        try { return get(); }
+        catch (ArgumentException e) { return e.GetType().Name; }
+        catch (InvalidOperationException) { return "InvalidOperationException"; }
+    }
+    void CheckParts(int mask, int format)
+    {
+        string expected = Result(() => a.GetComponents((UriComponents)mask, (UriFormat)format));
+        string actual = Result(() => b.GetComponents((ZeroTest.UriComponents)mask, (ZeroTest.UriFormat)format));
+        Check(expected == actual, $"{text} components {mask} format {format}: [{expected}] vs [{actual}]");
+    }
+    for (int format = 1; format <= 3; format++)
+    {
+        CheckParts(int.MinValue, format);
+        CheckParts(int.MinValue | 1, format);
+        if (!a.IsAbsoluteUri) { CheckParts(16, format); continue; }
+        for (int bits = 0; bits < 512; bits++)
+        {
+            CheckParts(bits, format);
+            CheckParts(bits | (1 << 30), format);
+        }
+    }
+    foreach (int mask in new[] { 1, 4, 8, 16, 128, int.MinValue })
+        foreach (int format in new[] { -1, 0, 4 }) CheckParts(mask, format);
+}
+
+foreach (string text in new[] { "http://h", "foo://host", "https://@example.org:443/a?#",
+    "http://u%40:p%20@EXAMPLE.com:81/a%2Fb%20c%CE%BB?x=y%2Bz#f%23g",
+    "https://u:p@[fe80::1%25eth0]:444/a/b?x=%3F#f", "ws://127.1:80//one/two",
+    "https://xn--bcher-kva.example./a", "http://xn--e1afmkfd.xn--p1ai/",
+    "http://xn--fsqu00a.xn--0zwm56d/", "http://xn--e28h.org/", "http://xn--a.example/",
+    "http://h/%3c%3E%5c%25%5B%00%ff%7f/%EF%BF%BD?q=%ee%80%80#%ee%80%80",
+    "a%2Fb c%25λ?q#frag", "a%41%ZZ", "a\\b", "x?foo=%0A#f", "" })
+    CompareComponents(text);
+
+void CompareUriPair(string source, string target)
+{
+    var a = new Uri(source, UriKind.RelativeOrAbsolute);
+    var b = new Uri(target, UriKind.RelativeOrAbsolute);
+    var x = new ZeroTest.Uri(source, ZeroTest.UriKind.RelativeOrAbsolute);
+    var y = new ZeroTest.Uri(target, ZeroTest.UriKind.RelativeOrAbsolute);
+    bool equal = a == b;
+    Check(equal == (x == y) && equal == !(x != y) && equal == x.Equals(y) &&
+        equal == x.Equals((object)y) && a.Equals(target) == x.Equals(target) &&
+        (!equal || x.GetHashCode() == y.GetHashCode()), $"URI equality {source} vs {target}");
+    if (!a.IsAbsoluteUri || !b.IsAbsoluteUri) return;
+    Uri expected = a.MakeRelativeUri(b);
+    ZeroTest.Uri actual = x.MakeRelativeUri(y);
+    Check(expected.OriginalString == actual.OriginalString &&
+        expected.IsAbsoluteUri == actual.IsAbsoluteUri &&
+        ReferenceEquals(expected, b) == ReferenceEquals(actual, y),
+        $"MakeRelativeUri {source} to {target}: [{expected}] vs [{actual}]");
+}
+
+string[] uriValues = { "a", "a#f", "a%20b", "a b", "http://h", "http://h/",
+    "http://u:p@h:80/a#f", "http://H/%61", "http://h/a?x=1", "http://h/a?x=1#f",
+    "http://h/a/b", "http://h/a/b/", "http://h/a/b/c", "http://h/a/", "http://h/a//b",
+    "http://h/a/a:b", "http://h/1:2", "http://h/a/λ x#f", "http://h/a/%ce%bb%20x",
+    "http://h/a/%2f", "http://h/a/%2F", "http://h/%3c", "http://h/%3C",
+    "http://h/%21", "http://h/!", "https://h/a", "http://h:81/a", "http://other/a",
+    "http://[::1%25en0]/", "http://[::1%25en1]/" };
+foreach (string source in uriValues)
+foreach (string target in uriValues)
+    CompareUriPair(source, target);
+
 void CompareHost(string host)
 {
     string url = "http://" + host + "/";

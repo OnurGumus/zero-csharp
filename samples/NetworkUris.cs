@@ -6,6 +6,42 @@ public static class Program
 {
     public static int Main()
     {
+        // The SDK cannot verify Uri constructors inside Temporary.Open().
+        // Reuse one explicit arena so the cases also fit on the R4.
+        var scratch = Arena.Create();
+        int status = CheckGroups(scratch);
+        // SAFETY: all scopes have closed. Only the status code survives.
+        unsafe { scratch.Destroy(); }
+        if (status != 0) return status;
+        Console.WriteLine("PASS network URIs");
+        return 0;
+    }
+
+    static int CheckGroups(Arena scratch)
+    {
+        // SAFETY: every group constructs its own URIs and returns a value.
+        unsafe
+        {
+            int status;
+            using (scratch.OpenObjectScope()) status = Basics();
+            if (status != 0) return status;
+            bool ok;
+            using (scratch.OpenObjectScope()) ok = Hosts();
+            if (!ok) return 10;
+            using (scratch.OpenObjectScope()) ok = Builder();
+            if (!ok) return 11;
+            using (scratch.OpenObjectScope()) ok = Components();
+            if (!ok) return 12;
+            using (scratch.OpenObjectScope()) ok = RelativePaths();
+            if (!ok) return 13;
+            using (scratch.OpenObjectScope()) ok = Identity();
+            if (!ok) return 14;
+            return 0;
+        }
+    }
+
+    static int Basics()
+    {
         var uri = new Uri("HTTPS://user:pw@EXAMPLE.com:443/a/../b c?x=a b#f");
         if (uri.AbsoluteUri != "https://user:pw@example.com/b%20c?x=a%20b#f" ||
             !uri.IsDefaultPort || uri.Port != 443 || uri.Authority != "example.com") return 1;
@@ -25,10 +61,65 @@ public static class Program
         if (Uri.TryCreate("http://a@b@host", UriKind.Absolute, out _) ||
             Uri.TryCreate("http://[abc]", UriKind.Absolute, out _) ||
             Uri.TryCreate("http://a..b", UriKind.Absolute, out _)) return 9;
-        if (!Hosts()) return 10;
-        if (!Builder()) return 11;
-        Console.WriteLine("PASS network URIs");
         return 0;
+    }
+
+    static bool Components()
+    {
+        var u = new Uri("https://u:p@EXAMPLE.org:443/a%2Fb c?x=%2B#f");
+        if (u.GetComponents(UriComponents.HostAndPort, UriFormat.UriEscaped) !=
+                "example.org:443" ||
+            u.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped) !=
+                "https://example.org/a%2Fb%20c?x=%2B" ||
+            u.GetComponents(UriComponents.Path, UriFormat.SafeUnescaped) != "a%2Fb c" ||
+            u.GetComponents(UriComponents.PathAndQuery, UriFormat.Unescaped) !=
+                "/a/b c?x=+" ||
+            u.GetComponents(UriComponents.Query | UriComponents.KeepDelimiter,
+                UriFormat.UriEscaped) != "?x=%2B") return false;
+        var idn = new Uri("http://xn--bcher-kva.example/");
+        if (idn.GetComponents(UriComponents.NormalizedHost, UriFormat.UriEscaped)
+            != "bücher.example") return false;
+        var relative = new Uri("a%2Fb c", UriKind.Relative);
+        return relative.GetComponents(UriComponents.SerializationInfoString,
+                UriFormat.UriEscaped) == "a%2Fb%20c" &&
+            Catch.Run(() => relative.GetComponents(UriComponents.Path,
+                UriFormat.Unescaped)) is InvalidOperationException &&
+            Catch.Run(() => u.GetComponents(UriComponents.Path,
+                (UriFormat)4)) is ArgumentOutOfRangeException;
+    }
+
+    static bool RelativePaths()
+    {
+        var origin = new Uri("https://h/a/b/file?q#old");
+        var target = new Uri("https://h/a/c%2Fd x?z#f");
+        var path = origin.MakeRelativeUri(target);
+        if (path.IsAbsoluteUri || path.OriginalString != "../c%2Fd%20x?z#f" ||
+            new Uri(origin, path).AbsoluteUri != target.AbsoluteUri) return false;
+        var other = new Uri("https://h:444/a");
+        return object.ReferenceEquals(other, origin.MakeRelativeUri(other)) &&
+            origin.MakeRelativeUri(new Uri("https://h/a/b/")).OriginalString == "./" &&
+            origin.MakeRelativeUri(new Uri("https://h/a/b/x:y")).OriginalString == "./x:y" &&
+            origin.MakeRelativeUri(origin).OriginalString == "?q#old" &&
+            Catch.Run(() => path.MakeRelativeUri(origin)) is InvalidOperationException &&
+            Catch.Run(() => origin.MakeRelativeUri(null!)) is ArgumentNullException;
+    }
+
+    static bool Identity()
+    {
+        var a = new Uri("HTTP://user@HOST:80/%61?q#here");
+        var b = new Uri("http://host/a?q#there");
+        if (a != b || !a.Equals(b.OriginalString) || a.GetHashCode() != b.GetHashCode() ||
+            a == new Uri("http://host/a?Q") || a == new Uri("http://host/A?q"))
+            return false;
+        var map = new System.Collections.Generic.Dictionary<Uri, int>();
+        map[a] = 42;
+        if (!map.TryGetValue(b, out int value) || value != 42) return false;
+        var escaped = new Uri("http://host/%3c");
+        var upper = new Uri("http://host/%3C");
+        return escaped == upper && escaped.GetHashCode() == upper.GetHashCode() &&
+            new Uri("http://host/%2f") != new Uri("http://host/%2F") &&
+            new Uri("a#x", UriKind.Relative) != new Uri("a#y", UriKind.Relative) &&
+            new UriBuilder(a).Equals(b);
     }
 
     static bool Hosts()
@@ -81,7 +172,7 @@ public static class Program
             b.Uri.AbsoluteUri != "https://a%40b:x%2Fy@localhost/a%20b#new")
             return false;
         return Catch.Run(() => b.Host = "bad/host") is ArgumentException &&
-            Catch.Run(() => new UriBuilder("http", "h", 80, "/", "bad"))
+            Catch.Run(() => new UriBuilder(b.Scheme, b.Host, b.Port, b.Path, "bad"))
                 is ArgumentException;
     }
 }
