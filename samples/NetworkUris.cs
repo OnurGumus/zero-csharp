@@ -25,7 +25,63 @@ public static class Program
         if (Uri.TryCreate("http://a@b@host", UriKind.Absolute, out _) ||
             Uri.TryCreate("http://[abc]", UriKind.Absolute, out _) ||
             Uri.TryCreate("http://a..b", UriKind.Absolute, out _)) return 9;
+        if (!Hosts()) return 10;
+        if (!Builder()) return 11;
         Console.WriteLine("PASS network URIs");
         return 0;
+    }
+
+    static bool Hosts()
+    {
+        var local = new Uri("http://0177.1:8080/");
+        if (local.HostNameType != UriHostNameType.IPv4 || !local.IsLoopback ||
+            local.Authority != "127.0.0.1:8080" || local.DnsSafeHost != "127.0.0.1")
+            return false;
+        var scoped = new Uri("https://[FE80:0:0:0:0:0:0:1%25eth0]:444/a");
+        if (scoped.HostNameType != UriHostNameType.IPv6 || scoped.IsLoopback ||
+            scoped.Host != "[fe80::1]" || scoped.DnsSafeHost != "fe80::1%25eth0" ||
+            scoped.AbsoluteUri != "https://[fe80::1]:444/a") return false;
+        var mapped = new Uri("ws://[::FFFF:7F00:1]/");
+        return mapped.IsLoopback && mapped.Host == "[::ffff:127.0.0.1]" &&
+            Uri.CheckHostName("2001:db8::1") == UriHostNameType.IPv6 &&
+            Uri.CheckHostName("0x7f000001") == UriHostNameType.IPv4 &&
+            Uri.CheckHostName("example.org") == UriHostNameType.Dns &&
+            Uri.CheckHostName("[:::]") == UriHostNameType.Unknown &&
+            !Uri.TryCreate("http://[1::2::3]", UriKind.Absolute, out _) &&
+            !Uri.TryCreate("http://[::ffff:10.0.0.256]", UriKind.Absolute, out _) &&
+            !Uri.TryCreate("http://[1:2:3:4:5:6:7:8::]", UriKind.Absolute, out _);
+    }
+
+    static bool Builder()
+    {
+        if (new UriBuilder(scheme: "ws", host: "::1", portNumber: 81).Host != "[::1]" ||
+            new UriBuilder(scheme: "http", host: "host", port: 80, pathValue: "x").Path != "x")
+            return false;
+        var b = new UriBuilder("https", "2001:DB8::1", -1, "a b", "?x=1#f");
+        if (b.Host != "[2001:DB8::1]" || b.Query != "?x=1" || b.Fragment != "#f")
+            return false;
+        b.UserName = "a@b";
+        b.Password = "x/y";
+        // SAFETY: the builder owns the cached URI and its normalized fields.
+        Arena arena = Arena.Create(4096);
+        Uri first;
+        unsafe
+        {
+            using (arena.AllocateObjectsHere()) first = b.Uri;
+            arena.Destroy();
+        }
+        if (!object.ReferenceEquals(first, b.Uri) || b.Port != 443 ||
+            b.Host != "[2001:db8::1]" || b.Path != "/a%20b" ||
+            first.AbsoluteUri != "https://a%40b:x%2Fy@[2001:db8::1]/a%20b?x=1#f")
+            return false;
+        b.Host = "LOOPBACK";
+        b.Query = null;
+        b.Fragment = "new";
+        if (!b.Uri.IsLoopback ||
+            b.Uri.AbsoluteUri != "https://a%40b:x%2Fy@localhost/a%20b#new")
+            return false;
+        return Catch.Run(() => b.Host = "bad/host") is ArgumentException &&
+            Catch.Run(() => new UriBuilder("http", "h", 80, "/", "bad"))
+                is ArgumentException;
     }
 }

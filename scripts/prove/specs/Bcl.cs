@@ -4,6 +4,16 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool UriIPv4Component(uint value, int part, bool last)
+    {
+        bool allowed = last
+            ? part == 0 || (part == 1 && value < 16777216) ||
+              (part == 2 && value < 65536) || (part == 3 && value < 256)
+            : part >= 0 && part <= 2 && value < 256;
+        return IpLiteral.FitsIPv4Part(value, part, last) == allowed;
+    }
+
+    [Prove, NoAlloc]
     static bool BinaryCharacterReadSize(int remaining, bool utf16, bool pending)
     {
         Prove.Assume(remaining > 0);

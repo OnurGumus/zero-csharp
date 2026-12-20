@@ -38,13 +38,68 @@ foreach (string path in new[] { "", "../x", " ./a ", "/x", "//example.net:8080/y
     Check(expected.AbsoluteUri == actual.AbsoluteUri && expected.ToString() == actual.ToString(),
         $"relative URI {path} expected {expected.AbsoluteUri} ({expected}), got {actual.AbsoluteUri} ({actual})");
 }
-foreach (string host in new[] { "example.org", "example.org:65535", "example.org:65536",
-    "a@b@host", "foo[]", "a..b", "bad|host", "[::1]:80", "[abc]", "[::1]x" })
+void CompareHost(string host)
 {
     string url = "http://" + host + "/";
-    Check(Uri.TryCreate(url, UriKind.Absolute, out var a) ==
-        ZeroTest.Uri.TryCreate(url, ZeroTest.UriKind.Absolute, out var b) &&
-        a?.AbsoluteUri == b?.AbsoluteUri, "URI host " + host);
+    var type = Uri.CheckHostName(host);
+    var zeroType = ZeroTest.Uri.CheckHostName(host);
+    Check((int)type == (int)zeroType, $"CheckHostName {host}: {type} vs {zeroType}");
+    bool valid = Uri.TryCreate(url, UriKind.Absolute, out var a);
+    bool parsed = ZeroTest.Uri.TryCreate(url, ZeroTest.UriKind.Absolute, out var b);
+    Check(valid == parsed && a?.AbsoluteUri == b?.AbsoluteUri &&
+        a?.DnsSafeHost == b?.DnsSafeHost && a?.IsLoopback == b?.IsLoopback &&
+        (int?)a?.HostNameType == (int?)b?.HostNameType,
+        $"URI {host}: {a?.AbsoluteUri} {a?.HostNameType} vs {b?.AbsoluteUri} {b?.HostNameType}");
+}
+
+foreach (string host in new[] { "", "localhost", "LOOPBACK", "localhost.", "example.org", "example.org:65535",
+    "example.org:65536", "a@b@host", "foo[]", "a..b", "bad|host", "-abc", "a_b", "_abc",
+    new string('a', 63), new string('a', 64), "λ.example", "例子.测试", "127", "127.1", "127.0.1",
+    "127.255.1.2", "0x7f000001", "0177.0.0.1", "0xFFFFFFFF", "255.16777215", "255.16777216",
+    "1.2.65535", "1.2.65536", "256.1", "08.1", "4294967296", "0x", "127.0.0.1.", "1.2.3.4.5",
+    "1.2.3.0xFF", "[::1]:80", "[abc]", "[::1]x", "::1", "[::]", "[::1]", "[::1%en0]",
+    "[fe80::1%25eth0]", "fe80::1%eth0", "[fe80::1%eth 0]", "[::1%foo:bar]", "[1::2::3]",
+    "[1:2:3:4:5:6:7:8::]", "[1:2:3:4]", "[1:2:3:4:5:6:7:8:9]", "[1:2:3:4:5:6:7:]",
+    "[:::]", "[2001:0DB8:0000:0:1:0:0:1]", "[::ffff:192.168.1.1]", "[::ffff:0.0.0.1]",
+    "[::ffff:127.0.0.1]", "[::ffff:127.0.0.2]", "[::127.0.0.1]", "[::ffff:127.01.0.1]",
+    "[::ffff:256.0.0.1]", "[::ffff:0:7f00:1]", "[1:2:3:4:0:5efe:c000:201]" })
+    CompareHost(host);
+
+var hosts = new Random(164);
+for (int i = 0; i < iterations; i++)
+{
+    byte[] bytes = new byte[16];
+    hosts.NextBytes(bytes);
+    for (int j = 0; j < bytes.Length; j += 2)
+        if (hosts.Next(2) == 0) bytes[j] = bytes[j + 1] = 0;
+    string hex = Convert.ToHexString(bytes);
+    CompareHost("[" + string.Join(":", Enumerable.Range(0, 8).Select(j => hex.Substring(j * 4, 4))) + "]");
+    CompareHost($"{hosts.Next(256)}.{hosts.Next(16777218)}");
+    CompareHost($"0x{hosts.NextInt64(1L << 33):x}");
+}
+
+foreach (string host in new[] { "EXAMPLE.org", "127.1", "::1", "[fe80::1%25en0]" })
+foreach (string extra in new[] { "", "?q=1#frag", "?#id", "?a#", "??x##id", "#", "#f", "?" })
+{
+    var a = new UriBuilder("https", host, -1, "x[y]/a b", extra) { UserName = "a@b", Password = "x/?#y" };
+    var b = new ZeroTest.UriBuilder("https", host, -1, "x[y]/a b", extra) { UserName = "a@b", Password = "x/?#y" };
+    Check(a.Host == b.Host && a.ToString() == b.ToString() && a.Uri.AbsoluteUri == b.Uri.AbsoluteUri &&
+        a.ToString() == b.ToString() && a.Port == b.Port && a.Path == b.Path && a.UserName == b.UserName,
+        $"URI builder {host} {extra}: {a} vs {b}");
+    a.Host = b.Host = "another.example";
+    Check(a.Uri.AbsoluteUri == b.Uri.AbsoluteUri, "builder invalidation");
+}
+foreach (string host in new[] { "bad/host", "bad?query", "host#fragment", "user@host", "[abc]",
+    "[::1", "::1]", "[::1]:80", "x:y", "2001:db8::1", "host", "host name" })
+{
+    static string Build(Func<string> make)
+    {
+        try { return make(); }
+        catch (ArgumentException ex) { return ex.GetType().Name; }
+    }
+    Check(Build(() => new UriBuilder(scheme: "http", host: host, portNumber: 80).ToString()) ==
+        Build(() => new ZeroTest.UriBuilder(scheme: "http", host: host, portNumber: 80).ToString()),
+        "builder host " + host);
 }
 foreach (string data in new[] { "%", "%FF", "%e2%82", "%00", "%C0%80", "%ED%A0%80", "%F4%90%80%80",
     "%FF%20%CD%E2%82%AC%BD", "%25%2F%3F%23%40", "λ%CE%BB", "%f0%9f%98%80" })

@@ -17,7 +17,7 @@ sources=(
     zerocore/System/Numerics/{NumberConversion,NumberBounds,BinaryIntegerBytes,FloatingBits}.cs
     zerocore/System/Text/Incremental.cs
     zerocore/System/Collections/Generic/{PriorityQueue,Ordered,LinkedList}.cs
-    zerocore/System/{CollectionBounds,Uri,ArraySegment,Buffers/SearchValues}.cs
+    zerocore/System/{CollectionBounds,Uri,UriHost,IpLiteral,ArraySegment,Buffers/SearchValues}.cs
     lib/{BinaryStreams,BinaryReadBounds,BufferExtensions}.cs
 )
 # Put the portable implementations beside the reference types. The host GC

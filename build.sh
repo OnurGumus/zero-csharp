@@ -2813,7 +2813,7 @@ case "$TARGET" in
         echo "[cp]    lib/*.cs, dotnet/ -> $PAYLOAD_DIR/dotnet"
         mkdir -p "$PAYLOAD_DIR/dotnet/lib" "$PAYLOAD_DIR/dotnet/compat" "$PAYLOAD_DIR/dotnet/compat-zero" \
             "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
-        cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
+        cp lib/*.cs zerocore/System/IpLiteral.cs "$PAYLOAD_DIR/dotnet/lib/"
         # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
         # TLS stay out, all but X25519, which .NET has no type for, and so does
         # WebUtility: lib/ has only HtmlEncode, and would hide .NET's whole class.)

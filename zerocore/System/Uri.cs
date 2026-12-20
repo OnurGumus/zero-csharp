@@ -19,7 +19,7 @@ public class Uri
     public const string UriSchemeHttp = "http", UriSchemeHttps = "https", UriSchemeWs = "ws",
         UriSchemeWss = "wss", UriSchemeFtp = "ftp";
     [ScopeSafe("Parse only fills a fresh URI before it leaves its construction scope.", nameof(Parse))]
-    private string _scheme = "", _host = "", _path = "", _query = "", _fragment = "", _user = "";
+    private string _scheme = "", _host = "", _scope = "", _path = "", _query = "", _fragment = "", _user = "";
     private int _port = -1;
     public string OriginalString { get; }
     public bool IsAbsoluteUri => _scheme.Length != 0;
@@ -29,6 +29,19 @@ public class Uri
     }
     public string Scheme { get { Absolute(); return _scheme; } }
     public string Host { get { Absolute(); return _host; } }
+    private UriHostNameType _hostType;
+    private bool _loopback;
+    public UriHostNameType HostNameType { get { Absolute(); return _hostType; } }
+    public bool IsLoopback { get { Absolute(); return _loopback; } }
+    public string DnsSafeHost => HostNameType == UriHostNameType.IPv6
+        ? _host.Substring(1, _host.Length - 2) + _scope : _host;
+    public static UriHostNameType CheckHostName(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return UriHostNameType.Unknown;
+        Span<ushort> groups = stackalloc ushort[8];
+        var type = UriHost.Classify(name, groups, out _, out _);
+        return type == UriHostNameType.Basic ? UriHostNameType.Unknown : type;
+    }
     public string UserInfo { get { Absolute(); return _user; } }
     public int Port { get { Absolute(); return _port; } }
     public bool IsDefaultPort => Port == DefaultPort(Scheme);
@@ -142,27 +155,28 @@ public class Uri
             }
             authority = authority.Substring(0, port);
         }
-        if (authority.Length == 0) return false;
-        if (authority[0] == '[')
+        Span<ushort> groups = stackalloc ushort[8];
+        _hostType = UriHost.Classify(authority, groups, out uint address, out int scope);
+        switch (_hostType)
         {
-            if (authority.IndexOf(':') < 0) return false;
-            for (int i = 1; i < authority.Length - 1; i++)
-            {
-                char c = authority[i];
-                if (c != ':' && c != '.' && !char.IsAsciiHexDigit(c)) return false;
-            }
+            case UriHostNameType.Unknown:
+                return false;
+            case UriHostNameType.IPv4:
+                _host = UriHost.FormatIPv4(address);
+                _loopback = address >> 24 == 127;
+                break;
+            case UriHostNameType.IPv6:
+                _host = UriHost.FormatIPv6(groups, out _loopback);
+                // The zone is part of DnsSafeHost only. The classifier
+                // reports its offset inside the brackets.
+                if (scope >= 0) _scope = authority.Substring(1 + scope, authority.Length - 2 - scope);
+                break;
+            default:
+                _host = authority.ToLowerInvariant();
+                if (_host == "loopback") _host = "localhost";
+                _loopback = _host == "localhost";
+                break;
         }
-        else
-        {
-            for (int i = 0; i < authority.Length; i++)
-            {
-                char c = authority[i];
-                if (c == '.' && (i == 0 || authority[i - 1] == '.')) return false;
-                if (char.IsAscii(c) && !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_' && c != '.') return false;
-                if (char.IsWhiteSpace(c) || char.IsControl(c)) return false;
-            }
-        }
-        _host = authority.ToLowerInvariant();
         int fragment = text.IndexOf('#', end);
         if (fragment < 0) fragment = text.Length;
         else _fragment = "#" + Escape(Unescape(text.Substring(fragment + 1), EscapeMode.Canonical), ":@/?#[]");
@@ -285,44 +299,108 @@ public class UriBuilder : IHasCollectionHome
     private CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
     private string _scheme = "http", _path = "/", _query = "", _fragment = "";
+    private string _host = "localhost", _user = "", _password = "";
     private int _port = -1;
+    private Uri? _uri;
+
     public UriBuilder() { }
-    public UriBuilder(string uri) : this(new Uri(uri.IndexOf("://", StringComparison.Ordinal) < 0 ? "http://" + uri : uri)) { }
+    public UriBuilder(string uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        Load(new Uri(uri.IndexOf("://", StringComparison.Ordinal) < 0 ? "http://" + uri : uri));
+    }
     public UriBuilder(Uri uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
+        Load(uri);
+    }
+
+    private void Load(Uri uri)
+    {
+        using var scope = _home.Enter();
         _scheme = uri.Scheme;
-        Host = uri.Host;
+        _host = uri.Host;
         _port = uri.Port;
         _path = uri.AbsolutePath;
         _query = uri.Query;
         _fragment = uri.Fragment;
         int colon = uri.UserInfo.IndexOf(':');
-        UserName = colon < 0 ? uri.UserInfo : uri.UserInfo.Substring(0, colon);
-        if (colon >= 0) Password = uri.UserInfo.Substring(colon + 1);
+        _user = colon < 0 ? uri.UserInfo : uri.UserInfo.Substring(0, colon);
+        _password = colon < 0 ? "" : uri.UserInfo.Substring(colon + 1);
     }
-    public UriBuilder(string schemeName, string hostName, int portNumber = -1, string pathValue = "/")
+
+    public UriBuilder(string? schemeName, string? hostName)
+        : this(schemeName, hostName, -1, "/") { }
+    public UriBuilder(string? scheme, string? host, int portNumber)
+        : this(scheme, host, portNumber, "/") { }
+    public UriBuilder(string? scheme, string? host, int port, string? pathValue)
     {
-        Scheme = schemeName;
-        Host = hostName;
-        Port = portNumber;
+        Scheme = scheme;
+        Host = host;
+        Port = port;
         Path = pathValue;
     }
+    public UriBuilder(string? scheme, string? host, int port, string? path, string? extraValue)
+        : this(scheme, host, port, path)
+    {
+        if (string.IsNullOrEmpty(extraValue)) return;
+        if (extraValue[0] != '?' && extraValue[0] != '#')
+            throw new ArgumentException("Expected a query or fragment.", nameof(extraValue));
+        int hash = extraValue.IndexOf('#');
+        if (hash >= 0 && hash + 1 < extraValue.Length) Fragment = extraValue.Substring(hash);
+        int end = hash < 0 ? extraValue.Length : hash;
+        if (end > 1) Query = extraValue.Substring(0, end);
+    }
+
+    [AllowNull]
     public string Scheme
     {
         get => _scheme;
         set
         {
             using var scope = _home.Enter();
+            value ??= "";
             int colon = value.IndexOf(':');
             string scheme = colon < 0 ? value : value.Substring(0, colon);
-            if (!Uri.CheckSchemeName(scheme)) throw new ArgumentException();
+            if (value.Length != 0 && !Uri.CheckSchemeName(scheme)) throw new ArgumentException();
             _scheme = scheme.ToLowerInvariant();
+            _uri = null;
         }
     }
-    public string Host { get; set; } = "localhost";
-    public string UserName { get; set; } = "";
-    public string Password { get; set; } = "";
+
+    [AllowNull]
+    public string Host
+    {
+        get => _host;
+        set
+        {
+            value ??= "";
+            bool literal = value.IndexOf(':') >= 0;
+            bool bracketed = literal && value[0] == '[' && value[value.Length - 1] == ']';
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (bracketed && (i == 0 || i == value.Length - 1)) continue;
+                if ("/\\?#@[]".IndexOf(value[i]) >= 0)
+                    throw new ArgumentException("Invalid host.", nameof(value));
+            }
+            using var scope = _home.Enter();
+            _host = literal && !bracketed ? "[" + value + "]" : value;
+            _uri = null;
+        }
+    }
+
+    [AllowNull]
+    public string UserName
+    {
+        get => _user;
+        set { _user = value ?? ""; _uri = null; }
+    }
+    [AllowNull]
+    public string Password
+    {
+        get => _password;
+        set { _password = value ?? ""; _uri = null; }
+    }
     public int Port
     {
         get => _port;
@@ -330,17 +408,21 @@ public class UriBuilder : IHasCollectionHome
         {
             if (value < -1 || value > 65535) throw new ArgumentOutOfRangeException(nameof(value));
             _port = value;
+            _uri = null;
         }
     }
+    [AllowNull]
     public string Path
     {
         get => _path;
         set
         {
             using var scope = _home.Enter();
-            _path = string.IsNullOrEmpty(value) ? "/" : Uri.Escape(value.Replace('\\', '/'), ":@/");
+            _path = string.IsNullOrEmpty(value) ? "/" : Uri.Escape(value.Replace('\\', '/'), ":@/[]");
+            _uri = null;
         }
     }
+    [AllowNull]
     public string Query
     {
         get => _query;
@@ -348,8 +430,10 @@ public class UriBuilder : IHasCollectionHome
         {
             using var scope = _home.Enter();
             _query = string.IsNullOrEmpty(value) ? "" : value[0] == '?' ? value : "?" + value;
+            _uri = null;
         }
     }
+    [AllowNull]
     public string Fragment
     {
         get => _fragment;
@@ -357,14 +441,35 @@ public class UriBuilder : IHasCollectionHome
         {
             using var scope = _home.Enter();
             _fragment = string.IsNullOrEmpty(value) ? "" : value[0] == '#' ? value : "#" + value;
+            _uri = null;
         }
     }
-    public Uri Uri => new Uri(ToString());
+
+    public Uri Uri
+    {
+        get
+        {
+            if (_uri != null) return _uri;
+            // Parsing also normalizes the builder's fields. Keep the
+            // result in the builder's allocator across temporary scopes.
+            using var scope = _home.Enter();
+            var uri = new Uri(ToString());
+            Load(uri);
+            return _uri = uri;
+        }
+    }
+
+    private static string EscapeUser(string value) =>
+        value.Replace("@", "%40").Replace("/", "%2F").Replace("\\", "%5C")
+            .Replace("?", "%3F").Replace("#", "%23");
+
     public override string ToString()
     {
-        string user = UserName.Length == 0 ? "" : UserName + (Password.Length == 0 ? "" : ":" + Password) + "@";
-        string host = Host.IndexOf(':') >= 0 && Host[0] != '[' ? "[" + Host + "]" : Host;
-        return Scheme + "://" + user + host + (Port < 0 ? "" : ":" + Port.ToString()) +
-            (Path[0] == '/' ? "" : "/") + Path + Query + Fragment;
+        if (UserName.Length == 0 && Password.Length != 0) throw new UriFormatException();
+        string user = UserName.Length == 0 ? "" : EscapeUser(UserName) +
+            (Password.Length == 0 ? "" : ":" + EscapeUser(Password)) + "@";
+        return (Scheme.Length == 0 ? "" : Scheme + "://") + user + Host +
+            (Port < 0 || Host.Length == 0 ? "" : ":" + Port.ToString()) +
+            (Host.Length == 0 || Path[0] == '/' ? "" : "/") + Path + Query + Fragment;
     }
 }

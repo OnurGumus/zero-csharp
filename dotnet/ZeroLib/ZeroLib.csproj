@@ -27,6 +27,7 @@
     <Compile Include="../ZeroCompat/Shims.cs;../ZeroCompat/Fibers.cs;../ZeroCompat/Additions.cs" />
     <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
     <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
+    <Compile Include="../../zerocore/System/IpLiteral.cs" />
     <Compile Include="../Faithful/*.cs" />
     <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->
     <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
