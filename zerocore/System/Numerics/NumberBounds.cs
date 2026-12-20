@@ -2,6 +2,10 @@ namespace System.Numerics;
 
 internal static class NumberBounds
 {
+    // (output - skip) modulo words, without overflowing output + words.
+    internal static int RotationSource(int output, int skip, int words) =>
+        output >= skip ? output - skip : words - (skip - output);
+
     internal static int ByteIndex(int index, int length, bool bigEndian) =>
         bigEndian ? length - 1 - index : index;
 

@@ -4,6 +4,15 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool IntegerRotationIndex(int output, int skip, int words)
+    {
+        Prove.Assume(output >= 0 && output < words && skip >= 0 && skip < words);
+        int source = NumberBounds.RotationSource(output, skip, words);
+        return source >= 0 && source < words &&
+            (long)source + skip == (output >= skip ? output : (long)output + words);
+    }
+
+    [Prove, NoAlloc]
     static bool BigIntegerByteIndex(int index, int length, bool bigEndian)
     {
         Prove.Assume(index >= 0 && index < length);

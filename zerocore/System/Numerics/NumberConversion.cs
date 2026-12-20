@@ -26,6 +26,7 @@ internal static class NumberConversion
         if (typeof(T) == typeof(uint)) return Unsafe.As<T, uint>(ref value);
         if (typeof(T) == typeof(ulong)) return Unsafe.As<T, ulong>(ref value);
         if (typeof(T) == typeof(ushort)) return Unsafe.As<T, ushort>(ref value);
+        if (typeof(T) == typeof(char)) return Unsafe.As<T, char>(ref value);
         if (typeof(T) == typeof(byte)) return Unsafe.As<T, byte>(ref value);
         if (typeof(T) == typeof(nuint)) return Unsafe.As<T, nuint>(ref value);
         throw new NotSupportedException();

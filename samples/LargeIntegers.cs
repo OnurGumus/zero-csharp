@@ -11,6 +11,16 @@ public static class Program
     static T Mask<T>(T value, T mask) where T : IBitwiseOperators<T, T, T>
         => value & ~mask;
 
+    static bool Binary<T>(T value) where T : IBinaryInteger<T>, ISignedNumber<T>
+    {
+        Span<byte> data = stackalloc byte[8];
+        return value.GetByteCount() == IntPtr.Size && value.GetShortestBitLength() == 1 &&
+            value.TryWriteBigEndian(data, out int n) && n == IntPtr.Size &&
+            T.ReadBigEndian(data.Slice(0, n), false) == T.NegativeOne &&
+            T.PopCount(value) == T.CreateChecked(32) &&
+            T.Log10(T.CreateChecked(10000000000L)) == T.CreateChecked(10);
+    }
+
     public static int Main()
     {
         var n = BigInteger.Parse("123456789012345678901234567890");
@@ -75,6 +85,10 @@ public static class Program
             return 17;
         if (new BigInteger(buffer.Slice(1, 1), true) != 128 ||
             new BigInteger(buffer.Slice(1, 1), false) != -128) return 18;
+        if (!Binary(BigInteger.MinusOne) ||
+            BigInteger.RotateRight(BigInteger.One, 1) != 2147483648L ||
+            BigInteger.RotateLeft(-4294967295L, 1) != -8589934589L ||
+            BigInteger.TrailingZeroCount(BigInteger.One << 65) != 65) return 19;
         Console.WriteLine("PASS large integers");
         return 0;
     }

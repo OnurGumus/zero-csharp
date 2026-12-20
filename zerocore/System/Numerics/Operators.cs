@@ -8,7 +8,7 @@ namespace System.Numerics
         IMultiplyOperators<TSelf, TSelf, TSelf>, IDivisionOperators<TSelf, TSelf, TSelf>,
         IEqualityOperators<TSelf, TSelf, bool>, IAdditiveIdentity<TSelf, TSelf>,
         IMultiplicativeIdentity<TSelf, TSelf>, IUnaryPlusOperators<TSelf, TSelf>,
-        IUnaryNegationOperators<TSelf, TSelf>
+        IUnaryNegationOperators<TSelf, TSelf>, IIncrementOperators<TSelf>, IDecrementOperators<TSelf>
         where TSelf : INumberBase<TSelf>
     {
         static abstract TSelf CreateChecked<TOther>(TOther value) where TOther : INumberBase<TOther>;
@@ -19,13 +19,19 @@ namespace System.Numerics
         static abstract int Radix { get; }
         static abstract TSelf Abs(TSelf value);
         static abstract bool IsNegative(TSelf value);
+        static abstract bool IsPositive(TSelf value);
+        static abstract bool IsInteger(TSelf value);
+        static abstract bool IsEvenInteger(TSelf value);
+        static abstract bool IsOddInteger(TSelf value);
         static abstract bool IsZero(TSelf value);
     }
 
-    public interface INumber<TSelf> : INumberBase<TSelf>, IComparable<TSelf>,
+    public interface INumber<TSelf> : INumberBase<TSelf>, IComparable, IComparable<TSelf>,
         IComparisonOperators<TSelf, TSelf, bool>, IModulusOperators<TSelf, TSelf, TSelf>
         where TSelf : INumber<TSelf>
     {
+        static virtual int Sign(TSelf value) => value == TSelf.Zero ? 0 : value < TSelf.Zero ? -1 :
+            value > TSelf.Zero ? 1 : throw new ArithmeticException();
         static abstract TSelf Min(TSelf x, TSelf y);
         static abstract TSelf Max(TSelf x, TSelf y);
         static abstract TSelf Clamp(TSelf value, TSelf min, TSelf max);
@@ -123,8 +129,7 @@ namespace System.Numerics
 
 namespace System
 {
-    public partial struct SByte : INumber<sbyte>, IBitwiseOperators<sbyte, sbyte, sbyte>,
-        IShiftOperators<sbyte, int, sbyte>, IMinMaxValue<sbyte>
+    public partial struct SByte : IMinMaxValue<sbyte>
     {
         static sbyte INumberBase<sbyte>.Zero => 0;
         static sbyte INumberBase<sbyte>.One => 1;
@@ -166,8 +171,7 @@ namespace System
         static sbyte IMinMaxValue<sbyte>.MaxValue => MaxValue;
     }
 
-    public partial struct Byte : INumber<byte>, IBitwiseOperators<byte, byte, byte>,
-        IShiftOperators<byte, int, byte>, IMinMaxValue<byte>
+    public partial struct Byte : IMinMaxValue<byte>
     {
         static byte INumberBase<byte>.Zero => 0;
         static byte INumberBase<byte>.One => 1;
@@ -210,8 +214,7 @@ namespace System
         static byte IMinMaxValue<byte>.MaxValue => MaxValue;
     }
 
-    public partial struct Int16 : INumber<short>, IBitwiseOperators<short, short, short>,
-        IShiftOperators<short, int, short>, IMinMaxValue<short>
+    public partial struct Int16 : IMinMaxValue<short>
     {
         static short INumberBase<short>.Zero => 0;
         static short INumberBase<short>.One => 1;
@@ -253,8 +256,7 @@ namespace System
         static short IMinMaxValue<short>.MaxValue => MaxValue;
     }
 
-    public partial struct UInt16 : INumber<ushort>, IBitwiseOperators<ushort, ushort, ushort>,
-        IShiftOperators<ushort, int, ushort>, IMinMaxValue<ushort>
+    public partial struct UInt16 : IMinMaxValue<ushort>
     {
         static ushort INumberBase<ushort>.Zero => 0;
         static ushort INumberBase<ushort>.One => 1;
@@ -297,8 +299,50 @@ namespace System
         static ushort IMinMaxValue<ushort>.MaxValue => MaxValue;
     }
 
-    public partial struct Int32 : INumber<int>, IBitwiseOperators<int, int, int>,
-        IShiftOperators<int, int, int>, IMinMaxValue<int>
+    public partial struct Char : IMinMaxValue<char>
+    {
+        static char INumberBase<char>.Zero => (char)0;
+        static char INumberBase<char>.One => (char)1;
+        public static char CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((char)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static char CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((char)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static char CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((char)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
+        static int INumberBase<char>.Radix => 2;
+        static bool INumberBase<char>.IsZero(char value) => value == 0;
+        static bool INumberBase<char>.IsNegative(char value) => false;
+        static char INumberBase<char>.Abs(char value) => value;
+        static char IUnaryPlusOperators<char, char>.operator +(char value) => value;
+        static char IUnaryNegationOperators<char, char>.operator -(char value) => unchecked((char)(-value));
+        static char INumber<char>.Min(char x, char y) => (char)Math.Min(x, y);
+        static char INumber<char>.Max(char x, char y) => (char)Math.Max(x, y);
+        static char INumber<char>.Clamp(char value, char min, char max) => (char)Math.Clamp(value, min, max);
+        static char IAdditionOperators<char, char, char>.operator +(char a, char b) => unchecked((char)(a + b));
+        static char ISubtractionOperators<char, char, char>.operator -(char a, char b) => unchecked((char)(a - b));
+        static char IMultiplyOperators<char, char, char>.operator *(char a, char b) => unchecked((char)(a * b));
+        static char IDivisionOperators<char, char, char>.operator /(char a, char b) => unchecked((char)(a / b));
+        static char IModulusOperators<char, char, char>.operator %(char a, char b) => unchecked((char)(a % b));
+        static bool IEqualityOperators<char, char, bool>.operator ==(char a, char b) => a == b;
+        static bool IEqualityOperators<char, char, bool>.operator !=(char a, char b) => a != b;
+        static bool IComparisonOperators<char, char, bool>.operator <(char a, char b) => a < b;
+        static bool IComparisonOperators<char, char, bool>.operator >(char a, char b) => a > b;
+        static bool IComparisonOperators<char, char, bool>.operator <=(char a, char b) => a <= b;
+        static bool IComparisonOperators<char, char, bool>.operator >=(char a, char b) => a >= b;
+        static char IShiftOperators<char, int, char>.operator <<(char value, int shift) => unchecked((char)(value << (shift & 15)));
+        static char IShiftOperators<char, int, char>.operator >>(char value, int shift) => unchecked((char)(value >> (shift & 15)));
+        static char IShiftOperators<char, int, char>.operator >>>(char value, int shift) => unchecked((char)(value >>> (shift & 15)));
+        static char IBitwiseOperators<char, char, char>.operator &(char a, char b) => unchecked((char)(a & b));
+        static char IBitwiseOperators<char, char, char>.operator |(char a, char b) => unchecked((char)(a | b));
+        static char IBitwiseOperators<char, char, char>.operator ^(char a, char b) => unchecked((char)(a ^ b));
+        static char IBitwiseOperators<char, char, char>.operator ~(char value) => unchecked((char)(~value));
+        static char IAdditiveIdentity<char, char>.AdditiveIdentity => (char)0;
+        static char IMultiplicativeIdentity<char, char>.MultiplicativeIdentity => (char)1;
+        static char IMinMaxValue<char>.MinValue => MinValue;
+        static char IMinMaxValue<char>.MaxValue => MaxValue;
+    }
+
+    public partial struct Int32 : IMinMaxValue<int>
     {
         static int INumberBase<int>.Zero => 0;
         static int INumberBase<int>.One => 1;
@@ -340,8 +384,7 @@ namespace System
         static int IMinMaxValue<int>.MaxValue => MaxValue;
     }
 
-    public partial struct UInt32 : INumber<uint>, IBitwiseOperators<uint, uint, uint>,
-        IShiftOperators<uint, int, uint>, IMinMaxValue<uint>
+    public partial struct UInt32 : IMinMaxValue<uint>
     {
         static uint INumberBase<uint>.Zero => 0;
         static uint INumberBase<uint>.One => 1;
@@ -384,8 +427,7 @@ namespace System
         static uint IMinMaxValue<uint>.MaxValue => MaxValue;
     }
 
-    public partial struct Int64 : INumber<long>, IBitwiseOperators<long, long, long>,
-        IShiftOperators<long, int, long>, IMinMaxValue<long>
+    public partial struct Int64 : IMinMaxValue<long>
     {
         static long INumberBase<long>.Zero => 0;
         static long INumberBase<long>.One => 1;
@@ -427,8 +469,7 @@ namespace System
         static long IMinMaxValue<long>.MaxValue => MaxValue;
     }
 
-    public partial struct UInt64 : INumber<ulong>, IBitwiseOperators<ulong, ulong, ulong>,
-        IShiftOperators<ulong, int, ulong>, IMinMaxValue<ulong>
+    public partial struct UInt64 : IMinMaxValue<ulong>
     {
         static ulong INumberBase<ulong>.Zero => 0;
         static ulong INumberBase<ulong>.One => 1;
@@ -471,8 +512,7 @@ namespace System
         static ulong IMinMaxValue<ulong>.MaxValue => MaxValue;
     }
 
-    public partial struct IntPtr : INumber<nint>, IBitwiseOperators<nint, nint, nint>,
-        IShiftOperators<nint, int, nint>, IMinMaxValue<nint>
+    public partial struct IntPtr : IMinMaxValue<nint>
     {
         static nint INumberBase<nint>.Zero => 0;
         static nint INumberBase<nint>.One => 1;
@@ -512,8 +552,7 @@ namespace System
         static nint IMinMaxValue<nint>.MaxValue => MaxValue;
     }
 
-    public partial struct UIntPtr : INumber<nuint>, IBitwiseOperators<nuint, nuint, nuint>,
-        IShiftOperators<nuint, int, nuint>, IMinMaxValue<nuint>
+    public partial struct UIntPtr : IMinMaxValue<nuint>
     {
         static nuint INumberBase<nuint>.Zero => 0;
         static nuint INumberBase<nuint>.One => 1;

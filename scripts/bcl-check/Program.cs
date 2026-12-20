@@ -118,8 +118,41 @@ foreach (double d in new[] { -0.125, -134.75, double.MaxValue, double.NaN, doubl
 foreach (decimal d in new[] { decimal.MinValue, -0.9m, 1.2m, decimal.MaxValue })
     Compare(() => new BigInteger(d).ToString(), () => new ZeroInt(d).ToString(), "decimal constructor");
 
+void CheckBinary<T>(T value, ZeroInt zero) where T : IBinaryInteger<T>
+{
+    Check(T.PopCount(value).ToString() == ZeroInt.PopCount(zero).ToString(), $"popcount {value}");
+    Check(T.LeadingZeroCount(value).ToString() == ZeroInt.LeadingZeroCount(zero).ToString(), $"leading {value}");
+    Check(T.TrailingZeroCount(value).ToString() == ZeroInt.TrailingZeroCount(zero).ToString(), "trailing zeros");
+    Check(T.IsPow2(value) == ZeroInt.IsPow2(zero), "power of two");
+    if (T.IsPositive(value))
+    {
+        Check(T.Log2(value).ToString() == ZeroInt.Log2(zero).ToString(), "binary logarithm");
+        Check(T.Log10(value).ToString() == ZeroInt.IntegerLog10(zero).ToString(), "decimal logarithm");
+    }
+    foreach (int shift in new[] { -33, 1, 32, 65, int.MaxValue, int.MinValue })
+    {
+        Check(T.RotateLeft(value, shift).ToString() == ZeroInt.RotateLeft(zero, shift).ToString(),
+            $"rotate left {value} by {shift}");
+        Check(T.RotateRight(value, shift).ToString() == ZeroInt.RotateRight(zero, shift).ToString(),
+            $"rotate right {value} by {shift}");
+    }
+    int count = value.GetByteCount();
+    Check(count == zero.BinaryByteCount(zero.GetBitLength()), $"binary width {value}");
+    foreach (bool big in new[] { false, true })
+    foreach (int length in new[] { count - 1, count + 1 })
+    {
+        var expected = new byte[length];
+        expected.AsSpan().Fill(42);
+        var actual = (byte[])expected.Clone();
+        bool ok = big ? value.TryWriteBigEndian(expected, out int n) : value.TryWriteLittleEndian(expected, out n);
+        Check(zero.WriteBinary(actual, big, out int written) == ok && written == n &&
+            actual.AsSpan().SequenceEqual(expected), $"binary write {value}");
+    }
+}
+
 void CheckBytes(BigInteger value, ZeroInt zero)
 {
+    CheckBinary(value, zero);
     Check(value.GetBitLength() == zero.GetBitLength(), "bit length");
     Check(value.ToByteArray().AsSpan().SequenceEqual(zero.ToByteArray()), "default signed encoding");
     foreach (bool unsigned in new[] { false, true })
@@ -150,8 +183,38 @@ void CheckBytes(BigInteger value, ZeroInt zero)
     }
 }
 
+void CheckFixed<T>(byte[] bytes, bool signed) where T : IBinaryInteger<T>
+{
+    int size = T.Zero.GetByteCount();
+    foreach (bool unsigned in new[] { false, true })
+    foreach (bool big in new[] { false, true })
+    {
+        bool ok = big ? T.TryReadBigEndian(bytes, unsigned, out var x) :
+            T.TryReadLittleEndian(bytes, unsigned, out x);
+        bool read = ZeroTest.BinaryIntegerBytes.TryRead(bytes, unsigned, big, size, signed, out ulong bits);
+        Check(ok == read && bits == ulong.CreateTruncating(x), $"read {typeof(T)} {unsigned} {big}");
+        if (!ok) continue;
+        byte[] expected = new byte[size];
+        byte[] actual = new byte[size];
+        if (big) x.WriteBigEndian(expected); else x.WriteLittleEndian(expected);
+        Check(ZeroTest.BinaryIntegerBytes.TryWrite(bits, size, big, actual, out int n) &&
+            n == size && actual.AsSpan().SequenceEqual(expected), "fixed width write");
+    }
+}
+
 void CheckInput(byte[] bytes)
 {
+    CheckFixed<byte>(bytes, false);
+    CheckFixed<sbyte>(bytes, true);
+    CheckFixed<char>(bytes, false);
+    CheckFixed<ushort>(bytes, false);
+    CheckFixed<short>(bytes, true);
+    CheckFixed<uint>(bytes, false);
+    CheckFixed<int>(bytes, true);
+    CheckFixed<ulong>(bytes, false);
+    CheckFixed<long>(bytes, true);
+    CheckFixed<nuint>(bytes, false);
+    CheckFixed<nint>(bytes, true);
     Check(new BigInteger(bytes).ToString() == new ZeroInt(bytes).ToString(), "byte array");
     foreach (bool unsigned in new[] { false, true })
     foreach (bool big in new[] { false, true })
