@@ -703,6 +703,11 @@ static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        using (var stop = new CancellationTokenSource())
+        {
+            stop.Cancel();
+            Canceled(client.GetAsync(url + "/never", stop.Token), stop.Token, "pre-canceled token");
+        }
         SynchronousTimeout(listener, url);
         Task server = Task.Run(() => Serve(listener));
 #endif
