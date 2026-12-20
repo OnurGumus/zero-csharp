@@ -4325,6 +4325,18 @@ test_temporary_async() {
                     fail "$name" "$project execution ($level $mode)"; return
                 fi
             done
+            if [ "$project" = cstemporaryasync ]; then
+                local reason
+                for case in MACHINE_CTOR MACHINE_STEP; do
+                    reason="state machine constructor"
+                    if [ "$case" = MACHINE_STEP ]; then reason="IAsyncStateMachine.MoveNext"; fi
+                    if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
+                        -p:Optimize=$opt -p:DefineConstants="$case" ||
+                        ! grep -q "ZERO036: .*$reason" "$LOG"; then
+                        fail "$name" "$project missed $case with Optimize=$opt"; return
+                    fi
+                done
+            fi
             for case in LEAK DETACH OPAQUE IGNORE FIBER THREAD; do
                 if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
                     -p:Optimize=$opt -p:DefineConstants="$case" ||

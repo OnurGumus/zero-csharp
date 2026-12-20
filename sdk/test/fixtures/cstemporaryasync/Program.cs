@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,6 +10,34 @@ static class Program
     static List<int> saved;
 #endif
     static readonly TaskCompletionSource<int> Resume = new();
+
+#if MACHINE_CTOR || MACHINE_STEP
+    // The checker must verify how the builder actually constructs and
+    // invokes the machine, even when both compiler attributes are present.
+    [CompilerGenerated]
+    sealed class Manual : IAsyncStateMachine
+    {
+        public AsyncTaskMethodBuilder<int> Builder;
+
+#if MACHINE_CTOR
+        public Manual() { _ = Task.Run(Work); }
+#endif
+        public void MoveNext() { }
+#if MACHINE_STEP
+        void IAsyncStateMachine.MoveNext() { _ = Task.Run(Work); }
+#endif
+        public void SetStateMachine(IAsyncStateMachine machine) { }
+    }
+
+    [AsyncStateMachine(typeof(Manual))]
+    static Task<int> ManualHandler(int id)
+    {
+        var machine = new Manual();
+        machine.Builder = AsyncTaskMethodBuilder<int>.Create();
+        machine.Builder.Start(ref machine);
+        return machine.Builder.Task;
+    }
+#endif
 
     static async Task<int> Handle(int id)
     {
@@ -155,6 +184,9 @@ static class Program
 
     static int Main()
     {
+#if MACHINE_CTOR || MACHINE_STEP
+        _ = new Temporary.AsyncHandler(ManualHandler);
+#endif
         var count = new Temporary.AsyncHandler(CountAsync);
         if (count.RunAsync(7).Result != 2) return 18;
         var a = new Temporary.AsyncHandler(Handle);

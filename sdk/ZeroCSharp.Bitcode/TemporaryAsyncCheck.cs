@@ -40,15 +40,47 @@ static partial class TemporaryCheck
         }
     }
 
+    // Roslyn emits a sealed class with a trivial constructor in debug
+    // builds and a struct without a constructor in optimized builds.
+    // CompilerGenerated alone says nothing about the constructor's effects.
+    static bool TrivialMachineConstructor(MethodDefinition ctor) =>
+        !ctor.IsStatic && !ctor.HasParameters && ctor.HasBody && !ctor.Body.HasExceptionHandlers &&
+        ctor.Body.Instructions.Where(i => i.OpCode.Code != Code.Nop).ToArray() is
+            [{ OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Call, Operand: MethodReference
+                { Name: ".ctor", HasThis: true, HasParameters: false, DeclaringType.FullName: "System.Object",
+                  DeclaringType.Scope.Name: "System.Private.CoreLib" } }, { OpCode.Code: Code.Ret }];
+
+    static MethodDefinition MachineStep(MethodDefinition body, Op at, TypeDefinition type)
+    {
+        const string machine = "System.Runtime.CompilerServices.IAsyncStateMachine";
+        if (!type.IsSealed || type.BaseType?.Scope.Name != "System.Private.CoreLib" ||
+            type.BaseType.FullName is not ("System.Object" or "System.ValueType") ||
+            !type.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute") ||
+            type.Interfaces is not [{ InterfaceType.FullName: machine, InterfaceType.Scope.Name: "BflatLib" }])
+            throw Unknown(body, at, "a nonstandard async state machine");
+        if (type.Methods.Any(m => m.IsConstructor && !TrivialMachineConstructor(m)))
+            throw Unknown(body, at, "a nontrivial state machine constructor");
+
+        // Start and subsequent resumes dispatch through the interface.
+        // Require the one explicit mapping emitted by the compiler.
+        var steps = type.Methods.Where(m => m.Overrides.Any(o =>
+            o.Name == "MoveNext" && o.DeclaringType.FullName == machine &&
+            o.DeclaringType.Scope.Name == "BflatLib")).ToArray();
+        if (steps is not [{ Name: "MoveNext", IsVirtual: true, IsFinal: true,
+                HasBody: true, HasParameters: false, ReturnType.MetadataType: MetadataType.Void } step])
+            throw Unknown(body, at, "a nonstandard IAsyncStateMachine.MoveNext implementation");
+        return step;
+    }
+
     static void CheckFactory(MethodDefinition body, bool group, int depth)
     {
         var il = body.Body.Instructions.Where(i => i.OpCode.Code is not (Code.Nop or Code.Tail)).ToArray();
         var machine = body.CustomAttributes.FirstOrDefault(a =>
             a.AttributeType.FullName == "System.Runtime.CompilerServices.AsyncStateMachineAttribute");
         if (machine?.ConstructorArguments[0].Value is TypeDefinition type &&
-            type.DeclaringType == body.DeclaringType && type.Methods.FirstOrDefault(m =>
-                m.Name == "MoveNext" && m.HasBody) is { } step)
+            type.DeclaringType == body.DeclaringType)
         {
+            var step = MachineStep(body, il[0], type);
             // The attribute alone need not describe the code that runs.
             // Match the builder and the exact machine passed to Start.
             bool started = false;
@@ -59,8 +91,7 @@ static partial class TemporaryCheck
                 if (op.OpCode.Code is Code.Stfld or Code.Ldflda &&
                     op.Operand is FieldDefinition field && field.DeclaringType == type) continue;
                 if (op.OpCode.Code == Code.Newobj && op.Operand is MethodDefinition ctor &&
-                    ctor.DeclaringType == type && type.CustomAttributes.Any(a =>
-                        a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+                    ctor.DeclaringType == type && ctor.IsConstructor)
                     continue;
                 if (op.OpCode.Code == Code.Call && op.Operand is MethodReference call &&
                     call.DeclaringType.Scope.Name == "BflatLib" &&
