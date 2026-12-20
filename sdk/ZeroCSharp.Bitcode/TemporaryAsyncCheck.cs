@@ -122,7 +122,14 @@ static partial class TemporaryCheck
                 case >= Code.Br_S and <= Code.Blt_Un:
                 case Code.Ceq or Code.Clt or Code.Cgt or Code.Add or Code.Sub or Code.Mul:
                     continue;
-                case Code.Ldc_I8 or Code.Conv_U or Code.Conv_I8 when loop:
+                // Scalar arithmetic cannot publish a reference. Preserve
+                // the actual IL, including exceptions from checked math.
+                case Code.Div or Code.Div_Un or Code.Rem or Code.Rem_Un or Code.Neg when loop:
+                case Code.Add_Ovf or Code.Add_Ovf_Un or Code.Sub_Ovf or Code.Sub_Ovf_Un or
+                     Code.Mul_Ovf or Code.Mul_Ovf_Un when loop:
+                case Code.And or Code.Or or Code.Xor or Code.Not or Code.Shl or Code.Shr or Code.Shr_Un when loop:
+                case Code.Clt_Un or Code.Cgt_Un or Code.Ldc_I8 or Code.Conv_U or Code.Conv_I8 or
+                     Code.Conv_I4 or Code.Conv_U4 or Code.Conv_U8 when loop:
                     continue;
                 case Code.Unbox_Any when op.Operand is TypeReference { FullName: "Microsoft.FSharp.Core.Unit" }:
                     continue;

@@ -114,6 +114,8 @@ let stable (handler: Temporary.AsyncHandler) delta = task {
     for i in 1 .. 20001 do
         let! result = handler.RunAsync(i)
         if result <> i + delta then failwith "result"
+        if (result % 2) <> ((i + delta) &&& 1) || result / 2 <> ((i + delta) >>> 1) then
+            failwith "arithmetic"
         if i = 1 then
             completed <- handler.Completed
             children <- handler.ChildrenCompleted

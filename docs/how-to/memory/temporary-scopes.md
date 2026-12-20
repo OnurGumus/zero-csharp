@@ -209,10 +209,30 @@ let sumOrders (handler: Temporary.AsyncHandler) count = task {
 
 This optimization applies to verified integer `for` and `while` loops in
 the native entry assembly with reflection disabled. Keep the handler
-and scalar counters in local variables. If the SDK cannot verify every
-step, for example when a loop stores a list in a collection outside the
-loop, it preserves the ordinary F# lifetime. Those loops may still
-allocate closures per iteration.
+and scalar counters in local variables. Integer arithmetic such as
+`total <- total + n % 2` can stay inside the loop.
+
+If an iteration saves a list in an outer collection, its storage must
+survive the iteration. The SDK leaves that loop alone. It reports
+`ZERO037` when it recognizes a request loop that will use ordinary caller
+storage, including in a native library. The caller's continuations can
+then accumulate even when every request finishes. Use
+`dotnet build -warnaserror:ZERO037` to fail the build on this warning.
+Indirect calls can hide a request from the checker.
+
+### Measure reuse after warm-up
+
+With normal pooling, the process can retain four first blocks for async
+work. One F# iteration, its request and two children can each use one.
+Synchronous scopes use only the first slot. More concurrent work can
+create additional arenas, which are destroyed when the pool is full.
+Larger requests can allocate additional blocks. Guard pages and debug
+checks disable reuse.
+
+Compare `Temporary.AsyncHandler.ArenasCreated` across batches to see
+whether async rounds still create arenas. Check `RetainedCapacity`
+when the pool is idle. Both counters cover the process. Measure
+`GC.GetTotalAllocatedBytes()` separately for allocations outside arenas.
 
 The pooled tests measure C# `await` and F# `let!` across two batches of
 10,000 requests each, including the caller. Both reuse a prepared handler.

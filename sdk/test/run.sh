@@ -4302,6 +4302,13 @@ test_temporary_async() {
                     -p:ZeroGuardPages=$guard -p:ZeroDebugChecks=$guard; then
                     fail "$name" "$project build ($level $mode)"; return
                 fi
+                # Only keep captures a list. Verified loops, including
+                # integer remainder, must stay on the bounded path.
+                if [ "$project" = fstemporaryasync ] &&
+                    { ! grep -q "warning ZERO037: .*keep@" "$LOG" ||
+                      grep "warning ZERO037:" "$LOG" | grep -qv "keep@"; }; then
+                    fail "$name" "unexpected request loop diagnostics ($level $mode)"; return
+                fi
                 LOG=$WORK/$project-$opt-$mode.out
                 if ! run_limited 90 "$LOG" "$program" || grep -qi 'unobserved' "$LOG"; then
                     fail "$name" "$project execution ($level $mode)"; return

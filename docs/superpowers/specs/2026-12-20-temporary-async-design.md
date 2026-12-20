@@ -24,9 +24,16 @@ same scheduler thread. Inputs and results are integers.
   C# caller uses `await`. The F# caller uses `let!` inside a `task` loop.
   Its first iteration warms the driver. Checkpoints after iterations
   10,001 and 20,001 include the caller's continuation allocations.
+  Check that the process-wide count of new async arenas stays flat
+  as well. A stable heap alone can hide repeated native arena creation.
   A separate conditional loop checks `while` and a captured counter.
   The measurement excludes repeated fault promotion and
   creating a new handler or cancellation source per request.
+- Run `sdk/test/run.sh temporary_vector` and
+  `sdk/test/linux.sh temporary_vector` with Clang installed. An unrelated
+  array kernel must vectorize while the request loop keeps its checked
+  iteration storage. The async tests also check integer remainder and
+  expect warning `ZERO037` for a loop that deliberately retains a list.
 - Run `scripts/prove/check.sh TemporaryJoin` to check admission and fault
   precedence. The proof does not model scheduling or arena reclamation.
 

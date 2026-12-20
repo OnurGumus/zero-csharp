@@ -70,6 +70,41 @@ static partial class TemporaryCheck
         load.Operand is FieldDefinition { IsInitOnly: true, IsStatic: true } field &&
         field.FieldType.Scope.Name == "BflatLib" && field.FieldType.FullName == "Temporary/AsyncHandler";
 
+    // Verification can fail on the first capture, before we even see
+    // RunAsync. Look for request calls independently, for diagnostics
+    // only. Never use this wider search to authorize a transformation.
+    static void WarnLoop(string file, Op site, MethodReference call, string reason)
+    {
+        var value = call.Name == "While" ? site.Previous?.Previous : site.Previous;
+        if (value == null || LoopConstructor(value) is not { } ctor) return;
+        var pending = new Stack<MethodDefinition>();
+        var visited = new HashSet<MethodDefinition>();
+        void VisitFunction(MethodDefinition constructor)
+        {
+            foreach (var m in constructor.DeclaringType.Methods)
+                if (m.Name == "Invoke" && m.HasBody) pending.Push(m);
+        }
+        VisitFunction(ctor);
+        while (pending.TryPop(out var step))
+        {
+            if (!visited.Add(step)) continue;
+            foreach (var op in step.Body.Instructions)
+            {
+                if (op.Operand is MethodReference target && IsRequest(target))
+                {
+                    Console.WriteLine($"{Location(file, step, op)}: warning ZERO037: " +
+                        $"F# request loop {step.DeclaringType.Name} uses ordinary caller storage. " +
+                        $"Continuations may accumulate on each iteration. {char.ToUpperInvariant(reason[0])}{reason[1..]}");
+                    return;
+                }
+                if (LoopConstructor(op) is { } nested) VisitFunction(nested);
+                else if (op.Operand is MethodReference local &&
+                         local.GetElementMethod() is MethodDefinition { HasBody: true } direct)
+                    pending.Push(direct);
+            }
+        }
+    }
+
     static void CheckLoop(MethodDefinition method, Op site, MethodReference call)
     {
         var value = site.Previous;

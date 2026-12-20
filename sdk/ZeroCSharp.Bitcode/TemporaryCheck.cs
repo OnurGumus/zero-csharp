@@ -15,13 +15,15 @@ static partial class TemporaryCheck
     {
         public string Id => code;
 
-        public string Diagnostic(string file)
-        {
-            var point = method.DebugInformation.SequencePoints
-                .LastOrDefault(p => !p.IsHidden && p.Offset <= at.Offset);
-            string location = point == null ? file : $"{point.Document.Url}({point.StartLine},{point.StartColumn})";
-            return $"{location}: error {code}: {method.DeclaringType.Name}.{method.Name} IL_{at.Offset:x4}: {Message}";
-        }
+        public string Diagnostic(string file) =>
+            $"{Location(file, method, at)}: error {code}: {method.DeclaringType.Name}.{method.Name} IL_{at.Offset:x4}: {Message}";
+    }
+
+    static string Location(string file, MethodDefinition method, Op at)
+    {
+        var point = method.DebugInformation.SequencePoints
+            .LastOrDefault(p => !p.IsHidden && p.Offset <= at.Offset);
+        return point == null ? file : $"{point.Document.Url}({point.StartLine},{point.StartColumn})";
     }
 
     static Refusal Unknown(MethodDefinition method, Op at, string what) =>
@@ -36,8 +38,8 @@ static partial class TemporaryCheck
         using var module = ModuleDefinition.ReadModule(file);
         if (File.Exists(output)) File.Delete(output);
         var calls = module.GetMemberReferences().OfType<MethodReference>();
-        if (output != null && !calls.Any(IsRequest)) output = null;
-        if (output == null && !calls.Any(NeedsCheck))
+        bool inspectLoops = controlFile != null && calls.Any(IsRequest);
+        if (!inspectLoops && !calls.Any(NeedsCheck))
             return 0;
         if (File.Exists(Path.ChangeExtension(file, ".pdb")))
         {
@@ -57,10 +59,19 @@ static partial class TemporaryCheck
                 if (IsLoop(call))
                 {
                     if (NeedsCheck(call)) CheckLoop(method, op, call);
-                    else if (output != null)
+                    else if (inspectLoops)
                     {
+                        if (output == null)
+                        {
+                            WarnLoop(file, op, call, "The SDK can only rewrite native entry assemblies with reflection disabled.");
+                            continue;
+                        }
                         try { CheckLoop(method, op, call); }
-                        catch (Refusal) { continue; }
+                        catch (Refusal why)
+                        {
+                            WarnLoop(file, op, call, why.Message);
+                            continue;
+                        }
                         loops.Add((op, call));
                     }
                     continue;
