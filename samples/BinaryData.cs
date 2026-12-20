@@ -33,8 +33,22 @@ public static class Program
         if (complete || read != 2 || written != 2) return 4;
         if (decoder.GetChars(new byte[] { 0xf0, 0x9f }, output, false) != 0 ||
             decoder.GetChars(ReadOnlySpan<byte>.Empty, output, true) != 1 || output[0] != '�') return 5;
+        if (!RetryDecoder()) return 6;
         Console.WriteLine("PASS binary and incremental text");
         return 0;
+    }
+
+    // A failed GetChars must leave the UTF-16 high surrogate available
+    // for a retry, even if the replacement character fit in the buffer.
+    static bool RetryDecoder()
+    {
+        var decoder = Encoding.Unicode.GetDecoder();
+        char[] output = new char[1];
+        byte[] high = [0, 0xd8];
+        if (decoder.GetChars(high, output, false) != 0) return false;
+        if (Catch.Run(() => decoder.GetChars(new byte[] { 65, 0 }, output, false))
+            is not ArgumentException) return false;
+        return decoder.GetChars(high, output, false) == 1 && output[0] == '�';
     }
 
     static bool RoundTrip(Encoding encoding)

@@ -94,7 +94,7 @@ public sealed class Decoder
         GetCharCount(new ReadOnlySpan<byte>(bytes ?? throw new ArgumentNullException(nameof(bytes)), index, count), flush);
     public int GetChars(ReadOnlySpan<byte> bytes, Span<char> chars, bool flush)
     {
-        Convert(bytes, chars, flush, out _, out int count, out bool complete);
+        ConvertCore(bytes, chars, flush, false, out _, out int count, out bool complete, allowPartial: false);
         if (!complete) throw new ArgumentException("The output char buffer is too small.");
         return count;
     }
@@ -137,7 +137,7 @@ public sealed class Decoder
     }
 
     private void ConvertCore(ReadOnlySpan<byte> bytes, Span<char> chars, bool flush, bool countOnly,
-        out int bytesUsed, out int charsUsed, out bool completed)
+        out int bytesUsed, out int charsUsed, out bool completed, bool allowPartial = true)
     {
         bytesUsed = charsUsed = 0;
         Span<byte> data = stackalloc byte[4];
@@ -180,7 +180,9 @@ public sealed class Decoder
             }
         }
         completed = bytesUsed == bytes.Length && (!flush || pending == 0);
-        if (!countOnly)
+        // On GetChars overflow .NET's UTF-16 and UTF-32 decoders retain
+        // their original prefix. UTF-8 commits a prefix it already emitted.
+        if (!countOnly && (completed || allowPartial || _encoding.CodePage == 65001))
         {
             _length = pending;
             data.Slice(0, pending).CopyTo(_pending);
