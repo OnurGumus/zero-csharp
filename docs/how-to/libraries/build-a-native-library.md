@@ -318,8 +318,10 @@ These come from zero mode itself:
 
 - **A panic ends the host program.** A failed check calls `abort`, which ends the whole process, not
   just the call. Return errors as values.
-- **Memory from `new` is never freed.** A host that keeps calling should have each call do its work
-  in an [arena](../../concepts/memory.html) and reset it.
+- **Default heap allocations outlive the call.** For a calculation that
+  returns a number, try a [temporary scope](../memory/temporary-scopes.html)
+  inside the exported function. If the host keeps a result buffer, agree
+  on who owns it and when to free it. A pointer into a closed scope is invalid.
 - **Each library has its own runtime.** Two zero libraries in one process, or a zero library and a
   zero program, keep apart: their objects can't be passed between them.
 - **No unloading.** `dlclose` or `FreeLibrary` doesn't give back the memory the library allocated.

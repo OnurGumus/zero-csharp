@@ -5,9 +5,10 @@ index: 0
 
 # Reclaim temporary objects in a loop
 
-A café serves 1,000 orders. Each order has a list of dishes. At closing
-time you need the total number of dishes sold. **When can you throw away
-the first list?** As soon as you've read its count.
+A café's till has already printed each ticket. At closing time you need
+one number, the total dishes sold. The first program uses the same
+two-dish order 1,000 times to measure what stays on the heap. For a
+till where the cook still needs each ticket, [run the queue example](check-ownership.html#run-the-till).
 
 On .NET the garbage collector eventually finds the unused lists. In a
 native Zero program, a list created on the ordinary heap stays allocated
@@ -241,9 +242,17 @@ inside the function and return the integer again.
 
 ## When the SDK refuses a scope
 
-The native SDK checks the compiled code during the build. It can follow
-simple operations and direct helpers. You need no attributes or unsafe
-code for the examples on this page.
+The native SDK checks the compiled code during the build. Start with
+the smallest part of the work that produces the value you need.
+
+| Work | Where to put it |
+|---|---|
+| Build a local list, add existing items and read its count | Inside `Temporary.Open()`, as in the first program. |
+| Join strings and measure the result | [Build the label inside the scope](../../concepts/strings.html#use-a-string-for-one-iteration). Print the result afterwards. |
+| Trim or change the case of a string | The checker currently rejects `Trim()` and `ToUpper()`. For a view or a caller-supplied buffer, use [span operations](../../concepts/strings.html#spans-reading-without-allocating) outside the scope. |
+| Read a file or list a directory | [Reuse a buffer or choose storage for the results](../system/read-and-write-files.html#where-the-strings-and-arrays-live). The checker can't follow the whole-file or directory calls. |
+| Call an API with an `Arena` argument | Supply an arena that lives as long as its results. `Temporary.Open()` doesn't return an `Arena`. |
+| Wait for work to finish | Close the synchronous scope before the wait or use a [temporary async handler](temporary-async.html) for supported work. |
 
 | Build error | What happened | What to change |
 |---|---|---|

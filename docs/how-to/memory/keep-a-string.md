@@ -56,8 +56,13 @@ A line from `In.ReadLine` is a slice of your buffer and is overwritten by the ne
 `Str.ToArenaString(arena, span)` copies it into a new string in the arena:
 
 ```csharp no-sample
-string kept = Str.ToArenaString(keep, buffer.Slice(0, length));
+var kept = Str.ToArenaString(keep, buffer.Slice(0, length));
 ```
+
+Here `length` is the number of characters read into `buffer`. If the
+arena runs out of space, `kept` is null. Check it before saving the
+answer. Once the copy succeeds, reading `42` into the buffer leaves
+the saved `17` intact.
 
 Any `ReadOnlySpan<char>` works, and a `string` converts to one implicitly, so the same call copies a
 string out of an arena that is about to be reset.

@@ -195,14 +195,14 @@ back what it threw ([Recover from errors](../errors/recover-from-errors.html)).
 
 ## Give each message a scope
 
-Without a garbage collector, every list, closure and string a computation makes stays allocated. A
-program that runs and ends can ignore that. An agent that runs for days can't: each message leaves
-its garbage behind for good.
+A long-running agent can process thousands of messages. Keep its
+running total between messages, then reclaim each message's working data.
 
-An [object scope](../../concepts/glossary.html#object-scope) of an
-[arena](../../concepts/glossary.html#arena) frees what was made inside it at once
-([Free F# values with an arena scope](write-fsharp.html#free-f-values-with-an-arena-scope)). Two
-calls carry that across waits:
+For a synchronous calculation inside the agent, start with
+[`use scope = Temporary.Open()`](../memory/temporary-scopes.html).
+For a supported `task` that suspends, see [temporary async handlers](../memory/temporary-async.html).
+The examples here use F# `async` and `MailboxProcessor`. They need a scope
+that stays open across the agent's waits.
 
 | Call | What it does | Left behind per message |
 |---|---|---|

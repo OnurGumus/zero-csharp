@@ -31,8 +31,9 @@ int roll = Random.Shared.Next(1, 7);   // 1 to 6
 `Random` is a class, so two things follow:
 
 - **Assigning it shares it.** A second variable is the same generator, not a copy.
-- **Each `new Random()` allocates.** Make one and keep it. Like any object, one made inside
-  an [object scope](../../concepts/glossary.html#object-scope) is freed when the scope ends.
+- **Each `new Random()` allocates.** Keep one generator for the entire
+  sequence. If a game rolls dice every turn, the generator's state needs
+  to survive from one turn to the next.
 
 `new Random()` picks its own starting point from the clock and a counter, so two generators
 made in the same instant still differ. On a board with no running clock, two boots can

@@ -229,10 +229,14 @@ Other things threads must not share, and what they may:
 
 ## Give each thread its own arena
 
-Split the work into one part per processor and let each part create its own arena. An
-[object scope](../../concepts/glossary.html#object-scope) (`AllocateObjectsHere`) sends `new` to
-an arena, and it applies only to the thread that opens it, so each part's ordinary allocations
-go to its own arena too:
+A scope on the calling thread doesn't cover allocations on the workers.
+For a short calculation that the SDK can check, open
+[`Temporary.Open()`](../memory/temporary-scopes.html) inside the worker.
+
+Here each worker runs a loop and writes a sum to a shared array. The
+temporary checker can't verify the loop inside one scope. The sample
+gives each part its own arena and frees it when the part finishes.
+Each part adds 0 through 499, so every entry in `sums` should be 124,750.
 
 <!-- sample: samples/Threads.cs arena-per-part -->
 ```csharp

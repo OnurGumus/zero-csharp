@@ -354,11 +354,12 @@ the lines come out in the order the program wrote them:
 
 ## What makes a string, and how to avoid it
 
-Each call below works and gives .NET's text. A call that makes a string allocates it with
-calloc, and nothing frees it, unless an
-[object scope](../../concepts/memory.html#ordinary-objects-in-an-arena) is open: then it goes in
-that scope's arena and is freed when the arena is reset. That is fine for a line made once, and
-a leak in a loop that runs for hours.
+In native Zero, formatting a new string on the default heap leaves it
+there until exit. For output, write directly. For a calculation that
+joins existing strings and reads the result's length, start with
+[a temporary scope](../../concepts/strings.html#use-a-string-for-one-iteration).
+The SDK can check that concatenation. It can't verify every formatting
+helper inside a scope.
 
 | Code | Makes a string? | In a loop, use instead |
 |---|---|---|
@@ -377,7 +378,10 @@ that frees everything in it at once.
 
 ## Make a string: `Str.Format(arena, $"...")`
 
-When you need a real `string` (to store, to pass on, to use as a key), format it into an arena:
+The quiz keeps a line for every wrong answer. The player needs all
+those lines together at the end, so a scope per question would close
+too soon. The sample creates an arena named `keep` before the first
+question and formats each line directly into it.
 
 <!-- sample: samples/Quiz.cs record -->
 ```csharp

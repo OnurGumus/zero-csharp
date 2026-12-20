@@ -4290,24 +4290,29 @@ test_temporary_vector() {
 
 # Compile each complete program printed in the guides as the only source file.
 test_temporary_docs() {
-    local name="temporary scope guide examples" lang example expected project dir
+    local name="standalone guide examples" lang example expected project dir unsafe
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        for example in Receipt Group Orders OrdersAsync; do
+        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages; do
+            unsafe=false
             case "$example" in
                 Orders) expected=2000 ;;
                 OrdersAsync) expected=4 ;;
                 Receipt) expected='Dish: Soup x 2' ;;
+                Tickets) expected=$'Ticket [Soup, Bread]\nTicket [Tea]\nDishes served: 3' ;;
+                Messages) unsafe=true; expected=$'naïve café\nsnow ☃ and a clef 𝄞\n32\n-1' ;;
+                Labels) expected='pineapple needs 13 columns' ;;
                 Group) expected=2 ;;
             esac
             dir=$(fixture "$project" "docs-$example-$lang")
             cp "sdk/test/fixtures/temporarydocs/$example.$lang" "$dir/Program.$lang"
-            if ! run_in "$dir" "docs-$example-$lang" build; then
+            # Only the file example destroys an arena explicitly.
+            if ! run_in "$dir" "docs-$example-$lang" build -p:AllowUnsafeBlocks="$unsafe"; then
                 fail "$name" "$example.$lang failed to build"; return
             fi
             LOG="$dir/output.txt"
-            if ! run_limited 30 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$project")" ||
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
                [ "$(tr -d '\r' < "$LOG")" != "$expected" ]; then
                 fail "$name" "$example.$lang should print $expected"; return
             fi

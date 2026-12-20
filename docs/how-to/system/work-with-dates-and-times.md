@@ -79,11 +79,12 @@ Is("names and 12 hours", t.ToString("dddd d MMMM, h:mm tt"),
 Is("literals", t.ToString("'at' HH\\h"), "at 14h");
 ```
 
-`ToString` allocates a new string, as `new` does: it is never freed, unless an
-[object scope](../../concepts/memory.html#ordinary-objects-in-an-arena) is open, which puts it in
-that arena. In a loop, use `TryFormat` into a span, or a hole, which formats straight into the
-output: `Console.WriteLine($"{t:yyyy-MM-dd}")` or `Str.Format(arena, $"{t:o}")`. A format .NET
-refuses throws the same `FormatException`.
+If you only want to print a date, `Console.WriteLine($"{t:yyyy-MM-dd}")`
+writes it directly. For a loop that formats dates into a reusable buffer,
+use `TryFormat`. `ToString` makes a string that stays on the default heap
+in native Zero. When storing a batch of dates until a report is printed,
+`Str.Format(arena, $"{t:o}")` puts the text in the report's arena.
+An invalid format throws `FormatException`.
 
 A `DateTimeFormatInfo` of your own changes the names, patterns, separators and AM/PM designators
 that `ToString` uses ("o", "r", "s" and "u" stay the same everywhere, as in .NET):

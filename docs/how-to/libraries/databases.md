@@ -203,9 +203,11 @@ Numbers and booleans need no buffer:
 
 ### Reuse one arena for consecutive scopes
 
-When you need a string, create the arena once. Each iteration opens a scope and closes it
-before the next `Read()`. Closing the scope rewinds the arena to its position on entry.
-Anything allocated earlier survives. Destroy the arena once after the loop.
+The reader stays open across rows. Each name is needed only until
+its length has been added to `characters`. The temporary checker can't
+verify `reader.GetString(0)`. For this case, create one arena and open
+an object scope for each row. Close it before the next `Read()` and
+destroy the arena after the scan.
 
 ```text
  arena "rows"   [ row 1's string ]                 scope 1 open

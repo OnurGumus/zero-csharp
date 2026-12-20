@@ -5,10 +5,11 @@ index: 1
 
 # Run ordinary .NET code in an arena
 
-For a simple synchronous loop in a Zero SDK project, start with
-[checked temporary scopes](temporary-scopes.html). This guide takes
-the next step. You supply the arena, choose when to release storage
-and review what survives. The examples use manual lifetime checks.
+For a synchronous calculation, try a [checked temporary scope](temporary-scopes.html)
+first. For example, the SDK can check a local list and its count.
+The word counter below needs `Split` and a dictionary, which the
+temporary checker can't verify. Here you supply the arena and check
+that nothing will read the words after the scope closes.
 
 Imagine checking a large file for repeated words. On the line `a b a c`, you
 want to report `a x2`. To find that one result, you split the line into words,
@@ -40,6 +41,11 @@ reuse its memory.
 For this measurement a small array and a string stand in for the work per line.
 The loop repeats 1,000 times. Watch the heap counter and the value `42` stored
 before the loop. We want zero extra heap bytes and the original `42` intact.
+
+The sample's `Echo` helper (`echo` in F#) returns its input text so the
+compiler can't turn the concatenation into a single literal. Each round
+adds 16 array elements and four characters to `frameTotal`. Expect
+20,000 after the last round.
 
 `Arena.Create(4096)` makes the arena. `OpenObjectScope()` opens the scope, and the closing brace
 of the `using` block ends it. In F#, `arena scoped { ... }` opens the scope, runs its body and

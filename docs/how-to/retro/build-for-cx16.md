@@ -203,6 +203,11 @@ CX16.Clear(CX16.Blue);
 file calls for it, not llvm-mos's stdio, which is made for the old Commodore drives: it can't open
 a file on the SD card for reading, and allows only 16 characters of a name.
 
+The first two calls replace `notes.txt` with two lines, `hello` and `more`.
+The third needs a byte array named `bytes` and a drive at device 9.
+For the last call, supply an [arena for the file text](../system/read-and-write-files.html#if-the-file-isnt-there)
+and check the return value before using `text`.
+
 ```csharp no-sample
 File.TryWriteAllText("notes.txt", "hello\n");
 File.TryAppendAllText("notes.txt", "more\n");

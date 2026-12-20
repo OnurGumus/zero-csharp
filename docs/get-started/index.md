@@ -5,77 +5,80 @@ index: 0
 
 # Get started
 
-Zero C# turns a C# or F# program into one small executable file, often tens of kilobytes (a
-hello-world program is 12 KB on Linux x64), that runs on a machine of the same kind with no
-.NET installed. You build it with the usual .NET commands, `dotnet build` and `dotnet run`.
-The same project can also become a WebAssembly module for a browser, a program a PC starts
-with no operating system, or a program for a microcontroller or a Commodore 64, as long as it
-fits what that machine offers.
+Build a C# or F# program that asks your name and greets you. Then run
+the executable directly. You need the .NET SDK to build it, but the
+computer that runs it needs no .NET installation.
 
-A program built this way is called a *zero-mode* program. These pages take you from nothing to
-one of your own. You need to know how to write a loop and call a function in C# or F#.
+## Run your first program
 
-## The biggest difference
+Use the .NET SDK 10.0.400 or newer on Linux (x64 or arm64), Windows x64
+or an Apple Silicon Mac. [Check your setup](install-with-dotnet.html#what-you-need)
+or [try a sample in your browser](browser.html).
 
-On .NET, the garbage collector reclaims objects you stop using. In native
-Zero, objects on the default heap live until the program exits. That works
-well for a menu loaded once. What about a new list for every order?
+Pick C# or F# and run these commands in a terminal. Install the templates
+once, then create a project called `Hello`.
 
-**Use a temporary scope for work you repeat.** The list below lasts for
-one call. The count is an ordinary number you can keep.
-
-<!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs count -->
-```csharp
-static int CountDishes()
-{
-    using var scope = Temporary.Open();
-    var order = new List<string> { "Soup", "Bread" };
-    return order.Count;
-}
+```bash
+dotnet new install ZeroCSharp.Templates
+dotnet new zero -o Hello
+cd Hello
+dotnet run
 ```
 
-<div class="fs-alt"></div>
+<div class="fs-alt" data-format="bash"></div>
 
-<!-- sample: sdk/test/fixtures/temporarydocs/Orders.fs count -->
-```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
-let countDishes () =
-    use scope = Temporary.Open()
-    let order = ResizeArray<string>()
-    order.Add("Soup")
-    order.Add("Bread")
-    order.Count
+```bash
+dotnet new install ZeroCSharp.Templates
+dotnet new zero -lang F# -o Hello
+cd Hello
+dotnet run
 ```
 
-Call this function 1,000 times and add the results. You get 2,000 dishes,
-and Zero can reuse the first list's space on the very next call. The native
-SDK checks the lifetime when you build. [Run the full loop](../how-to/memory/temporary-scopes.html#count-one-order)
-to see where the total goes.
+Type `Ann` and press Enter.
 
-The [quiz tutorial](../tutorial/index.html) shows both ways to keep memory
-use down. Reuse one input buffer for every answer. Open a temporary scope
-when you need a fresh table of scores for a calculation.
+```text
+What's your name? Ann
+Hello, Ann!
+```
 
-Two more things differ: `catch` blocks don't run (a `throw` ends the program, unless
-[`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it), and there is no
-reflection (asking a type about its members while the program runs).
-[Zero mode](../concepts/zero-mode.html) shows what changes and what you keep.
+Now run the file that `dotnet run` built. On Linux or macOS, run
+`./bin/Debug/zero03/Hello`. In Windows PowerShell, run
+`.\bin\Debug\zero03\Hello.exe`. This time press Enter without typing
+a name. You should see `Hello, world!`.
 
-## Your path
+Open `Program.cs` or `Program.fs`. Find the line that supplies `"world"`,
+replace it with `"friend"` and run `dotnet run` again. Press Enter at the
+prompt. The new executable greets you with `Hello, friend!`.
 
-You need the .NET SDK 10.0.400 or newer (a .NET 11 SDK works too) on Linux (x64 or arm64),
-Windows x64 or a Mac with Apple Silicon. Windows on arm64 runs the programs but can't build them yet.
+<a id="the-biggest-difference"></a>
 
-1. **[Make your first program](install-with-dotnet.html).** Install the templates, build a
-   program, change it and run the built file on its own, with no .NET.
-2. **[Build the quiz](../tutorial/index.html).** A five-step tutorial: a quiz that reads
-   answers into one buffer and remembers only the mistakes.
-3. **Then go where you need to:** [From .NET](../from-dotnet/index.html) if you're
-   moving existing code, [Memory without a GC](../concepts/memory.html) for the full picture,
-   or the [task guides](../how-to/index.html) for a particular job.
+## What if you greet a thousand people?
 
-Not ready to install anything? [Try the samples in your browser](browser.html).
-[Steps 1 to 4](../tutorial/print-questions.html) of the quiz tutorial run in the browser too;
-step 5 needs the install.
+The greeting program reads a name into a buffer with room for 64
+characters. Once you've printed the greeting, the next name can go in
+the same space. That's how the [quiz tutorial](../tutorial/index.html)
+reads one answer after another.
+
+Why reuse the buffer? On .NET, the garbage collector can reclaim a
+string once you stop using it. In a native Zero program, a new string on
+the default heap stays allocated until the program exits. For a program
+that greets one person and exits, that makes little difference.
+
+When each turn needs new objects, start with a
+[temporary scope](../how-to/memory/temporary-scopes.html). Open it
+inside the loop with `Temporary.Open()`. Zero can reuse the objects'
+storage at the end of that turn.
+
+## Where to go next
+
+- [Read the greeting program](install-with-dotnet.html#read-it-and-change-it)
+  and build a copy you can share.
+- [Build the quiz](../tutorial/index.html) to ask questions, check answers
+  and show the player which ones they missed.
+- [Bring a .NET program to Zero](../from-dotnet/index.html) if you already
+  have code you want to run.
+- [Explore zero mode](../concepts/zero-mode.html) to see how memory,
+  exceptions and reflection work.
 
 ## Building for another machine
 
