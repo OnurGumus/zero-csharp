@@ -31,11 +31,13 @@ static partial class TemporaryCheck
         (call.DeclaringType.FullName, call.DeclaringType.Scope.Name) is
             ("Temporary", "BflatLib") or (Builder, "FSharp.Control");
 
-    public static int Run(string file)
+    public static int Run(string file, string? output = null, string? controlFile = null)
     {
         using var module = ModuleDefinition.ReadModule(file);
-        if (!module.GetMemberReferences().OfType<MethodReference>()
-                .Any(NeedsCheck))
+        if (File.Exists(output)) File.Delete(output);
+        var calls = module.GetMemberReferences().OfType<MethodReference>();
+        if (output != null && !calls.Any(IsRequest)) output = null;
+        if (output == null && !calls.Any(NeedsCheck))
             return 0;
         if (File.Exists(Path.ChangeExtension(file, ".pdb")))
         {
@@ -44,13 +46,26 @@ static partial class TemporaryCheck
             catch (SymbolsNotFoundException) { }
         }
         int errors = 0;
+        List<(Op, MethodReference)> loops = [];
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
         foreach (var op in method.Body.Instructions)
         {
-            if (op.Operand is not MethodReference call || !NeedsCheck(call))
+            if (op.Operand is not MethodReference call)
                 continue;
             try
             {
+                if (IsLoop(call))
+                {
+                    if (NeedsCheck(call)) CheckLoop(method, op, call);
+                    else if (output != null)
+                    {
+                        try { CheckLoop(method, op, call); }
+                        catch (Refusal) { continue; }
+                        loops.Add((op, call));
+                    }
+                    continue;
+                }
+                if (!NeedsCheck(call)) continue;
                 if (call.Name == ".ctor")
                 {
                     CheckAsync(method, op, call);
@@ -68,6 +83,13 @@ static partial class TemporaryCheck
                 Console.Error.WriteLine(failure.Diagnostic(file));
                 errors++;
             }
+        }
+        if (errors == 0 && loops.Count != 0)
+        {
+            using var control = ModuleDefinition.ReadModule(controlFile!);
+            foreach (var (site, call) in loops) LowerLoop(module, site, call, control);
+            Directory.CreateDirectory(Path.GetDirectoryName(output!)!);
+            module.Write(output, new WriterParameters { WriteSymbols = module.HasSymbols });
         }
         return errors == 0 ? 0 : 1;
     }

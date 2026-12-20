@@ -189,12 +189,36 @@ before entry skips the round. Once work has started, cancellation waits
 for the handler and its children. A child that never finishes can hold
 the group open indefinitely.
 
-The native memory test measures the caller too. It uses C# `await` and
-an F# loop reading `.Result`. The F# `task` builder can allocate caller
-closures and task copies when binding a pending value task. A handler
-cannot reclaim those allocations, retained exceptions or resources
-that require disposal. Measure the actual request loop before relying
-on bounded memory.
+### Await requests in an F# loop
+
+Prepare the handler outside the loop. In a native F# executable the SDK
+can give each iteration its own temporary storage. This covers the
+continuation closures F# creates in the caller before the handler result
+arrives. The task builder waits directly on the reusable signal.
+
+<!-- sample: sdk/test/fixtures/fstemporaryasync/Program.fs request-loop -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary_async"
+let sumOrders (handler: Temporary.AsyncHandler) count = task {
+    let mutable total = 0
+    for i in 1 .. count do
+        let! n = handler.RunAsync(i)
+        total <- total + n
+    return total
+}
+```
+
+This optimization applies to verified integer `for` and `while` loops in
+the native entry assembly with reflection disabled. Keep the handler
+and scalar counters in local variables. If the SDK cannot verify every
+step, for example when a loop stores a list in a collection outside the
+loop, it preserves the ordinary F# lifetime. Those loops may still
+allocate closures per iteration.
+
+The pooled tests measure C# `await` and F# `let!` across two batches of
+10,000 requests each, including the caller. Both reuse a prepared handler.
+Creating handlers or tasks outside the loop's temporary storage, retaining
+exceptions and holding disposable resources can still grow memory.
+Measure the actual request loop before relying on bounded memory.
 
 ## When the SDK refuses a scope
 

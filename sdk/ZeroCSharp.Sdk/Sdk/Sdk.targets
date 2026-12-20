@@ -1597,7 +1597,8 @@
       <_ZeroReflectCommand>$(_ZeroBitcode) reflect &quot;$(_ZeroReflectInput)&quot; &quot;$(_ZeroReflectOutput)&quot; &quot;$(ZeroRefDir)Zero.Reflection.dll&quot; $(_ZeroReflectOption) @&quot;$(_ZeroReflectRefs)&quot;</_ZeroReflectCommand>
     </PropertyGroup>
     <ItemGroup>
-      <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true'" />
+      <_ZeroFSharpProgram Include="@(_ZeroCheckedLoops)" />
+      <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '@(_ZeroCheckedLoops)' == ''" />
       <_ZeroFSharpProgram Include="$(_ZeroReflectOutput)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' == 'true'" />
       <!-- Zero libraries: every resolved reference that isn't zerocore or lib/
            (project references and packages; NuGet only lets zero ones in). -->
@@ -2351,7 +2352,15 @@
       <_ZeroTemporaryDotnet>$(DOTNET_HOST_PATH)</_ZeroTemporaryDotnet>
       <_ZeroTemporaryDotnet Condition="'$(_ZeroTemporaryDotnet)' == ''">dotnet</_ZeroTemporaryDotnet>
     </PropertyGroup>
-    <Exec Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; check-temporary &quot;@(IntermediateAssembly->'%(FullPath)')&quot;" />
+    <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '$(ZeroBuildsNative)' == 'true'">
+      <_ZeroLoopAssembly>$(IntermediateOutputPath)zero-task-loops/$(TargetName).dll</_ZeroLoopAssembly>
+    </PropertyGroup>
+    <Exec Condition="'$(_ZeroLoopAssembly)' != ''" Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; temporary-loops &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_ZeroLoopAssembly)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot;" />
+    <ItemGroup Condition="'$(_ZeroLoopAssembly)' != '' and Exists('$(_ZeroLoopAssembly)')">
+      <_ZeroCheckedLoops Include="$(_ZeroLoopAssembly)" />
+      <FileWrites Include="$(_ZeroLoopAssembly);$([System.IO.Path]::ChangeExtension('$(_ZeroLoopAssembly)', 'pdb'))" />
+    </ItemGroup>
+    <Exec Condition="'$(_ZeroLoopAssembly)' == ''" Command="&quot;$(_ZeroTemporaryDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; check-temporary &quot;@(IntermediateAssembly->'%(FullPath)')&quot;" />
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>

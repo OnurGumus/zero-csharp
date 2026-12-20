@@ -8,6 +8,7 @@ static partial class TemporaryCheck
 {
     static bool NeedsCheck(MethodReference call) =>
         (IsTemporary(call) && call.Name is "Open" or "Run") ||
+        (IsLoop(call) && call.Name is "ForTemporary" or "WhileTemporary") ||
         (call.Name == ".ctor" && call.DeclaringType.Scope.Name == "BflatLib" &&
             call.DeclaringType.FullName == "Temporary/AsyncHandler");
 
@@ -102,12 +103,14 @@ static partial class TemporaryCheck
     const string TaskBuilder = "Microsoft.FSharp.Control.TaskBuilder";
 
     // Visit every instruction, including all branches following a wait.
-    // The only writable references are the compiler's own state, and
-    // List<int> created inside it. Disallow starting even a second task
-    // expression: its result could be ignored.
-    static void CheckStep(MethodDefinition step, bool group, bool factory, HashSet<MethodDefinition> seen)
+    // Handlers can write their own state and local integer lists.
+    // Caller loops can update scalar cells but cannot publish references.
+    // An additional task expression could be ignored and outlive either.
+    static void CheckStep(MethodDefinition step, bool group, bool factory, HashSet<MethodDefinition> seen, bool loop = false)
     {
         if (!seen.Add(step)) return;
+        if (loop && (!step.DeclaringType.IsSealed || step.DeclaringType.Fields.Any(f => !f.IsStatic && !LoopCapture(f.FieldType))))
+            throw Unknown(step, step.Body.Instructions[0], "a captured reference in a request loop");
         foreach (var op in step.Body.Instructions)
         {
             switch (op.OpCode.Code)
@@ -119,11 +122,16 @@ static partial class TemporaryCheck
                 case >= Code.Br_S and <= Code.Blt_Un:
                 case Code.Ceq or Code.Clt or Code.Cgt or Code.Add or Code.Sub or Code.Mul:
                     continue;
+                case Code.Ldc_I8 or Code.Conv_U or Code.Conv_I8 when loop:
+                    continue;
                 case Code.Unbox_Any when op.Operand is TypeReference { FullName: "Microsoft.FSharp.Core.Unit" }:
                     continue;
                 case Code.Initobj when op.Operand is TypeReference t && t.Scope.Name == "BflatLib":
                     continue;
-                case Code.Ldsfld when Gate(op):
+                case Code.Ldsfld when Gate(op) || loop && StaticHandler(op):
+                    continue;
+                case Code.Ldsfld when loop:
+                    CheckLoopFunction(step, op, seen);
                     continue;
                 case Code.Stsfld:
                     throw new Refusal(step, op, "ZERO035", "a static store can outlive the async temporary scope.");
@@ -135,11 +143,13 @@ static partial class TemporaryCheck
                 case Code.Newobj or Code.Call or Code.Callvirt:
                     var call = (MethodReference)op.Operand;
                     var type = call.DeclaringType.GetElementType();
-                    // fsc reads a module-level gate through its getter.
+                    // fsc reads module-level gates and handlers through getters.
                     if (call is MethodDefinition { IsGetter: true, IsStatic: true, HasBody: true } getter &&
-                        getter.Body.Instructions is [var load, var ret] && Gate(load) && ret.OpCode.Code == Code.Ret)
+                        getter.Body.Instructions is [var load, var ret] &&
+                        (Gate(load) || loop && StaticHandler(load)) && ret.OpCode.Code == Code.Ret)
                         continue;
-                    if (IsList(call) && ((GenericInstanceType)call.DeclaringType).GenericArguments[0].MetadataType == MetadataType.Int32 &&
+                    if (loop && LoopCall(call)) continue;
+                    if (!loop && IsList(call) && ((GenericInstanceType)call.DeclaringType).GenericArguments[0].MetadataType == MetadataType.Int32 &&
                         call.Name is ".ctor" or "get_Item" or "Add" or "get_Count") continue;
                     if (type.Scope.Name == "System.Private.CoreLib" &&
                         type.FullName is "System.InvalidOperationException" or "System.OperationCanceledException" &&
@@ -171,8 +181,8 @@ static partial class TemporaryCheck
                         ctor.DeclaringType.BaseType?.GetElementType().FullName == "Microsoft.FSharp.Core.FSharpFunc`2" &&
                         ctor.DeclaringType.Methods.FirstOrDefault(m => m.Name == "Invoke" && m.HasBody) is { } invoke)
                     {
-                        CheckStep(ctor, group, false, seen);
-                        CheckStep(invoke, group, false, seen);
+                        CheckStep(ctor, group, false, seen, loop);
+                        CheckStep(invoke, group, false, seen, loop);
                         continue;
                     }
                     throw Unknown(step, op, call.DeclaringType.Name + "." + call.Name);

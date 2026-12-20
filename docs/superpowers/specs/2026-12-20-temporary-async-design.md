@@ -21,10 +21,11 @@ same scheduler thread. Inputs and results are integers.
   normal pooling. The .NET 11 run checks behavior under the GC.
 - The pooled tests compare two batches of 10,000 requests after warm-up,
   first with one handler and then with two children per request. The
-  C# caller awaits the reusable value task. The F# test exercises
-  `let!` separately and measures a caller that consumes `.Result`.
-  A pending `let!` can allocate a task copy and closures outside the
-  handler. The measurement excludes repeated fault promotion and
+  C# caller uses `await`. The F# caller uses `let!` inside a `task` loop.
+  Its first iteration warms the driver. Checkpoints after iterations
+  10,001 and 20,001 include the caller's continuation allocations.
+  A separate conditional loop checks `while` and a captured counter.
+  The measurement excludes repeated fault promotion and
   creating a new handler or cancellation source per request.
 - Run `scripts/prove/check.sh TemporaryJoin` to check admission and fault
   precedence. The proof does not model scheduling or arena reclamation.

@@ -87,25 +87,133 @@ let parent (group: Temporary.Group) (id: int) = task {
 }
 
 #if MEASURE
-let stable (handler: Temporary.AsyncHandler) delta =
-    let mutable completed = handler.Completed
-    let mutable children = handler.ChildrenCompleted
-    let retained = Temporary.AsyncHandler.RetainedCapacity
-    let used = handler.PeakUsed
-    let capacity = handler.PeakCapacity
-    let heap = GC.GetTotalAllocatedBytes()
-    for batch in 1 .. 2 do
-        for i in 1 .. 10000 do
-            if handler.RunAsync(i).Result <> i + delta then failwith "result"
-        completed <- completed + 10000L
-        if delta = 1 then children <- children + 20000L
-        if handler.ChildrenCompleted <> children || handler.Outstanding <> 0 ||
-           retained = 0un || Temporary.AsyncHandler.RetainedCapacity <> retained then failwith "child leak"
-        if GC.GetTotalAllocatedBytes() <> heap then failwith "heap grew"
-        if handler.Completed <> completed || handler.LiveCapacity <> 0un ||
-           used = 0un || handler.PeakUsed <> used || handler.PeakCapacity <> capacity then
-            failwith "arena grew"
+// With optimization fsc can cache both the loop and the continuation
+// as stateless functions. Check fixed setup cost over different lengths.
+let shared = Temporary.AsyncHandler(fun id -> countAsync id)
+let discard count = task {
+    for i in 1 .. count do
+        let! _ = shared.RunAsync(i)
+        ()
+}
+
+let cost count =
+    let before = GC.GetTotalAllocatedBytes()
+    (discard count).Wait()
+    GC.GetTotalAllocatedBytes() - before
+
+let stable (handler: Temporary.AsyncHandler) delta = task {
+    let mutable completed = 0L
+    let mutable children = 0L
+    let mutable retained = 0un
+    let mutable used = 0un
+    let mutable capacity = 0un
+    let mutable heap = 0L
+    // Warm the same loop that performs both measured batches. Every
+    // iteration, including the warm-up, awaits a genuinely pending call.
+    for i in 1 .. 20001 do
+        let! result = handler.RunAsync(i)
+        if result <> i + delta then failwith "result"
+        if i = 1 then
+            completed <- handler.Completed
+            children <- handler.ChildrenCompleted
+            retained <- Temporary.AsyncHandler.RetainedCapacity
+            used <- handler.PeakUsed
+            capacity <- handler.PeakCapacity
+            heap <- GC.GetTotalAllocatedBytes()
+        if i = 10001 || i = 20001 then
+            completed <- completed + 10000L
+            if delta = 1 then children <- children + 20000L
+            if handler.ChildrenCompleted <> children || handler.Outstanding <> 0 ||
+               retained = 0un || Temporary.AsyncHandler.RetainedCapacity <> retained then failwith "child leak"
+            if GC.GetTotalAllocatedBytes() <> heap then failwith "heap grew"
+            if handler.Completed <> completed || handler.LiveCapacity <> 0un ||
+               used = 0un || handler.PeakUsed <> used || handler.PeakCapacity <> capacity then
+                failwith "arena grew"
+}
 #endif
+
+// docs:request-loop
+let sumOrders (handler: Temporary.AsyncHandler) count = task {
+    let mutable total = 0
+    for i in 1 .. count do
+        let! n = handler.RunAsync(i)
+        total <- total + n
+    return total
+}
+// docs:end
+
+// Exercise the same path with a conditional loop, an immediate result,
+// and a captured integer. The first suspended wait warms the driver.
+let consume (handler: Temporary.AsyncHandler) count = task {
+    let mutable i = 0
+    let mutable total = 0
+#if MEASURE
+    let mutable heap = 0L
+#endif
+    while i < count do
+        let! n = handler.RunAsync(i)
+        total <- total + n
+#if MEASURE
+        if i = 1 then heap <- GC.GetTotalAllocatedBytes()
+        if i > 1 && GC.GetTotalAllocatedBytes() <> heap then failwith "while grew"
+#endif
+        i <- i + 1
+    return total
+}
+
+let failInLoop (handler: Temporary.AsyncHandler) id = task {
+    for i in 1 .. 2 do
+        let! n = handler.RunAsync(id)
+        if i = n then failwith "unexpected"
+}
+
+let stopInLoop (handler: Temporary.AsyncHandler) (token: CancellationToken) = task {
+    for i in 1 .. 2 do
+        let! n = handler.RunAsync(i, token)
+        if n <> i + 2 then failwith "unexpected"
+}
+
+// A reference escapes here. This ordinary task loop must not be given
+// an iteration arena. Its caller keeps the lists after the loop returns.
+let keep (handler: Temporary.AsyncHandler) = task {
+    let results = ResizeArray<ResizeArray<int>>()
+    for i in 1 .. 2 do
+        let! n = handler.RunAsync(i)
+        let item = ResizeArray<int>()
+        item.Add(n)
+        results.Add(item)
+    return results
+}
+
+let waitForSignal (signal: Task) = task {
+    do! ValueTask(signal)
+    do! ValueTask.CompletedTask
+    return 7
+}
+
+let loops (handler: Temporary.AsyncHandler) =
+    let signal = TaskCompletionSource<int>()
+    let waitingForSignal = waitForSignal signal.Task
+    if waitingForSignal.IsCompleted then failwith "signal"
+    signal.SetResult(1)
+    if waitingForSignal.Result <> 7 then failwith "non-generic ValueTask"
+#if MEASURE
+    let count = 20001
+#else
+    let count = 16
+#endif
+    if (sumOrders handler 3).Result <> 12 then failwith "orders"
+    let sum = (consume handler count).Result
+    if sum <> count * (count - 1) / 2 + 2 * (count - 1) then failwith "while"
+    let fault = Catch.Run(Action(fun () -> (failInLoop handler -2).Wait()))
+    let source = new CancellationTokenSource()
+    let waiting = stopInLoop handler source.Token
+    source.Cancel()
+    let stopped = Catch.Run(Action(fun () -> waiting.Wait()))
+    let kept = (keep handler).Result
+    if kept.[0].[0] <> 3 || kept.[1].[0] <> 4 then failwith "escaped"
+    if fault.Message <> "after" || not (stopped :? OperationCanceledException) then failwith "outcome"
+    if handler.RunAsync(4).Result <> 6 then failwith "reuse"
 
 let groups () =
     let make () =
@@ -137,7 +245,7 @@ let groups () =
     let reused = success.RunAsync(12)
     if gate.TrySetResult(123) || reused.Result <> 13 then failwith "late"
 #if MEASURE
-    stable success 1
+    (stable success 1).Wait()
 #endif
 
 [<EntryPoint>]
@@ -191,7 +299,10 @@ let main _ =
     if resume.TrySetResult(2) || next.Result <> 3 || before.Message <> "before" ||
        after.Message <> "after" then failwith "fault"
 #if MEASURE
-    stable a 2
+    (stable a 2).Wait()
+    cost 1 |> ignore
+    if cost 10 <> cost 10000 || shared.Completed <> 10011L then failwith "shared continuation grew"
 #endif
+    loops a
     groups ()
     0
