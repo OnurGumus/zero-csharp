@@ -3,11 +3,43 @@ open System
 open System.Threading
 open System.Threading.Tasks
 
-#if LEAK
+#if LEAK || HELPER_LEAK
 let mutable saved = ResizeArray<int>()
 #endif
 
 let resume = TaskCompletionSource<int>()
+
+let rec readAsync (id: int) : Task<int> = task {
+    let values = ResizeArray<int>()
+    values.Add(id)
+    do! Task.Yield()
+#if HELPER_LEAK
+    saved <- values
+#endif
+#if HELPER_DETACH
+    Task.Run(Action(fun () -> ())) |> ignore
+#endif
+#if HELPER_CYCLE
+    let! more = readAsync id
+    values.Add(more)
+#endif
+    if id = -9 then
+        let! value = resume.Task
+        values.Add(value)
+    if id = -2 then raise (InvalidOperationException(String.Concat("af", "ter")))
+    return values.[0]
+}
+
+let offsetAsync () = task {
+    do! Task.Yield()
+    return 0
+}
+
+let loadAsync (id: int) = task {
+    let! offset = offsetAsync ()
+    let! value = readAsync (id + offset)
+    return value
+}
 
 let handle (id: int) = task {
     let items = ResizeArray<int>()
@@ -16,10 +48,20 @@ let handle (id: int) = task {
     if id = 0 then return 0
     else
         do! Task.Yield()
-        if id = -9 then
-            let! value = resume.Task
-            items.Add(value)
-        items.Add(id)
+        let! loaded = loadAsync id
+        items.Add(loaded)
+#if HELPER_DROP
+        loadAsync id |> ignore
+#endif
+#if HELPER_AWAITER
+        (loadAsync id).GetAwaiter().IsCompleted |> ignore
+#endif
+#if HELPER_LATER
+        let pending = loadAsync id
+        do! Task.Yield()
+        let! extra = pending
+        items.Add(extra)
+#endif
 #if LEAK
         saved <- items
 #endif
@@ -42,7 +84,6 @@ let handle (id: int) = task {
         Task.Delay(10) |> ignore
 #endif
         do! Task.Yield()
-        if id = -2 then raise (InvalidOperationException(String.Concat("af", "ter")))
         let copy = ResizeArray<int>()
         copy.Add(items.[0])
         return copy.[0] + items.Count
@@ -59,6 +100,21 @@ let timed (id: int) = task {
         items.Add(3)
         return items.[0] + items.[1]
 }
+
+// docs:await-helper
+let loadDishAsync (dish: int) = task {
+    do! Task.Yield()
+    return dish
+}
+
+let countOrderAsync (dish: int) = task {
+    let order = ResizeArray<int>()
+    order.Add(dish)
+    let! other = loadDishAsync dish
+    order.Add(other)
+    return order.Count
+}
+// docs:end
 
 // docs:async-order
 let countAsync (dish: int) = task {
@@ -346,13 +402,41 @@ let timers () =
     (stable a 3 size).Wait()
 #endif
 
+#if HELPER_OOM
+let suspended (id: int) = task {
+    let items = ResizeArray<int>()
+    items.Add(id)
+    let! n = resume.Task
+    return items.[0] + n
+}
+
+let joinAsync (id: int) = task {
+    let! value = suspended id
+    return value + id
+}
+#endif
+
 [<EntryPoint>]
 let main _ =
+#if HELPER_OOM
+    let handler = Temporary.AsyncHandler(fun id -> joinAsync id)
+    let waiting = handler.RunAsync(7)
+    Fiber.Run()
+    if waiting.IsCompleted || handler.Outstanding <> 1 then failwith "early cleanup"
+    resume.SetResult(5)
+    let failure = Catch.Run(Action(fun () -> waiting.Result |> ignore))
+    if not (failure :? OutOfMemoryException) || handler.Outstanding <> 0 ||
+       handler.LiveCapacity <> 0un then failwith "join failure"
+    if handler.RunAsync(7).Result <> 19 then failwith "reuse"
+    0
+#else
 #if NATIVE_TEST || MEASURE
     timerBudgets ()
 #endif
     zeroDelays ()
     timers ()
+    let order = Temporary.AsyncHandler(fun dish -> countOrderAsync dish)
+    if order.RunAsync(7).Result <> 2 then failwith "awaited helper"
     let count = Temporary.AsyncHandler(fun dish -> countAsync dish)
     if count.RunAsync(7).Result <> 2 then failwith "order"
     let a = Temporary.AsyncHandler(fun id -> handle id)
@@ -409,3 +493,4 @@ let main _ =
     loops a
     groups ()
     0
+#endif

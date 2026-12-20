@@ -41,7 +41,7 @@ static partial class TemporaryCheck
 
     // Optimized fsc shares noncapturing functions. Resolve only an
     // immutable singleton initialized by the function's own constructor.
-    static MethodDefinition? LoopConstructor(Op value)
+    static MethodDefinition? FunctionConstructor(Op value)
     {
         if (value.OpCode.Code == Code.Newobj) return value.Operand as MethodDefinition;
         if (value.OpCode.Code == Code.Ldsfld &&
@@ -56,14 +56,15 @@ static partial class TemporaryCheck
         return null;
     }
 
-    static void CheckTaskFunction(MethodDefinition method, Op value, HashSet<MethodDefinition> seen, bool loop, bool group)
+    static void CheckFunction(MethodDefinition method, Op value, bool group, HashSet<MethodDefinition> seen,
+        bool loop, AsyncHelpers? helpers)
     {
-        if (LoopConstructor(value) is not { } ctor ||
+        if (FunctionConstructor(value) is not { } ctor ||
             ctor.DeclaringType.BaseType?.GetElementType().FullName != "Microsoft.FSharp.Core.FSharpFunc`2" ||
             ctor.DeclaringType.Methods.FirstOrDefault(m => m.Name == "Invoke" && m.HasBody) is not { } body)
             throw Unknown(method, value, "an indirect task function");
-        CheckStep(ctor, group, false, seen, loop);
-        CheckStep(body, group, false, seen, loop);
+        CheckStep(ctor, group, false, seen, loop, helpers);
+        CheckStep(body, group, false, seen, loop, helpers);
     }
 
     static bool StaticHandler(Op load) => load.OpCode.Code == Code.Ldsfld &&
@@ -76,7 +77,7 @@ static partial class TemporaryCheck
     static void WarnLoop(string file, Op site, MethodReference call, string reason)
     {
         var value = call.Name == "While" ? site.Previous?.Previous : site.Previous;
-        if (value == null || LoopConstructor(value) is not { } ctor) return;
+        if (value == null || FunctionConstructor(value) is not { } ctor) return;
         var pending = new Stack<MethodDefinition>();
         var visited = new HashSet<MethodDefinition>();
         void VisitFunction(MethodDefinition constructor)
@@ -97,7 +98,7 @@ static partial class TemporaryCheck
                         $"Continuations may accumulate on each iteration. {char.ToUpperInvariant(reason[0])}{reason[1..]}");
                     return;
                 }
-                if (LoopConstructor(op) is { } nested) VisitFunction(nested);
+                if (FunctionConstructor(op) is { } nested) VisitFunction(nested);
                 else if (op.Operand is MethodReference local &&
                          local.GetElementMethod() is MethodDefinition { HasBody: true } direct)
                     pending.Push(direct);
@@ -124,7 +125,7 @@ static partial class TemporaryCheck
             throw Unknown(method, site, "an indirect task loop");
 
         HashSet<MethodDefinition> seen = [];
-        CheckTaskFunction(method, value, seen, true, false);
+        CheckFunction(method, value, false, seen, true, null);
         if (!seen.Any(m => m.Body.Instructions.Any(i => i.Operand is MethodReference c && IsRequest(c))))
             throw Unknown(method, site, "a loop without a temporary request");
     }

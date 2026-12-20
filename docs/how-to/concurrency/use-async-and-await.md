@@ -741,6 +741,70 @@ The timer examples elsewhere on this page use `Task.Delay`, which starts
 immediately and remains outside the checked subset. Keep synchronous
 `Temporary.Open()` scopes inside helpers that finish before the next wait.
 
+### Await a helper inside a request
+
+Do you need another handler every time you extract an async method?
+**One handler covers the whole request.** Suppose the second dish
+arrives after a wait. Move that wait into a helper. The order stays
+alive while the helper runs, and the helper can await another checked
+helper in turn.
+
+This example needs a native SDK build with async helper checks. The
+0.27.0 release reports `ZERO036` for these calls.
+
+<!-- sample: sdk/test/fixtures/cstemporaryasync/Program.cs await-helper -->
+```csharp
+static async Task<int> LoadDishAsync(int dish)
+{
+    await Task.Yield();
+    return dish;
+}
+
+static async Task<int> CountOrderAsync(int dish)
+{
+    var order = new List<int> { dish };
+    order.Add(await LoadDishAsync(dish));
+    return order.Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporaryasync/Program.fs await-helper -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary_async"
+let loadDishAsync (dish: int) = task {
+    do! Task.Yield()
+    return dish
+}
+
+let countOrderAsync (dish: int) = task {
+    let order = ResizeArray<int>()
+    order.Add(dish)
+    let! other = loadDishAsync dish
+    order.Add(other)
+    return order.Count
+}
+```
+
+Pass `CountOrderAsync` to `new Temporary.AsyncHandler(CountOrderAsync)`
+in C# or use `Temporary.AsyncHandler(fun dish -> countOrderAsync dish)`
+in F#. Await `RunAsync(7)` once. The result is **2**. Both functions
+share the request's storage until the outer task finishes.
+
+```text
+RunAsync(7)    open -------------------------------------- close
+CountOrder     [7] ---- wait for helper ---- [7, 7] -> 2
+LoadDish                yield -> return 7
+```
+
+The native SDK checks the call site and the helper body. Use a static
+method or module function in the same assembly returning `Task<int>`
+with one integer argument or no arguments. Await its result directly
+with `await` or `let!`. Saving the task for later, dropping it or
+just taking its awaiter can leave work running when the request ends.
+The checker rejects those patterns, recursive calls and calls it cannot
+inspect. For overlapping work, use the registered children described above.
+
 ## Limits
 
 Async code, channels and timers work wherever fibers do. Fibers need a way to switch stacks,

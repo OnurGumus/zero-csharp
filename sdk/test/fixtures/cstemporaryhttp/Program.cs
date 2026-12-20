@@ -43,6 +43,8 @@ static class Program
 #endif
     }
 
+    static async Task<int> Handle(int id) => await Fetch(id);
+
     static async Task<int> Fetch(int id)
     {
 #if DETACH
@@ -88,7 +90,7 @@ static class Program
     static async Task Main()
     {
         var server = Task.Run(Serve);
-        var handler = new Temporary.AsyncHandler(Fetch);
+        var handler = new Temporary.AsyncHandler(Handle);
         var failure = Catch.Run(() => { _ = handler.RunAsync(0).Result; });
         if (failure is not HttpRequestException || !failure.Message.Contains("404") ||
             handler.Outstanding != 0 || handler.Completed != 1)

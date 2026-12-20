@@ -33,9 +33,14 @@ let fetch (id: int) = task {
     return int response.StatusCode + id
 }
 
+let handle (id: int) = task {
+    let! result = fetch id
+    return result
+}
+
 [<EntryPoint>]
 let main _ =
-    let handler = Temporary.AsyncHandler(fun id -> fetch id)
+    let handler = Temporary.AsyncHandler(fun id -> handle id)
     for i in 1..4 do
         if status client url <> 200 then failwith "GET"
         let result = handler.RunAsync(i).AsTask().Result

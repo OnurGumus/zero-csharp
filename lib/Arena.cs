@@ -96,6 +96,10 @@ public partial struct Arena
         public uint Generation;    // bumped by Reset, to catch marks from before it
         public bool Poison;        // DebugChecks was on when the arena was created
         public bool ThrowOnOutOfMemory;
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        public bool AsyncRequest;
+        public bool FailNextJoinAllocation;
+#endif
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // page protection was on when the arena was created
         public bool PerAllocation; // Overruns or Underruns: one block per allocation
@@ -108,6 +112,9 @@ public partial struct Arena
         public nint Busy;          // under DebugChecks: 0, or the thread an operation runs on (Claim)
         public nuint MaxCapacity;  // 0: no limit
         public nint Name;          // address of the name string, or 0
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        public nint AsyncWork;     // request-local list, cleared before returning to the pool
+#endif
 #if ZERO_DOTNET
         public nint Pinned;        // FromBuffer(byte[]): the GC handle that keeps the array where it is, or 0
         // The GC handles taken for references stored in this arena's memory
@@ -1514,7 +1521,21 @@ public partial struct Arena
     // ObjectAllocator's function: objects are zeroed and 8-byte aligned (a
     // long or double in an object needs it on 32-bit targets).
     static unsafe void* AllocateObject(void* context, nuint size)
-        => new Arena { _state = (State*)context }.Alloc(size, 8, zero: true);
+    {
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        // Test only. Fail the caller's first allocation after a helper suspends.
+        unsafe
+        {
+            // SAFETY: AllocateObjectsHere installed this live arena state.
+            if (TestJoinFailure && ((State*)context)->FailNextJoinAllocation)
+            {
+                ((State*)context)->FailNextJoinAllocation = false;
+                return null;
+            }
+        }
+#endif
+        return new Arena { _state = (State*)context }.Alloc(size, 8, zero: true);
+    }
 
     /// <summary>
     /// From AllocateObjectsHere or OpenObjectScope, for a using block: disposing

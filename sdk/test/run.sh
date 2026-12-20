@@ -4411,8 +4411,37 @@ test_temporary_async() {
                     fail "$name" "$project execution ($level $mode)"; return
                 fi
             done
+            # Fail the first allocation between starting a pending helper
+            # and registering its caller, with and without guard pages.
+            if ! run_in "$dir" "$project-$opt-join" build --no-incremental \
+                -p:Optimize=$opt -p:ZeroOptimizeFor=$level -p:DefineConstants=HELPER_OOM \
+                -p:ZeroGuardPages=$opt -p:ZeroDebugChecks=$opt; then
+                fail "$name" "$project join failure build ($level)"; return
+            fi
+            LOG=$WORK/$project-$opt-join.out
+            if ! run_limited 90 "$LOG" "$program" || grep -qi 'unobserved' "$LOG"; then
+                fail "$name" "$project join failure execution ($level)"; return
+            fi
             if [ "$project" = cstemporaryasync ]; then
+                LOG=$WORK/$project-$opt-alter.log
+                if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
+                    --exec "$dir/EarlyCompletion.fsx" "$dir/obj/Debug/$TFM/$project.dll" \
+                    "$dir/early.dll" "$dir/resume.dll" "$dir/awaiter.dll" "$dir/builder.dll" \
+                    "$dir/factory.dll" "$dir/leaf.dll" > "$LOG" 2>&1; then
+                    fail "$name" "altering state machine with Optimize=$opt"; return
+                fi
                 local reason
+                for case in early resume awaiter builder factory leaf; do
+                    reason="Suspended without a direct await"
+                    if [ "$case" = factory ]; then reason="nonstandard async method builder"; fi
+                    if [ "$case" = leaf ]; then reason="wait that does not return straight"; fi
+                    LOG=$WORK/$project-$opt-$case.log
+                    if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+                        "$dir/$case.dll" > "$LOG" 2>&1 ||
+                        ! grep -q "ZERO036: .*$reason" "$LOG"; then
+                        fail "$name" "missed altered $case path with Optimize=$opt"; return
+                    fi
+                done
                 for case in MACHINE_CTOR MACHINE_STEP; do
                     reason="state machine constructor"
                     if [ "$case" = MACHINE_STEP ]; then reason="IAsyncStateMachine.MoveNext"; fi
@@ -4423,7 +4452,8 @@ test_temporary_async() {
                     fi
                 done
             fi
-            for case in LEAK DETACH OPAQUE IGNORE REGISTER FIBER THREAD; do
+            for case in LEAK DETACH OPAQUE IGNORE REGISTER FIBER THREAD \
+                HELPER_LEAK HELPER_DETACH HELPER_DROP HELPER_AWAITER HELPER_LATER HELPER_CYCLE; do
                 if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
                     -p:Optimize=$opt -p:DefineConstants="$case" ||
                     ! grep -Eq 'ZERO03[56]:' "$LOG"; then
