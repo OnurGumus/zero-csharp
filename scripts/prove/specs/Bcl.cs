@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 static class BclSpecs
 {
@@ -21,5 +22,25 @@ static class BclSpecs
         if (expected >= count) return first == -1;
         return first == expected && first > index && first < count &&
             first + Math.Min(4, count - first) <= count;
+    }
+
+    [Prove, NoAlloc]
+    static bool BigIntegerShiftPair(uint low, uint high, int bits)
+    {
+        Prove.Assume(bits > 0 && bits < 32);
+        ulong pair = ((ulong)high << 32) | low;
+        return NumberBounds.ShiftPair(low, high, bits) == (uint)(pair >> bits);
+    }
+
+    [Prove, NoAlloc]
+    static bool IntegerConversionBounds(long value, long min, ulong max)
+    {
+        // A built-in integer destination is either unsigned or signed.
+        Prove.Assume(min == 0 || (min < 0 && max <= long.MaxValue));
+        ulong result = NumberBounds.Saturate(value, min, max);
+        bool fits = value >= min && (value < 0 || (ulong)value <= max);
+        if (fits) return result == unchecked((ulong)value);
+        return result != unchecked((ulong)value) &&
+            result == (value < 0 ? unchecked((ulong)min) : max);
     }
 }

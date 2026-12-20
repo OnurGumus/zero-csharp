@@ -4,6 +4,8 @@ global using System.Collections.Generic;
 global using System.IO;
 global using System.Numerics;
 global using System.Text;
+using ConvertNumber = ZeroTest.NumberConversion;
+using Conversion = ZeroTest.Conversion;
 using ZeroInt = ZeroTest.BigInteger;
 
 int iterations = args.Length > 0 ? int.Parse(args[0]) : 1000;
@@ -53,6 +55,80 @@ foreach (string path in new[] { "a b", "one/two", "a\\b", "aλ", "/%2e/x", "/%2F
     Check(expected.Uri.AbsoluteUri == actual.Uri.AbsoluteUri, "URI builder " + path);
 }
 
+void Compare<T>(Func<T> reference, Func<T> actual, string label)
+{
+    T expected;
+    try { expected = reference(); }
+    catch (OverflowException)
+    {
+        try { actual(); }
+        catch (OverflowException) { Check(true, label); return; }
+        throw new Exception(label + " expected OverflowException");
+    }
+    T got = actual();
+    Check(EqualityComparer<T>.Default.Equals(expected, got), $"{label} expected {expected}, got {got}");
+}
+
+void CheckConversions<T>(T v) where T : INumberBase<T>
+{
+    Compare(() => byte.CreateChecked(v),
+        () => (byte)ConvertNumber.Integer(v, 0, 255, Conversion.Checked), "checked byte");
+    Compare(() => short.CreateSaturating(v),
+        () => (short)ConvertNumber.Integer(v, short.MinValue, (ulong)short.MaxValue, Conversion.Saturating), "saturated short");
+    Compare(() => uint.CreateTruncating(v),
+        () => (uint)ConvertNumber.Integer(v, 0, uint.MaxValue, Conversion.Truncating), "truncated uint");
+    Compare(() => long.CreateChecked(v),
+        () => (long)ConvertNumber.Integer(v, long.MinValue, long.MaxValue, Conversion.Checked), "checked long");
+    Compare(() => ulong.CreateSaturating(v),
+        () => ConvertNumber.Integer(v, 0, ulong.MaxValue, Conversion.Saturating), "saturated ulong");
+    Compare(() => decimal.CreateSaturating(v),
+        () => ConvertNumber.DecimalValue(v, Conversion.Saturating), "saturated decimal");
+    Compare(() => BigInteger.CreateChecked(v).ToString(),
+        () => ZeroInt.CreateChecked(v).ToString(), "checked BigInteger");
+    Compare(() => BigInteger.CreateTruncating(v).ToString(),
+        () => ZeroInt.CreateTruncating(v).ToString(), "truncated BigInteger");
+    Compare(() => float.CreateChecked(v), () => ConvertNumber.Single(v), "single");
+    Compare(() => double.CreateChecked(v), () => ConvertNumber.Double(v), "double");
+}
+
+CheckConversions(sbyte.MinValue);
+CheckConversions(byte.MaxValue);
+CheckConversions(short.MinValue);
+CheckConversions(ushort.MaxValue);
+CheckConversions(int.MinValue);
+CheckConversions(uint.MaxValue);
+CheckConversions(long.MinValue);
+CheckConversions(ulong.MaxValue);
+CheckConversions(nint.MinValue);
+CheckConversions(nuint.MaxValue);
+CheckConversions(decimal.MaxValue);
+CheckConversions(decimal.MinValue);
+CheckConversions(-1.8m);
+CheckConversions((Half)42.5f);
+CheckConversions(float.MaxValue);
+foreach (double d in new[] { -0.8, 256.9, double.NaN, double.NegativeInfinity, double.PositiveInfinity,
+    double.MaxValue, double.Epsilon, (double)long.MinValue, (double)long.MaxValue, (double)ulong.MaxValue })
+    CheckConversions(d);
+
+void CheckShift(BigInteger value, ZeroInt zero, int count)
+{
+    Check((value << count).ToString() == (zero << count).ToString(), $"left {value} by {count}");
+    Check((value >> count).ToString() == (zero >> count).ToString(), $"right {value} by {count}");
+    Check((value >>> count).ToString() == (zero >>> count).ToString(), $"logical {value} by {count}");
+}
+
+foreach (int power in new[] { 0, 1, 30, 31, 32, 63, 64, 95, 127, 128, 256, 2048 })
+foreach (int delta in new[] { -1, 0, 1 })
+foreach (int sign in new[] { -1, 1 })
+{
+    BigInteger a = ((BigInteger.One << power) + delta) * sign;
+    var x = ZeroInt.Parse(a.ToString());
+    foreach (int count in new[] { -129, -64, -1, 0, 1, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257 })
+        CheckShift(a, x, count);
+    Check((a << int.MinValue).ToString() == (x << int.MinValue).ToString(), "minimum left shift");
+    Check((a >>> int.MaxValue).ToString() == (x >>> int.MaxValue).ToString(), "maximum logical shift");
+}
+
 var heap = new PriorityQueue<int, int>();
 var zeroHeap = new ZeroTest.PriorityQueue<int, int>();
 var set = new SortedSet<int>();
@@ -78,9 +154,27 @@ for (int i = 0; i < iterations; i++)
     if ((i & 1) != 0) b = -b;
     var x = ZeroInt.Parse(a.ToString());
     var y = ZeroInt.Parse(b.ToString());
+    if ((i & 31) == 0)
+    {
+        CheckConversions(BitConverter.Int64BitsToDouble(long.CreateTruncating(a)));
+        CheckConversions((ulong)(a & ulong.MaxValue));
+        Compare(() => decimal.CreateChecked(a), () => x.AsDecimal(Conversion.Checked), "checked decimal");
+        Compare(() => long.CreateChecked(a),
+            () => (long)x.IntegerBits(long.MinValue, long.MaxValue, Conversion.Checked), "BigInteger overflow");
+    }
+    Check(double.CreateChecked(a) == x.AsDouble(), $"BigInteger to double {a}");
+    Check(decimal.CreateSaturating(a) == x.AsDecimal(Conversion.Saturating), "BigInteger to decimal");
+    Check(ulong.CreateTruncating(a) == x.IntegerBits(0, ulong.MaxValue, Conversion.Truncating), "low 64 bits");
+    Check(int.CreateSaturating(a) == (int)x.IntegerBits(int.MinValue, int.MaxValue, Conversion.Saturating),
+        "BigInteger to int");
     Check((a + b).ToString() == (x + y).ToString(), "sum");
     Check((a - b).ToString() == (x - y).ToString(), "difference");
     Check((a * b).ToString() == (x * y).ToString(), "product");
+    Check((a & b).ToString() == (x & y).ToString(), "and");
+    Check((a | b).ToString() == (x | y).ToString(), "or");
+    Check((a ^ b).ToString() == (x ^ y).ToString(), "xor");
+    Check((~a).ToString() == (~x).ToString(), "complement");
+    CheckShift(a, x, i % 769 - 384);
     var q = ZeroInt.DivRem(x, y, out var r);
     Check((a / b).ToString() == q.ToString() && (a % b).ToString() == r.ToString(), "division");
 

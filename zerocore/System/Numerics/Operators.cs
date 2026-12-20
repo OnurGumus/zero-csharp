@@ -2,9 +2,7 @@ using System.Numerics;
 
 namespace System.Numerics
 {
-    // The common arithmetic, comparison and parsing members. Conversion
-    // factories and the floating-point and binary-integer hierarchies are
-    // separate parts of the BCL.
+    // Arithmetic, comparison, parsing and conversions for built-in numbers.
     public interface INumberBase<TSelf> : IEquatable<TSelf>, ISpanParsable<TSelf>,
         IAdditionOperators<TSelf, TSelf, TSelf>, ISubtractionOperators<TSelf, TSelf, TSelf>,
         IMultiplyOperators<TSelf, TSelf, TSelf>, IDivisionOperators<TSelf, TSelf, TSelf>,
@@ -13,6 +11,9 @@ namespace System.Numerics
         IUnaryNegationOperators<TSelf, TSelf>
         where TSelf : INumberBase<TSelf>
     {
+        static abstract TSelf CreateChecked<TOther>(TOther value) where TOther : INumberBase<TOther>;
+        static abstract TSelf CreateSaturating<TOther>(TOther value) where TOther : INumberBase<TOther>;
+        static abstract TSelf CreateTruncating<TOther>(TOther value) where TOther : INumberBase<TOther>;
         static abstract TSelf Zero { get; }
         static abstract TSelf One { get; }
         static abstract int Radix { get; }
@@ -86,6 +87,14 @@ namespace System.Numerics
         static abstract TResult operator >=(TSelf left, TOther right);
     }
 
+    public interface IShiftOperators<TSelf, TOther, TResult>
+        where TSelf : IShiftOperators<TSelf, TOther, TResult>?
+    {
+        static abstract TResult operator <<(TSelf value, TOther shift);
+        static abstract TResult operator >>(TSelf value, TOther shift);
+        static abstract TResult operator >>>(TSelf value, TOther shift);
+    }
+
     public interface IBitwiseOperators<TSelf, TOther, TResult>
         where TSelf : IBitwiseOperators<TSelf, TOther, TResult>?
     {
@@ -114,10 +123,17 @@ namespace System.Numerics
 
 namespace System
 {
-    public partial struct SByte : INumber<sbyte>, IBitwiseOperators<sbyte, sbyte, sbyte>, IMinMaxValue<sbyte>
+    public partial struct SByte : INumber<sbyte>, IBitwiseOperators<sbyte, sbyte, sbyte>,
+        IShiftOperators<sbyte, int, sbyte>, IMinMaxValue<sbyte>
     {
         static sbyte INumberBase<sbyte>.Zero => 0;
         static sbyte INumberBase<sbyte>.One => 1;
+        public static sbyte CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static sbyte CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static sbyte CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<sbyte>.Radix => 2;
         static bool INumberBase<sbyte>.IsZero(sbyte value) => value == 0;
         static bool INumberBase<sbyte>.IsNegative(sbyte value) => value < 0;
@@ -137,6 +153,9 @@ namespace System
         static bool IComparisonOperators<sbyte, sbyte, bool>.operator >(sbyte a, sbyte b) => a > b;
         static bool IComparisonOperators<sbyte, sbyte, bool>.operator <=(sbyte a, sbyte b) => a <= b;
         static bool IComparisonOperators<sbyte, sbyte, bool>.operator >=(sbyte a, sbyte b) => a >= b;
+        static sbyte IShiftOperators<sbyte, int, sbyte>.operator <<(sbyte value, int shift) => unchecked((sbyte)(value << (shift & 7)));
+        static sbyte IShiftOperators<sbyte, int, sbyte>.operator >>(sbyte value, int shift) => unchecked((sbyte)(value >> (shift & 7)));
+        static sbyte IShiftOperators<sbyte, int, sbyte>.operator >>>(sbyte value, int shift) => unchecked((sbyte)((byte)value >>> (shift & 7)));
         static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator &(sbyte a, sbyte b) => unchecked((sbyte)(a & b));
         static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator |(sbyte a, sbyte b) => unchecked((sbyte)(a | b));
         static sbyte IBitwiseOperators<sbyte, sbyte, sbyte>.operator ^(sbyte a, sbyte b) => unchecked((sbyte)(a ^ b));
@@ -147,10 +166,17 @@ namespace System
         static sbyte IMinMaxValue<sbyte>.MaxValue => MaxValue;
     }
 
-    public partial struct Byte : INumber<byte>, IBitwiseOperators<byte, byte, byte>, IMinMaxValue<byte>
+    public partial struct Byte : INumber<byte>, IBitwiseOperators<byte, byte, byte>,
+        IShiftOperators<byte, int, byte>, IMinMaxValue<byte>
     {
         static byte INumberBase<byte>.Zero => 0;
         static byte INumberBase<byte>.One => 1;
+        public static byte CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((byte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static byte CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((byte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static byte CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((byte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<byte>.Radix => 2;
         static bool INumberBase<byte>.IsZero(byte value) => value == 0;
         static bool INumberBase<byte>.IsNegative(byte value) => false;
@@ -171,6 +197,9 @@ namespace System
         static bool IComparisonOperators<byte, byte, bool>.operator >(byte a, byte b) => a > b;
         static bool IComparisonOperators<byte, byte, bool>.operator <=(byte a, byte b) => a <= b;
         static bool IComparisonOperators<byte, byte, bool>.operator >=(byte a, byte b) => a >= b;
+        static byte IShiftOperators<byte, int, byte>.operator <<(byte value, int shift) => unchecked((byte)(value << (shift & 7)));
+        static byte IShiftOperators<byte, int, byte>.operator >>(byte value, int shift) => unchecked((byte)(value >> (shift & 7)));
+        static byte IShiftOperators<byte, int, byte>.operator >>>(byte value, int shift) => unchecked((byte)(value >>> (shift & 7)));
         static byte IBitwiseOperators<byte, byte, byte>.operator &(byte a, byte b) => unchecked((byte)(a & b));
         static byte IBitwiseOperators<byte, byte, byte>.operator |(byte a, byte b) => unchecked((byte)(a | b));
         static byte IBitwiseOperators<byte, byte, byte>.operator ^(byte a, byte b) => unchecked((byte)(a ^ b));
@@ -181,10 +210,17 @@ namespace System
         static byte IMinMaxValue<byte>.MaxValue => MaxValue;
     }
 
-    public partial struct Int16 : INumber<short>, IBitwiseOperators<short, short, short>, IMinMaxValue<short>
+    public partial struct Int16 : INumber<short>, IBitwiseOperators<short, short, short>,
+        IShiftOperators<short, int, short>, IMinMaxValue<short>
     {
         static short INumberBase<short>.Zero => 0;
         static short INumberBase<short>.One => 1;
+        public static short CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static short CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static short CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<short>.Radix => 2;
         static bool INumberBase<short>.IsZero(short value) => value == 0;
         static bool INumberBase<short>.IsNegative(short value) => value < 0;
@@ -204,6 +240,9 @@ namespace System
         static bool IComparisonOperators<short, short, bool>.operator >(short a, short b) => a > b;
         static bool IComparisonOperators<short, short, bool>.operator <=(short a, short b) => a <= b;
         static bool IComparisonOperators<short, short, bool>.operator >=(short a, short b) => a >= b;
+        static short IShiftOperators<short, int, short>.operator <<(short value, int shift) => unchecked((short)(value << (shift & 15)));
+        static short IShiftOperators<short, int, short>.operator >>(short value, int shift) => unchecked((short)(value >> (shift & 15)));
+        static short IShiftOperators<short, int, short>.operator >>>(short value, int shift) => unchecked((short)((ushort)value >>> (shift & 15)));
         static short IBitwiseOperators<short, short, short>.operator &(short a, short b) => unchecked((short)(a & b));
         static short IBitwiseOperators<short, short, short>.operator |(short a, short b) => unchecked((short)(a | b));
         static short IBitwiseOperators<short, short, short>.operator ^(short a, short b) => unchecked((short)(a ^ b));
@@ -214,10 +253,17 @@ namespace System
         static short IMinMaxValue<short>.MaxValue => MaxValue;
     }
 
-    public partial struct UInt16 : INumber<ushort>, IBitwiseOperators<ushort, ushort, ushort>, IMinMaxValue<ushort>
+    public partial struct UInt16 : INumber<ushort>, IBitwiseOperators<ushort, ushort, ushort>,
+        IShiftOperators<ushort, int, ushort>, IMinMaxValue<ushort>
     {
         static ushort INumberBase<ushort>.Zero => 0;
         static ushort INumberBase<ushort>.One => 1;
+        public static ushort CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((ushort)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static ushort CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((ushort)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static ushort CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((ushort)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<ushort>.Radix => 2;
         static bool INumberBase<ushort>.IsZero(ushort value) => value == 0;
         static bool INumberBase<ushort>.IsNegative(ushort value) => false;
@@ -238,6 +284,9 @@ namespace System
         static bool IComparisonOperators<ushort, ushort, bool>.operator >(ushort a, ushort b) => a > b;
         static bool IComparisonOperators<ushort, ushort, bool>.operator <=(ushort a, ushort b) => a <= b;
         static bool IComparisonOperators<ushort, ushort, bool>.operator >=(ushort a, ushort b) => a >= b;
+        static ushort IShiftOperators<ushort, int, ushort>.operator <<(ushort value, int shift) => unchecked((ushort)(value << (shift & 15)));
+        static ushort IShiftOperators<ushort, int, ushort>.operator >>(ushort value, int shift) => unchecked((ushort)(value >> (shift & 15)));
+        static ushort IShiftOperators<ushort, int, ushort>.operator >>>(ushort value, int shift) => unchecked((ushort)(value >>> (shift & 15)));
         static ushort IBitwiseOperators<ushort, ushort, ushort>.operator &(ushort a, ushort b) => unchecked((ushort)(a & b));
         static ushort IBitwiseOperators<ushort, ushort, ushort>.operator |(ushort a, ushort b) => unchecked((ushort)(a | b));
         static ushort IBitwiseOperators<ushort, ushort, ushort>.operator ^(ushort a, ushort b) => unchecked((ushort)(a ^ b));
@@ -248,10 +297,17 @@ namespace System
         static ushort IMinMaxValue<ushort>.MaxValue => MaxValue;
     }
 
-    public partial struct Int32 : INumber<int>, IBitwiseOperators<int, int, int>, IMinMaxValue<int>
+    public partial struct Int32 : INumber<int>, IBitwiseOperators<int, int, int>,
+        IShiftOperators<int, int, int>, IMinMaxValue<int>
     {
         static int INumberBase<int>.Zero => 0;
         static int INumberBase<int>.One => 1;
+        public static int CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static int CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static int CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<int>.Radix => 2;
         static bool INumberBase<int>.IsZero(int value) => value == 0;
         static bool INumberBase<int>.IsNegative(int value) => value < 0;
@@ -271,6 +327,9 @@ namespace System
         static bool IComparisonOperators<int, int, bool>.operator >(int a, int b) => a > b;
         static bool IComparisonOperators<int, int, bool>.operator <=(int a, int b) => a <= b;
         static bool IComparisonOperators<int, int, bool>.operator >=(int a, int b) => a >= b;
+        static int IShiftOperators<int, int, int>.operator <<(int value, int shift) => value << shift;
+        static int IShiftOperators<int, int, int>.operator >>(int value, int shift) => value >> shift;
+        static int IShiftOperators<int, int, int>.operator >>>(int value, int shift) => value >>> shift;
         static int IBitwiseOperators<int, int, int>.operator &(int a, int b) => a & b;
         static int IBitwiseOperators<int, int, int>.operator |(int a, int b) => a | b;
         static int IBitwiseOperators<int, int, int>.operator ^(int a, int b) => a ^ b;
@@ -281,10 +340,17 @@ namespace System
         static int IMinMaxValue<int>.MaxValue => MaxValue;
     }
 
-    public partial struct UInt32 : INumber<uint>, IBitwiseOperators<uint, uint, uint>, IMinMaxValue<uint>
+    public partial struct UInt32 : INumber<uint>, IBitwiseOperators<uint, uint, uint>,
+        IShiftOperators<uint, int, uint>, IMinMaxValue<uint>
     {
         static uint INumberBase<uint>.Zero => 0;
         static uint INumberBase<uint>.One => 1;
+        public static uint CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((uint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static uint CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((uint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static uint CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((uint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<uint>.Radix => 2;
         static bool INumberBase<uint>.IsZero(uint value) => value == 0;
         static bool INumberBase<uint>.IsNegative(uint value) => false;
@@ -305,6 +371,9 @@ namespace System
         static bool IComparisonOperators<uint, uint, bool>.operator >(uint a, uint b) => a > b;
         static bool IComparisonOperators<uint, uint, bool>.operator <=(uint a, uint b) => a <= b;
         static bool IComparisonOperators<uint, uint, bool>.operator >=(uint a, uint b) => a >= b;
+        static uint IShiftOperators<uint, int, uint>.operator <<(uint value, int shift) => value << shift;
+        static uint IShiftOperators<uint, int, uint>.operator >>(uint value, int shift) => value >> shift;
+        static uint IShiftOperators<uint, int, uint>.operator >>>(uint value, int shift) => value >>> shift;
         static uint IBitwiseOperators<uint, uint, uint>.operator &(uint a, uint b) => a & b;
         static uint IBitwiseOperators<uint, uint, uint>.operator |(uint a, uint b) => a | b;
         static uint IBitwiseOperators<uint, uint, uint>.operator ^(uint a, uint b) => a ^ b;
@@ -315,10 +384,17 @@ namespace System
         static uint IMinMaxValue<uint>.MaxValue => MaxValue;
     }
 
-    public partial struct Int64 : INumber<long>, IBitwiseOperators<long, long, long>, IMinMaxValue<long>
+    public partial struct Int64 : INumber<long>, IBitwiseOperators<long, long, long>,
+        IShiftOperators<long, int, long>, IMinMaxValue<long>
     {
         static long INumberBase<long>.Zero => 0;
         static long INumberBase<long>.One => 1;
+        public static long CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static long CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static long CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<long>.Radix => 2;
         static bool INumberBase<long>.IsZero(long value) => value == 0;
         static bool INumberBase<long>.IsNegative(long value) => value < 0;
@@ -338,6 +414,9 @@ namespace System
         static bool IComparisonOperators<long, long, bool>.operator >(long a, long b) => a > b;
         static bool IComparisonOperators<long, long, bool>.operator <=(long a, long b) => a <= b;
         static bool IComparisonOperators<long, long, bool>.operator >=(long a, long b) => a >= b;
+        static long IShiftOperators<long, int, long>.operator <<(long value, int shift) => value << shift;
+        static long IShiftOperators<long, int, long>.operator >>(long value, int shift) => value >> shift;
+        static long IShiftOperators<long, int, long>.operator >>>(long value, int shift) => value >>> shift;
         static long IBitwiseOperators<long, long, long>.operator &(long a, long b) => a & b;
         static long IBitwiseOperators<long, long, long>.operator |(long a, long b) => a | b;
         static long IBitwiseOperators<long, long, long>.operator ^(long a, long b) => a ^ b;
@@ -348,10 +427,17 @@ namespace System
         static long IMinMaxValue<long>.MaxValue => MaxValue;
     }
 
-    public partial struct UInt64 : INumber<ulong>, IBitwiseOperators<ulong, ulong, ulong>, IMinMaxValue<ulong>
+    public partial struct UInt64 : INumber<ulong>, IBitwiseOperators<ulong, ulong, ulong>,
+        IShiftOperators<ulong, int, ulong>, IMinMaxValue<ulong>
     {
         static ulong INumberBase<ulong>.Zero => 0;
         static ulong INumberBase<ulong>.One => 1;
+        public static ulong CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((ulong)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static ulong CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((ulong)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static ulong CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((ulong)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<ulong>.Radix => 2;
         static bool INumberBase<ulong>.IsZero(ulong value) => value == 0;
         static bool INumberBase<ulong>.IsNegative(ulong value) => false;
@@ -372,6 +458,9 @@ namespace System
         static bool IComparisonOperators<ulong, ulong, bool>.operator >(ulong a, ulong b) => a > b;
         static bool IComparisonOperators<ulong, ulong, bool>.operator <=(ulong a, ulong b) => a <= b;
         static bool IComparisonOperators<ulong, ulong, bool>.operator >=(ulong a, ulong b) => a >= b;
+        static ulong IShiftOperators<ulong, int, ulong>.operator <<(ulong value, int shift) => value << shift;
+        static ulong IShiftOperators<ulong, int, ulong>.operator >>(ulong value, int shift) => value >> shift;
+        static ulong IShiftOperators<ulong, int, ulong>.operator >>>(ulong value, int shift) => value >>> shift;
         static ulong IBitwiseOperators<ulong, ulong, ulong>.operator &(ulong a, ulong b) => a & b;
         static ulong IBitwiseOperators<ulong, ulong, ulong>.operator |(ulong a, ulong b) => a | b;
         static ulong IBitwiseOperators<ulong, ulong, ulong>.operator ^(ulong a, ulong b) => a ^ b;
@@ -382,10 +471,17 @@ namespace System
         static ulong IMinMaxValue<ulong>.MaxValue => MaxValue;
     }
 
-    public partial struct IntPtr : INumber<nint>, IBitwiseOperators<nint, nint, nint>, IMinMaxValue<nint>
+    public partial struct IntPtr : INumber<nint>, IBitwiseOperators<nint, nint, nint>,
+        IShiftOperators<nint, int, nint>, IMinMaxValue<nint>
     {
         static nint INumberBase<nint>.Zero => 0;
         static nint INumberBase<nint>.One => 1;
+        public static nint CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Checked));
+        public static nint CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Saturating));
+        public static nint CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<nint>.Radix => 2;
         static bool INumberBase<nint>.IsZero(nint value) => value == 0;
         static bool INumberBase<nint>.IsNegative(nint value) => value < 0;
@@ -403,6 +499,9 @@ namespace System
         static bool IComparisonOperators<nint, nint, bool>.operator >(nint a, nint b) => a > b;
         static bool IComparisonOperators<nint, nint, bool>.operator <=(nint a, nint b) => a <= b;
         static bool IComparisonOperators<nint, nint, bool>.operator >=(nint a, nint b) => a >= b;
+        static nint IShiftOperators<nint, int, nint>.operator <<(nint value, int shift) => value << shift;
+        static nint IShiftOperators<nint, int, nint>.operator >>(nint value, int shift) => value >> shift;
+        static nint IShiftOperators<nint, int, nint>.operator >>>(nint value, int shift) => value >>> shift;
         static nint IBitwiseOperators<nint, nint, nint>.operator &(nint a, nint b) => a & b;
         static nint IBitwiseOperators<nint, nint, nint>.operator |(nint a, nint b) => a | b;
         static nint IBitwiseOperators<nint, nint, nint>.operator ^(nint a, nint b) => a ^ b;
@@ -413,10 +512,17 @@ namespace System
         static nint IMinMaxValue<nint>.MaxValue => MaxValue;
     }
 
-    public partial struct UIntPtr : INumber<nuint>, IBitwiseOperators<nuint, nuint, nuint>, IMinMaxValue<nuint>
+    public partial struct UIntPtr : INumber<nuint>, IBitwiseOperators<nuint, nuint, nuint>,
+        IShiftOperators<nuint, int, nuint>, IMinMaxValue<nuint>
     {
         static nuint INumberBase<nuint>.Zero => 0;
         static nuint INumberBase<nuint>.One => 1;
+        public static nuint CreateChecked<T>(T value) where T : INumberBase<T> =>
+            unchecked((nuint)NumberConversion.Integer(value, 0, (ulong)~(nuint)0, Conversion.Checked));
+        public static nuint CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            unchecked((nuint)NumberConversion.Integer(value, 0, (ulong)~(nuint)0, Conversion.Saturating));
+        public static nuint CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            unchecked((nuint)NumberConversion.Integer(value, 0, (ulong)~(nuint)0, Conversion.Truncating));
         static int INumberBase<nuint>.Radix => 2;
         static bool INumberBase<nuint>.IsZero(nuint value) => value == 0;
         static bool INumberBase<nuint>.IsNegative(nuint value) => false;
@@ -437,6 +543,9 @@ namespace System
         static bool IComparisonOperators<nuint, nuint, bool>.operator >(nuint a, nuint b) => a > b;
         static bool IComparisonOperators<nuint, nuint, bool>.operator <=(nuint a, nuint b) => a <= b;
         static bool IComparisonOperators<nuint, nuint, bool>.operator >=(nuint a, nuint b) => a >= b;
+        static nuint IShiftOperators<nuint, int, nuint>.operator <<(nuint value, int shift) => value << shift;
+        static nuint IShiftOperators<nuint, int, nuint>.operator >>(nuint value, int shift) => value >> shift;
+        static nuint IShiftOperators<nuint, int, nuint>.operator >>>(nuint value, int shift) => value >>> shift;
         static nuint IBitwiseOperators<nuint, nuint, nuint>.operator &(nuint a, nuint b) => a & b;
         static nuint IBitwiseOperators<nuint, nuint, nuint>.operator |(nuint a, nuint b) => a | b;
         static nuint IBitwiseOperators<nuint, nuint, nuint>.operator ^(nuint a, nuint b) => a ^ b;
@@ -451,6 +560,12 @@ namespace System
     {
         static float INumberBase<float>.Zero => 0;
         static float INumberBase<float>.One => 1;
+        public static float CreateChecked<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.Single(value);
+        public static float CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.Single(value);
+        public static float CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.Single(value);
         static int INumberBase<float>.Radix => 2;
         static bool INumberBase<float>.IsZero(float value) => value == 0;
         static float INumberBase<float>.Abs(float value) => Math.Abs(value);
@@ -480,6 +595,12 @@ namespace System
     {
         static double INumberBase<double>.Zero => 0;
         static double INumberBase<double>.One => 1;
+        public static double CreateChecked<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.Double(value);
+        public static double CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.Double(value);
+        public static double CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.Double(value);
         static int INumberBase<double>.Radix => 2;
         static bool INumberBase<double>.IsZero(double value) => value == 0;
         static double INumberBase<double>.Abs(double value) => Math.Abs(value);
@@ -509,6 +630,12 @@ namespace System
     {
         static decimal INumberBase<decimal>.Zero => 0;
         static decimal INumberBase<decimal>.One => 1;
+        public static decimal CreateChecked<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.DecimalValue(value, Conversion.Checked);
+        public static decimal CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.DecimalValue(value, Conversion.Saturating);
+        public static decimal CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            NumberConversion.DecimalValue(value, Conversion.Truncating);
         static int INumberBase<decimal>.Radix => 10;
         static bool INumberBase<decimal>.IsZero(decimal value) => value == 0;
         static decimal IAdditiveIdentity<decimal, decimal>.AdditiveIdentity => 0;
@@ -519,6 +646,12 @@ namespace System
 
     public partial struct Half : INumber<Half>, IMinMaxValue<Half>
     {
+        public static Half CreateChecked<T>(T value) where T : INumberBase<T> =>
+            (Half)NumberConversion.Double(value);
+        public static Half CreateSaturating<T>(T value) where T : INumberBase<T> =>
+            (Half)NumberConversion.Double(value);
+        public static Half CreateTruncating<T>(T value) where T : INumberBase<T> =>
+            (Half)NumberConversion.Double(value);
         static int INumberBase<Half>.Radix => 2;
         static bool INumberBase<Half>.IsZero(Half value) => value == Zero;
         static Half IAdditiveIdentity<Half, Half>.AdditiveIdentity => Zero;

@@ -5,6 +5,12 @@ namespace LargeIntegersSample;
 
 public static class Program
 {
+    static T Logical<T>(T value, int count) where T : IShiftOperators<T, int, T>
+        => value >>> count;
+
+    static T Mask<T>(T value, T mask) where T : IBitwiseOperators<T, T, T>
+        => value & ~mask;
+
     public static int Main()
     {
         var n = BigInteger.Parse("123456789012345678901234567890");
@@ -31,6 +37,26 @@ public static class Program
         if (!valid) return 6;
         if (!BigInteger.TryParse(" \t-42 \0\0", out var parsed) || parsed != -42 ||
             BigInteger.TryParse("\u00a01", out _) || BigInteger.TryParse("123\0 ", out _)) return 7;
+        var high = BigInteger.One << 130;
+        var low = BigInteger.One << 65;
+        const string combined = "1361129467683753853890391917874491949056";
+        if ((high ^ low).ToString() != combined ||
+            (high | low) != high + low || Mask(-low, high) != -low - high)
+            return 8;
+        if (~n != -n - 1 || ((-high - 1) >> 130) != -2 ||
+            (high << -65) != low || (low >> -65) != high) return 9;
+        int width = IntPtr.Size * 8;
+        var top = BigInteger.One << (width - 1);
+        if (Logical(BigInteger.MinusOne, 1) != top - 1 ||
+            Logical(BigInteger.MinusOne, width) != -1 ||
+            Logical((sbyte)-1, 9) != 127 || Logical((short)-1, 16) != -1)
+            return 10;
+        if (byte.CreateTruncating(-high - 1) != 255 ||
+            long.CreateSaturating(high) != long.MaxValue ||
+            BigInteger.CreateChecked(-12.75) != -12) return 11;
+        if (decimal.CreateChecked(BigInteger.CreateChecked(decimal.MaxValue)) !=
+            decimal.MaxValue || double.CreateChecked(high) != Math.Pow(2, 130))
+            return 12;
         Console.WriteLine("PASS large integers");
         return 0;
     }

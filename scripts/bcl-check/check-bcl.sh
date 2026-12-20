@@ -8,7 +8,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$here/Program.cs" "$work/"
 sources=(
-    zerocore/System/Numerics/BigInteger.cs
+    zerocore/System/Numerics/BigInteger{,.Bits,.Conversions}.cs
+    zerocore/System/Numerics/{NumberConversion,NumberBounds}.cs
     zerocore/System/Text/Incremental.cs
     zerocore/System/Collections/Generic/{PriorityQueue,Ordered,LinkedList}.cs
     zerocore/System/{CollectionBounds,Uri,ArraySegment,Buffers/SearchValues}.cs
@@ -19,8 +20,8 @@ sources=(
 for source in "${sources[@]}"; do
     sed -E '
         s/^namespace System[.A-Za-z]*;/namespace ZeroTest;/
-        /^public readonly struct BigInteger :/s/: INumber<BigInteger>/: IComparable<BigInteger>, IEquatable<BigInteger>/
-        /static .* I(NumberBase|AdditiveIdentity|MultiplicativeIdentity)</d
+        /^public readonly partial struct BigInteger :/s/: INumber<BigInteger>/: IComparable<BigInteger>, IEquatable<BigInteger>/
+        /static [^ ]+ I(NumberBase|AdditiveIdentity|MultiplicativeIdentity)</d
         s/Number.AsSpan\(([a-z]+)\)/\1.AsSpan()/g
         /\[ScopeSafe|_home|void IHasCollectionHome/d
         s/[:,] IHasCollectionHome$//

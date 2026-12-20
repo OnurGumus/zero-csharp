@@ -22,6 +22,7 @@
     <Compile Include="../../../lib/InboxState.cs" Link="InboxState.cs" />
     <Compile Include="List.cs" />
     <Compile Include="Bcl.cs" />
+    <Compile Include="../../../zerocore/System/Numerics/NumberBounds.cs" Link="NumberBounds.cs" />
     <Compile Include="../../../zerocore/System/CollectionBounds.cs" Link="CollectionBounds.cs" />
     <Compile Include="../../../lib/SeqCount.cs" Link="SeqCount.cs" />
     <Compile Include="../../../lib/ListStorage.cs" Link="ListStorage.cs" />

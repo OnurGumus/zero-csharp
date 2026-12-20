@@ -3,7 +3,7 @@ using System.Globalization;
 namespace System.Numerics;
 
 /// <summary>Signed arbitrary-precision integers, in little-endian groups of nine decimal digits.</summary>
-public readonly struct BigInteger : INumber<BigInteger>
+public readonly partial struct BigInteger : INumber<BigInteger>
 {
     static int INumberBase<BigInteger>.Radix => 2;
     static bool INumberBase<BigInteger>.IsZero(BigInteger value) => value.IsZero;
