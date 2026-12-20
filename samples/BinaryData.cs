@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Text;
 
@@ -38,8 +39,38 @@ public static class Program
             !Characters(Encoding.BigEndianUnicode) || !Characters(Encoding.UTF32)) return 7;
         if (!CharacterErrors()) return 8;
         if (!ShortReads()) return 9;
+        if (!LongStrings()) return 10;
         Console.WriteLine("PASS binary and incremental text");
         return 0;
+    }
+
+    static bool LongStrings()
+    {
+        // A 7-bit length of 257 takes the pooled path in Zero.
+        var bytes = new byte[259];
+        bytes[0] = 0x81;
+        bytes[1] = 2;
+        bytes[2] = 0xff;
+        using var stream = new MemoryStream(bytes);
+        using var reader = new BinaryReader(stream, new UTF8Encoding(false, true));
+        using var shortReader = new BinaryReader(new OneByteStream([0x81, 2, 1]));
+#if !ZERO_DOTNET
+        // Zero rents the first free slot. The host pool makes no such promise.
+        var pool = ArrayPool<byte>.Shared;
+        byte[] first = pool.Rent(257);
+        pool.Return(first);
+#endif
+        if (Catch.Run(() => reader.ReadString()) is not DecoderFallbackException ||
+            Catch.Run(() => shortReader.ReadString()) is not EndOfStreamException) return false;
+        bytes[2] = (byte)'a';
+        stream.Position = 0;
+        string text = reader.ReadString();
+#if !ZERO_DOTNET
+        byte[] next = pool.Rent(257);
+        pool.Return(next);
+        if (!ReferenceEquals(first, next)) return false;
+#endif
+        return text.Length == 257 && text[0] == 'a';
     }
 
     static bool Characters(Encoding encoding)

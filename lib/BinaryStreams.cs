@@ -436,12 +436,26 @@ public class BinaryReader : IDisposable
             return _encoding.GetString(bytes);
         }
         if (Input.CanSeek && length > Input.Length - Input.Position) throw new EndOfStreamException();
-        byte[] rented = ArrayPool<byte>.Shared.Rent(length);
-        try
+        // Native throws skip finally. Keep the loan outside the recovery
+        // boundary so a short read or a failed decode also releases it.
+        var pool = ArrayPool<byte>.Shared;
+        var state = new StringRead { Reader = this, Buffer = pool.Rent(length), Length = length };
+        Exception? error = Catch.Run(ref state, StringRead.Decode);
+        pool.Return(state.Buffer);
+        if (error != null) throw error;
+        return state.Text!;
+    }
+
+    private struct StringRead
+    {
+        internal BinaryReader Reader;
+        internal byte[] Buffer;
+        internal int Length;
+        internal string? Text;
+        internal static readonly CatchAction<StringRead> Decode = static (ref StringRead state) =>
         {
-            Input.ReadExactly(rented, 0, length);
-            return _encoding.GetString(rented, 0, length);
-        }
-        finally { ArrayPool<byte>.Shared.Return(rented); }
+            state.Reader.Input.ReadExactly(state.Buffer, 0, state.Length);
+            state.Text = state.Reader._encoding.GetString(state.Buffer, 0, state.Length);
+        };
     }
 }
