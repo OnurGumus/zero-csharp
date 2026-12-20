@@ -93,9 +93,18 @@ public readonly struct WebSocketManager
         response.StatusCode = 101;
         response.HasStarted = true;
         var stream = response.Connection.Stream;
-        stream.Socket.NoDelay = true;
-        stream.Write(headers);
-        if (stream.Error != SocketError.Success) throw new IOException("WebSocket upgrade failed.");
+        // A reset can fail TCP_NODELAY before Write reports an error.
+        // The HTTP watch has ended and the WebSocket reader has not started.
+        var error = Catch.Run(() =>
+        {
+            stream.Socket.NoDelay = true;
+            stream.Write(headers);
+        });
+        if (error != null || stream.Error != SocketError.Success)
+        {
+            _context.Disconnected();
+            throw error ?? new IOException("WebSocket upgrade failed.");
+        }
         response.Connection.Upgrade = socket;
         socket.Start(stream, stream, response.Connection.Input, response.Connection, keepAliveMilliseconds);
         if (response.Connection.Stopping) response.Connection.Upgrade.Stop();

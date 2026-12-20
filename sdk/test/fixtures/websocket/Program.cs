@@ -315,6 +315,32 @@ static class Program
         Check(socket.CloseStatusDescription == "bye", "client close");
     }
 
+    static async Task FailedUpgrade()
+    {
+        using var app = WebApplication.Create();
+        using var peer = new TcpClient();
+        var result = new TaskCompletionSource<bool>();
+        app.MapGet("/ws", ctx =>
+        {
+            var aborted = ctx.RequestAborted;
+            // Reset on this fiber so the HTTP watcher cannot run before
+            // AcceptWebSocketAsync cancels it to take over the socket.
+            peer.Close();
+            var error = Catch.Run(() => ctx.WebSockets.AcceptWebSocketAsync());
+            result.SetResult((error is System.IO.IOException or SocketException) &&
+                aborted.IsCancellationRequested);
+            return Results.Ok();
+        });
+        var running = app.RunAsync(0);
+        peer.Connect("127.0.0.1", app.Port);
+        peer.Client.LingerState = new LingerOption(true, 0);
+        peer.GetStream().Write(Encoding.ASCII.GetBytes(Request));
+        using var timeout = new CancellationTokenSource(5000);
+        Check(await result.Task.WaitAsync(timeout.Token), "failed upgrade must cancel RequestAborted");
+        app.Stop();
+        await running;
+    }
+
     static async Task Main(string[] args)
     {
         using var app = WebApplication.Create();
@@ -462,6 +488,7 @@ static class Program
             app.Run(int.Parse(args[0]));
             return;
         }
+        await FailedUpgrade();
         app.MaxConcurrentRequests = 80;
         var running = app.RunAsync(0);
         await Client("ws://127.0.0.1:" + app.Port + "/ws?q=a%20b");
