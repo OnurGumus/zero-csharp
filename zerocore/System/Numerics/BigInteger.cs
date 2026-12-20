@@ -88,6 +88,16 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
     public static bool operator >(BigInteger a, BigInteger b) => a.CompareTo(b) > 0;
     public static bool operator <=(BigInteger a, BigInteger b) => a.CompareTo(b) <= 0;
     public static bool operator >=(BigInteger a, BigInteger b) => a.CompareTo(b) >= 0;
+    public static BigInteger MaxMagnitude(BigInteger x, BigInteger y)
+    {
+        int order = Magnitude(x, y);
+        return order == 0 ? (x.Sign < 0 ? y : x) : order > 0 ? x : y;
+    }
+    public static BigInteger MinMagnitude(BigInteger x, BigInteger y)
+    {
+        int order = Magnitude(x, y);
+        return order == 0 ? (x.Sign < 0 ? x : y) : order < 0 ? x : y;
+    }
     public static BigInteger Abs(BigInteger value) => value.Sign < 0 ? -value : value;
     public static BigInteger Negate(BigInteger value) => -value;
     public static BigInteger Add(BigInteger left, BigInteger right) => left + right;
@@ -257,7 +267,7 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
         return true;
     }
 
-    public override string ToString() => ToString(null);
+    public override string ToString() => ToString((IFormatProvider?)null);
     public string ToString(IFormatProvider? provider)
     {
         if (IsZero) return "0";

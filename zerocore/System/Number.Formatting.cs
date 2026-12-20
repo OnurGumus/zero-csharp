@@ -460,6 +460,13 @@ namespace System
                 format = format == 'r' ? 'g' : 'G';
                 upper = 'G';
             }
+            EmitInteger(ref n, format, precision, ref s);
+        }
+
+        // Shared with BigInteger after its precision and radix cases.
+        internal static void EmitInteger(ref Digits n, char format, int precision, ref Sink s)
+        {
+            char upper = Upper(format);
             if (upper != 'G' && upper != 'F' && upper != 'N' && upper != 'E' && upper != 'P' && upper != 'C')
                 throw BadFormat();
             int cutoff = Cutoff(upper, precision, out bool significant);

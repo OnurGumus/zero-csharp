@@ -850,16 +850,9 @@ namespace System
             return parsed;
         }
 
-        // As TryFormat to chars, in UTF-8: false, and nothing written, if the
-        // bytes don't fit.
-        public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
-        {
-            Span<char> chars = stackalloc char[128];
-            int written;
-            while (!TryFormat(chars, out written, format, provider))
-                chars = new char[chars.Length * 2];
-            return System.Text.Encoding.UTF8.TryGetBytes(chars.Slice(0, written), utf8Destination, out bytesWritten);
-        }
+        public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten,
+            ReadOnlySpan<char> format = default, IFormatProvider? provider = null) =>
+            Number.TryFormatUtf8(this, utf8Destination, out bytesWritten, format, provider);
 
         // ---- equality ------------------------------------------------------
 

@@ -66,6 +66,10 @@ namespace System.Numerics
     {
         static bool INumberBase<TSelf>.IsBuiltIn => true;
 
+        // Only the IEEE types distinguish NaN from the other operand.
+        static TSelf INumberBase<TSelf>.MaxMagnitudeNumber(TSelf x, TSelf y) => TSelf.MaxMagnitude(x, y);
+        static TSelf INumberBase<TSelf>.MinMagnitudeNumber(TSelf x, TSelf y) => TSelf.MinMagnitude(x, y);
+
         static bool INumberBase<TSelf>.TryConvertFromChecked<TOther>(TOther value,
             [MaybeNullWhen(false)] out TSelf result)
         {

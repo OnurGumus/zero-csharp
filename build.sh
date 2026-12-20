@@ -137,6 +137,7 @@ ALL_SAMPLES=(
     Collections
     GenericNumbers
     NumericParsing
+    NumericFormatting
     NetworkUris
     LargeIntegers
     BinaryData
@@ -265,6 +266,7 @@ DOS_SAMPLES=(
     Collections
     GenericNumbers
     NumericParsing
+    NumericFormatting
     NetworkUris
     LargeIntegers
     BinaryData
@@ -456,6 +458,7 @@ ARM_SAMPLES=(
     Collections
     GenericNumbers
     NumericParsing
+    NumericFormatting
     NetworkUris
     LargeIntegers
     BinaryData

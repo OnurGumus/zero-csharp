@@ -4,7 +4,7 @@ namespace System.Numerics
 {
     // Arithmetic, comparison, parsing and conversions for built-in numbers.
     public partial interface INumberBase<TSelf> : IEquatable<TSelf>, ISpanParsable<TSelf>,
-        IUtf8SpanParsable<TSelf>,
+        IUtf8SpanParsable<TSelf>, ISpanFormattable, IUtf8SpanFormattable,
         IAdditionOperators<TSelf, TSelf, TSelf>, ISubtractionOperators<TSelf, TSelf, TSelf>,
         IMultiplyOperators<TSelf, TSelf, TSelf>, IDivisionOperators<TSelf, TSelf, TSelf>,
         IEqualityOperators<TSelf, TSelf, bool>, IAdditiveIdentity<TSelf, TSelf>,
@@ -16,6 +16,16 @@ namespace System.Numerics
         static abstract TSelf One { get; }
         static abstract int Radix { get; }
         static abstract TSelf Abs(TSelf value);
+        static abstract TSelf MaxMagnitude(TSelf x, TSelf y);
+        static abstract TSelf MinMagnitude(TSelf x, TSelf y);
+        static abstract TSelf MaxMagnitudeNumber(TSelf x, TSelf y);
+        static abstract TSelf MinMagnitudeNumber(TSelf x, TSelf y);
+
+        // Custom numbers only need a character formatter.
+        bool IUtf8SpanFormattable.TryFormat(Span<byte> utf8Destination, out int bytesWritten,
+            ReadOnlySpan<char> format, IFormatProvider? provider) =>
+            Number.TryFormatUtf8<ISpanFormattable>(this, utf8Destination, out bytesWritten, format, provider);
+
         static abstract bool IsNegative(TSelf value);
         static abstract bool IsPositive(TSelf value);
         static abstract bool IsInteger(TSelf value);

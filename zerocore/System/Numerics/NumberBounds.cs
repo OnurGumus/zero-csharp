@@ -2,6 +2,24 @@ namespace System.Numerics;
 
 internal static class NumberBounds
 {
+    // Compare negative magnitudes so that MinValue is representable.
+    internal static bool PreferSigned(long x, long y, bool max)
+    {
+        long a = x > 0 ? -x : x;
+        long b = y > 0 ? -y : y;
+        return a == b ? (x >= y) == max : (a < b) == max;
+    }
+
+    // Compare the unsigned magnitudes and return an original operand,
+    // preserving the sign of zero and every bit of a selected NaN.
+    internal static bool PreferFloat(ulong x, ulong y, ulong sign, ulong infinity, bool max, bool number)
+    {
+        ulong a = x & (sign - 1), b = y & (sign - 1);
+        if (a > infinity) return !number || b > infinity;
+        if (b > infinity) return number;
+        return a == b ? ((x & sign) == 0) == max : (a > b) == max;
+    }
+
     // Input digits run most significant first, storage groups least first.
     internal static int DigitGroup(int length, int index, int perGroup) =>
         (length - 1 - index) / perGroup;

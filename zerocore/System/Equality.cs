@@ -41,6 +41,11 @@ namespace System
         string ToString(string? format, IFormatProvider? formatProvider);
     }
 
+    public interface IUtf8SpanFormattable
+    {
+        bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format, IFormatProvider? provider);
+    }
+
     // The same, written into a span instead of a new string.
     public interface ISpanFormattable : IFormattable
     {

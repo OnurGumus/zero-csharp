@@ -185,6 +185,18 @@ void CheckFloating<T>(ZeroTest.FloatingBits format, T x, T y, T z, int n,
         Check(bits(expected) == actual || (T.IsNaN(expected) && T.IsNaN(number(actual))),
             $"{typeof(T)} {op} {raw:X} {bits(y):X} {bits(z):X} {n}: {bits(expected):X} vs {actual:X}");
     }
+    void Magnitude(T expected, bool max, bool number)
+    {
+        ulong actual = typeof(T) == typeof(Half)
+            ? ZeroTest.FloatingBits.HalfMagnitude((ushort)raw, (ushort)bits(y), max, number)
+            : format.PreferMagnitude(raw, bits(y), max, number) ? raw : bits(y);
+        Check(bits(expected) == actual,
+            $"{typeof(T)} magnitude {raw:X} {bits(y):X} {max} {number}: {bits(expected):X} vs {actual:X}");
+    }
+    Magnitude(T.MaxMagnitude(x, y), true, false);
+    Magnitude(T.MinMagnitude(x, y), false, false);
+    Magnitude(T.MaxMagnitudeNumber(x, y), true, true);
+    Magnitude(T.MinMagnitudeNumber(x, y), false, true);
     Same(T.BitIncrement(x), format.Step(raw, true), "increment");
     Same(T.BitDecrement(x), format.Step(raw, false), "decrement");
     Same(T.ScaleB(x, n), format.ScaleB(raw, n), "scale");
@@ -206,6 +218,8 @@ void CheckFloating<T>(ZeroTest.FloatingBits format, T x, T y, T z, int n,
 double productDelta = double.ScaleB(1, -27);
 foreach (var (x, y, z) in new (double, double, double)[]
 {
+    (0.0, -0.0, 0), (-0.0, 0.0, 0), (-3, 3, 0),
+    (double.NaN, BitConverter.UInt64BitsToDouble(0x7FF8000000000001), 0),
     (1 + productDelta, 1 - productDelta, -1), (double.MaxValue, 2, -double.MaxValue),
     (double.Epsilon, 0.5, 0), (double.Epsilon, 0.5, double.Epsilon),
     (double.BitIncrement(1), 1.5, double.Epsilon),
@@ -359,12 +373,39 @@ void CheckShift(BigInteger value, ZeroInt zero, int count)
     Check((value >>> count).ToString() == (zero >>> count).ToString(), $"logical {value} by {count}");
 }
 
+void CheckFormat(BigInteger value, ZeroInt zero, string format)
+{
+    string expected = value.ToString(format, CultureInfo.InvariantCulture);
+    byte[] bytes = Encoding.UTF8.GetBytes(expected);
+    Span<char> chars = new char[expected.Length];
+    Span<byte> utf8 = new byte[bytes.Length];
+    Check(zero.ToString(format, CultureInfo.InvariantCulture) == expected,
+        $"BigInteger {value} {format}: expected {expected}, got {zero.ToString(format, CultureInfo.InvariantCulture)}");
+    Check(zero.TryFormat(chars, out int written, format, CultureInfo.InvariantCulture) &&
+        written == chars.Length && chars.SequenceEqual(expected), "BigInteger chars");
+    Check(zero.TryFormat(utf8, out written, format, CultureInfo.InvariantCulture) &&
+        written == bytes.Length && utf8.SequenceEqual(bytes), "BigInteger UTF-8");
+    Check(!zero.TryFormat(chars.Slice(1), out written, format, CultureInfo.InvariantCulture) &&
+        written == 0, "BigInteger short chars");
+    Check(!zero.TryFormat(utf8.Slice(1), out written, format, CultureInfo.InvariantCulture) &&
+        written == 0, "BigInteger short UTF-8");
+}
+
+foreach (long a in new[] { long.MinValue, long.MinValue + 1, -1, 0, 1, long.MaxValue })
+foreach (long b in new[] { long.MinValue, long.MinValue + 1, -1, 0, 1, long.MaxValue })
+{
+    Check((ZeroTest.NumberBounds.PreferSigned(a, b, true) ? a : b) == long.MaxMagnitude(a, b), "long max magnitude");
+    Check((ZeroTest.NumberBounds.PreferSigned(a, b, false) ? a : b) == long.MinMagnitude(a, b), "long min magnitude");
+}
+
+string[] formats = ["", "D6", "G20", "R2", "x", "X35", "B", "b71", "N", "F1", "E2", "e0", "C", "P3"];
 foreach (int power in new[] { 0, 1, 7, 8, 15, 16, 23, 24, 30, 31, 32, 63, 64, 95, 127, 128, 256, 2048 })
 foreach (int delta in new[] { -1, 0, 1 })
 foreach (int sign in new[] { -1, 1 })
 {
     BigInteger a = ((BigInteger.One << power) + delta) * sign;
     var x = ZeroInt.Parse(a.ToString());
+    foreach (string format in formats) CheckFormat(a, x, format);
     CheckBytes(a, x);
     Compare(() => (byte)a, () => (byte)x, "byte cast");
     Compare(() => (sbyte)a, () => (sbyte)x, "sbyte cast");
@@ -406,6 +447,9 @@ for (int i = 0; i < iterations; i++)
     if ((i & 1) != 0) b = -b;
     var x = ZeroInt.Parse(a.ToString());
     var y = ZeroInt.Parse(b.ToString());
+    CheckFormat(a, x, formats[i % formats.Length]);
+    Check(ZeroInt.MinMagnitude(x, y).ToString() == BigInteger.MinMagnitude(a, b).ToString(), "big min magnitude");
+    Check(ZeroInt.MaxMagnitude(x, y).ToString() == BigInteger.MaxMagnitude(a, b).ToString(), "big max magnitude");
     CheckInput(bytes);
     CheckBytes(a, x);
     if ((i & 31) == 0)

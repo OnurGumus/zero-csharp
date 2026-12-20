@@ -8,12 +8,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$here/Program.cs" "$root/scripts/parse-check/NumberShims.cs" "$root/scripts/zerocore-shims.cs" "$work/"
 # Share the same culture and digit scanners as the parsing harness.
-for f in Number.Formatting Number.Parsing Number.Culture Number.Partial Globalization/{NumberFormatInfo,TextCasing,CharUnicodeInfo,UnicodeData}; do
+for f in Number.Formatting Number.Utf8 Number.Parsing Number.Culture Number.Partial Globalization/{NumberFormatInfo,TextCasing,CharUnicodeInfo,UnicodeData}; do
     sed -E 's/^namespace System([.]Globalization)?(;?)$/namespace ZeroTest\2/' \
         "$root/zerocore/System/$f.cs" > "$work/$(basename "$f").cs"
 done
 sources=(
-    zerocore/System/Numerics/BigInteger{,.Bits,.Binary,.Bytes,.Conversions,.Parsing}.cs
+    zerocore/System/Numerics/BigInteger{,.Bits,.Binary,.Bytes,.Conversions,.Parsing,.Formatting}.cs
     zerocore/System/Numerics/{NumberConversion,NumberBounds,BinaryIntegerBytes,FloatingBits}.cs
     zerocore/System/Text/Incremental.cs
     zerocore/System/Collections/Generic/{PriorityQueue,Ordered,LinkedList}.cs
@@ -25,7 +25,7 @@ sources=(
 for source in "${sources[@]}"; do
     sed -E '
         s/^namespace System[.A-Za-z]*;/namespace ZeroTest;/
-        /^public readonly partial struct BigInteger :/s/: INumber<BigInteger>/: IComparable<BigInteger>, IEquatable<BigInteger>/
+        /^public readonly partial struct BigInteger :/s/: INumber<BigInteger>/: ISpanFormattable, IComparable<BigInteger>, IEquatable<BigInteger>/
         /!T.IsBuiltIn/d
         /static [^ ]+ I(NumberBase|AdditiveIdentity|MultiplicativeIdentity)</d
         s/Number.AsSpan\(([a-z]+)\)/\1.AsSpan()/g

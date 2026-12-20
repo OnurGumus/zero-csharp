@@ -32,6 +32,14 @@ public static class Program
         T.TryParsePartial(text.AsSpan(), style, CultureInfo.InvariantCulture, out x, out n) &&
         n == length && x == expected;
 
+    static bool Format<T>(T value) where T : INumberBase<T>
+    {
+        Span<byte> output = stackalloc byte[3];
+        return T.MaxMagnitude(value, T.One) == value &&
+            value.TryFormat(output, out int count, "D2", CultureInfo.InvariantCulture) &&
+            count == 3 && output.SequenceEqual("-02"u8);
+    }
+
     public static int Main()
     {
         if (Checked<Units, int>(42).Value != 42 || ClampTo<Units, int>(300).Value != 127 ||
@@ -63,6 +71,7 @@ public static class Program
             signed != -12 || used != 5) return 9;
         if (!double.TryParsePartial("∞"u8, NumberStyles.Float, symbols, out double inf, out used) ||
             !double.IsPositiveInfinity(inf) || used != 3) return 10;
+        if (!Format(negative)) return 11;
         Console.WriteLine("PASS numeric parsing");
         return 0;
     }

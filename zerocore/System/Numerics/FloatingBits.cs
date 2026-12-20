@@ -31,6 +31,18 @@ internal readonly struct FloatingBits
             1 - _bias - _fraction + BitOperations.Log2(magnitude);
     }
 
+    internal bool PreferMagnitude(ulong x, ulong y, bool max, bool number) =>
+        NumberBounds.PreferFloat(x, y, Sign, Infinity, max, number);
+
+    // .NET widens Half for Min/MaxMagnitude, quieting a signaling NaN.
+    // The Number variants select the original operand without widening.
+    internal static ushort HalfMagnitude(ushort x, ushort y, bool max, bool number)
+    {
+        ushort result = Binary16.PreferMagnitude(x, y, max, number) ? x : y;
+        if (!number && (result & 0x7FFF) > 0x7C00) result |= 0x0200;
+        return result;
+    }
+
     internal ulong Step(ulong bits, bool up) =>
         NumberBounds.FloatStep(bits, Sign, Infinity, up);
 

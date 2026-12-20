@@ -4,6 +4,31 @@ using System.Numerics;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool SignedMagnitudeOrder(long x, long y, bool max)
+    {
+        bool first = NumberBounds.PreferSigned(x, y, max);
+        ulong a = x < 0 ? 0UL - (ulong)x : (ulong)x;
+        ulong b = y < 0 ? 0UL - (ulong)y : (ulong)y;
+        if (a == b) return x == y || first == (max ? x > y : x < y);
+        return first == (max ? a > b : a < b);
+    }
+
+    [Prove, NoAlloc]
+    static bool FloatingMagnitudeOrder(ulong x, ulong y, int width, bool max, bool number)
+    {
+        Prove.Assume(width == 16 || width == 32 || width == 64);
+        ulong sign = width == 16 ? 0x8000UL : width == 32 ? 0x80000000UL : 0x8000000000000000UL;
+        ulong inf = width == 16 ? 0x7C00UL : width == 32 ? 0x7F800000UL : 0x7FF0000000000000UL;
+        Prove.Assume(x <= (sign | (sign - 1)) && y <= (sign | (sign - 1)));
+        ulong chosen = NumberBounds.PreferFloat(x, y, sign, inf, max, number) ? x : y;
+        ulong a = x & ~sign, b = y & ~sign;
+        if (a > inf && b > inf) return chosen == x;
+        if (a > inf || b > inf) return ((chosen & ~sign) > inf) != number;
+        if (a == b) return x == y || ((chosen & sign) != 0) != max;
+        return (chosen & ~sign) == (max == (a > b) ? a : b);
+    }
+
+    [Prove, NoAlloc]
     static bool ParsedDigitGroup(int length, int index, int width)
     {
         Prove.Assume(index >= 0 && index < length);
