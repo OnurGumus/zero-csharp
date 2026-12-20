@@ -131,6 +131,7 @@ public static class Program
         Model();
         Edges();
         TemporaryResults();
+        BorrowedRounds();
         LazyFailure();
     }
 
@@ -408,6 +409,80 @@ public static class Program
                     || !In(s_first, error) || error.Message != "bad row 42")
                     Environment.FailFast("temporary result after reuse");
             }
+        }
+    }
+
+    // A caller-owned round gives back only the suffix, including its
+    // exception ticket. Earlier objects must still be usable after reuse.
+    static void BorrowedRounds()
+    {
+        var scratch = Arena.Create(1024);
+        CatchAction<Arena> fail = static (ref Arena arena) =>
+        {
+            // SAFETY: only the promoted exception leaves this scope.
+            unsafe
+            {
+                using var round = Temporary.Open(arena);
+                throw new InvalidOperationException("borrowed " + Echo(42));
+            }
+        };
+        // SAFETY: the sentinel predates every mark. Nothing in scratch is
+        // read after destruction. A copied scope may be disposed only once.
+        unsafe
+        {
+            int[] sentinel;
+            using (Into(scratch))
+                sentinel = new int[] { Echo(42) };
+            nuint before = scratch.Used;
+            using (Into(s_first))
+            {
+                var first = Temporary.Open(scratch);
+                var stale = first;
+                if (!In(scratch, new byte[2048])) Environment.FailFast("wrong arena");
+                first.Dispose();
+                using (Temporary.Open(scratch))
+                {
+                    stale.Dispose();
+                    if (!In(scratch, new int[1])) Environment.FailFast("stale round");
+                }
+                if (!In(s_first, new int[1]) || scratch.Used != before)
+                    Environment.FailFast("borrowed allocator restoration");
+
+                var error = Catch.Run(ref scratch, fail);
+                if (error is not InvalidOperationException || !In(s_first, error) ||
+                    !In(s_first, error.Message) || scratch.Used != before)
+                    Environment.FailFast("borrowed exception destination");
+                using (Temporary.Open(scratch)) _ = new byte[2048];
+                if (error.Message != "borrowed 42") Environment.FailFast("borrowed message");
+            }
+            using (Into(scratch))
+            {
+                var error = Catch.Run(ref scratch, fail);
+                if (error is not InvalidOperationException || error.Message != "borrowed 42" ||
+                    !NotIn(scratch, error) || scratch.Used != before || !In(scratch, new int[1]))
+                    Environment.FailFast("borrowed exception with same parent");
+            }
+            if (sentinel[0] != 42 || !In(scratch, sentinel))
+                Environment.FailFast("previous allocation lost");
+            scratch.Destroy();
+
+            Arena missing = default;
+            if (Catch.Run(ref missing, fail) is not ArgumentException)
+                Environment.FailFast("accepted an uncreated arena");
+#if !ZERO_DOTNET
+            // Exceed the worker's budget, then reuse the same arena.
+            var budget = Arena.Create(1024, maxCapacity: 4096);
+            Exception? tooBig = Catch.Run(ref budget, static (ref Arena a) =>
+            {
+                using var round = Temporary.Open(a);
+                _ = new byte[Echo(8192)];
+            });
+            if (tooBig is not OutOfMemoryException || budget.Used != 0)
+                Environment.FailFast("failed round consumed the worker's budget");
+            using (Temporary.Open(budget)) _ = new byte[32];
+            if (budget.Used != 0) Environment.FailFast("budget was not reusable");
+            budget.Destroy();
+#endif
         }
     }
 

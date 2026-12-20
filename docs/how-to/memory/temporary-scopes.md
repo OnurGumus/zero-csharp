@@ -124,14 +124,12 @@ Put the line back before continuing.
 ## Where should I open it?
 
 Open it **inside** the loop body or in a helper called once per iteration,
-as above. The second line below illustrates what would stay live if
-all 1,000 lists shared one scope. The native SDK can reject a loop
-inside `Temporary.Open()` with `ZERO036` because it cannot verify the
-loop branch.
+as above. If all 1,000 lists share one scope, their storage stays live
+until the entire loop finishes.
 
 ```text
 One scope per order    [make list, count, close] [make list, count, close]
-One scope (conceptual) [make list, count,        make list, count, ... close]
+One scope              [make list, count,        make list, count, ... close]
 ```
 
 You don't need a scope for the menu you load once and keep for the whole
@@ -189,6 +187,74 @@ The scope closes even on an early return. If you allocate a new array on every
 iteration instead, opening the scope outside the loop keeps **all** of
 those arrays until the loop ends. Put the scope inside the loop when
 each iteration can release its own work.
+
+## Reuse an arena you own
+
+If a worker already has an arena, pass it to `Temporary.Open(arena)`.
+The native SDK checks the same lifetime rules as `Temporary.Open()`.
+
+Suppose each packet needs a table of the byte values it contains.
+For the bytes `0, 255, 0, 42`, the count is three. The next packet
+needs a fresh table, but the worker can reuse the same arena.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs round -->
+```csharp
+static int CountDistinct(Arena arena, byte[] input)
+{
+    using var round = Temporary.Open(arena);
+    var seen = new bool[256];
+    int count = 0;
+    foreach (byte value in input)
+    {
+        if (seen[value]) continue;
+        seen[value] = true;
+        count++;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs round -->
+```fsharp no-check reason="The temporary_arena SDK test runs the C# and F# workers"
+let countDistinct (arena: Arena) (input: byte[]) =
+    use round = Temporary.Open(arena)
+    let seen: bool[] = Array.zeroCreate 256
+    let mutable count = 0
+    for value in input do
+        let index = int value
+        if not seen.[index] then
+            seen.[index] <- true
+            count <- count + 1
+    count
+```
+
+Opening the scope saves the arena's position. Closing it restores that
+position and the previous allocator. The caller still owns the arena.
+
+```text
+Before the call    [worker data]|
+During the call    [worker data]|[seen table]
+After the call     [worker data]|                 count = 3
+```
+
+Give each active worker its own arena. Call the helper **inside** the
+task or fiber. Close the round before yielding, awaiting, or starting
+another worker. While the round is open, leave older collections in
+that arena unchanged and let the scope handle reclamation. The owner
+can [destroy the arena](../../concepts/glossary.html#reset-and-destroy)
+when the worker finishes.
+
+When a native `Catch.Run` catches a failure outside the round, Zero
+preserves the exception before reclaiming the round. If the caller was
+already allocating in that same arena, the exception copy goes on the
+heap so that rewinding the arena leaves it valid.
+
+Use the parameterless overload when Zero should supply the storage.
+For operations the SDK cannot verify, [`OpenObjectScope()`](run-dotnet-code-in-an-arena.html)
+lets you manage the lifetime yourself. On .NET the GC owns the objects
+in both forms of `Temporary.Open`.
 
 ## Build a query and keep its length
 

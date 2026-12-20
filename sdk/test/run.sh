@@ -4360,6 +4360,44 @@ test_temporary_vector() {
     pass "$name"
 }
 
+# Each task or fiber owns an arena and opens one scope per synchronous call.
+test_temporary_arena() {
+    local name="caller-owned temporary scopes" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "arena-round-$lang")
+        cp "sdk/test/fixtures/temporarydocs/ArenaRound.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            # Only destroying the caller's arena requires unsafe.
+            if ! run_in "$dir" "arena-$lang-$opt" build -p:AllowUnsafeBlocks=true -p:Optimize="$opt" ||
+               ! run_limited 30 "$dir/result" "$(exe "$dir/bin/Debug/$TFM/$project")"; then
+                fail "$name" "$lang failed with Optimize=$opt"; return
+            fi
+            for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD; do
+                case "$guard" in
+                    ARENA_LEAK) expect='ZERO035: .*saved' ;;
+                    ARENA_TASK) expect='ZERO036: .*Task.Run' ;;
+                    ARENA_FIBER) expect='ZERO036: .*Fiber.Spawn' ;;
+                    ARENA_YIELD) expect='ZERO036: .*Fiber.Yield' ;;
+                esac
+                if run_in "$dir" "arena-$lang-$opt-$guard" build -p:AllowUnsafeBlocks=true \
+                    -p:ZeroBuildsNative=false -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+        if [ "$HOST_OS" != Windows ] && has_dotnet_11; then
+            if ! run_in "$dir" "arena-$lang-dotnet" build -p:ZeroTarget=dotnet -p:AllowUnsafeBlocks=true ||
+               ! run_limited 30 "$dir/result" dotnet "$dir/bin/Debug/net11.0/$project.dll"; then
+                fail "$name" "$lang failed on .NET"; return
+            fi
+        fi
+    done
+    pass "$name"
+}
+
 # Compile each complete program printed in the guides as the only source file.
 test_temporary_docs() {
     local name="temporary scope guide examples" lang example expected project dir
@@ -5242,7 +5280,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_docs temporary_async temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database
