@@ -119,6 +119,7 @@ SAMPLES=(
     ArenaCopies
     Collections
     GenericNumbers
+    CheckedNumbers
     NumericParsing
     NumericFormatting
     NetworkUris
@@ -254,6 +255,7 @@ DOS_SAMPLES=(
     ArenaCopies
     Collections
     GenericNumbers
+    CheckedNumbers
     NumericParsing
     NumericFormatting
     NetworkUris
@@ -437,6 +439,7 @@ ARM_SAMPLES=(
     Arena
     Collections
     GenericNumbers
+    CheckedNumbers
     NumericParsing
     NumericFormatting
     NetworkUris

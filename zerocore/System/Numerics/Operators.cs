@@ -74,33 +74,41 @@ namespace System.Numerics
         static abstract TResult operator +(TSelf value);
     }
 
+    // Checked operators fall back to the ordinary operator when a type
+    // provides no override. In particular, division uses the same rules
+    // in both contexts, including the narrowing step for sbyte and short.
     public interface IUnaryNegationOperators<TSelf, TResult> where TSelf : IUnaryNegationOperators<TSelf, TResult>?
     {
         static abstract TResult operator -(TSelf value);
+        static virtual TResult operator checked -(TSelf value) => unchecked(-value);
     }
 
     public interface IAdditionOperators<TSelf, TOther, TResult>
         where TSelf : IAdditionOperators<TSelf, TOther, TResult>?
     {
         static abstract TResult operator +(TSelf left, TOther right);
+        static virtual TResult operator checked +(TSelf left, TOther right) => unchecked(left + right);
     }
 
     public interface ISubtractionOperators<TSelf, TOther, TResult>
         where TSelf : ISubtractionOperators<TSelf, TOther, TResult>?
     {
         static abstract TResult operator -(TSelf left, TOther right);
+        static virtual TResult operator checked -(TSelf left, TOther right) => unchecked(left - right);
     }
 
     public interface IMultiplyOperators<TSelf, TOther, TResult>
         where TSelf : IMultiplyOperators<TSelf, TOther, TResult>?
     {
         static abstract TResult operator *(TSelf left, TOther right);
+        static virtual TResult operator checked *(TSelf left, TOther right) => unchecked(left * right);
     }
 
     public interface IDivisionOperators<TSelf, TOther, TResult>
         where TSelf : IDivisionOperators<TSelf, TOther, TResult>?
     {
         static abstract TResult operator /(TSelf left, TOther right);
+        static virtual TResult operator checked /(TSelf left, TOther right) => unchecked(left / right);
     }
 
     public interface IModulusOperators<TSelf, TOther, TResult>
@@ -179,12 +187,16 @@ namespace System
         static bool INumberBase<sbyte>.IsNegative(sbyte value) => value < 0;
         static sbyte IUnaryPlusOperators<sbyte, sbyte>.operator +(sbyte value) => value;
         static sbyte IUnaryNegationOperators<sbyte, sbyte>.operator -(sbyte value) => unchecked((sbyte)(-value));
+        static sbyte IUnaryNegationOperators<sbyte, sbyte>.operator checked -(sbyte value) => checked((sbyte)(-value));
         static sbyte INumber<sbyte>.Min(sbyte x, sbyte y) => (sbyte)Math.Min(x, y);
         static sbyte INumber<sbyte>.Max(sbyte x, sbyte y) => (sbyte)Math.Max(x, y);
         static sbyte INumber<sbyte>.Clamp(sbyte value, sbyte min, sbyte max) => (sbyte)Math.Clamp(value, min, max);
         static sbyte IAdditionOperators<sbyte, sbyte, sbyte>.operator +(sbyte a, sbyte b) => unchecked((sbyte)(a + b));
+        static sbyte IAdditionOperators<sbyte, sbyte, sbyte>.operator checked +(sbyte a, sbyte b) => checked((sbyte)(a + b));
         static sbyte ISubtractionOperators<sbyte, sbyte, sbyte>.operator -(sbyte a, sbyte b) => unchecked((sbyte)(a - b));
+        static sbyte ISubtractionOperators<sbyte, sbyte, sbyte>.operator checked -(sbyte a, sbyte b) => checked((sbyte)(a - b));
         static sbyte IMultiplyOperators<sbyte, sbyte, sbyte>.operator *(sbyte a, sbyte b) => unchecked((sbyte)(a * b));
+        static sbyte IMultiplyOperators<sbyte, sbyte, sbyte>.operator checked *(sbyte a, sbyte b) => checked((sbyte)(a * b));
         static sbyte IDivisionOperators<sbyte, sbyte, sbyte>.operator /(sbyte a, sbyte b) => unchecked((sbyte)(a / b));
         static sbyte IModulusOperators<sbyte, sbyte, sbyte>.operator %(sbyte a, sbyte b) => unchecked((sbyte)(a % b));
         static bool IEqualityOperators<sbyte, sbyte, bool>.operator ==(sbyte a, sbyte b) => a == b;
@@ -225,12 +237,16 @@ namespace System
         static byte INumberBase<byte>.Abs(byte value) => value;
         static byte IUnaryPlusOperators<byte, byte>.operator +(byte value) => value;
         static byte IUnaryNegationOperators<byte, byte>.operator -(byte value) => unchecked((byte)(-value));
+        static byte IUnaryNegationOperators<byte, byte>.operator checked -(byte value) => checked((byte)(-value));
         static byte INumber<byte>.Min(byte x, byte y) => (byte)Math.Min(x, y);
         static byte INumber<byte>.Max(byte x, byte y) => (byte)Math.Max(x, y);
         static byte INumber<byte>.Clamp(byte value, byte min, byte max) => (byte)Math.Clamp(value, min, max);
         static byte IAdditionOperators<byte, byte, byte>.operator +(byte a, byte b) => unchecked((byte)(a + b));
+        static byte IAdditionOperators<byte, byte, byte>.operator checked +(byte a, byte b) => checked((byte)(a + b));
         static byte ISubtractionOperators<byte, byte, byte>.operator -(byte a, byte b) => unchecked((byte)(a - b));
+        static byte ISubtractionOperators<byte, byte, byte>.operator checked -(byte a, byte b) => checked((byte)(a - b));
         static byte IMultiplyOperators<byte, byte, byte>.operator *(byte a, byte b) => unchecked((byte)(a * b));
+        static byte IMultiplyOperators<byte, byte, byte>.operator checked *(byte a, byte b) => checked((byte)(a * b));
         static byte IDivisionOperators<byte, byte, byte>.operator /(byte a, byte b) => unchecked((byte)(a / b));
         static byte IModulusOperators<byte, byte, byte>.operator %(byte a, byte b) => unchecked((byte)(a % b));
         static bool IEqualityOperators<byte, byte, bool>.operator ==(byte a, byte b) => a == b;
@@ -270,12 +286,16 @@ namespace System
         static bool INumberBase<short>.IsNegative(short value) => value < 0;
         static short IUnaryPlusOperators<short, short>.operator +(short value) => value;
         static short IUnaryNegationOperators<short, short>.operator -(short value) => unchecked((short)(-value));
+        static short IUnaryNegationOperators<short, short>.operator checked -(short value) => checked((short)(-value));
         static short INumber<short>.Min(short x, short y) => (short)Math.Min(x, y);
         static short INumber<short>.Max(short x, short y) => (short)Math.Max(x, y);
         static short INumber<short>.Clamp(short value, short min, short max) => (short)Math.Clamp(value, min, max);
         static short IAdditionOperators<short, short, short>.operator +(short a, short b) => unchecked((short)(a + b));
+        static short IAdditionOperators<short, short, short>.operator checked +(short a, short b) => checked((short)(a + b));
         static short ISubtractionOperators<short, short, short>.operator -(short a, short b) => unchecked((short)(a - b));
+        static short ISubtractionOperators<short, short, short>.operator checked -(short a, short b) => checked((short)(a - b));
         static short IMultiplyOperators<short, short, short>.operator *(short a, short b) => unchecked((short)(a * b));
+        static short IMultiplyOperators<short, short, short>.operator checked *(short a, short b) => checked((short)(a * b));
         static short IDivisionOperators<short, short, short>.operator /(short a, short b) => unchecked((short)(a / b));
         static short IModulusOperators<short, short, short>.operator %(short a, short b) => unchecked((short)(a % b));
         static bool IEqualityOperators<short, short, bool>.operator ==(short a, short b) => a == b;
@@ -316,12 +336,16 @@ namespace System
         static ushort INumberBase<ushort>.Abs(ushort value) => value;
         static ushort IUnaryPlusOperators<ushort, ushort>.operator +(ushort value) => value;
         static ushort IUnaryNegationOperators<ushort, ushort>.operator -(ushort value) => unchecked((ushort)(-value));
+        static ushort IUnaryNegationOperators<ushort, ushort>.operator checked -(ushort value) => checked((ushort)(-value));
         static ushort INumber<ushort>.Min(ushort x, ushort y) => (ushort)Math.Min(x, y);
         static ushort INumber<ushort>.Max(ushort x, ushort y) => (ushort)Math.Max(x, y);
         static ushort INumber<ushort>.Clamp(ushort value, ushort min, ushort max) => (ushort)Math.Clamp(value, min, max);
         static ushort IAdditionOperators<ushort, ushort, ushort>.operator +(ushort a, ushort b) => unchecked((ushort)(a + b));
+        static ushort IAdditionOperators<ushort, ushort, ushort>.operator checked +(ushort a, ushort b) => checked((ushort)(a + b));
         static ushort ISubtractionOperators<ushort, ushort, ushort>.operator -(ushort a, ushort b) => unchecked((ushort)(a - b));
+        static ushort ISubtractionOperators<ushort, ushort, ushort>.operator checked -(ushort a, ushort b) => checked((ushort)(a - b));
         static ushort IMultiplyOperators<ushort, ushort, ushort>.operator *(ushort a, ushort b) => unchecked((ushort)(a * b));
+        static ushort IMultiplyOperators<ushort, ushort, ushort>.operator checked *(ushort a, ushort b) => checked((ushort)(a * b));
         static ushort IDivisionOperators<ushort, ushort, ushort>.operator /(ushort a, ushort b) => unchecked((ushort)(a / b));
         static ushort IModulusOperators<ushort, ushort, ushort>.operator %(ushort a, ushort b) => unchecked((ushort)(a % b));
         static bool IEqualityOperators<ushort, ushort, bool>.operator ==(ushort a, ushort b) => a == b;
@@ -362,12 +386,16 @@ namespace System
         static char INumberBase<char>.Abs(char value) => value;
         static char IUnaryPlusOperators<char, char>.operator +(char value) => value;
         static char IUnaryNegationOperators<char, char>.operator -(char value) => unchecked((char)(-value));
+        static char IUnaryNegationOperators<char, char>.operator checked -(char value) => checked((char)(-value));
         static char INumber<char>.Min(char x, char y) => (char)Math.Min(x, y);
         static char INumber<char>.Max(char x, char y) => (char)Math.Max(x, y);
         static char INumber<char>.Clamp(char value, char min, char max) => (char)Math.Clamp(value, min, max);
         static char IAdditionOperators<char, char, char>.operator +(char a, char b) => unchecked((char)(a + b));
+        static char IAdditionOperators<char, char, char>.operator checked +(char a, char b) => checked((char)(a + b));
         static char ISubtractionOperators<char, char, char>.operator -(char a, char b) => unchecked((char)(a - b));
+        static char ISubtractionOperators<char, char, char>.operator checked -(char a, char b) => checked((char)(a - b));
         static char IMultiplyOperators<char, char, char>.operator *(char a, char b) => unchecked((char)(a * b));
+        static char IMultiplyOperators<char, char, char>.operator checked *(char a, char b) => checked((char)(a * b));
         static char IDivisionOperators<char, char, char>.operator /(char a, char b) => unchecked((char)(a / b));
         static char IModulusOperators<char, char, char>.operator %(char a, char b) => unchecked((char)(a % b));
         static bool IEqualityOperators<char, char, bool>.operator ==(char a, char b) => a == b;
@@ -407,12 +435,16 @@ namespace System
         static bool INumberBase<int>.IsNegative(int value) => value < 0;
         static int IUnaryPlusOperators<int, int>.operator +(int value) => value;
         static int IUnaryNegationOperators<int, int>.operator -(int value) => unchecked((int)(-value));
+        static int IUnaryNegationOperators<int, int>.operator checked -(int value) => checked(-value);
         static int INumber<int>.Min(int x, int y) => Math.Min(x, y);
         static int INumber<int>.Max(int x, int y) => Math.Max(x, y);
         static int INumber<int>.Clamp(int value, int min, int max) => Math.Clamp(value, min, max);
         static int IAdditionOperators<int, int, int>.operator +(int a, int b) => a + b;
+        static int IAdditionOperators<int, int, int>.operator checked +(int a, int b) => checked(a + b);
         static int ISubtractionOperators<int, int, int>.operator -(int a, int b) => a - b;
+        static int ISubtractionOperators<int, int, int>.operator checked -(int a, int b) => checked(a - b);
         static int IMultiplyOperators<int, int, int>.operator *(int a, int b) => a * b;
+        static int IMultiplyOperators<int, int, int>.operator checked *(int a, int b) => checked(a * b);
         static int IDivisionOperators<int, int, int>.operator /(int a, int b) => a / b;
         static int IModulusOperators<int, int, int>.operator %(int a, int b) => a % b;
         static bool IEqualityOperators<int, int, bool>.operator ==(int a, int b) => a == b;
@@ -453,12 +485,16 @@ namespace System
         static uint INumberBase<uint>.Abs(uint value) => value;
         static uint IUnaryPlusOperators<uint, uint>.operator +(uint value) => value;
         static uint IUnaryNegationOperators<uint, uint>.operator -(uint value) => unchecked((uint)(-value));
+        static uint IUnaryNegationOperators<uint, uint>.operator checked -(uint value) => checked(0u - value);
         static uint INumber<uint>.Min(uint x, uint y) => Math.Min(x, y);
         static uint INumber<uint>.Max(uint x, uint y) => Math.Max(x, y);
         static uint INumber<uint>.Clamp(uint value, uint min, uint max) => Math.Clamp(value, min, max);
         static uint IAdditionOperators<uint, uint, uint>.operator +(uint a, uint b) => a + b;
+        static uint IAdditionOperators<uint, uint, uint>.operator checked +(uint a, uint b) => checked(a + b);
         static uint ISubtractionOperators<uint, uint, uint>.operator -(uint a, uint b) => a - b;
+        static uint ISubtractionOperators<uint, uint, uint>.operator checked -(uint a, uint b) => checked(a - b);
         static uint IMultiplyOperators<uint, uint, uint>.operator *(uint a, uint b) => a * b;
+        static uint IMultiplyOperators<uint, uint, uint>.operator checked *(uint a, uint b) => checked(a * b);
         static uint IDivisionOperators<uint, uint, uint>.operator /(uint a, uint b) => a / b;
         static uint IModulusOperators<uint, uint, uint>.operator %(uint a, uint b) => a % b;
         static bool IEqualityOperators<uint, uint, bool>.operator ==(uint a, uint b) => a == b;
@@ -498,12 +534,16 @@ namespace System
         static bool INumberBase<long>.IsNegative(long value) => value < 0;
         static long IUnaryPlusOperators<long, long>.operator +(long value) => value;
         static long IUnaryNegationOperators<long, long>.operator -(long value) => unchecked((long)(-value));
+        static long IUnaryNegationOperators<long, long>.operator checked -(long value) => checked(-value);
         static long INumber<long>.Min(long x, long y) => Math.Min(x, y);
         static long INumber<long>.Max(long x, long y) => Math.Max(x, y);
         static long INumber<long>.Clamp(long value, long min, long max) => Math.Clamp(value, min, max);
         static long IAdditionOperators<long, long, long>.operator +(long a, long b) => a + b;
+        static long IAdditionOperators<long, long, long>.operator checked +(long a, long b) => checked(a + b);
         static long ISubtractionOperators<long, long, long>.operator -(long a, long b) => a - b;
+        static long ISubtractionOperators<long, long, long>.operator checked -(long a, long b) => checked(a - b);
         static long IMultiplyOperators<long, long, long>.operator *(long a, long b) => a * b;
+        static long IMultiplyOperators<long, long, long>.operator checked *(long a, long b) => checked(a * b);
         static long IDivisionOperators<long, long, long>.operator /(long a, long b) => a / b;
         static long IModulusOperators<long, long, long>.operator %(long a, long b) => a % b;
         static bool IEqualityOperators<long, long, bool>.operator ==(long a, long b) => a == b;
@@ -544,12 +584,16 @@ namespace System
         static ulong INumberBase<ulong>.Abs(ulong value) => value;
         static ulong IUnaryPlusOperators<ulong, ulong>.operator +(ulong value) => value;
         static ulong IUnaryNegationOperators<ulong, ulong>.operator -(ulong value) => unchecked((ulong)(0UL - value));
+        static ulong IUnaryNegationOperators<ulong, ulong>.operator checked -(ulong value) => checked(0UL - value);
         static ulong INumber<ulong>.Min(ulong x, ulong y) => Math.Min(x, y);
         static ulong INumber<ulong>.Max(ulong x, ulong y) => Math.Max(x, y);
         static ulong INumber<ulong>.Clamp(ulong value, ulong min, ulong max) => Math.Clamp(value, min, max);
         static ulong IAdditionOperators<ulong, ulong, ulong>.operator +(ulong a, ulong b) => a + b;
+        static ulong IAdditionOperators<ulong, ulong, ulong>.operator checked +(ulong a, ulong b) => checked(a + b);
         static ulong ISubtractionOperators<ulong, ulong, ulong>.operator -(ulong a, ulong b) => a - b;
+        static ulong ISubtractionOperators<ulong, ulong, ulong>.operator checked -(ulong a, ulong b) => checked(a - b);
         static ulong IMultiplyOperators<ulong, ulong, ulong>.operator *(ulong a, ulong b) => a * b;
+        static ulong IMultiplyOperators<ulong, ulong, ulong>.operator checked *(ulong a, ulong b) => checked(a * b);
         static ulong IDivisionOperators<ulong, ulong, ulong>.operator /(ulong a, ulong b) => a / b;
         static ulong IModulusOperators<ulong, ulong, ulong>.operator %(ulong a, ulong b) => a % b;
         static bool IEqualityOperators<ulong, ulong, bool>.operator ==(ulong a, ulong b) => a == b;
@@ -589,10 +633,14 @@ namespace System
         static bool INumberBase<nint>.IsNegative(nint value) => value < 0;
         static nint IUnaryPlusOperators<nint, nint>.operator +(nint value) => value;
         static nint IUnaryNegationOperators<nint, nint>.operator -(nint value) => unchecked((nint)(-value));
+        static nint IUnaryNegationOperators<nint, nint>.operator checked -(nint value) => checked(-value);
         static nint INumber<nint>.Clamp(nint value, nint min, nint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
         static nint IAdditionOperators<nint, nint, nint>.operator +(nint a, nint b) => a + b;
+        static nint IAdditionOperators<nint, nint, nint>.operator checked +(nint a, nint b) => checked(a + b);
         static nint ISubtractionOperators<nint, nint, nint>.operator -(nint a, nint b) => a - b;
+        static nint ISubtractionOperators<nint, nint, nint>.operator checked -(nint a, nint b) => checked(a - b);
         static nint IMultiplyOperators<nint, nint, nint>.operator *(nint a, nint b) => a * b;
+        static nint IMultiplyOperators<nint, nint, nint>.operator checked *(nint a, nint b) => checked(a * b);
         static nint IDivisionOperators<nint, nint, nint>.operator /(nint a, nint b) => a / b;
         static nint IModulusOperators<nint, nint, nint>.operator %(nint a, nint b) => a % b;
         static bool IEqualityOperators<nint, nint, bool>.operator ==(nint a, nint b) => a == b;
@@ -633,12 +681,16 @@ namespace System
         static nuint INumberBase<nuint>.Abs(nuint value) => value;
         static nuint IUnaryPlusOperators<nuint, nuint>.operator +(nuint value) => value;
         static nuint IUnaryNegationOperators<nuint, nuint>.operator -(nuint value) => unchecked((nuint)((nuint)0 - value));
+        static nuint IUnaryNegationOperators<nuint, nuint>.operator checked -(nuint value) => checked((nuint)0 - value);
         static nuint INumber<nuint>.Min(nuint x, nuint y) => Math.Min(x, y);
         static nuint INumber<nuint>.Max(nuint x, nuint y) => Math.Max(x, y);
         static nuint INumber<nuint>.Clamp(nuint value, nuint min, nuint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
         static nuint IAdditionOperators<nuint, nuint, nuint>.operator +(nuint a, nuint b) => a + b;
+        static nuint IAdditionOperators<nuint, nuint, nuint>.operator checked +(nuint a, nuint b) => checked(a + b);
         static nuint ISubtractionOperators<nuint, nuint, nuint>.operator -(nuint a, nuint b) => a - b;
+        static nuint ISubtractionOperators<nuint, nuint, nuint>.operator checked -(nuint a, nuint b) => checked(a - b);
         static nuint IMultiplyOperators<nuint, nuint, nuint>.operator *(nuint a, nuint b) => a * b;
+        static nuint IMultiplyOperators<nuint, nuint, nuint>.operator checked *(nuint a, nuint b) => checked(a * b);
         static nuint IDivisionOperators<nuint, nuint, nuint>.operator /(nuint a, nuint b) => a / b;
         static nuint IModulusOperators<nuint, nuint, nuint>.operator %(nuint a, nuint b) => a % b;
         static bool IEqualityOperators<nuint, nuint, bool>.operator ==(nuint a, nuint b) => a == b;

@@ -10,11 +10,13 @@ public interface IUnsignedNumber<TSelf> : INumberBase<TSelf> where TSelf : IUnsi
 public interface IIncrementOperators<TSelf> where TSelf : IIncrementOperators<TSelf>?
 {
     static abstract TSelf operator ++(TSelf value);
+    static virtual TSelf operator checked ++(TSelf value) => unchecked(++value);
 }
 
 public interface IDecrementOperators<TSelf> where TSelf : IDecrementOperators<TSelf>?
 {
     static abstract TSelf operator --(TSelf value);
+    static virtual TSelf operator checked --(TSelf value) => unchecked(--value);
 }
 
 public interface IBinaryNumber<TSelf> : INumber<TSelf>, IBitwiseOperators<TSelf, TSelf, TSelf>
