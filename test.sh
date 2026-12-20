@@ -95,6 +95,7 @@ SMALL_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallTemporary
     SmallCatches
     SmallExceptionTrace
     SmallOutOfMemory

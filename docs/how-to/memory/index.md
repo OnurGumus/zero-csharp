@@ -9,6 +9,10 @@ Your program works for one customer. After a lunch rush, the till is
 using more and more memory. One ticket even arrived in the kitchen
 with all its dishes missing. Those are two different bugs.
 
+**Start with [one temporary scope per order](temporary-scopes.html)** if
+you only need a count after each iteration. The SDK checks the lifetime
+of the list while you keep using ordinary C# or F#.
+
 ## Follow an order from the till to the kitchen
 
 1. [Choose a collection](choose-a-collection.html). Keep dishes in a list,
@@ -18,8 +22,8 @@ with all its dishes missing. Those are two different bugs.
    the till can empty the cook's ticket, then fix it without copying every
    order. Keep the count for the evening report.
 3. [Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html).
-   Give temporary objects a common end time. See what survives when the
-   program reuses their memory.
+   Supply the arena yourself when you need control over its capacity,
+   reset point or the objects you copy out.
 
 ## Decide what to keep
 

@@ -5,6 +5,11 @@ index: 1
 
 # Run ordinary .NET code in an arena
 
+For a simple synchronous loop in a Zero SDK project, start with
+[checked temporary scopes](temporary-scopes.html). This guide takes
+the next step. You supply the arena, choose when to release storage
+and review what survives. The examples use manual lifetime checks.
+
 Imagine checking a large file for repeated words. On the line `a b a c`, you
 want to report `a x2`. To find that one result, you split the line into words,
 build a table of counts and make a list of the words that occurred twice or

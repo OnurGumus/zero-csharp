@@ -1,0 +1,114 @@
+---
+title: Reclaim temporary objects in a loop
+index: 0
+---
+
+# Reclaim temporary objects in a loop
+
+A café prints the number of dishes on each order. After printing 1,000
+orders, the till needs the total. Can it reuse the space for the first
+list as soon as it has counted the dishes?
+
+**Start with an ordinary `Main`.** Load the menu once. If the program
+handles one order and exits, that may be all you need. In a long-running
+native program, dropping a reference leaves its heap storage allocated.
+When the list is finished after each order, put just that work in a
+**temporary scope**. If the kitchen still needs the list, wait until
+the order has been served.
+
+This guide requires a Zero SDK build with `Temporary.Open()` and the
+native lifetime checker. The examples use the SDK test projects in this
+checkout. An older package can lack these APIs.
+See the [Temporary API](../../reference/temporary.html) for the overloads.
+
+## Count one order
+
+Call this function once per order and add the returned count to the total.
+The function uses an ordinary .NET list. Zero supplies the arena and
+reclaims the list when the scope closes.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary -->
+```csharp
+static int CountDishes()
+{
+    using var scope = Temporary.Open();
+    var order = new List<string> { "Soup", "Bread" };
+    return order.Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countDishes () =
+    temporary {
+        let order = ResizeArray<string>()
+        order.Add("Soup")
+        order.Add("Bread")
+        return order.Count
+    }
+```
+
+```text
+Main       menu --------------------------------------> still live
+Order 1           [Soup, Bread] -> 2    close
+Order 2                                  [Soup] -> 1    close
+Total                              2               3
+```
+
+In C#, `using var` lasts until the end of its enclosing block. Put it
+**inside** the loop body or in a function called by the loop. Putting it
+before the loop keeps every order until the loop ends. In F#, `temporary`
+closes when the expression finishes. Both examples return `2` and need
+neither a C# `unsafe` block nor an F# `[<Safety>]` annotation.
+
+## Decide what can leave
+
+| What the caller needs | What to do |
+|---|---|
+| A number such as `order.Count` | Read it inside the scope. The caller keeps the number. |
+| A string built inside | F# `temporary { return text }` copies the result out. In C#, use the string overload of `Temporary.Run` with a supported callback. |
+| The original list for a later step | Make it in storage that lasts through that step, or move the step inside the scope. |
+| Control over capacity, several lifetimes or a copy of a larger result | [Supply an arena and choose what to copy out](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout). |
+
+F# can also use `use scope = Temporary.Open()`. Like C# `using`, it
+performs **no automatic copy** on return. The checked F# builder accepts
+unit, supported primitive values and strings. C# `Temporary.Run` also has
+an overload that copies out a flat array of supported primitive elements. Each copy
+lives in the caller's storage. Keeping a new string on the heap every
+round can still grow memory.
+
+Finish work synchronously on the thread or fiber that opened the scope.
+Do not leave references in a cache, an outer object, a queued callback
+or another thread. Only the explicitly scoped work is reclaimed. `Main`
+does not reset between iterations.
+
+## When the SDK refuses a scope
+
+The native Zero SDK checks compiled code during the build. It follows
+simple operations and direct local helpers. It requires no proof attributes.
+
+| Error | Example | Change |
+|---|---|---|
+| `ZERO035` | A helper saves the list in a static field, or the caller reads the list after disposal. | Keep the list local and save the count instead. |
+| `ZERO036` | The checker cannot establish what a call does. Even `Console.WriteLine(order.Count)` inside the scope can fail because the call could allocate and retain an object. | Return the count and print it outside. For more complex work, review the lifetime in an [explicit object scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope). |
+
+The second error means the lifetime is unresolved. The SDK handles
+straight-line code. A branch inside a scope can cause ZERO036 even when
+a separate `NoEscape` proof succeeds. A manual arena makes
+you responsible for checking every use, including on the first call when
+a helper may populate a cache. [Measure the loop](test-memory-usage.html)
+and [check for stale references](catch-arena-mistakes.html).
+
+## Which build runs which check?
+
+- **Native Zero SDK** checks these temporary scopes automatically.
+  [Ownership and borrowing](check-ownership.html) are separate checks.
+  Moving a reference never extends its lifetime.
+- **.NET target** uses the GC. `Temporary.Open()` does not redirect
+  allocations, and disposing the scope does nothing. Run a native build
+  to check the lifetime.
+- **Direct native bflat builds** bypass the SDK pass. Opening a scope
+  there still requires the [manual safety rules](../../concepts/safety-rules.html).
+  Use the SDK for the checked examples above.

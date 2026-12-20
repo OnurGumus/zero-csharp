@@ -11,7 +11,7 @@ on .NET. How much changes when you compile it for zero mode?
 | Run the program | What changes in C# and F# |
 |---|---|
 | Once, on a file that exists | Keep the counting and sorting code. |
-| A thousand times in one process | Free each round's temporary objects with an object scope. |
+| A thousand times in one process | Try a [temporary scope](../how-to/memory/temporary-scopes.html). The report below needs an explicit arena. |
 | On a missing file | Recover explicitly so the program can keep running. |
 
 Choose a language in any example to switch the whole page. The complete programs are
@@ -191,6 +191,10 @@ never freed: 3569680 bytes in 60131 allocations
 ([Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) explains the report.
 The Debug build's leak report is a different check: it lists arenas, scopes and native blocks lost
 over and over, not objects made with `new`.)
+
+For a simple loop, the native SDK can [check the temporary scope](../how-to/memory/temporary-scopes.html).
+The report helper here has exception handling the SDK cannot follow.
+We use an explicit arena and review which values survive the call.
 
 Only a number needs to survive a round. Open a scope around the call and close it at the end
 of the iteration. The code that reads, counts and sorts stays unchanged. In C# `using` closes

@@ -18,10 +18,10 @@ one of your own. You need to know how to write a loop and call a function in C# 
 ## The biggest difference
 
 An ordinary .NET program has a garbage collector: memory your program no longer uses is freed
-for you. A zero-mode program has none. **What your program allocates stays until the program
-ends**: objects made with `new`, and also the strings that `Console.ReadLine()`, `+` or
-`$"..."` make. The main way out is an arena, a block of memory that frees
-everything in it at once.
+for you. A native zero-mode program has none. Start with an ordinary `Main`.
+Objects on the default heap live until exit. For repeated work in a Zero SDK
+project, try [one temporary scope per iteration](../how-to/memory/temporary-scopes.html).
+Keep configuration outside the loop and return just the result you need.
 
 Things your program makes once and keeps until the end cost nothing extra. It matters when
 something is made again and again, in a loop. In one test (with SDK 0.17.0), a program that read a million lines with

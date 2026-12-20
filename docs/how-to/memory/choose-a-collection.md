@@ -16,9 +16,10 @@ order, and count how many soups it sold. Which collection should you reach for?
 | Have we seen this ticket number before? | `HashSet<int>` | One entry per distinct number is enough. |
 
 These ordinary .NET collections work in zero mode. Now decide **when you can
-discard the contents**. If all the tickets can go after lunch, make the
-collections in an [object scope](run-dotnet-code-in-an-arena.html) that lasts
-through the last order. If the counts go into an evening report, keep them
+discard the contents**. For a list you only count, try a
+[temporary scope](temporary-scopes.html). If tickets wait in a queue until
+lunch ends, their storage must last through the last order. You can give
+the whole lunch an [explicit object scope](run-dotnet-code-in-an-arena.html). If the counts go into an evening report, keep them
 longer. [Check ownership and borrowing](check-ownership.html) shows why a
 queue can still lose the dishes on a ticket.
 

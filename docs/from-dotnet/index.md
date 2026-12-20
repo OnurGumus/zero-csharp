@@ -22,7 +22,7 @@ available APIs and the behavior of the native program determine what needs to ch
 
 | What to try | What to look for |
 |---|---|
-| Run the same work many times | Without a garbage collector, temporary strings, collections and closures accumulate. Use an object scope when the work repeats. |
+| Run the same work many times | Without a garbage collector, temporary strings, collections and closures accumulate. Try a [checked temporary scope](../how-to/memory/temporary-scopes.html) per iteration. |
 | Give the program a missing file | Ordinary `catch` and synchronous `try/with` handlers are skipped. Use `Catch.Run` or return errors as values. |
 | Print or serialize a record | Select fields explicitly or use generated serializers. For run-time member selection, see [Zero.Reflection](../how-to/libraries/use-reflection.html). |
 

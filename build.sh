@@ -112,6 +112,7 @@ SMALL_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallTemporary
     SmallCatches
     SmallExceptionTrace
     SmallOutOfMemory
@@ -963,7 +964,7 @@ LIB_REFS=(-r "$LIB")
 build_lib() {
     local dir name refs
     echo "[bflat] lib/*.cs -> $LIB"
-    "$BFLAT_DIR/bflat" build-il lib/*.cs -O --stdlib:none -r "$CORE" "${CSHARP_FLAGS[@]}" --target Shared -o "$LIB"
+    "$BFLAT_DIR/bflat" build-il lib/*.cs -O --stdlib:none -r "$CORE" "${CSHARP_FLAGS[@]}" "$@" --target Shared -o "$LIB"
     LIB_REFS=(-r "$LIB")
     for dir in libs/*/; do
         [ -d "$dir" ] || continue
@@ -2217,9 +2218,12 @@ build_sdk_payload() {
     local dir=$1 arch
     check_bflat
     build_core "$CORE"
-    build_lib
+    # The SDK enforces the lifetime check. Keep bin/BflatLib.dll for
+    # direct bflat builds separate, with the unsafe signatures intact.
+    local LIB="$dir/ref/BflatLib.dll"
     mkdir -p "$dir/ref"
-    cp "$CORE" "$LIB" "$dir/ref/"
+    build_lib -d ZERO_CHECKED_TEMPORARY
+    cp "$CORE" "$dir/ref/"
     "$BFLAT_DIR/bflat" build-il sdk/ZeroCSharp.Reflection/Reflect.cs -O --stdlib:none \
         -r "$CORE" "${CSHARP_FLAGS[@]}" --target Shared -o "$dir/ref/Zero.Reflection.dll"
     # Windows and UEFI (win-x64, win-arm64, uefi-x64, uefi-arm64): zerocore with -d
@@ -2279,9 +2283,9 @@ build_must_not_compile() {
     for file in tests/must-not-compile/*.cs; do
         name=$(basename "$file" .cs)
         expected=$(sed -n '1s|^// expect: ||p' "$file")
-        if [[ "$expected" == ZERO019 ]]; then
-            # Refused after the compiler, by zero-bitcode (for the
-            # microcontrollers), which runs on the host, not in the build
+        if [[ "$expected" == ZERO019 || "$expected" == ZERO035 || "$expected" == ZERO036 ]]; then
+            # Refused after the compiler, by zero-bitcode, which runs
+            # on the host rather than inside the build
             # container: check_must_not_compile_bitcode, with the assembly
             # kept here.
             mkdir -p bin/must-not-compile
@@ -2305,17 +2309,21 @@ build_must_not_compile() {
     return "$failures"
 }
 
-# The programs build_must_not_compile left for zero-bitcode (ZERO019), on the
+# The programs build_must_not_compile left for zero-bitcode, on the
 # host. Same output and exit code.
 check_must_not_compile_bitcode() {
-    local file name expected out failures=0
+    local file name expected out command failures=0
     build_bitcode_tool
     for file in tests/must-not-compile/*.cs; do
         name=$(basename "$file" .cs)
         expected=$(sed -n '1s|^// expect: ||p' "$file")
-        [[ "$expected" == ZERO019 ]] || continue
+        case "$expected" in
+            ZERO019) command=check-volatile ;;
+            ZERO035|ZERO036) command=check-temporary ;;
+            *) continue ;;
+        esac
         [ -f "bin/must-not-compile/$name.dll" ] || continue    # reported already
-        if out=$(zero_bitcode check-volatile "bin/must-not-compile/$name.dll" 2>&1); then
+        if out=$(zero_bitcode "$command" "bin/must-not-compile/$name.dll" 2>&1); then
             echo "FAIL must-not-compile $name: it compiled"
             failures=$((failures + 1))
         elif [[ "$out" != *"error $expected"* ]]; then
@@ -2725,7 +2733,7 @@ case "$TARGET" in
         sdk/musl.sh "$PAYLOAD_DIR/native" "$WIN_CLANG"
         # F# projects: zerocore as fsc wants it, the BCL types fsc needs, and
         # FSharp.Core. Only the .NET SDK is needed, so it runs on the host.
-        fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"
+        ZERO_CHECKED_TEMPORARY=1 fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"
         # What each public method of zerocore (each of its builds above),
         # lib/ and FSharp.Core allocates or waits for, for the warning
         # ZERO027 (scripts/no-alloc/Summary.cs). Also on the host.

@@ -335,6 +335,21 @@ F# has no `unsafe` block, so the SDK warns instead (ZERO007) where a function ca
 member without a `[<Safety "why">]` mark
 ([Say why an unsafe call is safe](../fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
 
+## Checked temporary scopes
+
+A native SDK build checks [temporary scopes](../memory/temporary-scopes.html)
+even without `[NoEscape]`. Both diagnostics stop the build.
+
+- **ZERO035** identifies a possible escape or a read after disposal.
+  If a report needs a count, read it before the scope closes and save the number.
+- **ZERO036** means the checker cannot verify the scope. A call can retain
+  its own allocations even if you only pass it a number. Move logging outside
+  the scope. If you need to supply an arena yourself, review the
+  [manual lifetime rules](../memory/run-dotnet-code-in-an-arena.html).
+
+The .NET target uses the GC and skips this pass. Direct bflat builds
+also bypass it. The pass does not check arbitrary `OpenObjectScope()` calls.
+
 ## Checks that prove
 
 The warnings above look for patterns. [DotNetProve](../../concepts/glossary.html#dotnetprove), a
@@ -384,6 +399,8 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO032 | `nint`/`nuint` passed by value to a C64 or X16 import | [The function's name](../libraries/write-c-and-assembly.html#the-functions-name) |
 | ZERO033 | a `Marshal.SizeOf` or `OffsetOf` query zero mode can't answer | [The imports](../platforms/make-a-game-window.html#the-imports) |
 | ZERO034 | invalid `ZeroReflection` settings, an unsupported query or no candidate types for a run-time lookup | [When a query fails](../libraries/use-reflection.html#when-a-query-fails) |
+| ZERO035 | possible temporary escape or use after disposal | [Checked temporary scopes](#checked-temporary-scopes) |
+| ZERO036 | unable to verify a temporary scope | [Checked temporary scopes](#checked-temporary-scopes) |
 
 A few numbers name more than one message: ZERO019 is also a `volatile` field on a target where
 it doesn't work yet, and ZERO022 also comes from naming a crash trace without the files it needs.

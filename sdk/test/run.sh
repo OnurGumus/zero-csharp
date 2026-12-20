@@ -4216,6 +4216,76 @@ test_fsharp_decimal() {
     pass "$name"
 }
 
+test_temporary_friend() {
+    local name="temporary check preserves friend access" dir
+    can_build "$name" || return
+    dir=$(app_with_lib temporary-friend)
+    # Roslyn and bflat use App. On macOS bflat emits an object first
+    # and names the assembly after that object.
+    cat > "$dir/Geometry/Friend.cs" <<'CS'
+using System.Runtime.CompilerServices;
+[assembly: InternalsVisibleTo("App")]
+[assembly: InternalsVisibleTo("zero-native.osx-arm64")]
+public static class Friend { internal static int Count() => 42; }
+CS
+    echo 'class Program { static int Main() => Friend.Count() - 42; }' > "$dir/App/Program.cs"
+    if ! run_in "$dir/App" temporary-friend build ||
+       ! "$(exe "$dir/App/bin/Debug/$TFM/App")"; then
+        fail "$name" "friend access failed during build or execution"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_dotnet() {
+    local name="temporary on a GC-owned target" dir
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then
+        skip "$name" "needs the .NET 11 SDK on macOS or Linux"; return
+    fi
+    dir=$(fixture fstemporary temporary-dotnet)
+    sed -i.bak 's|<OutputType>|<TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks><OutputType>|' "$dir/fstemporary.fsproj"
+    # Native builds reject the opaque call below. The GC target permits it.
+    if ! run_in "$dir" temporary-dotnet build -f net11.0 -p:Optimize=false -p:DefineConstants=OPAQUE; then
+        fail "$name" "the .NET inner build failed"; return
+    fi
+    pass "$name"
+}
+
+test_temporary() {
+    local name="checked temporary scopes" project dir opt exe case expect
+    can_build "$name" || return
+    for project in cstemporary fstemporary; do
+        dir=$(fixture "$project")
+        for opt in true false; do
+            if ! run_in "$dir" "$project-$opt" build --no-incremental -p:Optimize=$opt; then
+                fail "$name" "$project failed to build with Optimize=$opt"; return
+            fi
+            exe=$(exe "$dir/bin/Debug/$TFM/$project")
+            if ! "$exe"; then fail "$name" "$project failed to run"; return; fi
+            if grep -q 'ZERO007' "$LOG"; then
+                fail "$name" "$project unexpectedly requires a safety annotation"; return
+            fi
+            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK; do
+                [ "$project" = cstemporary ] || [ "$case" = LEAK ] || [ "$case" = LATE ] || [ "$case" = OPAQUE ] || continue
+                local native=false
+                case "$case" in
+                    NATIVE_LEAK) native=true; expect='ZERO035: .*s_cache' ;;
+                    UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
+                    LEAK) expect='ZERO035: .*cells.*s_cache' ;;
+                    LATE|CARRY) expect='ZERO035: .*after disposal' ;;
+                    OUTER) expect='ZERO035: .*Saved' ;;
+                    OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
+                    CAPTURE) expect='ZERO03[56]: .*' ;;
+                esac
+                if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative="$native" -p:Optimize=$opt -p:DefineConstants="$case" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$project $case expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
 # Memory lifetimes from F#: an arena, F# lists and closures in an object
 # scope (static constructors that first run inside it allocate outside it,
 # or DebugChecks stops the program), Arena.Scratch. Both ways fsc optimizes.
@@ -4883,7 +4953,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

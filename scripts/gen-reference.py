@@ -20,6 +20,7 @@ WIDTH = 80
 # The file can be a tuple of files, for partial classes split across them: the page's header comment
 # is the first file's, and a type's members come from every file, in order.
 PAGES = [
+    ('Temporary.cs', ['Temporary'], 'temporary', 'One synchronous round of ordinary objects checked by the native Zero SDK.'),
     (('Arena.cs', 'ArenaGuard.cs', 'ArenaDiagnostics.cs'), ['Arena', 'ArenaDiagnostics', 'PageProtection', 'NoEscapeAttribute'], 'arena', 'Growable bump allocator: allocation, scopes, reset, debug checks.'),
     ('Ownership.cs', ['OwnedAttribute', 'CheckOwnershipAttribute', 'OwnedElementsAttribute',
                       'BorrowedAttribute', 'BorrowedMutAttribute', 'BorrowedFromAttribute',
@@ -211,6 +212,9 @@ def signature(lines, start):
             break
         if not following or following.startswith('//'):
             break
+    # Document the checked SDK signatures. Raw native callers see the
+    # conditional unsafe modifier instead (see the Temporary page).
+    text = text.replace('#if !ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET unsafe #endif ', '')
     text = text.split(';', 1)[0]
     text = re.split(r'\s*=>', text, 1)[0]
     text = re.split(r'\s*\{', text, 1)[0]
