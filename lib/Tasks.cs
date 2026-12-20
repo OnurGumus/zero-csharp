@@ -2129,6 +2129,14 @@ namespace System.Runtime.CompilerServices
         // gets a task of its own, completed by its OnCompleted callback.
         static Task Target<TAwaiter>(ref TAwaiter awaiter) where TAwaiter : INotifyCompletion
         {
+            // ValueTask<int> is the reusable completion for temporary
+            // requests. The interface cast below boxes on unoptimized
+            // builds. Read this exact type without relying on its layout.
+            if (typeof(TAwaiter) == typeof(ValueTaskAwaiter<int>))
+            {
+                // SAFETY: the type equality above proves the cast.
+                unsafe { return Unsafe.As<TAwaiter, ValueTaskAwaiter<int>>(ref awaiter).Target; }
+            }
             if (awaiter is IFiberAwaiter)
                 unsafe { return Unsafe.As<TAwaiter, TaskAwaiter>(ref awaiter).m_task; } // SAFETY: an IFiberAwaiter is a struct whose one field is its task
             if (awaiter is IWaitTarget target) // boxes: ValueTask<T>'s awaiters, which hold a result too
