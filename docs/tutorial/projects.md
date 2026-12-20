@@ -15,18 +15,14 @@ Record the number of correct answers for each player. After both turns, print
 the two scores in order. Keep the number of questions fixed at two for now.
 
 **First decide** which value needs to cross the round boundary. Do you need to
-keep a reference to anything in the round's arena?
+keep the temporary table after looking up the count?
 
 <details class="lesson">
 <summary>Hint and a test case</summary>
 
-Return the score as an integer. In C#, reserve a negative result for a failure
-to create the list and keep `Main`'s exit code separate from the score. In F#,
-make `right` the final expression of `play`.
-
-Two local integers are enough for two players. For a variable number, use
-[an arena list of integers](../how-to/memory/choose-a-collection.html#create-it-in-an-arena)
-in a separate arena that survives every round. Copy each score into it by value.
+The two scores are already integers called `first` and `second`. Print them
+after the call that counts perfect scores. For a larger group, create an
+array before the first turn and store each score in the next slot.
 
 Enter `0`, `5`, `46`, `5`. The history should show `1` then `2`. Swap the pairs
 and it should show `2` then `1`. The mistakes still belong to one player only.
@@ -44,8 +40,8 @@ invalid score, report the problem and leave the file alone.
 <details class="lesson">
 <summary>Check the file lifetime and failure cases</summary>
 
-Parse the file contents while their arena is alive. The resulting integer can
-survive a reset. Check that it falls between zero and two. Write a new best only
+Read the previous best once before the first turn. Parse it as an integer.
+Check that it falls between zero and two. Write a new best only
 when the score increases, and check that the write succeeded.
 
 Play a perfect round, close the program and run it again. A lower score should
@@ -74,7 +70,7 @@ shows how to make both in one build.
 - **Concurrency.** On a desktop, [pass values through channels](../how-to/concurrency/use-fibers.html#pass-values-through-channels).
   Send one integer score after each round, then close the channel. A receiving
   fiber should print the total and finish. For scores 1 and 2, expect 3.
-  Why would sending the list of mistakes instead make the reset unsafe?
+  Why would a reader of the shared mistakes array see a later player’s answers?
 - **Data structures.** [Find a route on a changing map](../how-to/memory/road-map.html).
   Remove one town while the others stay in memory, and see how a handle lets the
   program recognize a road that leads nowhere.

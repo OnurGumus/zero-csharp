@@ -55,3 +55,24 @@ loans, include the extra cases against the actual zerocore and BflatLib.
 DOTNET_PROVE=/path/to/DotNetProve Z3=/path/to/z3 \
     python3 scripts/prove/ownership/check.py --collections
 ```
+
+## Directly awaited helpers
+
+Build the checked native SDK payload and use a DotNetProve build with async
+request support. Version 0.1.11 can prove the saved state index but skips
+the compiler-generated request bodies.
+
+```sh
+PROVE_VARIANTS=host scripts/prove/check.sh ResumeTarget
+./build.sh --sdk-payload sdk/ZeroCSharp.Sdk/payload
+DOTNET_PROVE=/path/to/DotNetProve Z3=/path/to/z3 \
+    python3 scripts/prove/check-async-helpers.py
+```
+
+The script adds proof attributes to temporary copies of both SDK fixtures.
+It requires a verdict for each method, optimization mode and native width.
+It also checks that a static store in a nested helper, dropping a task,
+saving a task for later and inspecting only its awaiter all fail.
+The lifetime check assumes a checked handler owns the returned task
+through cleanup. Run `sdk/test/run.sh temporary_async` for the native
+fault, cancellation and allocation failure tests.

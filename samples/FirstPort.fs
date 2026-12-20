@@ -39,30 +39,32 @@ let runOnce () =
     Console.Write(report notes 3)
     // docs:end
 
-let repeat () =
-    // docs:loop-leaks
-    let before = GC.GetTotalAllocatedBytes()
+// docs:loop-leaks
+let headings = [| "For Ann\n"; "For Ben\n" |]
+
+let repeat copies (text: string) =
+    let before = GC.GetTotalAllocatedBytes(true)
     let mutable length = 0
-    for _ in 1 .. 1000 do
-        length <- length + (report notes 3).Length
-    let grew = GC.GetTotalAllocatedBytes() - before
+    for i in 0 .. copies - 1 do
+        let copy = headings[i % 2] + text
+        length <- length + copy.Length
+    let grew = GC.GetTotalAllocatedBytes(true) - before
     let growth = if grew > 0L then "every round" else "0"
-    printfn "1000 reports: the heap grew %s" growth
-    // docs:end
+    printfn "%d reports: the heap grew %s" copies growth
     length
+// docs:end
 
 // docs:loop-scope
-[<Safety "only a number leaves each scope, nothing made in it">]
-let repeatScoped () =
-    let work = Arena.Create(16384un)
-    let before = GC.GetTotalAllocatedBytes()
+let repeatScoped copies (text: string) =
+    let before = GC.GetTotalAllocatedBytes(true)
     let mutable length = 0
-    for _ in 1 .. 1000 do
-        use _ = work.OpenObjectScope()
-        length <- length + (report notes 3).Length
-    let grew = GC.GetTotalAllocatedBytes() - before
-    work.Destroy()
-    printfn "1000 reports in a scope: the heap grew %d" grew
+    for i in 0 .. copies - 1 do
+        let heading = headings[i % 2]
+        use scope = Temporary.Open()
+        let copy = heading + text
+        length <- length + copy.Length
+    let grew = GC.GetTotalAllocatedBytes(true) - before
+    printfn "%d reports in a scope: the heap grew %d" copies grew
     length
 // docs:end
 
@@ -91,8 +93,14 @@ let main args =
         File.WriteAllText(notes,
             "The cat sat on the mat.\nThe dog sat on the log.\nThe end.\n")
         runOnce ()
-        let unscoped = repeat ()
-        let scoped = repeatScoped ()
+        let copies = if args.Length = 0 then 1000 else Int32.Parse(args[0])
+        if copies <= 0 || copies > Int32.MaxValue / 72 then
+            raise (ArgumentOutOfRangeException("copies"))
+        let scopedOnly = args.Length > 1 && args[1] = "scoped-only"
+        let expected = copies * 72
+        let text = report notes 3
+        let unscopedOk = scopedOnly || repeat copies text = expected
+        let scoped = repeatScoped copies text
         recover ()
         File.Delete notes |> ignore
-        if unscoped = 64000 && scoped = unscoped then 0 else 1
+        if unscopedOk && scoped = expected then 0 else 1

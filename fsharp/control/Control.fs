@@ -568,6 +568,18 @@ namespace Microsoft.FSharp.Control
                     source.CheckVersion(t._version)
                     r.Await(source, next))
 
+        member _.Bind(delay: Temporary.DelayAwaitable, f: unit -> TaskCode<'U>) : TaskCode<'U> =
+            (fun r k ->
+                // A zero delay completes inline even at the Step yield threshold.
+                if delay.IsCompleted then (f ()) r k
+                else
+                    // Construct the continuation and attach the runner before
+                    // publishing the timer. Either allocation can exhaust the
+                    // arena, in which case no timer may survive the failed bind.
+                    let timer = DelayTimer()
+                    r.Await(timer, fun () -> (f ()) r k)
+                    timer.Schedule(delay.Milliseconds))
+
         /// Lets the others run first, as await Task.Yield() does.
         member _.Bind(_: System.Runtime.CompilerServices.YieldAwaitable, f: unit -> TaskCode<'U>) : TaskCode<'U> =
             (fun r k -> r.Yield(fun () -> (f ()) r k))
@@ -645,8 +657,14 @@ namespace Microsoft.FSharp.Control
             // What the code doesn't catch faults the task, as in .NET.
             let r = Runner()
             r.Error <- (fun e -> source.TrySetException e |> ignore)
+#if ZERO_CHECKED_TEMPORARY
+            let work = Arena.ReserveRequestWork()
+#endif
             r.Start(fun () -> code r (fun v -> source.SetResult v))
             Arena.SetAllocator before
+#if ZERO_CHECKED_TEMPORARY
+            if not (isNull work) then work.Publish(source.Task)
+#endif
             source.Task
 
 #if ZERO_CHECKED_TEMPORARY

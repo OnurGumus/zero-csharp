@@ -65,6 +65,14 @@ package, which needs the .NET runtime, to a zero program.
 
 ## Memory
 
+### temporary scope
+
+A block in which Zero reclaims new objects together at the end. Use
+`using var scope = Temporary.Open();` in C# or `use scope = Temporary.Open()`
+in F#. The native SDK checks that a temporary reference can't outlive
+the block. [Count a list or keep a string](../how-to/memory/temporary-scopes.html)
+to see which results can leave.
+
 ### arena
 
 A block of memory that hands out pieces from front to back and frees all of them at once.
@@ -85,12 +93,6 @@ everything allocated since. It is how a part of an arena is freed.
 
 `Save` and `Restore` as a `using` block: `arena.OpenScope()` saves, and the end of the block
 restores. Everything allocated in the arena inside the block is freed when the block ends.
-
-### temporary scope
-
-One synchronous block whose ordinary objects can be reclaimed together.
-The Zero SDK supplies the arena and checks supported uses in native builds.
-Use [`Temporary.Open()` in C# or `temporary { }` in F#](../how-to/memory/temporary-scopes.html).
 
 ### object scope
 

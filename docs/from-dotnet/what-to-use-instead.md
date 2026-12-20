@@ -24,12 +24,12 @@ compiles.
 | `Console.ReadLine` | The same; `In.ReadLine(buffer)` in a loop | [Read input](../how-to/text/read-input.html) |
 | `Console.ReadKey`, `KeyAvailable` | The same, on every target | [Read keys](../how-to/text/read-input.html#read-keys-one-at-a-time) |
 | `int.Parse`, `double.TryParse` | The same | [Parse numbers](../how-to/text/read-input.html#parse-numbers) |
-| `$"..."`, `string.Format` | The same; `Str.Format(arena, $"...")` in a loop | [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
-| `StringBuilder` | The same; `StrBuilder` in an arena | [Append to a builder](../how-to/text/format-text.html#append-to-a-builder-strbuilder.append) |
+| `$"..."`, `string.Format` | The same. For console output, format directly with `Console.WriteLine` | [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
+| `StringBuilder` | The same. Reuse the builder when possible | [Append to a builder](../how-to/text/format-text.html#append-to-a-builder-strbuilder.append) |
 | `char.IsLetter`, `Encoding.UTF8` | The same | [Characters and encodings](../concepts/strings.html#characters-and-encodings) |
 | `CultureInfo`, `string.Compare` | The same, with built-in cultures | [Cultures](../concepts/strings.html#cultures) |
 | `decimal`, `Math.Round` | The same | [Round a value](../how-to/text/format-text.html#round-a-value-math.round-and-decimal.round) |
-| `Regex` | `Regex.Create(arena, pattern)`; no backreferences or lookaround | [Match patterns](../how-to/text/match-patterns.html) |
+| `Regex` | Use the Zero pattern API. No backreferences or lookaround | [Match patterns](../how-to/text/match-patterns.html) |
 | `Utf8JsonReader`, `Utf8JsonWriter`, `JsonDocument`, `JsonNode` | The same | [Read and write JSON](../how-to/text/read-and-write-json.html) |
 | `JsonSerializer` | The same, with a `[JsonSerializable]` context | [Serialize JSON](../how-to/text/serialize-json.html) |
 | `XmlReader`, `XmlWriter`, `XDocument`, `XmlDocument` | The same | [Read and write XML](../how-to/text/read-and-write-xml.html) |
@@ -39,12 +39,12 @@ compiles.
 
 | In .NET | Here | More |
 |---|---|---|
-| The garbage collector | Ordinary `Main` for a single run, [temporary scopes](../how-to/memory/temporary-scopes.html) for repeated work, explicit arenas for custom lifetimes | [Memory without a GC](../concepts/memory.html) |
-| `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same; or `ArenaList<T>`, `Dict`, `RefList<T>` in an arena | [Choose a collection](../how-to/memory/choose-a-collection.html) |
-| `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
-| `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
+| The garbage collector | Ordinary `Main` for a single run, [temporary scopes](../how-to/memory/temporary-scopes.html) for repeated work | [Memory without a GC](../concepts/memory.html) |
+| `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same. Reuse a collection or keep short-lived lists in a checked scope | [Choose a collection](../how-to/memory/choose-a-collection.html) |
+| `PriorityQueue<TElement, TPriority>` | Use the Zero priority queue API | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
+| `LinkedList<T>` | Use the Zero linked list API | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
 | LINQ (`System.Linq`) | The same (from SDK 0.22.0 on); it allocates, so in a hot loop `AsQuery()` (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
-| `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
+| `GC.GetTotalAllocatedBytes` | Counts ordinary heap allocations in native builds | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
 | A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
@@ -125,10 +125,9 @@ compiles.
 - **A `catch` block never runs.** A `throw` ends the program unless a `Catch.Run` is waiting, and
   skips the `finally` blocks and `using` disposals on its way
   ([Recover from errors](../how-to/errors/recover-from-errors.html)).
-- **Nothing made with `new` is freed**: objects, boxed values, strings built with `+`, closures.
-  Only an object scope frees them ([Your first port](first-port.html#step-2-free-each-round)).
-- **A Debug build may print `leak:` and `growth:` lines** on standard error, for arenas and scopes
-  lost again and again ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)).
+- **Objects on the native heap stay until exit.** Put short-lived allocations in a
+  [temporary scope](first-port.html#step-2-free-each-round) inside the loop.
+- **A Debug build may print `leak:` and `growth:` lines** on standard error, for repeated resource leaks ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)).
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as
   .NET with `InvariantGlobalization` ([Cultures](../concepts/strings.html#cultures)).
 - **`HashCode` is the same on every run**: zero mode has nothing random at startup to seed it.

@@ -166,7 +166,7 @@ An `.fsproj` with `ZeroCSharp.Sdk` builds the same way, against a small FSharp.C
 - `temporary { }` for checked scopes, `arena frame { }` for an arena you supply, and Thoth.Json's decoders, encoders and codecs
 - The rest of `lib/` (collections, files, sockets, JSON, dates, cultures) from F# as from C#
 
-Not there yet: `%A` (it needs reflection), `dict` and `ResizeArray` (.NET's `List` and
+Not there yet: `%A` (it needs reflection), `dict` (`ResizeArray` and
 `Dictionary` are there), and `try ... with` outside `async` and `task` (it compiles, but a raised
 exception ends the program; `Catch.result` gets it back).
 [Write a program in F#](https://onurgumus.github.io/zero-csharp/how-to/fsharp/write-fsharp.html) has the
@@ -180,10 +180,12 @@ put `using var scope = Temporary.Open();` inside the loop or use
 such as a count. The native SDK in this checkout checks each supported
 scope without C# `unsafe` or F# `[<Safety>]`. See
 [Reclaim temporary objects in a loop](docs/how-to/memory/temporary-scopes.md)
-for the limits, including direct bflat builds.
+for a complete C# or F# program, how to keep a string and what the SDK checks.
+[Your first port](docs/from-dotnet/first-port.md#step-2-free-each-round) measures
+the difference on 1,000 personalized copies of a report.
 
 When a request needs the list across an `await` or F# `let!`, prepare a
-[`Temporary.AsyncHandler`](docs/how-to/memory/temporary-scopes.md#keep-an-order-across-a-wait)
+[`Temporary.AsyncHandler`](docs/how-to/memory/temporary-async.md)
 before the loop. This experimental API handles integer requests and joins
 registered children. The synchronous scopes still close before a wait.
 

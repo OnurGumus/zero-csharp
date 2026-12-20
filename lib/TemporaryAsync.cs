@@ -9,6 +9,50 @@ using System.Threading.Tasks;
 public static partial class Temporary
 {
     /// <summary>
+    /// Wait for a finite number of milliseconds. Only awaiting the value
+    /// starts a timer. Zero completes synchronously. Cancellation of the
+    /// request does not interrupt a wait already in progress.
+    /// </summary>
+    public static DelayAwaitable Delay(int milliseconds)
+    {
+        if (milliseconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(milliseconds));
+        return new DelayAwaitable(milliseconds);
+    }
+
+    /// <summary>A duration that starts a fresh timer at each suspension.</summary>
+    public readonly struct DelayAwaitable : ICriticalNotifyCompletion
+#if !ZERO_DOTNET_BCL
+        , IWaitTarget
+#endif
+    {
+        internal readonly int Milliseconds;
+        internal DelayAwaitable(int milliseconds) => Milliseconds = milliseconds;
+
+        [NoAlloc]
+        public DelayAwaitable GetAwaiter() => this;
+        public bool IsCompleted => Milliseconds == 0;
+        public void GetResult() { }
+
+        // The native builder requests the target only when suspending.
+        // DelayTimer unlinks the timer before waking the continuation.
+#if !ZERO_DOTNET_BCL
+        Task IWaitTarget.WaitTarget => Task.Delay(Milliseconds);
+#endif
+        public void OnCompleted(Action continuation)
+        {
+            ArgumentNullException.ThrowIfNull(continuation);
+            Task.Delay(Milliseconds).GetAwaiter().OnCompleted(continuation);
+        }
+
+        public void UnsafeOnCompleted(Action continuation)
+        {
+            ArgumentNullException.ThrowIfNull(continuation);
+            Task.Delay(Milliseconds).GetAwaiter().UnsafeOnCompleted(continuation);
+        }
+    }
+
+    /// <summary>
     /// Prepare once, outside the request loop. Each call starts the body
     /// in fresh temporary storage. Native SDK builds check the body at
     /// the constructor call. The result is a single-consumer ValueTask.
@@ -113,10 +157,12 @@ public static partial class Temporary
             internal long Children;
             internal nuint PeakUsed;
             internal nuint PeakCapacity;
-            internal nuint LiveCapacity => _pending == null ? 0 : _memory.Capacity;
+            internal nuint LiveCapacity => _memory.IsCreated ? _memory.Capacity : 0;
             internal long Reclaimed;
             Arena _memory;
             Task<int>? _pending;
+            [ScopeSafe("Promoted in Finish before the request storage is reclaimed.", nameof(Start))]
+            Exception? _setupError;
             CancellationToken _token;
 
             struct Invocation
@@ -154,28 +200,44 @@ public static partial class Temporary
                     // SAFETY: the SDK verifies all steps. The only escaping
                     // task is private to this round and cleared before return.
                     using var scope = _memory.AllocateObjectsHere();
+#if ZERO_CHECKED_TEMPORARY
+                    _memory.BeginRequest();
+#endif
                     error = Catch.Run(ref call, s_invoke);
                 }
-                if (error != null)
-                    Finish(0, error);
-                else if (call.Task == null)
-                    Finish(0, new InvalidOperationException("Temporary handler returned null."));
-                else
-                {
-                    _pending = call.Task;
-                    if (call.Task.IsCompleted)
-                        Resume();
-                    else
-                        call.Task.AddObserver(this);
-                }
+                _pending = call.Task;
+                _setupError = error;
+                Resume();
                 return _signal;
             }
 
             internal override void Resume()
             {
-                Task<int> done = _pending!;
+                if (_pending is { IsCompleted: false } parent)
+                {
+                    parent.AddObserver(this);
+                    return;
+                }
+#if ZERO_CHECKED_TEMPORARY
+                // A helper can still be suspended if the caller ran out of
+                // memory creating its awaiter box or F# continuation. Drain
+                // without allocating, including work started during the drain.
+                if (_memory.PendingRequestTask() is { } pending)
+                {
+                    pending.AddObserver(this);
+                    return;
+                }
+#endif
+                var done = _pending;
+                var error = _setupError;
                 _pending = null;
-                Finish(done._result, done.Failure);
+                _setupError = null;
+                if (error != null)
+                    Finish(0, error);
+                else if (done == null)
+                    Finish(0, new InvalidOperationException("Temporary handler returned null."));
+                else
+                    Finish(done._result, done.Failure);
             }
 
             void Finish(int result, Exception? error)
@@ -295,3 +357,70 @@ public static partial class Temporary
         }
     }
 }
+
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+public partial struct Arena
+{
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.Test.FailTemporaryJoin")]
+    static bool TestJoinFailure => false;
+
+    // Allocate the registration BEFORE invoking user code. Publishing a
+    // returned task and waiting for it during cleanup must never allocate.
+    // The allocator restored on each resumption identifies its own request,
+    // even when other requests or children interleave on the same thread.
+    internal sealed class RequestWork
+    {
+        internal RequestWork? Next;
+        internal Task? Task;
+
+        internal void Publish(Task? task)
+        {
+            Task = task;
+            if (TestJoinFailure && Next != null && task is { IsCompleted: false })
+            {
+                // SAFETY: ReserveRequestWork only runs under this request's allocator.
+                unsafe { ((State*)CurrentAllocator().Context)->FailNextJoinAllocation = true; }
+            }
+        }
+    }
+
+    internal void BeginRequest()
+    {
+        // SAFETY: the round has exclusive use of the rented arena.
+        unsafe { _state->AsyncRequest = true; }
+    }
+
+    internal static RequestWork? ReserveRequestWork()
+    {
+        var current = CurrentAllocator();
+        // SAFETY: only AllocateObject has an arena state as its context.
+        unsafe
+        {
+            if (current.Allocate != (delegate*<void*, nuint, void*>)&AllocateObject) return null;
+            var state = (State*)current.Context;
+            if (!state->AsyncRequest) return null;
+            var work = new RequestWork { Next = Unsafe.As<nint, RequestWork?>(ref state->AsyncWork) };
+            state->AsyncWork = Unsafe.As<RequestWork, nint>(ref work);
+            return work;
+        }
+    }
+
+    internal Task? PendingRequestTask()
+    {
+        // SAFETY: every link points into this live arena. No link survives
+        // the end of the request. Reread the head on every resumption.
+        unsafe
+        {
+            while (Unsafe.As<nint, RequestWork?>(ref _state->AsyncWork) is { } work)
+            {
+                if (work.Task is { IsCompleted: false } pending) return pending;
+                work.Task?.Observe();
+                _state->AsyncWork = Unsafe.As<RequestWork?, nint>(ref work.Next);
+            }
+            _state->AsyncRequest = false;
+            _state->FailNextJoinAllocation = false;
+            return null;
+        }
+    }
+}
+#endif

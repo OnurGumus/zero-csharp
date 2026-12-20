@@ -11,13 +11,13 @@ on .NET. How much changes when you compile it for zero mode?
 | Run the program | What changes in C# and F# |
 |---|---|
 | Once, on a file that exists | Keep the counting and sorting code. |
-| A thousand times in one process | Try a [temporary scope](../how-to/memory/temporary-scopes.html). The report below needs an explicit arena. |
+| A thousand times in one process | Reuse the report. Make each personalized copy in a [temporary scope](../how-to/memory/temporary-scopes.html). |
 | On a missing file | Recover explicitly so the program can keep running. |
 
 Choose a language in any example to switch the whole page. The complete programs are
 [FirstPort.cs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/FirstPort.cs) and
 [FirstPort.fs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/FirstPort.fs).
-Both write the same test file and check the length of the reports. To follow along, create a
+Both write the same test file and check the total length of the personalized copies. To follow along, create a
 [zero project](../get-started/install-with-dotnet.html) and replace its Program file with the
 matching sample.
 
@@ -31,9 +31,7 @@ dotnet new zero -o Words
 dotnet new zero -lang F# -o Words
 ```
 
-Run `dotnet run` in the new directory. The original typed F# handler in the full sample
-needs SDK 0.24.0 or later. In SDK 0.22.0 and 0.23.0 the linker can report
-a missing `RhpRethrow` symbol for that handler.
+Use Zero SDK 0.27.0 or later. Run `dotnet run` in the new directory.
 
 ## Step 1: build the .NET code
 
@@ -133,7 +131,7 @@ Console.Write(report notes 3)
   sat    2
 ```
 
-### It leaks, and here that's fine
+### What stays in memory?
 
 In zero mode the input text, words, dictionary, sorted entries and report stay allocated until
 exit. This includes objects created inside LINQ or `Seq`. One call in the C# sample leaves about
@@ -143,125 +141,137 @@ For this one-shot program the operating system recovers the memory on exit. Leav
 
 ## Step 2: free each round
 
-Now imagine a process that refreshes the report whenever the file changes. Run the report a
-thousand times and keep only the total length. In zero mode `GC.GetTotalAllocatedBytes` counts
-bytes allocated on the heap outside arenas. Measure before and after the loop.
+Imagine sending the same report to 1,000 readers. Each copy starts with
+a greeting. To check how much text we'd send, we only need the **length**
+of each copy. Can we keep the word counter as it is?
+
+### Find the repeated allocation
+
+The sample prepares one 64-character report and alternates between two
+greetings in `headings`, `"For Ann\n"` and `"For Ben\n"`. Each adds eight
+characters. The first argument sets `copies` for both loops and defaults
+to 1,000. In F# the caller passes the report as `text`.
 
 <!-- sample: samples/FirstPort.cs loop-leaks -->
 ```csharp
-long before = GC.GetTotalAllocatedBytes();
+long before = GC.GetTotalAllocatedBytes(true);
 int length = 0;
-for (int round = 0; round < 1000; round++)
-    length += Report(Notes, 3).Length;
-long grew = GC.GetTotalAllocatedBytes() - before;
-Console.WriteLine(
-    $"1000 reports: the heap grew {(grew > 0 ? "every round" : "0")}");
+for (int i = 0; i < copies; i++)
+{
+    string copy = headings[i % 2] + report;
+    length += copy.Length;
+}
+long grew = GC.GetTotalAllocatedBytes(true) - before;
+string growth = grew > 0 ? "every round" : "0";
+Console.WriteLine($"{copies} reports: the heap grew {growth}");
 ```
 
 <div class="fs-alt"></div>
 
 <!-- sample: samples/FirstPort.fs loop-leaks -->
-```fsharp no-check reason="the first_port SDK test builds and runs this program"
-let before = GC.GetTotalAllocatedBytes()
-let mutable length = 0
-for _ in 1 .. 1000 do
-    length <- length + (report notes 3).Length
-let grew = GC.GetTotalAllocatedBytes() - before
-let growth = if grew > 0L then "every round" else "0"
-printfn "1000 reports: the heap grew %s" growth
-```
+```fsharp no-check reason="The first_port SDK test builds and runs both programs"
+let headings = [| "For Ann\n"; "For Ben\n" |]
 
-To find which lines allocate, build with the allocation report (`dotnet build
--p:ZeroAllocationReport=true`; in the repository, `ZERO_ALLOCATION_REPORT=1 ./build.sh FirstPort`).
-When the program ends it lists what was never freed, biggest first, with where it was made. Here is part of the C# report on arm64 Linux.
-
-```text
-never freed: 3569680 bytes in 60131 allocations
-  432000 bytes in 1000 allocations
-   at ...Dictionary_2<System___Canon__Int32>__Resize +0x3c
-   at FirstPort_FirstPortSample_Program__CountWords +0xc0
-  388000 bytes in 14000 allocations
-   at String__SplitWithOptions +0xc4
-   at FirstPort_FirstPortSample_Program__CountWords +0x68
-  384000 bytes in 3000 allocations
-   at String__Concat_10 +0x50
-   at FirstPort_FirstPortSample_Program__Report +0x21c
-```
-
-([Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) explains the report.
-The Debug build's leak report is a different check: it lists arenas, scopes and native blocks lost
-over and over, not objects made with `new`.)
-
-For a simple loop, the native SDK can [check the temporary scope](../how-to/memory/temporary-scopes.html).
-The report helper here has exception handling the SDK cannot follow.
-We use an explicit arena and review which values survive the call.
-
-Only a number needs to survive a round. Open a scope around the call and close it at the end
-of the iteration. The code that reads, counts and sorts stays unchanged. In C# `using` closes
-the scope. In F# `use` does the same at the end of the loop body.
-
-<!-- sample: samples/FirstPort.cs loop-scope -->
-```csharp
-Arena work = Arena.Create(16 * 1024);
-before = GC.GetTotalAllocatedBytes();
-length = 0;
-for (int round = 0; round < 1000; round++)
-{
-    Arena.ObjectScope objects;
-    // SAFETY: only a number leaves the block, nothing made in it.
-    unsafe { objects = work.OpenObjectScope(); }
-    using (objects)
-    {
-        length += Report(Notes, 3).Length;
-    }   // the round's strings, dictionary and list are freed here
-}
-grew = GC.GetTotalAllocatedBytes() - before;
-Console.WriteLine($"1000 reports in a scope: the heap grew {grew}");
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/FirstPort.fs loop-scope -->
-```fsharp no-check reason="the first_port SDK test builds and runs this program"
-[<Safety "only a number leaves each scope, nothing made in it">]
-let repeatScoped () =
-    let work = Arena.Create(16384un)
-    let before = GC.GetTotalAllocatedBytes()
+let repeat copies (text: string) =
+    let before = GC.GetTotalAllocatedBytes(true)
     let mutable length = 0
-    for _ in 1 .. 1000 do
-        use _ = work.OpenObjectScope()
-        length <- length + (report notes 3).Length
-    let grew = GC.GetTotalAllocatedBytes() - before
-    work.Destroy()
-    printfn "1000 reports in a scope: the heap grew %d" grew
+    for i in 0 .. copies - 1 do
+        let copy = headings[i % 2] + text
+        length <- length + copy.Length
+    let grew = GC.GetTotalAllocatedBytes(true) - before
+    let growth = if grew > 0L then "every round" else "0"
+    printfn "%d reports: the heap grew %s" copies growth
     length
 ```
 
 ```text
 1000 reports: the heap grew every round
-1000 reports in a scope: the heap grew 0
+```
+
+The `true` argument asks .NET for a precise count. Its default estimate
+can miss the allocation when you run the loop just once.
+
+On native Zero, `GC.GetTotalAllocatedBytes(true)` counts ordinary heap
+allocations. Each concatenation makes a new string there. The local
+variable disappears at the end of the iteration, but the string's
+storage stays allocated.
+
+### Put the copy in a temporary scope
+
+Keep the report, greetings and running total outside. Open
+[`Temporary.Open()`](../how-to/memory/temporary-scopes.html) just before
+building the copy. The sample runs this second loop after the first one
+so you can compare the results. Use Zero SDK 0.27.0 or later.
+
+<!-- sample: samples/FirstPort.cs loop-scope -->
+```csharp
+long before = GC.GetTotalAllocatedBytes(true);
+int length = 0;
+for (int i = 0; i < copies; i++)
+{
+    string heading = headings[i % 2];
+    using var scope = Temporary.Open();
+    string copy = heading + report;
+    length += copy.Length;
+}
+long grew = GC.GetTotalAllocatedBytes(true) - before;
+Console.WriteLine(
+    $"{copies} reports in a scope: the heap grew {grew}");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/FirstPort.fs loop-scope -->
+```fsharp no-check reason="The first_port SDK test builds and runs both programs"
+let repeatScoped copies (text: string) =
+    let before = GC.GetTotalAllocatedBytes(true)
+    let mutable length = 0
+    for i in 0 .. copies - 1 do
+        let heading = headings[i % 2]
+        use scope = Temporary.Open()
+        let copy = heading + text
+        length <- length + copy.Length
+    let grew = GC.GetTotalAllocatedBytes(true) - before
+    printfn "%d reports in a scope: the heap grew %d" copies grew
+    length
 ```
 
 ```text
-  without a scope              with a scope per round
-  heap: [r1][r2][r3]...[r1000]  arena: [round] freed, [round] freed, ...
-        grows every round              stays at one round's size
+1000 reports in a scope: the heap grew 0
 ```
 
-This is the native output. On .NET the garbage collector still owns the objects, so the
-second measurement includes allocations too. The counter measures allocated bytes, even if
-the collector already reclaimed some. Compare the reports and lengths across builds.
+Both loops add up to **72,000 characters**. The second loop still makes
+1,000 strings. Each `using` or `use` ends at the bottom of the loop body,
+so the next iteration can reuse the previous copy's space.
 
-The counter measures heap use. A scope still allocates, so marking the whole round
-`[NoAlloc]` would trigger a warning. In zero mode you can
-[mark an inner loop](../how-to/memory/check-a-method-never-allocates.html#arenas-scopes-and-collections)
-that works on a span you pass in. The SDK then checks that loop at build time.
+```text
+Shared input     report, headings ---------------------------------->
+Iteration 1      [For Ann + report] -> 72    close
+Iteration 2                                  [For Ben + report] -> 72    close
+Running total                          72                         144
+```
 
-Opening the scope asks for a lifetime guarantee. A string saved in an outer list would point
-into freed memory after that iteration. The C# `unsafe` block and F# `Safety` attribute mark
-where we check that only the length escapes. To keep a string,
-[copy it out](../how-to/memory/keep-a-string.html) first. When the arena itself is no longer
-needed, call `Destroy`. See [Memory without a GC](../concepts/memory.html#ordinary-objects-in-an-arena).
+**Why close the scope every time?** Moving `Temporary.Open()` before
+this C# loop makes the native SDK reject the loop branch with `ZERO036`
+before the program runs. Think of one scope around the loop as a
+lifetime comparison. It would retain all the copies until the end,
+even if the ordinary heap counter stayed at zero.
+
+To try a larger batch, keep the scope inside the loop and run
+`dotnet run -c Release -- 2000`. Both loops now check for 144,000
+characters. [Compare the allocation reports](port-a-dotnet-program.html#step-5-measure)
+to see which allocations grow with the batch.
+
+The native SDK checks that a temporary reference can't outlive the
+scope. Saving the copy in a static field would cause `ZERO035`. Trying
+to put the entire file reader and word counter inside would cause
+`ZERO036`. The checker can't follow all those calls. Here the file is
+unchanged, so we can move that work outside. If each iteration reads a
+different file, measure that work separately. This scope only reclaims
+the personalized copy.
+
+On the .NET target the GC still owns the strings and the counter
+includes their allocations. Compare memory on the native target.
 
 ## Step 3: recover with Catch.Run
 
@@ -346,4 +356,4 @@ Inside F# `async { }` and `task { }`, the builders handle `try/with` themselves.
   time, with NativeAOT first.
 - [What to use instead](what-to-use-instead.html): the rest of what you know from .NET, and what
   compiles but behaves differently.
-- [Memory without a GC](../concepts/memory.html): arenas and lifetimes in full.
+- [Try another temporary scope](../how-to/memory/temporary-scopes.html) with a list instead of a string.

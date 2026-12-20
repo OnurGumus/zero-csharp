@@ -228,6 +228,9 @@ file names that SDK in its `<Project>` line, after a comment (an F# project's fi
 
 ## Next
 
+- [Run your first temporary scope](../how-to/memory/temporary-scopes.html).
+  Replace the greeting with a loop that counts 1,000 orders and keeps just the total.
+
 - **[Build the quiz](../tutorial/index.html).** Make one project and keep going: read
   answers into a buffer you reuse and decide which ones to keep.
 - **[Build for another target](../how-to/platforms/build-for-another-target.html)**, such as
@@ -245,8 +248,8 @@ When you need them later:
   folder is already set up for it.
 - [Run a language model](../how-to/speed/run-a-language-model.html) with
   `dotnet new zerollama`, or [build a full-stack todo list](../how-to/web/todomvc.html).
-- [Write programs with Claude Code](../how-to/write-with-claude-code.html), with a plugin that
-  knows the rules of zero mode.
+- [Write programs with Codex or Claude Code](../how-to/write-with-claude-code.html)
+  using the Zero skill bundled with the compatibility checker.
 
 <script>
 // Sections that moved off this page: an old link to one of them goes on to its new place.

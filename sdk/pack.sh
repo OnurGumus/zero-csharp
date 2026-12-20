@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packs the Zero C# packages into sdk/feed/:
-#   ZeroCSharp.Check             dotnet zero check for C# and F# projects
+#   ZeroCSharp.Check             dotnet zero check and the bundled zero-csharp skill
 #   ZeroCSharp.Sdk               the MSBuild SDK and its payload (./build.sh --sdk-payload)
 #   ZeroCSharp.Dotnet(.Net)      lib/ built for .NET, for F# on ZeroTarget=dotnet (needs the .NET SDK 11)
 #   ZeroCSharp.Bflat.<rid>       bflat for each host, trimmed (sdk/trim-layout.sh, and for

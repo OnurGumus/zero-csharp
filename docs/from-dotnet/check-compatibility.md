@@ -24,6 +24,9 @@ newer, as the zero SDK does.
 dotnet tool install --global ZeroCSharp.Check
 ```
 
+To use the bundled skill with Codex or Claude Code, see
+[Follow tool updates](../how-to/write-with-claude-code.html#follow-tool-updates).
+
 The tool's version is the version of `ZeroCSharp.Sdk` it checks against. The first check
 downloads that SDK package and, for C#, the compiler package it uses. NuGet caches them.
 
@@ -143,7 +146,7 @@ calls it.
 | Dependencies to verify separately | Project, package, assembly and framework references, which the temporary build leaves out. When there are any, the report adds that missing names above may come from them. | Look for a `zero03` version of each package. For a project of your own, check it separately, or move that component too. |
 | Possible reflection | A call named `GetProperties`, `GetProperty`, `GetFields`, `GetField`, `GetMethod`, `GetMethods`, `GetCustomAttribute`, `GetCustomAttributes`, `GetConstructor`, `GetConstructors`, `GetTypes`, `MakeGenericType`, `MakeGenericMethod`, `GetUnionCases`, `GetRecordFields` or `Activator.CreateInstance`. | Check the receiver first. The checker matches names alone, so even [`Zero.Reflection`](../how-to/libraries/use-reflection.html) calls can appear. For .NET APIs, use explicit code, generated code or a supported `Reflect` query. |
 | Exception handling differences | A C# `catch` or `finally`, or an F# `try`/`with` or `try`/`finally` that isn't inside a `task`, `backgroundTask` or `async` builder. In zero mode a throw skips them. | Return an error (a `Try…` method, a `Result`) for failures you expect, or use [`Catch.Run`](../how-to/errors/recover-from-errors.html). Move cleanup outside `Catch.Run`. |
-| Possible allocations in loops | `new`, an array or a collection expression (in F#, also a list or a record) inside a `for`, `foreach`, `while` or `do` loop. | Nothing yet. Build the program, then measure with the native [allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap). Put an object scope where the heap grows ([Step 4 of the port](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter)). |
+| Possible allocations in loops | `new`, an array or a collection expression (in F#, also a list or a record) inside a `for`, `foreach`, `while` or `do` loop. | Nothing yet. Build the program, then measure with the native [allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap). Try `Temporary.Open()` inside a loop that grows ([Step 4 of the port](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter)). |
 
 The F# builders `task`, `backgroundTask` and `async` handle exceptions themselves, which is
 why a handler in the body of one isn't reported. A handler in a local function or a condition
