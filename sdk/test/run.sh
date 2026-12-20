@@ -4287,6 +4287,7 @@ test_temporary_vector() {
 
 test_temporary_async() {
     local name="async temporary lifetimes" project dir opt level guard mode case program
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     can_build "$name" || return
     for project in cstemporaryasync fstemporaryasync; do
         dir=$(fixture "$project")
@@ -4308,6 +4309,16 @@ test_temporary_async() {
                     { ! grep -q "warning ZERO037: .*keep@" "$LOG" ||
                       grep "warning ZERO037:" "$LOG" | grep -qv "keep@"; }; then
                     fail "$name" "unexpected request loop diagnostics ($level $mode)"; return
+                fi
+                # A direct invocation can write the checked copy in the
+                # current directory without naming a parent directory.
+                if [ "$project-$opt-$mode" = fstemporaryasync-true-MEASURE ]; then
+                    LOG=$WORK/temporary-loop-filename.log
+                    if ! (cd "$dir" && dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" temporary-loops \
+                            "obj/Debug/$TFM/$project.dll" output.dll "$payload/ref/FSharp.Control.dll") > "$LOG" 2>&1 ||
+                       ! grep -aq ForTemporary "$dir/output.dll"; then
+                        fail "$name" "rewrite to a bare filename"; return
+                    fi
                 fi
                 LOG=$WORK/$project-$opt-$mode.out
                 if ! run_limited 90 "$LOG" "$program" || grep -qi 'unobserved' "$LOG"; then

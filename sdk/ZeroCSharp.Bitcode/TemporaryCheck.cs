@@ -99,7 +99,8 @@ static partial class TemporaryCheck
         {
             using var control = ModuleDefinition.ReadModule(controlFile!);
             foreach (var (site, call) in loops) LowerLoop(module, site, call, control);
-            Directory.CreateDirectory(Path.GetDirectoryName(output!)!);
+            if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
+                Directory.CreateDirectory(directory);
             module.Write(output, new WriterParameters { WriteSymbols = module.HasSymbols });
         }
         return errors == 0 ? 0 : 1;
