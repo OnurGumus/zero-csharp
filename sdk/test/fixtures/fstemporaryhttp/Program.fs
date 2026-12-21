@@ -3,11 +3,15 @@ module Program
 open System
 open System.Net.Http
 open Microsoft.AspNetCore.Builder
+open Microsoft.AspNetCore.Http
 
 let app = WebApplication.Create()
 let client = new HttpClient()
 let running =
-    app.MapGet("/", fun () -> "hello") |> ignore
+    app.MapGet("/", fun (ctx: HttpContext) ->
+        ctx.Response.Headers.["Location"] <- "/final"
+        Results.StatusCode(302)) |> ignore
+    app.MapGet("/final", fun () -> "hello") |> ignore
     app.RunAsync(0)
 let url = "http://127.0.0.1:" + string app.Port + "/"
 

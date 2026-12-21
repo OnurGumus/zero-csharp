@@ -7,7 +7,7 @@ export function http(memory) {
   const text = (p, n) => decoder.decode(new Uint16Array(memory().buffer, p, n));
   let reply;
   return {
-    send: new WebAssembly.Suspending(async (up, un, mp, mn, hp, hn, bp, bn, limit, timeout) => {
+    send: new WebAssembly.Suspending(async (up, un, mp, mn, hp, hn, bp, bn, limit, timeout, follow) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeout);
       try {
@@ -20,7 +20,7 @@ export function http(memory) {
         const body = bn < 0 ? undefined : new Uint8Array(memory().buffer, bp, bn).slice();
         const method = text(mp, mn);
         const response = await fetch(text(up, un), {
-          method, headers, body, signal: controller.signal, redirect: 'manual',
+          method, headers, body, signal: controller.signal, redirect: follow ? 'follow' : 'manual',
         });
         if (!response.status) return -1;
         // Fetch removed chunk framing and may have decoded the content.

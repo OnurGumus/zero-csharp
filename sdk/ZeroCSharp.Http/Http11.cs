@@ -186,7 +186,7 @@ internal sealed class HttpConnection
     }
 
     internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, StreamLease lease, out bool reusable)
+        byte[] body, int limit, StreamLease lease, int remaining, out bool reusable)
     {
         string length = body != null || method == "POST" || method == "PUT" || method == "PATCH"
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
@@ -216,7 +216,7 @@ internal sealed class HttpConnection
         }
         Flush();
         var parser = new ResponseReader(_input, limit, _line);
-        HttpResponseMessage response = parser.Read(method, lease, this);
+        HttpResponseMessage response = parser.Read(method, lease, this, endpoint, remaining);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
         reusable = parser.CanReuse;
         return response;
@@ -225,7 +225,7 @@ internal sealed class HttpConnection
 
 // The request target is already escaped. Split off the fragment before
 // sending, and never allow userinfo or control characters in the authority.
-internal sealed class Endpoint
+internal sealed partial class Endpoint
 {
     internal readonly bool Secure;
     internal readonly string Authority, Host, Path;
@@ -236,7 +236,7 @@ internal sealed class Endpoint
         foreach (char c in url) if (c <= ' ' || c > '~' || c == '\\') throw Invalid();
     }
 
-    internal Endpoint(string url)
+    internal Endpoint(string url, bool redirect = false)
     {
         Secure = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         if (!Secure && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) throw Invalid();
@@ -247,6 +247,7 @@ internal sealed class Endpoint
         int hash = url.IndexOf('#', end);
         Path = url.Substring(end, (hash < 0 ? url.Length : hash) - end);
         if (!Path.StartsWith('/')) Path = "/" + Path;
+        if (redirect) Path = RemoveDotSegments(Path);
         int colon;
         if (Authority.StartsWith('['))
         {
@@ -335,7 +336,7 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
     }
 
     internal HttpResponseMessage Read(string method, StreamLease lease = null,
-        HttpConnection connection = null)
+        HttpConnection connection = null, Endpoint origin = null, int remaining = 0)
     {
         bool keep = method != "CONNECT";
         for (;;)
@@ -388,7 +389,15 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
             bool noBody = method == "HEAD" || code == 204 || code == 304;
             CanReuse = PoolBounds.Reusable(keep, noBody, length >= 0, chunked,
                 code != 204 || (length < 0 && !chunked));
-            if (lease != null && !noBody && length != 0)
+            // Only the final response gets a stream lease or consumes the
+            // buffer budget. Close a socket with an unread redirect body.
+            if (origin != null && RedirectPolicy.Follow(code, remaining) &&
+                origin.RedirectTo(result.Headers) is { } next)
+            {
+                result.Redirect = next;
+                CanReuse &= noBody || length == 0;
+            }
+            else if (lease != null && !noBody && length != 0)
             {
                 _remaining = length;
                 _chunked = chunked;

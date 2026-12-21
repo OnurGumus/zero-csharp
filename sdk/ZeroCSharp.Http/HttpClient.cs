@@ -116,29 +116,14 @@ public sealed class HttpClient : IDisposable
         string method = request.Method.WireName;
         if ((method == "GET" || method == "HEAD") && request.Content != null)
             throw new InvalidOperationException("GET and HEAD cannot have a body.");
-        var fields = new StringBuilder();
-        DefaultRequestHeaders.AppendTo(fields, request.Headers);
-        request.Headers.AppendTo(fields);
-        request.Content?.Headers.AppendTo(fields);
-        // Fetch owns cookies and accepts page-relative URLs without an endpoint.
-        var cookies = OperatingSystem.IsWasi() ? null : _handler.Cookies;
-        string site = request.TopLevelSite;
-        if (cookies != null)
-        {
-            // Validate the site before opening a socket, even when an
-            // explicit Cookie field takes precedence for this request.
-            string value = cookies.Header(endpoint, site);
-            if (value.Length != 0 && !request.Headers.Contains("Cookie") &&
-                !DefaultRequestHeaders.Contains("Cookie") && request.Content?.Headers.Contains("Cookie") != true)
-                fields.Append("Cookie: ").Append(value).Append("\r\n");
-        }
-        string headers = fields.ToString();
-        byte[] body = request.Content?.Bytes;
         int limit = (int)_limit, timeout = deadline.Remaining;
-
         // IsWasi is a build-time constant. Only one transport is linked.
         if (OperatingSystem.IsWasi())
-            return Browser.Send(url, method, headers, body, limit, timeout);
+        {
+            var fields = HeadersFor(request, request.Content, default);
+            return Browser.Send(url, method, fields.ToString(), request.Content?.Bytes, limit,
+                timeout, _handler?.StartBrowserRequest() ?? true);
+        }
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ||
             OperatingSystem.IsWindows() || OperatingSystem.IsAndroid())
         {
@@ -148,23 +133,72 @@ public sealed class HttpClient : IDisposable
             stop.CancelAfter(timeout);
             // A native throw skips finally. Always remove the timer and parent
             // registration outside the catch boundary, before releasing request storage.
-            Exception failure = Catch.Run(() => _handler.Send(endpoint, method, headers, body, limit,
+            Exception failure = Catch.Run(() => SendNative(request, endpoint, method, limit,
                 deadline, stop.Token, lease), out HttpResponseMessage response);
             stop.Dispose();
             token.ThrowIfCancellationRequested();
             if (stop.IsCancellationRequested || failure is OperationCanceledException)
                 throw new TaskCanceledException("HTTP request timed out.");
-            if (failure == null)
-            {
-                if (cookies != null && response.Headers.TryGetValues("Set-Cookie", out var values))
-                    foreach (string value in values) cookies.Store(endpoint, value, site);
-                return response;
-            }
+            if (failure == null) return response;
             if (failure is Sockets.SocketException or IOException)
                 throw new HttpRequestException(failure.Message);
             throw failure;
         }
         throw new PlatformNotSupportedException("HTTP needs sockets or a WebAssembly Fetch host.");
+    }
+
+    StringBuilder HeadersFor(HttpRequestMessage request, HttpContent content, RedirectHeaders redirect)
+    {
+        var fields = new StringBuilder();
+        DefaultRequestHeaders.AppendTo(fields, redirect, request.Headers);
+        request.Headers.AppendTo(fields, redirect);
+        content?.Headers.AppendTo(fields, redirect);
+        return fields;
+    }
+
+    HttpResponseMessage SendNative(HttpRequestMessage request, Endpoint endpoint, string method,
+        int limit, RequestDeadline deadline, CancellationToken token, StreamLease lease)
+    {
+        int remaining = _handler.AllowAutoRedirect ? _handler.MaxAutomaticRedirections : 0;
+        HttpContent content = request.Content;
+        var cookies = _handler.Cookies;
+        string site = request.TopLevelSite;
+        var redirect = new RedirectHeaders();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (deadline.Remaining == 0) throw new TaskCanceledException("HTTP request timed out.");
+            var fields = HeadersFor(request, content, redirect);
+            if (cookies != null)
+            {
+                // Validate the site even when a manual Cookie takes precedence.
+                string value = cookies.Header(endpoint, site);
+                if (value.Length != 0 && (redirect.CrossedOrigin ||
+                    (!request.Headers.Contains("Cookie") && !DefaultRequestHeaders.Contains("Cookie") &&
+                     content?.Headers.Contains("Cookie") != true)))
+                    fields.Append("Cookie: ").Append(value).Append("\r\n");
+            }
+            var response = _handler.Send(endpoint, method, fields.ToString(), content?.Bytes,
+                limit, deadline, token, lease, remaining);
+            if (cookies != null && response.Headers.TryGetValues("Set-Cookie", out var values))
+                foreach (string value in values) cookies.Store(endpoint, value, site);
+
+            var next = response.Redirect;
+            if (next == null) return response;
+            remaining--;
+            redirect.Redirected = true;
+            redirect.CrossedOrigin |= !endpoint.SameOrigin(next);
+            // The initiating site still governs SameSite and partitioned cookies.
+            site ??= request.RequestUri;
+            if (RedirectPolicy.ChangeToGet((int)response.StatusCode, method == "POST",
+                method == "GET" || method == "HEAD"))
+            {
+                method = "GET";
+                content = null;
+                redirect.DroppedBody = true;
+            }
+            endpoint = next;
+        }
     }
 
     public string GetString(string requestUri) =>
@@ -261,12 +295,12 @@ internal static class Browser
 {
     [DllImport("zero-http", EntryPoint = "send"), WasmImportLinkage]
     static unsafe extern int Fetch(char* url, int urlLength, char* method, int methodLength,
-        char* headers, int headerLength, byte* body, int bodyLength, int limit, int timeout);
+        char* headers, int headerLength, byte* body, int bodyLength, int limit, int timeout, int follow);
 
     [DllImport("zero-http", EntryPoint = "copy"), WasmImportLinkage]
     static unsafe extern void Copy(byte* reply);
 
-    internal static HttpResponseMessage Send(string url, string method, string headers, byte[] body, int limit, int timeout)
+    internal static HttpResponseMessage Send(string url, string method, string headers, byte[] body, int limit, int timeout, bool follow)
     {
         byte[] reply;
         unsafe
@@ -276,7 +310,7 @@ internal static class Browser
             int length;
             fixed (char* u = url, m = method, h = headers)
             fixed (byte* b = body)
-                length = Fetch(u, url.Length, m, method.Length, h, headers.Length, b, body?.Length ?? -1, limit, timeout);
+                length = Fetch(u, url.Length, m, method.Length, h, headers.Length, b, body?.Length ?? -1, limit, timeout, follow ? 1 : 0);
             if (length < 0 || length > (long)limit + 65536) return null;
             reply = new byte[length];
             fixed (byte* p = reply) Copy(p);

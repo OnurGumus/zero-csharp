@@ -224,10 +224,29 @@ On Linux, macOS, Windows and Android the client uses TCP with
   its request scope.
 - On a web page, an already canceled token skips Fetch. Once Fetch starts, the module
   stays suspended until the browser finishes the request or the timeout expires.
-- The native client does not follow redirects or decompress responses automatically.
+- The native client leaves decompression to the caller.
 - The client accepts HTTP/1.1 responses framed by length, chunks or connection close.
 - The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server share a chunk
   decoder that checks the framing and discards trailers.
+
+### Follow redirects
+
+A moved endpoint can return a relative or absolute `Location`. Native clients follow up
+to 50 hops under one timeout. Set `SocketsHttpHandler.MaxAutomaticRedirections` before
+the first send to change the limit. Set `AllowAutoRedirect` to `false` to inspect each
+response yourself. At the limit, or on an HTTPS-to-HTTP downgrade, you get the current
+response with its original status and body.
+
+A POST becomes a GET on 300, 301 or 302. A 303 switches every method except GET and
+HEAD to GET. A 307 or 308 replays the original method and body. Native clients remove
+`Authorization` and `Proxy-Authorization` on every redirect and drop manual cookies
+when the origin changes. Disable redirects if a custom header or upload must stay
+with the original server.
+
+On web pages, [Fetch](https://fetch.spec.whatwg.org/#http-redirect-fetch) handles
+301, 302, 303, 307 and 308, with a fixed limit of 20 hops. It controls which headers
+travel to the next server. With redirects disabled, the browser can hide the response
+and `TrySend` returns `false`.
 
 ### Keep cookies across requests
 

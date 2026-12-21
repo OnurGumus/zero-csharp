@@ -50,6 +50,37 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
     readonly Lock _gate = new();
     int _count;
     bool _started, _disposed;
+    bool _allowAutoRedirect = true;
+    int _maxAutomaticRedirections = OperatingSystem.IsWasi() ? 20 : 50;
+
+    /// <summary>Follow HTTP redirects. Enabled by default.</summary>
+    public bool AllowAutoRedirect
+    {
+        get => _allowAutoRedirect;
+        set { Configuring(); _allowAutoRedirect = value; }
+    }
+
+    /// <summary>Maximum native hops. Browser Fetch fixes its own limit at 20.</summary>
+    public int MaxAutomaticRedirections
+    {
+        get => _maxAutomaticRedirections;
+        set
+        {
+            if (value < 1) throw new ArgumentOutOfRangeException(nameof(value));
+            Configuring();
+            if (OperatingSystem.IsWasi() && value != 20)
+                throw new PlatformNotSupportedException("Fetch controls the redirect limit.");
+            _maxAutomaticRedirections = value;
+        }
+    }
+
+    internal bool StartBrowserRequest()
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(SocketsHttpHandler));
+        _started = true;
+        return _allowAutoRedirect;
+    }
+
     TimeSpan _idleTimeout = TimeSpan.FromMinutes(1);
     TimeSpan _lifetime = Timeout.InfiniteTimeSpan;
 
@@ -143,7 +174,7 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
     }
 
     internal HttpResponseMessage Send(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, RequestDeadline deadline, CancellationToken token, StreamLease lease)
+        byte[] body, int limit, RequestDeadline deadline, CancellationToken token, StreamLease lease, int remaining)
     {
         var connection = Rent(endpoint) ?? HttpConnection.Open(endpoint, token);
         // zero mode skips finally on a throw. An exchange never gives a
@@ -151,7 +182,7 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
         bool reusable = false;
         var registration = connection.AbortOnCancel(token);
         Exception error = Catch.Run(() => connection.Exchange(endpoint, method, headers,
-            body, limit, lease, out reusable), out HttpResponseMessage response);
+            body, limit, lease, remaining, out reusable), out HttpResponseMessage response);
         // No callback may reach a returned socket or a caller-owned response stream.
         registration.Dispose();
         if (token.IsCancellationRequested || deadline.Remaining == 0)
@@ -166,7 +197,7 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
             connection.Close();
             throw failure;
         }
-        if (response.Content != lease) Release(connection, reusable);
+        if (lease == null || response.Content != lease) Release(connection, reusable);
         return response;
     }
 

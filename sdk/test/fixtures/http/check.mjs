@@ -35,6 +35,14 @@ const server = createServer(async (req, res) => {
   if (req.url === '/hold') {
     if (++requests === 1) pause(res);
     else res.end('next');
+  } else if (req.url === '/move' || req.url === '/manual') {
+    res.writeHead(302, { location: './get?q=1' });
+    res.end('ignored');
+  } else if (req.url === '/replay') {
+    assert.equal(req.method, 'POST');
+    req.resume();
+    res.writeHead(307, { location: '/post' });
+    res.end();
   } else if (req.url === '/get?q=1') {
     assert.equal(req.method, 'GET');
     res.write('he');
@@ -62,11 +70,16 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const origin = 'http://127.0.0.1:' + server.address().port;
 const fetch = globalThis.fetch;
-globalThis.fetch = (url, init) => fetch(new URL(url, origin), init);
+let manualMode;
+globalThis.fetch = (url, init) => {
+  if (url === '/manual') manualMode = init.redirect;
+  return fetch(new URL(url, origin), init);
+};
 try {
   const lines = [];
   const module = await load(origin + '/http.wasm', { http, log: line => lines.push(line) });
   assert.deepEqual(lines, ['HTTP passed']);
+  assert.equal(manualMode, 'manual');
   const element = new Probe();
   element.connect();
   await module.zero_idle();
