@@ -277,3 +277,19 @@ growing.Add 3
 growing.Add 1
 growing.Sort()
 printfn "ResizeArray: %d %d %d" growing.Count growing.[0] (Seq.sum growing)
+
+open System.Collections.Concurrent
+
+let stack = ConcurrentStack<int>()
+stack.PushRange [| 1; 2; 3 |]
+let batch = Array.zeroCreate<int> 2
+let taken = stack.TryPopRange batch
+let bag = ConcurrentBag<int>() :> IProducerConsumerCollection<int>
+let added = bag.TryAdd batch.[0]
+let found, item = bag.TryTake()
+let counts = ConcurrentDictionary<int, int>()
+let addOrUpdate n =
+    counts.AddOrUpdate<int>(item, (fun _ value -> value), (fun _ old value -> old + value), n)
+let first = addOrUpdate 1
+let second = addOrUpdate 2
+printfn "Concurrent %d %d %d %b %b %d %d %d" taken batch.[0] batch.[1] added found item first second

@@ -3,6 +3,28 @@ using System;
 static class ConcurrencySpecs
 {
     [Prove, NoAlloc]
+    static bool StackRangeBounds(int length, int start, int count)
+    {
+        Prove.Assume(start >= 0 && count >= 0 && (long)start + count <= length);
+        int end = WorkBounds.RangeEnd(length, start, count);
+        return end == (long)start + count && end <= length && end - start == count;
+    }
+
+    [MustThrow(typeof(ArgumentOutOfRangeException))]
+    static void StackRangeInvalidIndex(int length, int start, int count)
+    {
+        Prove.Assume(length >= 0 && (start < 0 || start > length || count < 0));
+        _ = WorkBounds.RangeEnd(length, start, count);
+    }
+
+    [MustThrow(typeof(ArgumentException))]
+    static void StackRangeTooLong(int length, int start, int count)
+    {
+        Prove.Assume(start >= 0 && start <= length && (long)start + count > length);
+        _ = WorkBounds.RangeEnd(length, start, count);
+    }
+
+    [Prove, NoAlloc]
     static bool ChannelSlot(int head, int count, int capacity)
     {
         Prove.Assume(head >= 0 && head < capacity && count >= 0 && count < capacity);
