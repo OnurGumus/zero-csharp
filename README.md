@@ -186,7 +186,7 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 | UEFI firmware | `uefi-x64`, `uefi-arm64` |
 | Raspberry Pi Pico 2 and Arduino Uno R4 | `pico2`, `r4` |
 | Commodore 64 and Commander X16 | `c64`, `cx16` |
-| .NET 11 on Linux or macOS | `dotnet` |
+| .NET 11 on Linux, macOS or Windows | `dotnet` |
 
 [Platform requirements and test coverage](https://onurgumus.github.io/zero-csharp/concepts/targets.html) ·
 [Build for several targets](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-several-targets.html) ·

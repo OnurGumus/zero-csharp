@@ -17,7 +17,7 @@ and Apple Silicon Macs. See `docs/how-to/platforms/build-for-another-target.md`.
 | `wasm` | WASI module via wasmtime or browser module with `ZeroWasmModule=page` |
 | `c64`, `cx16` | Open the `.prg` in VICE or x16emu respectively |
 | `pico2`, `r4` | `dotnet run` uses QEMU. Pico 2 also produces a board-ready `.uf2` |
-| `dotnet` | Linux or macOS with .NET SDK 11.0.100 or later. Run `dotnet bin/Debug/net11.0/App.dll` |
+| `dotnet` | Linux, macOS or Windows (x64, arm64) with .NET SDK 11.0.100 or later. Run `dotnet bin/Debug/net11.0/App.dll` |
 
 List several targets in `<ZeroTargets>linux-musl-x64;win-arm64;wasm</ZeroTargets>`.
 Build once, then run or publish one target at a time. Give each publish

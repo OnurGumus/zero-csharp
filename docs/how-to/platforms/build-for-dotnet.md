@@ -25,12 +25,15 @@ have freed it in zero mode. Test memory lifetimes on the native build.
           |                                   |
    native binary, no runtime          .NET program (net11.0)
    arenas, no garbage collector       .NET's runtime, debugger, profilers
-   Linux, macOS, Windows, Android,    macOS and Linux
+   Linux, macOS, Windows, Android,    Linux, macOS and Windows
    UEFI, WebAssembly, C64, boards     any .NET project can use its libraries
 ```
 
-It needs the .NET SDK 11 and runs on macOS and Linux. Windows isn't supported yet: there the
-build stops with error ZERO016.
+It needs the .NET SDK 11 and runs on Linux, macOS and Windows (x64 and arm64). On macOS and
+Windows the build puts a small native library next to the program, `libzerocompat.dylib` or
+`zerocompat.dll`: the library's files, sockets and console call Linux's C library functions, and
+it answers for them. `dotnet publish` copies it too, so there is nothing to install. A Windows
+build without a runtime identifier has one for each architecture, under `runtimes`.
 
 ## Build and run
 
