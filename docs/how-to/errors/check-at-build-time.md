@@ -311,9 +311,9 @@ The checks above look for known patterns. A separate tool,
 [DotNetProve](../../concepts/glossary.html#dotnetprove), can prove some properties of a method for
 every possible input:
 
-- [NoEscape](prove-with-contracts.html#check-row-lifetimes-with-noescape) looks for references that
+- [NoEscape](prove-nothing-outlives-a-scope.html) looks for references that
   may outlive the memory they point to.
-- [NoThrow](prove-with-contracts.html#check-for-exceptions-with-nothrow) checks that a method throws
+- [NoThrow](prove-which-exceptions-escape.html#check-for-exceptions-with-nothrow) checks that a method throws
   no exception when its inputs are valid.
 
 The build doesn't run it. [State and prove contracts](prove-with-contracts.html) shows how to use

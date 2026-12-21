@@ -186,7 +186,7 @@ wrong, the program still compiles. These tools find some of the wrong ones:
 | `Arena.DebugChecks` | A collection that is used after its memory was freed. It also fills freed memory with the byte `0xDD`, so that old data doesn't look valid. | In runs where it is on, such as Debug builds on a desktop |
 | `Arena.PageProtection`, set to `PageProtection.UseAfterFree` | Any use of freed memory, through a pointer, a span or an object. The setting `ArenaDiagnostics.Overruns` also finds writing past the end. | In test runs on Linux, macOS, Windows, Android and iOS. It is slow. |
 | The SDK build | A static field that keeps an object from a scope (ZERO025), an interrupt handler or a method marked `[NoAlloc]` that allocates or waits (ZERO027), an arena or a list that two threads change at once (ZERO028) | In every build, except one for .NET ([Let the build check your code](../how-to/errors/check-at-build-time.html)) |
-| [`NoEscape`](../how-to/errors/prove-with-contracts.html#check-row-lifetimes-with-noescape) with [DotNetProve](glossary.html#dotnetprove) | A reference that leaves an object scope | When you run DotNetProve. It doesn't run your program. |
+| [`NoEscape`](../how-to/errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape) with [DotNetProve](glossary.html#dotnetprove) | A reference that leaves an object scope | When you run DotNetProve. It doesn't run your program. |
 
 The checks that work while the program runs find a mistake only if the run gets to it. So the
 comment, and a second person who reads it, are still the most important check.

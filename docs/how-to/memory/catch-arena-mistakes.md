@@ -654,7 +654,7 @@ don't keep something from inside the block.
   desktop first.
 
 Another tool can follow an object made in a scope through your methods without running the
-program: [check row lifetimes with NoEscape](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape).
+program: [check row lifetimes with NoEscape](../errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape).
 
 <a id="throw-instead-of-checking-for-null"></a>
 <a id="stop-at-a-budget"></a>

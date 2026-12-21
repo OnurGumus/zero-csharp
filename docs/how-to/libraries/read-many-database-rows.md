@@ -183,7 +183,7 @@ You may know the simpler `Temporary.Open()`, whose use the SDK checks for you. T
 follow `reader.GetString(0)`, which is why this example uses an arena.
 
 To have the lifetimes in such a method checked, give it the arena and the reader as parameters and
-mark it with `[NoEscape]`. [Check row lifetimes](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
+mark it with `[NoEscape]`. [Check row lifetimes](../errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape)
 shows this with the DotNetProve tool.
 
 ## Numbers need no memory

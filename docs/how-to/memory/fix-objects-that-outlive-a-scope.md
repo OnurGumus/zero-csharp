@@ -353,7 +353,7 @@ As the message says, set the previous value again, and wait for the tasks that y
 
 - [Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html): opening a scope and copying a result out.
 - [Catch arena mistakes](catch-arena-mistakes.html): the debug checks and page protection, and where they are on.
-- [Check a method's lifetimes with `[NoEscape]`](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape):
+- [Check a method's lifetimes with `[NoEscape]`](../errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape):
   look for such references without running the program.
 
 ## In the zero-csharp repository

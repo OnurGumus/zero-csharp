@@ -109,7 +109,7 @@ to return the list and read its count in the caller. Both builds reject it.
 ZERO035: 'order' may be used after disposal. Use it before closing the scope.
 ```
 
-**[`[NoEscape]`](https://onurgumus.github.io/zero-csharp/how-to/errors/prove-with-contracts.html#check-row-lifetimes)**
+**[`[NoEscape]`](https://onurgumus.github.io/zero-csharp/how-to/errors/prove-nothing-outlives-a-scope.html)**
 lets you check an explicit object scope separately with DotNetProve. In the
 [database example](scripts/prove/rows/Rows.cs), a helper saves a row's string
 in a static field. The prover names the helper that kept it.

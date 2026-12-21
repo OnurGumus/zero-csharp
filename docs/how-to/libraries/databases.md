@@ -412,5 +412,5 @@ Run the same C# operations against .NET 11 with
 `dotnet run --project sdk/test/database-check` and add
 `-p:TestPostgres=true` for PostgreSQL.
 
-The [proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+The [proofs](../errors/library-proofs.html#prove-the-optional-libraries-size-checks)
 check the isolation mapping, column bounds and UTF-8 buffer size.

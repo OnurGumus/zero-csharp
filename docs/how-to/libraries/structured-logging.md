@@ -211,5 +211,5 @@ The .NET 11 version is in the package only when the package is made with the .NE
 
 [DotNetProve](../../concepts/glossary.html#dotnetprove) checks two parts of the logger for every
 possible input: the space it keeps free for the end of each line, and the code that writes Unicode
-escapes. [Prove the optional libraries' size checks](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+escapes. [Prove the optional libraries' size checks](../errors/library-proofs.html#prove-the-optional-libraries-size-checks)
 shows how.

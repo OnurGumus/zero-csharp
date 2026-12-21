@@ -491,5 +491,5 @@ This section is for people working on zero-csharp itself, with a clone of the re
 
 - `sdk/pack.sh` puts the SDK and the libraries in `sdk/feed/`. Use that folder as a NuGet
   source to try a local build.
-- The repository [proves the size checks](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks)
+- The repository [proves the size checks](../errors/library-proofs.html#prove-the-optional-libraries-size-checks)
   used for ZIP writes, cache entries and HTTP chunks with DotNetProve.

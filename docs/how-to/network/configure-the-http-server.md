@@ -125,5 +125,5 @@ become a WebSocket, the token is canceled when the WebSocket is cut.
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects. The [contract
-proofs](../errors/prove-with-contracts.html#prove-the-optional-libraries-size-checks) cover the
+proofs](../errors/library-proofs.html#prove-the-optional-libraries-size-checks) cover the
 server's decimal bounds, body boundaries, chunk sizes and remaining read time.

@@ -44,4 +44,11 @@ program a `catch` block compiles but never runs, so error handling is written in
 - [Check memory shared by threads](check-memory-shared-by-threads.html): find a list or an arena that two
   threads use at once (`ZERO028`).
 - [State and prove contracts](prove-with-contracts.html): write down what a method promises, and let a
-  tool look for an input that breaks the promise.
+  tool look for an input that breaks the promise. Start here if you want to use the prover DotNetProve.
+- [Write contracts](write-contracts.html): conditions for callers, results, objects and loops.
+- [Prove a property](prove-a-property.html): check that a fast method gives the same answers as a simple one.
+- [Prove which exceptions can escape](prove-which-exceptions-escape.html): show that a method never throws.
+- [Prove that nothing outlives its scope](prove-nothing-outlives-a-scope.html): show that no reference to freed
+  memory is kept.
+- [Understand what the prover says](prover-messages.html): look up a message.
+- [What is proved about the SDK's libraries](library-proofs.html): the proofs that come with the project.

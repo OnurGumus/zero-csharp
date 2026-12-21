@@ -414,7 +414,7 @@ message about a static field or an unfinished task, see
 
 Two tools look for these mistakes without running the program. `[NoEscape]` on a method lets DotNetProve check
 that no object leaves the scope
-([Check row lifetimes](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)). If you pass
+([Check row lifetimes](../errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape)). If you pass
 objects between parts of a program, [Check ownership and borrowing](check-ownership.html) checks who may still
 use them.
 
