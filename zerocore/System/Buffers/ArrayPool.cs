@@ -24,6 +24,57 @@ public abstract class ArrayPool<T>
         }
         private readonly Slot[] _slots;
         private readonly int _width;
+
+        // Heap arrays lent beyond the slots: too long for a bucket, or lent
+        // while its bucket was busy. No garbage collector takes them back,
+        // so Return frees them. A record stays for the next such loan.
+        private sealed class Loan
+        {
+            internal T[]? Array;
+            internal Loan? Next;
+        }
+        private readonly CollectionHome _home = CollectionHome.Here();
+        private Loan? _loans;
+        private int _busy;
+
+        // The record holding this array, or null. Null finds a free one.
+        private Loan? Find(T[]? array)
+        {
+            Loan? loan = _loans;
+            while (loan != null && loan.Array != array) loan = loan.Next;
+            return loan;
+        }
+
+        private T[] Lend(int length)
+        {
+            var array = new T[length];
+            Lock();
+            Loan? loan = Find(null);
+            if (loan != null) loan.Array = array;
+            Volatile.Write(ref _busy, 0);
+            if (loan != null) return array;
+            // An allocation can throw, so make it outside the lock.
+            using (_home.Enter()) loan = new Loan { Array = array };
+            Lock();
+            loan.Next = _loans;
+            _loans = loan;
+            Volatile.Write(ref _busy, 0);
+            return array;
+        }
+
+        private void Drop(T[] array)
+        {
+            Lock();
+            Loan? loan = Find(array);
+            if (loan != null) loan.Array = null;
+            Volatile.Write(ref _busy, 0);
+            if (loan != null) System.Runtime.ObjectAllocator.FreeFromHeap(array);
+        }
+
+        private void Lock()
+        {
+            while (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) { }
+        }
         internal Pool(int maximum, int width)
         {
             if (maximum <= 0 || width <= 0) throw new ArgumentOutOfRangeException();
@@ -52,14 +103,14 @@ public abstract class ArrayPool<T>
             // In an arena, use its own bulk reclamation. No cross-scope reuse.
             if (!CollectionHome.Here().IsHeap) return new T[minimumLength];
             int start = Bucket(minimumLength, out int size);
-            if (start == _slots.Length) return new T[minimumLength];
+            if (start == _slots.Length) return Lend(minimumLength);
             for (int i = start; i < start + _width; i++)
             {
                 ref Slot slot = ref _slots[i];
                 if (Interlocked.CompareExchange(ref slot.Busy, 1, 0) == 0)
                     return slot.Array ??= new T[size];
             }
-            return new T[size];
+            return Lend(size);
         }
 
         public override void Return(T[] array, bool clearArray = false)
@@ -68,7 +119,11 @@ public abstract class ArrayPool<T>
             if (clearArray || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 new Span<T>(array).Clear();
             int start = Bucket(array.Length, out _);
-            if (start == _slots.Length) return;
+            if (start == _slots.Length)
+            {
+                Drop(array);
+                return;
+            }
             for (int i = start; i < start + _width; i++)
             {
                 ref Slot slot = ref _slots[i];
@@ -76,6 +131,7 @@ public abstract class ArrayPool<T>
                 Interlocked.Exchange(ref slot.Busy, 0);
                 return;
             }
+            Drop(array);
         }
     }
 }
