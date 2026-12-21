@@ -148,8 +148,37 @@ public static class Program
         return total == 48;
     }
 
+    // CopyOut moves the keys, and with them their default hashes.
+    static bool CopyKeys()
+    {
+        var arena = Arena.Create(4096);
+        FrozenDictionary<object, int> map;
+        FrozenSet<object> set;
+        // SAFETY: CopyOut copies everything the two results can reach.
+        unsafe
+        {
+            FrozenDictionary<object, int> oldMap;
+            FrozenSet<object> oldSet;
+            using (arena.AllocateObjectsHere())
+            {
+                var keys = new object[9];
+                for (int i = 0; i < keys.Length; i++) keys[i] = new object();
+                oldMap = keys.ToFrozenDictionary(static key => key, static key => 1);
+                oldSet = keys.ToFrozenSet();
+            }
+            map = arena.CopyOut(oldMap)!;
+            set = arena.CopyOut(oldSet)!;
+            arena.Destroy();
+        }
+        int found = 0;
+        foreach (var key in map.Keys) if (map.TryGetValue(key, out int one)) found += one;
+        foreach (var key in set.Items) if (set.Contains(key)) found++;
+        return found == 18;
+    }
+
     public static int Main()
     {
+        if (!CopyKeys()) return 5;
         if (!Lifetime()) return 4;
         if (!Routes()) return 1;
         if (!Snapshots()) return 2;

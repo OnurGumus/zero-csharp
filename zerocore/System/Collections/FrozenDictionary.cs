@@ -61,9 +61,10 @@ public static class FrozenDictionary
 /// <summary>A read-only snapshot for repeated lookups. Freezing copies entries, not the objects they refer to.</summary>
 [CollectionBuilder(typeof(FrozenDictionary), nameof(FrozenDictionary.Create))]
 public sealed class FrozenDictionary<TKey, TValue> : IReadOnlyDictionary<TKey, TValue>,
-    IDictionary<TKey, TValue>, IDictionary where TKey : notnull
+    IDictionary<TKey, TValue>, IDictionary, IHasCollectionHome where TKey : notnull
 {
     private readonly FrozenIndex<TKey> _index;
+    void IHasCollectionHome.Copied(nint arena) => _index.Rehash();
     private readonly TValue[] _values;
 
     private FrozenDictionary(FrozenIndex<TKey> index, TValue[] values)

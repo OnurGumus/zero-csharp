@@ -27,6 +27,20 @@ internal readonly struct FrozenIndex<T>
         _slots = slots;
     }
 
+    // Arena.CopyOut gives an object a new address, and with it a new
+    // default hash. Put every copied item in the slot it is looked up in.
+    internal void Rehash()
+    {
+        new Span<int>(_slots).Clear();
+        for (int i = 0; i < Items.Length; i++)
+        {
+            int hash = Items[i] is null ? 0 : Comparer.GetHashCode(Items[i]);
+            int pos = (int)((uint)hash % (uint)_slots.Length);
+            while (_slots[pos] != 0) pos = CollectionBounds.NextFrozenSlot(pos, _slots.Length);
+            _slots[pos] = i + 1;
+        }
+    }
+
     internal int Find(T item)
     {
         if (_slots.Length == 0) return -1;

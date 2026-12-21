@@ -30,9 +30,10 @@ public static class FrozenSet
 
 /// <summary>A read-only snapshot of the distinct items of a sequence.</summary>
 [CollectionBuilder(typeof(FrozenSet), nameof(FrozenSet.Create))]
-public sealed class FrozenSet<T> : ISet<T>, IReadOnlySet<T>, ICollection
+public sealed class FrozenSet<T> : ISet<T>, IReadOnlySet<T>, ICollection, IHasCollectionHome
 {
     private readonly FrozenIndex<T> _index;
+    void IHasCollectionHome.Copied(nint arena) => _index.Rehash();
     private FrozenSet(FrozenIndex<T> index) => _index = index;
     public static FrozenSet<T> Empty { get; } = new(
         new FrozenIndex<T>(EqualityComparer<T>.Default, Array.Empty<T>(), Array.Empty<int>()));
