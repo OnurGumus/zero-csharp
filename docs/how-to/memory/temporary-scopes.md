@@ -353,6 +353,13 @@ the scope.
   entries. For `TryGetValue`, pass a local as the output. Treat a reference
   read from the dictionary as temporary, even if you think it came from
   outside the scope.
+- For a local `Dictionary<string, int>`, get an alternate lookup with
+  `GetAlternateLookup<ReadOnlySpan<char>>()`. Pass it and a slice of a
+  string to `CollectionsMarshal.GetValueRefOrAddDefault` to update a count
+  in place. With `GetValueRefOrNullRef`, check `Unsafe.IsNullRef` before
+  using the result. Finish the update before another call and before
+  leaving the scope. The checker rejects a saved ref across a call that
+  might move the entries, even through another name for the dictionary.
 - Chain `StringBuilder` calls with strings, characters and primitive values.
   The object overload of `Append` can run user code through `ToString()`,
   so the checker rejects it.

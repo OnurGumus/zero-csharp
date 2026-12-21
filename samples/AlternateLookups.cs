@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -59,10 +61,14 @@ public static class Program
     // Every key shares one bucket. Creation is needed only on insertion.
     sealed class Letters : IEqualityComparer<string>, IAlternateEqualityComparer<char, string>
     {
-        public int Created;
+        public int Created, Probes;
         public bool Equals(string? x, string? y) => x == y;
         public int GetHashCode(string value) => -1;
-        public int GetHashCode(char alternate) => -1;
+        public int GetHashCode(char alternate)
+        {
+            Probes++;
+            return -1;
+        }
         public bool Equals(char alternate, string? other) =>
             other != null && other.Length == 1 && other[0] == alternate;
         public string Create(char alternate)
@@ -93,6 +99,56 @@ public static class Program
         return map["R"] == 7 && set.Contains("R");
     }
 
+    static bool CountWords()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+        const string line = "red RED blue";
+        if (!Unsafe.IsNullRef(ref CollectionsMarshal.GetValueRefOrNullRef(keys, line.AsSpan())) ||
+            counts.Count != 0) return false;
+
+        ref int first = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, line.AsSpan(0, 3), out bool hadRed);
+        if (hadRed || first != 0) return false;
+        first++;
+        long before = Allocated();
+        for (int i = 0; i < 1000; i++)
+        {
+            var word = line.AsSpan(4, 3);
+            CollectionsMarshal.GetValueRefOrAddDefault(keys, word, out bool found)++;
+            if (!found || !Unsafe.IsNullRef(ref CollectionsMarshal.GetValueRefOrNullRef(keys, line.AsSpan(8))))
+                return false;
+            ref int count = ref CollectionsMarshal.GetValueRefOrNullRef(keys, word);
+            if (Unsafe.IsNullRef(ref count)) return false;
+            count++;
+        }
+        return Allocated() == before && counts.Count == 1 && counts["red"] == 2001;
+    }
+
+    static bool ValueSlots()
+    {
+        var comparer = new Letters();
+        var map = new Dictionary<string, int>(comparer);
+        var keys = map.GetAlternateLookup<char>();
+        // Reacquire the reference each time. Growth may free the old array.
+        for (char c = 'a'; c <= 'z'; c++)
+        {
+            ref int slot = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, c, out bool found);
+            if (found || slot != 0) return false;
+            slot = c;
+        }
+        if (comparer.Probes != 26 || comparer.Created != 26) return false;
+        if (!map.Remove("m")) return false;
+        ref int reused = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, 'M', out bool existed);
+        if (existed || reused != 0) return false;
+        reused = 42;
+        CollectionsMarshal.GetValueRefOrAddDefault(keys, 'M', out existed)++;
+        if (!existed || comparer.Probes != 28 || comparer.Created != 27 || map["M"] != 43)
+            return false;
+        for (char c = 'a'; c <= 'z'; c++)
+            if (c != 'm' && map[c.ToString()] != c) return false;
+        return true;
+    }
+
     static bool Lifetime()
     {
         var map = new Dictionary<string, int>();
@@ -104,17 +160,22 @@ public static class Program
         var scratch = Arena.Create();
         // SAFETY: both collections predate the round. They create stored
         // strings in their own allocator. The input stays in the round.
+        bool localUpdated;
         unsafe
         {
             using (scratch.OpenObjectScope())
             {
                 var input = new string("!naïve 𝄞".AsSpan());
-                keys[input.AsSpan(1)] = 17;
+                CollectionsMarshal.GetValueRefOrAddDefault(keys, input.AsSpan(1), out _) = 17;
+                var local = new Dictionary<string, int>();
+                var localKeys = local.GetAlternateLookup<ReadOnlySpan<char>>();
+                CollectionsMarshal.GetValueRefOrAddDefault(localKeys, input.AsSpan(1), out _)++;
+                localUpdated = local["naïve 𝄞"] == 1;
                 items.Add(input.AsSpan(1));
             }
             scratch.Destroy();
         }
-        return map["naïve 𝄞"] == 17 && set.Contains("naïve 𝄞") &&
+        return localUpdated && map["naïve 𝄞"] == 17 && set.Contains("naïve 𝄞") &&
             keys.TryAdd(default, 0) && map.ContainsKey("") && items.Add(default) && set.Contains("");
     }
 
@@ -140,6 +201,8 @@ public static class Program
         if (!Collisions()) return 2;
         if (!Lifetime()) return 3;
         if (!CompetingWriters()) return 4;
+        if (!CountWords()) return 5;
+        if (!ValueSlots()) return 6;
         Console.WriteLine("PASS alternate lookups");
         return 0;
     }

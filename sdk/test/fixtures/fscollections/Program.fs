@@ -295,6 +295,9 @@ let second = addOrUpdate 2
 printfn "Concurrent %d %d %d %b %b %d %d %d" taken batch.[0] batch.[1] added found item first second
 
 // Look up a slice without making a substring for each probe.
+open System.Runtime.InteropServices
+open System.Runtime.CompilerServices
+
 let checkAlternateKeys () =
     let map = System.Collections.Generic.Dictionary<string, int>()
     let set = System.Collections.Generic.HashSet<string>()
@@ -304,13 +307,21 @@ let checkAlternateKeys () =
     let counts = shared.GetAlternateLookup<System.ReadOnlySpan<char>>()
     let chars = [| '#'; 'i'; 'd' |]
     let key = System.ReadOnlySpan<char>(chars, 1, 2)
-    map.Add("id", 7)
+    let mutable exists = false
+    let initial = &CollectionsMarshal.GetValueRefOrAddDefault(keys, key, &exists)
+    let inserted = not exists && initial = 0
+    initial <- 7
     set.Add("id") |> ignore
     shared.TryAdd("id", 3) |> ignore
     let mutable total = 0
     let before = System.GC.GetTotalAllocatedBytes(true)
     for i = 1 to 1000 do
-        if names.Contains(key) then total <- total + keys.[key] + counts.[key]
-    total = 10000 && System.GC.GetTotalAllocatedBytes(true) = before
+        let slot = &CollectionsMarshal.GetValueRefOrAddDefault(keys, key, &exists)
+        slot <- slot + 1
+        let saved = &CollectionsMarshal.GetValueRefOrNullRef(keys, key)
+        if exists && not (Unsafe.IsNullRef(&saved)) && names.Contains(key) then
+            total <- total + saved - i + counts.[key]
+    inserted && total = 10000 && keys.[key] = 1007 &&
+        System.GC.GetTotalAllocatedBytes(true) = before
 
 printfn "Alternate lookups %b" (checkAlternateKeys ())

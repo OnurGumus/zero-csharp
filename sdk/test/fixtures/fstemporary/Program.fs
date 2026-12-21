@@ -3,6 +3,7 @@ open System
 open System.Collections.Generic
 open System.Text
 open System.Runtime.CompilerServices
+open System.Runtime.InteropServices
 let mutable s_cache : int[] = [||]
 #if LEXICAL
 // docs:temporary-lexical
@@ -158,6 +159,16 @@ let retain () =
     s_text <- StringBuilder().Append("hello").ToString()
 #endif
 
+let countWords (line: string) =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    let keys = counts.GetAlternateLookup<ReadOnlySpan<char>>()
+    let mutable found = false
+    let count = &CollectionsMarshal.GetValueRefOrAddDefault(keys, line.AsSpan(0, 3), &found)
+    count <- count + 1
+    let saved = &CollectionsMarshal.GetValueRefOrNullRef(keys, line.AsSpan(4))
+    if Unsafe.IsNullRef(&saved) then -1 else saved
+
 let readPort (text: string) =
     use scope = Temporary.Open()
     let uri = Uri(text)
@@ -167,7 +178,7 @@ let readPort (text: string) =
 let main _ =
     let valid =
         countAbove 4 = 3 && checkCallbacks 5 && checkRows 2 &&
-        requestLength () = 6 &&
+        requestLength () = 6 && countWords "red red" = 1 &&
         countDigits [||] = 0 && countDigits [|1; 2; 1; 0|] = 3 &&
         countDigits [|9; 10|] = -1 && countDigits [|-1|] = -1
     let port = readPort "https://example.org/"

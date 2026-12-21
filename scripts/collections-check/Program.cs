@@ -12,6 +12,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 static class Program
@@ -62,7 +64,7 @@ static class Program
             string key = n == 0 ? "" : (s_random.Next(2) == 0 ? "Å" : "å") + n;
             var token = ("#" + key).AsSpan(1);
             bool ok = true;
-            switch (s_random.Next(8))
+            switch (s_random.Next(10))
             {
                 case 0:
                     map[key] = copy[key] = i;
@@ -91,6 +93,23 @@ static class Program
                     break;
                 case 7:
                     ok = keys.Remove(token) == alt.Remove(token);
+                    break;
+                case 8:
+                    ref int original = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, token, out bool existed);
+                    ref int slot = ref ZeroCollections.CollectionsMarshal.GetValueRefOrAddDefault(alt, token, out bool found);
+                    ok = existed == found && original == slot;
+                    original++;
+                    slot++;
+                    break;
+                case 9:
+                    ref int expected = ref CollectionsMarshal.GetValueRefOrNullRef(keys, token);
+                    ref int actual = ref ZeroCollections.CollectionsMarshal.GetValueRefOrNullRef(alt, token);
+                    ok = Unsafe.IsNullRef(ref expected) == Unsafe.IsNullRef(ref actual);
+                    if (ok && !Unsafe.IsNullRef(ref actual))
+                    {
+                        ok = expected == actual;
+                        expected = actual = i;
+                    }
                     break;
             }
             s_checks++;

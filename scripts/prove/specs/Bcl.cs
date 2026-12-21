@@ -24,6 +24,19 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryDictionarySlot(int left, int right, bool editLeft, bool editRight)
+    {
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var merged = TemporaryFlow.JoinReceiver(editLeft ? TemporaryFlow.AfterCall(a) : a,
+            editRight ? TemporaryFlow.AfterCall(b) : b);
+        return (merged == TemporaryReceiver.DictionarySlot) ==
+            (!editLeft && !editRight && a == TemporaryReceiver.DictionarySlot &&
+                b == TemporaryReceiver.DictionarySlot) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, TemporaryOrigin.Alias);
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;
@@ -35,7 +48,8 @@ static class BclSpecs
         var receiver = TemporaryFlow.JoinReceiver(x, y);
         bool allowed = TemporaryFlow.CanUse(origin, receiver, required);
         bool known = required == TemporaryReceiver.Dictionary ||
-            required == TemporaryReceiver.StringBuilder || required == TemporaryReceiver.UriBuilder;
+            required == TemporaryReceiver.StringBuilder || required == TemporaryReceiver.UriBuilder ||
+            required == TemporaryReceiver.AlternateLookup;
         // Both paths must allocate exactly the supported type. An element
         // read from it may refer to an older object even if its type matches.
         return allowed == (known && a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation &&

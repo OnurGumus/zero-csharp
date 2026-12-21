@@ -526,7 +526,7 @@ namespace System.Collections.Generic
 
             // Keep only the owner and comparer between calls. A resize may
             // have replaced both arrays since this lookup was obtained.
-            private int Find(TAlternateKey key, out uint hash, out int previous)
+            internal int Find(TAlternateKey key, out uint hash, out int previous)
             {
                 var owner = Dictionary;
                 previous = -1;
@@ -564,7 +564,7 @@ namespace System.Collections.Generic
                     throw new KeyNotFoundException("The given key '" + Show(_comparer.Create(key)) +
                         "' was not present in the dictionary.");
                 }
-                set => Insert(key, value, true);
+                set => Insert(key, value, true, out _);
             }
 
             public bool ContainsKey(TAlternateKey key) => Find(key, out _, out _) >= 0;
@@ -595,16 +595,18 @@ namespace System.Collections.Generic
                 return true;
             }
 
-            public bool TryAdd(TAlternateKey key, TValue value) => Insert(key, value, false);
+            public bool TryAdd(TAlternateKey key, TValue value) => Insert(key, value, false, out _);
 
-            private bool Insert(TAlternateKey key, TValue value, bool overwrite)
+            // Return the slot too so CollectionsMarshal never has to hash or
+            // compare the alternate key a second time.
+            internal bool Insert(TAlternateKey key, TValue value, bool overwrite, out int at)
             {
                 var owner = Dictionary;
                 if (owner._buckets == null) owner.Initialize(0);
-                int i = Find(key, out uint hash, out _);
-                if (i >= 0)
+                at = Find(key, out uint hash, out _);
+                if (at >= 0)
                 {
-                    if (overwrite) owner.Entries[i].value = value;
+                    if (overwrite) owner.Entries[at].value = value;
                     return false;
                 }
                 // Only a new key needs storage. It must live as long as
@@ -616,7 +618,7 @@ namespace System.Collections.Generic
                 if (version != owner._version) throw new InvalidOperationException();
                 Entry[] entries = owner.Entries;
                 int[] buckets = owner.Buckets;
-                owner.InsertNew(created, value, hash, ref buckets[hash % (uint)buckets.Length],
+                at = owner.InsertNew(created, value, hash, ref buckets[hash % (uint)buckets.Length],
                     entries, buckets, owner.Hold(entries));
                 return true;
             }

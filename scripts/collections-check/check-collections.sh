@@ -25,6 +25,10 @@ for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelp
                print "using System;\nusing System.Collections;\nusing System.Collections.Generic;\n"' \
         "$root/zerocore/System/Collections/Generic/$f.cs" > "$work/$f.cs"
 done
+# Exercise the actual ref-returning API against the host's CollectionsMarshal.
+sed -e 's/^namespace System.Runtime.InteropServices$/using System; namespace ZeroCollections/' \
+    -e '/using System.Collections.Generic;/d' -e '/\[System.Runtime.CompilerServices.StorageView\]/d' \
+    "$root/zerocore/System/Runtime/InteropServices/CollectionsMarshal.cs" > "$work/CollectionsMarshal.cs"
 # CollectionMemory without zerocore's allocator: arrays come from .NET's heap.
 cat > "$work/CollectionMemory.cs" <<'EOT'
 namespace System.Runtime

@@ -36,6 +36,36 @@ static partial class TemporaryCheck
         return TemporaryReceiver.Unknown;
     }
 
+    static bool CharSpan(TypeReference type) =>
+        type.Scope.Name == "System.Private.CoreLib" && type.FullName == "System.ReadOnlySpan`1<System.Char>";
+
+    static bool StringSlice(MethodReference call) =>
+        !call.HasThis && CharSpan(call.ReturnType) &&
+        (call.DeclaringType.Scope.Name, call.DeclaringType.FullName, call.Name) is
+            ("BflatLib", "System.MemoryExtensions", "AsSpan") or
+            ("System.Private.CoreLib", "System.String", "op_Implicit") &&
+        call.Parameters.Count > 0 && call.Parameters[0].ParameterType.MetadataType == MetadataType.String;
+
+    static bool SlotCall(MethodReference call, string name) =>
+        call is GenericInstanceMethod g && !call.HasThis && call.Name == name &&
+        call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&
+        call.DeclaringType.FullName == "System.Runtime.InteropServices.CollectionsMarshal" &&
+        g.GenericArguments.Count == 3 && g.GenericArguments[0].MetadataType == MetadataType.String &&
+        g.GenericArguments[1].MetadataType == MetadataType.Int32 && CharSpan(g.GenericArguments[2]);
+
+    static bool NullRefTest(MethodReference call) =>
+        call is GenericInstanceMethod g && !call.HasThis && call.Name == "IsNullRef" &&
+        call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&
+        call.DeclaringType.FullName == "System.Runtime.CompilerServices.Unsafe" &&
+        g.GenericArguments.Count == 1 && g.GenericArguments[0].MetadataType == MetadataType.Int32;
+
+    static Value DictionarySlot(Value lookup, MethodDefinition method, Mono.Cecil.Cil.Instruction op)
+    {
+        if (!lookup.Is(TemporaryReceiver.AlternateLookup))
+            throw Unknown(method, op, "an alternate lookup on an unverified dictionary");
+        return new(TemporaryOrigin.Alias, lookup.Source, TemporaryReceiver.DictionarySlot);
+    }
+
     static bool IsDictionaryLookup(MethodReference m) =>
         IsDictionary(m) && m.Name == "TryGetValue" && m.Parameters.Count == 2 &&
         m.Parameters[1].ParameterType.IsByReference;
@@ -56,6 +86,14 @@ static partial class TemporaryCheck
         {
             if (name is "get_Count" or "get_Capacity") return true;
             if (!owner.Is(TemporaryReceiver.Dictionary)) return false;
+            if (name == "GetAlternateLookup" && call is GenericInstanceMethod g &&
+                CharSpan(g.GenericArguments[0]) && call.DeclaringType is GenericInstanceType dictionary &&
+                dictionary.GenericArguments[0].MetadataType == MetadataType.String &&
+                dictionary.GenericArguments[1].MetadataType == MetadataType.Int32)
+            {
+                result = owner with { Receiver = TemporaryReceiver.AlternateLookup };
+                return true;
+            }
             if (name == "get_Item")
             {
                 result = DictionaryValue(call, owner);

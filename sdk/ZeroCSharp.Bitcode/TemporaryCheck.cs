@@ -243,6 +243,16 @@ static partial class TemporaryCheck
 
         public Frame Copy() => new([.. Locals], [.. Stack]);
 
+        // Invalidate every copy, including refs awaiting a right-hand side
+        // on the evaluation stack. Keep the origin for escape diagnostics.
+        public void EndDictionaryLoans()
+        {
+            static Value End(Value v) => v with { Receiver = TemporaryFlow.AfterCall(v.Receiver) };
+            for (int i = 0; i < Locals.Length; i++)
+                Locals[i] = Locals[i] with { Value = End(Locals[i].Value) };
+            for (int i = 0; i < Stack.Count; i++) Stack[i] = End(Stack[i]);
+        }
+
         // Preserve the first diagnostic name. Only changes to the lifetime
         // or definite assignment require another pass through a loop.
         public bool Merge(Frame incoming)
@@ -307,6 +317,7 @@ static partial class TemporaryCheck
         bool canReopen = scope >= 0 && CanReopen(body[0]);
         var readBeforeWrite = new Dictionary<int, Op>();
         var temporaryWrites = new Dictionary<int, string?>();
+        bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         Value? returned = null;
         while (pending.TryDequeue(out var next))
         {
@@ -349,6 +360,9 @@ static partial class TemporaryCheck
                 if (!TemporaryFlow.CanStore(receiver.Origin, value.Origin))
                     throw new Refusal(method, op, "ZERO035", $"'{value.Source}' can outlive its temporary scope through {target}. Keep it local or copy it to longer-lived storage.");
             }
+            if (mayBorrow && op.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj &&
+                op.Operand is MethodReference invoked && !NullRefTest(invoked))
+                frame.EndDictionaryLoans();
             int local = Local(op);
             void Assign(Value source)
             {
@@ -434,6 +448,20 @@ static partial class TemporaryCheck
                         continue;
                     }
                     if (local < 0) throw Unknown(method, op, "an argument address");
+                    // Consume the out address and call together. No other
+                    // instruction may receive the address of the bool.
+                    if (op.Next is { OpCode.Code: Code.Call, Operand: MethodReference add } nextCall &&
+                        region.Contains(nextCall) && !targets.Contains(nextCall) &&
+                        SlotCall(add, "GetValueRefOrAddDefault") &&
+                        method.Body.Variables[local].VariableType.MetadataType == MetadataType.Boolean)
+                    {
+                        frame.EndDictionaryLoans();
+                        Pop(); // alternate key
+                        stack.Add(DictionarySlot(Pop(), method, op));
+                        Assign(default);
+                        Follow(nextCall.Next, frame);
+                        continue;
+                    }
                     if (DictionaryOutput(op))
                     {
                         Pop(); // key
@@ -448,6 +476,17 @@ static partial class TemporaryCheck
                     if (local != scope && method.Body.Variables[local].VariableType.FullName != Builder)
                         throw Unknown(method, op, "a local address");
                     stack.Add(default);
+                    break;
+                case Code.Ldind_I4:
+                case Code.Ldobj when op.Operand is TypeReference { MetadataType: MetadataType.Int32 }:
+                    if (Pop().Receiver != TemporaryReceiver.DictionarySlot)
+                        throw Unknown(method, op, "a read through an unverified or stale value reference");
+                    stack.Add(default);
+                    break;
+                case Code.Stind_I4:
+                case Code.Stobj when op.Operand is TypeReference { MetadataType: MetadataType.Int32 }:
+                    if (Pop().Origin != TemporaryOrigin.Outside || Pop().Receiver != TemporaryReceiver.DictionarySlot)
+                        throw Unknown(method, op, "a write through an unverified or stale value reference");
                     break;
                 case Code.Ldfld: case Code.Ldflda:
                     bool scalar = op.OpCode.Code == Code.Ldfld &&
@@ -550,6 +589,14 @@ static partial class TemporaryCheck
                         Apply(method, op, inputs[initialize ? 1 : 0], [element], depth);
                         result = call.Name is "Initialize" or "Map" or "Filter" or "Where" ? Fresh() : default;
                     }
+                    else if (StringSlice(call))
+                        result = inputs[0].Read();
+                    else if (SlotCall(call, "GetValueRefOrNullRef"))
+                    {
+                        result = DictionarySlot(inputs[0], method, op);
+                    }
+                    else if (NullRefTest(call) && inputs[0].Receiver == TemporaryReceiver.DictionarySlot)
+                        result = default;
                     else if (call.HasThis && TryCollectionCall(call, inputs[0], out var collectionResult))
                         result = collectionResult;
                     else if (call.HasThis && inputs[0].IsAllocation && call.FullName == "System.Void System.Object::.ctor()" &&

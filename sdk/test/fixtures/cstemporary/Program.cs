@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System;
 using System.Text;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 static class Program
 {
@@ -217,6 +218,56 @@ static class Program
     }
     // docs:end
 
+    static int CountWords(string line)
+    {
+        using var scope = Temporary.Open();
+        var counts = new Dictionary<string, int>();
+        var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+        CollectionsMarshal.GetValueRefOrAddDefault(keys, line.AsSpan(0, 3), out bool found)++;
+        if (found) return -1;
+        ref int count = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, line.AsSpan(4), out found);
+        count++;
+        if (!found) return -1;
+        ref int result = ref CollectionsMarshal.GetValueRefOrNullRef(keys, line.AsSpan(0, 3));
+        return Unsafe.IsNullRef(ref result) ? -1 : result;
+    }
+
+#if SLOT_LATE
+    static int LateSlot()
+    {
+        ref int saved = ref Unsafe.NullRef<int>();
+        using (Temporary.Open())
+        {
+            var counts = new Dictionary<string, int>();
+            var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+            saved = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, "a".AsSpan(), out _);
+        }
+        return saved;
+    }
+#elif SLOT_EDIT || SLOT_STACK || SLOT_OUTER
+    static int StaleSlot(Dictionary<string, int> outer, bool edit)
+    {
+#if SLOT_OUTER
+        var keys = outer.GetAlternateLookup<ReadOnlySpan<char>>();
+        using var scope = Temporary.Open();
+        return CollectionsMarshal.GetValueRefOrAddDefault(keys, "a".AsSpan(), out _);
+#else
+        using var scope = Temporary.Open();
+        var counts = new Dictionary<string, int>();
+        var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+#if SLOT_STACK
+        CollectionsMarshal.GetValueRefOrAddDefault(keys, "a".AsSpan(), out _) = counts.EnsureCapacity(100);
+        return 0;
+#else
+        ref int saved = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, "a".AsSpan(), out _);
+        var alias = counts;
+        if (edit) alias.EnsureCapacity(100);
+        return saved;
+#endif
+#endif
+    }
+#endif
+
     static int Labels()
     {
         using var scope = Temporary.Open();
@@ -417,6 +468,7 @@ static class Program
         var config = new Config();
         if (ReadPair() != 16 || FillPair() != 42) return 1;
         if (RequestLength() != 6 || Labels() != 13) return 1;
+        if (CountWords("red red") != 2) return 1;
         if (SumLengths(0) != 0 || SumLengths(3) != 5) return 1;
         if (SizeFor(1) != 4 || SizeFor(9) != -1) return 1;
         if (CountDigits([]) != 0 || CountDigits([1, 2, 1, 0]) != 3 ||

@@ -56,7 +56,12 @@ knowing:
   objects it holds ([Keep a result](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout)).
 - **`CollectionsMarshal`** works as in .NET: `AsSpan(list)` for a list's items in place,
   `GetValueRefOrAddDefault` and `GetValueRefOrNullRef` to change a dictionary's value without a
-  second lookup. As in .NET, the span or ref is good until the collection next changes:
+  second lookup. If the key is a slice of text, pass
+  `wordCounts.GetAlternateLookup<ReadOnlySpan<char>>()` instead of `wordCounts`
+  and use the slice directly. The dictionary creates a string only for a new key.
+  Finish using the ref before adding or removing entries, resizing the dictionary
+  or closing its [temporary scope](temporary-scopes.html). You can keep the lookup
+  across a resize and ask it for a fresh ref.
 
 <!-- sample: samples/NetCollections.cs collections-marshal -->
 ```csharp

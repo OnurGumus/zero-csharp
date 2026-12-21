@@ -4571,6 +4571,7 @@ test_temporary() {
                 BRANCH_LEAK LOOP_LEAK EARLY_LEAK MIXED_OWNER \
                 DICT_LEAK LOOKUP_LEAK TEXT_LEAK URI_LEAK DICT_ALIAS TEXT_OUTER URI_OUTER \
                 DICT_OUTER CUSTOM_KEY OBJECT_APPEND CUSTOM_COMPARER URI_CACHE LOOKUP_LATE \
+                SLOT_EDIT SLOT_LATE SLOT_STACK SLOT_OUTER \
                 CALLBACK_STORE CALLBACK_RESULT CALLBACK_TARGET CALLBACK_LATE CALLBACK_MIX \
                 CALLBACK_UNKNOWN CALLBACK_SINGLETON CALLBACK_ELEMENT CALLBACK_ARRAY; do
                 if [ "$project" = fstemporary ]; then
@@ -4595,6 +4596,8 @@ test_temporary() {
                     DICT_LEAK|LOOKUP_LEAK|TEXT_LEAK|URI_LEAK) expect='ZERO035: .*s_text' ;;
                     DICT_ALIAS|TEXT_OUTER|OBJECT_APPEND) expect='ZERO036: .*StringBuilder.Append' ;;
                     URI_OUTER) expect='ZERO036: .*UriBuilder.set_Query' ;;
+                    SLOT_EDIT|SLOT_STACK) expect='ZERO036: .*stale value reference' ;;
+                    SLOT_OUTER) expect='ZERO036: .*unverified dictionary' ;;
                     DICT_OUTER) expect='ZERO036: .*Dictionary.*Add' ;;
                     URI_CACHE) expect='ZERO036: .*UriBuilder.get_Uri' ;;
                     CUSTOM_KEY|CUSTOM_COMPARER) expect='ZERO036: .*Dictionary.*ctor' ;;
@@ -4604,7 +4607,7 @@ test_temporary() {
                     CTOR_CALL) expect='ZERO036: .*Console.WriteLine' ;;
                     URI_STRING) expect='ZERO035: .*s_host' ;;
                     BRANCH_LEAK|LOOP_LEAK) expect='ZERO035: .*s_cache' ;;
-                    LATE|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
+                    LATE|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|SLOT_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;

@@ -6,7 +6,7 @@ namespace ZeroBitcode;
 internal enum TemporaryOrigin { Outside, Allocation, Alias }
 
 // Track the exact allocation even when the IL calls Object.ToString.
-internal enum TemporaryReceiver { Unknown, Dictionary, StringBuilder, UriBuilder }
+internal enum TemporaryReceiver { Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot }
 
 internal static class TemporaryFlow
 {
@@ -20,7 +20,13 @@ internal static class TemporaryFlow
 
     internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
         origin == TemporaryOrigin.Allocation && actual == required &&
-        required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder;
+        required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
+            TemporaryReceiver.AlternateLookup;
+
+    // An address belongs to the current entries array, not to a future
+    // replacement. A call that could edit the dictionary ends this loan.
+    internal static TemporaryReceiver AfterCall(TemporaryReceiver receiver) =>
+        receiver == TemporaryReceiver.DictionarySlot ? TemporaryReceiver.Unknown : receiver;
 
     internal static TemporaryOrigin Read(TemporaryOrigin owner, bool scalar) =>
         scalar || owner == TemporaryOrigin.Outside ? TemporaryOrigin.Outside : TemporaryOrigin.Alias;
