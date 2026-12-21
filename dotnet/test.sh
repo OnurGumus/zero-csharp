@@ -66,10 +66,12 @@ if [ $# -gt 0 ]; then SAMPLES=("$@"); else SAMPLES=($(mapfile_samples)); fi
 TIMED=" Simd Kernels Fibers Tasks "
 HEAP_MEASURED=" Arena Collections TensorTypes FirstPort "
 
-# The checks a run reported as failed, one per line, sorted ("  failed: x").
+# The checks a run reported as failed, one per line ("  failed: x"); failed_checks
+# sorts them and leaves out repeats.
 # The samples print "  failed: <check>", "  FAIL: <check>" (Core) or "FAIL <check>"
 # (Catches); a "FAIL <section> (n checks)" line isn't a check.
-failed_checks() { grep -vE '^FAIL .* \([0-9]+ checks\)$' | sed -nE -e 's/^ *failed: (.*)$/\1/p' -e 's/^ *FAIL: (.*)$/\1/p' -e 's/^FAIL (.*)$/\1/p' | sort -u; }
+failed_lines() { grep -vE '^FAIL .* \([0-9]+ checks\)$' | sed -nE -e 's/^ *failed: (.*)$/\1/p' -e 's/^ *FAIL: (.*)$/\1/p' -e 's/^FAIL (.*)$/\1/p'; }
+failed_checks() { failed_lines | sort -u; }
 # Compares the failed checks (standard input) with a sample's entries ($1) and
 # prints what doesn't agree; nothing if all is as listed. An entry ending in
 # "*" stands for every check that starts so (for names with a number in
@@ -163,7 +165,7 @@ printf '%s\n' "${SAMPLES[@]}" | xargs -P "${JOBS:-6}" -I{} bash -c 'build_one {}
 # if it passed, 1 if checks failed or its output differs, 2 if it didn't
 # build, 3 if it stopped (an exception nothing caught, a crash, the time limit).
 judge() {
-    local name=$1 input status=0 out expected known verdict
+    local name=$1 input status=0 out expected known verdict count
     if [ ! -f "$OUT/$name.built" ]; then
         echo "BUILD $name: $(grep -cE ' error ' "$OUT/$name.build.txt" | tr -d ' ') errors"
         grep -E " error " "$OUT/$name.build.txt" | sed -E 's#.*/([A-Za-z0-9]+\.cs)\(([0-9]+),[0-9]+\).*error (CS[0-9]+): (.*) \[.*#       \1:\2 \3 \4#' | sort -u | head -4
@@ -181,9 +183,15 @@ judge() {
         # Exactly the listed checks must fail (and nothing may crash: a
         # sample's exit code is its number of failed checks).
         verdict=$(echo "$out" | failed_checks | compare_known "$known")
-        # Git Bash keeps the low byte of a crash's code (FailFast's 0x80131623
-        # is 35), so on Windows .NET's own message tells.
-        if [ "$SYSTEM" = windows ] && echo "$out" | grep -qE '^(Process terminated|Unhandled exception|Fatal error|Stack overflow)'; then status=134; fi
+        # Any other code is a crash, also one that .NET says nothing about or
+        # whose code looks like a count: Git Bash keeps only the low byte of a
+        # Windows code (FailFast's 0x80131623 is 35).
+        count=$(echo "$out" | failed_lines | wc -l | tr -d ' ')
+        if [ "$status" != "$count" ]; then
+            verdict="exit code $status, but $count failed checks printed${verdict:+
+$verdict}"
+            status=134
+        fi
         if [ -z "$verdict" ] && [ "$status" -lt 100 ]; then
             echo "ok   $name ($(echo "$known" | grep -vc '^?') known differences)"; return 0
         fi
