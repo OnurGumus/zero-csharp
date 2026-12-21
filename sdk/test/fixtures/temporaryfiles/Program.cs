@@ -46,8 +46,28 @@ static class Program
         return bytes.Length + fields[0].Substring(1).ToLower().Length;
     }
 
+#if FILE_OOM || FILE_OOM_RAW_JOB
+    static async Task<int> Write(int id)
+    {
+        if (id == 0) return 0;
+        await File.WriteAllTextAsync("join.txt", " apple ".Trim());
+        return id;
+    }
+#endif
+
     static int Main()
     {
+#if FILE_OOM || FILE_OOM_RAW_JOB
+        var writer = new Temporary.AsyncHandler(Write);
+        File.WriteAllText("join.txt", "old");
+        var waiting = writer.RunAsync(7);
+        if (waiting.IsCompleted || writer.Outstanding != 1) return 11;
+        var failure = Catch.Run(() => { _ = waiting.Result; });
+        if (failure is not OutOfMemoryException || writer.Outstanding != 0 ||
+            writer.LiveCapacity != 0 || writer.Completed != 1) return 12;
+        if (File.ReadAllText("join.txt") != "apple") return 13;
+        return writer.RunAsync(0).Result == 0 ? 0 : 14;
+#else
         File.WriteAllText("order.txt", "\tapple; 3 ");
         var handler = new Temporary.AsyncHandler(Copy);
         if (handler.RunAsync(0).Result != 12) return 1;
@@ -76,5 +96,6 @@ static class Program
         if (canceled is not OperationCanceledException || handler.Outstanding != 0) return 8;
         if (File.ReadAllText("copy.txt") != "APPLE: 3") return 9;
         return handler.RunAsync(1).Result == 12 ? 0 : 10;
+#endif
     }
 }

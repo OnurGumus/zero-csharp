@@ -4342,10 +4342,10 @@ test_temporary_docs() {
 
 # Exercise the I/O worker with a new handler, then reuse it after warm-up.
 test_temporary_files() {
-    local name="async temporary files" lang project dir opt level mode guard case cases expect expected
+    local name="async temporary files" lang project dir opt level mode guard case cases expect expected feature
     can_build "$name" || return
     for lang in cs fs; do
-        project=${lang}temporary
+        project=${lang}temporaryasync
         dir=$(fixture "$project" "files-$lang")
         cp "sdk/test/fixtures/temporaryfiles/Program.$lang" "$dir/Program.$lang"
         expected=$'Ticket 0: APPLE x 3\n1.5'
@@ -4366,6 +4366,20 @@ test_temporary_files() {
                 if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
                    [ "$(tr -d '\r' < "$LOG")" != "$expected" ]; then
                     fail "$name" "$project execution ($level $mode)"; return
+                fi
+            done
+            # Fail allocation after queuing a raw job, then after returning
+            # the write task to the handler. Both must drain before reuse.
+            for feature in FILE_OOM_RAW_JOB FILE_OOM; do
+                if ! run_in "$dir" "files-$lang-$opt-$feature" build --no-incremental \
+                    -p:Optimize=$opt -p:ZeroOptimizeFor=$level "-p:DefineConstants=$feature" \
+                    -p:ZeroGuardPages=true -p:ZeroDebugChecks=true; then
+                    fail "$name" "$project build ($level $feature)"; return
+                fi
+                LOG=$WORK/files-$lang-$opt-$feature.out
+                if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+                   grep -qi 'unobserved' "$LOG"; then
+                    fail "$name" "$project execution ($level $feature)"; return
                 fi
             done
             for case in $cases; do

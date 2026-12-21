@@ -48,8 +48,29 @@ let copy (id: int) = task {
     return bytes.Length + fields[0].Substring(1).ToLower().Length
 }
 
+#if FILE_OOM || FILE_OOM_RAW_JOB
+let write (id: int) = task {
+    if id = 0 then
+        return 0
+    else
+        do! File.WriteAllTextAsync("join.txt", " apple ".Trim())
+        return id
+}
+#endif
+
 [<EntryPoint>]
 let main _ =
+#if FILE_OOM || FILE_OOM_RAW_JOB
+    let writer = Temporary.AsyncHandler(fun id -> write id)
+    File.WriteAllText("join.txt", "old")
+    let waiting = writer.RunAsync(7)
+    if waiting.IsCompleted || writer.Outstanding <> 1 then failwith "early cleanup"
+    let failure = Catch.Run(Action(fun () -> waiting.Result |> ignore))
+    if not (failure :? OutOfMemoryException) || writer.Outstanding <> 0 ||
+       writer.LiveCapacity <> 0un || writer.Completed <> 1L then failwith "join"
+    if File.ReadAllText("join.txt") <> "apple" then failwith "lost write"
+    if writer.RunAsync(0).Result <> 0 then failwith "reuse"
+#else
     File.WriteAllText("order.txt", "\tapple; 3 ")
     let handler = Temporary.AsyncHandler(fun id -> copy id)
     if handler.RunAsync(0).Result <> 12 then failwith "warmup"
@@ -63,4 +84,5 @@ let main _ =
 #endif
     if handler.Outstanding <> 0 || handler.Completed <> 33L then failwith "rounds"
     if File.ReadAllText("copy.txt") <> "APPLE: 3" then failwith "content"
+#endif
     0
