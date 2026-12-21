@@ -34,6 +34,13 @@ internal sealed partial class Endpoint
             location = value;
         }
         if (string.IsNullOrEmpty(location)) return null;
+        // Validate before resolving, even for segments removed by "..".
+        for (int i = 0; i < location.Length; i++)
+        {
+            if (location[i] != '%') continue;
+            if (!RedirectPolicy.ValidEscape(location, i)) return null;
+            i += 2;
+        }
         // An unsupported scheme, bad authority or malformed target leaves
         // the original response available to the caller.
         var error = Catch.Run(() => new Endpoint(Resolve(location), redirect: true), out Endpoint next);

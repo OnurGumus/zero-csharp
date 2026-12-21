@@ -59,7 +59,13 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
         return _busy = true;
     }
 
-    public override int Read(Span<byte> buffer) => Begin(buffer.Length) ? Receive(buffer, default) : 0;
+    public override int Read(Span<byte> buffer) => Read(buffer, default);
+
+    internal int Read(Span<byte> buffer, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Begin(buffer.Length) ? Receive(buffer, token) : 0;
+    }
 
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
@@ -118,29 +124,28 @@ internal sealed class StreamingContent(SocketsHttpHandler handler, int limit) : 
     internal override void Attach(HttpConnection connection, ResponseReader reader) =>
         _stream = new ResponseStream(handler, connection, reader);
 
-    internal override byte[] Bytes
+    internal override byte[] Bytes => RequestBytes(default);
+
+    internal override byte[] RequestBytes(CancellationToken token)
     {
-        get
+        if (_disposed) throw new ObjectDisposedException(nameof(HttpContent));
+        if (_buffer != null) return _buffer;
+        if (_opened) throw new InvalidOperationException("The response stream has already been opened.");
+        _opened = true;
+        using var home = _home.Enter();
+        using var body = new MemoryStream();
+        Span<byte> block = stackalloc byte[4096];
+        int n;
+        while ((n = _stream.Read(block, token)) != 0)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(HttpContent));
-            if (_buffer != null) return _buffer;
-            if (_opened) throw new InvalidOperationException("The response stream has already been opened.");
-            _opened = true;
-            using var home = _home.Enter();
-            using var body = new MemoryStream();
-            Span<byte> block = stackalloc byte[4096];
-            int n;
-            while ((n = _stream.Read(block)) != 0)
+            if (n > limit - body.Length)
             {
-                if (n > limit - body.Length)
-                {
-                    _stream.Dispose();
-                    throw new HttpRequestException("HTTP response exceeds the configured limit.");
-                }
-                body.Write(block.Slice(0, n));
+                _stream.Dispose();
+                throw new HttpRequestException("HTTP response exceeds the configured limit.");
             }
-            return _buffer = body.ToArray();
+            body.Write(block.Slice(0, n));
         }
+        return _buffer = body.ToArray();
     }
 
     public override Stream ReadAsStream()

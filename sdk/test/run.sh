@@ -4354,6 +4354,15 @@ test_temporary_http() {
                ! grep -q "temporary HTTP passed" "$LOG"; then
                 fail "$name" "$project execution with Optimize=$opt"; return
             fi
+            if ! run_in "$dir" "$project-$opt-join" build --no-incremental -p:Optimize=$opt \
+                -p:DefineConstants=HELPER_OOM -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$project join failure build with Optimize=$opt"; return
+            fi
+            LOG=$WORK/$project-$opt-join.out
+            if ! run_limited 30 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$project")" ||
+               ! grep -q "temporary HTTP passed" "$LOG" || grep -qi unobserved "$LOG"; then
+                fail "$name" "$project join failure with Optimize=$opt"; return
+            fi
             cases="ESCAPE ASYNC_ESCAPE DETACH"
             if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL"; fi
             for case in $cases; do

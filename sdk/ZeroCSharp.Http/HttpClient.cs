@@ -128,16 +128,19 @@ public sealed class HttpClient : IDisposable
             OperatingSystem.IsWindows() || OperatingSystem.IsAndroid())
         {
             if (timeout == 0) throw new TaskCanceledException("HTTP request timed out.");
-            var stop = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token)
-                : new CancellationTokenSource();
-            stop.CancelAfter(timeout);
-            // A native throw skips finally. Always remove the timer and parent
-            // registration outside the catch boundary, before releasing request storage.
-            Exception failure = Catch.Run(() => SendNative(request, endpoint, method, limit,
-                deadline, stop.Token, lease), out HttpResponseMessage response);
-            stop.Dispose();
+            // Allocate the callback before linking anything. A native throw
+            // skips finally, including when allocating the deadline timer.
+            CancellationTokenSource stop = null;
+            Exception failure = Catch.Run(() =>
+            {
+                stop = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token)
+                    : new CancellationTokenSource();
+                stop.CancelAfter(timeout);
+                return SendNative(request, endpoint, method, limit, deadline, stop.Token, lease);
+            }, out HttpResponseMessage response);
+            stop?.Dispose();
             token.ThrowIfCancellationRequested();
-            if (stop.IsCancellationRequested || failure is OperationCanceledException)
+            if (stop?.IsCancellationRequested == true || failure is OperationCanceledException)
                 throw new TaskCanceledException("HTTP request timed out.");
             if (failure == null) return response;
             if (failure is Sockets.SocketException or IOException)
@@ -178,7 +181,7 @@ public sealed class HttpClient : IDisposable
                      content?.Headers.Contains("Cookie") != true)))
                     fields.Append("Cookie: ").Append(value).Append("\r\n");
             }
-            var response = _handler.Send(endpoint, method, fields.ToString(), content?.Bytes,
+            var response = _handler.Send(endpoint, method, fields.ToString(), content?.RequestBytes(token),
                 limit, deadline, token, lease, remaining);
             if (cookies != null && response.Headers.TryGetValues("Set-Cookie", out var values))
                 foreach (string value in values) cookies.Store(endpoint, value, site);
@@ -225,11 +228,16 @@ public sealed class HttpClient : IDisposable
     internal static Task<T> RunInCallerScope<T>(Func<T> work)
     {
         var home = CollectionHome.Here();
-        return Task.Run(() =>
+        // The caller can fail to allocate its continuation after Task.Run.
+        // Reserve the join before spawning, then publish without allocating.
+        var join = Arena.ReserveRequestWork();
+        var task = Task.Run(() =>
         {
             using var scope = home.Enter();
             return work();
         });
+        join?.Publish(task);
+        return task;
     }
 
     public async Task<Stream> GetStreamAsync(string requestUri, CancellationToken cancellationToken = default) =>

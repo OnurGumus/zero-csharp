@@ -554,8 +554,65 @@ static partial class Program
         }
     }
 
+    static void DeadlineSetup(string url)
+    {
+        // Sweep allocation boundaries through parent registration, timer
+        // setup and the first send. A disposed transport stops before I/O.
+        var transport = new SocketsHttpHandler();
+        using var client = new HttpClient(transport);
+        transport.Dispose();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        bool exhausted = false;
+        for (nuint capacity = 64; capacity <= 8192; capacity += 16)
+        {
+            using var parent = new CancellationTokenSource();
+            Action send = () => { _ = client.Send(request, parent.Token); };
+            var arena = Arena.Create(capacity, throwOnOutOfMemory: true, maxCapacity: capacity);
+            bool reachedTransport;
+            unsafe
+            {
+                // SAFETY: inspect the error inside the scope. The client must
+                // have removed every callback and timer before returning.
+                using (arena.AllocateObjectsHere())
+                {
+                    var error = Catch.Run(send);
+                    reachedTransport = error is ObjectDisposedException;
+                    exhausted |= error is OutOfMemoryException;
+                    Check(reachedTransport || error is OutOfMemoryException, "deadline allocation failure");
+                }
+                arena.Destroy();
+            }
+            parent.Cancel();
+            if (reachedTransport && exhausted) return;
+        }
+        throw new Exception("deadline setup did not reach the transport");
+    }
+
+    static async Task ForwardStalledContent(TcpListener listener, string url, bool cancel)
+    {
+        using var client = new HttpClient();
+        var get = client.GetAsync(url + "/source", HttpCompletionOption.ResponseHeadersRead);
+        using var peer = await listener.AcceptTcpClientAsync();
+        var wire = peer.GetStream();
+        Respond(wire, "GET /source", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nx");
+        using var source = await get;
+        using var stop = new CancellationTokenSource();
+        client.Timeout = TimeSpan.FromMilliseconds(cancel ? 5000 : 250);
+        var post = client.PostAsync(url + "/destination", source.Content, stop.Token);
+        await Task.Delay(20);
+        Check(!post.IsCompleted, "waiting for streamed request content");
+        if (cancel) stop.Cancel();
+        Closed(wire);
+        if (cancel) Canceled(post, stop.Token, "cancel streamed request content");
+        else Check(Catch.Run(() => post.Wait()) is TaskCanceledException && post.IsCanceled,
+            "deadline for streamed request content");
+    }
+
     static async Task Deadlines(TcpListener listener, string url)
     {
+        await Task.Run(() => DeadlineSetup(url));
+        await ForwardStalledContent(listener, url, true);
+        await ForwardStalledContent(listener, url, false);
         using var client = new HttpClient();
         using (var stop = new CancellationTokenSource())
         using (var request = new HttpRequestMessage(HttpMethod.Get, url + "/headers"))

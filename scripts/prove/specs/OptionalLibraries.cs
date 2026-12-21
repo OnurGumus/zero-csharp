@@ -360,6 +360,17 @@ static class OptionalLibraries
             (free == 0) == (idle == limit && active == concurrent);
     }
 
+    static bool HexDigit(char c) => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F';
+
+    [Prove, NoAlloc]
+    static bool RedirectEscape(System.ReadOnlySpan<char> target, int i)
+    {
+        Prove.Assume(i >= 0 && i < target.Length);
+        bool valid = RedirectPolicy.ValidEscape(target, i);
+        if (target[i] != '%' || target.Length - i < 3) return !valid;
+        return valid == (HexDigit(target[i + 1]) && HexDigit(target[i + 2]));
+    }
+
     [Prove, NoAlloc]
     static bool RedirectDots(System.ReadOnlySpan<char> part)
     {

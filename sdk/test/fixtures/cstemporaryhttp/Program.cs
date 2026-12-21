@@ -60,6 +60,18 @@ static class Program
         return (int)response.StatusCode + text.Length + bytes.Length + id;
     }
 
+    static int ReadRequest(NetworkStream stream, byte[] buffer)
+    {
+        int used = 0;
+        while (!buffer.AsSpan(0, used).EndsWith("\r\n\r\n"u8))
+        {
+            int n = stream.Read(buffer.AsSpan(used));
+            if (n == 0) throw new Exception("connection was lost");
+            used += n;
+        }
+        return used;
+    }
+
     // One accepted socket must serve every round. The first response
     // creates a cookie slot in the handler's own allocator.
     static void Serve()
@@ -72,13 +84,7 @@ static class Program
         // A failed two-GET round, then four complete rounds.
         for (int i = 0; i < 36; i++)
         {
-            int used = 0;
-            while (!buffer.AsSpan(0, used).EndsWith("\r\n\r\n"u8))
-            {
-                int n = stream.Read(buffer.AsSpan(used));
-                if (n == 0) throw new Exception("connection was lost");
-                used += n;
-            }
+            int used = ReadRequest(stream, buffer);
             if (i > 0 && !Encoding.ASCII.GetString(buffer, 0, used).Contains("Cookie: item=42"))
                 throw new Exception("cookie was lost");
             if ((i & 1) == 0)
@@ -92,6 +98,23 @@ static class Program
 
     static async Task Main()
     {
+#if HELPER_OOM
+        // Await the HTTP worker directly so no enclosing helper can keep
+        // its request alive after the caller's awaiter allocation fails.
+        var handler = new Temporary.AsyncHandler(Fetch);
+        var waiting = handler.RunAsync(0);
+        if (waiting.IsCompleted || handler.Outstanding != 1)
+            throw new Exception("early HTTP cleanup");
+        using var peer = await Listener.AcceptTcpClientAsync();
+        var stream = peer.GetStream();
+        peer.ReceiveTimeout = 5000;
+        ReadRequest(stream, new byte[2048]);
+        if (waiting.IsCompleted) throw new Exception("worker still awaiting response");
+        stream.Write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"u8);
+        var failure = Catch.Run(() => { _ = waiting.Result; });
+        if (failure is not OutOfMemoryException || handler.Outstanding != 0 ||
+            handler.LiveCapacity != 0) throw new Exception("HTTP join failure");
+#else
         var server = Task.Run(Serve);
         var handler = new Temporary.AsyncHandler(Handle);
         var failure = Catch.Run(() => { _ = handler.RunAsync(0).Result; });
@@ -105,6 +128,7 @@ static class Program
                 throw new Exception("GET round");
         }
         await server;
+#endif
         Client.Dispose();
         Listener.Stop();
         Console.WriteLine("C# temporary HTTP passed");

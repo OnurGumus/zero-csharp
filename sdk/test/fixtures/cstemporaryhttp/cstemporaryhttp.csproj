@@ -5,4 +5,9 @@
   <ItemGroup>
     <PackageReference Include="ZeroCSharp.Http" Version="@ZERO_SDK_VERSION@" />
   </ItemGroup>
+  <Target Name="FailJoin" BeforeTargets="ZeroNativeCommand" Condition="$(DefineConstants.Contains('HELPER_OOM'))">
+    <PropertyGroup>
+      <_ZeroBflatNativeFeatures>--feature Zero.Test.FailTemporaryJoin=true</_ZeroBflatNativeFeatures>
+    </PropertyGroup>
+  </Target>
 </Project>

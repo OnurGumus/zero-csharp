@@ -98,7 +98,8 @@ static partial class Program
             const string ordinary = "%2efile/%2e%2e%2Ffile/%252e/%2e%2E.";
             await RedirectPath(client, wire, url, ordinary, "/a/b/" + ordinary);
             foreach (string location in new[] { "", "file:///outside", "http://user@host/",
-                "http://bad:65536/", "invalid path", "/one\r\nLocation: /two" })
+                "http://bad:65536/", "invalid path", "/one\r\nLocation: /two",
+                "/next%ZZ", "/next%", "/next%2", "/bad%0g/../next", "?key=%x1" })
             {
                 pending = client.GetAsync(url + "/invalid");
                 Respond(wire, "GET /invalid", Move(302, location));

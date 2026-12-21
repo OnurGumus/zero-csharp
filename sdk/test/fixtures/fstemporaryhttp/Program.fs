@@ -44,11 +44,20 @@ let handle (id: int) = task {
 
 [<EntryPoint>]
 let main _ =
+#if HELPER_OOM
+    let handler = Temporary.AsyncHandler(fun id -> fetch id)
+    let waiting = handler.RunAsync(1)
+    if waiting.IsCompleted || handler.Outstanding <> 1 then failwith "early HTTP cleanup"
+    let failure = Catch.Run(Action(fun () -> waiting.Result |> ignore))
+    if not (failure :? OutOfMemoryException) || handler.Outstanding <> 0 ||
+       handler.LiveCapacity <> 0un then failwith "HTTP join failure"
+#else
     let handler = Temporary.AsyncHandler(fun id -> handle id)
     for i in 1..4 do
         if status client url <> 200 then failwith "GET"
         let result = handler.RunAsync(i).AsTask().Result
         if result <> 200 + i || handler.Outstanding <> 0 then failwith "GET round"
+#endif
     client.Dispose()
     app.Stop()
     running.Wait()

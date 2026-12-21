@@ -4,6 +4,17 @@ namespace System.Net.Http;
 
 internal static class RedirectPolicy
 {
+    [Pure, NoAlloc, NoLock]
+    internal static bool ValidEscape(ReadOnlySpan<char> target, int index)
+    {
+        Contract.Requires(index >= 0 && index < target.Length);
+        Contract.Ensures(Contract.Result<bool>() == (target.Length - index >= 3 &&
+            target[index] == '%' && char.IsAsciiHexDigit(target[index + 1]) &&
+            char.IsAsciiHexDigit(target[index + 2])));
+        return target.Length - index >= 3 && target[index] == '%' &&
+            char.IsAsciiHexDigit(target[index + 1]) && char.IsAsciiHexDigit(target[index + 2]);
+    }
+
     // Match only whole dot segments. Decoding the path first would also
     // turn escaped slashes into separators and change ordinary filenames.
     [Pure, NoAlloc, NoLock]

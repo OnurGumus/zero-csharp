@@ -54,17 +54,20 @@ public sealed partial class HttpContext
         _watch = WatchDisconnect(connection, _done.Token);
     }
 
+    bool UploadReaderActive => Response.Connection.CancelStream == null &&
+        Request.Body is Http11.RequestBody { Finished: false };
+
     // An idle handler may never write again. Preserve pipelined data in
     // the HTTP pipe, capped at the header limit. While the upload reader
-    // owns the pipe, only peek. Once upload bytes arrive, body reads
-    // report EOF. Resume read-ahead when the upload is complete.
+    // owns the pipe, only peek. Resume read-ahead when the upload is
+    // complete or the handler hands the connection to an SSE result.
     async Task WatchDisconnect(Http11.Connection connection, CancellationToken done)
     {
         var input = connection.Input;
         var socket = connection.Stream.Socket;
         while (!done.IsCancellationRequested)
         {
-            bool uploading = Request.Body is Http11.RequestBody { Finished: false };
+            bool uploading = UploadReaderActive;
             var space = uploading ? default : input.ReserveReadAhead(Http11.MaxHeaders);
             var read = space.IsEmpty
                 ? socket.ReceiveAsync(new byte[1], SocketFlags.Peek, done).AsTask()
@@ -82,7 +85,9 @@ public sealed partial class HttpContext
             }
             if (uploading)
             {
-                if (Request.Body is Http11.RequestBody { Finished: false }) return;
+                // SSE may have started while the peek was pending. In that
+                // case consume the peeked data on the next iteration.
+                if (UploadReaderActive) return;
                 continue;
             }
             if (space.IsEmpty)

@@ -33,11 +33,13 @@ static class Program
         return stream;
     }
 
-    static void Headers(NetworkStream stream)
+    static void Headers(NetworkStream stream, bool keepAlive = true)
     {
-        Expect(stream, "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n");
+        Expect(stream, keepAlive ? "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n"
+            : "HTTP/1.1 200 OK\r\nConnection: close\r\n");
         Expect(stream, "Cache-Control: no-cache,no-store\r\nPragma: no-cache\r\nContent-Encoding: identity\r\n");
-        Expect(stream, "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        Expect(stream, keepAlive ? "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+            : "Content-Type: text/event-stream\r\n\r\n");
     }
 
     static void Chunk(NetworkStream stream, string expected)
@@ -184,9 +186,7 @@ static class Program
         using (var peer = new TcpClient("127.0.0.1", port))
         {
             var stream = Open(peer, "/events", "Connection: close\r\n");
-            Expect(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n");
-            Expect(stream, "Cache-Control: no-cache,no-store\r\nPragma: no-cache\r\nContent-Encoding: identity\r\n");
-            Expect(stream, "Content-Type: text/event-stream\r\n\r\n");
+            Headers(stream, keepAlive: false);
             Expect(stream, "event: progress\ndata: ready\nid: 1\nretry: 1000\n\n");
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "close delimited");
         }
@@ -198,6 +198,17 @@ static class Program
             Headers(Open(peer, "/idle"));
             var stream = Open(peer, "/resume", "X-Pad: " + new string('a', 16384) + "\r\n");
             Expect(stream, "0\r\n\r\nHTTP/1.1 431 ");
+        }
+
+        // The watcher can already be peeking when the endpoint starts SSE.
+        // Send an incomplete upload only after the response has started.
+        // The next request needs the same single request permit.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/idle", "Content-Length: 10\r\n");
+            Headers(stream, keepAlive: false);
+            stream.Write("x"u8);
+            Task.Delay(20).Wait();
         }
 
         // Only one worker. Dropping an idle stream must release it without
@@ -284,6 +295,7 @@ static class Program
             return;
         }
         app.MaxConcurrentRequests = 1;
+        app.StreamRequestBodies = true;
         var running = app.RunAsync(0);
         Parser();
         RepeatedEvents();
