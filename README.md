@@ -7,6 +7,7 @@ a web server, a game for a Commodore 64 or firmware for a Raspberry Pi Pico 2.
 
 **[Run samples in your browser](https://onurgumus.github.io/zero-csharp/get-started/browser.html)** ·
 [Quickstart](#try-it) ·
+[Compare features](#compare-features) ·
 [Port a .NET app](https://onurgumus.github.io/zero-csharp/from-dotnet/index.html) ·
 [Documentation](https://onurgumus.github.io/zero-csharp/)
 
@@ -123,16 +124,44 @@ in a static field. The prover names the helper that kept it.
 - [Check a game loop](https://onurgumus.github.io/zero-csharp/how-to/memory/check-a-method-never-allocates.html)
   with `[NoAlloc]` and `[NoLock]`. The SDK warns if a helper might allocate or wait.
 
-## Coming from .NET
+## Compare features
+
+| Feature | **Zero (C# / F#)** | .NET (JIT) | [.NET Native AOT][aot] | Rust |
+|---|---|---|---|---|
+| Deployment | Native binary with [zerocore](zerocore/README.md) | IL with CoreCLR | Native binary with .NET runtime | Native binary |
+| Garbage collector | **No** | Yes | Yes | No |
+| Memory control | [Temporary scopes](#memory-without-a-gc) and arenas | GC and native buffers | GC and native buffers | Ownership and `Drop` |
+| Example [targets](#targets) | Desktop, Wasm, UEFI, Pico 2, C64 | Windows, Linux, macOS | Windows, Linux, macOS | [Desktop, Wasm, UEFI, bare metal][rust-targets] |
+| GPU kernels | [Metal and CUDA][zero-gpu] (experimental) | [ComputeSharp][gpu-net] | [ComputeSharp][gpu-net] | [Rust GPU][gpu-rust] (experimental) |
+| SIMD in loops | [LLVM auto-vectorization](#n-body-benchmark) | [Explicit vectors][simd] | [Explicit vectors][simd] | [LLVM auto-vectorization][rust-simd] |
+| Allocation checks | `[NoAlloc]` on methods | [C# analyzer][alloc-net] | [C# analyzer][alloc-net] | [Test allocator][alloc-rust] |
+| Escape checks | Temporary scopes and `[NoEscape]` | C# [`scoped` refs][scoped] | C# [`scoped` refs][scoped] | Lifetimes |
+| Ownership | `[Owned]`, `[Borrowed]`, `[BorrowedMut]` | Shared by default | Shared by default | [Moves and borrows][rust-borrow] |
+| Theorem proving | [DotNetProve][zero-proofs] | [DotNetProve][prove] | [DotNetProve][prove] before AOT | [Verus][verus] |
+
+**Zero checks temporary scopes at build time.** The SDK also warns if a helper
+can allocate under `[NoAlloc]` or wait under `[NoLock]`. Ownership and `[NoEscape]`
+checks are experimental and require a separate DotNetProve run.
+
+[aot]: https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/
+[rust-targets]: https://doc.rust-lang.org/rustc/platform-support.html
+[zero-gpu]: https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html
+[gpu-net]: https://github.com/Sergio0694/ComputeSharp
+[gpu-rust]: https://github.com/Rust-GPU/rust-gpu
+[simd]: https://learn.microsoft.com/en-us/dotnet/standard/numerics/
+[rust-simd]: https://doc.rust-lang.org/rustc/codegen-options/index.html#no-vectorize-loops
+[alloc-net]: https://github.com/microsoft/RoslynClrHeapAllocationAnalyzer
+[alloc-rust]: https://docs.rs/assert_no_alloc/latest/assert_no_alloc/
+[scoped]: https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/statements/declarations#scoped-ref
+[rust-borrow]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html
+[zero-proofs]: https://onurgumus.github.io/zero-csharp/how-to/errors/prove-with-contracts.html
+[prove]: https://github.com/OnurGumus/DotNetProve
+[verus]: https://verus-lang.github.io/verus/guide/
+
+### Coming from .NET
 
 You can use generics, records, spans, LINQ, F# unions and pattern matching.
 On targets with fibers, you also get `async` and `task`.
-
-| Build | Runtime | Memory |
-|---|---|---|
-| .NET | CoreCLR | Garbage collector |
-| .NET Native AOT | Linked into the app | Garbage collector |
-| Zero native | [zerocore](zerocore/README.md) | Heap and temporary scopes |
 
 In native Zero, a throw skips ordinary `catch` and `finally` blocks.
 Use [`Catch.Run`](https://onurgumus.github.io/zero-csharp/how-to/errors/recover-from-errors.html) to recover.
