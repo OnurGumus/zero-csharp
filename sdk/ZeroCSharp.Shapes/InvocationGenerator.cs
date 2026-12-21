@@ -252,12 +252,14 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                         return true;
                     if (method.ContainingType.SpecialType == SpecialType.System_Enum &&
                         method.TypeArguments.Any(a => Mentions(a, parameter))) return true;
+                    if (method.ContainingType.SpecialType == SpecialType.System_Delegate &&
+                        call.ArgumentList.Arguments.Any(a => Mentions(model.GetTypeInfo(a.Expression).Type, parameter)))
+                        return true;
                     if (Any(method, method.TypeArguments) ||
                         method.IsStatic && Any(method.ContainingType, method.ContainingType.TypeArguments)) return true;
                 }
                 if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
                     Any(above, above.TypeArguments)) return true;
-                // Boxed, or a T converted to Delegate to combine it.
                 if (node is ExpressionSyntax value && Mentions(BoxedType(model, value), parameter)) return true;
             }
         }
