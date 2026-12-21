@@ -1906,7 +1906,7 @@ build_dotnet_compat() {
         win_dirs
         mkdir -p "$dir/win-$arch" "$WIN_OBJ"
         echo "[clang] dotnet/native/compat-win.c, win/runtime.c -> $dir/win-$arch/zerocompat.dll"
-        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -c win/runtime.c -o "$WIN_OBJ/compat-runtime.obj"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -DZERO_DOTNET_COMPAT -c win/runtime.c -o "$WIN_OBJ/compat-runtime.obj"
         "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dotnet/native/compat-win.c -o "$WIN_OBJ/compat-win.obj"
         run dotnet-compat "$arch" "$dir/win-$arch/zerocompat.dll"
     done
@@ -1914,13 +1914,13 @@ build_dotnet_compat() {
     win_dirs
 }
 
-# $1: x64 or arm64, $2: the DLL. /noentry: nothing to set up when it loads.
+# $1: x64 or arm64, $2: the DLL. /entry: told of each thread's end (compat-win.c).
 link_dotnet_compat() {
     local arch=$1 dll=$2 lib=$BFLAT_DIR/lib/windows/$1
     check_bflat
     WIN_ARCH=$arch
     win_dirs
-    "$BFLAT_DIR/bin/lld" -flavor link /dll /noentry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
+    "$BFLAT_DIR/bin/lld" -flavor link /dll /entry:zerocompat_entry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
         /def:dotnet/native/zerocompat.def "/out:$dll" "/implib:$WIN_OBJ/zerocompat.lib" \
         "$WIN_OBJ/compat-runtime.obj" "$WIN_OBJ/compat-win.obj" \
         "$lib"/api-ms-win-crt-*.lib "$lib/kernel32.lib" "$lib/ntdll.lib" "$lib/shcrt.lib"

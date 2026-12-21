@@ -595,6 +595,21 @@ static char *env_buffer(u64 size)
     return buffer ? buffer->text : 0;
 }
 
+#ifdef ZERO_DOTNET_COMPAT
+// For dotnet/native/compat-win.c: .NET makes its threads without run_thread,
+// so nothing calls the key's destructor when one of them ends.
+void free_thread_environment(void)
+{
+    if (__atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE) != 2)
+        return;
+    void *buffer = TlsGetValue(env_key);
+    if (buffer) {
+        TlsSetValue(env_key, 0);
+        free_env_buffer(buffer);
+    }
+}
+#endif
+
 int ZeroSetEnvironment(const wchar *name, const wchar *value)
 {
     if (SetEnvironmentVariableW(name, value))

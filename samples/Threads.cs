@@ -211,9 +211,92 @@ public static class Program
             Parallel.For(0, 2000, use, run);
         return Volatile.Read(ref s_keyDestroyed) == use.Set;
     }
-#else
-    // .NET frees a thread's [ThreadStatic] fields itself when it ends.
+#elif ZERO_DOTNET_BCL
+    // .NET frees a thread's [ThreadStatic] fields itself when it ends; the
+    // keys are inside ZeroCompat.dll, and the branch below tests them.
     static bool KeyDestructorsRun() => true;
+#else
+    // The keys lib/ uses on .NET (dotnet/ZeroCompat/Shims.cs): pthreads', or
+    // on Windows an object of each thread's, whose finalizer calls the
+    // destructors once the thread has ended.
+    const int KeyThreads = 50;
+    static nuint s_key;
+    static readonly int[] s_keyDestroyed = new int[KeyThreads + 2]; // by the key's value
+
+    [UnmanagedCallersOnly]
+    static void KeyDestroyed(void* value) => Interlocked.Increment(ref s_keyDestroyed[(int)value]);
+
+    static void SetKey(int value)
+    {
+        // SAFETY: s_key is made; the value is a number, never followed.
+        unsafe { System.Runtime.Platform.pthread_setspecific(s_key, (void*)value); }
+    }
+
+    static int GetKey()
+    {
+        // SAFETY: as SetKey
+        unsafe { return (int)System.Runtime.Platform.pthread_getspecific(s_key); }
+    }
+
+    static bool s_fiberKept;
+
+    // Not inlined: no reference to the threads may be left on this stack.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void RunThreads(int count, Action<int> body)
+    {
+        for (int i = 1; i <= count; i++)
+        {
+            int value = i;
+            var thread = new System.Threading.Thread(() => body(value));
+            thread.Start();
+            thread.Join();
+        }
+    }
+
+    static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+    }
+
+    // Each ended thread's destructor runs once, and a collection leaves the
+    // values of a running thread and of a waiting fiber alone.
+    static bool KeyDestructorsRun()
+    {
+        unsafe
+        {
+            // SAFETY: key is a local; KeyDestroyed has a destructor's signature.
+            nuint key = 0;
+            delegate* unmanaged<void*, void> destructor = &KeyDestroyed;
+            if (System.Runtime.Platform.pthread_key_create(&key, (void*)destructor) != 0)
+                return false;
+            s_key = key;
+        }
+        const int Live = KeyThreads + 1;
+        SetKey(Live);
+        RunThreads(KeyThreads, static value => SetKey(value));
+        Fiber.Spawn(0, static _ =>
+        {
+            Fiber.Yield();
+            Collect();
+            s_fiberKept = GetKey() == Live;
+        });
+        Fiber.Run();
+
+        // The collector may need a few rounds to find every thread's object.
+        for (int round = 0; round < 50 && Array.IndexOf(s_keyDestroyed, 0, 1, KeyThreads) >= 0; round++)
+        {
+            Collect();
+            System.Threading.Thread.Sleep(10);
+        }
+        Collect();
+        bool once = true;
+        for (int i = 1; i <= KeyThreads; i++)
+            once &= s_keyDestroyed[i] == 1;
+        bool kept = s_fiberKept && GetKey() == Live && s_keyDestroyed[Live] == 0;
+        SetKey(0);
+        return once && kept;
+    }
 #endif
 
     struct Parts
