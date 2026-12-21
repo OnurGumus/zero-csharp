@@ -230,6 +230,58 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool ImmutableRank(int offset, int size, int position, bool found)
+    {
+        Prove.Assume(offset > 0 && size >= 0 && size <= int.MaxValue - offset);
+        Prove.Assume(position >= 0 && position <= size && (!found || position < size));
+        int rank = found ? position : ~position;
+        int parent = CollectionBounds.OffsetRank(offset, rank);
+        return (found ? parent == offset + position : parent == ~(offset + position))
+            && CollectionBounds.OffsetRank(-offset, parent) == rank;
+    }
+
+    // Heights in ImmutableTree.Balance. Reflect a right-heavy tree to
+    // handle both directions. Each child was balanced before this edit.
+    [Prove, NoAlloc]
+    static bool ImmutableSingleRotation(int outer, int inner, int other)
+    {
+        Prove.Assume(outer >= 0 && inner >= 0 && other >= 0);
+        Prove.Assume(outer >= inner && outer - inner <= 1);
+        Prove.Assume(1L + outer == 2L + other);
+        long lower = 1L + (inner > other ? inner : other);
+        return inner - other >= -1 && inner - other <= 1
+            && outer - lower >= -1 && outer - lower <= 1;
+    }
+
+    [Prove, NoAlloc]
+    static bool ImmutableDoubleRotation(int outer, int near, int far, int other)
+    {
+        Prove.Assume(outer >= 0 && near >= 0 && far >= 0 && other >= 0);
+        Prove.Assume(near - far >= -1 && near - far <= 1);
+        long inner = 1L + (near > far ? near : far);
+        Prove.Assume(inner > outer && inner - outer <= 1);
+        Prove.Assume(1L + inner == 2L + other);
+        long left = 1L + (outer > near ? outer : near);
+        long right = 1L + (other > far ? other : far);
+        return outer - near >= -1 && outer - near <= 1
+            && other - far >= -1 && other - far <= 1
+            && left - right >= -1 && left - right <= 1;
+    }
+
+    [Prove, NoAlloc]
+    static bool ImmutableSplice(int length, int index, int removed, int added)
+    {
+        Prove.Assume(length >= 0 && CollectionBounds.Fits(length, index, removed));
+        Prove.Assume(added >= 0 && added <= int.MaxValue - (length - removed));
+        int result = length - removed + added;
+        int tail = length - index - removed;
+        return CollectionBounds.Fits(result, index, added)
+            && CollectionBounds.Fits(length, index + removed, tail)
+            && CollectionBounds.Fits(result, index + added, tail)
+            && index + added + tail == result;
+    }
+
+    [Prove, NoAlloc]
     static bool FrozenCapacity(int capacity)
     {
         Prove.Assume(capacity >= 0 && capacity < int.MaxValue);

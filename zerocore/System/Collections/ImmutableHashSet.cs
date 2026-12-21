@@ -1,0 +1,338 @@
+#nullable enable annotations
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace System.Collections.Immutable;
+
+public interface IImmutableSet<T> : IReadOnlyCollection<T>
+{
+    IImmutableSet<T> Clear();
+    IImmutableSet<T> Add(T value);
+    IImmutableSet<T> Remove(T value);
+    IImmutableSet<T> Union(IEnumerable<T> other);
+    IImmutableSet<T> Except(IEnumerable<T> other);
+    IImmutableSet<T> SymmetricExcept(IEnumerable<T> other);
+    IImmutableSet<T> Intersect(IEnumerable<T> other);
+    bool Contains(T value);
+    bool TryGetValue(T equalValue, out T actualValue);
+    bool IsSubsetOf(IEnumerable<T> other);
+    bool IsProperSubsetOf(IEnumerable<T> other);
+    bool IsSupersetOf(IEnumerable<T> other);
+    bool IsProperSupersetOf(IEnumerable<T> other);
+    bool Overlaps(IEnumerable<T> other);
+    bool SetEquals(IEnumerable<T> other);
+}
+
+public static class ImmutableHashSet
+{
+    public static ImmutableHashSet<T> Create<T>() => ImmutableHashSet<T>.Empty;
+    public static ImmutableHashSet<T> Create<T>(IEqualityComparer<T>? equalityComparer) =>
+        Create<T>().WithComparer(equalityComparer);
+    public static ImmutableHashSet<T> Create<T>(T item) => Create<T>().Add(item);
+    public static ImmutableHashSet<T> Create<T>(IEqualityComparer<T>? equalityComparer, T item) =>
+        Create(equalityComparer).Add(item);
+    public static ImmutableHashSet<T> Create<T>(params T[] items) => CreateRange(items);
+    public static ImmutableHashSet<T> Create<T>(IEqualityComparer<T>? equalityComparer, params T[] items) =>
+        CreateRange(equalityComparer, items);
+    public static ImmutableHashSet<T> Create<T>(params ReadOnlySpan<T> items) => Create(null, items);
+    public static ImmutableHashSet<T> Create<T>(IEqualityComparer<T>? equalityComparer, params ReadOnlySpan<T> items)
+    {
+        var result = Create(equalityComparer);
+        foreach (var item in items) result = result.Add(item);
+        return result;
+    }
+
+    public static ImmutableHashSet<T> CreateRange<T>(IEnumerable<T> items) => items.ToImmutableHashSet();
+    public static ImmutableHashSet<T> CreateRange<T>(IEqualityComparer<T>? equalityComparer, IEnumerable<T> items) =>
+        items.ToImmutableHashSet(equalityComparer);
+
+    public static ImmutableHashSet<T>.Builder CreateBuilder<T>(IEqualityComparer<T>? equalityComparer = null) =>
+        Create(equalityComparer).ToBuilder();
+
+    public static ImmutableHashSet<T> ToImmutableHashSet<T>(this IEnumerable<T> source,
+        IEqualityComparer<T>? equalityComparer = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source is ImmutableHashSet<T> set) return set.WithComparer(equalityComparer);
+        return Create(equalityComparer).Union(source);
+    }
+
+    public static ImmutableHashSet<T> ToImmutableHashSet<T>(this ImmutableHashSet<T>.Builder builder) =>
+        builder.ToImmutable();
+}
+
+[CollectionBuilder(typeof(ImmutableHashSet), nameof(ImmutableHashSet.Create))]
+public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySet<T>, IHasCollectionHome
+{
+    [ScopeSafe("CopyOut creates the copy and its rebuilt tree under the same destination allocator.",
+        "System.Collections.Generic.IHasCollectionHome.Copied")]
+    private ImmutableTree<T, byte>? _root;
+    void IHasCollectionHome.Copied(nint arena) => _root = _root?.Rehash(KeyComparer);
+    public IEqualityComparer<T> KeyComparer { get; }
+    public static readonly ImmutableHashSet<T> Empty = new(null, EqualityComparer<T>.Default);
+    private ImmutableHashSet(ImmutableTree<T, byte>? root, IEqualityComparer<T> comparer)
+    {
+        _root = root;
+        KeyComparer = comparer;
+    }
+
+    public int Count => _root?.Count ?? 0;
+    public bool IsEmpty => _root == null;
+    public ImmutableHashSet<T> Clear() => IsEmpty ? this : Empty.WithComparer(KeyComparer);
+    public ImmutableHashSet<T> WithComparer(IEqualityComparer<T>? equalityComparer)
+    {
+        equalityComparer ??= EqualityComparer<T>.Default;
+        if (KeyComparer == equalityComparer) return this;
+        var result = new ImmutableHashSet<T>(null, equalityComparer);
+        return IsEmpty ? result : result.Union(this);
+    }
+
+    private int Find(T item, out int hash)
+    {
+        hash = item is null ? 0 : KeyComparer.GetHashCode(item);
+        return ImmutableTree<T, byte>.Find(_root, item, hash, KeyComparer);
+    }
+    public bool Contains(T item) => Find(item, out _) >= 0;
+    public bool TryGetValue(T equalValue, out T actualValue)
+    {
+        int rank = Find(equalValue, out _);
+        actualValue = rank < 0 ? equalValue : _root!.At(rank).Key;
+        return rank >= 0;
+    }
+
+    public ImmutableHashSet<T> Add(T item)
+    {
+        int rank = Find(item, out int hash);
+        return rank >= 0 ? this :
+            new(ImmutableTree<T, byte>.Put(_root, rank, item, 0, hash), KeyComparer);
+    }
+    public ImmutableHashSet<T> Remove(T item)
+    {
+        int rank = Find(item, out _);
+        return rank < 0 ? this : Count == 1 ? Clear() : new(_root!.Remove(rank), KeyComparer);
+    }
+    public ImmutableHashSet<T> Union(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var result = this;
+        foreach (var item in other) result = result.Add(item);
+        return result;
+    }
+    public ImmutableHashSet<T> Except(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var result = this;
+        foreach (var item in other) result = result.Remove(item);
+        return result;
+    }
+    public ImmutableHashSet<T> Intersect(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var result = Clear();
+        foreach (var item in other) if (Contains(item)) result = result.Add(item);
+        return result;
+    }
+    public ImmutableHashSet<T> SymmetricExcept(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var result = this;
+        foreach (var item in other.ToImmutableHashSet(KeyComparer))
+            result = Contains(item) ? result.Remove(item) : result.Add(item);
+        return result;
+    }
+
+    // A repeated element of other counts only once. Track positions in
+    // the current version, using one word for sets of up to 64 items.
+    private bool Compare(IEnumerable<T> other, bool equal, bool proper)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (ReferenceEquals(other, this)) return !proper;
+        if (Count == 0 && !proper && !equal) return true;
+        ulong bits = 0;
+        var home = CollectionHome.Here();
+        bool[]? seen = Count > 64 ? new bool[Count] : null;
+        int hits = 0;
+        bool extra = false;
+        foreach (T item in other)
+        {
+            int i = Find(item, out _);
+            if (i < 0)
+            {
+                extra = true;
+                if (equal) break;
+            }
+            else if (seen == null)
+            {
+                ulong bit = 1UL << i;
+                if ((bits & bit) == 0) hits++;
+                bits |= bit;
+            }
+            else if (!seen[i])
+            {
+                seen[i] = true;
+                hits++;
+            }
+            if (!equal && hits == Count && (!proper || extra)) break;
+        }
+        if (seen != null) CollectionMemory.Free(seen, home);
+        return hits == Count && (!equal || !extra) && (!proper || extra);
+    }
+
+    public bool IsSubsetOf(IEnumerable<T> other) => Compare(other, false, false);
+    public bool IsProperSubsetOf(IEnumerable<T> other) => Compare(other, false, true);
+    public bool IsProperSupersetOf(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        // ImmutableHashSet in .NET 11 counts every matching input here,
+        // including repeats. SetEquals and IsProperSubsetOf count distinct hits.
+        int count = 0;
+        foreach (T item in other)
+        {
+            if (count == Count || !Contains(item)) return false;
+            count++;
+        }
+        return count < Count;
+    }
+    public bool SetEquals(IEnumerable<T> other) => Compare(other, true, false);
+    public bool IsSupersetOf(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        foreach (T item in other) if (!Contains(item)) return false;
+        return true;
+    }
+    public bool Overlaps(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (Count != 0)
+            foreach (T item in other) if (Contains(item)) return true;
+        return false;
+    }
+
+    IImmutableSet<T> IImmutableSet<T>.Clear() =>
+        Clear();
+    IImmutableSet<T> IImmutableSet<T>.Add(T value) =>
+        Add(value);
+    IImmutableSet<T> IImmutableSet<T>.Remove(T value) =>
+        Remove(value);
+    IImmutableSet<T> IImmutableSet<T>.Union(IEnumerable<T> other) =>
+        Union(other);
+    IImmutableSet<T> IImmutableSet<T>.Except(IEnumerable<T> other) =>
+        Except(other);
+    IImmutableSet<T> IImmutableSet<T>.SymmetricExcept(IEnumerable<T> other) =>
+        SymmetricExcept(other);
+    IImmutableSet<T> IImmutableSet<T>.Intersect(IEnumerable<T> other) =>
+        Intersect(other);
+    bool ICollection<T>.IsReadOnly => true;
+    bool ISet<T>.Add(T item) => throw new NotSupportedException();
+    void ICollection<T>.Add(T item) => throw new NotSupportedException();
+    void ICollection<T>.Clear() => throw new NotSupportedException();
+    bool ICollection<T>.Remove(T item) => throw new NotSupportedException();
+    void ISet<T>.ExceptWith(IEnumerable<T> other) => throw new NotSupportedException();
+    void ISet<T>.IntersectWith(IEnumerable<T> other) => throw new NotSupportedException();
+    void ISet<T>.SymmetricExceptWith(IEnumerable<T> other) => throw new NotSupportedException();
+    void ISet<T>.UnionWith(IEnumerable<T> other) => throw new NotSupportedException();
+
+    void ICollection<T>.CopyTo(T[] array, int arrayIndex)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
+        if (Count > array.Length - arrayIndex) throw new ArgumentException();
+        foreach (var item in this) array[arrayIndex++] = item;
+    }
+
+    public Enumerator GetEnumerator() => new(_root);
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public struct Enumerator : IEnumerator<T>
+    {
+        private readonly ImmutableTree<T, byte>? _root;
+        private int _index;
+        internal Enumerator(ImmutableTree<T, byte>? root) { _root = root; _index = -1; }
+        public T Current
+        {
+            get
+            {
+                if (_root == null || (uint)_index >= (uint)_root.Count) throw new InvalidOperationException();
+                var node = _root.At(_index);
+                return node.Key;
+            }
+        }
+        object? IEnumerator.Current => Current;
+        public bool MoveNext()
+        {
+            if (_root == null) return false;
+            if (_index < _root.Count) _index++;
+            return _index < _root.Count;
+        }
+        public void Reset() => _index = -1;
+        public void Dispose() { }
+    }
+
+    public Builder ToBuilder() => new(this);
+
+    public sealed class Builder : ISet<T>, IReadOnlyCollection<T>, IHasCollectionHome
+    {
+        private CollectionHome _home = CollectionHome.Here();
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+        private ImmutableHashSet<T> _value;
+        internal Builder(ImmutableHashSet<T> value) => _value = value;
+        public ImmutableHashSet<T> ToImmutable() => _value;
+        public int Count => _value.Count;
+        public Enumerator GetEnumerator() => _value.GetEnumerator();
+        IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        bool ICollection<T>.IsReadOnly => false;
+        void ICollection<T>.CopyTo(T[] array, int arrayIndex) =>
+            ((ICollection<T>)_value).CopyTo(array, arrayIndex);
+
+        public void Clear() { using (_home.Enter()) _value = _value.Clear(); }
+
+        public IEqualityComparer<T> KeyComparer
+        {
+            get => _value.KeyComparer;
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                using (_home.Enter()) _value = _value.WithComparer(value);
+            }
+        }
+        public bool Contains(T item) => _value.Contains(item);
+        public bool TryGetValue(T equalValue, out T actualValue) => _value.TryGetValue(equalValue, out actualValue);
+        void ICollection<T>.Add(T item) => Add(item);
+        public bool Add(T item)
+        {
+            var before = _value;
+            using (_home.Enter()) _value = _value.Add(item);
+            return _value != before;
+        }
+        public bool Remove(T item)
+        {
+            var before = _value;
+            using (_home.Enter()) _value = _value.Remove(item);
+            return _value != before;
+        }
+        public bool IsSubsetOf(IEnumerable<T> other) => _value.IsSubsetOf(other);
+        public bool IsProperSubsetOf(IEnumerable<T> other) => _value.IsProperSubsetOf(other);
+        public bool IsSupersetOf(IEnumerable<T> other) => _value.IsSupersetOf(other);
+        public bool IsProperSupersetOf(IEnumerable<T> other) => _value.IsProperSupersetOf(other);
+        public bool Overlaps(IEnumerable<T> other) => _value.Overlaps(other);
+        public bool SetEquals(IEnumerable<T> other) => _value.SetEquals(other);
+        public void UnionWith(IEnumerable<T> other)
+        {
+            using (_home.Enter()) _value = _value.Union(other);
+        }
+        public void ExceptWith(IEnumerable<T> other)
+        {
+            using (_home.Enter()) _value = _value.Except(other);
+        }
+        public void SymmetricExceptWith(IEnumerable<T> other)
+        {
+            using (_home.Enter()) _value = _value.SymmetricExcept(other);
+        }
+        public void IntersectWith(IEnumerable<T> other)
+        {
+            using (_home.Enter()) _value = _value.Intersect(other);
+        }
+    }
+}

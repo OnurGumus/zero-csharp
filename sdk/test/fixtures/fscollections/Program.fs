@@ -349,3 +349,20 @@ let checkFrozen () =
         pages.Keys.[0] = name && pages.Values.[0] = 7 && names.Items.[0] = name
 
 printfn "Frozen collections %b" (checkFrozen ())
+
+open System.Collections.Immutable
+
+let checkImmutable () =
+    let original = ImmutableArray.CreateRange<int>([| 1; 2 |])
+    let builder = original.ToBuilder()
+    builder.[0] <- 3
+    let next = builder.MoveToImmutable()
+    let counts = ImmutableDictionary<string, int>.Empty.Add("Soup", 1)
+    let more = counts.SetItem("Soup", 2)
+    let dishes = ImmutableHashSet<string>.Empty.Add("Soup")
+    let both = dishes.Add("Tea")
+    original.[0] = 1 && next.[0] = 3 &&
+        counts.["Soup"] = 1 && more.["Soup"] = 2 &&
+        dishes.Count = 1 && both.Contains("Tea")
+
+printfn "Immutable collections %b" (checkImmutable ())

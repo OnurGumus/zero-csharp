@@ -134,6 +134,18 @@ namespace System.Collections.Generic
                 FreeOld(items);
         }
 
+        // ImmutableArray.Builder owns this list exclusively. Never transfer
+        // a buffer that a reentrant sort can still write to or free.
+        internal T[] DetachItems()
+        {
+            if (_reading != null || _size != Capacity) throw new InvalidOperationException();
+            var items = _items ?? Array.Empty<T>();
+            _items = null;
+            _size = 0;
+            _version++;
+            return items;
+        }
+
         /// <summary>How many items there are.</summary>
         public int Count => _size;
 

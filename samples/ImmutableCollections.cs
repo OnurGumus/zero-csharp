@@ -1,0 +1,147 @@
+#nullable enable annotations
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+
+namespace ImmutableCollectionsSample;
+
+public static class Program
+{
+    static bool Arrays()
+    {
+        int[] input = { 3, 1, 3 };
+        var original = input.ToImmutableArray();
+        input[0] = 9;
+        var next = original.Insert(1, 5).Remove(3).SetItem(0, 4);
+        if (original[0] != 3 || next.Length != 3 || next[0] != 4 ||
+            next.LastIndexOf(3) != 2 || next.Sort().BinarySearch(3) != 1)
+            return false;
+
+        ImmutableArray<int> more = [7, 8];
+        var all = next.AddRange(more).RemoveRange(1, 2);
+        if (all.Length != 3 || all[1] != 7 || all.Slice(1, 2)[1] != 8)
+            return false;
+        var builder = original.ToBuilder();
+        builder[1] = 2;
+        var first = builder.ToImmutable();
+        builder[1] = 7;
+        var second = builder.MoveToImmutable();
+        builder.Add(42);
+        var last = builder.DrainToImmutable();
+        return first[1] == 2 && second[1] == 7 && original[1] == 1 &&
+            last[0] == 42 && builder.Capacity == 0 &&
+            Catch.Run(() => ImmutableArray.CreateBuilder<int>(2)
+                .MoveToImmutable()) is InvalidOperationException;
+    }
+
+    static bool Maps()
+    {
+        var names = new[] { "Soup", "Tea" };
+        var menu = names.ToImmutableDictionary(
+            name => name, name => name.Length, StringComparer.OrdinalIgnoreCase);
+        var updated = menu.SetItem("SOUP", 5).Remove("tea");
+        if (!updated.TryGetKey("soup", out var key) || key != "SOUP" ||
+            updated.Count != 1 || updated["Soup"] != 5 || menu["Tea"] != 3 ||
+            menu != menu.Add("soup", 4) || menu != menu.Remove("Pie"))
+            return false;
+
+        ImmutableDictionary<int, int> scores = [
+            KeyValuePair.Create(1, 2), KeyValuePair.Create(1, 3)
+        ];
+        IImmutableDictionary<int, int> old = scores;
+        var next = old.Add(2, 4).SetItem(1, 6);
+        int total = 0;
+        foreach (var pair in next) total += pair.Value;
+        return total == 10 && old[1] == 3 &&
+            Catch.Run(() => menu.Add("tea", 5)) is ArgumentException &&
+            Catch.Run(() => ((IDictionary<int, int>)scores).Clear())
+                is NotSupportedException;
+    }
+
+    sealed class Collision : IEqualityComparer<int>
+    {
+        public bool Equals(int a, int b) => a == b;
+        public int GetHashCode(int x) => 0;
+    }
+
+    static bool Sets()
+    {
+        ImmutableHashSet<int> numbers = [1, 2, 2, 3];
+        var changed = numbers.SymmetricExcept(new[] { 2, 4, 4 });
+        if (!changed.SetEquals(new[] { 1, 3, 4 }) ||
+            numbers.IsProperSupersetOf(new[] { 1, 1, 2 }) ||
+            !numbers.IsProperSubsetOf(new[] { 3, 3, 2, 1, 5 })) return false;
+        var words = new string?[] { null, "a", null }.ToImmutableHashSet();
+        if (words.Count != 2 || !words.Contains(null) ||
+            words.TryGetValue("b", out var missing) || missing != "b")
+            return false;
+
+        var set = ImmutableHashSet.Create<int>(new Collision());
+        for (int i = 0; i < 10; i++) set = set.Add(i);
+        var remaining = set.Remove(5).Remove(1).Remove(7);
+        int sum = 0;
+        foreach (int x in remaining) sum += x;
+        return sum == 32 && remaining.Count == 7 && set.Count == 10 &&
+            set.Contains(5) && !remaining.Contains(5);
+    }
+
+    static bool Lifetime()
+    {
+        var map = ImmutableDictionary.CreateBuilder<int, int>();
+        var set = ImmutableHashSet.CreateBuilder<int>();
+        var array = ImmutableArray.CreateBuilder<int>(0);
+        var arena = Arena.Create(1024);
+        // SAFETY: only integers cross the scope. The builders were created
+        // outside it, so their own storage must survive its disposal.
+        unsafe
+        {
+            using (arena.OpenObjectScope())
+            {
+                map.Add(1, 2);
+                set.Add(1);
+                array.Add(3);
+            }
+            arena.Destroy();
+        }
+        var before = map.ToImmutable();
+        var first = set.ToImmutable();
+        map[1] = 4;
+        set.Remove(1);
+        return before[1] == 2 && map[1] == 4 && first.Contains(1) &&
+            set.Count == 0 && array.ToImmutable()[0] == 3;
+    }
+
+    static bool CopyKeys()
+    {
+        var arena = Arena.Create(1024);
+        ImmutableDictionary<object, int> copy;
+        // SAFETY: copy the whole dictionary before freeing its keys.
+        unsafe
+        {
+            ImmutableDictionary<object, int> source;
+            using (arena.AllocateObjectsHere())
+                source = ImmutableDictionary<object, int>.Empty
+                    .Add(new object(), 1).Add(new object(), 2);
+            copy = arena.CopyOut(source)!;
+            arena.Destroy();
+        }
+        int sum = 0;
+        foreach (var pair in copy)
+        {
+            if (!copy.TryGetValue(pair.Key, out int value)) return false;
+            sum += value;
+        }
+        return sum == 3;
+    }
+
+    public static int Main()
+    {
+        if (!Lifetime()) return 1;
+        if (!Arrays()) return 2;
+        if (!Maps()) return 3;
+        if (!Sets()) return 4;
+        if (!CopyKeys()) return 5;
+        Console.WriteLine("PASS immutable collections");
+        return 0;
+    }
+}

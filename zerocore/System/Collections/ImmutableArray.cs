@@ -3,8 +3,9 @@ using System.Collections.Generic;
 
 namespace System.Collections.Immutable;
 
-/// <summary>A read-only array view, used for the keys, values and items of frozen collections.</summary>
-public readonly struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, ICollection, IEquatable<ImmutableArray<T>>
+/// <summary>An array whose edits return a new snapshot.</summary>
+[System.Runtime.CompilerServices.CollectionBuilder(typeof(ImmutableArray), nameof(ImmutableArray.Create))]
+public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, ICollection, IEquatable<ImmutableArray<T>>
 {
     private readonly T[] _items;
     internal ImmutableArray(T[] items) => _items = items;
@@ -27,13 +28,7 @@ public readonly struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, ICollecti
     }
     public void CopyTo(Span<T> destination) => AsSpan().CopyTo(destination);
     public bool Contains(T item) => IndexOf(item) >= 0;
-    public int IndexOf(T item)
-    {
-        var comparer = EqualityComparer<T>.Default;
-        for (int i = 0; i < Length; i++)
-            if (comparer.Equals(_items[i], item)) return i;
-        return -1;
-    }
+    public int IndexOf(T item) => IndexOf(item, 0, Length, null);
 
     public bool Equals(ImmutableArray<T> other) => _items == other._items;
     public override bool Equals(object? obj) => obj is ImmutableArray<T> other && Equals(other);

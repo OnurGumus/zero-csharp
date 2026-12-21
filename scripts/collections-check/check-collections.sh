@@ -25,10 +25,10 @@ for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelp
                print "using System;\nusing System.Collections;\nusing System.Collections.Generic;\n"' \
         "$root/zerocore/System/Collections/Generic/$f.cs" > "$work/$f.cs"
 done
-# Compile frozen collections beside the runtime's, using its collection
+# Compile frozen and immutable collections alongside .NET's, using its collection
 # interfaces and the allocator shim below. Compare contents, not iteration order.
 cp "$root/zerocore/System/CollectionBounds.cs" "$work/"
-for f in FrozenIndex FrozenDictionary FrozenSet ImmutableArray; do
+for f in FrozenIndex FrozenDictionary FrozenSet ImmutableArray ImmutableArray.Updates ImmutableTree ImmutableDictionary ImmutableHashSet; do
     sed -E '1i\
 using System; using System.Collections;
         /^using System.Collections.Immutable;/d

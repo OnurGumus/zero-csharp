@@ -14,6 +14,7 @@ order, and count how many soups it sold. Which collection should you reach for?
 | Which ticket came first? | `Queue` of tickets | Each removal gives you the oldest waiting ticket. |
 | How many soups? | `Dictionary<string, int>` | Look up a count by dish name. |
 | What's the price of a dish on today's fixed menu? | `FrozenDictionary<string, int>` | Look up a price in cents without changing the menu. |
+| What did a dish cost when the customer ordered it? | `ImmutableDictionary<string, int>` | Keep the earlier menu when a price changes. |
 | Have we seen this ticket number before? | `HashSet<int>` | One entry per distinct number is enough. |
 
 These ordinary .NET collections work in zero mode. Now decide **when you can
@@ -34,6 +35,25 @@ Freezing copies entries. A dish object inside an entry is still the same
 object. Keep the snapshot and everything it refers to alive until the
 last reader finishes. For example, create the menu before opening a
 short-lived arena scope for each ticket.
+
+If the price changes during lunch, keep the menu that applied to each
+ticket. With an `ImmutableDictionary<string, int>`, the call
+`menu.SetItem("Soup", 650)` returns a new menu. Assign it to a new
+variable for later orders. Earlier tickets can still use `menu` and see
+the original price.
+
+The same idea works for a set of available dishes with
+`ImmutableHashSet<string>` and an ordered list with
+`ImmutableArray<string>`. All three live in `System.Collections.Immutable`.
+To group several edits, call `ToBuilder()`, edit the builder and call
+`ToImmutable()` to take a snapshot. Later edits leave the snapshot alone.
+
+An array edit copies the entries. Dictionaries and sets share unchanged
+branches with earlier versions. In zero mode, dropping a variable doesn't
+free its storage. If all menus expire at closing time, make them in one
+[arena scope](run-dotnet-code-in-an-arena.html) for the shift. A new menu
+can still refer to branches of the first menu, so keep that scope open
+until the last ticket is settled.
 
 Use the **arena collections** when you need to choose the arena explicitly.
 They store their data in the arena you pass. Here are three reasons

@@ -170,3 +170,4 @@ ResizeArray: 2 1 4
 Concurrent 2 3 2 true true 3 1 3
 Alternate lookups true
 Frozen collections true
+Immutable collections true

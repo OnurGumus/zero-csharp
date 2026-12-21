@@ -45,8 +45,126 @@ static class Program
         AlternateKeys(iterations, StringComparer.OrdinalIgnoreCase);
         AlternateKeys(iterations, StringComparer.InvariantCulture);
         Frozen(iterations);
+        Immutable(iterations, EqualityComparer<int>.Default);
+        Immutable(iterations, new FewHashes());
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    sealed class FewHashes : IEqualityComparer<int>
+    {
+        public bool Equals(int x, int y) => x == y;
+        public int GetHashCode(int key) => key % 5;
+    }
+
+    // Branch from older versions some of the time. Verify both branches,
+    // including the entries whose hashes collide across AVL rotations.
+    static void Immutable(int iterations, IEqualityComparer<int> comparer)
+    {
+        var map = System.Collections.Immutable.ImmutableDictionary.Create<int, int>(comparer);
+        var actual = ZeroCollections.ImmutableDictionary.Create<int, int>(comparer);
+        var set = System.Collections.Immutable.ImmutableHashSet.Create(comparer);
+        var members = ZeroCollections.ImmutableHashSet.Create(comparer);
+        var array = System.Collections.Immutable.ImmutableArray<int>.Empty;
+        var items = ZeroCollections.ImmutableArray<int>.Empty;
+        var saved = (map, actual, set, members, array, items);
+
+        for (int i = 0; i < iterations; i++)
+        {
+            if (i % 29 == 0) saved = (map, actual, set, members, array, items);
+            if (i % 29 == 26) (map, actual, set, members, array, items) = saved;
+            int key = s_random.Next(-96, 97);
+            if (s_random.Next(3) == 0)
+            {
+                map = map.Remove(key);
+                actual = actual.Remove(key);
+                set = set.Remove(key);
+                members = members.Remove(key);
+            }
+            else
+            {
+                map = map.SetItem(key, i);
+                actual = actual.SetItem(key, i);
+                set = set.Add(key);
+                members = members.Add(key);
+            }
+            int[] other = { key, key, -key, i % 9 };
+            if (i % 11 == 0)
+            {
+                set = set.SymmetricExcept(other);
+                members = members.SymmetricExcept(other);
+            }
+            int index = s_random.Next(items.Length + 1);
+            if (i % 5 == 0)
+            {
+                array = array.InsertRange(index, other);
+                items = items.InsertRange(index, other);
+            }
+            else if (i % 5 == 1)
+            {
+                array = array.RemoveRange(other);
+                items = items.RemoveRange(other);
+            }
+            else if (i % 5 == 2 && index < items.Length)
+            {
+                array = array.SetItem(index, key);
+                items = items.SetItem(index, key);
+            }
+            else if (i % 5 == 3)
+            {
+                array = array.Sort();
+                items = items.Sort();
+            }
+            else
+            {
+                int count = s_random.Next(items.Length - index + 1);
+                array = array.RemoveRange(index, count);
+                items = items.RemoveRange(index, count);
+            }
+
+            if (i % 29 == 27)
+            {
+                // Publish a snapshot and reuse the builder. The subsequent
+                // clear must leave both the snapshot and its parent intact.
+                var editMap = actual.ToBuilder();
+                var editSet = members.ToBuilder();
+                var editArray = items.ToBuilder();
+                editMap[key] = -i;
+                editSet.UnionWith(other);
+                editArray.AddRange(other);
+                actual = editMap.ToImmutable();
+                members = editSet.ToImmutable();
+                items = editArray.ToImmutable();
+                editMap.Clear();
+                editSet.Clear();
+                editArray.Clear();
+                map = map.SetItem(key, -i);
+                set = set.Union(other);
+                array = array.AddRange(other);
+            }
+
+            static bool Matches(System.Collections.Immutable.ImmutableDictionary<int, int> expected,
+                ZeroCollections.ImmutableDictionary<int, int> observed)
+            {
+                if (expected.Count != observed.Count) return false;
+                foreach (var pair in expected)
+                    if (!observed.TryGetValue(pair.Key, out int value) || value != pair.Value) return false;
+                return true;
+            }
+            s_checks++;
+            if (!Matches(map, actual) || !Matches(saved.map, saved.actual) ||
+                !set.SetEquals(members) || !saved.set.SetEquals(saved.members) ||
+                !items.AsSpan().SequenceEqual(array.AsSpan()) ||
+                !saved.items.AsSpan().SequenceEqual(saved.array.AsSpan()) ||
+                set.IsProperSupersetOf(other) != members.IsProperSupersetOf(other) ||
+                set.IsProperSubsetOf(other) != members.IsProperSubsetOf(other) ||
+                set.SetEquals(other) != members.SetEquals(other) ||
+                !set.Intersect(other).SetEquals(members.Intersect(other)))
+            {
+                Fail($"Immutable collections, {comparer}, operation {i}, key {key}");
+                return;
+            }
+        }
     }
 
     static void Frozen(int iterations)

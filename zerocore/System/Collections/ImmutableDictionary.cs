@@ -1,0 +1,374 @@
+#nullable enable annotations
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace System.Collections.Immutable;
+
+public interface IImmutableDictionary<TKey, TValue> : IReadOnlyDictionary<TKey, TValue> where TKey : notnull
+{
+    IImmutableDictionary<TKey, TValue> Clear();
+    IImmutableDictionary<TKey, TValue> Add(TKey key, TValue value);
+    IImmutableDictionary<TKey, TValue> SetItem(TKey key, TValue value);
+    IImmutableDictionary<TKey, TValue> Remove(TKey key);
+    IImmutableDictionary<TKey, TValue> RemoveRange(IEnumerable<TKey> keys);
+    IImmutableDictionary<TKey, TValue> AddRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs);
+    IImmutableDictionary<TKey, TValue> SetItems(IEnumerable<KeyValuePair<TKey, TValue>> items);
+    bool Contains(KeyValuePair<TKey, TValue> pair);
+    bool TryGetKey(TKey equalKey, out TKey actualKey);
+}
+
+public static class ImmutableDictionary
+{
+    public static ImmutableDictionary<TKey, TValue> Create<TKey, TValue>(
+        IEqualityComparer<TKey>? keyComparer = null, IEqualityComparer<TValue>? valueComparer = null)
+        where TKey : notnull => ImmutableDictionary<TKey, TValue>.Empty.WithComparers(keyComparer, valueComparer);
+
+    public static ImmutableDictionary<TKey, TValue>.Builder CreateBuilder<TKey, TValue>(
+        IEqualityComparer<TKey>? keyComparer = null, IEqualityComparer<TValue>? valueComparer = null)
+        where TKey : notnull => Create<TKey, TValue>(keyComparer, valueComparer).ToBuilder();
+
+    public static ImmutableDictionary<TKey, TValue> CreateRange<TKey, TValue>(
+        IEnumerable<KeyValuePair<TKey, TValue>> items) where TKey : notnull =>
+        items.ToImmutableDictionary();
+
+    public static ImmutableDictionary<TKey, TValue> CreateRange<TKey, TValue>(
+        IEqualityComparer<TKey>? keyComparer, IEnumerable<KeyValuePair<TKey, TValue>> items)
+        where TKey : notnull => items.ToImmutableDictionary(keyComparer);
+
+    public static ImmutableDictionary<TKey, TValue> CreateRange<TKey, TValue>(
+        IEqualityComparer<TKey>? keyComparer, IEqualityComparer<TValue>? valueComparer,
+        IEnumerable<KeyValuePair<TKey, TValue>> items) where TKey : notnull =>
+        items.ToImmutableDictionary(keyComparer, valueComparer);
+
+    public static ImmutableDictionary<TKey, TValue> CreateRangeWithOverwrite<TKey, TValue>(
+        ReadOnlySpan<KeyValuePair<TKey, TValue>> items) where TKey : notnull =>
+        CreateRangeWithOverwrite(null, items);
+
+    public static ImmutableDictionary<TKey, TValue> CreateRangeWithOverwrite<TKey, TValue>(
+        IEqualityComparer<TKey>? keyComparer, ReadOnlySpan<KeyValuePair<TKey, TValue>> items)
+        where TKey : notnull
+    {
+        var result = Create<TKey, TValue>(keyComparer);
+        foreach (var pair in items) result = result.SetItem(pair.Key, pair.Value);
+        return result;
+    }
+
+    public static ImmutableDictionary<TKey, TValue> ToImmutableDictionary<TKey, TValue>(
+        this IEnumerable<KeyValuePair<TKey, TValue>> source, IEqualityComparer<TKey>? keyComparer = null,
+        IEqualityComparer<TValue>? valueComparer = null) where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source is ImmutableDictionary<TKey, TValue> map) return map.WithComparers(keyComparer, valueComparer);
+        return Create<TKey, TValue>(keyComparer, valueComparer).AddRange(source);
+    }
+
+    public static ImmutableDictionary<TKey, TSource> ToImmutableDictionary<TSource, TKey>(
+        this IEnumerable<TSource> source, Func<TSource, TKey> keySelector,
+        IEqualityComparer<TKey>? keyComparer = null) where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(keySelector);
+        var result = Create<TKey, TSource>(keyComparer);
+        foreach (var item in source) result = result.Add(keySelector(item), item);
+        return result;
+    }
+
+    public static ImmutableDictionary<TKey, TValue> ToImmutableDictionary<TSource, TKey, TValue>(
+        this IEnumerable<TSource> source, Func<TSource, TKey> keySelector, Func<TSource, TValue> elementSelector,
+        IEqualityComparer<TKey>? keyComparer = null, IEqualityComparer<TValue>? valueComparer = null)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(keySelector);
+        ArgumentNullException.ThrowIfNull(elementSelector);
+        var result = Create<TKey, TValue>(keyComparer, valueComparer);
+        foreach (var item in source) result = result.Add(keySelector(item), elementSelector(item));
+        return result;
+    }
+
+    public static ImmutableDictionary<TKey, TValue> ToImmutableDictionary<TKey, TValue>(
+        this ImmutableDictionary<TKey, TValue>.Builder builder) where TKey : notnull =>
+        builder.ToImmutable();
+
+    public static bool Contains<TKey, TValue>(this IImmutableDictionary<TKey, TValue> dictionary,
+        TKey key, TValue value) where TKey : notnull => dictionary.Contains(new(key, value));
+}
+
+[CollectionBuilder(typeof(ImmutableDictionary), nameof(ImmutableDictionary.CreateRangeWithOverwrite))]
+public sealed class ImmutableDictionary<TKey, TValue> :
+    IImmutableDictionary<TKey, TValue>, IDictionary<TKey, TValue>, IHasCollectionHome where TKey : notnull
+{
+    [ScopeSafe("CopyOut creates the copy and its rebuilt tree under the same destination allocator.",
+        "System.Collections.Generic.IHasCollectionHome.Copied")]
+    private ImmutableTree<TKey, TValue>? _root;
+    void IHasCollectionHome.Copied(nint arena) => _root = _root?.Rehash(KeyComparer);
+    public IEqualityComparer<TKey> KeyComparer { get; }
+    public IEqualityComparer<TValue> ValueComparer { get; }
+    public static readonly ImmutableDictionary<TKey, TValue> Empty =
+        new(null, EqualityComparer<TKey>.Default, EqualityComparer<TValue>.Default);
+
+    private ImmutableDictionary(ImmutableTree<TKey, TValue>? root, IEqualityComparer<TKey> keys,
+        IEqualityComparer<TValue> values)
+    {
+        _root = root;
+        KeyComparer = keys;
+        ValueComparer = values;
+    }
+
+    public int Count => _root?.Count ?? 0;
+    public bool IsEmpty => _root == null;
+    public TValue this[TKey key] => TryGetValue(key, out var value) ? value :
+        throw new KeyNotFoundException("The given key '" + key + "' was not present in the dictionary.");
+
+    private int Find(TKey key, out int hash)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        hash = KeyComparer.GetHashCode(key);
+        return ImmutableTree<TKey, TValue>.Find(_root, key, hash, KeyComparer);
+    }
+
+    public bool ContainsKey(TKey key) => Find(key, out _) >= 0;
+    public bool ContainsValue(TValue value)
+    {
+        foreach (var pair in this) if (ValueComparer.Equals(pair.Value, value)) return true;
+        return false;
+    }
+    public bool Contains(KeyValuePair<TKey, TValue> pair) =>
+        TryGetValue(pair.Key, out var value) && ValueComparer.Equals(value, pair.Value);
+
+    public bool TryGetKey(TKey equalKey, out TKey actualKey)
+    {
+        int rank = Find(equalKey, out _);
+        actualKey = rank < 0 ? equalKey : _root!.At(rank).Key;
+        return rank >= 0;
+    }
+
+    public bool TryGetValue(TKey key, out TValue value)
+    {
+        int rank = Find(key, out _);
+        value = rank < 0 ? default! : _root!.At(rank).Value;
+        return rank >= 0;
+    }
+
+    public ImmutableDictionary<TKey, TValue> Clear() =>
+        IsEmpty ? this : Empty.WithComparers(KeyComparer, ValueComparer);
+
+    public ImmutableDictionary<TKey, TValue> WithComparers(IEqualityComparer<TKey>? keyComparer) =>
+        WithComparers(keyComparer, ValueComparer);
+
+    public ImmutableDictionary<TKey, TValue> WithComparers(IEqualityComparer<TKey>? keyComparer,
+        IEqualityComparer<TValue>? valueComparer)
+    {
+        keyComparer ??= EqualityComparer<TKey>.Default;
+        valueComparer ??= EqualityComparer<TValue>.Default;
+        if (keyComparer == KeyComparer)
+            return valueComparer == ValueComparer ? this : new(_root, keyComparer, valueComparer);
+        var result = new ImmutableDictionary<TKey, TValue>(null, keyComparer, valueComparer);
+        return IsEmpty ? result : result.AddRange(this);
+    }
+
+    public ImmutableDictionary<TKey, TValue> Add(TKey key, TValue value) => Put(key, value, false);
+    public ImmutableDictionary<TKey, TValue> SetItem(TKey key, TValue value) => Put(key, value, true);
+
+    private ImmutableDictionary<TKey, TValue> Put(TKey key, TValue value, bool overwrite)
+    {
+        int rank = Find(key, out int hash);
+        if (rank >= 0)
+        {
+            if (ValueComparer.Equals(_root!.At(rank).Value, value)) return this;
+            if (!overwrite) throw new ArgumentException(
+                "An element with the same key but a different value already exists. Key: '" + key + "'");
+        }
+        return new(ImmutableTree<TKey, TValue>.Put(_root, rank, key, value, hash), KeyComparer, ValueComparer);
+    }
+
+    public ImmutableDictionary<TKey, TValue> Remove(TKey key)
+    {
+        int rank = Find(key, out _);
+        return rank < 0 ? this : Count == 1 ? Clear() : new(_root!.Remove(rank), KeyComparer, ValueComparer);
+    }
+
+    public ImmutableDictionary<TKey, TValue> RemoveRange(IEnumerable<TKey> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        var result = this;
+        foreach (var key in keys) result = result.Remove(key);
+        return result;
+    }
+
+    public ImmutableDictionary<TKey, TValue> AddRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs) =>
+        PutRange(pairs, false);
+    public ImmutableDictionary<TKey, TValue> SetItems(IEnumerable<KeyValuePair<TKey, TValue>> items) =>
+        PutRange(items, true);
+
+    private ImmutableDictionary<TKey, TValue> PutRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs, bool overwrite)
+    {
+        ArgumentNullException.ThrowIfNull(pairs);
+        var result = this;
+        foreach (var pair in pairs) result = result.Put(pair.Key, pair.Value, overwrite);
+        return result;
+    }
+
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.Clear() =>
+        Clear();
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.Add(TKey key, TValue value) =>
+        Add(key, value);
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.SetItem(TKey key, TValue value) =>
+        SetItem(key, value);
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.Remove(TKey key) =>
+        Remove(key);
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.RemoveRange(IEnumerable<TKey> keys) =>
+        RemoveRange(keys);
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.AddRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs) =>
+        AddRange(pairs);
+    IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.SetItems(IEnumerable<KeyValuePair<TKey, TValue>> items) =>
+        SetItems(items);
+
+    public IEnumerable<TKey> Keys => CopyKeys();
+    public IEnumerable<TValue> Values => CopyValues();
+    private ImmutableArray<TKey> CopyKeys()
+    {
+        var keys = new TKey[Count];
+        int i = 0;
+        foreach (var pair in this) keys[i++] = pair.Key;
+        return new(keys);
+    }
+    private ImmutableArray<TValue> CopyValues()
+    {
+        var values = new TValue[Count];
+        int i = 0;
+        foreach (var pair in this) values[i++] = pair.Value;
+        return new(values);
+    }
+
+    ICollection<TKey> IDictionary<TKey, TValue>.Keys => CopyKeys();
+    ICollection<TValue> IDictionary<TKey, TValue>.Values => CopyValues();
+    TValue IDictionary<TKey, TValue>.this[TKey key]
+    {
+        get => this[key];
+        set => throw new NotSupportedException();
+    }
+    bool ICollection<KeyValuePair<TKey, TValue>>.IsReadOnly => true;
+    void IDictionary<TKey, TValue>.Add(TKey key, TValue value) => throw new NotSupportedException();
+    bool IDictionary<TKey, TValue>.Remove(TKey key) => throw new NotSupportedException();
+    void ICollection<KeyValuePair<TKey, TValue>>.Clear() => throw new NotSupportedException();
+    void ICollection<KeyValuePair<TKey, TValue>>.Add(KeyValuePair<TKey, TValue> item) =>
+        throw new NotSupportedException();
+    bool ICollection<KeyValuePair<TKey, TValue>>.Remove(KeyValuePair<TKey, TValue> item) =>
+        throw new NotSupportedException();
+
+    void ICollection<KeyValuePair<TKey, TValue>>.CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
+        if (Count > array.Length - arrayIndex) throw new ArgumentException();
+        foreach (var item in this) array[arrayIndex++] = item;
+    }
+
+    public Enumerator GetEnumerator() => new(_root);
+    IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() => GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public struct Enumerator : IEnumerator<KeyValuePair<TKey, TValue>>
+    {
+        private readonly ImmutableTree<TKey, TValue>? _root;
+        private int _index;
+        internal Enumerator(ImmutableTree<TKey, TValue>? root) { _root = root; _index = -1; }
+        public KeyValuePair<TKey, TValue> Current
+        {
+            get
+            {
+                if (_root == null || (uint)_index >= (uint)_root.Count) throw new InvalidOperationException();
+                var node = _root.At(_index);
+                return new(node.Key, node.Value);
+            }
+        }
+        object? IEnumerator.Current => Current;
+        public bool MoveNext()
+        {
+            if (_root == null) return false;
+            if (_index < _root.Count) _index++;
+            return _index < _root.Count;
+        }
+        public void Reset() => _index = -1;
+        public void Dispose() { }
+    }
+
+    public Builder ToBuilder() => new(this);
+
+    public sealed class Builder : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, IHasCollectionHome
+    {
+        private CollectionHome _home = CollectionHome.Here();
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+        private ImmutableDictionary<TKey, TValue> _value;
+        internal Builder(ImmutableDictionary<TKey, TValue> value) => _value = value;
+        public ImmutableDictionary<TKey, TValue> ToImmutable() => _value;
+        public int Count => _value.Count;
+        public Enumerator GetEnumerator() => _value.GetEnumerator();
+        IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() => GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        bool ICollection<KeyValuePair<TKey, TValue>>.IsReadOnly => false;
+        void ICollection<KeyValuePair<TKey, TValue>>.CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) =>
+            ((ICollection<KeyValuePair<TKey, TValue>>)_value).CopyTo(array, arrayIndex);
+
+        public void Clear() { using (_home.Enter()) _value = _value.Clear(); }
+
+        public IEqualityComparer<TKey> KeyComparer
+        {
+            get => _value.KeyComparer;
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                using (_home.Enter()) _value = _value.WithComparers(value);
+            }
+        }
+        public IEqualityComparer<TValue> ValueComparer
+        {
+            get => _value.ValueComparer;
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                using (_home.Enter()) _value = _value.WithComparers(KeyComparer, value);
+            }
+        }
+        public IEnumerable<TKey> Keys => _value.Keys;
+        public IEnumerable<TValue> Values => _value.Values;
+        ICollection<TKey> IDictionary<TKey, TValue>.Keys => _value.CopyKeys();
+        ICollection<TValue> IDictionary<TKey, TValue>.Values => _value.CopyValues();
+        public TValue this[TKey key]
+        {
+            get => _value[key];
+            set { using (_home.Enter()) _value = _value.SetItem(key, value); }
+        }
+        public bool ContainsKey(TKey key) => _value.ContainsKey(key);
+        public bool ContainsValue(TValue value) => _value.ContainsValue(value);
+        public bool Contains(KeyValuePair<TKey, TValue> item) => _value.Contains(item);
+        public bool TryGetValue(TKey key, out TValue value) => _value.TryGetValue(key, out value);
+        public bool TryGetKey(TKey equalKey, out TKey actualKey) => _value.TryGetKey(equalKey, out actualKey);
+        public TValue GetValueOrDefault(TKey key, TValue defaultValue = default!) =>
+            TryGetValue(key, out var value) ? value : defaultValue;
+
+        public void Add(TKey key, TValue value)
+        {
+            using (_home.Enter()) _value = _value.Add(key, value);
+        }
+        public void Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
+        public bool Remove(TKey key)
+        {
+            var before = _value;
+            using (_home.Enter()) _value = _value.Remove(key);
+            return before != _value;
+        }
+        public bool Remove(KeyValuePair<TKey, TValue> item) => Contains(item) && Remove(item.Key);
+        public void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> items)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            foreach (var pair in items) Add(pair);
+        }
+        public void RemoveRange(IEnumerable<TKey> keys)
+        {
+            ArgumentNullException.ThrowIfNull(keys);
+            foreach (var key in keys) Remove(key);
+        }
+    }
+}
