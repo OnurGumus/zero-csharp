@@ -588,6 +588,67 @@ static partial class Program
         throw new Exception("deadline setup did not reach the transport");
     }
 
+    static void ForwardChunks(TcpListener listener, string url, bool exhaust)
+    {
+        const int size = 4096;
+        using var client = new HttpClient { MaxResponseContentBufferSize = size };
+        var server = Task.Run(() =>
+        {
+            using var peer = listener.AcceptTcpClient();
+            var wire = peer.GetStream();
+            const string headers = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+            if (exhaust)
+            {
+                Respond(wire, "GET /tiny-source", headers);
+                Closed(wire);
+                return;
+            }
+            var chunks = new StringBuilder(headers);
+            for (int i = 0; i < size; i++) chunks.Append("1\r\nx\r\n");
+            Respond(wire, "GET /tiny-source", chunks.Append("0\r\n\r\n").ToString());
+            // The POST can reuse the same connection after buffering.
+            var head = ReadHead(wire, "POST /forward");
+            Check(head.Contains("Content-Length: 4096\r\n"), "forwarded length");
+            byte[] data = new byte[size];
+            wire.ReadExactly(data);
+            foreach (byte b in data) Check(b == 'x', "forwarded byte");
+            wire.Write(Encoding.ASCII.GetBytes(Ok));
+        });
+
+        // Keep the response in its own bounded arena. The send itself has
+        // room to set up a deadline even when the source has no space left.
+        const int capacity = 128 * 1024;
+        var arena = Arena.Create(capacity, throwOnOutOfMemory: true, maxCapacity: capacity);
+        unsafe
+        {
+            // SAFETY: the response and its content stay live through the POST.
+            HttpResponseMessage source;
+            using (arena.AllocateObjectsHere())
+                source = client.Get(url + "/tiny-source", HttpCompletionOption.ResponseHeadersRead);
+            nuint before = arena.Used;
+            if (exhaust) arena.Alloc(arena.CurrentBlockFree, 1);
+            using (source)
+            using (var request = new HttpRequestMessage(HttpMethod.Post, url + "/forward") { Content = source.Content })
+            {
+                if (exhaust)
+                {
+                    Check(Catch.Run(() => client.Send(request)) is OutOfMemoryException,
+                        "registration allocation failure");
+                    server.Wait();
+                    Check(source.Content.ReadAsStream().ReadByte() == -1, "failed read released its lease");
+                }
+                else
+                {
+                    using var response = client.Send(request);
+                    Check(response.IsSuccessStatusCode && arena.Used - before < 64 * 1024,
+                        "bounded forwarding allocation");
+                    server.Wait();
+                }
+            }
+            arena.Destroy();
+        }
+    }
+
     static async Task ForwardStalledContent(TcpListener listener, string url, bool cancel)
     {
         using var client = new HttpClient();
@@ -611,6 +672,8 @@ static partial class Program
     static async Task Deadlines(TcpListener listener, string url)
     {
         await Task.Run(() => DeadlineSetup(url));
+        await Task.Run(() => ForwardChunks(listener, url, true));
+        await Task.Run(() => ForwardChunks(listener, url, false));
         await ForwardStalledContent(listener, url, true);
         await ForwardStalledContent(listener, url, false);
         using var client = new HttpClient();
