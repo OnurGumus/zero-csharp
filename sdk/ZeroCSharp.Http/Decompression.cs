@@ -115,9 +115,24 @@ internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, I
             _untilYield = _block.Length;
         }
         _next = 0;
-        _end = reader.ReadWire(_block.AsSpan(0, _untilYield));
-        _untilYield -= _end;
+        _end = 0;
+        Fill();
         return _end != 0;
+    }
+
+    void Fill()
+    {
+        int n = reader.ReadWire(_block.AsSpan(_end, _untilYield));
+        _end += n;
+        _untilYield -= n;
+    }
+
+    // On the first read the block starts at zero. Keep both bytes for
+    // the selected decoder, even across an HTTP chunk boundary.
+    bool StartsWithZLib()
+    {
+        if (_end == 1) Fill();
+        return _end >= 2 && InflateBits.IsZLibHeader(_block[0], _block[1]);
     }
 
     int IBufferedInput.ReadBufferedByte() => _next < _end ? _block[_next++] : -1;
@@ -152,10 +167,11 @@ internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, I
             // Do not wait for the first byte during ResponseHeadersRead.
             // The first read may take place inside a shorter-lived scope.
             if (!Available()) { Finished = true; return 0; }
+            bool zlib = !gzip && StartsWithZLib();
             using var home = _home.Enter();
             const CompressionMode read = CompressionMode.Decompress;
             _decoder = gzip ? new GZipStream(this, read) :
-                (_block[_next] & 15) == 8 ? new ZLibStream(this, read) : new DeflateStream(this, read);
+                zlib ? new ZLibStream(this, read) : new DeflateStream(this, read);
         }
         int n = _decoder.Read(destination);
         if (n == 0)

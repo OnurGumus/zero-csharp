@@ -259,6 +259,10 @@ supplied. It decodes only the last coding in `Content-Encoding`. For example, wi
 body and both codings intact. Zero supports gzip and both zlib-wrapped and raw deflate.
 `DecompressionMethods.All` enables the two supported methods.
 
+Zero checks both bytes of the zlib header before choosing a decoder. This lets it read raw
+deflate blocks whose padding resembles the first byte of a zlib header. The .NET 11 HTTP
+client can reject these blocks. When both formats match the header, Zero prefers zlib.
+
 After decoding, the client removes the compressed `Content-Length`. The buffer limit counts
 decoded bytes. For large responses, read the stream in blocks and set your own limit on
 the output. Read to the end to verify the checksum when present.

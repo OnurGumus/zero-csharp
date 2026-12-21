@@ -17,6 +17,9 @@ static partial class Program
         [31,139,8,0,0,0,0,0,2,255,203,72,205,201,201,7,0,134,166,16,54,5,0,0,0];
     static ReadOnlySpan<byte> Zlib => [120,156,203,72,205,201,201,7,0,6,44,2,21];
 
+    // Padding on a nonfinal stored block can resemble a zlib header.
+    static ReadOnlySpan<byte> PaddedRaw => [8,5,0,250,255,104,101,108,108,111,1,0,0,255,255];
+
     static void Encoded(NetworkStream wire, string coding, ReadOnlySpan<byte> data)
     {
         wire.Write(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Encoding: " + coding +
@@ -157,6 +160,15 @@ static partial class Program
             Encoded(wire, "deflate", Zlib.Slice(2, 7));
             Check((await raw).Content.ReadAsString() == "hello", "raw deflate");
 
+            var paddedRaw = client.GetAsync(url + "/padded");
+            Respond(wire, "GET /padded", "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\n" +
+                "Transfer-Encoding: chunked\r\n\r\n1\r\n");
+            wire.Write(PaddedRaw.Slice(0, 1));
+            wire.Write("\r\ne\r\n"u8);
+            wire.Write(PaddedRaw.Slice(1));
+            wire.Write("\r\n0\r\n\r\n"u8);
+            Check((await paddedRaw).Content.ReadAsString() == "hello", "split raw deflate header");
+
             var chunked = client.GetAsync(url + "/zlib");
             Check(ReadHead(wire, "GET /zlib").Contains("Accept-Encoding: br, gzip, deflate\r\n"),
                 "default coding preserved");
@@ -212,6 +224,7 @@ static partial class Program
             foreach (bool chunks in new[] { false, true })
             {
                 await PartialBody(client, wire, url, "deflate", stored, 7, 2, chunks);
+                await PartialBody(client, wire, url, "deflate", PaddedRaw.ToArray(), 7, 2, chunks);
                 await PartialBody(client, wire, url, "deflate", Zlib.ToArray(), 5, 2, chunks);
                 await PartialBody(client, wire, url, "gzip", Gzip.ToArray(), 13, 2, chunks);
                 await PartialBody(client, wire, url, "gzip", Gzip.ToArray(), 17, 5, chunks);
