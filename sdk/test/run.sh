@@ -737,8 +737,8 @@ test_logging() {
     test_package_apps "JSON Lines logging in C# and F#" logging loggingfs
 
     local app dir name="logging on .NET 11"
-    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then
-        skip "$name" "needs the .NET SDK 11 on macOS or Linux"; return
+    if ! dotnet_target_usable; then
+        skip "$name" "$DOTNET_TARGET_NEEDS"; return
     fi
     for app in logging loggingfs; do
         dir=$(fixture "$app" "$app-net")
@@ -1526,18 +1526,21 @@ test_arm_target() {
 }
 
 # ZeroTarget=dotnet: the same project as an ordinary .NET program, with lib/
-# compiled in. It needs the .NET SDK 11 (the program targets net11.0), and
-# macOS or Linux.
+# compiled in. It needs the .NET SDK 11 (the program targets net11.0).
 has_dotnet_11() { dotnet --list-sdks 2>/dev/null | grep -q '^11\.'; }
+# Whether ZeroTarget=dotnet can build here: the .NET SDK 11, and on a Mac a
+# payload with libzerocompat.dylib (one built off a Mac has none until CI's
+# pack job adds it; Windows' zerocompat.dll is in every payload).
+DOTNET_TARGET_NEEDS="needs the .NET SDK 11, and on a Mac a payload with libzerocompat.dylib"
+dotnet_target_usable() {
+    has_dotnet_11 || return 1
+    [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]
+}
 
 test_dotnet_target() {
     local name="dotnet target" dir exe
     can_build "$name" || return
-    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
-    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
-    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then
-        skip "$name" "this payload has no libzerocompat.dylib (it was built off a Mac)"; return
-    fi
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
     dir=$(fixture dotnettarget)
     # Zero mode first: what the .NET build must print too.
     if ! run_in "$dir" dotnettarget-zero build; then fail "$name" "the zero-mode build failed"; return; fi
@@ -1564,11 +1567,51 @@ test_dotnet_target() {
     fi
     if grep -qE 'warning IL[0-9]+' "$LOG"; then fail "$name" "the NativeAOT publish has trim or AOT warnings: $(grep -oE 'warning IL[0-9]+[^[]*' "$LOG" | sort -u | head -3)"; return; fi
     LOG=$WORK/dotnettarget-aot.txt
-    if ! (cd "$dir" && run_limited 60 "$LOG" "bin/Release/net11.0/$HOST_RID/publish/dotnettarget"); then fail "$name" "the NativeAOT program failed"; return; fi
+    if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Release/net11.0/$HOST_RID/publish/dotnettarget")"); then fail "$name" "the NativeAOT program failed"; return; fi
     tail -n +2 "$LOG" > "$WORK/dotnettarget-aot.rest"
     if ! same_output "$WORK/dotnettarget-aot.rest" "$WORK/dotnettarget-zero.rest" "$WORK/dotnettarget-aot.diff"; then
         fail "$name" "with NativeAOT it prints something else: $(cat "$WORK/dotnettarget-aot.diff")"; return
     fi
+    pass "$name"
+}
+
+# What `dotnet build` and `dotnet publish` leave for ZeroTarget=dotnet runs
+# where it lands: in C# and F#, with lib/'s types and (F#) .NET's own, for any
+# architecture and for this one, started from another folder. On macOS and
+# Windows that takes the native helper library next to the program. Builds
+# nothing native, so it runs on hosts that can't (Windows arm64).
+test_dotnet_publish() {
+    local name="dotnet publish" dir rid project types log out
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
+    rid=$(dotnet --info | tr -d '\r' | sed -n 's/^ *RID: *//p' | head -1)
+    # `dotnet --info` may name the distribution (ubuntu.24.04-x64).
+    case "$rid" in
+        win-* | osx-* | linux-*) ;;
+        *) rid=linux-${rid##*-} ;;
+    esac
+    printf 'caf\303\251\n8 characters\n1 file\nchild exit 0, printed True\nsocket got 4 bytes\nstrlen 5\n' > "$WORK/dotnetpublish-Cs.expected"
+    printf 'caf\303\251\n8 characters\ntask 42\n' > "$WORK/dotnetpublish-Fs.expected"
+    for project in Cs:Zero Fs:Zero Fs:Net; do
+        types=${project#*:}
+        project=${project%:*}
+        log=dotnetpublish-$project-$types
+        dir=$(fixture dotnetpublish "$log")
+        mkdir -p "$dir/elsewhere"
+        if ! run_in "$dir/$project" "$log-build" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=$types ||
+           ! run_in "$dir/$project" "$log-any" publish -c Release -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=$types -o ../any ||
+           ! run_in "$dir/$project" "$log-rid" publish -c Release -r "$rid" --self-contained false -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=$types -o ../rid; then
+            fail "$name" "$project with ZeroDotnetTypes=$types didn't build or publish"; return
+        fi
+        for out in "$project/bin/Debug/net11.0" any rid; do
+            LOG=$WORK/$log.txt
+            if ! (cd "$dir/elsewhere" && run_limited 60 "$LOG" dotnet "../$out/$project.dll"); then
+                fail "$name" "$project ($types) in $out failed"; return
+            fi
+            if ! same_output "$LOG" "$WORK/dotnetpublish-$project.expected" "$WORK/dotnetpublish.diff"; then
+                fail "$name" "$project ($types) in $out: $(cat "$WORK/dotnetpublish.diff")"; return
+            fi
+        done
+    done
     pass "$name"
 }
 
@@ -1577,11 +1620,7 @@ test_dotnet_target() {
 test_dotnet_net_types() {
     local name="dotnet net types" dir
     can_build "$name" || return
-    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
-    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
-    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then
-        skip "$name" "this payload has no libzerocompat.dylib (it was built off a Mac)"; return
-    fi
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
     dir=$(fixture dotnetnet)
     if ! run_in "$dir" dotnetnet build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "the build failed"; return; fi
     if grep -q 'warning' "$LOG" && ! grep -q ' 0 Warning(s)' "$LOG"; then fail "$name" "the build has warnings"; return; fi
@@ -1605,7 +1644,7 @@ EXPECTED
     fi
     if grep -qE 'warning IL[0-9]+' "$LOG"; then fail "$name" "the NativeAOT publish has trim or AOT warnings: $(grep -oE 'warning IL[0-9]+[^[]*' "$LOG" | sort -u | head -3)"; return; fi
     LOG=$WORK/dotnetnet-aot.txt
-    if ! (cd "$dir" && run_limited 60 "$LOG" "bin/Release/net11.0/$HOST_RID/publish/dotnetnet"); then fail "$name" "the NativeAOT program failed"; return; fi
+    if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Release/net11.0/$HOST_RID/publish/dotnetnet")"); then fail "$name" "the NativeAOT program failed"; return; fi
     if ! same_output "$LOG" "$WORK/dotnetnet.expected" "$WORK/dotnetnet-aot.diff"; then
         fail "$name" "with NativeAOT it prints something else: $(cat "$WORK/dotnetnet-aot.diff")"; return
     fi
@@ -1625,11 +1664,7 @@ EXPECTED
 test_dotnet_fsharp() {
     local name="dotnet fsharp" dir exe
     can_build "$name" || return
-    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
-    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
-    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then
-        skip "$name" "this payload has no libzerocompat.dylib (it was built off a Mac)"; return
-    fi
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
     if ! ls "$FEED"/ZeroCSharp.Dotnet.*.nupkg > /dev/null 2>&1; then fail "$name" "no ZeroCSharp.Dotnet in $FEED"; return; fi
     dir=$(fixture dotnetfsharp)
     if ! run_in "$dir/App" dotnetfsharp-zero build; then fail "$name" "the zero-mode build failed"; return; fi
@@ -1800,7 +1835,6 @@ EOF2
 # .NET SDK is told which one it needs.
 test_dotnet_target_errors() {
     local name="dotnet target errors" dir
-    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
     # (With the .NET SDK 10, .NET's own NETSDK1045 for net11.0 comes first.)
     if has_dotnet_11; then
         dir=$(fixture fs-with-libs dotnet-cslib)
@@ -2191,7 +2225,7 @@ test_debug_guards() {
     fi
     # On .NET the switch reaches lib/ through the runtimeconfig.json; guard
     # pages stay off there.
-    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+    if dotnet_target_usable; then
         if ! run_in "$dir" guards-dotnet build -p:ZeroTarget=dotnet; then fail "$name" ".NET: dotnet build failed"; return; fi
         out=$(guards_dotnet Debug)
         if [ "$out" != "checks True, pages False" ]; then fail "$name" ".NET Debug printed '$out'"; return; fi
@@ -2202,7 +2236,7 @@ test_debug_guards() {
         out=$(guards_dotnet Release)
         if [ "$out" != "checks False, pages False" ]; then fail "$name" ".NET Release printed '$out'"; return; fi
     else
-        echo "     (.NET: not tried, it needs the .NET SDK 11 on macOS or Linux)"
+        echo "     (.NET: not tried, it $DOTNET_TARGET_NEEDS)"
     fi
     # The bitcode targets get the switches on zero-bitcode's command line:
     # changing one must still build the program again.
@@ -2609,7 +2643,7 @@ test_source_generator() {
         if ! run_in "$app" sourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
         if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/App.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
     fi
-    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+    if dotnet_target_usable; then
         if ! run_in "$app" sourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
         if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 99 " ]; then fail "$name" "on .NET it printed something else"; return; fi
     fi
@@ -2634,7 +2668,7 @@ test_source_generator_elsewhere() {
     dir=$(fixture sourcegen sourcegen-elsewhere)
     app=$dir/App
     targets=$HOST_RID
-    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+    if dotnet_target_usable; then
         targets="$targets;dotnet"
     fi
     sed -i.bak -e '/InputGen/d' -e "s|<OutputType>Exe</OutputType>|<OutputType>Exe</OutputType><ZeroTargets>$targets</ZeroTargets>|" "$app/App.csproj" && rm -f "$app/App.csproj.bak"
@@ -2705,7 +2739,7 @@ test_fsharp_source_generator() {
         if ! run_in "$app" fssourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
         if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/FsApp.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
     fi
-    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+    if dotnet_target_usable; then
         if ! run_in "$app" fssourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
         if [ "$(cd "$app" && dotnet bin/Debug/net11.0/FsApp.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 30 " ]; then fail "$name" "on .NET it printed something else"; return; fi
         # Both in one build (ZeroTargets): the library gets .NET's framework too.
@@ -2784,8 +2818,7 @@ test_json_context() {
         'line: 2 points, last (3, 4), layer none')
     exe=$(exe "$dir/bin/Debug/$TFM/jsoncontext")
     if [ "$("$exe" | tr -d '\r')" != "$expected" ]; then fail "$name" "printed '$("$exe")'"; return; fi
-    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then json_context_errors "$name"; return; fi
-    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then json_context_errors "$name"; return; fi
+    if ! dotnet_target_usable; then json_context_errors "$name"; return; fi
     if ! run_in "$dir" jsoncontext-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
     if [ "$(cd "$dir" && dotnet bin/Debug/net11.0/jsoncontext.dll | tr -d '\r')" != "$expected" ]; then fail "$name" "on .NET it printed something else"; return; fi
     if ! run_in "$dir" jsoncontext-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "the build for .NET with .NET's types failed"; return; fi
@@ -2819,7 +2852,7 @@ test_xml_serializer() {
     exe=$(exe "$dir/bin/Debug/$TFM/xmlserializer")
     "$exe" > "$WORK/xmlserializer.out" 2>&1
     if ! same_output "$WORK/xmlserializer.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "printed: $(head -c 400 "$WORK/xmlserializer.diff")"; return; fi
-    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+    if dotnet_target_usable; then
         if ! run_in "$dir" xmlserializer-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
         (cd "$dir" && dotnet bin/Debug/net11.0/xmlserializer.dll > "$WORK/xmlserializer-dotnet.out" 2>&1)
         if ! same_output "$WORK/xmlserializer-dotnet.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "on .NET it printed something else"; return; fi
@@ -2888,12 +2921,6 @@ test_targets_side_by_side() {
     pass "$name"
 }
 
-# Whether ZeroTarget=dotnet can build here (macOS and Linux, the .NET SDK 11,
-# a payload with libzerocompat.dylib on a Mac).
-dotnet_target_usable() {
-    [ "$HOST_OS" != Windows ] && has_dotnet_11 || return 1
-    [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]
-}
 # Whether this host builds for the C64 (as test_c64_target decides).
 c64_usable() {
     case "$HOST_RID" in
@@ -4058,7 +4085,7 @@ test_fsharp_generated_shapes() {
         fail "$name" "[< TypeShapes.Shape >] didn't build: $(grep -m3 error "$LOG")"; return
     fi
     cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
-    if [ "$HOST_OS" != Windows ] && has_dotnet_11; then
+    if dotnet_target_usable; then
         if ! run_in "$dir" fsshapesgen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
         LOG=$WORK/fsshapesgen-dotnet.txt
         if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/fsshapesgen.dll); then fail "$name" "the .NET program failed"; return; fi
@@ -4239,8 +4266,8 @@ CS
 
 test_temporary_dotnet() {
     local name="temporary on a GC-owned target" dir
-    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then
-        skip "$name" "needs the .NET 11 SDK on macOS or Linux"; return
+    if ! dotnet_target_usable; then
+        skip "$name" "$DOTNET_TARGET_NEEDS"; return
     fi
     dir=$(fixture fstemporary temporary-dotnet)
     sed -i.bak 's|<OutputType>|<TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks><OutputType>|' "$dir/fstemporary.fsproj"
@@ -4752,7 +4779,7 @@ test_handlers_that_allocate() {
        ! grep -q 'ZERO027 skipped' "$LOG" || [ -n "$(find "$dir/obj" -name 'zero-handlers-check.pico2.stamp')" ]; then
         fail "$name" "a missing summary was silent or cached as clean"; return
     fi
-    if has_dotnet_11 && [ "$HOST_OS" != Windows ]; then
+    if dotnet_target_usable; then
         if ! run_in "$dir" cshandlers-dotnet build -p:ZeroTarget=dotnet ||
            ! grep -q 'ZERO027 skipped for ZeroTarget=dotnet' "$LOG"; then
             fail "$name" "missing .NET notice"; return
@@ -5203,7 +5230,7 @@ ALL_TESTS=(temporary temporary_docs temporary_async temporary_http temporary_vec
     database
     fsharp_wasm
     generic_witness
-    native_hello_runs musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
@@ -5890,11 +5917,7 @@ test_extended_layout_c64() {
 test_extended_layout_dotnet() {
     local name="extended layout on .NET" dir
     can_build "$name" || return
-    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
-    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
-    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then
-        skip "$name" "this payload has no libzerocompat.dylib (it was built off a Mac)"; return
-    fi
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
     dir=$(fixture extended-layout extended-layout-dotnet)
     if ! run_in "$dir" extended-layout-dotnet build -p:ZeroTarget=dotnet -p:Union=true; then fail "$name" "the build failed: $(grep -m1 'error' "$LOG")"; return; fi
     LOG=$WORK/extended-layout-dotnet.txt
@@ -6036,8 +6059,7 @@ test_first_port() {
        ! first_port_batches "$dir" "$(exe "bin/Debug/$TFM/fstoplevel")" first-port; then
         fail "$name" "native output differs"; return
     fi
-    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11 ||
-       { [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+    if ! dotnet_target_usable; then
         pass "$name (native only)"; return
     fi
     if ! first_port_dotnet "$cs_dir" cstemporary ||
