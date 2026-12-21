@@ -68,20 +68,21 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
         return new ValueTask<int>(HttpClient.RunInCallerScope(() => Receive(buffer.Span, cancellationToken)));
     }
 
-    ref struct ReadState(ResponseReader parser, Span<byte> destination)
+    ref struct ReadState(ResponseReader parser, Span<byte> destination, CancellationToken token)
     {
         internal ResponseReader Parser = parser;
         internal Span<byte> Destination = destination;
+        internal CancellationToken Token = token;
         internal int Count;
     }
 
     static readonly CatchAction<ReadState> s_read =
-        static (ref ReadState state) => state.Count = state.Parser.ReadBody(state.Destination);
+        static (ref ReadState state) => state.Count = state.Parser.ReadBody(state.Destination, state.Token);
 
     int Receive(Span<byte> buffer, CancellationToken token)
     {
         var cancel = connection.AbortOnCancel(token);
-        var state = new ReadState(reader, buffer);
+        var state = new ReadState(reader, buffer, token);
         var error = Catch.Run(ref state, s_read);
         cancel.Dispose();
         _busy = false;
@@ -127,17 +128,16 @@ internal sealed class StreamingContent(SocketsHttpHandler handler, int limit) : 
             if (_opened) throw new InvalidOperationException("The response stream has already been opened.");
             _opened = true;
             using var home = _home.Enter();
-            using var body = new MemoryStream();
-            Span<byte> block = stackalloc byte[4096];
+            var body = new BodyBlocks();
             int n;
-            while ((n = _stream.Read(block)) != 0)
+            while ((n = _stream.Read(body.ReadSpan(limit))) != 0)
             {
                 if (n > limit - body.Length)
                 {
                     _stream.Dispose();
                     throw new HttpRequestException("HTTP response exceeds the configured limit.");
                 }
-                body.Write(block.Slice(0, n));
+                body.Advance(n);
             }
             return _buffer = body.ToArray();
         }

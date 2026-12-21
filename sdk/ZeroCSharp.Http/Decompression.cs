@@ -19,7 +19,7 @@ internal interface IDecompression
 internal interface IDecodedBody
 {
     bool Finished { get; }
-    int Decode(Span<byte> destination);
+    int Decode(Span<byte> destination, CancellationToken token);
     byte[] Buffer(int limit, CancellationToken token);
 }
 
@@ -93,18 +93,30 @@ internal sealed class Decompression(DecompressionMethods methods) : IDecompressi
 // share one block, which never extends into the next HTTP message.
 internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, IDecodedBody, IBufferedInput
 {
-    readonly byte[] _block = new byte[4096];
+    const int BlockSize = 4096;
+    readonly byte[] _block = new byte[BlockSize];
     readonly CollectionHome _home = CollectionHome.Here();
     CompressionStream _decoder;
     int _next, _end;
+    int _untilYield = BlockSize;
+    CancellationToken _token;
 
     public bool Finished { get; private set; }
 
     bool Available()
     {
         if (_next < _end) return true;
+        // Empty DEFLATE blocks and gzip members can span many refills
+        // inside a single decoder read without producing any output.
+        if (_untilYield == 0)
+        {
+            Fiber.Yield();
+            _token.ThrowIfCancellationRequested();
+            _untilYield = _block.Length;
+        }
         _next = 0;
-        _end = reader.ReadWire(_block);
+        _end = reader.ReadWire(_block.AsSpan(0, _untilYield));
+        _untilYield -= _end;
         return _end != 0;
     }
 
@@ -122,7 +134,17 @@ internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, I
         return n;
     }
 
-    public int Decode(Span<byte> destination)
+    public int Decode(Span<byte> destination, CancellationToken token)
+    {
+        // A streamed read can use a different, shorter-lived token each
+        // time. A failed read discards the reader and its decoder.
+        _token = token;
+        int n = Decode(destination);
+        _token = default;
+        return n;
+    }
+
+    int Decode(Span<byte> destination)
     {
         if (Finished || destination.IsEmpty) return 0;
         if (_decoder == null)
@@ -147,17 +169,14 @@ internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, I
 
     public byte[] Buffer(int limit, CancellationToken token)
     {
-        using var body = new MemoryStream();
-        Span<byte> buffer = stackalloc byte[4096];
-        int remaining = limit;
+        var body = new BodyBlocks();
         while (true)
         {
-            int size = DecompressionBounds.DecodeSize(remaining, buffer.Length);
-            int n = Decode(buffer.Slice(0, size));
+            int n = Decode(body.ReadSpan(limit), token);
             if (n == 0) return body.ToArray();
-            if (n > remaining) throw new HttpRequestException("HTTP response exceeds the configured limit.");
-            body.Write(buffer.Slice(0, n));
-            remaining -= n;
+            if (n > limit - body.Length)
+                throw new HttpRequestException("HTTP response exceeds the configured limit.");
+            body.Advance(n);
             // Highly compressed input may produce many blocks without a socket wait.
             Fiber.Yield();
             token.ThrowIfCancellationRequested();

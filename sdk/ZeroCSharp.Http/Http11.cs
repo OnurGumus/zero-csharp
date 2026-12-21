@@ -328,8 +328,8 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
     bool WireComplete => _chunked ? Finished : _remaining == 0;
     internal bool Complete => _decoder?.Finished ?? WireComplete;
 
-    internal int ReadBody(Span<byte> destination) =>
-        _decoder == null ? ReadWire(destination) : _decoder.Decode(destination);
+    internal int ReadBody(Span<byte> destination, CancellationToken token) =>
+        _decoder == null ? ReadWire(destination) : _decoder.Decode(destination, token);
 
     internal int ReadWire(Span<byte> destination)
     {
@@ -442,14 +442,13 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
 
         if (chunked) return ReadChunks();
 
-        using var body = new MemoryStream();
-        var buffer = new byte[4096];
+        var body = new BodyBlocks();
         while (true)
         {
-            int n = Data(buffer, allowEof: true);
+            int n = Data(body.ReadSpan(Budget), allowEof: true);
             if (n == 0) break;
             if (n > Budget - body.Length) throw TooLarge();
-            body.Write(buffer, 0, n);
+            body.Advance(n);
         }
         return body.ToArray();
     }

@@ -55,6 +55,60 @@ static partial class Program
             "resume compressed response " + coding);
     }
 
+    static async Task CancelEmptyBlocks(HttpClient client, TcpListener listener, string url)
+    {
+        // Empty stored DEFLATE blocks, including a final block. The entire
+        // response is ready before the read starts, so no socket wait is needed.
+        byte[] blocks = new byte[5 * 2048];
+        for (int i = 0; i < blocks.Length; i += 5)
+            blocks[i + 3] = blocks[i + 4] = 255;
+        blocks[blocks.Length - 5] = 1;
+
+        var opening = client.GetStreamAsync(url + "/empty-blocks");
+        using var peer = await listener.AcceptTcpClientAsync();
+        var wire = peer.GetStream();
+        ReadHead(wire, "GET /empty-blocks");
+        Encoded(wire, "deflate", blocks);
+        using var body = await opening;
+        using var stop = new CancellationTokenSource();
+        var read = body.ReadAsync(new byte[1], stop.Token).AsTask();
+        Fiber.Yield();
+        stop.Cancel();
+        Canceled(read, stop.Token, "cancel while decoding empty blocks");
+    }
+
+    static async Task BufferedAllocation(HttpClient client, NetworkStream wire, string url)
+    {
+        // Just past a power of two, retaining every growing backing array
+        // would cost nearly five times the body size including the result.
+        var source = new byte[512 * 1024 + 1];
+        for (int i = 0; i < source.Length; i += 4096) source[i] = (byte)(i / 4096);
+        using var packed = new MemoryStream();
+        using (var gzip = new GZipStream(packed, CompressionMode.Compress, true))
+            gzip.Write(source);
+        var data = packed.ToArray();
+        client.MaxResponseContentBufferSize = int.MaxValue;
+        long before = GC.GetTotalAllocatedBytes(true);
+        var pending = client.GetByteArrayAsync(url + "/allocation");
+        ReadHead(wire, "GET /allocation");
+        Encoded(wire, "gzip", data);
+        var result = await pending;
+        long allocated = GC.GetTotalAllocatedBytes(true) - before;
+        Check(result.AsSpan().SequenceEqual(source), "decoded block assembly");
+        Check(allocated < 3L * source.Length, "decoded buffer allocation " + allocated);
+
+        var opening = client.GetAsync(url + "/late", HttpCompletionOption.ResponseHeadersRead);
+        ReadHead(wire, "GET /late");
+        Encoded(wire, "gzip", data);
+        using var response = await opening;
+        before = GC.GetTotalAllocatedBytes(true);
+        result = response.Content.ReadAsByteArray();
+        allocated = GC.GetTotalAllocatedBytes(true) - before;
+        Check(result.AsSpan().SequenceEqual(source), "late decoded block assembly");
+        // ReadAsByteArray also gives the caller a private copy.
+        Check(allocated < 4L * source.Length, "late decoded buffer allocation " + allocated);
+    }
+
     static async Task Decompression(TcpListener listener, string url)
     {
         var handler = new SocketsHttpHandler();
@@ -140,6 +194,8 @@ static partial class Program
             Encoded(wire, "gzip", large);
             Check((await exact).Length == 16384, "multi-block decoded size");
 
+            await BufferedAllocation(client, wire, url);
+
             client.MaxResponseContentBufferSize = 2;
             var opening = client.GetStreamAsync(url + "/stream");
             Respond(wire, "GET /stream", "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 25\r\n\r\n");
@@ -187,6 +243,8 @@ static partial class Program
             Check(Catch.Run(() => corrupt.Wait()) is HttpRequestException, "checksum");
             Closed(wire);
         }
+
+        await CancelEmptyBlocks(client, listener, url);
 
         var reading = client.GetStreamAsync(url + "/read-cancel");
         using (var peer = await listener.AcceptTcpClientAsync())

@@ -374,16 +374,23 @@ static class OptionalLibraries
         return bits + 7 < 64 && extra >= 0 && extra < 8192;
     }
 
+    // The unused tail of a partially filled block must still allow at
+    // most one excess byte, even when the total approaches int.MaxValue.
     [Prove, NoAlloc]
-    static bool DecodedResponseFits(int limit, int used, int capacity, int read)
+    static bool DecodedResponseFits(int limit, int full, int capacity, int filled, int read)
     {
-        Prove.Assume(used >= 0 && used <= limit && capacity > 0);
+        Prove.Assume(full >= 0 && full <= limit && capacity > 0);
+        int size = DecompressionBounds.DecodeSize(checked(limit - full), capacity);
+        if (size <= 0 || size > capacity) return false;
+        Prove.Assume(filled >= 0 && filled < size);
+        int used = checked(full + filled);
         int left = checked(limit - used);
-        int size = DecompressionBounds.DecodeSize(left, capacity);
-        if (size <= 0 || size > capacity || (long)size > (long)left + 1) return false;
-        if (read < 0 || read > size) return true;
+        int room = checked(size - filled);
+        if (left < 0 || room <= 0 || (long)room > (long)left + 1) return false;
+        if (read < 0 || read > room) return true;
         if (read > left) return (long)used + read == (long)limit + 1;
-        return checked(used + read) <= limit && checked(left - read) >= 0;
+        return checked(filled + read) <= size && checked(used + read) <= limit &&
+            checked(left - read) >= 0;
     }
 
     [Prove, NoAlloc]
