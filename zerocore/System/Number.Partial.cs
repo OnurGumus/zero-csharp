@@ -77,10 +77,13 @@ internal static unsafe partial class Number
             return p;
         }
         NumberText n = default;
-        n.Consumed = -1;
         n.Utf8 = utf8;
-        if (ScanDigits(s, style, provider, ref n)) return n.Consumed;
-        return binaryFloat ? SymbolPrefix(s, provider, utf8) : 0;
+        NumberFormatInfo? info = InfoFor(provider);
+        if (!(info == null ? ScanPrefix(s, style, ref n) : s_culture!.ScanPrefix(s, style, ref n, info)))
+            return binaryFloat ? SymbolPrefix(s, provider, utf8) : 0;
+        int end = n.Consumed;
+        while (end < s.Length && s[end] == '\0') end++;
+        return end;
     }
 
     internal static bool Partial<T>(ReadOnlySpan<char> s, NumberStyles style,

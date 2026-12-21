@@ -57,7 +57,9 @@ namespace System
             internal abstract void Emit(ref Digits n, char format, int precision, int maxDigits, bool noScientific, ref Sink s);
             internal abstract void NonFinite(bool nan, bool negative, ref Sink s);
             internal abstract void Negative(ref Sink s);
-            internal abstract bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n, NumberFormatInfo info);
+            internal bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n, NumberFormatInfo info) =>
+                ScanPrefix(s, style, ref n, info) && OnlyNulls(s, n.Consumed);
+            internal abstract bool ScanPrefix(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n, NumberFormatInfo info);
             internal abstract bool ParseSymbol(ReadOnlySpan<char> s, FloatFormat format, NumberFormatInfo info, out ulong bits);
         }
 
@@ -325,7 +327,7 @@ namespace System
                 return end;
             }
 
-            internal override bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n, NumberFormatInfo info)
+            internal override bool ScanPrefix(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n, NumberFormatInfo info)
             {
                 string? point, separator, symbol = null;
                 bool currency = false;
@@ -516,7 +518,8 @@ namespace System
                     if (n.Integer && (state & StateDecimal) == 0)
                         n.Negative = false;
                 }
-                return FinishScan(s, p, ref n);
+                n.Consumed = p;
+                return true;
             }
 
             // "Infinity", "-Infinity" and "NaN" by the NumberFormatInfo's

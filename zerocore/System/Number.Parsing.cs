@@ -595,7 +595,7 @@ namespace System
             public bool NonZeroTail; // a digit past Capacity wasn't zero
             public bool Integer;
             public bool Decimal;     // keeps trailing zeros and a zero's scale
-            public int Consumed;     // -1 on entry requests a prefix rather than the whole input
+            public int Consumed;     // how many characters ScanPrefix read
             public bool Utf8;        // from UTF-8: a space isn't a no-break space
         }
 
@@ -612,14 +612,6 @@ namespace System
         private static bool IsDigit(char c) => (uint)(c - '0') <= 9;
         private static char At(ReadOnlySpan<char> s, int i) => i < s.Length ? s[i] : '\0';
 
-        private static bool FinishScan(ReadOnlySpan<char> s, int p, ref NumberText n)
-        {
-            if (n.Consumed != -1) return OnlyNulls(s, p);
-            while (p < s.Length && s[p] == '\0') p++;
-            n.Consumed = p;
-            return true;
-        }
-
         private static bool OnlyNulls(ReadOnlySpan<char> s, int p)
         {
             for (; p < s.Length; p++)
@@ -630,8 +622,13 @@ namespace System
             return true;
         }
 
-        // The steps of .NET's TryParseNumber, in the invariant culture.
-        private static bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n)
+        private static bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n) =>
+            ScanPrefix(s, style, ref n) && OnlyNulls(s, n.Consumed);
+
+        // The steps of .NET's TryParseNumber, in the invariant culture. Says
+        // where the number ended rather than checking what follows: a flag to
+        // choose costs a C64 program that parses an integer 1 KB.
+        private static bool ScanPrefix(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n)
         {
             int state = 0;
             bool currency = (style & NumberStyles.AllowCurrencySymbol) != 0;
@@ -779,7 +776,8 @@ namespace System
                 if (n.Integer && (state & StateDecimal) == 0)
                     n.Negative = false;
             }
-            return FinishScan(s, p, ref n);
+            n.Consumed = p;
+            return true;
         }
 
         // ---- decimal -------------------------------------------------------------
