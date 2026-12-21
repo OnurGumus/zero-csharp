@@ -74,6 +74,22 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
         }
     }
 
+    internal IDecompression Decoding { get; private set; }
+
+    /// <summary>Decode the outermost supported response coding on native targets.</summary>
+    public DecompressionMethods AutomaticDecompression
+    {
+        get => Decoding?.Methods ?? DecompressionMethods.None;
+        set
+        {
+            Configuring();
+            if (OperatingSystem.IsWasi() && value != DecompressionMethods.None)
+                throw new PlatformNotSupportedException("Fetch controls decompression.");
+            using var home = _home.Enter();
+            Decoding = value == DecompressionMethods.None ? null : new Decompression(value);
+        }
+    }
+
     internal bool StartBrowserRequest()
     {
         if (_disposed) throw new ObjectDisposedException(nameof(SocketsHttpHandler));
@@ -182,7 +198,7 @@ public sealed class SocketsHttpHandler : IDisposable, IHasCollectionHome
         bool reusable = false;
         var registration = connection.AbortOnCancel(token);
         Exception error = Catch.Run(() => connection.Exchange(endpoint, method, headers,
-            body, limit, lease, remaining, out reusable), out HttpResponseMessage response);
+            body, limit, lease, remaining, Decoding, token, out reusable), out HttpResponseMessage response);
         // No callback may reach a returned socket or a caller-owned response stream.
         registration.Dispose();
         if (token.IsCancellationRequested || deadline.Remaining == 0)

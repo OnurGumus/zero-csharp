@@ -17,6 +17,9 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     // A streamed response budgets each chunk independently. Request bodies
     // and buffered responses still charge the sum of the decoded sizes.
     protected bool Streaming { get; set; }
+    // Compressed bodies are charged after inflation. Keep the metadata
+    // budget for chunk extensions on buffered responses.
+    protected bool Decoding { get; set; }
     internal bool Finished => _pending == ChunkSize.Done;
     protected abstract Exception Invalid();
     protected abstract Exception Incomplete();
@@ -109,7 +112,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
             int digit = c >= '0' && c <= '9' ? c - '0' :
                 (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
             if (digit < 0) break;
-            n = ChunkSize.AppendChunkDigit(n, digit, Streaming ? int.MaxValue : Budget);
+            n = ChunkSize.AppendChunkDigit(n, digit, Streaming || Decoding ? int.MaxValue : Budget);
             if (n < 0) throw TooLarge();
             at++;
         }
@@ -163,7 +166,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
                 _pending = ChunkSize.Done;
                 return false;
             }
-            if (!Streaming) Budget = ChunkSize.Reserve(Budget, size);
+            if (!Streaming && !Decoding) Budget = ChunkSize.Reserve(Budget, size);
             if (Budget < 0) throw TooLarge();
             _pending = size;
         }

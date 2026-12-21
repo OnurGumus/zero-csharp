@@ -361,6 +361,18 @@ static class OptionalLibraries
     }
 
     [Prove, NoAlloc]
+    static bool DecodedResponseFits(int limit, int used, int capacity, int read)
+    {
+        Prove.Assume(used >= 0 && used <= limit && capacity > 0);
+        int left = checked(limit - used);
+        int size = DecompressionBounds.DecodeSize(left, capacity);
+        if (size <= 0 || size > capacity || (long)size > (long)left + 1) return false;
+        if (read < 0 || read > size) return true;
+        if (read > left) return (long)used + read == (long)limit + 1;
+        return checked(used + read) <= limit && checked(left - read) >= 0;
+    }
+
+    [Prove, NoAlloc]
     static bool RedirectDots(System.ReadOnlySpan<char> part)
     {
         int dots = RedirectPolicy.DotCount(part);

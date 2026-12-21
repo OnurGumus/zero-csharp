@@ -150,9 +150,12 @@ public sealed class HttpClient : IDisposable
     StringBuilder HeadersFor(HttpRequestMessage request, HttpContent content, RedirectHeaders redirect)
     {
         var fields = new StringBuilder();
-        DefaultRequestHeaders.AppendTo(fields, redirect, request.Headers);
-        request.Headers.AppendTo(fields, redirect);
-        content?.Headers.AppendTo(fields, redirect);
+        var decoding = OperatingSystem.IsWasi() ? null : _handler.Decoding;
+        DefaultRequestHeaders.AppendTo(fields, redirect, decoding != null, request.Headers);
+        request.Headers.AppendTo(fields, redirect, decoding != null);
+        content?.Headers.AppendTo(fields, redirect, decoding != null);
+        decoding?.Advertise(fields, request.Headers.Contains("Accept-Encoding") ?
+            request.Headers : DefaultRequestHeaders, content?.Headers);
         return fields;
     }
 

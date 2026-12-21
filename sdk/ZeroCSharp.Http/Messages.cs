@@ -6,6 +6,9 @@ using System.Threading.Tasks;
 
 namespace System.Net
 {
+    [Flags]
+    public enum DecompressionMethods { None = 0, GZip = 1, Deflate = 2, All = -1 }
+
     public enum HttpStatusCode
     {
         Continue = 100, SwitchingProtocols = 101, OK = 200, Created = 201, Accepted = 202,
@@ -67,11 +70,13 @@ namespace System.Net.Http.Headers
             return found;
         }
 
-        internal void AppendTo(StringBuilder output, RedirectHeaders redirect, HttpHeaders overrides = null)
+        internal void AppendTo(StringBuilder output, RedirectHeaders redirect,
+            bool negotiate, HttpHeaders overrides = null)
         {
             foreach (var pair in _fields)
             {
                 string name = pair.Key;
+                if (negotiate && name.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
                 if (overrides?.Contains(name) == true || redirect.Skip(name)) continue;
                 if (name.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
