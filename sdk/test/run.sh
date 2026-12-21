@@ -4294,7 +4294,7 @@ test_temporary_docs() {
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages; do
+        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder; do
             unsafe=false
             case "$example" in
                 Orders) expected=2000 ;;
@@ -4303,6 +4303,7 @@ test_temporary_docs() {
                 Tickets) expected=$'Ticket [Soup, Bread]\nTicket [Tea]\nDishes served: 3' ;;
                 Messages) unsafe=true; expected=$'naïve café\nsnow ☃ and a clef 𝄞\n32\n-1' ;;
                 Labels) expected='pineapple needs 13 columns' ;;
+                PrintOrder) expected=$'APPLE: 3\nPEAR: 12' ;;
                 Group) expected=2 ;;
             esac
             dir=$(fixture "$project" "docs-$example-$lang")
@@ -4489,12 +4490,19 @@ test_temporary() {
                 fail "$name" "$project failed to build with Optimize=$opt"; return
             fi
             exe=$(exe "$dir/bin/Debug/$TFM/$project")
-            if ! "$exe"; then fail "$name" "$project failed to run"; return; fi
+            local summary=$'fruit:3\n1.5'
+            if [ "$project" = cstemporary ]; then summary+=$'\nPrice: 1.50'; fi
+            if ! "$exe" > "$dir/out" || [ "$(tr -d '\r' < "$dir/out")" != "$summary" ]; then
+                fail "$name" "$project failed to print its summary or reuse storage with Optimize=$opt"; return
+            fi
             if grep -q 'ZERO007' "$LOG"; then
                 fail "$name" "$project unexpectedly requires a safety annotation"; return
             fi
-            for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER; do
-                [ "$project" = cstemporary ] || [ "$case" = LEAK ] || [ "$case" = LATE ] || [ "$case" = OPAQUE ] || continue
+            local cases="LEAK LATE OPAQUE SAVE_FIELD SAVE_ARRAY SAVE_HELPER LATE_TEXT COMPOSITE"
+            if [ "$project" = cstemporary ]; then
+                cases="$cases CUSTOM_FORMAT LATE_VIEW OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER"
+            fi
+            for case in $cases; do
                 local native=false
                 case "$case" in
                     START_TASK) expect='ZERO036: .*Task.Run' ;;
@@ -4502,7 +4510,12 @@ test_temporary() {
                     NATIVE_LEAK) native=true; expect='ZERO035: .*s_cache' ;;
                     UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
                     LEAK) expect='ZERO035: .*cells.*s_cache' ;;
-                    LATE|CARRY) expect='ZERO035: .*after disposal' ;;
+                    SAVE_FIELD) expect='ZERO035: .*s_item' ;;
+                    SAVE_ARRAY) expect='ZERO035: .*s_parts' ;;
+                    SAVE_HELPER) expect='ZERO035: .*s_saved' ;;
+                    COMPOSITE) expect='ZERO036: .*Console.Write\.' ;;
+                    CUSTOM_FORMAT) expect='ZERO036: .*InterpolatedHandler.AppendFormatted' ;;
+                    LATE|LATE_TEXT|LATE_VIEW|CARRY) expect='ZERO035: .*after disposal' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;

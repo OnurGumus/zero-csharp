@@ -19,6 +19,7 @@ and the native SDK checks that you don't keep using them.
 | What do you need? | Start here |
 |---|---|
 | A number computed from a list | [Open a scope for one order](#count-one-order) |
+| Text to print once | [Split and print a row](../../concepts/strings.html#print-an-order-before-the-scope-closes) |
 | A string to use later | [Keep a receipt](#keep-a-receipt) |
 | Help with a build error | [Follow a reference that escapes](#try-a-mistake) |
 | A list that survives an `await` | [Run a temporary async handler](temporary-async.html) |
@@ -240,6 +241,36 @@ caller reads it. Both native builds report `ZERO035` with the message
 `'order' may be used after disposal`. Move the `.Count` read back
 inside the function and return the integer again.
 
+## Process text inside a scope
+
+The native SDK gained these synchronous checks after 0.27.0.
+[Print an order](../../concepts/strings.html#print-an-order-before-the-scope-closes)
+shows the complete program in both languages.
+
+- Use `Trim()` for whitespace or `Trim(' ', '\t')` for just spaces and tabs.
+  `TrimStart` and `TrimEnd` work the same way. For a set of characters
+  chosen at run time, pass a `char[]` prepared before the scope.
+- Change case with parameterless `ToUpper`, `ToLower` or their invariant
+  forms.
+- Use `Substring` with a start index and optional length. `Replace`
+  accepts a pair of characters or strings, including the string overload
+  with a `StringComparison`.
+- Split on a character or string and read each field by index. The
+  checker treats the array and its fields as temporary. Even when a
+  method returns the original string unchanged, keep the result in
+  the scope.
+- Pass strings, characters, Booleans and numbers directly to
+  `Console.Write` or `Console.WriteLine`. Decimal literals work too,
+  including `1.5m` in C# and `1.5M` in F#.
+- In C#, `Console.WriteLine($"Fruit: {name}")` writes the parts directly.
+  You can include built-in numbers with formats such as `{price:F2}`.
+  In F#, use direct console calls as in the label example.
+
+The checker rejects object overloads, composite formatting such as
+`Console.WriteLine("{0}", values)` with an `object[]`, and interpolation
+that invokes a custom formatter. These calls can run user code that
+keeps a reference after the scope closes.
+
 ## When the SDK refuses a scope
 
 The native SDK checks the compiled code during the build. Start with
@@ -249,7 +280,7 @@ the smallest part of the work that produces the value you need.
 |---|---|
 | Build a local list, add existing items and read its count | Inside `Temporary.Open()`, as in the first program. |
 | Join strings and measure the result | [Build the label inside the scope](../../concepts/strings.html#use-a-string-for-one-iteration). Print the result afterwards. |
-| Trim or change the case of a string | The checker currently rejects `Trim()` and `ToUpper()`. For a view or a caller-supplied buffer, use [span operations](../../concepts/strings.html#spans-reading-without-allocating) outside the scope. |
+| Clean up a row and print it | [Transform and print the text inside the scope](#process-text-inside-a-scope). |
 | Read a file or list a directory | [Reuse a buffer or choose storage for the results](../system/read-and-write-files.html#where-the-strings-and-arrays-live). The checker can't follow the whole-file or directory calls. |
 | Call an API with an `Arena` argument | Supply an arena that lives as long as its results. `Temporary.Open()` doesn't return an `Arena`. |
 | Wait for work to finish | Close the synchronous scope before the wait or use a [temporary async handler](temporary-async.html) for supported work. |
@@ -257,7 +288,7 @@ the smallest part of the work that produces the value you need.
 | Build error | What happened | What to change |
 |---|---|---|
 | `ZERO035` | A reference could outlive its scope. For example, a helper saved the list in a static field. | Keep the list local and save its count. |
-| `ZERO036` | The SDK couldn't verify an operation. Even printing a count inside the scope can trigger this because a call could save another object. | Return the count and print it in the caller. Move branches and unsupported calls outside. |
+| `ZERO036` | The SDK couldn't verify an operation. For example, printing an object can call its own `ToString()`. | Pass a supported value such as a string or integer directly. Move unsupported calls outside the scope. |
 
 A smaller scope only reclaims the work inside it. [Measure the whole loop](test-memory-usage.html)
 after you move anything out. In [Your first port](../../from-dotnet/first-port.html#step-2-free-each-round),

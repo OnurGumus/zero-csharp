@@ -7,8 +7,10 @@ index: 1
 
 For a synchronous calculation, try a [checked temporary scope](temporary-scopes.html)
 first. For example, the SDK can check a local list and its count.
-The word counter below needs `Split` and a dictionary, which the
-temporary checker can't verify. Here you supply the arena and check
+The SDK can also [split a line into fields](../../concepts/strings.html#print-an-order-before-the-scope-closes).
+The word counter below goes further. It loops over the words and
+updates a dictionary, which the temporary checker can't verify.
+Here you supply the arena and check
 that nothing will read the words after the scope closes.
 
 Imagine checking a large file for repeated words. On the line `a b a c`, you
