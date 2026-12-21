@@ -153,7 +153,7 @@ public static class Program
     {
         // Statics keep these, so make them outside the arena's scope.
         Func<object, object> same = static key => key;
-        Func<object, int> one = static key => 1;
+        Func<object, int> once = static key => 1;
         var arena = Arena.Create(4096);
         FrozenDictionary<object, int> map;
         FrozenSet<object> set;
@@ -166,7 +166,7 @@ public static class Program
             {
                 var keys = new object[9];
                 for (int i = 0; i < keys.Length; i++) keys[i] = new object();
-                oldMap = keys.ToFrozenDictionary(same, one);
+                oldMap = keys.ToFrozenDictionary(same, once);
                 oldSet = keys.ToFrozenSet();
             }
             map = arena.CopyOut(oldMap)!;

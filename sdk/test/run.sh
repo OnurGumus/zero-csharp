@@ -3992,13 +3992,13 @@ test_enum_events() {
     can_build "$name" || return
     # Only Program.cs's Kind can have a table. A.cs comes first and must not
     # take its place.
-    dir=$(fixture hello enumtwins)
+    dir=$(fixture bclsample enumtwins)
     rm -f "$dir"/*.cs
     echo 'file enum Kind { A = 1 } static class A { internal static string Text() => $"{Kind.A}"; }' > "$dir/A.cs"
     echo 'System.Console.WriteLine($"{A.Text()} {Kind.B}"); enum Kind { B = 1 }' > "$dir/Program.cs"
     if ! run_in "$dir" enumtwins build -t:Rebuild; then fail "$name" "build failed"; return; fi
     if ! grep -q 'A.cs.*ZERO038' "$LOG"; then fail "$name" "no ZERO038 for the file-local enum"; return; fi
-    if [ "$("$(exe "$dir/bin/Debug/$TFM/hello")" | tr -d '\r')" != "1 B" ]; then
+    if [ "$("$(exe "$dir/bin/Debug/$TFM/bclsample")" | tr -d "\r")" != "1 B" ]; then
         fail "$name" "expected 1 B"; return
     fi
     pass "$name"
