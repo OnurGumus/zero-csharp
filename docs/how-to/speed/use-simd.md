@@ -249,7 +249,7 @@ On WebAssembly, the C64, the Commander X16 and the microcontrollers the setting 
 
 - **WebAssembly.** `Vector128<T>` gives the right answers but no speed. The library's `TensorPrimitives` and `Kernels` are fast there,
   because they call SIMD code written in C. You can do the same with a loop of your own
-  ([Write C and assembly](../libraries/write-c-and-assembly.html)). Call it with `[DllImport("*")]`, inside
+  ([Add C or assembly to a project](../libraries/write-c-and-assembly.html)). Call it with `[DllImport("*")]`, inside
   `if (PackedSimd.IsSupported)`. That is true only in a WebAssembly build. The class is in `System.Runtime.Intrinsics.Wasm`.
 - **DOS.** The 386 has no SIMD instructions.
 - **UEFI.** The computer starts with AVX turned off. The program turns it on before `Main`, so you have nothing to do. An emulator has

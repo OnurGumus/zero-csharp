@@ -85,8 +85,7 @@ one runs:
 - `static` in front of a lambda means that it uses only its parameter and no variables from outside.
   That is why `Spawn` takes the value separately.
 
-All fibers here share one thread, so you need no locks. [Run green
-threads](../concurrency/use-fibers.html) tells you more about them.
+All fibers here share one thread, so you need no locks. [Use fibers](../concurrency/use-fibers.html) tells you more about them.
 
 ### Why the server uses Catch.Run
 

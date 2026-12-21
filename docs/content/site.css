@@ -234,3 +234,12 @@ main.prose details.lesson { margin-block: 1.25rem; }
 main.prose details.lesson > summary {
   cursor: pointer; font-weight: 600; text-decoration: underline; text-underline-offset: .2em;
 }
+
+/* The bar at the top is wider than a 1280-pixel screen, so every page scrolled sideways. The list of
+   versions has one entry, "latest": leave it out, and move the links closer on narrow screens. */
+.navbar .menu-horizontal > li:has(> details.dropdown) { display: none; }
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .navbar .menu-horizontal { gap: 0; }
+  .navbar .menu-horizontal > li > a { padding-inline: .5rem; }
+  .navbar .divider-horizontal { margin-inline: .25rem; }
+}

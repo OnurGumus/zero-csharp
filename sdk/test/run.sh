@@ -1114,7 +1114,7 @@ test_fsharp_wasm() {
     check_counter_page "$name" "$page" "$out/ZeroCounter.wasm"
 }
 
-# The tutorial's project (docs/how-to/web/make-web-components.md): web/Kanban
+# The tutorial's project (docs/how-to/web/keep-page-state-in-csharp.md): web/Kanban
 # copied next to the page's .csproj builds, the prerender project writes the
 # page with the board in it, and the output folder is the site, which
 # tests/web-kanban.mjs tests as the repository's build.

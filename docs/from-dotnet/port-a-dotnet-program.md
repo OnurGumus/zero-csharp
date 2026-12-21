@@ -708,4 +708,4 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 See also: [Your first port](first-port.html), [What to use instead](what-to-use-instead.html),
 [Build for .NET](../how-to/platforms/build-for-dotnet.html), and
-[Create a reusable library](../how-to/libraries/create-a-library.html).
+[Create a library](../how-to/libraries/create-a-library.html).

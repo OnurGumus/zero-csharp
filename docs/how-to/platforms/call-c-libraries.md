@@ -200,7 +200,7 @@ program. If the system can't find it, the program doesn't start. On macOS the me
 | Is your own, on Windows | Put the `.dll` next to the program. `RuntimeFile` [does that for you](#name-a-file-or-only-one-target) |
 
 If you have the C source code, you can avoid this. Add the source file to the project, and it
-becomes part of your program ([Write C and assembly](../libraries/write-c-and-assembly.html)).
+becomes part of your program ([Add C or assembly to a project](../libraries/write-c-and-assembly.html)).
 
 ## Where the build looks for a library
 
@@ -355,7 +355,7 @@ UEFI, DOS, the Commodore 64 and the microcontrollers have no C library of their 
 can call only the few C functions that this library brings for them, and on the microcontrollers
 also those of picolibc, a small C library. `ZeroLinkLibrary` has no effect on WebAssembly, DOS,
 the C64 and the microcontrollers. To use C code on any of these, add its source to the project
-([Write C and assembly](../libraries/write-c-and-assembly.html)).
+([Add C or assembly to a project](../libraries/write-c-and-assembly.html)).
 
 ## More about C
 

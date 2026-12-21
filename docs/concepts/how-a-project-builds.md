@@ -113,7 +113,7 @@ does with reflection while a program runs:
 | `new XmlSerializer(typeof(T))` | the code that reads and writes the XML. A type or member it can't handle is error `ZERO020` | [Turn objects into XML and back](../how-to/text/serialize-xml.html) |
 
 A generator of your own, in a project or a NuGet package, works in the same way, in C# and in F#
-([Generate code at build time](../how-to/libraries/generate-code-at-build-time.html)). bflat
+([Generate code from a file](../how-to/libraries/generate-code-at-build-time.html)). bflat
 doesn't run generators. It compiles the files that they wrote in the first step.
 
 ## Debug and Release

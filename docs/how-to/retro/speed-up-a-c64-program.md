@@ -155,7 +155,7 @@ Third, tell the build about the file, the target and the switch it turns on:
 ```
 
 For 6502 assembly, use a `.s` file in the same way.
-[Write C and assembly](../libraries/write-c-and-assembly.html) has the rules for other targets, for
+[Add C or assembly to a project](../libraries/write-c-and-assembly.html) has the rules for other targets, for
 F# and for passing arguments in assembly.
 
 See also: [Draw and read keys on the C64](draw-on-the-c64.html) and [Fit in 50 KB](fit-in-50-kb.html).

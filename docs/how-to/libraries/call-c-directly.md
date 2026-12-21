@@ -193,7 +193,7 @@ It keeps programs small, too. The smallest sample of the project calls `puts` to
 
 - [Call C libraries](../platforms/call-c-libraries.html) shows how to use other libraries than the C
   library, and what you can pass to them.
-- [Write C and assembly](write-c-and-assembly.html) shows how to add a C file of your own to the
+- [Add C or assembly to a project](write-c-and-assembly.html) shows how to add a C file of your own to the
   project.
 - [Build a native library](build-a-native-library.html) goes the other way: C programs call your C# or
   F# code.

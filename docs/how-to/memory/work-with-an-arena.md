@@ -301,7 +301,7 @@ it and how to turn them on in any build.
 
 **Forgetting to check for failure.** When there is no memory left, `Alloc` returns null and
 `Add` returns `false`. An `Arena` variable that was never set (`default(Arena)`) behaves the same
-way. [Limit an arena's memory](limit-an-arena.html#what-happens-when-the-memory-runs-out) shows how to get an
+way. [Limit how much memory an arena uses](limit-an-arena.html#what-happens-when-the-memory-runs-out) shows how to get an
 exception instead.
 
 <a id="details"></a>

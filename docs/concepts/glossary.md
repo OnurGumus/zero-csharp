@@ -227,7 +227,7 @@ exception it threw, so that you can look at it and go on.
 Something like a very light thread. Many fibers take turns on one real thread. One runs until it
 has to wait, for example for data from the network, and then the next one runs. `Task.Run`,
 `async` and `await` use fibers here, so you may be using them without seeing them.
-[Run green threads](../how-to/concurrency/use-fibers.html) explains them.
+[Use fibers](../how-to/concurrency/use-fibers.html) explains them.
 
 ### DotNetProve
 

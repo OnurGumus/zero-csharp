@@ -39,9 +39,9 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 | `CultureInfo`, `string.Compare` | The same, with about 80 cultures. The program starts with the invariant culture, not the system's | [Cultures](../concepts/compare-text.html#set-the-culture) |
 | `decimal`, `Math.Round` | The same | [Round a value](../how-to/text/round-numbers.html) |
 | `new Regex(...)` | `Regex.Create(arena, ...)`, with .NET's pattern syntax but no backreferences or lookaround | [Match patterns](../how-to/text/match-patterns.html) |
-| `Utf8JsonReader`, `Utf8JsonWriter`, `JsonDocument`, `JsonNode` | The same | [Read and write JSON](../how-to/text/read-and-write-json.html) |
+| `Utf8JsonReader`, `Utf8JsonWriter`, `JsonDocument`, `JsonNode` | The same | [Read and write JSON piece by piece](../how-to/text/read-and-write-json.html) |
 | `JsonSerializer` | The same, if you list your types in a `[JsonSerializable]` context, which the build turns into code | [Serialize JSON](../how-to/text/serialize-json.html) |
-| `XmlReader`, `XmlWriter`, `XDocument`, `XmlDocument` | The same | [Read and write XML](../how-to/text/read-and-write-xml.html) |
+| `XmlReader`, `XmlWriter`, `XDocument`, `XmlDocument` | The same | [Read and write XML piece by piece](../how-to/text/read-and-write-xml.html) |
 | `XmlSerializer` | The same. Its code is generated during the build | [Serialize XML](../how-to/text/serialize-xml.html) |
 
 ## Memory and collections
@@ -105,7 +105,7 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 
 | In .NET | Here | More |
 |---|---|---|
-| `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same. While a call waits, other tasks can run | [Use the network](../how-to/network/use-the-network.html) |
+| `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same. While a call waits, other tasks can run | [Use network sockets](../how-to/network/use-the-network.html) |
 | ASP.NET Core Minimal APIs | The package `ZeroCSharp.HttpServer`. You write the routes yourself and list the types you send as JSON | [Serve an HTTP API](../how-to/network/serve-http.html) |
 | Cookie and bearer authentication | The package `ZeroCSharp.Authentication`. Sessions kept in memory, a check of tokens that you write, and rules per route | [Protect routes](../how-to/network/protect-routes.html) |
 | `Results.ServerSentEvents` | The package `ZeroCSharp.HttpServer`. Sends strings or `SseItem<string>` values | [Server-sent events](../how-to/network/send-server-sent-events.html) |

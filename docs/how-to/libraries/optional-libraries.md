@@ -42,12 +42,12 @@ compression and HTTP types and reference `Microsoft.Extensions.Caching.Memory` f
 | `ZeroCSharp.HttpServer` | an HTTP server in the style of ASP.NET Core Minimal APIs | SDK 0.24.0 or later, with cookies and middleware from 0.26.0 | [Serve an HTTP API](../network/serve-http.html) |
 | `ZeroCSharp.Authentication` | cookie sessions, bearer token validation callbacks and route policies | SDK 0.26.0 or later | [Protect a route](../network/protect-routes.html) |
 | `ZeroCSharp.Pipelines` | a subset of `System.IO.Pipelines`; both HTTP packages bring it in | the server package brings it in from SDK 0.25.0 | [Stream an upload and response](../network/stream-http-bodies.html) |
-| `ZeroCSharp.Data.Sqlite` | SQLite through ADO.NET (`Microsoft.Data.Sqlite`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
-| `ZeroCSharp.Data.PostgreSql` | PostgreSQL through ADO.NET (`Npgsql`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
-| `ZeroCSharp.Data` | the common `System.Data` types; each database package brings it in | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
-| `ZeroCSharp.Configuration` | settings from JSON, environment variables and arguments (`Microsoft.Extensions.Configuration`) | SDK 0.26.0 or later | [Layer application settings](configuration.html) |
+| `ZeroCSharp.Data.Sqlite` | SQLite through ADO.NET (`Microsoft.Data.Sqlite`) | SDK 0.25.0 or later | [Use SQLite or PostgreSQL](databases.html) |
+| `ZeroCSharp.Data.PostgreSql` | PostgreSQL through ADO.NET (`Npgsql`) | SDK 0.25.0 or later | [Use SQLite or PostgreSQL](databases.html) |
+| `ZeroCSharp.Data` | the common `System.Data` types; each database package brings it in | SDK 0.25.0 or later | [Use SQLite or PostgreSQL](databases.html) |
+| `ZeroCSharp.Configuration` | settings from JSON, environment variables and arguments (`Microsoft.Extensions.Configuration`) | SDK 0.26.0 or later | [Read settings](configuration.html) |
 | `ZeroCSharp.Logging` | structured logs as JSON Lines | SDK 0.26.0 or later | [Write structured logs](structured-logging.html) |
-| `ZeroCSharp.Script` | ZeroScript, rules that run with a fuel budget and explicit permissions | same version as the SDK | [Run rules with ZeroScript](run-zeroscript.html) |
+| `ZeroCSharp.Script` | ZeroScript, rules that run with a fuel budget and explicit permissions | same version as the SDK | [Let a script change your program's rules](run-zeroscript.html) |
 | `ZeroCSharp.SDL3` | SDL 3: a window, 2D drawing, keyboard and mouse | | [Make a game window](../platforms/make-a-game-window.html) |
 | `ZeroCSharp.Stories260K` | a small language model and its tokenizer, compiled into the program | | [Run a language model](../speed/run-a-language-model.html) |
 
@@ -58,7 +58,7 @@ Some things need no package at all:
 - **JSON and XML serializers** and type shapes: their source generators come with the SDK.
   See [Serialize JSON](../text/serialize-json.html),
   [Serialize XML](../text/serialize-xml.html) and
-  [Walk a type without reflection](walk-a-type-without-reflection.html).
+  [Print or hash an object](walk-a-type-without-reflection.html).
 - **Project templates** are a `dotnet new` package, `ZeroCSharp.Templates`
   ([Your first program](../../get-started/install-with-dotnet.html)).
 - **The compatibility checker** is a .NET tool, `ZeroCSharp.Check`

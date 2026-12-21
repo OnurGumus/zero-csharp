@@ -327,7 +327,7 @@ In a stream class of your own, override `ReadAsync(Memory<byte>, CancellationTok
 `WriteAsync(ReadOnlyMemory<byte>, CancellationToken)` if it can wait without blocking.
 
 To pass bytes from one fiber to another, use a `Pipe`. Its `AsStream` method gives you a stream; see
-[Run green threads](../concurrency/use-fibers.html).
+[Use fibers](../concurrency/use-fibers.html).
 
 ## The memory a stream uses
 

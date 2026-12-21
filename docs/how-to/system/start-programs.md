@@ -282,7 +282,7 @@ The sample checks that `ticks` is at least 5 at the end, so the counter really r
 Here `Task.Run` starts the counter on a [fiber](../../concepts/glossary.html#fiber): a small thread
 that the program switches itself. All fibers of the main thread take turns on it, and one that waits
 lets the others run. This is why the counter calls `Fiber.Sleep` and doesn't only loop.
-[Run green threads](../concurrency/use-fibers.html) explains fibers.
+[Use fibers](../concurrency/use-fibers.html) explains fibers.
 
 You can pass a `CancellationToken` to the async forms. What happens when it is canceled differs:
 

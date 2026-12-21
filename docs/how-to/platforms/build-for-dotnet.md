@@ -234,7 +234,7 @@ moves every object every few milliseconds, so a kept address shows itself quickl
 ZERO_GC_STRESS=1 dotnet bin/Debug/net11.0/MyApp.dll
 ```
 
-See also: [Write F#](../fsharp/write-fsharp.html), [Create a reusable library](../libraries/create-a-library.html), and
+See also: [Write F#](../fsharp/write-fsharp.html), [Create a library](../libraries/create-a-library.html), and
 [Debug a program](../errors/debug-a-program.html).
 
 ## In the zero-csharp repository

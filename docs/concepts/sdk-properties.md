@@ -95,7 +95,7 @@ So the build leaves them out, except in two cases: when `StackTraceSupport` or
 |---|---|---|---|
 | `ZeroLibraryPath` | Says where to look first for the C libraries that `ZeroLinkLibrary` names | folders, separated by `;` | none |
 | `ZeroDllImports` | Lets `[DllImport]` name more libraries besides `libc` and `libm.so.6`, which always work. It doesn't add the library to the program, so use it only when something else already does | library names, separated by `;` | none |
-| `ZeroClang` | Chooses the C compiler for your own C and assembly files ([Write C and assembly](../how-to/libraries/write-c-and-assembly.html)) | a path | the `clang` that the build finds |
+| `ZeroClang` | Chooses the C compiler for your own C and assembly files ([Add C or assembly to a project](../how-to/libraries/write-c-and-assembly.html)) | a path | the `clang` that the build finds |
 | `ZeroNativeIncludePath` | Says where else those files' `#include` lines look | folders, separated by `;` | none |
 
 `ZeroLinkLibrary`, `ZeroNativeInput` and `ZeroNativeSource` aren't properties. They are items, so
@@ -107,8 +107,7 @@ they go in an `ItemGroup`:
 </ItemGroup>
 ```
 
-[Call C libraries](../how-to/platforms/call-c-libraries.html) explains the first two, and [Write
-C and assembly](../how-to/libraries/write-c-and-assembly.html) the third.
+[Call C libraries](../how-to/platforms/call-c-libraries.html) explains the first two, and [Add C or assembly to a project](../how-to/libraries/write-c-and-assembly.html) the third.
 
 <a id="checks-and-reports"></a>
 

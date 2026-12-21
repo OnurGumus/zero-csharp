@@ -72,7 +72,7 @@ the same way on every machine, until it chooses a culture itself.
 About 80 cultures are built in (`de-DE`, `tr-TR`, `ja-JP` and so on), with .NET's own data for
 numbers, dates, case and sort order. A program contains that data only if it asks for a culture
 by name.
-[Use cultures and sort text](../how-to/text/use-cultures-and-sort-text.html) shows how, and lists
+[Format numbers and dates for a culture](../how-to/text/use-cultures-and-sort-text.html) shows how, and lists
 them.
 
 ## Change case

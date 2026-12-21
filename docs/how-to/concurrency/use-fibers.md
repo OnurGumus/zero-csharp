@@ -358,7 +358,7 @@ wait](use-async-and-await.html#limits).
 
 - [Pass values between fibers](use-channels.html#pass-values-through-channels) with a channel, so
   that one fiber can work with the results of another.
-- [Use the network](../network/use-the-network.html) gives each connection a fiber.
+- [Use network sockets](../network/use-the-network.html) gives each connection a fiber.
 - [Choose how much memory a fiber gets](fiber-memory.html) before you start thousands of them.
 
 ## In the zero-csharp repository

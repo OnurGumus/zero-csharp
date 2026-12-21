@@ -390,7 +390,7 @@ the program at once.
 - [Cancel work and set timeouts](cancel-work-and-set-timeouts.html) when a reply takes too long.
 - [Protect shared data](protect-shared-data.html#guard-state-across-an-await) when two async
   methods change the same value.
-- [Use the network](../network/use-the-network.html) for real requests with async socket methods.
+- [Use network sockets](../network/use-the-network.html) for real requests with async socket methods.
 
 ## In the zero-csharp repository
 

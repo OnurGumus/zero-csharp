@@ -99,8 +99,7 @@ while ((n = tls.Read(buffer, 0, buffer.Length)) > 0)
 
 The answer starts with a status line such as `HTTP/1.1 200 OK`. Headers follow, then an empty line,
 then the content. To send data with a request, add a `Content-Length` header with the number of
-bytes, and write the bytes after the empty line. [Read and write
-JSON](../text/read-and-write-json.html) shows how to create and read JSON.
+bytes, and write the bytes after the empty line. [Read and write JSON piece by piece](../text/read-and-write-json.html) shows how to create and read JSON.
 
 <a id="what-authenticating-checks"></a>
 
