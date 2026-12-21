@@ -90,6 +90,11 @@ public static class Program
         if (!T.IsNegative(T.NegativeZero) || T.IsFinite(T.PositiveInfinity) ||
             !T.IsNaN(T.NaN) || !T.IsSubnormal(T.Epsilon) || T.IsNormal(T.Epsilon) ||
             T.IsRealNumber(T.NaN) || T.MaxNumber(one, T.NaN) != one) return false;
+        // Native instructions can pick different operands for NaN and tied zeros.
+        if (T.MaxNative(-one, two) != two || T.MinNative(-one, two) != -one ||
+            T.ClampNative(-one, one, two) != one || T.ClampNative(three, one, two) != two ||
+            !T.IsNaN(T.MaxNative(T.NaN, T.NaN)) ||
+            !T.IsNegative(T.MinNative(T.NegativeZero, T.NegativeZero))) return false;
         if (T.BitIncrement(T.NegativeZero) != T.Epsilon ||
             !T.IsNegative(T.BitIncrement(-T.Epsilon)) ||
             T.BitDecrement(T.Zero) != -T.Epsilon || T.ILogB(T.Epsilon) != smallest ||

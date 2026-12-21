@@ -64,6 +64,13 @@ namespace System.Numerics
             TSelf.IsNaN(y) ? x : TSelf.IsNaN(x) ? y : TSelf.Max(x, y);
         static virtual TSelf MinNumber(TSelf x, TSelf y) =>
             TSelf.IsNaN(y) ? x : TSelf.IsNaN(x) ? y : TSelf.Min(x, y);
+        // A tie or an unordered comparison selects the second operand,
+        // including its sign bit and any NaN payload.
+        static virtual TSelf MaxNative(TSelf x, TSelf y) => x > y ? x : y;
+        static virtual TSelf MinNative(TSelf x, TSelf y) => x < y ? x : y;
+        static virtual TSelf ClampNative(TSelf value, TSelf min, TSelf max) =>
+            NumberBounds.ClampNative(value, min, max);
+
         static abstract TSelf Min(TSelf x, TSelf y);
         static abstract TSelf Max(TSelf x, TSelf y);
         static abstract TSelf Clamp(TSelf value, TSelf min, TSelf max);
@@ -732,6 +739,10 @@ namespace System
         static float IUnaryNegationOperators<float, float>.operator -(float value) => unchecked((float)(-value));
         static float INumber<float>.Min(float x, float y) => Math.Min(x, y);
         static float INumber<float>.Max(float x, float y) => Math.Max(x, y);
+        public static float MaxNative(float x, float y) => x > y ? x : y;
+        public static float MinNative(float x, float y) => x < y ? x : y;
+        public static float ClampNative(float value, float min, float max) =>
+            NumberBounds.ClampNative(value, min, max);
         static float INumber<float>.Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
         static float IAdditionOperators<float, float, float>.operator +(float a, float b) => a + b;
         static float ISubtractionOperators<float, float, float>.operator -(float a, float b) => a - b;
@@ -770,6 +781,10 @@ namespace System
         static double IUnaryNegationOperators<double, double>.operator -(double value) => unchecked((double)(-value));
         static double INumber<double>.Min(double x, double y) => Math.Min(x, y);
         static double INumber<double>.Max(double x, double y) => Math.Max(x, y);
+        public static double MaxNative(double x, double y) => x > y ? x : y;
+        public static double MinNative(double x, double y) => x < y ? x : y;
+        public static double ClampNative(double value, double min, double max) =>
+            NumberBounds.ClampNative(value, min, max);
         static double INumber<double>.Clamp(double value, double min, double max) => Math.Clamp(value, min, max);
         static double IAdditionOperators<double, double, double>.operator +(double a, double b) => a + b;
         static double ISubtractionOperators<double, double, double>.operator -(double a, double b) => a - b;
@@ -824,6 +839,10 @@ namespace System
         static bool INumberBase<Half>.IsZero(Half value) => value == Zero;
         static Half IAdditiveIdentity<Half, Half>.AdditiveIdentity => Zero;
         static Half IMultiplicativeIdentity<Half, Half>.MultiplicativeIdentity => One;
+        public static Half MaxNative(Half x, Half y) => x > y ? x : y;
+        public static Half MinNative(Half x, Half y) => x < y ? x : y;
+        public static Half ClampNative(Half value, Half min, Half max) =>
+            NumberBounds.ClampNative(value, min, max);
         static Half INumber<Half>.Clamp(Half value, Half min, Half max) =>
             min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
     }

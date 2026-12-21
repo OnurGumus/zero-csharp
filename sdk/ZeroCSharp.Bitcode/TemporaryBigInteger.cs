@@ -43,7 +43,7 @@ static partial class TemporaryCheck
         return call.Parameters.All(p => CollectionScalar(p.ParameterType) || IsBigInteger(p.ParameterType)) &&
             (call.Name.StartsWith("op_", StringComparison.Ordinal) || call.Name is
                 "get_Zero" or "get_One" or "get_MinusOne" or "Abs" or "Negate" or "Compare" or
-                "Min" or "Max" or "MinMagnitude" or "MaxMagnitude" or "Clamp" or "Add" or
+                "CopySign" or "IsNegative" or "Min" or "Max" or "MinMagnitude" or "MaxMagnitude" or "Clamp" or "Add" or
                 "Subtract" or "Multiply" or "Divide" or "Remainder" or "Pow" or "Log2" or
                 "PopCount" or "LeadingZeroCount" or "TrailingZeroCount" or "RotateLeft" or
                 "RotateRight" or "IsPow2" or "IsPositive" or "IsInteger" or "IsEvenInteger" or "IsOddInteger");

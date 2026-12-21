@@ -426,6 +426,20 @@ for (int i = 0; i < iterations * 10; i++)
         n, BitConverter.DoubleToUInt64Bits, BitConverter.UInt64BitsToDouble);
 }
 
+static T ClampNative<T>(T value, T min, T max) where T : INumber<T> =>
+    T.ClampNative(value, min, max);
+
+var limit = BigInteger.One << 130;
+foreach (var value in new[] { -limit - 1, -limit, BigInteger.Zero, limit, limit + 1 })
+    Check(ZeroTest.NumberBounds.ClampNative(value, -limit, limit) == ClampNative(value, -limit, limit),
+        "native clamp");
+try
+{
+    ZeroTest.NumberBounds.ClampNative(BigInteger.Zero, limit, -limit);
+    throw new Exception("native clamp accepted reversed bounds");
+}
+catch (ArgumentException) { checks++; }
+
 void CheckBinary<T>(T value, ZeroInt zero) where T : IBinaryInteger<T>
 {
     Check(T.PopCount(value).ToString() == ZeroInt.PopCount(zero).ToString(), $"popcount {value}");
@@ -681,6 +695,8 @@ for (int i = 0; i < iterations; i++)
     var x = ZeroInt.Parse(a.ToString());
     var y = ZeroInt.Parse(b.ToString());
     CheckFormat(a, x, formats[i % formats.Length]);
+    Check(ZeroInt.IsNegative(x) == BigInteger.IsNegative(a), "big sign");
+    Check(ZeroInt.CopySign(x, y).ToString() == BigInteger.CopySign(a, b).ToString(), "big copy sign");
     Check(ZeroInt.MinMagnitude(x, y).ToString() == BigInteger.MinMagnitude(a, b).ToString(), "big min magnitude");
     Check(ZeroInt.MaxMagnitude(x, y).ToString() == BigInteger.MaxMagnitude(a, b).ToString(), "big max magnitude");
     CheckInput(bytes);

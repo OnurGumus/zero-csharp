@@ -51,6 +51,7 @@ static class Program
         var m = n * new BigInteger(factor) + 1;
         return m > n && m.IsEven && (int)(m % 10) == 0 &&
             BigInteger.Pow(2, 100) == (BigInteger.One << 100) &&
+            BigInteger.IsNegative(BigInteger.CopySign(m, -n)) &&
             m.ToByteArray().Length > 8 && m.Sign == 1;
     }
 
@@ -73,7 +74,7 @@ static class Program
     static BigInteger Leak(BigInteger a)
     {
         using var round = Temporary.Open();
-        return -a;
+        return BigInteger.CopySign(-a, a);
     }
 #elif BIGINT_TEXT
     static string saved;

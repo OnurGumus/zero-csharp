@@ -21,6 +21,17 @@ public static class Program
             T.Log10(T.CreateChecked(10000000000L)) == T.CreateChecked(10);
     }
 
+    static bool SignedRange<T>(T high) where T : INumber<T>
+    {
+        T low = T.CopySign(high, -T.One);
+        return T.IsNegative(low) && low == -high &&
+            T.CopySign(low, T.Zero) == high && T.CopySign(T.Zero, low) == T.Zero &&
+            T.MinNative(high, low) == low && T.MaxNative(low, high) == high &&
+            T.ClampNative(low - T.One, low, high) == low &&
+            T.ClampNative(T.One, low, high) == T.One &&
+            T.ClampNative(high + T.One, low, high) == high;
+    }
+
     public static int Main()
     {
         var n = BigInteger.Parse("123456789012345678901234567890");
@@ -30,17 +41,19 @@ public static class Program
         if (q * 1234567 + r != -n || n * n / n != n || (n - n).Sign != 0) return 3;
         if (BigInteger.Pow(2, 130).ToString() != "1361129467683753853853498429727072845824") return 4;
         if ((long)new BigInteger(long.MinValue) != long.MinValue || BigInteger.TryParse("1x", out _)) return 5;
-        // The SDK cannot yet check BigInteger operators in Temporary.Open().
         // SAFETY: n predates the arena. Only a boolean leaves each round.
         var scratch = Arena.Create();
         nuint before = scratch.Used;
         bool valid = true;
         for (int i = 1; i <= 20; i++)
         {
-            Arena.ObjectScope round;
-            unsafe { round = scratch.OpenObjectScope(); }
-            using (round)
-                valid &= (n * i - i) / i == n - 1;
+            unsafe
+            {
+                using var round = Temporary.Open(scratch);
+                var product = n * i;
+                valid &= (product - i) / i == n - 1 &&
+                    BigInteger.IsNegative(BigInteger.CopySign(product, -n));
+            }
             valid &= scratch.Used == before;
         }
         unsafe { scratch.Destroy(); } // SAFETY: all rounds have closed.
@@ -89,6 +102,8 @@ public static class Program
             BigInteger.RotateRight(BigInteger.One, 1) != 2147483648L ||
             BigInteger.RotateLeft(-4294967295L, 1) != -8589934589L ||
             BigInteger.TrailingZeroCount(BigInteger.One << 65) != 65) return 19;
+        if (!SignedRange(high) || BigInteger.CopySign(-n, 0) != n ||
+            BigInteger.IsNegative(BigInteger.CopySign(0, -n))) return 20;
         Console.WriteLine("PASS large integers");
         return 0;
     }

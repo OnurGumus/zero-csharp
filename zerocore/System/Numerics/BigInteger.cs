@@ -7,7 +7,9 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
 {
     static int INumberBase<BigInteger>.Radix => 2;
     static bool INumberBase<BigInteger>.IsZero(BigInteger value) => value.IsZero;
-    static bool INumberBase<BigInteger>.IsNegative(BigInteger value) => value.Sign < 0;
+    public static bool IsNegative(BigInteger value) => value.Sign < 0;
+    public static BigInteger CopySign(BigInteger value, BigInteger sign) =>
+        IsNegative(value) == IsNegative(sign) ? value : -value;
     static BigInteger IAdditiveIdentity<BigInteger, BigInteger>.AdditiveIdentity => Zero;
     static BigInteger IMultiplicativeIdentity<BigInteger, BigInteger>.MultiplicativeIdentity => One;
     public static BigInteger Min(BigInteger left, BigInteger right) => left <= right ? left : right;

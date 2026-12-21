@@ -43,6 +43,7 @@ let checkNumbers (factor: int) =
     let m = n * bigint factor + 1I
     m > n && m.IsEven && int (m % 10I) = 0 &&
         pown 2I 100 = (1I <<< 100) &&
+        bigint.IsNegative(bigint.CopySign(m, -n)) &&
         m.ToByteArray().Length > 8 && m.Sign = 1
 
 #if BIGINT_LEAK
@@ -59,7 +60,7 @@ let leak (output: bigint[]) =
 #if BIGINT_RETURN
 let leak (a: bigint) =
     use round = Temporary.Open()
-    -a
+    bigint.CopySign(-a, a)
 #endif
 #if BIGINT_TEXT
 let mutable saved = ""

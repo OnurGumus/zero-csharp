@@ -2,6 +2,9 @@ namespace System.Numerics;
 
 internal static class NumberBounds
 {
+    internal static T ClampNative<T>(T value, T min, T max) where T : INumber<T> =>
+        min > max ? throw new ArgumentException() : T.MinNative(T.MaxNative(value, min), max);
+
     // Compare negative magnitudes so that MinValue is representable.
     internal static bool PreferSigned(long x, long y, bool max)
     {
