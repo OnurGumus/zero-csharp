@@ -268,6 +268,33 @@ static class BclSpecs
             && left - right >= -1 && left - right <= 1;
     }
 
+    // A split descends into one child. Index counts items to keep on
+    // the left, so both endpoints are legal even for an empty child.
+    [Prove, NoAlloc]
+    static bool ImmutableListSplit(int left, int right, int index)
+    {
+        Prove.Assume(left >= 0 && right >= 0 && right < int.MaxValue - left);
+        int count = left + 1 + right;
+        Prove.Assume(index >= 0 && index <= count);
+        if (index <= left)
+            return index <= left && (left - index) + 1 + right == count - index;
+        int child = index - left - 1;
+        return child >= 0 && child <= right && left + 1 + child == index
+            && right - child == count - index;
+    }
+
+    // In a queue the back stack is newest first. When the last front
+    // element is removed, reversing it moves each remaining item up one.
+    [Prove, NoAlloc]
+    static bool ImmutableQueueOrder(int back, int position)
+    {
+        Prove.Assume(back > 0 && position >= 0 && position < back);
+        int oldIndex = back - position;
+        int newIndex = back - 1 - position;
+        return newIndex >= 0 && newIndex < back && oldIndex - 1 == newIndex
+            && back - 1 - newIndex == position;
+    }
+
     [Prove, NoAlloc]
     static bool ImmutableSplice(int length, int index, int removed, int added)
     {

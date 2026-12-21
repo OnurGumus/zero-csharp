@@ -82,6 +82,92 @@ internal sealed class ImmutableTree<K, V>
         }
     }
 
+    // List operations use in-order position alone. Build a balanced
+    // range in one pass without allocating intermediate versions.
+    internal static ImmutableTree<K, V>? FromSpan(ReadOnlySpan<K> items)
+    {
+        if (items.Length == 0) return null;
+        int mid = items.Length / 2;
+        return new(items[mid], default!, 0, FromSpan(items.Slice(0, mid)), FromSpan(items.Slice(mid + 1)));
+    }
+
+    // Unlike Balance, Join accepts subtrees of arbitrary relative height.
+    // Descend the taller side until the pivot fits, then rebalance on return.
+    private ImmutableTree<K, V> Join(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right)
+    {
+        if (Height(left) > Height(right) + 1)
+            return left!.Balance(left._left, Join(left._right, right));
+        if (Height(right) > Height(left) + 1)
+            return right!.Balance(Join(left, right._left), right._right);
+        return With(left, right);
+    }
+
+    internal static ImmutableTree<K, V>? Concat(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right)
+    {
+        if (left == null) return right;
+        if (right == null) return left;
+        return right.At(0).Join(left, right.Remove(0));
+    }
+
+    internal static void Split(ImmutableTree<K, V>? node, int index,
+        out ImmutableTree<K, V>? prefix, out ImmutableTree<K, V>? suffix)
+    {
+        if (index == 0) { prefix = null; suffix = node; return; }
+        if (index == node!.Count) { prefix = node; suffix = null; return; }
+        int left = Size(node._left);
+        if (index <= left)
+        {
+            Split(node._left, index, out prefix, out var rest);
+            suffix = node.Join(rest, node._right);
+        }
+        else
+        {
+            Split(node._right, index - left - 1, out var first, out suffix);
+            prefix = node.Join(node._left, first);
+        }
+    }
+
+    internal ImmutableTree<K, V> Reverse() =>
+        Count == 1 ? this : With(_right?.Reverse(), _left?.Reverse());
+
+    internal int Search(int start, int end, K item, IComparer<K> comparer)
+    {
+        var node = this;
+        int offset = 0;
+        while (node != null && start < end)
+        {
+            int rank = offset + Size(node._left);
+            if (rank < start)
+            {
+                offset = rank + 1;
+                node = node._right;
+                continue;
+            }
+            if (rank >= end) { node = node._left; continue; }
+            int order = comparer.Compare(item, node.Key);
+            if (order == 0) return rank;
+            if (order < 0)
+            {
+                end = rank;
+                node = node._left;
+            }
+            else
+            {
+                start = offset = rank + 1;
+                node = node._right;
+            }
+        }
+        return ~start;
+    }
+
+    internal void CopyKeys(K[] array, int index)
+    {
+        _left?.CopyKeys(array, index);
+        int current = index + Size(_left);
+        array[current] = Key;
+        _right?.CopyKeys(array, current + 1);
+    }
+
     private ImmutableTree<K, V> With(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right) =>
         new(Key, Value, Hash, left, right);
 

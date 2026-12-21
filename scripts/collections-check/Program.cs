@@ -47,8 +47,112 @@ static class Program
         Frozen(iterations);
         Immutable(iterations, EqualityComparer<int>.Default);
         Immutable(iterations, new FewHashes());
+        Sequences(iterations);
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void Sequences(int iterations)
+    {
+        var list = System.Collections.Immutable.ImmutableList<int>.Empty;
+        var actual = ZeroCollections.ImmutableList<int>.Empty;
+        var queue = System.Collections.Immutable.ImmutableQueue<int>.Empty;
+        var waiting = ZeroCollections.ImmutableQueue<int>.Empty;
+        var stack = System.Collections.Immutable.ImmutableStack<int>.Empty;
+        var history = ZeroCollections.ImmutableStack<int>.Empty;
+        var saved = (list, actual, queue, waiting, stack, history);
+
+        static bool Same(IEnumerable<int> expected, IEnumerable<int> observed) =>
+            System.Linq.Enumerable.SequenceEqual(expected, observed);
+
+        for (int i = 0; i < iterations; i++)
+        {
+            if (i % 37 == 0) saved = (list, actual, queue, waiting, stack, history);
+            if (i % 37 == 34) (list, actual, queue, waiting, stack, history) = saved;
+            int key = s_random.Next(-12, 13);
+            int index = s_random.Next(list.Count + 1);
+            int count = s_random.Next(list.Count - index + 1);
+            int op = s_random.Next(10);
+            switch (op)
+            {
+                case 0:
+                    list = list.Insert(index, key);
+                    actual = actual.Insert(index, key);
+                    break;
+                case 1:
+                    list = list.RemoveRange(index, count);
+                    actual = actual.RemoveRange(index, count);
+                    break;
+                case 2:
+                    list = list.Reverse(index, count);
+                    actual = actual.Reverse(index, count);
+                    break;
+                case 3:
+                    list = list.Sort(index, count, null);
+                    actual = actual.Sort(index, count, null);
+                    break;
+                case 4:
+                    list = list.InsertRange(index, saved.list.GetRange(0, Math.Min(9, saved.list.Count)));
+                    actual = actual.InsertRange(index, saved.actual.GetRange(0, Math.Min(9, saved.actual.Count)));
+                    break;
+                case 5:
+                    list = list.RemoveAll(x => x == key);
+                    actual = actual.RemoveAll(x => x == key);
+                    break;
+                case 6 when count > 0:
+                    list = list.SetItem(index, key);
+                    actual = actual.SetItem(index, key);
+                    break;
+                case 7:
+                    var edits = actual.ToBuilder();
+                    edits.InsertRange(index, saved.actual.GetRange(0, Math.Min(4, saved.actual.Count)));
+                    actual = edits.ToImmutable();
+                    edits.Clear();
+                    list = list.InsertRange(index, saved.list.GetRange(0, Math.Min(4, saved.list.Count)));
+                    break;
+                default:
+                    int[] more = { key, 0, key, -key };
+                    list = list.AddRange(more);
+                    actual = actual.AddRange(more);
+                    break;
+            }
+            if (list.Count > 256)
+            {
+                list = list.GetRange(31, 80);
+                actual = actual.GetRange(31, 80);
+            }
+
+            bool ok = true;
+            if (queue.IsEmpty || s_random.Next(2) == 0)
+            {
+                queue = queue.Enqueue(key);
+                waiting = waiting.Enqueue(key);
+                stack = stack.Push(key);
+                history = history.Push(key);
+            }
+            else
+            {
+                queue = queue.Dequeue(out int a);
+                waiting = waiting.Dequeue(out int b);
+                stack = stack.Pop(out int c);
+                history = history.Pop(out int d);
+                ok = a == b && c == d;
+            }
+            // Equal keys may have different valid hits in the sorted range.
+            var sorted = actual.Sort();
+            int hit = sorted.BinarySearch(key);
+            int expected = list.Sort().BinarySearch(key);
+            ok &= expected < 0 ? hit == expected : hit >= 0 && sorted[hit] == key;
+            s_checks++;
+            if (!ok || list.Count != actual.Count || list.IndexOf(key) != actual.IndexOf(key) ||
+                !Same(list, actual) || !Same(stack, history) || !Same(queue, waiting) ||
+                !Same(saved.list, saved.actual) || !Same(saved.stack, saved.history) ||
+                !Same(saved.queue, saved.waiting))
+            {
+                Fail($"Immutable sequences at step {i}, op {op}, key {key}, index {index}, count {count}");
+                return;
+            }
+        }
     }
 
     sealed class FewHashes : IEqualityComparer<int>

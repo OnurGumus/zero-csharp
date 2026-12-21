@@ -48,6 +48,22 @@ The same idea works for a set of available dishes with
 To group several edits, call `ToBuilder()`, edit the builder and call
 `ToImmutable()` to take a snapshot. Later edits leave the snapshot alone.
 
+For a ticket that changes often, an `ImmutableList<string>` lets you
+insert a dish at any position and keep the old ticket for comparison.
+The old and new lists share the branches of the tree that didn't change.
+
+Two more types in the same namespace help when the order matters.
+Suppose tickets 1, 2 and 3 arrive in that order.
+
+| What you want | Operation | What you get |
+|---|---|---|
+| Serve the oldest ticket | `waiting.Dequeue(out int first)` on an `ImmutableQueue<int>` | `first` is 1. The returned queue starts with 2. |
+| Undo the most recent entry | `history.Pop(out int last)` on an `ImmutableStack<int>` | `last` is 3. The returned stack starts with 2. |
+
+Save the returned collection to continue from that point. Calling
+`waiting.Peek()` on the original queue still gives 1. Check `IsEmpty`
+before removing an item. Both operations throw on an empty collection.
+
 An array edit copies the entries. Dictionaries and sets share unchanged
 branches with earlier versions. In zero mode, dropping a variable doesn't
 free its storage. If all menus expire at closing time, make them in one

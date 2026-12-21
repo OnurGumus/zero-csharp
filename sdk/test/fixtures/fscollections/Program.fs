@@ -366,3 +366,19 @@ let checkImmutable () =
         dishes.Count = 1 && both.Contains("Tea")
 
 printfn "Immutable collections %b" (checkImmutable ())
+
+let checkSequences () =
+    let inputs = [| 1; 2; 3 |]
+    let original = ImmutableList.CreateRange<int>(inputs)
+    let edited = original.Insert(1, 4).RemoveAt(2)
+    let queue = ImmutableQueue.CreateRange<int>(inputs).Enqueue(4)
+    let stack = ImmutableStack.CreateRange<int>(inputs).Push(4)
+    let mutable first = 0
+    let mutable last = 0
+    let waiting = queue.Dequeue(&first)
+    let previous = stack.Pop(&last)
+    original.[1] = 2 && edited.[1] = 4 &&
+        first = 1 && waiting.Peek() = 2 && queue.Peek() = 1 &&
+        last = 4 && previous.Peek() = 3 && stack.Peek() = 4
+
+printfn "Immutable sequences %b" (checkSequences ())

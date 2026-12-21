@@ -186,6 +186,7 @@ ALL_SAMPLES=(
     AlternateLookups
     FrozenCollections
     ImmutableCollections
+    ImmutableSequences
     Fibers
     Timers
     Tasks
@@ -308,6 +309,7 @@ DOS_SAMPLES=(
     AlternateLookups
     FrozenCollections
     ImmutableCollections
+    ImmutableSequences
     Records
     Equality
     Shapes
@@ -500,6 +502,7 @@ ARM_SAMPLES=(
     AlternateLookups
     FrozenCollections
     ImmutableCollections
+    ImmutableSequences
     Fibers
     Timers
     Tasks
