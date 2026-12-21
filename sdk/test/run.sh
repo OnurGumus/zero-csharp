@@ -4010,6 +4010,12 @@ test_fsharp_enum_events() {
             fail "$name" ".NET comparison failed"; return
         fi
     fi
+    # Nothing here calls ToString: the box is the only sign that names are needed.
+    printf '%s\n' 'type Job = | Paint = 1' '[<EntryPoint>]' 'let main _ =' \
+        '    System.Console.WriteLine("{0}", Job.Paint)' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-format build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a boxed enum printed its number"; return
+    fi
     pass "$name"
 }
 test_large_integers() { bcl_sample LargeIntegers "BigInteger arithmetic and arena rounds"; }

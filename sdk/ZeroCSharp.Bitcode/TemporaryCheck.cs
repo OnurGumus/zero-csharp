@@ -48,7 +48,7 @@ static partial class TemporaryCheck
         if (File.Exists(output)) File.Delete(output);
         var calls = module.GetMemberReferences().OfType<MethodReference>();
         bool inspectLoops = controlFile != null && calls.Any(IsRequest);
-        bool registrations = output != null && calls.Any(FSharpInvocations.Needed);
+        bool registrations = output != null && FSharpInvocations.Needed(module);
         if (!registrations && !inspectLoops && !calls.Any(NeedsCheck))
             return 0;
         if (File.Exists(Path.ChangeExtension(file, ".pdb")))

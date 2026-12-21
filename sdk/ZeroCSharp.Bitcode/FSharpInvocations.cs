@@ -23,8 +23,13 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         _ => true
     };
 
-    internal static bool Needed(MethodReference call) => Multicast(call) ||
-        call.DeclaringType.FullName == EnumType || call.Name == "ToString";
+    // String.Format("{0}", access) has only the box to show for itself.
+    internal static bool Needed(ModuleDefinition module) =>
+        module.GetMemberReferences().OfType<MethodReference>().Any(call => Multicast(call) ||
+            call.DeclaringType.FullName == EnumType || call.Name == "ToString") ||
+        module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
+            .Any(op => op.OpCode.Code == Code.Box && op.Operand is TypeReference { IsPrimitive: false } t &&
+                t is not (GenericParameter or TypeSpecification) && t.Resolve() is { IsEnum: true });
 
     public static bool Add(ModuleDefinition module, string corePath)
     {
