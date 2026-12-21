@@ -523,6 +523,8 @@ static partial class Program
         await Streaming();
         await KeepAlive(false);
         await KeepAlive(true);
+        await IdleConnections();
+        await RequestAborts();
         Console.WriteLine("C# server passed");
     }
 

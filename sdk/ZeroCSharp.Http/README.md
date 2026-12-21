@@ -21,6 +21,23 @@ including chunked responses. For buffered responses the limit applies to
 the combined payload of all chunks. The client discards trailers. There
 is no automatic redirection or decompression.
 
+Pass a cancellation token to `Send`, `SendAsync` or the async convenience methods.
+On native targets, `Timeout` (100 seconds by default) covers the entire send,
+including the DNS wait, TCP connection, TLS handshake and buffered response.
+Cancellation or timeout ends that exchange and closes its socket. With
+`ResponseHeadersRead` or `GetStreamAsync` the send ends at the headers.
+Pass a token to each `ReadAsync` to cancel subsequent body reads.
+
+On a WebAssembly page, an already canceled token skips Fetch. While Fetch
+has suspended the module, only the browser timeout can interrupt the request.
+
+Checked temporary scopes support buffered `Get`, `GetString` and
+`GetByteArray`. Keep the client outside the scope. Read the status or
+body length inside it. In a `Temporary.AsyncHandler`, use a static
+read-only client and directly await the corresponding async call
+(`let!` in F#). The checker rejects detached requests and streaming
+overloads. The client owns pooled connections across rounds.
+
 Reuse a client for requests to the same server. Its handler retains up to
 four idle connections across all origins. Each connection owns its buffers
 and TLS state, so individual request scopes can end between sends. Dispose

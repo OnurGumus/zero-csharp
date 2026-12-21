@@ -126,9 +126,12 @@ internal static class Http11
         readonly int _timeout;
         internal readonly NetworkStream Stream;
         internal readonly StreamReaderPipe Input;
-        internal bool ReadingHeaders, Stopping;
+        internal bool ReadingHeaders, Stopping, DisableReuse;
+        internal long IdleSince = -1;
         internal IWebSocketUpgrade Upgrade;
         internal Action CancelStream;
+        internal HttpContext Observed;
+        public void Disconnected() => Observed?.Disconnected();
         internal int Timeout => _timeout;
 
         internal void Stop()
@@ -136,7 +139,12 @@ internal static class Http11
             Stopping = true;
             if (ReadingHeaders) Stream.Socket.Close();
             else if (Upgrade != null) Upgrade.Stop();
-            else CancelStream?.Invoke();
+            else
+            {
+                CancelStream?.Invoke();
+                if (Observed?.Request.Body is RequestBody { Finished: false }) Stream.Socket.Close();
+            }
+            Disconnected();
         }
 
         internal Connection(NetworkStream stream, int timeout)
@@ -156,7 +164,7 @@ internal static class Http11
         }
 
         public void BeginRequest() => _started = Clock.Monotonic;
-        public int Remaining() => RequestLimits.RemainingMilliseconds(
+        public int Remaining() => HttpTimeout.RemainingMilliseconds(
             _timeout, (Clock.Monotonic - _started) / 1_000_000);
 
         public override int Read(Span<byte> buffer)
@@ -165,6 +173,7 @@ internal static class Http11
             if (remaining == 0) throw new BadRequest(408);
             Stream.ReadTimeout = remaining;
             int n = Stream.Read(buffer);
+            if (n == 0) Disconnected();
             if (n != 0 && Remaining() == 0) throw new BadRequest(408);
             return n;
         }
@@ -189,7 +198,12 @@ internal static class Http11
 
         internal byte[] ReadRemaining()
         {
-            if (chunks != null) return chunks.ReadChunks();
+            if (chunks != null)
+            {
+                var result = chunks.ReadChunks();
+                connection.Observed?.ObserveDisconnect();
+                return result;
+            }
             // ContentLength describes the original upload. Body may have
             // already delivered part or all of it to the handler.
             var bytes = new byte[_remaining];
@@ -199,7 +213,12 @@ internal static class Http11
 
         public override int Read(Span<byte> destination)
         {
-            if (chunks != null) return chunks.ReadChunk(destination);
+            if (chunks != null)
+            {
+                int count = chunks.ReadChunk(destination);
+                if (chunks.Finished) connection.Observed?.ObserveDisconnect();
+                return count;
+            }
             if (_remaining == 0 || destination.IsEmpty) return 0;
             var input = connection.Input;
             var data = input.ReadAsync().Result.Buffer;
@@ -211,6 +230,7 @@ internal static class Http11
             body.CopyTo(destination);
             input.AdvanceTo(body.End);
             _remaining -= take;
+            if (_remaining == 0) connection.Observed?.ObserveDisconnect();
             return take;
         }
     }
@@ -351,6 +371,7 @@ internal static class Http11
         byte[] body = result.Content ?? throw new InvalidOperationException("Invalid HTTP response.");
         if (WriteHeaders(stream, context, result.StatusCode, result.ContentType, body.Length))
             stream.Write(body);
+        if (stream.Error != SocketError.Success) context?.Disconnected();
     }
 
     // A persistent response needs its own boundary. Fixed replies have
@@ -360,7 +381,7 @@ internal static class Http11
         if (code < 200 || code > 599 || (type != null && !FieldValue(type)))
             throw new InvalidOperationException("Invalid HTTP response.");
         var head = new StringBuilder();
-        bool keep = context?.Request.KeepAlive == true;
+        bool keep = context?.Request.KeepAlive == true && !context.Response.Connection.DisableReuse;
         head.Append("HTTP/1.1 ").Append(code).Append(' ').Append(Reason(code))
             .Append(keep ? "\r\nConnection: keep-alive\r\n" : "\r\nConnection: close\r\n");
         if (context != null) AppendFields(head, context.Response, false);

@@ -4333,6 +4333,44 @@ test_temporary_docs() {
     pass "$name"
 }
 
+test_temporary_http() {
+    local name="temporary HTTP requests" project dir opt case expect cases
+    can_build "$name" || return
+    for project in cstemporaryhttp fstemporaryhttp; do
+        dir=$(fixture "$project")
+        for opt in true false; do
+            if ! run_in "$dir" "$project-$opt" build --no-incremental -p:Optimize=$opt \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$project build with Optimize=$opt"; return
+            fi
+            LOG=$WORK/$project-$opt.out
+            if ! run_limited 30 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$project")" ||
+               ! grep -q "temporary HTTP passed" "$LOG"; then
+                fail "$name" "$project execution with Optimize=$opt"; return
+            fi
+            cases="ESCAPE ASYNC_ESCAPE DETACH"
+            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL"; fi
+            for case in $cases; do
+                case "$case" in
+                    ESCAPE) expect='ZERO035: .*saved' ;;
+                    ASYNC_ESCAPE)
+                        expect='ZERO035: .*static store'
+                        if [ "$project" = fstemporaryhttp ]; then expect='ZERO036: .*set_saved'; fi ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                    STREAM|SYNC_DETACH) expect='ZERO036: .*HttpClient.Get' ;;
+                    POLL|DETACH) expect='ZERO036: .*without a direct await' ;;
+                esac
+                if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
+                    -p:Optimize=$opt -p:DefineConstants="$case" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$project missed $case with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
 test_temporary_async() {
     local name="async temporary lifetimes" project dir opt level guard mode case program
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
@@ -5141,7 +5179,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_docs temporary_async temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_docs temporary_async temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

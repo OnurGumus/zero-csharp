@@ -287,6 +287,7 @@ list alive until the function finishes.
 <a id="measure-reuse-after-warm-up"></a>
 
 The follow-up guide also shows how to [wait for a timer](temporary-async.html#wait-for-a-timer),
+[read a buffered HTTP response](temporary-async.html#read-a-buffered-http-response),
 [wait for child tasks](temporary-async.html#wait-for-every-child),
 [check the caller's loop](temporary-async.html#what-happens-in-the-callers-loop)
 and [measure reuse](temporary-async.html#measure-reuse-after-warm-up).

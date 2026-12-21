@@ -240,7 +240,11 @@ static class Program
         app.MapGet("/feed", () => Results.ServerSentEvents(feed.Reader.ReadAllAsync()));
         var live = Channel.CreateBounded<SseItem<string>>(1);
         app.MapGet("/live", () => Results.ServerSentEvents(live.Reader.ReadAllAsync()));
-        app.MapGet("/idle", () => Results.ServerSentEvents(Channel.CreateBounded<string>(1).Reader.ReadAllAsync()));
+        app.MapGet("/idle", ctx =>
+        {
+            Check(ctx.RequestAborted.CanBeCanceled, "shared disconnect watcher");
+            return Results.ServerSentEvents(Channel.CreateBounded<string>(1).Reader.ReadAllAsync());
+        });
         app.MapGet("/resume", ctx =>
         {
             var source = Channel.CreateBounded<string>(1);

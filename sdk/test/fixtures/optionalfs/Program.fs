@@ -33,6 +33,10 @@ let main (args: string[]) =
     File.Delete("copy.txt") |> ignore
     File.Delete("test.zip") |> ignore
     File.Delete("item.txt") |> ignore
+    use http = new HttpClient()
+    let canceled = System.Threading.CancellationToken(true)
+    if not (http.GetAsync("http://localhost/", canceled).IsCanceled) then
+        failwith "canceled HTTP request"
     if args.Length = 1 then
         let url = args.[0]
         // docs:http

@@ -41,7 +41,8 @@ namespace System.Threading.Tasks
     /// <summary>What .NET throws when a canceled task is awaited. Here, it ends the program.</summary>
     public class TaskCanceledException : OperationCanceledException
     {
-        public TaskCanceledException() : base("A task was canceled.") { }
+        public TaskCanceledException() : this(default(CancellationToken)) { }
+        internal TaskCanceledException(CancellationToken token) : base("A task was canceled.", token) { }
         public TaskCanceledException(string message) : base(message) { }
     }
 }

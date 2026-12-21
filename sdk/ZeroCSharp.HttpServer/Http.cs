@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 namespace Microsoft.AspNetCore.Http;
 
 /// <summary>Request data is valid until the handler returns.</summary>
-public sealed class HttpContext
+public sealed partial class HttpContext
 {
     internal HttpContext(HttpRequest request, Http11.Connection connection)
     {
@@ -211,7 +211,11 @@ public sealed class HttpResponse : IHasCollectionHome
                 if (stream.Error == SocketError.Success) stream.Write(buffer);
                 if (response.Chunked && stream.Error == SocketError.Success) stream.Write("\r\n"u8);
             }
-            if (stream.Error != SocketError.Success) throw new IOException("HTTP response write failed.");
+            if (stream.Error != SocketError.Success)
+            {
+                context.Disconnected();
+                throw new IOException("HTTP response write failed.");
+            }
         }
     }
 }

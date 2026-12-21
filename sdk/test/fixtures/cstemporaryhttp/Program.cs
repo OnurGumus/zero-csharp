@@ -1,0 +1,109 @@
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+
+static class Program
+{
+    static readonly TcpListener Listener = new(IPAddress.Loopback, 0);
+    static readonly string Url = Listen();
+    static readonly HttpClient Client = new(new SocketsHttpHandler { UseCookies = true });
+
+    static string Listen()
+    {
+        Listener.Start();
+        return "http://127.0.0.1:" + ((IPEndPoint)Listener.LocalEndpoint).Port + "/";
+    }
+
+#if ESCAPE || ASYNC_ESCAPE
+    static HttpResponseMessage saved;
+#endif
+
+    static int Status(HttpClient client, string url)
+    {
+#if SYNC_DETACH
+        var token = System.Threading.CancellationToken.None;
+#endif
+#if LATE
+        HttpResponseMessage response;
+        using (var scope = Temporary.Open()) response = client.Get(url);
+        return (int)response.StatusCode;
+#else
+        using var scope = Temporary.Open();
+#if ESCAPE
+        saved = client.Get(url);
+#elif STREAM
+        return (int)client.Get(url, HttpCompletionOption.ResponseHeadersRead).StatusCode;
+#elif SYNC_DETACH
+        _ = client.GetAsync(url, token);
+#endif
+        return (int)client.Get(url).StatusCode;
+#endif
+    }
+
+    static async Task<int> Handle(int id) => await Fetch(id);
+
+    static async Task<int> Fetch(int id)
+    {
+#if DETACH
+        _ = Client.GetAsync(Url);
+#elif POLL
+        if (Client.GetAsync(Url).GetAwaiter().IsCompleted) return 0;
+#elif ASYNC_ESCAPE
+        saved = await Client.GetAsync(Url);
+#endif
+        var response = await Client.GetAsync(Url);
+        var text = await Client.GetStringAsync(Url);
+        var bytes = await Client.GetByteArrayAsync(Url);
+        return (int)response.StatusCode + text.Length + bytes.Length + id;
+    }
+
+    // One accepted socket must serve every round. The first response
+    // creates a cookie slot in the handler's own allocator.
+    static void Serve()
+    {
+        using var peer = Listener.AcceptTcpClient();
+        peer.ReceiveTimeout = 5000;
+        var stream = peer.GetStream();
+        byte[] buffer = new byte[2048];
+        // A failed two-request round, then four complete rounds.
+        for (int i = 0; i < 18; i++)
+        {
+            int used = 0;
+            while (!buffer.AsSpan(0, used).EndsWith("\r\n\r\n"u8))
+            {
+                int n = stream.Read(buffer.AsSpan(used));
+                if (n == 0) throw new Exception("connection was lost");
+                used += n;
+            }
+            if (i > 0 && !Encoding.ASCII.GetString(buffer, 0, used).Contains("Cookie: item=42"))
+                throw new Exception("cookie was lost");
+            if (i == 1)
+                stream.Write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"u8);
+            else
+                stream.Write("HTTP/1.1 200 OK\r\nSet-Cookie: item=42; Path=/\r\nContent-Length: 2\r\n\r\nok"u8);
+        }
+    }
+
+    static async Task Main()
+    {
+        var server = Task.Run(Serve);
+        var handler = new Temporary.AsyncHandler(Handle);
+        var failure = Catch.Run(() => { _ = handler.RunAsync(0).Result; });
+        if (failure is not HttpRequestException || !failure.Message.Contains("404") ||
+            handler.Outstanding != 0 || handler.Completed != 1)
+            throw new Exception("faulted GET round");
+        for (int i = 0; i < 4; i++)
+        {
+            if (Status(Client, Url) != 200 || await handler.RunAsync(i) != 204 + i ||
+                handler.Outstanding != 0 || handler.Completed != i + 2)
+                throw new Exception("GET round");
+        }
+        await server;
+        Client.Dispose();
+        Listener.Stop();
+        Console.WriteLine("C# temporary HTTP passed");
+    }
+}

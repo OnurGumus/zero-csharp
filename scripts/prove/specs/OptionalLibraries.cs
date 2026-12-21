@@ -348,12 +348,24 @@ static class OptionalLibraries
         return checked((ushort)port) == expected;
     }
 
+    // Even a full idle pool must leave room for every permitted request.
+    [Prove, NoAlloc]
+    static bool IdleCapacity(int concurrent, int limit, int idle, int active)
+    {
+        Prove.Assume(concurrent >= 1 && concurrent <= 4096 && limit >= 0 && limit <= 4096);
+        Prove.Assume(idle >= 0 && idle <= limit && active >= 0 && active <= concurrent);
+        int capacity = RequestLimits.ConnectionCapacity(concurrent, limit);
+        int free = checked(capacity - idle - active);
+        return capacity <= 8192 && free >= concurrent - active &&
+            (free == 0) == (idle == limit && active == concurrent);
+    }
+
     [Prove, NoAlloc]
     static bool RequestDeadlineShrinks(int timeout, long first, long next)
     {
         Prove.Assume(timeout > 0 && first >= 0 && next >= first);
-        int before = RequestLimits.RemainingMilliseconds(timeout, first);
-        int after = RequestLimits.RemainingMilliseconds(timeout, next);
+        int before = HttpTimeout.RemainingMilliseconds(timeout, first);
+        int after = HttpTimeout.RemainingMilliseconds(timeout, next);
         return after >= 0 && after <= before && before <= timeout &&
             (after == 0 ? next >= timeout : checked(next + after) == timeout);
     }

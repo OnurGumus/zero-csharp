@@ -521,7 +521,7 @@ namespace System.Threading.Tasks
         public static Task FromCanceled(CancellationToken cancellationToken)
         {
             Task task = new Task();
-            task.Complete(true);
+            task.Fail(new TaskCanceledException(cancellationToken));
             return task;
         }
 
@@ -529,7 +529,7 @@ namespace System.Threading.Tasks
         public static Task<TResult> FromCanceled<TResult>(CancellationToken cancellationToken)
         {
             Task<TResult> task = new Task<TResult>();
-            task.Complete(true);
+            task.Fail(new TaskCanceledException(cancellationToken));
             return task;
         }
 

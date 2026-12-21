@@ -316,7 +316,9 @@ static partial class TemporaryCheck
                     for (int i = inputs.Length - 1; i >= 0; --i) inputs[i] = Pop();
                     string? result;
                     var type = call.DeclaringType.FullName;
-                    if (IsList(call) && call.Name == "get_Count") result = null;
+                    if (BufferedGet(call, false)) result = Fresh();
+                    else if (HttpStatus(call)) result = null;
+                    else if (IsList(call) && call.Name == "get_Count") result = null;
                     else if (IsList(call) && call.Name == "Add" && inputs.Length == 2)
                     {
                         // A receiver reached through a temporary alias

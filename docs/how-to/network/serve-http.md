@@ -538,9 +538,13 @@ chunk framing before reading the next one.
 - If a streaming handler leaves upload bytes on the connection, the server closes it after
   replying.
 
-An idle connection occupies one worker. The deadline for the next request starts when the
-previous response finishes. An idle timeout between requests closes the socket silently.
-`Stop()` wakes idle keep-alive workers.
+An idle connection keeps its worker and releases its active request slot. This lets another
+client run even when `MaxConcurrentRequests` is one. When the idle pool fills, the server
+closes the oldest idle socket to make room. Set `MaxIdleConnections` to zero to disable reuse.
+
+The idle wait times out silently after `IoTimeoutMilliseconds`. Once data arrives, the worker
+waits for an active slot. The deadline for reading headers and the body starts when it gets
+that slot. `Stop()` wakes idle workers and workers waiting for a slot.
 
 <a id="control-lifetime-and-resource-use"></a>
 
@@ -558,12 +562,21 @@ and the workers run cooperatively on one thread: when one waits for its client, 
  whenever one worker waits for its socket, another one runs
 ```
 
-The server starts one worker and grows the pool on demand, up to `MaxConcurrentRequests`.
+The server starts one worker and grows the pool on demand, up to
+`MaxConcurrentRequests + MaxIdleConnections`. Each open event stream or WebSocket
+uses one active request slot until its handler finishes.
 
 ### Handlers that wait
 
-GET and POST handlers can return `Task<IResult>`. Await all work that uses the request before
-returning.
+GET and POST handlers can return `Task<IResult>`. Pass `context.RequestAborted` to a wait
+such as `Task.Delay(5000, context.RequestAborted)` so it can end early if the client
+disconnects or the application calls `Stop()`. Cancellation is cooperative. Await all work
+that uses the request or its token before returning.
+
+Middleware and the handler share one token per request. Reading it starts a disconnect
+watch that saves up to 16 KiB of pipelined input for the next request. If that buffer fills
+or a streaming upload has unread data, the server may have to consume the data before it can
+detect a disconnect. After a WebSocket upgrade, the socket reports aborts through the token.
 
 ### What a request may keep
 
@@ -585,7 +598,8 @@ before starting the listener:
 | Property | Default | Meaning |
 |---|---|---|
 | `StreamRequestBodies` | false | Dispatch after headers and read the body on demand |
-| `MaxConcurrentRequests` | 4 | Maximum workers, from 1 to 4096 |
+| `MaxConcurrentRequests` | 4 | Active requests, from 1 to 4096 |
+| `MaxIdleConnections` | 16 | Idle keep-alive connections, from 0 to 4096 |
 | `MaxRequestBodySize` | 1 MiB | Maximum decoded body size in bytes, from 0 to 16 MiB |
 | `IoTimeoutMilliseconds` | 15000 | One deadline for headers and body together, then a timeout per response write |
 

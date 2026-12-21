@@ -168,6 +168,7 @@ static partial class TemporaryCheck
         {
             switch (op.OpCode.Code)
             {
+                case Code.Ldlen or Code.Conv_I4 when !loop:
                 case Code.Nop or Code.Tail or Code.Ret or Code.Leave or Code.Leave_S or Code.Throw:
                 case Code.Dup or Code.Pop or Code.Ldstr or Code.Ldnull or Code.Switch:
                 case >= Code.Ldarg_0 and <= Code.Stloc_S:
@@ -188,7 +189,7 @@ static partial class TemporaryCheck
                     continue;
                 case Code.Initobj when op.Operand is TypeReference t && t.Scope.Name == "BflatLib":
                     continue;
-                case Code.Ldsfld when Gate(op) || loop && StaticHandler(op):
+                case Code.Ldsfld when Gate(op) || (loop ? StaticHandler(op) : HttpInput(op)):
                     continue;
                 // Optimized fsc shares noncapturing continuations. Inspect
                 // the singleton's constructor and Invoke just like newobj.
@@ -210,9 +211,17 @@ static partial class TemporaryCheck
                     // fsc reads module-level gates and handlers through getters.
                     if (call is MethodDefinition { IsGetter: true, IsStatic: true, HasBody: true } getter &&
                         getter.Body.Instructions is [var load, var ret] &&
-                        (Gate(load) || loop && StaticHandler(load)) && ret.OpCode.Code == Code.Ret)
+                        (Gate(load) || (loop ? StaticHandler(load) : HttpInput(load))) && ret.OpCode.Code == Code.Ret)
                         continue;
                     if (loop && LoopCall(call)) continue;
+                    if (!loop && HttpStatus(call)) continue;
+                    if (!loop && BufferedGet(call, true))
+                    {
+                        if (!DirectAwait(step, op, builder))
+                            throw Unknown(step, op, "an HTTP request without a direct await or let!");
+                        continue;
+                    }
+                    if (!loop && IsString(call) && call.Name == "get_Length") continue;
                     if (helpers != null && op.OpCode.Code == Code.Call && call is MethodDefinition local &&
                         IsAsyncHelper(local))
                     {
