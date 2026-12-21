@@ -268,6 +268,29 @@ static class BclSpecs
             && left - right >= -1 && left - right <= 1;
     }
 
+    [Prove, NoAlloc]
+    static bool SortedReverseRank(int count, int position)
+    {
+        Prove.Assume(position >= 0 && position < count);
+        int rank = CollectionBounds.ReverseRank(count, position);
+        return rank >= 0 && rank < count && rank + position == count - 1
+            && CollectionBounds.ReverseRank(count, rank) == position;
+    }
+
+    // A search compares at the current node's in-order position. Either
+    // branch shortens the interval and preserves a legal insertion rank.
+    [Prove, NoAlloc]
+    static bool SortedSearchStep(int count, int start, int end, int rank, int order)
+    {
+        Prove.Assume(0 <= start && start <= rank && rank < end && end <= count);
+        if (order == 0) return rank >= 0 && rank < count;
+        int nextStart = order > 0 ? rank + 1 : start;
+        int nextEnd = order < 0 ? rank : end;
+        return nextStart >= start && nextStart <= nextEnd && nextEnd <= end
+            && nextEnd - nextStart < end - start
+            && ~nextStart < 0 && ~~nextStart == nextStart;
+    }
+
     // A split descends into one child. Index counts items to keep on
     // the left, so both endpoints are legal even for an empty child.
     [Prove, NoAlloc]

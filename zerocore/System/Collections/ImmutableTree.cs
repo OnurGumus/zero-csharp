@@ -130,6 +130,36 @@ internal sealed class ImmutableTree<K, V>
     internal ImmutableTree<K, V> Reverse() =>
         Count == 1 ? this : With(_right?.Reverse(), _left?.Reverse());
 
+    // A value-type cursor holds the snapshot root and its current rank.
+    // No stack allocation or mutable links are needed on shared nodes.
+    internal struct Cursor
+    {
+        private readonly ImmutableTree<K, V>? _root;
+        private readonly bool _reverse;
+        private int _index;
+
+        internal Cursor(ImmutableTree<K, V>? root, bool reverse = false)
+        {
+            _root = root;
+            _reverse = reverse;
+            _index = -1;
+        }
+        internal ImmutableTree<K, V> Current
+        {
+            get
+            {
+                if (_root == null || (uint)_index >= (uint)_root.Count) throw new InvalidOperationException();
+                return _root.At(_reverse ? CollectionBounds.ReverseRank(_root.Count, _index) : _index);
+            }
+        }
+        internal bool MoveNext()
+        {
+            if (_root == null) return false;
+            if (_index < _root.Count) _index++;
+            return _index < _root.Count;
+        }
+    }
+
     internal int Search(int start, int end, K item, IComparer<K> comparer)
     {
         var node = this;

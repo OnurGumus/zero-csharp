@@ -9,6 +9,8 @@ internal static class CollectionBounds
     internal static int OffsetRank(int offset, int rank) =>
         rank < 0 ? rank - offset : rank + offset;
 
+    internal static int ReverseRank(int count, int position) => count - 1 - position;
+
     // Keep at least one empty slot so a failed linear probe terminates.
     internal static int FrozenSize(int capacity) => capacity == 0 ? 0 :
         capacity > (int.MaxValue - 1) / 3 * 2 ? int.MaxValue : capacity + capacity / 2 + 1;

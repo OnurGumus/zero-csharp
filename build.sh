@@ -187,6 +187,7 @@ ALL_SAMPLES=(
     FrozenCollections
     ImmutableCollections
     ImmutableSequences
+    ImmutableSortedCollections
     Fibers
     Timers
     Tasks
@@ -310,6 +311,7 @@ DOS_SAMPLES=(
     FrozenCollections
     ImmutableCollections
     ImmutableSequences
+    ImmutableSortedCollections
     Records
     Equality
     Shapes
@@ -503,6 +505,7 @@ ARM_SAMPLES=(
     FrozenCollections
     ImmutableCollections
     ImmutableSequences
+    ImmutableSortedCollections
     Fibers
     Timers
     Tasks

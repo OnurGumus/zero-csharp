@@ -64,6 +64,19 @@ Save the returned collection to continue from that point. Calling
 `waiting.Peek()` on the original queue still gives 1. Check `IsEmpty`
 before removing an item. Both operations throw on an empty collection.
 
+If the café prints each menu in alphabetical order, use
+`ImmutableSortedDictionary<string, int>`. Pass
+`StringComparer.OrdinalIgnoreCase` to treat “Tea” and “tea” as one key.
+The key comparer controls both the order and which keys count as equal.
+A separate value comparer tells the dictionary whether a price changed.
+
+For a list of distinct ticket numbers in order, use `ImmutableSortedSet<int>`.
+Suppose tickets 1, 3 and 7 are waiting. Then `tickets.Min` is 1,
+`tickets.Max` is 7 and `tickets[1]` is 3. A call to `tickets.IndexOf(4)`
+returns −3. The negative result means 4 is missing. Its bitwise complement,
+2, is the position where 4 would go. Both sorted collections return a new
+version when you add an entry.
+
 An array edit copies the entries. Dictionaries and sets share unchanged
 branches with earlier versions. In zero mode, dropping a variable doesn't
 free its storage. If all menus expire at closing time, make them in one

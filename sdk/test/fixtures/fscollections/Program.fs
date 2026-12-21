@@ -382,3 +382,21 @@ let checkSequences () =
         last = 4 && previous.Peek() = 3 && stack.Peek() = 4
 
 printfn "Immutable sequences %b" (checkSequences ())
+
+let checkSorted () =
+    let tickets = ImmutableSortedSet.CreateRange<int>([| 7; 1; 3; 3 |])
+    let edits = tickets.ToBuilder()
+    edits.Add(4) |> ignore
+    let next = edits.ToImmutable()
+    let comparer = System.StringComparer.OrdinalIgnoreCase
+    let menu =
+        ImmutableSortedDictionary.Create<string, int>(comparer)
+            .Add("Tea", 2).Add("Coffee", 3)
+    let changed = menu.SetItem("TEA", 4)
+    let mutable order = 0
+    for entry in changed do
+        order <- order * 10 + entry.Value
+    tickets.Min = 1 && tickets.Max = 7 && tickets.IndexOf(4) = -3 &&
+        next.[2] = 4 && menu.["tea"] = 2 && order = 34
+
+printfn "Immutable sorted collections %b" (checkSorted ())

@@ -172,3 +172,4 @@ Alternate lookups true
 Frozen collections true
 Immutable collections true
 Immutable sequences true
+Immutable sorted collections true

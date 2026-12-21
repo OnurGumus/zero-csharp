@@ -12,6 +12,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Frozen;
+using BclImmutable = System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -48,8 +49,130 @@ static class Program
         Immutable(iterations, EqualityComparer<int>.Default);
         Immutable(iterations, new FewHashes());
         Sequences(iterations);
+        SortedSnapshots(iterations);
+        SortedComparers();
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void SortedComparers()
+    {
+        // Equal keys need not be identical, and value equality is independent
+        // of key ordering. Check the spelling visible through each snapshot.
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        var map = BclImmutable.ImmutableSortedDictionary.Create<string, string>(ignoreCase, ignoreCase)
+            .Add("Tea", "small");
+        var copy = ZeroCollections.ImmutableSortedDictionary.Create<string, string>(ignoreCase, ignoreCase)
+            .Add("Tea", "small");
+        var same = copy.Add("tea", "SMALL");
+        var changed = copy.SetItem("TEA", "large");
+        var expected = map.SetItem("TEA", "large");
+        var set = BclImmutable.ImmutableSortedSet.Create<string>(ignoreCase, "Tea", "Soup");
+        var members = ZeroCollections.ImmutableSortedSet.Create<string>(ignoreCase, "Tea", "Soup");
+        s_checks++;
+        if (same != copy || !System.Linq.Enumerable.SequenceEqual(map, same) ||
+            !System.Linq.Enumerable.SequenceEqual(expected, changed) ||
+            !changed.TryGetKey("tea", out var stored) || stored != "TEA" ||
+            !copy.TryGetKey("tea", out stored) || stored != "Tea" ||
+            changed.TryGetKey("missing", out stored) || stored != "missing" ||
+            !members.TryGetValue("tea", out stored) || stored != "Tea" ||
+            !System.Linq.Enumerable.SequenceEqual(set.Intersect(new[] { "TEA" }), members.Intersect(new[] { "TEA" })))
+            Fail("Immutable sorted collection key or value comparer");
+
+        // Rebuilding under a comparer that merges conflicting keys must fail
+        // without partially replacing the builder's previous contents.
+        var before = ZeroCollections.ImmutableSortedDictionary.Create<string, int>(StringComparer.Ordinal)
+            .Add("tea", 1).Add("Tea", 2);
+        var builder = before.ToBuilder();
+        bool rejected = false;
+        try { builder.KeyComparer = ignoreCase; }
+        catch (ArgumentException) { rejected = true; }
+        s_checks++;
+        if (!rejected || builder.ToImmutable() != before || builder["tea"] != 1 || builder["Tea"] != 2)
+            Fail("Immutable sorted dictionary failed comparer change");
+    }
+
+    static void SortedSnapshots(int iterations)
+    {
+        var ascending = Comparer<int>.Default;
+        var descending = Comparer<int>.Create((a, b) => b.CompareTo(a));
+        var map = BclImmutable.ImmutableSortedDictionary<int, int>.Empty;
+        var actual = ZeroCollections.ImmutableSortedDictionary<int, int>.Empty;
+        var set = BclImmutable.ImmutableSortedSet<int>.Empty;
+        var members = ZeroCollections.ImmutableSortedSet<int>.Empty;
+        var saved = (map, actual, set, members);
+
+        static bool Same<T>(IEnumerable<T> expected, IEnumerable<T> observed) =>
+            System.Linq.Enumerable.SequenceEqual(expected, observed);
+
+        for (int i = 0; i < iterations; i++)
+        {
+            if (i % 41 == 0) saved = (map, actual, set, members);
+            if (i % 41 == 38) (map, actual, set, members) = saved;
+            int key = s_random.Next(-96, 97);
+            int[] other = { key, -key, key, i % 11 };
+            int op = s_random.Next(12);
+            switch (op)
+            {
+                case 0:
+                    var comparer = set.KeyComparer == ascending ? descending : ascending;
+                    map = map.WithComparers(comparer);
+                    actual = actual.WithComparers(comparer);
+                    set = set.WithComparer(comparer);
+                    members = members.WithComparer(comparer);
+                    break;
+                case 1:
+                    var edits = actual.ToBuilder();
+                    var changes = members.ToBuilder();
+                    edits[key] = i;
+                    changes.UnionWith(other);
+                    actual = edits.ToImmutable();
+                    members = changes.ToImmutable();
+                    edits.Clear();
+                    changes.Clear();
+                    map = map.SetItem(key, i);
+                    set = set.Union(other);
+                    break;
+                case 2:
+                    set = set.SymmetricExcept(other);
+                    members = members.SymmetricExcept(other);
+                    break;
+                case 3:
+                case 4:
+                case 5:
+                    map = map.Remove(key);
+                    actual = actual.Remove(key);
+                    set = set.Remove(key);
+                    members = members.Remove(key);
+                    break;
+                default:
+                    map = map.SetItem(key, i);
+                    actual = actual.SetItem(key, i);
+                    set = set.Add(key);
+                    members = members.Add(key);
+                    break;
+            }
+
+            int rank = members.IndexOf(key);
+            s_checks++;
+            if (!Same(map, actual) || !Same(set, members) ||
+                !Same(saved.map, saved.actual) || !Same(saved.set, saved.members) ||
+                !Same(map.Keys, actual.Keys) || !Same(map.Values, actual.Values) ||
+                !Same(set.Reverse(), members.Reverse()) || set.IndexOf(key) != rank ||
+                set.Min != members.Min || set.Max != members.Max ||
+                (rank >= 0 && members.ItemRef(rank) != key) ||
+                (map.ContainsKey(key) && map[key] != actual.ValueRef(key)) ||
+                !Same(set.Intersect(other), members.Intersect(other)) ||
+                !Same(set.Except(other), members.Except(other)) ||
+                set.IsProperSupersetOf(other) != members.IsProperSupersetOf(other) ||
+                set.IsSubsetOf(other) != members.IsSubsetOf(other) ||
+                set.IsProperSubsetOf(other) != members.IsProperSubsetOf(other) ||
+                set.SetEquals(other) != members.SetEquals(other))
+            {
+                Fail($"Immutable sorted collections at step {i}, op {op}, key {key}, rank {rank}");
+                return;
+            }
+        }
     }
 
     static void Sequences(int iterations)

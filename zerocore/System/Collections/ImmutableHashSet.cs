@@ -23,6 +23,54 @@ public interface IImmutableSet<T> : IReadOnlyCollection<T>
     bool SetEquals(IEnumerable<T> other);
 }
 
+// Equality and subset tests need distinct hits even when the input
+// repeats an element. Both tree orders give each item a stable rank.
+internal interface IRankedSet<T> : IReadOnlyCollection<T>
+{
+    int IndexOf(T item);
+}
+
+internal static class ImmutableSetRelations
+{
+    // A repeated element of other counts only once. Track positions in
+    // the current version, using one word for sets of up to 64 items.
+    internal static bool Compare<T>(IRankedSet<T> set, IEnumerable<T> other, bool equal, bool proper)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (ReferenceEquals(other, set)) return !proper;
+        int count = set.Count;
+        if (count == 0 && !proper && !equal) return true;
+        ulong bits = 0;
+        var home = CollectionHome.Here();
+        bool[]? seen = count > 64 ? new bool[count] : null;
+        int hits = 0;
+        bool extra = false;
+        foreach (T item in other)
+        {
+            int i = set.IndexOf(item);
+            if (i < 0)
+            {
+                extra = true;
+                if (equal) break;
+            }
+            else if (seen == null)
+            {
+                ulong bit = 1UL << i;
+                if ((bits & bit) == 0) hits++;
+                bits |= bit;
+            }
+            else if (!seen[i])
+            {
+                seen[i] = true;
+                hits++;
+            }
+            if (!equal && hits == count && (!proper || extra)) break;
+        }
+        if (seen != null) CollectionMemory.Free(seen, home);
+        return hits == count && (!equal || !extra) && (!proper || extra);
+    }
+}
+
 public static class ImmutableHashSet
 {
     public static ImmutableHashSet<T> Create<T>() => ImmutableHashSet<T>.Empty;
@@ -62,7 +110,7 @@ public static class ImmutableHashSet
 }
 
 [CollectionBuilder(typeof(ImmutableHashSet), nameof(ImmutableHashSet.Create))]
-public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySet<T>, IHasCollectionHome
+public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySet<T>, IRankedSet<T>, IHasCollectionHome
 {
     [ScopeSafe("CopyOut creates the copy and its rebuilt tree under the same destination allocator.",
         "System.Collections.Generic.IHasCollectionHome.Copied")]
@@ -141,45 +189,9 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         return result;
     }
 
-    // A repeated element of other counts only once. Track positions in
-    // the current version, using one word for sets of up to 64 items.
-    private bool Compare(IEnumerable<T> other, bool equal, bool proper)
-    {
-        ArgumentNullException.ThrowIfNull(other);
-        if (ReferenceEquals(other, this)) return !proper;
-        if (Count == 0 && !proper && !equal) return true;
-        ulong bits = 0;
-        var home = CollectionHome.Here();
-        bool[]? seen = Count > 64 ? new bool[Count] : null;
-        int hits = 0;
-        bool extra = false;
-        foreach (T item in other)
-        {
-            int i = Find(item, out _);
-            if (i < 0)
-            {
-                extra = true;
-                if (equal) break;
-            }
-            else if (seen == null)
-            {
-                ulong bit = 1UL << i;
-                if ((bits & bit) == 0) hits++;
-                bits |= bit;
-            }
-            else if (!seen[i])
-            {
-                seen[i] = true;
-                hits++;
-            }
-            if (!equal && hits == Count && (!proper || extra)) break;
-        }
-        if (seen != null) CollectionMemory.Free(seen, home);
-        return hits == Count && (!equal || !extra) && (!proper || extra);
-    }
-
-    public bool IsSubsetOf(IEnumerable<T> other) => Compare(other, false, false);
-    public bool IsProperSubsetOf(IEnumerable<T> other) => Compare(other, false, true);
+    int IRankedSet<T>.IndexOf(T item) => Find(item, out _);
+    public bool IsSubsetOf(IEnumerable<T> other) => ImmutableSetRelations.Compare(this, other, false, false);
+    public bool IsProperSubsetOf(IEnumerable<T> other) => ImmutableSetRelations.Compare(this, other, false, true);
     public bool IsProperSupersetOf(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -193,7 +205,7 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         }
         return count < Count;
     }
-    public bool SetEquals(IEnumerable<T> other) => Compare(other, true, false);
+    public bool SetEquals(IEnumerable<T> other) => ImmutableSetRelations.Compare(this, other, true, false);
     public bool IsSupersetOf(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
