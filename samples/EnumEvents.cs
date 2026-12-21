@@ -118,6 +118,7 @@ public static class Program
     union Pattern(Taken, int);
     union Any<T>(T, bool);
     union Log(Logged, int);
+    union Nest<T>(T, Nest<(T, T)>);
 
     static string Read<T>(Any<T> any) => any.Value!.ToString()!;
     static string Written<T>(T union) where T : IUnion => $"{union.Value}";
@@ -128,7 +129,8 @@ public static class Program
         return new Either(Case.Value).Value!.ToString() == "Value" && new Own(Inner.Value).Show() == "Value" &&
             asked?.Value!.ToString() == "Value" &&
             new Pattern(Taken.Value) is { Value: var taken } && taken!.ToString() == "Value" &&
-            Read(new Any<Shown>(Shown.Value)) == "Value" && Written(new Log(Logged.Value)) == "Value";
+            Read(new Any<Shown>(Shown.Value)) == "Value" && Written(new Log(Logged.Value)) == "Value" &&
+            new Nest<int>(1).Value!.ToString() == "1";
     }
 
     // Delegates the generated code can't name still convert to Delegate.

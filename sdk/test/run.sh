@@ -3996,8 +3996,11 @@ test_enum_events() {
     rm -f "$dir"/*.cs
     echo 'file enum Kind { A = 1 } static class A { internal static string Text() => $"{Kind.A}"; }' > "$dir/A.cs"
     echo 'System.Console.WriteLine($"{A.Text()} {Kind.B}"); enum Kind { B = 1 }' > "$dir/Program.cs"
+    # A union's own text shows no case, so a hidden one is no reason to warn.
+    echo 'file enum Case { C = 1 } file union Either(Case, int); static class U { static string Text(Either e) => $"{e}"; }' > "$dir/U.cs"
     if ! run_in "$dir" enumtwins build -t:Rebuild; then fail "$name" "build failed"; return; fi
     if ! grep -q 'A.cs.*ZERO038' "$LOG"; then fail "$name" "no ZERO038 for the file-local enum"; return; fi
+    if grep -q 'U.cs.*ZERO038' "$LOG"; then fail "$name" "ZERO038 for a union that prints no case"; return; fi
     if [ "$("$(exe "$dir/bin/Debug/$TFM/bclsample")" | tr -d "\r")" != "1 B" ]; then
         fail "$name" "expected 1 B"; return
     fi

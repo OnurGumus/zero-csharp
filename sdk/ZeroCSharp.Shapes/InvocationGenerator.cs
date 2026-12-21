@@ -88,7 +88,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         void Add(ITypeSymbol? type, TypeKind kind, bool certain = true)
         {
             var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+            // A union printed directly shows no case: it has no ToString.
+            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: !certain);
             foreach (var t in found)
                 if (t.TypeKind != kind || !Closed(t)) continue;
                 else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
@@ -189,25 +190,25 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     // The enums and delegates in a value's text: its own type, an enum?'s
     // value, the items of a tuple, a pair or a record struct, and what a
     // union's Value can be. (The compiler's own unions box a case where no
-    // code shows it.)
-    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen)
+    // code shows it. Reading a union found in a union counts by itself.)
+    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, bool cases)
     {
         if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
         if (t.TypeKind is TypeKind.Enum or TypeKind.Delegate) found.Add(t);
         else if (t.IsValueType)
         {
-            foreach (var argument in t.TypeArguments) Printed(argument, found, seen);
-            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen);
-            if (Union(t))
+            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, cases);
+            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, cases);
+            if (cases && Union(t))
                 foreach (var constructor in t.InstanceConstructors)
-                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen);
+                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, cases: false);
         }
     }
 
     static bool NeedsTable(ITypeSymbol type)
     {
         var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: true);
         return found.Count > 0;
     }
 
