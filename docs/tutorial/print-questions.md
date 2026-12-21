@@ -147,10 +147,10 @@ format such as `{x:D4}` or `{price:F2}`. [Format text](../how-to/text/format-tex
 On .NET, `printfn` creates a new string for every line, and the garbage collector removes it later. In
 zero mode nothing removes such a string, so `printfn` builds the line in temporary memory and gives
 that memory back before it returns. A little still stays behind: the F# compiler creates some small
-objects at the place where you call `printfn`. For this step that is 1.4 KB in total. Building each line
-as an ordinary string would leave 13 KB.
+objects at the place where you call `printfn`. For this step that is 33 objects, 1.2 KB in total (SDK
+0.27.0, a Release build on a Mac).
 
-For a program that prints a few lines and ends, 1.4 KB doesn't matter. For a program that prints for
+For a program that prints a few lines and ends, 1.2 KB doesn't matter. For a program that prints for
 hours it adds up. There, print the parts one at a time with `Console.Write`, which writes directly into
 a fixed output buffer and leaves nothing behind:
 
