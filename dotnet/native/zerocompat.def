@@ -23,7 +23,7 @@ EXPORTS
     getaddrinfo=__wrap_getaddrinfo
     getcwd=__wrap_getcwd
     getentropy
-    getenv=__wrap_getenv
+    getenv=compat_getenv
     gethostname=__wrap_gethostname
     getpagesize
     getpeername=__wrap_getpeername

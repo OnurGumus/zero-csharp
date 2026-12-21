@@ -1914,13 +1914,13 @@ build_dotnet_compat() {
     win_dirs
 }
 
-# $1: x64 or arm64, $2: the DLL. /entry: told of each thread's end (compat-win.c).
+# $1: x64 or arm64, $2: the DLL. /noentry: nothing to set up when it loads.
 link_dotnet_compat() {
     local arch=$1 dll=$2 lib=$BFLAT_DIR/lib/windows/$1
     check_bflat
     WIN_ARCH=$arch
     win_dirs
-    "$BFLAT_DIR/bin/lld" -flavor link /dll /entry:zerocompat_entry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
+    "$BFLAT_DIR/bin/lld" -flavor link /dll /noentry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
         /def:dotnet/native/zerocompat.def "/out:$dll" "/implib:$WIN_OBJ/zerocompat.lib" \
         "$WIN_OBJ/compat-runtime.obj" "$WIN_OBJ/compat-win.obj" \
         "$lib"/api-ms-win-crt-*.lib "$lib/kernel32.lib" "$lib/ntdll.lib" "$lib/shcrt.lib"

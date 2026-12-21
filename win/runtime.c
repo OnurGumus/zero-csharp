@@ -596,8 +596,9 @@ static char *env_buffer(u64 size)
 }
 
 #ifdef ZERO_DOTNET_COMPAT
-// For dotnet/native/compat-win.c: .NET makes its threads without run_thread,
-// so nothing calls the key's destructor when one of them ends.
+// For dotnet/native/compat-win.c's getenv, which keeps the value elsewhere:
+// .NET makes its threads without run_thread, so nothing would call the key's
+// destructor when one of them ends.
 void free_thread_environment(void)
 {
     if (__atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE) != 2)
