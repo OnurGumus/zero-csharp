@@ -86,8 +86,8 @@ public static class ImmutableHashSet
     public static ImmutableHashSet<T> Create<T>(IEqualityComparer<T>? equalityComparer, params ReadOnlySpan<T> items)
     {
         var result = Create(equalityComparer);
-        foreach (var item in items) result = result.Add(item);
-        return result;
+        foreach (var item in items) result = result.Add(item, edit: true);
+        return result.Freeze();
     }
 
     public static ImmutableHashSet<T> CreateRange<T>(IEnumerable<T> items) => items.ToImmutableHashSet();
@@ -148,11 +148,28 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         return rank >= 0;
     }
 
-    public ImmutableHashSet<T> Add(T item)
+    // An edit from a builder or a bulk operation can change this object,
+    // until Freeze publishes it.
+    private bool _edit;
+    private ImmutableHashSet<T> With(ImmutableTree<T, byte> root, bool edit)
+    {
+        if (!edit || !_edit) return new(root, KeyComparer) { _edit = edit };
+        _root = root;
+        return this;
+    }
+    internal ImmutableHashSet<T> Freeze()
+    {
+        if (_edit) _edit = false;
+        _root?.Freeze();
+        return this;
+    }
+
+    public ImmutableHashSet<T> Add(T item) => Add(item, false);
+    internal ImmutableHashSet<T> Add(T item, bool edit)
     {
         int rank = Find(item, out int hash);
         return rank >= 0 ? this :
-            new(ImmutableTree<T, byte>.Put(_root, rank, item, 0, hash), KeyComparer);
+            With(ImmutableTree<T, byte>.Put(_root, rank, item, 0, hash, edit), edit);
     }
     public ImmutableHashSet<T> Remove(T item)
     {
@@ -163,8 +180,8 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
     {
         ArgumentNullException.ThrowIfNull(other);
         var result = this;
-        foreach (var item in other) result = result.Add(item);
-        return result;
+        foreach (var item in other) result = result.Add(item, edit: true);
+        return result.Freeze();
     }
     public ImmutableHashSet<T> Except(IEnumerable<T> other)
     {
@@ -177,8 +194,8 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
     {
         ArgumentNullException.ThrowIfNull(other);
         var result = Clear();
-        foreach (var item in other) if (Contains(item)) result = result.Add(item);
-        return result;
+        foreach (var item in other) if (Contains(item)) result = result.Add(item, edit: true);
+        return result.Freeze();
     }
     public ImmutableHashSet<T> SymmetricExcept(IEnumerable<T> other)
     {
@@ -289,16 +306,16 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private ImmutableHashSet<T> _value;
         internal Builder(ImmutableHashSet<T> value) => _value = value;
-        public ImmutableHashSet<T> ToImmutable() => _value;
+        public ImmutableHashSet<T> ToImmutable() => _value.Freeze();
         public int Count => _value.Count;
-        public Enumerator GetEnumerator() => _value.GetEnumerator();
+        public Enumerator GetEnumerator() => ToImmutable().GetEnumerator();
         IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         bool ICollection<T>.IsReadOnly => false;
         void ICollection<T>.CopyTo(T[] array, int arrayIndex) =>
-            ((ICollection<T>)_value).CopyTo(array, arrayIndex);
+            ((ICollection<T>)ToImmutable()).CopyTo(array, arrayIndex);
 
-        public void Clear() { using (_home.Enter()) _value = _value.Clear(); }
+        public void Clear() { using (_home.Enter()) _value = ToImmutable().Clear(); }
 
         public IEqualityComparer<T> KeyComparer
         {
@@ -306,7 +323,7 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
-                using (_home.Enter()) _value = _value.WithComparer(value);
+                using (_home.Enter()) _value = ToImmutable().WithComparer(value);
             }
         }
         public bool Contains(T item) => _value.Contains(item);
@@ -314,37 +331,37 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         void ICollection<T>.Add(T item) => Add(item);
         public bool Add(T item)
         {
-            var before = _value;
-            using (_home.Enter()) _value = _value.Add(item);
-            return _value != before;
+            int before = Count;
+            using (_home.Enter()) _value = _value.Add(item, edit: true);
+            return Count != before;
         }
         public bool Remove(T item)
         {
-            var before = _value;
-            using (_home.Enter()) _value = _value.Remove(item);
-            return _value != before;
+            int before = Count;
+            using (_home.Enter()) _value = ToImmutable().Remove(item);
+            return Count != before;
         }
-        public bool IsSubsetOf(IEnumerable<T> other) => _value.IsSubsetOf(other);
-        public bool IsProperSubsetOf(IEnumerable<T> other) => _value.IsProperSubsetOf(other);
-        public bool IsSupersetOf(IEnumerable<T> other) => _value.IsSupersetOf(other);
-        public bool IsProperSupersetOf(IEnumerable<T> other) => _value.IsProperSupersetOf(other);
-        public bool Overlaps(IEnumerable<T> other) => _value.Overlaps(other);
-        public bool SetEquals(IEnumerable<T> other) => _value.SetEquals(other);
+        public bool IsSubsetOf(IEnumerable<T> other) => ToImmutable().IsSubsetOf(other);
+        public bool IsProperSubsetOf(IEnumerable<T> other) => ToImmutable().IsProperSubsetOf(other);
+        public bool IsSupersetOf(IEnumerable<T> other) => ToImmutable().IsSupersetOf(other);
+        public bool IsProperSupersetOf(IEnumerable<T> other) => ToImmutable().IsProperSupersetOf(other);
+        public bool Overlaps(IEnumerable<T> other) => ToImmutable().Overlaps(other);
+        public bool SetEquals(IEnumerable<T> other) => ToImmutable().SetEquals(other);
         public void UnionWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = _value.Union(other);
+            using (_home.Enter()) _value = ToImmutable().Union(other);
         }
         public void ExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = _value.Except(other);
+            using (_home.Enter()) _value = ToImmutable().Except(other);
         }
         public void SymmetricExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = _value.SymmetricExcept(other);
+            using (_home.Enter()) _value = ToImmutable().SymmetricExcept(other);
         }
         public void IntersectWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = _value.Intersect(other);
+            using (_home.Enter()) _value = ToImmutable().Intersect(other);
         }
     }
 }

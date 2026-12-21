@@ -51,6 +51,7 @@ static class Program
         Immutable(iterations, EqualityComparer<int>.Default);
         Immutable(iterations, new FewHashes());
         Sequences(iterations);
+        BuilderSnapshots(iterations);
         SortedSnapshots(iterations);
         SortedComparers();
         AtomicSnapshots(iterations);
@@ -298,6 +299,99 @@ static class Program
                 Fail($"Immutable sorted collections at step {i}, op {op}, key {key}, rank {rank}");
                 return;
             }
+        }
+    }
+
+    // Builders change their own nodes in place. Nothing published before
+    // may change: not a snapshot, nor an enumeration already started.
+    static void BuilderSnapshots(int iterations)
+    {
+        var collide = EqualityComparer<int>.Create((a, b) => a == b, x => x & 7);
+        var map = ZeroCollections.ImmutableDictionary.CreateBuilder<int, int>(collide);
+        var sorted = ZeroCollections.ImmutableSortedDictionary.CreateBuilder<int, int>();
+        var set = ZeroCollections.ImmutableHashSet.CreateBuilder<int>(collide);
+        var ordered = ZeroCollections.ImmutableSortedSet.CreateBuilder<int>();
+        var list = ZeroCollections.ImmutableList.CreateBuilder<int>();
+        var model = new SortedDictionary<int, int>();
+        var items = new List<int>();
+        var saved = new Queue<(Func<bool> Same, IEnumerator<KeyValuePair<int, int>> Open, int Left)>();
+
+        for (int i = 0; i < iterations; i++)
+        {
+            int key = s_random.Next(200), op = s_random.Next(16);
+            if (op < 10)
+            {
+                map[key] = i;
+                sorted[key] = i;
+                bool added = !model.ContainsKey(key);
+                if (set.Add(key) != added || ordered.Add(key) != added) Fail("Builder Add result");
+                model[key] = i;
+                int at = s_random.Next(items.Count + 1);
+                list.Insert(at, i);
+                items.Insert(at, i);
+                if (items.Count > 300) { list.Clear(); items.Clear(); }
+            }
+            else if (op < 13)
+            {
+                bool removed = model.Remove(key);
+                if (map.Remove(key) != removed || sorted.Remove(key) != removed ||
+                    set.Remove(key) != removed || ordered.Remove(key) != removed) Fail("Builder Remove result");
+                if (items.Count > 0)
+                {
+                    int at = s_random.Next(items.Count);
+                    list.RemoveAt(at);
+                    items.RemoveAt(at);
+                }
+            }
+            else if (op == 13 && items.Count > 0)
+            {
+                int at = s_random.Next(items.Count);
+                list[at] = -i;
+                items[at] = -i;
+            }
+            else if (op == 14)
+            {
+                int[] more = { key, key + 1, key };
+                set.UnionWith(more);
+                ordered.UnionWith(more);
+                foreach (int k in more) { map[k] = k; sorted[k] = k; model[k] = k; }
+            }
+            else
+            {
+                // Publish, and keep the expected contents beside it.
+                var pairs = new List<KeyValuePair<int, int>>(model).ToArray();
+                var keys = new List<int>(model.Keys).ToArray();
+                var values = items.ToArray();
+                var (a, b, c, d, e) = (map.ToImmutable(), sorted.ToImmutable(), set.ToImmutable(),
+                    ordered.ToImmutable(), list.ToImmutable());
+                var open = (IEnumerator<KeyValuePair<int, int>>)map.GetEnumerator();
+                if (pairs.Length > 0) open.MoveNext();
+                saved.Enqueue((() =>
+                {
+                    if (a.Count != pairs.Length || c.Count != keys.Length ||
+                        !System.Linq.Enumerable.SequenceEqual(b, pairs) ||
+                        !System.Linq.Enumerable.SequenceEqual(d, keys) ||
+                        !System.Linq.Enumerable.SequenceEqual(e, values)) return false;
+                    foreach (var pair in pairs)
+                        if (!a.TryGetValue(pair.Key, out int v) || v != pair.Value || !c.Contains(pair.Key)) return false;
+                    return true;
+                }, open, Math.Max(pairs.Length - 1, 0)));
+                if (saved.Count > 6)
+                {
+                    var old = saved.Dequeue();
+                    s_checks++;
+                    if (!old.Same()) Fail("Builder changed a published version");
+                    int left = 0;
+                    while (old.Open.MoveNext()) left++;
+                    if (left != old.Left) Fail("Builder changed an open enumeration");
+                }
+            }
+            s_checks++;
+            if (map.Count != model.Count || set.Count != model.Count || ordered.Count != model.Count ||
+                sorted.Count != model.Count || list.Count != items.Count ||
+                model.ContainsKey(key) != map.ContainsKey(key) || model.ContainsKey(key) != set.Contains(key) ||
+                (model.TryGetValue(key, out int now) && (map[key] != now || sorted[key] != now)))
+                Fail("Builder contents");
         }
     }
 

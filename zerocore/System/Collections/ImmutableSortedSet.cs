@@ -19,8 +19,8 @@ public static class ImmutableSortedSet
     public static ImmutableSortedSet<T> Create<T>(IComparer<T>? comparer, params ReadOnlySpan<T> items)
     {
         var result = Create(comparer);
-        foreach (var item in items) result = result.Add(item);
-        return result;
+        foreach (var item in items) result = result.Add(item, edit: true);
+        return result.Freeze();
     }
 
     public static ImmutableSortedSet<T> CreateRange<T>(IEnumerable<T> items) => items.ToImmutableSortedSet();
@@ -49,7 +49,7 @@ public static class ImmutableSortedSet
 public sealed class ImmutableSortedSet<T> :
     IImmutableSet<T>, ISet<T>, IReadOnlySet<T>, IRankedSet<T>, IReadOnlyList<T>, IList<T>, IList
 {
-    private readonly ImmutableTree<T, byte>? _root;
+    private ImmutableTree<T, byte>? _root;
     public IComparer<T> KeyComparer { get; }
     public static readonly ImmutableSortedSet<T> Empty = new(null, Comparer<T>.Default);
     private ImmutableSortedSet(ImmutableTree<T, byte>? root, IComparer<T> comparer)
@@ -89,11 +89,28 @@ public sealed class ImmutableSortedSet<T> :
         return rank >= 0;
     }
 
-    public ImmutableSortedSet<T> Add(T item)
+    // An edit from a builder or a bulk operation can change this object,
+    // until Freeze publishes it.
+    private bool _edit;
+    private ImmutableSortedSet<T> With(ImmutableTree<T, byte> root, bool edit)
+    {
+        if (!edit || !_edit) return new(root, KeyComparer) { _edit = edit };
+        _root = root;
+        return this;
+    }
+    internal ImmutableSortedSet<T> Freeze()
+    {
+        if (_edit) _edit = false;
+        _root?.Freeze();
+        return this;
+    }
+
+    public ImmutableSortedSet<T> Add(T item) => Add(item, false);
+    internal ImmutableSortedSet<T> Add(T item, bool edit)
     {
         int rank = IndexOf(item);
         return rank >= 0 ? this :
-            new(ImmutableTree<T, byte>.Put(_root, rank, item, 0, 0), KeyComparer);
+            With(ImmutableTree<T, byte>.Put(_root, rank, item, 0, 0, edit), edit);
     }
     public ImmutableSortedSet<T> Remove(T item)
     {
@@ -104,8 +121,8 @@ public sealed class ImmutableSortedSet<T> :
     {
         ArgumentNullException.ThrowIfNull(other);
         var result = this;
-        foreach (var item in other) result = result.Add(item);
-        return result;
+        foreach (var item in other) result = result.Add(item, edit: true);
+        return result.Freeze();
     }
     public ImmutableSortedSet<T> Except(IEnumerable<T> other)
     {
@@ -118,8 +135,8 @@ public sealed class ImmutableSortedSet<T> :
     {
         ArgumentNullException.ThrowIfNull(other);
         var result = Clear();
-        foreach (var item in other) if (Contains(item)) result = result.Add(item);
-        return result;
+        foreach (var item in other) if (Contains(item)) result = result.Add(item, edit: true);
+        return result.Freeze();
     }
     public ImmutableSortedSet<T> SymmetricExcept(IEnumerable<T> other)
     {
@@ -265,17 +282,17 @@ public sealed class ImmutableSortedSet<T> :
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private ImmutableSortedSet<T> _value;
         internal Builder(ImmutableSortedSet<T> value) => _value = value;
-        public ImmutableSortedSet<T> ToImmutable() => _value;
+        public ImmutableSortedSet<T> ToImmutable() => _value.Freeze();
         public int Count => _value.Count;
         public T? Min => _value.Min;
         public T? Max => _value.Max;
         public T this[int index] => _value[index];
         public ref readonly T ItemRef(int index) => ref _value.ItemRef(index);
         public int IndexOf(T item) => _value.IndexOf(item);
-        public IEnumerable<T> Reverse() => _value.Reverse();
+        public IEnumerable<T> Reverse() => ToImmutable().Reverse();
         bool ICollection.IsSynchronized => false;
         object ICollection.SyncRoot => this;
-        void ICollection.CopyTo(Array array, int index) => ((ICollection)_value).CopyTo(array, index);
+        void ICollection.CopyTo(Array array, int index) => ((ICollection)ToImmutable()).CopyTo(array, index);
 
         internal int _version;
         private void Update(ImmutableSortedSet<T> next)
@@ -283,14 +300,14 @@ public sealed class ImmutableSortedSet<T> :
             _value = next;
             _version++;
         }
-        public Enumerator GetEnumerator() => new(_value, this);
+        public Enumerator GetEnumerator() => new(ToImmutable(), this);
         IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         bool ICollection<T>.IsReadOnly => false;
         void ICollection<T>.CopyTo(T[] array, int arrayIndex) =>
-            ((ICollection<T>)_value).CopyTo(array, arrayIndex);
+            ((ICollection<T>)ToImmutable()).CopyTo(array, arrayIndex);
 
-        public void Clear() { using (_home.Enter()) Update(_value.Clear()); }
+        public void Clear() { using (_home.Enter()) Update(ToImmutable().Clear()); }
 
         public IComparer<T> KeyComparer
         {
@@ -298,7 +315,7 @@ public sealed class ImmutableSortedSet<T> :
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
-                using (_home.Enter()) Update(_value.WithComparer(value));
+                using (_home.Enter()) Update(ToImmutable().WithComparer(value));
             }
         }
         public bool Contains(T item) => _value.Contains(item);
@@ -306,37 +323,37 @@ public sealed class ImmutableSortedSet<T> :
         void ICollection<T>.Add(T item) => Add(item);
         public bool Add(T item)
         {
-            var before = _value;
-            using (_home.Enter()) Update(_value.Add(item));
-            return _value != before;
+            int before = Count;
+            using (_home.Enter()) Update(_value.Add(item, edit: true));
+            return Count != before;
         }
         public bool Remove(T item)
         {
-            var before = _value;
-            using (_home.Enter()) Update(_value.Remove(item));
-            return _value != before;
+            int before = Count;
+            using (_home.Enter()) Update(ToImmutable().Remove(item));
+            return Count != before;
         }
-        public bool IsSubsetOf(IEnumerable<T> other) => _value.IsSubsetOf(other);
-        public bool IsProperSubsetOf(IEnumerable<T> other) => _value.IsProperSubsetOf(other);
-        public bool IsSupersetOf(IEnumerable<T> other) => _value.IsSupersetOf(other);
-        public bool IsProperSupersetOf(IEnumerable<T> other) => _value.IsProperSupersetOf(other);
-        public bool Overlaps(IEnumerable<T> other) => _value.Overlaps(other);
-        public bool SetEquals(IEnumerable<T> other) => _value.SetEquals(other);
+        public bool IsSubsetOf(IEnumerable<T> other) => ToImmutable().IsSubsetOf(other);
+        public bool IsProperSubsetOf(IEnumerable<T> other) => ToImmutable().IsProperSubsetOf(other);
+        public bool IsSupersetOf(IEnumerable<T> other) => ToImmutable().IsSupersetOf(other);
+        public bool IsProperSupersetOf(IEnumerable<T> other) => ToImmutable().IsProperSupersetOf(other);
+        public bool Overlaps(IEnumerable<T> other) => ToImmutable().Overlaps(other);
+        public bool SetEquals(IEnumerable<T> other) => ToImmutable().SetEquals(other);
         public void UnionWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) Update(_value.Union(other));
+            using (_home.Enter()) Update(ToImmutable().Union(other));
         }
         public void ExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) Update(_value.Except(other));
+            using (_home.Enter()) Update(ToImmutable().Except(other));
         }
         public void SymmetricExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) Update(_value.SymmetricExcept(other));
+            using (_home.Enter()) Update(ToImmutable().SymmetricExcept(other));
         }
         public void IntersectWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) Update(_value.Intersect(other));
+            using (_home.Enter()) Update(ToImmutable().Intersect(other));
         }
     }
 }

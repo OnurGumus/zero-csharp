@@ -7,24 +7,44 @@ namespace System.Collections.Immutable;
 // A persistent AVL tree ordered by hash. Equal hashes occupy a contiguous
 // range. Search returns the in-order rank, or ~rank for insertion. Edits
 // copy only the search path and any nodes involved in rotations.
+//
+// Nothing frees a version that is replaced, so a bulk build must not make
+// one per item. With edit set, Put changes the nodes that same build made
+// and copies the others:
+//
+//   Put(edit)          Freeze           Put
+//   own node: change   mark own nodes   every node: copy
+//
+// Freeze must come before anyone else can see the tree. A frozen node never
+// has an editable child, so Freeze stops at the first frozen one.
 internal sealed class ImmutableTree<K, V>
 {
-    internal readonly K Key;
-    internal readonly V Value;
-    internal readonly int Hash, Count;
-    private readonly int _height;
-    private readonly ImmutableTree<K, V>? _left, _right;
+    internal K Key;
+    internal V Value;
+    internal int Hash, Count;
+    private byte _height;
+    private bool _edit;
+    private ImmutableTree<K, V>? _left, _right;
 
     internal ImmutableTree(K key, V value, int hash,
-        ImmutableTree<K, V>? left = null, ImmutableTree<K, V>? right = null)
+        ImmutableTree<K, V>? left = null, ImmutableTree<K, V>? right = null, bool edit = false)
     {
+        _edit = edit || left is { _edit: true } || right is { _edit: true };
         Key = key;
         Value = value;
         Hash = hash;
         _left = left;
         _right = right;
         Count = checked(Size(left) + 1 + Size(right));
-        _height = 1 + Math.Max(Height(left), Height(right));
+        _height = (byte)(1 + Math.Max(Height(left), Height(right)));
+    }
+
+    internal void Freeze()
+    {
+        if (!_edit) return;
+        _edit = false;
+        _left?.Freeze();
+        _right?.Freeze();
     }
 
     private static int Size(ImmutableTree<K, V>? node) => node?.Count ?? 0;
@@ -59,9 +79,10 @@ internal sealed class ImmutableTree<K, V>
                 var item = At(j);
                 int code = item.Key is null ? 0 : comparer.GetHashCode(item.Key);
                 int rank = Find(result, item.Key, code, comparer);
-                result = Put(result, rank, item.Key, item.Value, code);
+                result = Put(result, rank, item.Key, item.Value, code, edit: true);
             }
-            return result!;
+            result!.Freeze();
+            return result;
         }
         return this;
     }
@@ -198,40 +219,56 @@ internal sealed class ImmutableTree<K, V>
         _right?.CopyKeys(array, current + 1);
     }
 
-    private ImmutableTree<K, V> With(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right) =>
-        new(Key, Value, Hash, left, right);
+    private ImmutableTree<K, V> With(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right, bool edit = false)
+    {
+        if (!edit || !_edit) return new(Key, Value, Hash, left, right, edit);
+        _left = left;
+        _right = right;
+        Count = checked(Size(left) + 1 + Size(right));
+        _height = (byte)(1 + Math.Max(Height(left), Height(right)));
+        return this;
+    }
 
-    private ImmutableTree<K, V> Balance(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right)
+    // The arguments of a rotation read each link before With changes it.
+    private ImmutableTree<K, V> Balance(ImmutableTree<K, V>? left, ImmutableTree<K, V>? right, bool edit = false)
     {
         int difference = Height(left) - Height(right);
         if (difference > 1)
         {
             if (Height(left!._left) >= Height(left._right))
-                return left.With(left._left, With(left._right, right));
+                return left.With(left._left, With(left._right, right, edit), edit);
             var middle = left._right!;
-            return middle.With(left.With(left._left, middle._left), With(middle._right, right));
+            return middle.With(left.With(left._left, middle._left, edit), With(middle._right, right, edit), edit);
         }
         if (difference < -1)
         {
             if (Height(right!._right) >= Height(right._left))
-                return right.With(With(left, right._left), right._right);
+                return right.With(With(left, right._left, edit), right._right, edit);
             var middle = right._left!;
-            return middle.With(With(left, middle._left), right.With(middle._right, right._right));
+            return middle.With(With(left, middle._left, edit), right.With(middle._right, right._right, edit), edit);
         }
-        return With(left, right);
+        return With(left, right, edit);
     }
 
     // Use the result of Find directly. A nonnegative rank replaces an
     // existing entry, a complemented rank adds a new one.
-    internal static ImmutableTree<K, V> Put(ImmutableTree<K, V>? node, int rank, K key, V value, int hash)
+    internal static ImmutableTree<K, V> Put(ImmutableTree<K, V>? node, int rank, K key, V value, int hash,
+        bool edit = false)
     {
-        if (node == null) return new(key, value, hash);
+        if (node == null) return new(key, value, hash, edit: edit);
         int left = Size(node._left);
-        if (rank == left) return new(key, value, hash, node._left, node._right);
+        if (rank == left)
+        {
+            if (!edit || !node._edit) return new(key, value, hash, node._left, node._right, edit);
+            node.Key = key;
+            node.Value = value;
+            node.Hash = hash;
+            return node;
+        }
         if (rank >= 0 ? rank < left : ~rank <= left)
-            return node.Balance(Put(node._left, rank, key, value, hash), node._right);
+            return node.Balance(Put(node._left, rank, key, value, hash, edit), node._right, edit);
         int right = CollectionBounds.OffsetRank(-left - 1, rank);
-        return node.Balance(node._left, Put(node._right, right, key, value, hash));
+        return node.Balance(node._left, Put(node._right, right, key, value, hash, edit), edit);
     }
 
     internal ImmutableTree<K, V>? Remove(int rank)

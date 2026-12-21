@@ -65,7 +65,7 @@ public static class ImmutableList
 [CollectionBuilder(typeof(ImmutableList), nameof(ImmutableList.Create))]
 public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
 {
-    private readonly ImmutableTree<T, byte>? _root;
+    private ImmutableTree<T, byte>? _root;
     private ImmutableList(ImmutableTree<T, byte>? root) => _root = root;
     public static readonly ImmutableList<T> Empty = new(null);
     internal static ImmutableList<T> From(ImmutableTree<T, byte>? root) =>
@@ -91,17 +91,35 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         if ((uint)count > (uint)(Count - index)) throw new ArgumentOutOfRangeException(nameof(count));
     }
 
+    // An edit from a builder or a bulk operation can change this object,
+    // until Freeze publishes it.
+    private bool _edit;
+    private ImmutableList<T> With(ImmutableTree<T, byte> root, bool edit)
+    {
+        if (!edit || !_edit) return new(root) { _edit = edit };
+        _root = root;
+        return this;
+    }
+    internal ImmutableList<T> Freeze()
+    {
+        if (_edit) _edit = false;
+        _root?.Freeze();
+        return this;
+    }
+
     public ImmutableList<T> Clear() => Empty;
     public ImmutableList<T> Add(T value) => Insert(Count, value);
-    public ImmutableList<T> Insert(int index, T item)
+    public ImmutableList<T> Insert(int index, T item) => Insert(index, item, false);
+    internal ImmutableList<T> Insert(int index, T item, bool edit)
     {
         if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
-        return new(ImmutableTree<T, byte>.Put(_root, ~index, item, 0, 0));
+        return With(ImmutableTree<T, byte>.Put(_root, ~index, item, 0, 0, edit), edit);
     }
-    public ImmutableList<T> SetItem(int index, T value)
+    public ImmutableList<T> SetItem(int index, T value) => SetItem(index, value, false);
+    internal ImmutableList<T> SetItem(int index, T value, bool edit)
     {
         CheckIndex(index);
-        return new(ImmutableTree<T, byte>.Put(_root, index, value, 0, 0));
+        return With(ImmutableTree<T, byte>.Put(_root, index, value, 0, 0, edit), edit);
     }
     public ImmutableList<T> Replace(T oldValue, T newValue, IEqualityComparer<T>? equalityComparer = null)
     {
@@ -408,7 +426,7 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         private ImmutableList<T> _value;
         internal int _version;
         internal Builder(ImmutableList<T> value) => _value = value;
-        public ImmutableList<T> ToImmutable() => _value;
+        public ImmutableList<T> ToImmutable() => _value.Freeze();
         private void Update(ImmutableList<T> next)
         {
             _value = next;
@@ -419,10 +437,10 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         public T this[int index]
         {
             get => _value[index];
-            set { using (_home.Enter()) Update(_value.SetItem(index, value)); }
+            set { using (_home.Enter()) Update(_value.SetItem(index, value, edit: true)); }
         }
         public ref readonly T ItemRef(int index) => ref _value.ItemRef(index);
-        public Enumerator GetEnumerator() => new(_value, this);
+        public Enumerator GetEnumerator() => new(ToImmutable(), this);
         IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
@@ -431,26 +449,26 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         public bool Remove(T item, IEqualityComparer<T>? equalityComparer)
         {
             int before = Count;
-            using (_home.Enter()) Update(_value.Remove(item, equalityComparer));
+            using (_home.Enter()) Update(ToImmutable().Remove(item, equalityComparer));
             return Count != before;
         }
         public int RemoveAll(Predicate<T> match)
         {
             int before = Count;
-            using (_home.Enter()) Update(_value.RemoveAll(match));
+            using (_home.Enter()) Update(ToImmutable().RemoveAll(match));
             return before - Count;
         }
         public void Add(T item)
         {
-            using (_home.Enter()) Update(_value.Add(item));
+            using (_home.Enter()) Update(_value.Insert(Count, item, edit: true));
         }
         public void Insert(int index, T item)
         {
-            using (_home.Enter()) Update(_value.Insert(index, item));
+            using (_home.Enter()) Update(_value.Insert(index, item, edit: true));
         }
         public void RemoveAt(int index)
         {
-            using (_home.Enter()) Update(_value.RemoveAt(index));
+            using (_home.Enter()) Update(ToImmutable().RemoveAt(index));
         }
         public void AddRange(IEnumerable<T> items) => InsertRange(Count, items);
         public void InsertRange(int index, IEnumerable<T> items)
@@ -463,51 +481,51 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
                 // passed to it. Keep incoming nodes in the builder's home.
                 if (items is ImmutableList<T> || items is Builder)
                     items = ImmutableList.Finish(new List<T>(items));
-                Update(_value.InsertRange(index, items));
+                Update(ToImmutable().InsertRange(index, items));
             }
         }
         public void RemoveRange(int index, int count)
         {
-            using (_home.Enter()) Update(_value.RemoveRange(index, count));
+            using (_home.Enter()) Update(ToImmutable().RemoveRange(index, count));
         }
         public void RemoveRange(IEnumerable<T> items, IEqualityComparer<T>? equalityComparer = null)
         {
-            using (_home.Enter()) Update(_value.RemoveRange(items, equalityComparer));
+            using (_home.Enter()) Update(ToImmutable().RemoveRange(items, equalityComparer));
         }
         public void Replace(T oldValue, T newValue, IEqualityComparer<T>? equalityComparer = null)
         {
-            using (_home.Enter()) Update(_value.Replace(oldValue, newValue, equalityComparer));
+            using (_home.Enter()) Update(ToImmutable().Replace(oldValue, newValue, equalityComparer));
         }
         public void Reverse()
         {
-            using (_home.Enter()) Update(_value.Reverse());
+            using (_home.Enter()) Update(ToImmutable().Reverse());
         }
         public void Reverse(int index, int count)
         {
-            using (_home.Enter()) Update(_value.Reverse(index, count));
+            using (_home.Enter()) Update(ToImmutable().Reverse(index, count));
         }
         public void Sort()
         {
-            using (_home.Enter()) Update(_value.Sort());
+            using (_home.Enter()) Update(ToImmutable().Sort());
         }
         public void Sort(Comparison<T> comparison)
         {
-            using (_home.Enter()) Update(_value.Sort(comparison));
+            using (_home.Enter()) Update(ToImmutable().Sort(comparison));
         }
         public void Sort(IComparer<T>? comparer)
         {
-            using (_home.Enter()) Update(_value.Sort(comparer));
+            using (_home.Enter()) Update(ToImmutable().Sort(comparer));
         }
         public void Sort(int index, int count, IComparer<T>? comparer)
         {
-            using (_home.Enter()) Update(_value.Sort(index, count, comparer));
+            using (_home.Enter()) Update(ToImmutable().Sort(index, count, comparer));
         }
 
         public int IndexOf(T item, int index) => _value.IndexOf(item, index, Count - index, null);
         public int IndexOf(T item, int index, int count) => _value.IndexOf(item, index, count, null);
-        public int LastIndexOf(T item) => _value.LastIndexOf(item);
-        public int LastIndexOf(T item, int index) => _value.LastIndexOf(item, index, index + 1, null);
-        public int LastIndexOf(T item, int index, int count) => _value.LastIndexOf(item, index, count, null);
+        public int LastIndexOf(T item) => ToImmutable().LastIndexOf(item);
+        public int LastIndexOf(T item, int index) => ToImmutable().LastIndexOf(item, index, index + 1, null);
+        public int LastIndexOf(T item, int index, int count) => ToImmutable().LastIndexOf(item, index, count, null);
         public bool Contains(T value) =>
             _value.Contains(value);
         public int IndexOf(T item) =>
@@ -515,48 +533,48 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         public int IndexOf(T item, int index, int count, IEqualityComparer<T>? equalityComparer) =>
             _value.IndexOf(item, index, count, equalityComparer);
         public int LastIndexOf(T item, int index, int count, IEqualityComparer<T>? equalityComparer) =>
-            _value.LastIndexOf(item, index, count, equalityComparer);
+            ToImmutable().LastIndexOf(item, index, count, equalityComparer);
         public int BinarySearch(T item, IComparer<T>? comparer = null) =>
-            _value.BinarySearch(item, comparer);
+            ToImmutable().BinarySearch(item, comparer);
         public int BinarySearch(int index, int count, T item, IComparer<T>? comparer) =>
-            _value.BinarySearch(index, count, item, comparer);
+            ToImmutable().BinarySearch(index, count, item, comparer);
         public void ForEach(Action<T> action) =>
-            _value.ForEach(action);
+            ToImmutable().ForEach(action);
         public bool Exists(Predicate<T> match) =>
-            _value.Exists(match);
+            ToImmutable().Exists(match);
         public bool TrueForAll(Predicate<T> match) =>
-            _value.TrueForAll(match);
+            ToImmutable().TrueForAll(match);
         public T? Find(Predicate<T> match) =>
-            _value.Find(match);
+            ToImmutable().Find(match);
         public T? FindLast(Predicate<T> match) =>
-            _value.FindLast(match);
+            ToImmutable().FindLast(match);
         public ImmutableList<T> FindAll(Predicate<T> match) =>
-            _value.FindAll(match);
+            ToImmutable().FindAll(match);
         public ImmutableList<TResult> ConvertAll<TResult>(Func<T, TResult> converter) =>
-            _value.ConvertAll<TResult>(converter);
+            ToImmutable().ConvertAll<TResult>(converter);
         public int FindIndex(Predicate<T> match) =>
-            _value.FindIndex(match);
+            ToImmutable().FindIndex(match);
         public int FindIndex(int startIndex, Predicate<T> match) =>
-            _value.FindIndex(startIndex, match);
+            ToImmutable().FindIndex(startIndex, match);
         public int FindIndex(int startIndex, int count, Predicate<T> match) =>
-            _value.FindIndex(startIndex, count, match);
+            ToImmutable().FindIndex(startIndex, count, match);
         public int FindLastIndex(Predicate<T> match) =>
-            _value.FindLastIndex(match);
+            ToImmutable().FindLastIndex(match);
         public int FindLastIndex(int startIndex, Predicate<T> match) =>
-            _value.FindLastIndex(startIndex, match);
+            ToImmutable().FindLastIndex(startIndex, match);
         public int FindLastIndex(int startIndex, int count, Predicate<T> match) =>
-            _value.FindLastIndex(startIndex, count, match);
+            ToImmutable().FindLastIndex(startIndex, count, match);
         public void CopyTo(T[] array) =>
-            _value.CopyTo(array);
+            ToImmutable().CopyTo(array);
         public void CopyTo(T[] array, int arrayIndex) =>
-            _value.CopyTo(array, arrayIndex);
+            ToImmutable().CopyTo(array, arrayIndex);
         public void CopyTo(int index, T[] array, int arrayIndex, int count) =>
-            _value.CopyTo(index, array, arrayIndex, count);
+            ToImmutable().CopyTo(index, array, arrayIndex, count);
 
         bool ICollection<T>.IsReadOnly => false;
         bool ICollection.IsSynchronized => false;
         object ICollection.SyncRoot => this;
-        void ICollection.CopyTo(Array array, int index) => ((ICollection)_value).CopyTo(array, index);
+        void ICollection.CopyTo(Array array, int index) => ((ICollection)ToImmutable()).CopyTo(array, index);
         bool IList.IsFixedSize => false;
         bool IList.IsReadOnly => false;
         bool IList.Contains(object? value) => Compatible(value) && Contains((T)value!);

@@ -134,8 +134,52 @@ public static class Program
         return sum == 3;
     }
 
+    // A bulk build keeps one node per item. A version per item would take
+    // more than ten times as much.
+    static bool BulkMemory()
+    {
+        const int count = 500;
+        var arena = Arena.Create(4096);
+        bool small = true;
+        // SAFETY: only a bool leaves each scope.
+        unsafe
+        {
+            for (int kind = 0; kind < 5; kind++)
+            {
+                nuint before = arena.Used;
+                using (arena.AllocateObjectsHere())
+                {
+                    var map = ImmutableDictionary.CreateBuilder<int, int>();
+                    var sorted = ImmutableSortedDictionary.CreateBuilder<int, int>();
+                    var list = ImmutableList.CreateBuilder<int>();
+                    var source = new int[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        source[i] = i * 7 % count;
+                        if (kind == 0) map[source[i]] = i;
+                        if (kind == 1) sorted[source[i]] = i;
+                        if (kind == 2) list.Add(i);
+                    }
+                    int made = kind switch
+                    {
+                        0 => map.ToImmutable().Count,
+                        1 => sorted.ToImmutable().Count,
+                        2 => list.ToImmutable().Count,
+                        3 => source.ToImmutableHashSet().Count,
+                        _ => source.ToImmutableSortedSet().Count
+                    };
+                    small &= made == count;
+                }
+                small &= arena.Used - before < count * 96;
+            }
+            arena.Destroy();
+        }
+        return small;
+    }
+
     public static int Main()
     {
+        if (!BulkMemory()) return 6;
         if (!Lifetime()) return 1;
         if (!Arrays()) return 2;
         if (!Maps()) return 3;
