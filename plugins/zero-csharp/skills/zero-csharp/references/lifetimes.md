@@ -50,6 +50,13 @@ or `do! Temporary.Delay(10)` for ten milliseconds. Each await starts a
 timer. Request cancellation waits for it to finish. The checker rejects
 `Task.Delay`, manual callback registration, detached tasks, threads and fibers.
 
+On native SDK builds with checked async file support (after 0.27.0),
+handlers can use the string and console operations above across waits.
+Directly await `File.ReadAllTextAsync`, `ReadAllBytesAsync`, `WriteAllTextAsync`,
+`AppendAllTextAsync` and the byte-array overload of `WriteAllBytesAsync`.
+Use `let!` for F# reads and `do!` for writes. Keep the strings and arrays in
+the handler. Saving a task for later or dropping it fails with ZERO036.
+
 For registered children prepare
 parent and child functions together and call `group.Run(id)`. Children
 have separate arenas on the same scheduler thread. Keep child tasks

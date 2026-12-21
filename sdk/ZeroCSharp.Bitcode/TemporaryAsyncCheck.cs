@@ -146,6 +146,36 @@ static partial class TemporaryCheck
         CheckStep(body, group, true, [], helpers: helpers);
     }
 
+    // The worker releases the buffer before the task completes. Only the
+    // whole-file overloads below own and close their stream. Exclude
+    // ReadOnlyMemory<byte> and arbitrary stream implementations.
+    static bool WholeFileAsync(MethodReference call)
+    {
+        if (call is not { HasThis: false, DeclaringType.FullName: "File",
+                DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" },
+                ReturnType.Scope.Name: "BflatLib" } || call is GenericInstanceMethod ||
+            call.Parameters is not [{ ParameterType.MetadataType: MetadataType.String }, ..,
+                { ParameterType: { FullName: "System.Threading.CancellationToken", Scope.Name: "BflatLib" } }])
+            return false;
+        if (call.Parameters.Count == 2 && call.ReturnType is GenericInstanceType
+                { ElementType.FullName: "System.Threading.Tasks.Task`1", GenericArguments: [var result] })
+            return call.Name switch
+            {
+                "ReadAllTextAsync" => result.MetadataType == MetadataType.String,
+                "ReadAllBytesAsync" => result.FullName == "System.Byte[]",
+                _ => false
+            };
+        if (call.Parameters.Count != 3 || call.ReturnType.FullName != TaskType)
+            return false;
+        var data = call.Parameters[1].ParameterType;
+        return call.Name switch
+        {
+            "WriteAllTextAsync" or "AppendAllTextAsync" => data.MetadataType == MetadataType.String,
+            "WriteAllBytesAsync" => data.FullName == "System.Byte[]",
+            _ => false
+        };
+    }
+
     static bool Gate(Op op) =>
         op.OpCode.Code == Code.Ldsfld &&
         op.Operand is FieldDefinition { IsInitOnly: true, FieldType: GenericInstanceType t } &&
@@ -168,6 +198,13 @@ static partial class TemporaryCheck
         {
             switch (op.OpCode.Code)
             {
+                // A split array stays in the round. F# builds char[] for
+                // Trim, while Roslyn loads a span over static data.
+                case Code.Ldtoken when !loop && IsCharData(op):
+                case Code.Newarr when !loop && op.Operand is TypeReference { MetadataType: MetadataType.Char }:
+                case Code.Stelem_I2 or Code.Ldelem_Ref when !loop:
+                case Code.Ldelem_Any when !loop && op.Operand is TypeReference { MetadataType: MetadataType.String }:
+                case Code.Ldc_I8 or Code.Ldc_R4 or Code.Ldc_R8 when !loop:
                 case Code.Ldlen or Code.Conv_I4 when !loop:
                 case Code.Nop or Code.Tail or Code.Ret or Code.Leave or Code.Leave_S or Code.Throw:
                 case Code.Dup or Code.Pop or Code.Ldstr or Code.Ldnull or Code.Switch:
@@ -221,7 +258,15 @@ static partial class TemporaryCheck
                             throw Unknown(step, op, "an HTTP request without a direct await or let!");
                         continue;
                     }
-                    if (!loop && IsString(call) && call.Name == "get_Length") continue;
+                    if (!loop && WholeFileAsync(call))
+                    {
+                        if (!DirectAwait(step, op, builder))
+                            throw Unknown(step, op, "a file operation without a direct await, let! or do!");
+                        continue;
+                    }
+                    if (!loop && (IsString(call) && (call.Name == "get_Length" || IsTextTransform(call)) ||
+                        IsStringView(call) || IsTextOutputOrCharData(call, op.Previous) ||
+                        op.OpCode.Code == Code.Newobj && IsTextValueConstructor(call))) continue;
                     if (helpers != null && op.OpCode.Code == Code.Call && call is MethodDefinition local &&
                         IsAsyncHelper(local))
                     {
@@ -255,6 +300,9 @@ static partial class TemporaryCheck
                         ("System.Threading.Tasks.TaskCompletionSource`1", "get_Task") or
                         ("System.Threading.Tasks.Task`1", "GetAwaiter") or
                         ("System.Runtime.CompilerServices.TaskAwaiter`1", "get_IsCompleted" or "GetResult"))
+                        continue;
+                    if (!loop && type.Scope.Name == "BflatLib" && (type.FullName, call.Name) is
+                        (TaskType, "GetAwaiter") or (TaskAwaiter, "get_IsCompleted" or "GetResult"))
                         continue;
                     // Only the builder may register a timer. Reading or
                     // discarding an awaiter cannot enqueue anything.

@@ -345,8 +345,7 @@ static partial class TemporaryCheck
                         // array carries the same lifetime to each element.
                         result = Fresh();
                     else if (IsStringView(call)) result = inputs[0]; // AsSpan borrows the string.
-                    else if (IsConsoleWrite(call) || IsOutputAppend(call) ||
-                        (op.Previous?.OpCode.Code == Code.Ldtoken && IsCharData(op.Previous)))
+                    else if (IsTextOutputOrCharData(call, op.Previous))
                         result = null;
                     else if (type == "Microsoft.FSharp.Collections.ArrayModule" &&
                              call.DeclaringType.Scope.Name == "FSharp.Core" && call.Name == "ZeroCreate")

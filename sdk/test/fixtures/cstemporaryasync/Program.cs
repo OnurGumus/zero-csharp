@@ -94,7 +94,8 @@ static class Program
 #elif THREAD
         _ = Task.RunOnThread(Work);
 #elif OPAQUE
-        Console.WriteLine(items.Count);
+        // The object overload can invoke arbitrary ToString implementations.
+        Console.WriteLine(items);
 #elif REGISTER
         Temporary.Delay(1).GetAwaiter().OnCompleted(null);
 #elif IGNORE
