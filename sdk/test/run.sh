@@ -250,6 +250,13 @@ run_in() {
     (cd "$dir" && dotnet "$@") > "$LOG" 2>&1
 }
 
+# without_cr <log>: drops the \r .NET's own Console ends lines with on Windows,
+# for a test that compares lines itself (same_output ignores them).
+without_cr() {
+    [ "$HOST_OS" = Windows ] || return 0
+    tr -d '\r' < "$1" > "$1.lf" && mv "$1.lf" "$1"
+}
+
 # run_limited <seconds> <output file> <program> [args]: runs it, output to the
 # file, killed after <seconds> (exit 124): a deadlock fails a test instead of
 # hanging it. macOS has no timeout command.
@@ -1612,6 +1619,19 @@ test_dotnet_publish() {
             fi
         done
     done
+    # NativeAOT links what a program imports, so a process and a socket take
+    # their own check. (Windows arm64's job has no NativeAOT linker set up.)
+    if [ "$rid" = "$HOST_RID" ] && [ "$rid" != win-arm64 ]; then
+        dir=$(fixture dotnetpublish dotnetpublish-aot)
+        if ! run_in "$dir/Cs" dotnetpublish-aot publish -c Release -r "$rid" -p:ZeroTarget=dotnet -p:PublishAot=true -o ../aot; then
+            fail "$name" "the NativeAOT publish failed"; return
+        fi
+        LOG=$WORK/dotnetpublish-aot.txt
+        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe aot/Cs)"); then fail "$name" "the NativeAOT program failed"; return; fi
+        if ! same_output "$LOG" "$WORK/dotnetpublish-Cs.expected" "$WORK/dotnetpublish.diff"; then
+            fail "$name" "with NativeAOT: $(cat "$WORK/dotnetpublish.diff")"; return
+        fi
+    fi
     pass "$name"
 }
 
@@ -1676,6 +1696,7 @@ test_dotnet_fsharp() {
     fi
     LOG=$WORK/dotnetfsharp-dotnet.txt
     if ! (cd "$dir/App" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/App.dll); then fail "$name" "the .NET program failed"; return; fi
+    without_cr "$LOG"
     if [ "$(head -1 "$LOG")" != "on .NET" ] || [ "$(head -1 "$WORK/dotnetfsharp-zero.txt")" != "on zero" ]; then
         fail "$name" "the first lines aren't 'on zero' and 'on .NET'"; return
     fi
@@ -1689,6 +1710,7 @@ test_dotnet_fsharp() {
     if [ ! -f "$dir/App/bin/Debug/net11.0/ZeroLib.Net.dll" ]; then fail "$name" "no ZeroLib.Net.dll with ZeroDotnetTypes=Net"; return; fi
     LOG=$WORK/dotnetfsharp-net.txt
     if ! (cd "$dir/App" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/App.dll); then fail "$name" "the program with ZeroDotnetTypes=Net failed"; return; fi
+    without_cr "$LOG"
     tail -n +2 "$LOG" > "$WORK/dotnetfsharp-net.rest"
     if [ "$(head -1 "$LOG")" != "on .NET" ] || ! same_output "$WORK/dotnetfsharp-net.rest" "$WORK/dotnetfsharp-zero.rest" "$WORK/dotnetfsharp.diff"; then
         fail "$name" "with ZeroDotnetTypes=Net it prints something else: $(cat "$WORK/dotnetfsharp.diff")"; return
@@ -1749,6 +1771,7 @@ EOF2
     if ! run_in "$dir/PlainCs" dotnetfsharp-plaincs build; then fail "$name" "a plain C# project with the packed library didn't build"; return; fi
     LOG=$WORK/dotnetfsharp-plaincs.txt
     if ! (cd "$dir/PlainCs" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/PlainCs.dll); then fail "$name" "the plain C# program failed"; return; fi
+    without_cr "$LOG"
     if [ "$(cat "$LOG")" != "$(grep '^total ' "$WORK/dotnetfsharp-zero.txt")" ]; then
         fail "$name" "the plain C# program printed '$(cat "$LOG")', not zero mode's '$(grep '^total ' "$WORK/dotnetfsharp-zero.txt")'"; return
     fi
@@ -1825,6 +1848,7 @@ EOF2
     if ! run_in "$dir/CsApp" dotnetfsharp-csapp build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "a C# program with the F# library and a C# library didn't build with Net"; return; fi
     LOG=$WORK/dotnetfsharp-csapp.txt
     if ! (cd "$dir/CsApp" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/CsApp.dll); then fail "$name" "the C# program with Net failed"; return; fi
+    without_cr "$LOG"
     if [ "$(head -1 "$LOG")" != "$(grep '^total ' "$WORK/dotnetfsharp-zero.txt")" ] || [ "$(sed -n 2p "$LOG")" != "twice 42" ]; then
         fail "$name" "the C# program with Net printed: $(tr '\n' ' ' < "$LOG")"; return
     fi
@@ -2957,7 +2981,7 @@ test_zero_targets() {
         fi ;;
     esac
     case "$targets" in *dotnet*)
-        out=$(cd "$dir" && dotnet bin/Debug/net11.0/zerotargets.dll 2>&1)
+        out=$(cd "$dir" && dotnet bin/Debug/net11.0/zerotargets.dll 2>&1 | tr -d '\r')
         if [ "$out" != "on .NET" ]; then fail "$name" "the .NET program printed '$out'"; return; fi ;;
     esac
     # Nothing native in the output folder itself: each target has its own.
@@ -2998,7 +3022,7 @@ test_zero_targets_library() {
     if ! run_in "$dir/App" zerotargets-fs build; then fail "$name" "dotnet build failed"; return; fi
     out=$("$(exe "$dir/App/bin/Debug/$TFM/$HOST_RID/App")" 2>/dev/null)
     if [ "$out" != "hello app on zero" ]; then fail "$name" "the zero program printed '$out'"; return; fi
-    out=$(cd "$dir/App" && dotnet bin/Debug/net11.0/App.dll 2>&1)
+    out=$(cd "$dir/App" && dotnet bin/Debug/net11.0/App.dll 2>&1 | tr -d '\r')
     if [ "$out" != "hello app on .NET" ]; then fail "$name" "the .NET program printed '$out'"; return; fi
     rm -rf "$WORK/zerotargets-feed" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.greeting"
     if ! run_in "$dir/Lib" zerotargets-pack pack -o "$WORK/zerotargets-feed"; then fail "$name" "dotnet pack failed"; return; fi
@@ -3031,7 +3055,7 @@ EOF2
     out=$("$(exe "$dir/PkgZero/bin/Debug/$TFM/PkgZero")" 2>/dev/null)
     if [ "$out" != "hello package on zero" ]; then fail "$name" "the zero program using the package printed '$out'"; return; fi
     if ! run_in "$dir/PkgPlain" zerotargets-pkgplain build; then fail "$name" "the .NET program using the package didn't build"; return; fi
-    out=$(cd "$dir/PkgPlain" && dotnet bin/Debug/net11.0/PkgPlain.dll 2>&1)
+    out=$(cd "$dir/PkgPlain" && dotnet bin/Debug/net11.0/PkgPlain.dll 2>&1 | tr -d '\r')
     if [ "$out" != "hello package on .NET" ]; then fail "$name" "the .NET program using the package printed '$out'"; return; fi
     pass "$name"
 }
@@ -6030,9 +6054,11 @@ first_port_dotnet() {
     local label=first-port-net-$project dll=bin/Debug/net11.0/$project.dll
     run_in "$dir" "$label" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net || return 1
     run_in "$dir" "$label-one" "$dll" 1 || return 1
+    without_cr "$LOG"
     grep -qx '1 reports: the heap grew every round' "$LOG" || return 1
     grep -Eq '^1 reports in a scope: the heap grew [1-9][0-9]*$' "$LOG" || return 1
     run_in "$dir" "$label-default" "$dll" || return 1
+    without_cr "$LOG"
     grep -Eq '^1000 reports in a scope: the heap grew [1-9][0-9]*$' "$LOG" || return 1
     sed '/^1000 reports in a scope:/s/[0-9]*$/0/' "$LOG" > "$LOG.normalized"
     same_output "$LOG.normalized" "$ROOT/tests/expected/FirstPort.txt" "$WORK/$label.diff"

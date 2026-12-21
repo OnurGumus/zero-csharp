@@ -15,7 +15,7 @@ static class Program
 
     static async Task Main()
     {
-        Out.WriteLine("caf\u00e9");
+        Out.Line("caf\u00e9");
         Directory.CreateDirectory("caf\u00e9.dir");
         File.WriteAllText("caf\u00e9.dir/one.txt", "one\ntwo\n");
         Console.WriteLine(File.ReadAllText("caf\u00e9.dir/one.txt").Length + " characters");
@@ -38,7 +38,8 @@ static class Program
         {
             await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
             client.GetStream().Write("ping"u8);
-            Console.WriteLine($"socket got {await answer} bytes");
+            int count = await answer;
+            Console.WriteLine($"socket got {count} bytes");
         }
         listener.Stop();
 

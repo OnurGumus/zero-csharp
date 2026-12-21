@@ -108,6 +108,10 @@
     <PackageReference Include="ZeroCSharp.Dotnet" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' != 'Net'" />
     <PackageReference Include="ZeroCSharp.Dotnet.Net" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' == 'Net'" />
   </ItemGroup>
+  <!-- The console's code page, set before the program's first line. -->
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' != 'Library'">
+    <CompileBefore Include="$(ZeroDotnetDir)compat-net/ZeroStartup.fs" Link="Zero/compat/ZeroStartup.fs" Visible="false" />
+  </ItemGroup>
   <ItemGroup>
     <!-- lib/Gpu.cs and the tensor samples use it; zerocore has its own. -->
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" IsImplicitlyDefined="true" />

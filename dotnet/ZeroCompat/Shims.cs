@@ -380,8 +380,14 @@ namespace System.Runtime
         {
             internal readonly nint[] Values = new nint[MaxKeys];
 
+            // What a thread's scratch arena holds at least, or the collector
+            // would see a few hundred bytes and let ended threads pile up.
+            const int NativeBytes = 32 * 1024;
+            internal KeyValues() => GC.AddMemoryPressure(NativeBytes);
+
             ~KeyValues()
             {
+                GC.RemoveMemoryPressure(NativeBytes);
                 for (int i = 0; i < Values.Length; i++)
                 {
                     nint value = Values[i];

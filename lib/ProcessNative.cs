@@ -59,11 +59,17 @@ static class ProcessNative
     [DllImport("libc")] static unsafe extern int sigemptyset(void* set);
     [DllImport("libc")] static unsafe extern int sigaddset(void* set, int signal);
     [DllImport("libc", EntryPoint = "fcntl")] static unsafe extern int LinuxFcntl(int fd, int command, int argument);
-    [DllImport("*", EntryPoint = "ZeroFcntl")] static unsafe extern int NativeFcntl(int fd, int command, int argument);
+    // The helper library's own functions, through NativeResolver as "libc":
+    // NativeAOT links a "*" import into the program, where they aren't.
+    [DllImport("libc", EntryPoint = "ZeroFcntl")] static unsafe extern int NativeFcntl(int fd, int command, int argument);
     static unsafe int ZeroFcntl(int fd, int command, int argument)
     {
         unsafe { return OperatingSystem.IsLinux() ? LinuxFcntl(fd, command, argument) : NativeFcntl(fd, command, argument); } // SAFETY: plain numbers
     }
+    // zerocompat.dll's: only called where Windows is true.
+    [DllImport("libc")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError);
+    [DllImport("libc")] static unsafe extern int ZeroExitCode(int exitFd, int* code);
+    [DllImport("libc")] static unsafe extern int ZeroTerminate(int exitFd, int code);
 #else
     [DllImport("libc")] static unsafe extern int fork();
     [DllImport("libc")] static unsafe extern int execve(byte* path, byte** argv, byte** envp);
@@ -77,12 +83,11 @@ static class ProcessNative
     // The environment, as execve takes it: Linux's environ, macOS's
     // _NSGetEnviron(), win/runtime.c's UTF-8 copy of Windows'.
     [DllImport("*")] static unsafe extern byte** ZeroEnviron();
-#endif
-    // Windows only (win/runtime.c); elsewhere they fail (the assembly files),
-    // or on .NET aren't there: only called where Windows is true.
+    // Windows only (win/runtime.c); elsewhere they fail (the assembly files).
     [DllImport("*")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError);
     [DllImport("*")] static unsafe extern int ZeroExitCode(int exitFd, int* code);
     [DllImport("*")] static unsafe extern int ZeroTerminate(int exitFd, int code);
+#endif
 
     internal const short POLLIN = 1, POLLOUT = 4;
 
