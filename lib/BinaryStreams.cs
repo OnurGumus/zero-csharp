@@ -435,7 +435,13 @@ public class BinaryReader : IDisposable
             Input.ReadExactly(bytes);
             return _encoding.GetString(bytes);
         }
-        if (Input.CanSeek && length > Input.Length - Input.Position) throw new EndOfStreamException();
+        if (Input.CanSeek && length > Input.Length - Input.Position)
+        {
+            // Skip a buffer for text that isn't there. The failed read
+            // still consumes the rest, as .NET's does.
+            if (Input.Position < Input.Length) Input.Position = Input.Length;
+            throw new EndOfStreamException();
+        }
         // Native throws skip finally. Keep the loan outside the recovery
         // boundary so a short read or a failed decode also releases it.
         var pool = ArrayPool<byte>.Shared;

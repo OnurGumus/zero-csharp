@@ -62,6 +62,18 @@ public static class Program
 #endif
         if (Catch.Run(() => reader.ReadString()) is not DecoderFallbackException ||
             Catch.Run(() => shortReader.ReadString()) is not EndOfStreamException) return false;
+        // A string cut short still consumes what there was of it.
+        foreach (int length in new[] { 14, 257, 3000 })
+        {
+            using var cut = new MemoryStream();
+            using var writer = new BinaryWriter(cut);
+            writer.Write7BitEncodedInt(length);
+            writer.Write(new byte[13]);
+            cut.Position = 0;
+            using var cutReader = new BinaryReader(cut);
+            if (Catch.Run(() => cutReader.ReadString()) is not EndOfStreamException ||
+                cut.Position != cut.Length) return false;
+        }
         bytes[2] = (byte)'a';
         stream.Position = 0;
         string text = reader.ReadString();
