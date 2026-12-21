@@ -34,13 +34,6 @@ internal sealed partial class Endpoint
             location = value;
         }
         if (string.IsNullOrEmpty(location)) return null;
-        // Validate before resolving, even for segments removed by "..".
-        for (int i = 0; i < location.Length; i++)
-        {
-            if (location[i] != '%') continue;
-            if (!RedirectPolicy.ValidEscape(location, i)) return null;
-            i += 2;
-        }
         // An unsupported scheme, bad authority or malformed target leaves
         // the original response available to the caller.
         var error = Catch.Run(() => new Endpoint(Resolve(location), redirect: true), out Endpoint next);
@@ -67,6 +60,20 @@ internal sealed partial class Endpoint
         string path = query < 0 ? Path : Path.Substring(0, query);
         if (location[0] == '?') return origin + path + location;
         return origin + path.Substring(0, path.LastIndexOf('/') + 1) + location;
+    }
+
+    // As .NET's Uri, send a '%' that starts no escape as "%25".
+    static string EscapePercents(string target)
+    {
+        StringBuilder text = null;
+        int copied = 0;
+        for (int i = target.IndexOf('%'); i >= 0; i = target.IndexOf('%', i + 1))
+        {
+            if (RedirectPolicy.ValidEscape(target, i)) continue;
+            (text ??= new StringBuilder()).Append(target.AsSpan(copied, i + 1 - copied)).Append("25");
+            copied = i + 1;
+        }
+        return text == null ? target : text.Append(target.AsSpan(copied)).ToString();
     }
 
     // RFC 3986 section 5.2.4. Work on the absolute path, keeping empty

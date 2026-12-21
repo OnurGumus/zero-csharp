@@ -131,9 +131,10 @@ For a long-lived feed, supply events from another fiber. Use one channel
 per subscriber for broadcasts. The server sends headers immediately and
 flushes each UTF-8 event. A disconnect or shutdown cancels the enumerator's
 token. Each subscription occupies one worker until its source finishes.
-Finish any upload reads before returning the event stream. If an upload
-is still incomplete, the server watches for disconnects during the feed
-and closes the connection when the feed ends.
+The source can read the upload while it streams, to report progress. If
+the upload is still incomplete when the feed ends, the server closes the
+connection. After 16 KiB of upload that nobody reads, the server notices
+a disconnect only when it writes the next event.
 If the client pipelines more than 16 KiB while the feed is open, the
 server ends the feed and processes the buffered requests in order.
 

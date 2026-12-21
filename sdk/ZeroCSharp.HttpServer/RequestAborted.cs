@@ -9,7 +9,7 @@ public sealed partial class HttpContext
 {
     CancellationTokenSource _aborted, _done;
     Task _watch;
-    bool _disconnected, _upgraded;
+    bool _disconnected, _upgraded, _readingBody;
 
     /// <summary>Canceled when the client disconnects or the server stops.
     /// Complete all work using this token before the handler returns.</summary>
@@ -54,8 +54,24 @@ public sealed partial class HttpContext
         _watch = WatchDisconnect(connection, _done.Token);
     }
 
-    bool UploadReaderActive => Response.Connection.CancelStream == null &&
-        Request.Body is Http11.RequestBody { Finished: false };
+    bool UploadUnfinished => Request.Body is Http11.RequestBody { Finished: false };
+
+    bool UploadReaderActive => UploadUnfinished &&
+        (Response.Connection.CancelStream == null || _readingBody ||
+         Request.Body is Http11.RequestBody { Reading: true });
+
+    // An event source can read the upload while it streams, to report
+    // progress. The watcher may have a receive pending in the pipe the
+    // reader is about to use, so end that first and only peek from then on.
+    // (A read that was waiting before the feed began has Reading set.)
+    internal void ReadBody()
+    {
+        if (_readingBody || Response.Connection.CancelStream == null) return;
+        _readingBody = true;
+        if (_done == null) return;
+        StopWatch();
+        ObserveDisconnect();
+    }
 
     // An idle handler may never write again. Preserve pipelined data in
     // the HTTP pipe, capped at the header limit. While the upload reader
@@ -93,22 +109,26 @@ public sealed partial class HttpContext
             if (space.IsEmpty)
             {
                 // A full pipeline can end an SSE feed, but is not a disconnect.
-                connection.CancelStream?.Invoke();
+                // An upload nobody reads is no reason to end one. The next
+                // event's write then notices a client that has gone.
+                if (!UploadUnfinished) connection.CancelStream?.Invoke();
                 return;
             }
         }
     }
 
+    void StopWatch()
+    {
+        _done.Cancel();
+        _watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+        _done.Dispose();
+        _done = null;
+    }
+
     internal void EndWatch(bool upgrade = false)
     {
         _upgraded = upgrade;
-        if (_done != null)
-        {
-            _done.Cancel();
-            _watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
-            _done.Dispose();
-            _done = null;
-        }
+        if (_done != null) StopWatch();
         // The WebSocket reports aborts through the connection, even
         // before the handler first asks for its cancellation token.
         Response.Connection.Observed = upgrade ? this : null;

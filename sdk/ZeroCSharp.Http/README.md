@@ -28,9 +28,9 @@ The native client follows up to 50 redirects by default. Set
 `AllowAutoRedirect` to `false` before the first send. A missing, invalid
 or repeated `Location`, an HTTPS-to-HTTP downgrade, or reaching the
 limit returns the current response. Relative locations resolve against
-the previous hop. Every `%` in a location must have two hexadecimal digits
-after it. An escaped slash such as `%2F` stays escaped. The original request
-stays unchanged.
+the previous hop. As in .NET, a `%` without two hexadecimal digits after it
+is sent as `%25`. An escaped slash such as `%2F` stays escaped. The original
+request stays unchanged.
 
 For 300, 301 and 302 a POST becomes a GET. For 303 every method except
 GET and HEAD becomes a GET. A 307 or 308 preserves the method and body.

@@ -194,13 +194,18 @@ internal static class Http11
     {
         public override bool CanRead => true;
         int _remaining = length;
+        // A failed read leaves it set: the connection is over then.
+        internal bool Reading;
         internal bool Finished => chunks?.Finished ?? _remaining == 0;
 
         internal byte[] ReadRemaining()
         {
+            if (!Finished) connection.Observed?.ReadBody();
             if (chunks != null)
             {
+                Reading = true;
                 var result = chunks.ReadChunks();
+                Reading = false;
                 connection.Observed?.ObserveDisconnect();
                 return result;
             }
@@ -213,14 +218,18 @@ internal static class Http11
 
         public override int Read(Span<byte> destination)
         {
+            if (!Finished) connection.Observed?.ReadBody();
             if (chunks != null)
             {
+                Reading = true;
                 int count = chunks.ReadChunk(destination);
+                Reading = false;
                 if (chunks.Finished) connection.Observed?.ObserveDisconnect();
                 return count;
             }
             if (_remaining == 0 || destination.IsEmpty) return 0;
             var input = connection.Input;
+            Reading = true;
             var data = input.ReadAsync().Result.Buffer;
             if (data.IsEmpty) throw connection.Incomplete();
             // Never consume or mark examined any byte of the next request.
@@ -230,6 +239,7 @@ internal static class Http11
             body.CopyTo(destination);
             input.AdvanceTo(body.End);
             _remaining -= take;
+            Reading = false;
             if (_remaining == 0) connection.Observed?.ObserveDisconnect();
             return take;
         }

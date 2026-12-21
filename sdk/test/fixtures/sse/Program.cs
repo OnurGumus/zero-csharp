@@ -139,7 +139,7 @@ static class Program
         await items.DisposeAsync();
     }
 
-    static void Exercise(WebApplication app, Channel<SseItem<string>> live, string large)
+    static void Exercise(WebApplication app, Channel<SseItem<string>> live, Channel<string> ignoring, string large)
     {
         int port = app.Port;
         Check(default(SseItem<string>).EventType == "message", "default type");
@@ -211,6 +211,41 @@ static class Program
             Task.Delay(20).Wait();
         }
 
+        // An upload past the read-ahead limit doesn't end the feed.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/ignore", "Content-Length: 40000\r\n");
+            Headers(stream, keepAlive: false);
+            stream.Write(new byte[40000]);
+            Task.Delay(50).Wait();
+            ignoring.Writer.Write("still here");
+            Expect(stream, "data: still here\n\n");
+            ignoring.Writer.Complete();
+        }
+        // The source can read the upload while the feed runs. The watcher
+        // must neither take bytes from it nor write over them.
+        foreach (string path in new[] { "/progress", "/early" })
+        foreach (string body in new[] { "Content-Length: 40000\r\n", "Transfer-Encoding: chunked\r\n" })
+        {
+            using var peer = new TcpClient("127.0.0.1", port);
+            var stream = Open(peer, path, body);
+            Headers(stream, keepAlive: false);
+            bool chunked = body[0] == 'T';
+            var half = new byte[20000];
+            for (int part = 1; part <= 2; part++)
+            {
+                for (int i = 0; i < half.Length; i++) half[i] = (byte)(i * part);
+                Task.Delay(20).Wait(); // the reader is waiting by now
+                if (chunked) stream.Write("4e20\r\n"u8);
+                stream.Write(half.AsSpan(0, 7000));
+                Task.Delay(5).Wait();
+                stream.Write(half.AsSpan(7000));
+                if (chunked) stream.Write("\r\n"u8);
+                Expect(stream, "data: part " + part + "\n\n");
+            }
+            if (chunked) stream.Write("0\r\n\r\n"u8);
+        }
+
         // Only one worker. Dropping an idle stream must release it without
         // needing an event, and Stop must wake the next idle stream.
         using (var peer = new TcpClient("127.0.0.1", port))
@@ -229,6 +264,30 @@ static class Program
             Expect(stream, "0\r\n\r\n");
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "shutdown");
         }
+    }
+
+    // Reports each half of the upload from a fiber of its own. early: the
+    // first read is already waiting when the feed starts.
+    static IResult Progress(HttpContext context, bool early)
+    {
+        var events = Channel.CreateBounded<string>(1);
+        var start = new TaskCompletionSource();
+        var reader = Task.Run(async () =>
+        {
+            if (!early) await start.Task;
+            var half = new byte[20000];
+            for (int part = 1; part <= 2; part++)
+            {
+                context.Request.Body.ReadExactly(half);
+                bool same = true;
+                for (int i = 0; i < half.Length; i++) same &= half[i] == (byte)(i * part);
+                await events.Writer.WriteAsync((same ? "part " : "damaged part ") + part);
+            }
+            events.Writer.Complete();
+        });
+        if (early) Task.Delay(10).Wait();
+        else Task.Run(async () => { await Task.Delay(10); start.SetResult(); });
+        return Results.ServerSentEvents(events.Reader.ReadAllAsync());
     }
 
     static async Task Main(string[] args)
@@ -251,6 +310,10 @@ static class Program
         app.MapGet("/feed", () => Results.ServerSentEvents(feed.Reader.ReadAllAsync()));
         var live = Channel.CreateBounded<SseItem<string>>(1);
         app.MapGet("/live", () => Results.ServerSentEvents(live.Reader.ReadAllAsync()));
+        var ignoring = Channel.CreateBounded<string>(1);
+        app.MapGet("/ignore", () => Results.ServerSentEvents(ignoring.Reader.ReadAllAsync()));
+        app.MapGet("/progress", ctx => Progress(ctx, early: false));
+        app.MapGet("/early", ctx => Progress(ctx, early: true));
         app.MapGet("/idle", ctx =>
         {
             Check(ctx.RequestAborted.CanBeCanceled, "shared disconnect watcher");
@@ -302,7 +365,7 @@ static class Program
         string url = "http://127.0.0.1:" + app.Port;
         await ReadEvents(url + "/events");
         await Live(url, feed, large);
-        await Task.Run(() => Exercise(app, live, large));
+        await Task.Run(() => Exercise(app, live, ignoring, large));
         await running;
         Console.WriteLine("Server-sent events passed");
     }

@@ -247,7 +247,7 @@ internal sealed partial class Endpoint
         int hash = url.IndexOf('#', end);
         Path = url.Substring(end, (hash < 0 ? url.Length : hash) - end);
         if (!Path.StartsWith('/')) Path = "/" + Path;
-        if (redirect) Path = RemoveDotSegments(Path);
+        if (redirect) Path = RemoveDotSegments(EscapePercents(Path));
         int colon;
         if (Authority.StartsWith('['))
         {
