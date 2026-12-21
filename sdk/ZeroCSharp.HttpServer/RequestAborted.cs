@@ -9,7 +9,7 @@ public sealed partial class HttpContext
 {
     CancellationTokenSource _aborted, _done;
     Task _watch;
-    bool _disconnected, _upgraded, _readingBody;
+    bool _disconnected, _upgraded;
 
     /// <summary>Canceled when the client disconnects or the server stops.
     /// Complete all work using this token before the handler returns.</summary>
@@ -54,40 +54,24 @@ public sealed partial class HttpContext
         _watch = WatchDisconnect(connection, _done.Token);
     }
 
-    bool UploadUnfinished => Request.Body is Http11.RequestBody { Finished: false };
-
-    bool UploadReaderActive => UploadUnfinished &&
-        (Response.Connection.CancelStream == null || _readingBody ||
-         Request.Body is Http11.RequestBody { Reading: true });
-
-    // An event source can read the upload while it streams, to report
-    // progress. The watcher may have a receive pending in the pipe the
-    // reader is about to use, so end that first and only peek from then on.
-    // (A read that was waiting before the feed began has Reading set.)
-    internal void ReadBody()
-    {
-        if (_readingBody || Response.Connection.CancelStream == null) return;
-        _readingBody = true;
-        if (_done == null) return;
-        StopWatch();
-        ObserveDisconnect();
-    }
-
     // An idle handler may never write again. Preserve pipelined data in
-    // the HTTP pipe, capped at the header limit. While the upload reader
-    // owns the pipe, only peek. Resume read-ahead when the upload is
-    // complete or the handler hands the connection to an SSE result.
+    // the HTTP pipe, capped at the header limit.
     async Task WatchDisconnect(Http11.Connection connection, CancellationToken done)
     {
         var input = connection.Input;
         var socket = connection.Stream.Socket;
+        var upload = Request.Body as Http11.RequestBody;
+        var peeked = new byte[1];
         while (!done.IsCancellationRequested)
         {
-            bool uploading = UploadReaderActive;
+            // The handler can start reading its upload at any time, so never
+            // wait with a receive in the pipe before the upload is complete.
+            bool uploading = upload is { Finished: false };
             var space = uploading ? default : input.ReserveReadAhead(Http11.MaxHeaders);
             var read = space.IsEmpty
-                ? socket.ReceiveAsync(new byte[1], SocketFlags.Peek, done).AsTask()
+                ? socket.ReceiveAsync(peeked, SocketFlags.Peek, done).AsTask()
                 : socket.ReceiveAsync(space, done).AsTask();
+            bool waited = !read.IsCompleted;
             await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             int count = read.IsCompletedSuccessfully ? read.Result : 0;
             // A successful receive can race the end of the handler.
@@ -101,34 +85,37 @@ public sealed partial class HttpContext
             }
             if (uploading)
             {
-                // SSE may have started while the peek was pending. In that
-                // case consume the peeked data on the next iteration.
-                if (UploadReaderActive) return;
-                continue;
+                // A read in progress takes these bytes, then starts a new watch.
+                if (upload.Reading) return;
+                // It may have taken them during the wait. Look again.
+                if (waited || upload.Finished) continue;
+                // Nobody is reading, and the bytes are here: this can't wait.
+                // An upload nobody reads is no reason to end a feed, so at the
+                // limit stop until the next read makes room. (The next event's
+                // write also notices a client that has gone.)
+                space = input.ReserveReadAhead(Http11.MaxHeaders);
+                if (space.IsEmpty) return;
+                input.CommitReadAhead(socket.Receive(space.Span, SocketFlags.None, out _));
             }
-            if (space.IsEmpty)
+            else if (space.IsEmpty)
             {
                 // A full pipeline can end an SSE feed, but is not a disconnect.
-                // An upload nobody reads is no reason to end one. The next
-                // event's write then notices a client that has gone.
-                if (!UploadUnfinished) connection.CancelStream?.Invoke();
+                connection.CancelStream?.Invoke();
                 return;
             }
         }
     }
 
-    void StopWatch()
-    {
-        _done.Cancel();
-        _watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
-        _done.Dispose();
-        _done = null;
-    }
-
     internal void EndWatch(bool upgrade = false)
     {
         _upgraded = upgrade;
-        if (_done != null) StopWatch();
+        if (_done != null)
+        {
+            _done.Cancel();
+            _watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+            _done.Dispose();
+            _done = null;
+        }
         // The WebSocket reports aborts through the connection, even
         // before the handler first asks for its cancellation token.
         Response.Connection.Observed = upgrade ? this : null;

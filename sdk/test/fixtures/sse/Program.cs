@@ -246,6 +246,21 @@ static class Program
             if (chunked) stream.Write("0\r\n\r\n"u8);
         }
 
+        // A source that has read part of an upload and then waits still
+        // notices that its client has gone, with and without unread data.
+        foreach (string body in new[] { "Content-Length: 40000\r\n", "Transfer-Encoding: chunked\r\n" })
+        foreach (int more in new[] { 0, 5000 })
+        {
+            using var peer = new TcpClient("127.0.0.1", port);
+            var stream = Open(peer, "/partial", body);
+            Headers(stream, keepAlive: false);
+            if (body[0] == 'T') stream.Write("4e20\r\n"u8);
+            stream.Write(new byte[2000]);
+            Expect(stream, "data: some\n\n");
+            if (more != 0) stream.Write(new byte[more]);
+            Task.Delay(20).Wait();
+        }
+
         // Only one worker. Dropping an idle stream must release it without
         // needing an event, and Stop must wake the next idle stream.
         using (var peer = new TcpClient("127.0.0.1", port))
@@ -312,6 +327,16 @@ static class Program
         app.MapGet("/live", () => Results.ServerSentEvents(live.Reader.ReadAllAsync()));
         var ignoring = Channel.CreateBounded<string>(1);
         app.MapGet("/ignore", () => Results.ServerSentEvents(ignoring.Reader.ReadAllAsync()));
+        app.MapGet("/partial", ctx =>
+        {
+            var events = Channel.CreateBounded<string>(1);
+            Task.Run(async () =>
+            {
+                ctx.Request.Body.ReadExactly(new byte[1000]);
+                await events.Writer.WriteAsync("some");
+            });
+            return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+        });
         app.MapGet("/progress", ctx => Progress(ctx, early: false));
         app.MapGet("/early", ctx => Progress(ctx, early: true));
         app.MapGet("/idle", ctx =>

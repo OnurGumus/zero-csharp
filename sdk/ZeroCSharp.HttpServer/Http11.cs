@@ -194,13 +194,13 @@ internal static class Http11
     {
         public override bool CanRead => true;
         int _remaining = length;
-        // A failed read leaves it set: the connection is over then.
+        // The disconnect watcher leaves the pipe alone during a read. A
+        // failed read leaves this set: the connection is over then.
         internal bool Reading;
         internal bool Finished => chunks?.Finished ?? _remaining == 0;
 
         internal byte[] ReadRemaining()
         {
-            if (!Finished) connection.Observed?.ReadBody();
             if (chunks != null)
             {
                 Reading = true;
@@ -218,13 +218,12 @@ internal static class Http11
 
         public override int Read(Span<byte> destination)
         {
-            if (!Finished) connection.Observed?.ReadBody();
             if (chunks != null)
             {
                 Reading = true;
                 int count = chunks.ReadChunk(destination);
                 Reading = false;
-                if (chunks.Finished) connection.Observed?.ObserveDisconnect();
+                connection.Observed?.ObserveDisconnect();
                 return count;
             }
             if (_remaining == 0 || destination.IsEmpty) return 0;
@@ -240,7 +239,7 @@ internal static class Http11
             input.AdvanceTo(body.End);
             _remaining -= take;
             Reading = false;
-            if (_remaining == 0) connection.Observed?.ObserveDisconnect();
+            connection.Observed?.ObserveDisconnect();
             return take;
         }
     }
