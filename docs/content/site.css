@@ -22,6 +22,14 @@
 .lang-tab[aria-selected="true"] { opacity: 1; font-weight: 700; }
 .lang-pane { margin-top: 0 !important; }
 .lang-pane[hidden] { display: none !important; }
+main.prose .sample-source {
+  display: block;
+  margin: 1.25rem 0 .35rem;
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+main.prose .lang-pane .sample-source { margin-top: .5rem; }
+main.prose .sample-source + :is(pre, .livedocs-code) { margin-top: 0 !important; }
 main.prose .lang-pane > pre { margin-top: 0 !important; }
 /* A paired C# example takes the F# frame's width and padding (FsLiveDocs's .code-frame sets
    them with !important), so switching tabs leaves the code in place. */

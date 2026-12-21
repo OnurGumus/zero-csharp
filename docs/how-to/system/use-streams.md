@@ -25,8 +25,9 @@ want in full, [one call can be enough](read-and-write-files.html).
 
 ## A stream over a file
 
-This writes ten digits to a file, goes back and overwrites two of them, then reads the start of the
-file back, all through one `FileStream`:
+Set `const string Name = "streams.tmp";` in C# or `let Name = "streams.tmp"`
+in F#. `FileMode.Create` replaces that file if it exists. The same stream
+writes ten digits, overwrites two of them and reads the first six bytes back.
 
 <!-- sample: samples/Streams.cs file-stream -->
 ```csharp
@@ -253,12 +254,17 @@ Limits:
 
 ## Memory from an arena
 
-A program built with this SDK has no garbage collector
-([Memory without a GC](../../concepts/memory.html)). A stream's memory is its buffer and nothing
-else, so you choose how much. It comes from wherever objects come from. Opened inside an
-[object scope](../../concepts/glossary.html#object-scope), a stream and its buffer come from the
-scope's [arena](../../concepts/glossary.html#arena) (in F#, `use _ = arena.AllocateObjectsHere()`
-in a function marked `[<Safety "...">]`):
+A stream has two lifetimes. Disposing it flushes buffered writes and
+closes the file. In native Zero, the stream object and its byte array
+still occupy memory. If you're writing many records to the same file,
+open one stream and reuse it.
+
+For a batch of short-lived streams, the example below measures how
+much of a 16 KB arena a stream with an 8 KB buffer uses. The native
+temporary checker can't verify the `FileStream` constructor. Here
+`AllocateObjectsHere()` lets the sample inspect the arena after the
+stream closes. The storage stays allocated until the arena is reset
+or destroyed.
 
 <!-- sample: samples/Streams.cs arena -->
 ```csharp

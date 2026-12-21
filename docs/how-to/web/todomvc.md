@@ -366,9 +366,11 @@ So `TrySend` returns `false` when the server can't be reached, and a reply such 
 read from `reply.StatusCode`. Either way `Reject` records the reason and the list stays as it
 was.
 
-**It frees what it made.** There is no garbage collector either. Everything this method
-creates with `new`, the request, the reply, the strings, comes from the arena `_requests`,
-and the object scope frees all of it at the closing brace.
+**It frees what it made.** The request and reply live only until this
+method finishes. The browser send and reply handling are outside the
+operations the temporary checker can verify. The program uses its
+`_requests` arena and closes the object scope after processing the reply.
+The next request can reuse that memory.
 [Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains
 object scopes. The `unsafe` block and the `SAFETY` comment mark the promise the compiler
 can't check: nothing made inside is used after the brace.

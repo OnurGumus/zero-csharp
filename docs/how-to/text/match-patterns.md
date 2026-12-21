@@ -11,7 +11,11 @@ has regular expressions with .NET's pattern syntax for the common cases, and .NE
 
 ## Find a match
 
-`Regex.Create` compiles a pattern, and `Match` finds its first match in a text:
+The sample creates `Arena arena = Arena.Create(64 * 1024);` once.
+`Regex.Create` stores the compiled pattern there, so you can reuse it
+for every line in a file. A [temporary scope](../memory/temporary-scopes.html)
+can't supply the `Arena` parameter. Keep the arena alive through the
+last match. The first line below should yield the year `2026` and day `24`.
 
 <!-- sample: samples/Patterns.cs match -->
 ```csharp

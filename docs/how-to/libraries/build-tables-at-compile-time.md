@@ -24,7 +24,7 @@ on a microcontroller, each one counts.
 
 In C you would write such a table as `static const` data, part of the program file. C# has two
 ways to get the same result: bytes written out in the source, and a table the compiler computes
-while it builds.
+while it builds. For module-level arrays, see [In F#](#in-f).
 
 ```text
  computed at start-up                     computed while building
@@ -39,16 +39,12 @@ while it builds.
 Bytes written out in the source become part of the program file, and a `ReadOnlySpan<byte>` property
 points straight at them. Other primitive types, such as `int` and `float`, work the same way.
 
-<div class="lang-text" data-lang="csharp">
-
 <!-- sample: samples/Tables.cs span-table -->
 ```csharp
 // The bytes are in the program file and the span points at them: no
 // copy, no heap, no code at startup. Read-only.
 static ReadOnlySpan<byte> Gamma => [0, 1, 4, 9, 16, 25, 36, 49];
 ```
-
-</div>
 
 ## Let the compiler compute it
 
@@ -58,8 +54,6 @@ compiling, if it can, and stores the statics it filled in as data. The program t
 the table already in place.
 
 Put `[Comptime]` on the type to be sure that happened:
-
-<div class="lang-text" data-lang="csharp">
 
 <!-- sample: samples/Tables.cs comptime-table -->
 ```csharp
@@ -81,11 +75,7 @@ static class Squares
 }
 ```
 
-</div>
-
 The table is used like any other static field:
-
-<div class="lang-text" data-lang="csharp">
 
 <!-- sample: samples/Tables.cs use-tables -->
 ```csharp
@@ -93,8 +83,6 @@ Console.WriteLine(Gamma[3]);
 Console.WriteLine(Squares.Table[255]);
 Console.WriteLine(Squares.Table.Length);
 ```
-
-</div>
 
 ```text
 9

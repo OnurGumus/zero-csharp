@@ -164,8 +164,15 @@ also have span overloads.
 passed in. For example, listing `logs` can give `logs/today.txt`. Pass an absolute path to get
 absolute results. These calls list one level. A missing directory throws `DirectoryNotFoundException`.
 
-`Directory.Enumerate` gives a directory's entries to `foreach`, without `.` and `..`, in whatever
-order the system keeps them:
+Suppose you just need to know how many files there are and whether
+`snö☃.txt` is among them. `Directory.Enumerate` reuses one name buffer.
+The native SDK can't verify `GetFiles` or `GetDirectories` inside
+[`Temporary.Open()`](read-and-write-files.html#list-a-directory).
+
+Run this scan before the deletion example above. The sample creates
+`dirs.tmp/notes.txt`, `dirs.tmp/snö☃.txt` and `dirs.tmp/logs/` first.
+Expect two files, one folder and `sawSnow` equal to `true`. The scan skips
+`.` and `..`. Its result is independent of directory order.
 
 <!-- sample: samples/Directories.cs enumerate -->
 ```csharp

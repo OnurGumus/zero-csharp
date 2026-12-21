@@ -55,7 +55,7 @@ at run time. This page shows what each loss means in code, then what you keep.
 
 | | .NET | Zero mode |
 |---|---|---|
-| Memory | The garbage collector frees objects nothing points to | Nothing is freed: what `new` makes stays until the program ends. [Arenas](memory.html) free memory when it matters |
+| Memory | The garbage collector frees objects nothing points to | Default heap allocations last until exit. Use a [temporary scope](../how-to/memory/temporary-scopes.html) for work you repeat. |
 | Errors | `catch` gets the exception | `catch` blocks don't run: a `throw` ends the program, unless [`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it |
 | Reflection | `GetType().Name`, `Activator`, attributes read at run time | Source generators or [opt-in reflection](../how-to/libraries/use-reflection.html) for selected types |
 | Library | The whole base class library | The common `System` types, and a library for the rest |

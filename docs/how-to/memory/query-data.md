@@ -114,9 +114,11 @@ LINQ's `Enumerable` comes with the SDK; on .NET it is .NET's own.
 
 Why `System.Linq` allocates: each operator makes an iterator, each lambda that captures a
 variable makes a closure, and `ToList` a list. Without a garbage collector none of that comes
-back on its own. In a loop, either run the LINQ query inside an
-[object scope](run-dotnet-code-in-an-arena.html), which frees it all at the end of a block, or
-write it with `AsQuery()`.
+back on its own. For the running sum above, `AsQuery()` needs no scope.
+If you keep the LINQ version, the temporary checker can't follow its
+iterators. An [explicit object scope](run-dotnet-code-in-an-arena.html)
+can cover both building and enumerating the query. Finish reading it
+before the scope closes because LINQ can defer work until enumeration.
 
 ## Keep the results
 

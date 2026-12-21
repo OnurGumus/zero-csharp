@@ -292,9 +292,11 @@ or from an arena: `new TensorSpan<float>(span, [rows, columns])`.
 
 ### Make them in an object scope
 
-An object scope makes every object created inside a `using` block come from an
-[arena](../../concepts/glossary.html#arena), and frees them all when the block ends. Here
-1000 steps each make two temporary tensors:
+The input tensor `a` and the broadcast `row` survive all 1,000 steps.
+Each step needs two new tensors only until it adds their sum to `total`.
+The temporary checker can't verify these tensor operators. An explicit
+object scope gives both results the lifetime of one step. Keep the inputs
+and the running total outside it.
 
 <!-- sample: samples/TensorTypes.cs arena -->
 ```csharp

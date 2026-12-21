@@ -75,10 +75,9 @@ ZERO_CSHARP_UNSET isn't set
 and a set variable prints as `NAME=value`.
 
 - The value is decoded from UTF-8; an invalid byte becomes U+FFFD.
-- The value is a new string, allocated as the result of `a + b` is. By default it is never
-  freed. Inside `arena.AllocateObjectsHere()` it goes in that
-  [arena](../../concepts/glossary.html#arena) instead.
-- So read a variable once, at the start, rather than in a loop.
+- Read startup settings once. Each successful lookup can create a new
+  string on the default heap. Keeping the first result avoids repeating
+  the lookup and allocation in every iteration.
 
 What a program sees on each system:
 

@@ -114,6 +114,11 @@ read it. The builder closes it, also when reading fails.
 
 ## Read the result
 
+Keep the builder above and replace the line that reads `port` with these
+three lines. With the file and overrides from the example, both names
+are `"demo"` and the port is `4000`. To see `8080`, remove the port from
+every source, including the JSON file.
+
 ```csharp no-sample
 string name = settings["Server:Name"];               // "demo"
 string same = settings.GetSection("server")["name"]; // keys ignore case

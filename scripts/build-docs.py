@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the documentation site from the Markdown pages in docs/ (see docs/README.md)."""
 import argparse
+from html import escape
 import json
 import os
 import re
@@ -8,6 +9,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
+
+from doc_samples import MARKER, regions
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
@@ -223,6 +227,16 @@ def social_tags(title, address):
     return ''.join(f'<meta {kind}="{key}" content="{value}">' for kind, key, value in tags)
 
 
+def sample_link(match):
+    path, region = match.groups()
+    if region == 'file':
+        return match[0]
+    source = regions(ROOT / path)[region]
+    url = f'{CONFIG["repoUrl"]}/blob/master/{quote(path)}#L{source.first}-L{source.last}'
+    return (f'<small class="sample-source" data-pagefind-ignore>'
+            f'<a href="{escape(url)}">View in {escape(Path(path).name)}</a></small>')
+
+
 def finish(pages):
     # The API pages (and llms.txt) document F# projects; this site has only the placeholder.
     # Its reference section takes their place, also for FsLiveDocs's "a" keyboard shortcut.
@@ -275,6 +289,8 @@ def finish(pages):
             continue
         depth = len(page.relative_to(OUTPUT).parts) - 1
         up = '../' * depth
+        # Let readers find declarations, callers and cleanup omitted from an excerpt.
+        text = MARKER.sub(sample_link, text)
         # Pages with a sample runner get the script that runs the WebAssembly builds.
         if 'data-wasm-runner' in text and 'content/run-wasm.js"' not in text:
             text = text.replace('</body>', f'<script type="module" src="{up}content/run-wasm.js"></script></body>')

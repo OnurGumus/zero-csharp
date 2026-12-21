@@ -142,8 +142,10 @@ built chain and the `SslPolicyErrors` the checks found, and returns whether to g
 Zero mode has no garbage collector. A connection allocates its handshake messages, the server's
 certificates, their keys and the chain's checks: about 40 KB that stays taken after the connection
 closes. A program that connects once doesn't care, but one that keeps connecting would slowly run
-out. Open an [object scope](../../concepts/memory.html#ordinary-objects-in-an-arena) around each connection, and everything it
-allocated is freed when the block ends:
+out. The temporary checker can't verify the network calls in `Fetch`.
+The sample creates `Arena connection = Arena.Create(64 * 1024, "connection");`
+before calling it. Only an integer status leaves this [object scope](../../concepts/memory.html#ordinary-objects-in-an-arena).
+Finish reading the reply and close the connection inside `Fetch`.
 
 <!-- sample: samples/Https.cs https-scope -->
 ```csharp
