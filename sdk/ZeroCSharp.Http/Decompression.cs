@@ -91,7 +91,7 @@ internal sealed class Decompression(DecompressionMethods methods) : IDecompressi
 
 // Feed only HTTP payload bytes to the inflater. Its byte-at-a-time reads
 // share one block, which never extends into the next HTTP message.
-internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, IDecodedBody
+internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, IDecodedBody, IBufferedInput
 {
     readonly byte[] _block = new byte[4096];
     readonly CollectionHome _home = CollectionHome.Here();
@@ -107,6 +107,8 @@ internal sealed class EncodedInput(ResponseReader reader, bool gzip) : Stream, I
         _end = reader.ReadWire(_block);
         return _end != 0;
     }
+
+    int IBufferedInput.ReadBufferedByte() => _next < _end ? _block[_next++] : -1;
 
     public override int ReadByte() => Available() ? _block[_next++] : -1;
 

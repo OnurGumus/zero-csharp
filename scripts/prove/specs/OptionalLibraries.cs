@@ -360,6 +360,20 @@ static class OptionalLibraries
             (free == 0) == (idle == limit && active == concurrent);
     }
 
+    // The longest lookahead is a match with two Huffman codes and
+    // their extra bits. Reloading whole bytes can leave seven spare bits.
+    [Prove, NoAlloc]
+    static bool InflateMatchFits(ulong pending, int lengthCode, int lengthExtra,
+        int distanceCode, int distanceExtra)
+    {
+        Prove.Assume(lengthCode >= 1 && lengthCode <= 15 && lengthExtra >= 0 && lengthExtra <= 5);
+        Prove.Assume(distanceCode >= 1 && distanceCode <= 15 && distanceExtra >= 0 && distanceExtra <= 13);
+        int offset = checked(lengthCode + lengthExtra + distanceCode);
+        int bits = checked(offset + distanceExtra);
+        int extra = InflateBits.Extract(pending, offset, distanceExtra);
+        return bits + 7 < 64 && extra >= 0 && extra < 8192;
+    }
+
     [Prove, NoAlloc]
     static bool DecodedResponseFits(int limit, int used, int capacity, int read)
     {

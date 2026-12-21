@@ -6,6 +6,7 @@
     <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../lib/NoAlloc.cs" Link="NoAlloc.cs" />
     <Compile Include="../../ZeroCSharp.Compression/*.cs" />
   </ItemGroup>
 </Project>

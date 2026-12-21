@@ -24,6 +24,37 @@ static partial class Program
         wire.Write(data);
     }
 
+    // The server waits for the caller to consume the prefix before it
+    // supplies the remaining bytes. A read that tries to fill the whole
+    // destination or check the trailer too soon will hit the timeout.
+    static async Task PartialBody(HttpClient client, NetworkStream wire, string url,
+        string coding, byte[] data, int split, int expected, bool chunked, string text = "hello")
+    {
+        var opening = client.GetStreamAsync(url + "/partial");
+        string framing = chunked ? "Transfer-Encoding: chunked" : "Content-Length: " + data.Length;
+        Respond(wire, "GET /partial", "HTTP/1.1 200 OK\r\nContent-Encoding: " + coding +
+            "\r\n" + framing + "\r\n\r\n");
+        using var body = await opening;
+        if (chunked) wire.Write(Encoding.ASCII.GetBytes(split.ToString("x") + "\r\n"));
+        wire.Write(data.AsSpan(0, split));
+        if (chunked) wire.Write("\r\n"u8);
+
+        byte[] decoded = Encoding.ASCII.GetBytes(text);
+        var buffer = new byte[4096];
+        using var stop = new CancellationTokenSource();
+        stop.CancelAfter(3000);
+        int n = await body.ReadAtLeastAsync(buffer, expected, true, stop.Token);
+        Check(n == expected && buffer.AsSpan(0, n).SequenceEqual(decoded.AsSpan(0, n)),
+            "compressed prefix " + coding);
+
+        if (chunked) wire.Write(Encoding.ASCII.GetBytes((data.Length - split).ToString("x") + "\r\n"));
+        wire.Write(data.AsSpan(split));
+        if (chunked) wire.Write("\r\n0\r\n\r\n"u8);
+        body.ReadExactly(buffer.AsSpan(n, decoded.Length - n));
+        Check(body.ReadByte() == -1 && buffer.AsSpan(0, decoded.Length).SequenceEqual(decoded),
+            "resume compressed response " + coding);
+    }
+
     static async Task Decompression(TcpListener listener, string url)
     {
         var handler = new SocketsHttpHandler();
@@ -118,6 +149,22 @@ static partial class Program
             await stream.ReadExactlyAsync(bytes.AsMemory(0, 1));
             stream.ReadExactly(bytes.AsSpan(1));
             Check(stream.ReadByte() == -1 && bytes.AsSpan().SequenceEqual("hello"u8), "stream past limit");
+
+            // A stored block split after "he", a split Huffman symbol,
+            // and a gzip member with its entire trailer still outstanding.
+            byte[] stored = [1,5,0,250,255,104,101,108,108,111];
+            foreach (bool chunks in new[] { false, true })
+            {
+                await PartialBody(client, wire, url, "deflate", stored, 7, 2, chunks);
+                await PartialBody(client, wire, url, "deflate", Zlib.ToArray(), 5, 2, chunks);
+                await PartialBody(client, wire, url, "gzip", Gzip.ToArray(), 13, 2, chunks);
+                await PartialBody(client, wire, url, "gzip", Gzip.ToArray(), 17, 5, chunks);
+                // The pending match has a length but only part of its distance.
+                const string phrase = "hello world ";
+                await PartialBody(client, wire, url, "deflate",
+                    [203,72,205,201,201,87,40,207,47,202,73,81,200,160,128,13,0],
+                    15, 13, chunks, phrase + phrase + phrase + phrase + phrase + phrase);
+            }
 
             client.MaxResponseContentBufferSize = 16383;
             var bad = client.GetAsync(url + "/limit");
