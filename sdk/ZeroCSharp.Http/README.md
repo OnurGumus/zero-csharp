@@ -18,11 +18,38 @@ transport failure directly, especially on WebAssembly.
 Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. The package
 brings in `ZeroCSharp.Pipelines` to write requests and parse replies,
 including chunked responses. For buffered responses the limit applies to
-the combined payload of all chunks. The client discards trailers. There
-is no automatic redirection or decompression.
+the combined payload of all chunks. The client discards trailers and
+leaves decompression to the caller.
+
+## Redirects
+
+The native client follows up to 50 redirects by default. Set
+`SocketsHttpHandler.MaxAutomaticRedirections` to a positive limit or
+`AllowAutoRedirect` to `false` before the first send. A missing, invalid
+or repeated `Location`, an HTTPS-to-HTTP downgrade, or reaching the
+limit returns the current response. Relative locations resolve against
+the previous hop. The original request stays unchanged.
+
+For 300, 301 and 302 a POST becomes a GET. For 303 every method except
+GET and HEAD becomes a GET. A 307 or 308 preserves the method and body.
+Only the final response uses the buffer limit or supplies a stream.
+A hop with an unread body closes its connection.
+
+The client drops `Authorization` and `Proxy-Authorization` on a redirect
+and stops forwarding a manual `Cookie` when the origin changes. The jar
+processes cookies per hop using the initiating site. Other custom headers
+and replayable bodies may travel to another origin. Disable redirects
+when you need to inspect the destination before sending them.
+
+On a WebAssembly page, [Fetch](https://fetch.spec.whatwg.org/#http-redirect-fetch)
+handles 301, 302, 303, 307 and 308 with its own header rules and a fixed
+limit of 20 hops. Disabling redirects uses manual mode. A browser can
+hide the redirect response, in which case `TrySend` returns `false`.
+
+## Deadlines and cancellation
 
 Pass a cancellation token to `Send`, `SendAsync` or the async convenience methods.
-On native targets, `Timeout` (100 seconds by default) covers the entire send,
+On native targets, `Timeout` (100 seconds by default) covers the entire redirect chain,
 including the DNS wait, TCP connection, TLS handshake and buffered response.
 Cancellation or timeout ends that exchange and closes its socket. With
 `ResponseHeadersRead` or `GetStreamAsync` the send ends at the headers.

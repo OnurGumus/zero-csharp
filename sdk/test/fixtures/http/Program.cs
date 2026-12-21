@@ -13,7 +13,7 @@ using System.Runtime.InteropServices;
 using Web;
 #endif
 
-static class Program
+static partial class Program
 {
     static void Check(bool ok, string name)
     {
@@ -690,6 +690,9 @@ static class Program
                 using var response = await tlsClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
                 Check(response.Content.ReadAsString() == "ok", "TLS cookie response");
             }
+            using var downgrade = await tlsClient.GetAsync(args[1] + "/secure");
+            Check(downgrade.StatusCode == HttpStatusCode.Found &&
+                downgrade.Content.ReadAsString() == "no", "reject HTTPS downgrade");
             ScopedRequest(tlsClient, args[1]);
             Console.WriteLine("second complete");
             Console.ReadLine();
@@ -757,11 +760,22 @@ static class Program
         await LargeHeaders(listener, url);
         await Concurrent(listener, url);
         await Deadlines(listener, url);
+        await Redirects(listener, url);
         listener.Stop();
         using var offline = new HttpRequestMessage(HttpMethod.Get, url);
         Check(!client.TrySend(offline, out var failed, out string error) &&
             failed == null && error != null, "offline");
 #else
+        Check(await client.GetStringAsync("/move") == "hello", "Fetch follows redirect");
+        using var replay = await client.PostAsync("/replay", new StringContent("héllo"));
+        Check(replay.StatusCode == HttpStatusCode.Created && replay.Content.ReadAsString() == "pong",
+            "Fetch replays POST");
+        using var manual = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        manual.DefaultRequestHeaders.Add("X-Test", "yes");
+        using var move = new HttpRequestMessage(HttpMethod.Get, "/manual");
+        // Browser manual redirects can be opaque. Node exposes the original 302.
+        Check(!manual.TrySend(move, out var original, out _) || original.StatusCode == HttpStatusCode.Found,
+            "Fetch does not follow disabled redirects");
         client.MaxResponseContentBufferSize = 1;
         using var request = new HttpRequestMessage(HttpMethod.Get, "/get?q=1");
         Check(!client.TrySend(request, out var failed, out string error) &&

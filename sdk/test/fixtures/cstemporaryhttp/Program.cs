@@ -68,8 +68,9 @@ static class Program
         peer.ReceiveTimeout = 5000;
         var stream = peer.GetStream();
         byte[] buffer = new byte[2048];
-        // A failed two-request round, then four complete rounds.
-        for (int i = 0; i < 18; i++)
+        // Each buffered GET follows a redirect on the same connection.
+        // A failed two-GET round, then four complete rounds.
+        for (int i = 0; i < 36; i++)
         {
             int used = 0;
             while (!buffer.AsSpan(0, used).EndsWith("\r\n\r\n"u8))
@@ -80,7 +81,9 @@ static class Program
             }
             if (i > 0 && !Encoding.ASCII.GetString(buffer, 0, used).Contains("Cookie: item=42"))
                 throw new Exception("cookie was lost");
-            if (i == 1)
+            if ((i & 1) == 0)
+                stream.Write("HTTP/1.1 302 Found\r\nLocation: /final\r\nSet-Cookie: item=42; Path=/\r\nContent-Length: 0\r\n\r\n"u8);
+            else if (i == 3)
                 stream.Write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"u8);
             else
                 stream.Write("HTTP/1.1 200 OK\r\nSet-Cookie: item=42; Path=/\r\nContent-Length: 2\r\n\r\nok"u8);
