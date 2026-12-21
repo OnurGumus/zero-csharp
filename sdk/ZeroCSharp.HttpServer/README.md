@@ -89,8 +89,9 @@ when the request gets an active slot.
 Pass `context.RequestAborted` to work that can stop when the client disconnects
 or the application calls `Stop()`. Finish that work before returning. Reading
 the token starts a shared disconnect watch. It preserves up to 16 KiB of
-pipelined input. Pending upload data or a full buffer can delay detection
-of EOF. After a WebSocket upgrade, socket operations report aborts instead.
+input that the handler hasn't read. As in Kestrel, a client that leaves with
+more than that unread is noticed only at the next read or write, and one that
+closes just its sending side counts as gone. After a WebSocket upgrade, socket operations report aborts instead.
 
 ## Streaming
 
@@ -133,8 +134,8 @@ flushes each UTF-8 event. A disconnect or shutdown cancels the enumerator's
 token. Each subscription occupies one worker until its source finishes.
 The source can read the upload while it streams, to report progress. If
 the upload is still incomplete when the feed ends, the server closes the
-connection. After 16 KiB of upload that nobody reads, the server notices
-a disconnect only when it writes the next event.
+connection. An upload that nobody reads doesn't end the feed, but past
+16 KiB the server notices a disconnect only when it writes the next event.
 If the client pipelines more than 16 KiB while the feed is open, the
 server ends the feed and processes the buffered requests in order.
 

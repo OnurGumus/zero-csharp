@@ -93,6 +93,8 @@ internal sealed class StreamReaderPipe(Stream stream, StreamPipeReaderOptions op
 
     // The HTTP disconnect watcher is the sole reader between requests.
     // Append its read-ahead to the same pipe without examining any of it.
+    internal long Buffered => _buffer.Length;
+
     internal Memory<byte> ReserveReadAhead(int limit)
     {
         if (_closed || _operation.Busy || _buffer.Reading) throw new InvalidOperationException("Reader unavailable.");

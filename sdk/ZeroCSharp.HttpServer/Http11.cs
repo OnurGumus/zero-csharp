@@ -126,7 +126,7 @@ internal static class Http11
         readonly int _timeout;
         internal readonly NetworkStream Stream;
         internal readonly StreamReaderPipe Input;
-        internal bool ReadingHeaders, Stopping, DisableReuse;
+        internal bool ReadingHeaders, Stopping, DisableReuse, ReadFailed;
         internal long IdleSince = -1;
         internal IWebSocketUpgrade Upgrade;
         internal Action CancelStream;
@@ -170,32 +170,40 @@ internal static class Http11
         public override int Read(Span<byte> buffer)
         {
             int remaining = Remaining();
-            if (remaining == 0) throw new BadRequest(408);
+            if (remaining == 0) throw Fail(408);
             Stream.ReadTimeout = remaining;
             int n = Stream.Read(buffer);
             if (n == 0) Disconnected();
-            if (n != 0 && Remaining() == 0) throw new BadRequest(408);
+            if (n != 0 && Remaining() == 0) throw Fail(408);
             return n;
         }
 
+        // A handler can catch a failed read and go on. Nothing after it on
+        // the connection can be read, but the client can still leave.
+        internal BadRequest Fail(int status)
+        {
+            ReadFailed = true;
+            Observed?.BodyRead();
+            return new BadRequest(status);
+        }
+
         internal BadRequest Incomplete() =>
-            new BadRequest(Stream.Error == SocketError.TimedOut ? 408 : 400);
+            Fail(Stream.Error == SocketError.TimedOut ? 408 : 400);
     }
 
     internal sealed class Upload(Connection connection, int limit)
         : HttpInput(connection.Input, limit, connection.ChunkLine())
     {
-        protected override Exception Invalid() => new BadRequest(400);
+        protected override Exception Invalid() => connection.Fail(400);
         protected override Exception Incomplete() => connection.Incomplete();
-        protected override Exception TooLarge() => new BadRequest(413);
+        protected override Exception TooLarge() => connection.Fail(413);
     }
 
     internal sealed class RequestBody(Connection connection, int length, Upload chunks) : BodyStream
     {
         public override bool CanRead => true;
         int _remaining = length;
-        // The disconnect watcher leaves the pipe alone during a read. A
-        // failed read leaves this set: the connection is over then.
+        // The disconnect watcher leaves the pipe alone during a read.
         internal bool Reading;
         internal bool Finished => chunks?.Finished ?? _remaining == 0;
 
@@ -206,7 +214,7 @@ internal static class Http11
                 Reading = true;
                 var result = chunks.ReadChunks();
                 Reading = false;
-                connection.Observed?.ObserveDisconnect();
+                connection.Observed?.BodyRead();
                 return result;
             }
             // ContentLength describes the original upload. Body may have
@@ -223,7 +231,7 @@ internal static class Http11
                 Reading = true;
                 int count = chunks.ReadChunk(destination);
                 Reading = false;
-                connection.Observed?.ObserveDisconnect();
+                connection.Observed?.BodyRead();
                 return count;
             }
             if (_remaining == 0 || destination.IsEmpty) return 0;
@@ -239,7 +247,7 @@ internal static class Http11
             input.AdvanceTo(body.End);
             _remaining -= take;
             Reading = false;
-            connection.Observed?.ObserveDisconnect();
+            connection.Observed?.BodyRead();
             return take;
         }
     }
