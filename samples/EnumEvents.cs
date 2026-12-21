@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace EnumEventsSample;
 
 [Flags]
 public enum Access : short { Write = 2, None = 0, Read = 1, All = -1 }
+
+file class Local { }
 
 public static class Program
 {
@@ -104,7 +107,38 @@ public static class Program
     public enum Matched { Value = 1 }
     public enum Looped { Value = 1 }
     public enum Case { Value = 1 }
+    public enum Inner { Value = 1 }
+    public enum Asked { Value = 1 }
+    public enum Taken { Value = 1 }
+    public enum Shown { Value = 1 }
+    public enum Logged { Value = 1 }
     union Either(Case, int);
+    union Own(Inner, int) { public string Show() => Value!.ToString()!; }
+    union Perhaps(Asked, int);
+    union Pattern(Taken, int);
+    union Any<T>(T, bool);
+    union Log(Logged, int);
+
+    static string Read<T>(Any<T> any) => any.Value!.ToString()!;
+    static string Written<T>(T union) where T : IUnion => $"{union.Value}";
+
+    static bool Unions()
+    {
+        Perhaps? asked = new Perhaps(Asked.Value);
+        return new Either(Case.Value).Value!.ToString() == "Value" && new Own(Inner.Value).Show() == "Value" &&
+            asked?.Value!.ToString() == "Value" &&
+            new Pattern(Taken.Value) is { Value: var taken } && taken!.ToString() == "Value" &&
+            Read(new Any<Shown>(Shown.Value)) == "Value" && Written(new Log(Logged.Value)) == "Value";
+    }
+
+    // Delegates the generated code can't name still convert to Delegate.
+    static bool Unnamed()
+    {
+        var byReference = (ref int x) => { x++; };
+        Action<Local> local = x => { };
+        Delegate a = byReference, b = local;
+        return !object.ReferenceEquals(a, b);
+    }
     class Red() : Holder<Inherited>(Inherited.Value);
 
     static IEnumerable<object> Yields() { yield return Yielded.Value; }
@@ -123,7 +157,6 @@ public static class Program
         object? converted = Coalesced.Value == some ? As.Value as object : null;
         foreach (object item in new[] { Looped.Value }) if (item.ToString() != "Value") return false;
         return converted?.ToString() == "Value" && Match(Matched.Value) == "Value" &&
-            new Either(Case.Value).Value!.ToString() == "Value" &&
             lambda().ToString() == "Value" && arm.ToString() == "Value" && chosen.ToString() == "Value" &&
             coalesced.ToString() == "Value" && new Red().ToString() == "<Value>";
     }
@@ -188,6 +221,8 @@ public static class Program
     {
         if (!Text()) return 9;
         if (!Objects(true)) return 12;
+        if (!Unions()) return 13;
+        if (!Unnamed()) return 14;
         if (!ParseErrors()) return 10;
         if (!GenericCombine()) return 11;
         Console.WriteLine($"{Printed.Value}");

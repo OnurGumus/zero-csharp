@@ -91,7 +91,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
             foreach (var t in found)
                 if (t.TypeKind != kind || !Closed(t)) continue;
-                else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && !FileLocal(t))
+                else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
                     targets.Add(new Use(t, null));
                 else if (certain)
                     targets.Add(new Use(t, context.Node.GetLocation()));
@@ -99,14 +99,6 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         void Text(ExpressionSyntax? e, bool certain = true)
         {
             if (e != null) Add(model.GetTypeInfo(e).Type, TypeKind.Enum, certain);
-        }
-        // What a union's Value can be. The compiler's own unions box a case
-        // where no code shows it.
-        void Cases(ITypeSymbol? type)
-        {
-            if (type is not INamedTypeSymbol t || !Union(t)) return;
-            foreach (var constructor in t.InstanceConstructors)
-                if (constructor.Parameters.Length == 1) Add(constructor.Parameters[0].Type, TypeKind.Enum, certain: false);
         }
         // As an object, a value can be formatted anywhere, and as a Delegate,
         // a delegate can be combined.
@@ -118,11 +110,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 BinaryExpressionSyntax sum => sum.IsKind(SyntaxKind.AddExpression),
                 _ => false
             };
-            if (BoxedType(model, node) is { } type)
-            {
-                Add(type, TypeKind.Enum, certain);
-                Cases(type);
-            }
+            if (BoxedType(model, node) is { } type) Add(type, TypeKind.Enum, certain);
             if (CombinedType(model, node) is { } handler) Add(handler, TypeKind.Delegate, certain: false);
         }
         // Generic code of the program's own can format or combine its T.
@@ -151,8 +139,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             case InterpolationSyntax hole:
                 Text(hole.Expression);
                 break;
-            case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Value" } read:
-                Cases(model.GetTypeInfo(read.Expression).Type);
+            case IdentifierNameSyntax name when UnionValue(model, name) is { } union:
+                Add(union, TypeKind.Enum, certain: false);
                 break;
             case BaseTypeSyntax parent when model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol type:
                 Generic(type, type.TypeArguments);
@@ -199,7 +187,9 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         .OfType<ITypeSymbol>();
 
     // The enums and delegates in a value's text: its own type, an enum?'s
-    // value, and the items of a tuple, a pair or a record struct.
+    // value, the items of a tuple, a pair or a record struct, and what a
+    // union's Value can be. (The compiler's own unions box a case where no
+    // code shows it.)
     static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen)
     {
         if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
@@ -208,6 +198,9 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             foreach (var argument in t.TypeArguments) Printed(argument, found, seen);
             if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen);
+            if (Union(t))
+                foreach (var constructor in t.InstanceConstructors)
+                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen);
         }
     }
 
@@ -275,6 +268,9 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 }
                 if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
                     Any(above, above.TypeArguments)) return true;
+                // Read through IUnion, it can be any union's.
+                if (node is IdentifierNameSyntax name && UnionValue(model, name) is { } union &&
+                    (!union.IsValueType || Mentions(union, parameter))) return true;
                 if (Mentions(BoxedType(model, node), parameter) || Mentions(CombinedType(model, node), parameter))
                     return true;
             }
@@ -293,8 +289,15 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum)
             is { IsReferenceType: false } type ? type : null;
 
-    static bool Union(ITypeSymbol type) => type.IsValueType &&
-        type.AllInterfaces.Any(i => i.ToDisplayString() == "System.Runtime.CompilerServices.IUnion");
+    const string IUnion = "System.Runtime.CompilerServices.IUnion";
+
+    static bool Union(ITypeSymbol type) => type.IsValueType && type.AllInterfaces.Any(i => i.ToDisplayString() == IUnion);
+
+    // The union, or IUnion, whose Value a name reads: u.Value, u?.Value,
+    // { Value: var v }, or Value in the union's own code.
+    static INamedTypeSymbol? UnionValue(SemanticModel model, IdentifierNameSyntax name) =>
+        name.Identifier.ValueText == "Value" && model.GetSymbolInfo(name).Symbol is IPropertySymbol { ContainingType: { } type } &&
+        (Union(type) || type.ToDisplayString() == IUnion) ? type : null;
 
     // The delegate type, or the type parameter, of a node that becomes a
     // plain Delegate. Delegate.Combine takes only those.
@@ -340,8 +343,15 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         }
     }
 
-    static bool FileLocal(INamedTypeSymbol type) =>
-        type.IsFileLocal || (type.ContainingType != null && FileLocal(type.ContainingType));
+    // Whether the generated file can name every part of a type: no file-local
+    // or anonymous one, such as Action<Local> or the type of (ref int x) => {}.
+    static bool Nameable(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => Nameable(array.ElementType),
+        INamedTypeSymbol t => !t.IsFileLocal && !t.IsAnonymousType && (t.IsTupleType || t.CanBeReferencedByName) &&
+            t.TypeArguments.All(Nameable) && (t.ContainingType == null || Nameable(t.ContainingType)),
+        _ => true
+    };
 
     static bool Prints(IMethodSymbol method) =>
         method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out";
