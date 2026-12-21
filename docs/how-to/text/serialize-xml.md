@@ -1,47 +1,28 @@
 ---
 title: Turn objects into XML and back
-index: 8
+index: 14
 ---
 
 # Turn objects into XML and back
 
-A shop sends order 42 to a supplier. The supplier expects the order
-number inside the opening tag, the customer's name in its own element
-and no sign of the internal `Dirty` flag. How do you get all three
-details right every time an order is saved?
+You have an object, for example an `Order`, and another system wants it as XML in a certain form. Or you
+receive such a file and want an object. This is the page for that. `XmlSerializer` does it as in .NET:
+you describe the form with attributes on your class, and the serializer writes and reads it.
 
-With [XmlWriter and XmlReader](read-and-write-xml.html), you'd handle each
-field in the code that writes and reads the file. With `XmlSerializer`,
-you describe the file format on the `Order` class itself. Look for
-`XmlAttribute` on `Id`, the plain `Customer` field and `XmlIgnore` on
-`Dirty`. Then compare them with the output below.
+There are two other ways to work with XML:
 
-In zero mode a source generator runs during the build. It finds every
-`new XmlSerializer(typeof(T))` in the program and writes, for `T` and every type `T` reaches through
-its members, the code .NET would write for it:
+- [Use XML documents](use-xml-documents.html) to look up or change a few values in XML that has no
+  matching class.
+- [Read and write XML piece by piece](read-and-write-xml.html) for very large files, or for a layout you
+  control completely.
 
-```text
-you write                          the generator writes (at build time)
----------                          -------------------------------------
-new XmlSerializer(typeof(Order))   a writer: WriteStartElement("order"),
-                                     an attribute, an element per member
-                                   a reader: match each element's name,
-                                     read its value, skip the rest
-                                   registered under typeof(Order) before
-                                     Main ([ModuleInitializer])
-```
+This page is for C#. F# has no `XmlSerializer` in zero mode ([why](#in-f)), so use one of the two pages
+above.
 
-The source is .NET's: the same program builds on .NET, where .NET's own `XmlSerializer` does the
-work. Only the types a serializer is made for, and the types their members reach, get code, so a
-program without `new XmlSerializer` pays nothing. `samples/XmlSerialization.cs` runs every example
-below. What it writes, what it reads back and the messages of its exceptions are .NET 11's:
-`scripts/xml-check` writes random objects and reads random documents, right and broken, with both.
+## Save an object and load it again
 
-## A class and its serializer
-
-Public fields and properties with a getter and a setter are written, in the order they are declared,
-fields first, a base class's before its own. The attributes from `System.Xml.Serialization` choose
-what becomes an element, an attribute or the element's text, and the names:
+This is the class. Without any attributes, every public field and property becomes an element with the
+same name. The attributes come from `System.Xml.Serialization` and change that:
 
 <!-- sample: samples/XmlSerialization.cs types -->
 ```csharp
@@ -81,7 +62,8 @@ public class Line
 }
 ```
 
-The serializer is made with the type, and writes to a `TextWriter`, a `Stream` or an `XmlWriter`:
+Create the serializer with `typeof(Order)`. `order` is an order with two lines and two tags. The
+serializer writes it into a `StringWriter`, which collects text, and then reads it back from there:
 
 <!-- sample: samples/XmlSerialization.cs roundtrip -->
 ```csharp
@@ -111,74 +93,53 @@ Console.WriteLine($"{back.Customer}: {back.Lines.Count} lines, {back.Total}");
 Ada & Co.: 2 lines, 19.90
 ```
 
-What each piece turned into:
+You can also write to a `Stream`, for example a file. That gives UTF-8 without a byte order mark.
 
-```text
-[XmlRoot("order", Namespace)]   the root's name, and the namespace of
-                                everything in it
-[XmlAttribute("id")]            id="42" on the element
-string, decimal                 <Customer>, <Total>: numbers as XmlConvert
-                                writes them, so in any culture the same
-enum + [XmlEnum("sent")]        <Status>sent</Status>: the name, not 2
-int? holding null               <Discount xsi:nil="true" />
-[XmlArray] + [XmlArrayItem]     <lines> around one <line> per item
-[XmlElement] on an array        one <tag> per item, nothing around them
-[XmlText]                       the element's text: >Notebook<
-[XmlIgnore]                     left out
-```
+You need no package and no setting. While `dotnet build` runs, a source generator, which is a part of the
+compiler that writes code, finds each `new XmlSerializer(typeof(T))` in your program and adds the code
+that writes and reads that type.
 
-A string or object that is null is left out; a nullable value is written with `xsi:nil`, and so is
-anything marked `[XmlElement(IsNullable = true)]`. `[XmlType]` names a class where it is an item of
-a list (`<item>` instead of `<Item>`) and gives its members' elements a namespace of their own.
+## What each attribute does
 
-Members can be `bool`, the integers, `float`, `double`, `decimal`, `char` (as its number), `string`,
-enums (`[Flags]` ones as their names with spaces between), nullable values, other public classes and
-structs, one-dimensional arrays and `List<T>`. A class needs a public parameterless constructor. A
-`List<T>` property with only a getter is filled in when reading, as on .NET.
+| In the class | In the XML | |
+|---|---|---|
+| `[XmlRoot("order", Namespace = "urn:shop")]` | `<order xmlns="urn:shop">` | the name of the outermost element, and the namespace of everything in it |
+| `[XmlAttribute("id")]` | `id="42"` | an attribute in the tag, not an element |
+| `string`, `decimal` without an attribute | `<Total>19.90</Total>` | numbers look the same in every culture |
+| an enum with `[XmlEnum("sent")]` | `<Status>sent</Status>` | the name you choose for the value |
+| an `int?` that is null | `<Discount xsi:nil="true" />` | the standard way in XML to say "no value" |
+| `[XmlArray("lines"), XmlArrayItem("line")]` | `<lines>` with a `<line>` for each item | a list with an element around it |
+| `[XmlElement("tag")]` on an array | one `<tag>` for each item | a list without an element around it |
+| `[XmlText]` | the text between the tags: `>Notebook<` | |
+| `[XmlIgnore]` | nothing | the member is left out |
 
-## Namespaces and writer settings
+The **namespace** `urn:shop` is a text that keeps the names of one format apart from the same names in
+another. If the format you must produce has one, its description says which.
 
-The root gets the declarations of `xsi` and `xsd` unless the call names namespaces of its own;
-`XmlSerializerNamespaces` gives a prefix to a namespace, and an `XmlWriter` decides the layout:
+A `string` or an object that is null is left out completely. If you want `xsi:nil` for it too, use
+`[XmlElement(IsNullable = true)]`.
 
-<!-- sample: samples/XmlSerialization.cs namespaces -->
-```csharp
-var namespaces = new XmlSerializerNamespaces();
-namespaces.Add("s", "urn:shop");
-var settings = new XmlWriterSettings
-{
-    Indent = true,
-    OmitXmlDeclaration = true,
-};
-var compact = new StringBuilder();
-using (XmlWriter writer = XmlWriter.Create(compact, settings))
-    serializer.Serialize(writer, order, namespaces);
-Console.WriteLine(compact.ToString());
-```
+`[XmlType("item")]` on a class changes the name of its elements, for example the items of a list, from `<Item>`
+to `<item>`. It can also give the elements inside it a namespace of their own.
 
-```text
-<s:order id="42" xmlns:s="urn:shop">
-  <s:Customer>Ada &amp; Co.</s:Customer>
-  <s:Status>sent</s:Status>
-  <s:Total>19.90</s:Total>
-  <s:Discount p2:nil="true" xmlns:p2="http://www.w3.org/2001/XMLSchema-instance" />
-  <s:lines>
-    <s:line Sku="B-1" Qty="2">Notebook</s:line>
-    <s:line Sku="P-7" Qty="1">Pen &lt;blue&gt;</s:line>
-  </s:lines>
-  <s:tag>gift</s:tag>
-  <s:tag>express</s:tag>
-</s:order>
-```
+Members are written in the order of the class, fields before properties. The members of a base class come
+first.
 
-`namespaces.Add("", "")` alone is the usual way to have no declarations at all.
-`new XmlSerializer(typeof(Line), "urn:lines")` puts the elements of a type without a namespace of its
-own into that one. Writing to a `Stream` writes UTF-8 without a byte order mark.
+### Which types you can use
 
-## Reading
+| Kind | Which |
+|---|---|
+| numbers | all integer types, `float`, `double`, `decimal` |
+| simple values | `bool`, `string`, `char` (written as its number), and nullable values such as `int?` |
+| enums | written as their names. An enum with `[Flags]` gives several names with spaces between |
+| your own types | public classes and structs. A class needs a public constructor without parameters |
+| collections | arrays with one dimension, and `List<T>`. A `List<T>` property may have only a getter |
 
-Reading is forgiving in the ways .NET's is: members in any order, elements and attributes the class
-doesn't have skipped, a member the document doesn't mention left as the constructor made it:
+## Reading is tolerant
+
+A document from somebody else rarely looks exactly like yours. The elements can be in another order. An
+element or attribute that your class doesn't have is skipped. If a member isn't in the document, it keeps
+the value that the constructor gave it:
 
 <!-- sample: samples/XmlSerialization.cs lenient -->
 ```csharp
@@ -199,17 +160,54 @@ Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
 7 Bob 5 0
 ```
 
-(`Status` is printed as its number: zero mode's enums print that, where .NET's print the name.) The
-names must match exactly, namespace included: `<order>` without `urn:shop` is
-another element. `CanDeserialize` says whether an `XmlReader` is on the start of the root.
-`Deserialize` reads from a `TextReader`, a `Stream` or an `XmlReader`, and leaves an `XmlReader` on
-the root's end tag.
+The last number is `Status`. It wasn't in the document, so it is `Draft`, the first value of the enum.
 
-## Derived types
+But the names must be exactly right, and the namespace is a part of the name. `<order>` without
+`xmlns="urn:shop"` is a different element, and reading it fails.
 
-A member typed as a base class can hold a derived one when the serializer knows the derived type:
-when `[XmlInclude]` names it, or when it is part of the same graph anyway. The element then says
-which type it is with `xsi:type`, and reading makes that type:
+`Deserialize` reads from a `TextReader`, a `Stream` or an `XmlReader`. With an `XmlReader`, you can first
+call `CanDeserialize` to find out whether the reader is at the right element. After `Deserialize`, the
+reader is on the end tag of that element.
+
+## When the XML doesn't fit
+
+`Deserialize` throws `InvalidOperationException`, which says where the problem is. Its `InnerException` says
+what the problem is. In [zero mode](../../concepts/glossary.html#zero-mode), an exception ends the program
+unless you run the code with [`Catch.Run`](../errors/recover-from-errors.html). It takes the place of
+`try`/`catch` and gives you the exception as a value:
+
+<!-- sample: samples/XmlSerialization.cs errors -->
+```csharp
+Exception? error = Catch.Run(() => serializer.Deserialize(new StringReader(
+    "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>")));
+Console.WriteLine(error?.Message);
+Console.WriteLine(error?.InnerException?.Message);
+```
+
+```text
+There is an error in XML document (3, 3).
+The input string 'cheap' was not in a correct format.
+```
+
+The position is the line and the column, counted from 1. It is where the reader was when it noticed the
+problem, which is just after the bad value. Here that is the next tag, on line 3.
+
+These inner messages are common:
+
+| Message | What happened |
+|---|---|
+| `<invoice xmlns=''> was not expected.` | the outermost element has another name or another namespace |
+| `Instance validation error: 'Lost' is not a valid value for Status.` | the enum has no such name |
+| `Unexpected end of file has occurred. ...` | the document is cut off |
+
+Writing can fail too, with `There was an error generating the XML document.` The reasons are an enum value
+without a name, a character that XML can't hold, an object that contains itself, or a
+[derived type](#save-derived-classes) that the serializer doesn't know.
+
+## Save derived classes
+
+A list of `Shape` can hold circles and squares, which are derived from `Shape`. The serializer must know
+these classes when the program is built. Name them with `[XmlInclude]` on the base class:
 
 <!-- sample: samples/XmlSerialization.cs shapes -->
 ```csharp
@@ -248,6 +246,9 @@ var copy = (Drawing)shapes.Deserialize(new StringReader(xml))!;
 Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
 ```
 
+`Write` is a function in the sample that serializes into a string. Each shape gets an attribute
+`xsi:type`, which tells the reader which class to create:
+
 ```text
 <?xml version="1.0" encoding="utf-16"?>
 <Drawing xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -263,72 +264,128 @@ Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
 circle 1.5
 ```
 
-A derived object the serializer doesn't know is an error, as on .NET (`The type ... was not expected.
-Use the XmlInclude or SoapInclude attribute ...`).
+You don't need `[XmlInclude]` for a derived class that the serializer finds in another way, for example
+because another member has that type. Without either, writing fails with
+`The type ... was not expected. Use the XmlInclude or SoapInclude attribute ...`.
 
-## XML that doesn't fit
+## Choose prefixes and layout
 
-A value that isn't a number, a root element of another name, an enum name the type doesn't have, or
-text that isn't XML throws `InvalidOperationException` that says where, with what went wrong inside
-it, as .NET's does:
+By default, the outermost element declares the two standard namespaces `xsi` and `xsd`. With
+`XmlSerializerNamespaces` you decide which ones are declared, and can give your namespace a **prefix**, a
+short name that is written in front of each element. With an `XmlWriter` you decide about indentation and
+the first line:
 
-<!-- sample: samples/XmlSerialization.cs errors -->
+<!-- sample: samples/XmlSerialization.cs namespaces -->
 ```csharp
-Exception? error = Catch.Run(() => serializer.Deserialize(new StringReader(
-    "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>")));
-Console.WriteLine(error?.Message);
-Console.WriteLine(error?.InnerException?.Message);
+var namespaces = new XmlSerializerNamespaces();
+namespaces.Add("s", "urn:shop");
+var settings = new XmlWriterSettings
+{
+    Indent = true,
+    OmitXmlDeclaration = true,
+};
+var compact = new StringBuilder();
+using (XmlWriter writer = XmlWriter.Create(compact, settings))
+    serializer.Serialize(writer, order, namespaces);
+Console.WriteLine(compact.ToString());
 ```
 
 ```text
-There is an error in XML document (3, 3).
-The input string 'cheap' was not in a correct format.
+<s:order id="42" xmlns:s="urn:shop">
+  <s:Customer>Ada &amp; Co.</s:Customer>
+  <s:Status>sent</s:Status>
+  <s:Total>19.90</s:Total>
+  <s:Discount p2:nil="true" xmlns:p2="http://www.w3.org/2001/XMLSchema-instance" />
+  <s:lines>
+    <s:line Sku="B-1" Qty="2">Notebook</s:line>
+    <s:line Sku="P-7" Qty="1">Pen &lt;blue&gt;</s:line>
+  </s:lines>
+  <s:tag>gift</s:tag>
+  <s:tag>express</s:tag>
+</s:order>
 ```
 
-The position is the reader's when the value failed: after `<Total>cheap</Total>`, on the next tag.
-Writing throws `InvalidOperationException` ("There was an error generating the XML document.") around
-an enum value that has no name, a character XML can't hold, a circular reference or a derived type
-the serializer doesn't know.
+If you want no declarations at all, add only an empty one: `namespaces.Add("", "")`.
 
-A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
-`XmlSerializer` uses `Catch.Run` itself to wrap what went wrong, as .NET does with try/catch.
+`new XmlSerializer(typeof(Line), "urn:lines")` puts a type that has no namespace of its own into the one
+you give.
 
-## Building it
+<a id="building-it"></a>
 
-The generator runs as for JSON: see [Building it](serialize-json.html#building-it). With
-`ZeroDotnetTypes=Net` there is nothing to write, and .NET's own serializer does the work.
+## When the build fails: ZERO020
 
-The type must be written as `typeof(T)` where the serializer is made, and a default namespace as a
-constant: the generator has to know them while the program is built. Anything else is a warning,
-`ZERO020`, and that serializer throws `InvalidOperationException` when made, since there is no code
-for it. A member the generator can't serialize is an error that names it, also `ZERO020`.
+The generator must see at build time which type you want. So write the type as `typeof(Order)` directly in
+the call, and a namespace as a constant. If it can't know the type, you get
+[warning ZERO020](../../concepts/glossary.html#zero-warnings), and creating that serializer throws
+`InvalidOperationException` when the program runs, because there is no code for it.
 
-F# has no zero-mode `XmlSerializer`. The generator works from C# code, the
-`new XmlSerializer(typeof(T))` calls, and an F# project has none for it to read
-([In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) says what
-generators can do there).
+A member that the generator can't handle is an error, also ZERO020, which names the member. If you don't
+need it in the XML, put `[XmlIgnore]` on it. These aren't supported:
 
-## What differs from .NET
+- the types `DateTime`, `TimeSpan`, `Guid`, `byte[]`, `object` and `XmlNode`
+- `init` and `required` members
+- `[XmlAnyElement]`, `[XmlAnyAttribute]`, `[XmlChoiceIdentifier]`, `[DefaultValue]`, and `Order`, `DataType`
+  and `Form` in `[XmlElement]`
+- the interface `IXmlSerializable`, and .NET's naming patterns `ShouldSerializeX()` and `XSpecified`
+- text and elements mixed in one element
+- a number, a string or an enum as the outermost value
 
-- The type must be given as `typeof(T)`, with `new XmlSerializer(typeof(T))` or
-  `new XmlSerializer(typeof(T), "namespace")`; the other constructors (`XmlAttributeOverrides`, extra
-  types, an `XmlRootAttribute`, `XmlTypeMapping`) and `XmlSerializer.FromTypes` aren't there. A
-  `Type` has no name in zero mode, so the exception for a type without code can't name it.
-- Not supported yet: `DateTime`, `TimeSpan`, `Guid`, `byte[]` and `object` members; `XmlNode`,
-  `[XmlAnyElement]`, `[XmlAnyAttribute]`, `[XmlChoiceIdentifier]`, `IXmlSerializable`;
-  `[XmlElement(Order = ...)]`, `DataType` and `Form`; `[DefaultValue]`, `ShouldSerializeX()` and
-  `XSpecified`; `init` and `required` members; mixed content; a primitive, a string or an enum as the
-  root. The generator says which member it can't do (ZERO020), where .NET throws when the serializer
-  is made. .NET's errors for types it refuses (no public setter, no parameterless constructor) come
-  at build time instead.
-- No `UnknownNode`, `UnknownElement` or `UnknownAttribute` events and no `encodingStyle`.
-- `Deserialize(TextReader)` reads the way `XmlReader.Create` does; .NET uses the older `XmlTextReader`
-  there, which parses a DTD and leaves entities it doesn't know alone. Here a DTD is skipped and an
-  undeclared entity is an error, as with `Deserialize(Stream)` on both.
-- Types are public and constructors parameterless and public, as .NET requires; .NET can also call a
-  private parameterless constructor, which compiled code can't.
-- An object to `Serialize` that isn't of the serializer's type throws `InvalidCastException` without
-  its type's name, and a derived type the serializer doesn't know is named only if the program
-  declares it.
-- Not on the C64, the Commander X16 or the microcontrollers: the serializers are registered by a
-  `[ModuleInitializer]`, which doesn't run there, so making one throws `InvalidOperationException`.
+.NET refuses some types too, for example a class without a constructor it can call. There you find out
+when the program runs. Here the build tells you.
+
+<a id="in-f"></a>
+
+## In F#
+
+The generator looks for `new XmlSerializer(typeof(T))` in C# code, and an F# project has no C# code. So
+there is no `XmlSerializer` for F# in zero mode.
+[In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) explains what generators
+can do there.
+
+## Differences from .NET
+
+- Only `new XmlSerializer(typeof(T))` and `new XmlSerializer(typeof(T), "namespace")` exist. The other
+  constructors (`XmlAttributeOverrides`, extra types, an `XmlRootAttribute`, `XmlTypeMapping`) and
+  `XmlSerializer.FromTypes` don't.
+- The events `UnknownNode`, `UnknownElement` and `UnknownAttribute`, and `encodingStyle`, don't exist.
+- `Deserialize(TextReader)` skips a DTD, which is a description of the format that some documents start
+  with. An entity that isn't declared, such as `&name;`, is an error. .NET uses an older reader here,
+  which processes the DTD and accepts such an entity. With a `Stream`, both do the same.
+- The constructor must be public. .NET can also call a private one.
+- Some messages can't name a type, because a type has no name in zero mode. This concerns a serializer
+  without code, and an object that isn't of the serializer's type, which throws `InvalidCastException`. A
+  derived type that the serializer doesn't know is named only if your program declares it.
+- On the Commodore 64, the Commander X16 and microcontrollers, creating a serializer throws
+  `InvalidOperationException`. The generated code is registered when the program starts, by a
+  `[ModuleInitializer]`, and that doesn't run there.
+
+## How the code is generated
+
+```text
+you write                          the generator writes (at build time)
+---------                          -------------------------------------
+new XmlSerializer(typeof(Order))   a writer: WriteStartElement("order"),
+                                     an attribute, an element per member
+                                   a reader: match each element's name,
+                                     read its value, skip the rest
+                                   registered under typeof(Order) before
+                                     Main ([ModuleInitializer])
+```
+
+The generated code uses [`XmlWriter` and `XmlReader`](read-and-write-xml.html). Only the types you create
+a serializer for, and the types of their members, get such code. A program without an `XmlSerializer`
+doesn't grow.
+
+The same source builds for .NET. With `ZeroTarget=dotnet` and
+[`ZeroDotnetTypes=Net`](../../concepts/glossary.html#zerodotnettypes), .NET's own `XmlSerializer` does the
+work and nothing is generated. [How the code is generated](serialize-json.html#building-it) for JSON has a
+table of all cases.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- `samples/XmlSerialization.cs` runs the examples on this page.
+- `scripts/xml-check` writes random objects and reads random documents, right and broken, with this
+  serializer and with .NET 11's. The XML, the objects and the messages must be the same.
+- The generator is `sdk/ZeroCSharp.Xml`.

@@ -1,48 +1,28 @@
 ---
 title: Use JSON documents
-index: 5
+index: 12
 ---
 
 # Use JSON documents
 
-You're drawing a profile for Ada. The heading needs her name, the sidebar
-needs her tags and the footer needs her name again. With a
-[forward-only reader](read-and-write-json.html), you've already passed
-the name by the time you reach the footer.
+You received some JSON and need two or three values from it, or want to change one value and save the
+rest as it was. You have no class that matches it and don't want to write one. Load the whole document
+into memory, and ask it for values by name.
 
-You could save each value as you go. If many parts of the screen need
-different fields, keep the document and let each part ask for its own.
+.NET has two types for this, and both work here:
 
-- **Show the profile.** Parse once with `JsonDocument`. A `JsonElement`
-  lets you look up a value in that document. Use `System.Text.Json`.
-- **Edit the profile.** If the user can add a tag and save the result,
-  use `JsonNode`. This gives you a tree you can change. Use
-  `System.Text.Json.Nodes`.
+- `JsonDocument` is for reading. It keeps the text and creates no object for each value.
+- `JsonNode` is for changing a document, or for building one in code.
 
-`samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run every example below. Text that isn't JSON
-throws `JsonException`, as with the reader (see
-[Text that isn't JSON](read-and-write-json.html#text-that-isnt-json)).
+Other tasks have other pages. [Turn objects into JSON and back](serialize-json.html) saves and loads
+objects of your own classes. [Read and write JSON piece by piece](read-and-write-json.html) doesn't
+keep the document in memory at all.
 
-## Look at a whole document: JsonDocument
+## Look up values: JsonDocument
 
-How can we find Ada's name a second time? `JsonDocument` keeps the bytes
-and records where each piece starts and ends. A `JsonElement` identifies
-a row in this index. Follow the `name` property from row 1 to row 2 below.
-
-```text
-{"name":"Ada","tags":["math","poetry"]}
-row 0  StartObject   2 properties, ends at row 8  <- RootElement
-row 1  PropertyName  "name"
-row 2  String        "Ada"                        <- GetProperty("name")
-row 3  PropertyName  "tags"
-row 4  StartArray    2 elements, ends at row 7    <- GetProperty("tags")
-row 5  String        "math"                       <- GetProperty("tags")[0]
-row 6  String        "poetry"
-row 7  EndArray
-row 8  EndObject
-```
-
-Finding a property walks the rows; a string or number is read from the bytes only when asked for.
+`JsonDocument.Parse` reads the text, and `RootElement` is the outermost value. `GetProperty` finds a
+property of an object, and `[1]` is the second element of an array. The type `JsonElement` stands for
+any value in the document, and calls such as `GetString` and `GetInt32` turn it into a .NET value:
 
 <!-- sample: samples/JsonDocuments.cs parse -->
 ```csharp
@@ -65,6 +45,30 @@ JsonElement parents = root.GetProperty("parents");
 Console.WriteLine(parents.GetProperty("father").GetString());
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System.Text.Json
+
+let text = """
+    {
+      "name": "Ada",
+      "born": 1815,
+      "ratio": 0.5,
+      "poet": false,
+      "tags": ["math", "poetry"],
+      "parents": { "father": "Byron", "mother": null }
+    }
+    """
+let document = JsonDocument.Parse(text)
+let root = document.RootElement
+printfn "%s" (root.GetProperty("name").GetString())
+printfn "%d" (root.GetProperty("born").GetInt32() + 1)
+printfn "%s" (root.GetProperty("tags").[1].GetString())
+let parents = root.GetProperty("parents")
+printfn "%s" (parents.GetProperty("father").GetString())
+```
+
 ```text
 Ada
 1816
@@ -72,8 +76,41 @@ poetry
 Byron
 ```
 
-`EnumerateObject` and `EnumerateArray` go through an object's properties or an array's elements in
-order, and `ValueKind` says what each value is:
+The types are in `System.Text.Json`. You can ask for the same value again at any time and in any
+order, because the document stays in memory.
+
+In C#, `using` calls `Dispose` at the end of the block. After that you can't use the document or its
+elements any more: they throw `ObjectDisposedException`.
+
+### When a value may be missing
+
+`GetProperty` throws `KeyNotFoundException` if the object doesn't have the property, and `GetInt32`
+throws `FormatException` if the number doesn't fit. In [zero mode](../../concepts/glossary.html#zero-mode)
+an exception ends the program, unless you run the code in a
+[`Catch.Run`](../errors/recover-from-errors.html). For JSON from outside, use the calls that begin with
+`Try`. They return false instead:
+
+<!-- sample: samples/JsonDocuments.cs try -->
+```csharp
+if (root.TryGetProperty("died", out JsonElement died))
+    Console.WriteLine($"died {died.GetInt32()}");
+else
+    Console.WriteLine("no date of death");
+bool small = root.GetProperty("born").TryGetByte(out byte _);
+Console.WriteLine($"born fits a byte: {small}");
+```
+
+```text
+no date of death
+born fits a byte: False
+```
+
+A `byte` holds numbers up to 255, so 1815 doesn't fit.
+
+### Go through all properties or elements
+
+`EnumerateObject` gives every property of an object, and `EnumerateArray` every element of an array.
+`ValueKind` tells you what a value is:
 
 <!-- sample: samples/JsonDocuments.cs kind -->
 ```csharp
@@ -103,25 +140,25 @@ tags: array of 2
 parents: object
 ```
 
-`GetProperty` throws `KeyNotFoundException` for a name the object doesn't have, and the number getters
-throw `FormatException` for a number that doesn't fit; the `Try` forms return false instead:
+### Keep one value and drop the document
 
-<!-- sample: samples/JsonDocuments.cs try -->
+An element belongs to its document. If you need it after `Dispose`, make a copy with `Clone`:
+
+<!-- sample: samples/JsonDocuments.cs clone -->
 ```csharp
-if (root.TryGetProperty("died", out JsonElement died))
-    Console.WriteLine($"died {died.GetInt32()}");
-else
-    Console.WriteLine("no date of death");
-bool small = root.GetProperty("born").TryGetByte(out byte _);
-Console.WriteLine($"born fits a byte: {small}");
+JsonElement kept;
+using (JsonDocument temporary = JsonDocument.Parse("[1, {\"a\": [2, 3]}]"))
+    kept = temporary.RootElement[1].Clone();
+Console.WriteLine(kept.GetProperty("a")[1].GetInt32());
 ```
 
-```text
-no date of death
-born fits a byte: False
-```
+It prints `3`.
 
-A value can be written again with a `Utf8JsonWriter`, which lays it out its own way:
+### Write a value out again
+
+`GetRawText` gives the text of a value exactly as it is in the document, with its spaces. `WriteTo`
+writes the value with a [`Utf8JsonWriter`](read-and-write-json.html), which removes the spaces. Here
+`parents` is the element from the first example:
 
 <!-- sample: samples/JsonDocuments.cs write -->
 ```csharp
@@ -135,24 +172,10 @@ Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
 {"father":"Byron","mother":null}
 ```
 
-`GetRawText` gives the value's text exactly as the document has it, and an element is only good
-while its document is: after `Dispose`, using it throws `ObjectDisposedException`. `Clone` makes a
-copy that has a document of its own:
+### Compare two values
 
-<!-- sample: samples/JsonDocuments.cs clone -->
-```csharp
-JsonElement kept;
-using (JsonDocument temporary = JsonDocument.Parse("[1, {\"a\": [2, 3]}]"))
-    kept = temporary.RootElement[1].Clone();
-Console.WriteLine(kept.GetProperty("a")[1].GetInt32());
-```
-
-```text
-3
-```
-
-`JsonElement.DeepEquals` compares two values by what they mean, not how they are written: numbers by
-value (`10` is `1e1`), strings after their escapes, objects whatever the order of their properties:
+`JsonElement.DeepEquals` compares what the values mean, not how they are written. `10` equals `1e1`,
+and the order of the properties in an object doesn't matter:
 
 <!-- sample: samples/JsonDocuments.cs deep -->
 ```csharp
@@ -161,22 +184,22 @@ using JsonDocument two = JsonDocument.Parse("{\"y\": [1e1, 5E-1], \"x\": 1.0}");
 Console.WriteLine(JsonElement.DeepEquals(one.RootElement, two.RootElement));
 ```
 
-```text
-True
-```
+It prints `True`.
 
-`JsonDocumentOptions` skips comments and allows a comma after the last item, and
-`JsonDocument.ParseValue` takes the next value from a reader that is in the middle of a larger
-document. The document's bytes and rows come from wherever objects come from, which can be an arena,
-so `Dispose` gives nothing back: it is there so the same code runs on .NET, where it returns pooled
-memory.
+### Comments, and other small options
+
+`JsonDocumentOptions` can skip comments and allow a comma after the last item, which strict JSON
+doesn't have. `JsonDocument.ParseValue` takes the next value from a
+[`Utf8JsonReader`](read-and-write-json.html#read) that is in the middle of a larger document.
+
+<a id="change-a-document-jsonnode"></a>
 
 ## Change a document: JsonNode
 
-A `JsonDocument` can't be changed: it is the text, read. To change a document, or to build one in
-code without a writer's start and end calls, `JsonNode` parses it into objects that can be edited:
-a `JsonObject` for each object, a `JsonArray` for each array and a `JsonValue` for the rest. Each
-knows its parent, so a change is just an assignment, and `ToJsonString` writes the tree again:
+A `JsonDocument` can't be changed. `JsonNode.Parse` gives you objects that can: a `JsonObject` for each
+JSON object, a `JsonArray` for each array and a `JsonValue` for everything else. They are in
+`System.Text.Json.Nodes`. Assign a value to change or add a property, and call `ToJsonString` to get
+the text:
 
 <!-- sample: samples/JsonNodes.cs parse -->
 ```csharp
@@ -196,8 +219,15 @@ Console.WriteLine(root.ToJsonString());
 {"born":1816,"tags":["math","poetry"],"home":{"city":"London","street":"St James\u0027s Square"},"name":"Ada Lovelace"}
 ```
 
-A property that isn't there reads as null rather than throwing, values convert with a cast (or
-`GetValue<T>`), and `GetPath` says where a node is:
+`name` is last now, because the program removed it and added it again. The apostrophe is written as
+`\u0027`, which means the same character. The writer does this so that the text is also safe inside a
+web page.
+
+### Read from nodes
+
+Convert a node to a .NET value with a cast, or with `GetValue<T>()`. A property that doesn't exist
+gives null, not an exception. `GetPath` tells you where a node is in the document. `root` is the
+document from above, after the changes:
 
 <!-- sample: samples/JsonNodes.cs read -->
 ```csharp
@@ -217,8 +247,12 @@ $.tags[1]
 $.home.street
 ```
 
-Building a document in code is a collection initializer. Numbers, strings and `bool` become
-`JsonValue`s by themselves:
+In a path, `$` is the whole document.
+
+### Build a document in code
+
+List the properties of a new `JsonObject`. Numbers, strings and `bool` values become `JsonValue`s
+automatically:
 
 <!-- sample: samples/JsonNodes.cs build -->
 ```csharp
@@ -249,23 +283,66 @@ Console.WriteLine(book.ToJsonString(indented));
 }
 ```
 
-A node has one parent: to move it, take it out first (`Remove`, `RemoveAt`), or copy it with
-`DeepClone`. `JsonNode.DeepEquals` compares two trees by what they mean, as `JsonElement.DeepEquals`
-does. Parsed nodes keep the document's text until they are changed: a parsed `5` converts to any
-number type that holds it, while `JsonValue.Create(5)` holds an `int` and converts only to `int`,
-as on .NET.
+### Move a node to another place
 
-## What differs from .NET
+A node can be in only one place. If you add it to a second object or array, you get
+`InvalidOperationException` with the message `The node already has a parent.` Take it out of the first
+place with `Remove` or `RemoveAt` before you add it, or add a copy made with `DeepClone`.
 
-- `JsonDocument`'s `Dispose` frees nothing (see above). `JsonElement.ValueEquals` with a span on a
-  `null` value is false; .NET answers true for a `default` span, which zerocore can't tell from an
-  empty one.
-- `JsonNode`'s `JsonValue.Create<T>`, `Add<T>` and `ReplaceWith<T>` take numbers, strings, `bool`,
-  `char`, `JsonElement` and nodes; .NET serializes any other type, which needs reflection here. No
-  `DateTime`, `DateTimeOffset` or `Guid` conversions, and no `ParseAsync`.
+`JsonNode.DeepEquals` compares two nodes by meaning, in the same way as `JsonElement.DeepEquals`.
 
-`scripts/json-check` compares `JsonDocument` with .NET 11's over millions of random documents: every
-element's answers, and the message of every exception.
+### Numbers convert in two different ways
 
-See also: [Read and write JSON](read-and-write-json.html), and for F#,
-[Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json).
+A number that came from JSON text converts to any number type that can hold it, so a parsed `5` can
+become an `int`, a `long` or a `double`. A number that you created, as in `JsonValue.Create(5)`,
+converts only to the type you gave it, here `int`. .NET does the same.
+
+## When the text isn't JSON
+
+Both `Parse` methods throw a `JsonException`, whose message says what is wrong and where. The JSON
+reader does the same: see [an example with `Catch.Run`](read-and-write-json.html#text-that-isnt-json).
+
+## Differences from .NET
+
+- `Dispose` frees no memory. A .NET document returns its memory to a pool. Here the memory is
+  on the heap, or in the arena of the [object scope](../../concepts/glossary.html#object-scope) that was open
+  when you called `Parse`. An object scope is a block of code whose new objects are freed together. Still call `Dispose`, so that the same code is right on .NET too.
+- `JsonValue.Create<T>`, `Add<T>` and `ReplaceWith<T>` take numbers, strings, `bool`, `char`,
+  `JsonElement` and nodes. In .NET they take any type, which needs reflection.
+- `JsonNode` doesn't convert to or from `DateTime`, `DateTimeOffset` and `Guid`, and there is no
+  `ParseAsync`.
+- `JsonElement.ValueEquals` with a span on a `null` value is always false. .NET returns true for a
+  `default` span, which the library can't tell from an empty one.
+
+## How JsonDocument stores the text
+
+`JsonDocument` doesn't create an object for each value. It keeps the text, and next to it a table with
+one row for each piece of it:
+
+```text
+{"name":"Ada","tags":["math","poetry"]}
+row 0  StartObject   2 properties, ends at row 8  <- RootElement
+row 1  PropertyName  "name"
+row 2  String        "Ada"                        <- GetProperty("name")
+row 3  PropertyName  "tags"
+row 4  StartArray    2 elements, ends at row 7    <- GetProperty("tags")
+row 5  String        "math"                       <- GetProperty("tags")[0]
+row 6  String        "poetry"
+row 7  EndArray
+row 8  EndObject
+```
+
+A `JsonElement` only says which row of which document it means. `GetProperty` goes through the rows until it finds the
+name. `GetString` creates its string when you call it, and creates a new one each time. So for a value
+you need often, call it once and keep the result.
+
+See also: for F#, [Thoth.Json](../fsharp/fsharp-json.html) turns
+JSON into your own types.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run the C# examples. The F# one has no sample.
+- `scripts/json-check` compares `JsonDocument` with .NET 11's over millions of random documents: every
+  element's answers, and the message of every exception.

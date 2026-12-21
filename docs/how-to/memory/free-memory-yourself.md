@@ -5,62 +5,82 @@ index: 8
 
 # Free memory yourself
 
-A C library is still reading a block of data when your request ends. The
-request arena is about to be reused. Freeing that block now would leave
-the library reading memory that another request could overwrite.
+Sometimes one block of memory has a life of its own. The usual case is a library written in C: you give it a block,
+it goes on using the block after your method has returned, and you know exactly when it has finished. Then you want
+to allocate that one block, and free it at that moment.
 
-If several blocks must survive together, keep them in a separate
-[arena](../../concepts/memory.html). If one block has its own lifetime and
-you know exactly when the library is finished, allocate it with
-`NativeMemory.Alloc` and release it with `NativeMemory.Free`. Agree on who
-will free it before passing the address to C. Freeing it twice is a bug too.
+.NET has a class for this, `NativeMemory`, and it works in Zero too. `NativeMemory.Alloc` gives you a block, and
+`NativeMemory.Free` gives it back. In between, nobody checks what you do with it, as in C.
+
+So use it only when nothing else fits. If several blocks can go at the same time, put them in an
+[arena](../../concepts/memory.html), which frees them all in one step. If you need the memory only during one
+calculation, use [scratch memory](use-scratch-memory.html).
 
 ## Allocate and free a block
 
-`Alloc(count, size)` returns a pointer to `count` items of `size` bytes each, and `Free` gives the
-block back. Both need `using System.Runtime.InteropServices;`, and reading or writing through the
-pointer needs an `unsafe` block ([The memory safety rules](../../concepts/safety-rules.html)):
+This program asks for room for three numbers, uses it, and frees it:
 
-<!-- sample: samples/Core.cs native-memory -->
-```csharp
-// The attributes are for .NET's analyzers; zero mode ignores them.
-[SupportedOSPlatform("linux"), SupportedOSPlatform("windows")]
-[UnsupportedOSPlatform("browser")]
-static bool AllocatesAndFrees(int count)
+```csharp no-sample
+using System;
+using System.Runtime.InteropServices;
+
+unsafe
 {
-    unsafe
-    {
-        // SAFETY: items is freed once, after its last use.
-        int* items =
-            (int*)NativeMemory.Alloc((nuint)count, sizeof(int));
-        for (int i = 0; i < count; i++)
-            items[i] = i * 3;
-        bool kept = true;
-        for (int i = 0; i < count; i++)
-            kept &= items[i] == i * 3;
-        NativeMemory.Free(items);
-        return kept;
-    }
+    // SAFETY: scores is freed once, after its last use.
+    int* scores = (int*)NativeMemory.Alloc(3, sizeof(int));
+    scores[0] = 5;
+    scores[1] = 3;
+    scores[2] = 8;
+    Console.WriteLine($"Sum {scores[0] + scores[1] + scores[2]}");
+    NativeMemory.Free(scores);
 }
 ```
 
-For a count of 3, the first loop writes `0, 3, 6`. The second reads all three
-values back. After `Free`, the method can still return the Boolean result,
-but any further read of `items[0]` would use freed memory.
+<div class="fs-alt"></div>
 
-Every block must be freed exactly once, after its last use. Nothing frees it for you: a block you
-forget stays allocated until the program ends.
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Runtime.InteropServices
+open Microsoft.FSharp.NativeInterop
+#nowarn "9"
 
-The rest of .NET's `NativeMemory` is there too: `AllocZeroed`, `Realloc`, and `Clear`, `Copy` and
-`Fill`. `AlignedAlloc(size, alignment)` returns a block whose address is a multiple of `alignment`,
-a power of two, for a cache line or a page; resize it with `AlignedRealloc` and free it with
-`AlignedFree`, not `Realloc` or `Free`. It is built on `calloc` too, so it works on every target,
-the C64 included, and zeroes its memory.
+[<Safety "scores is freed once, after its last use">]
+let sumOfThree () =
+    let scores: nativeptr<int> =
+        NativePtr.ofVoidPtr (NativeMemory.Alloc(3un, unativeint sizeof<int>))
+    NativePtr.set scores 0 5
+    NativePtr.set scores 1 3
+    NativePtr.set scores 2 8
+    let sum =
+        NativePtr.get scores 0 + NativePtr.get scores 1 + NativePtr.get scores 2
+    NativeMemory.Free(NativePtr.toVoidPtr scores)
+    sum
 
-## Wrap a block in a struct
+printfn "Sum %d" (sumOfThree ())
+```
 
-A raw pointer doesn't know how long it is or when to go away. A small struct can hold both, hand out
-a span, and free the block in `Dispose`:
+```text
+Sum 16
+```
+
+`Alloc(3, sizeof(int))` asks for 3 items of 4 bytes each. It returns a **pointer**, the address of the first byte.
+`scores[1]` is then the second number.
+
+A pointer is only an address. It doesn't know how many items there are, or if the block still exists. That is why
+code that uses one must be marked `unsafe` in C#: you promise that it is right, because the compiler can't check it
+([The memory safety rules](../../concepts/safety-rules.html)). In F#, the `[<Safety>]` attribute says so, and
+`#nowarn "9"` turns off F#'s own warning about pointers.
+
+There are three rules:
+
+- Free every block **once**. A block that you forget stays allocated until the program ends.
+- Free it **after its last use**. If you gave the address to a C library, that includes the last use by the library.
+- Decide **who frees it** before you pass the address on, so that not both sides do it, or neither.
+
+## Put a block in a struct
+
+With a bare pointer, you have to carry the length around and remember to call `Free`. It is easier to write a small
+struct that does both. This one can also make the block larger:
 
 <!-- sample: samples/Core.cs native-buffer -->
 ```csharp
@@ -120,7 +140,8 @@ public struct NativeBuffer<T> : IDisposable where T : unmanaged
 }
 ```
 
-With `using`, the block is freed when the method returns, by any path:
+Its method `Dispose` frees the block. So you can declare it with `using`, and the block is freed when the method
+returns:
 
 <!-- sample: samples/Core.cs native-buffer-use -->
 ```csharp
@@ -143,56 +164,75 @@ static bool GrowsAndFrees(int count)
 }
 ```
 
-Two things to keep in mind:
+The method fills the buffer with squares and doubles its size. Then it checks that the last old value is still there,
+and that the new part is zero.
 
-- **`AsSpan` is `unsafe`**, like `ArenaList<T>.AsSpan` in `lib/`. `Realloc` may move the block and free
-  the old one, so a span taken before `Resize` may point at freed memory. Take a new span after
-  every `Resize`.
-- **Don't copy the struct.** Assigning it, or passing it by value, gives two structs with the same
-  pointer. Disposing one leaves the other dangling, and disposing both frees the block twice. Pass it
-  with `ref` instead ([Pass structs by reference](pass-structs-by-ref.html)).
+Two mistakes are possible with such a struct:
 
-## What differs from .NET
+- **Using an old span after `Resize`.** `Realloc` may move the block to another place and free the old one. A span
+  from before still points to the old place. That is why `AsSpan` is marked `unsafe`, and why the code above calls it
+  again after `Resize`.
+- **Copying the struct.** When you assign it to another variable, or pass it to a method by value, two structs hold
+  the same pointer. If both are disposed, the block is freed twice. Pass it with `ref` instead
+  ([Pass structs by reference](pass-structs-by-ref.html)).
 
-- **Memory comes back zeroed.** `calloc` zeroes what it returns, so `Alloc` gives the same zeroed
-  memory as `AllocZeroed`. .NET's `Alloc` doesn't, so code shared with .NET shouldn't rely on it.
-- **Running out throws only to a waiting `Catch.Run`.** When the system can't give the memory,
-  `Alloc` and `Realloc` throw an `OutOfMemoryException` if a
-  [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory) is waiting, as .NET does, and
-  otherwise end the program with `NativeMemory: out of memory`.
-- **Size overflow throws `OutOfMemoryException`.** This includes the space needed for alignment.
-  Alignment must be a nonzero power of two. Other values throw `ArgumentException`.
-  A failed reallocation leaves you responsible for freeing the original block.
-- **`Alloc(0)` returns a valid pointer** that `Free` takes, and `Free(null)` does nothing, as in .NET.
-- **`Realloc` doesn't zero what it adds**, as in .NET, though `Alloc` does here: `realloc` doesn't
-  say how large the block was. Clear it as `Resize` does above.
-- **Some targets have little to give.** On the C64 one block can't be larger than 65,520 bytes, and
-  the Arduino Uno R4 has 32 KB of RAM for everything ([Build for
-  microcontrollers](../platforms/build-for-microcontrollers.html)).
+## The other methods
 
-## What nothing checks
+These work as in .NET:
 
-[Arena diagnostics](catch-arena-mistakes.html) have no counterpart here. These
-are the same mistakes they are in C, and nothing reports them:
+| Method | What it does |
+|---|---|
+| `AllocZeroed` | gives a block in which every byte is 0 |
+| `Realloc` | makes a block larger or smaller, and may move it |
+| `Clear`, `Fill`, `Copy` | set bytes to 0, set them to a value, copy them |
+| `AlignedAlloc(size, alignment)` | gives a block whose address is a multiple of `alignment`, which must be a power of two such as 64. Some hardware and libraries need that. |
+| `AlignedRealloc`, `AlignedFree` | the same as `Realloc` and `Free`, for a block from `AlignedAlloc`. Don't mix the two kinds. |
+
+They work on every target, even on the C64.
+
+## Mistakes that nothing reports
+
+Zero checks many things about [arenas](catch-arena-mistakes.html) while the program runs. It can't do that for these
+blocks. The following mistakes give wrong values or a crash, perhaps much later, and no message:
 
 - using a block after `Free`,
 - freeing a block twice, or freeing a pointer that didn't come from `Alloc`,
 - reading or writing past the end of a block.
 
-Forgetting to free a block is the one exception: a Debug build's
-[leak report](find-memory-leaks.html#read-the-exit-report) lists blocks allocated more than once at the
-same place and never freed, where the report is on.
+A block that you **forgot to free** can be found. A Debug build on some targets prints a
+[leak report](find-memory-leaks.html#read-the-exit-report) at the end, which lists blocks that the same line
+allocated more than once and never freed.
 
-That's the reason to prefer an arena wherever blocks can share a lifetime: freeing them together
-removes most of these mistakes, and the arena checks catch many of the rest.
+## What differs from .NET
 
-## Share the code with .NET
+- **`Alloc` gives you zeroed memory, and so does `AlignedAlloc`.** On .NET, those bytes can have any value. If your code also runs on
+  .NET, use `AllocZeroed` when you need zeros. `Realloc` doesn't zero the part it adds, here and on .NET.
+- **When there is no memory left**, `Alloc` and `Realloc` throw an `OutOfMemoryException`, as on .NET. In a native Zero
+  program, you can catch it only with [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory). Otherwise the
+  program ends with `NativeMemory: out of memory`.
+- **There may be little memory.** On the C64, one block can't be larger than 65,520 bytes. An Arduino Uno R4 has 32 KB
+  of RAM for everything ([Build for microcontrollers](../platforms/build-for-microcontrollers.html)).
 
-The same code compiles for .NET, where `NativeMemory` is the real one. The `[SupportedOSPlatform]`,
-`[UnsupportedOSPlatform]` and `[ConstantExpected]` attributes compile in zero mode too, so code that
-carries them for .NET's analyzers needs no `#if`. Zero mode ignores them.
+These details are the same as on .NET:
 
-See also: [Memory without a GC](../../concepts/memory.html),
-and [Build a native library](../libraries/build-a-native-library.html). A library that hands a block to its
-caller should also export a function that frees it, so the block goes back to the allocator it came
-from.
+- `Alloc(0)` returns a valid pointer, which you have to free too. `Free(null)` does nothing.
+- If the size is too large to compute, `Alloc` throws an `OutOfMemoryException`. An alignment that isn't a power of two
+  gives an `ArgumentException`.
+- When `Realloc` fails, the old block still exists, and you still have to free it.
+
+You can compile the same code for .NET. Attributes that .NET code puts on such methods, `[SupportedOSPlatform]`,
+`[UnsupportedOSPlatform]` and `[ConstantExpected]`, are accepted in Zero and have no effect.
+
+## See also
+
+- [Memory without a GC](../../concepts/memory.html): the other ways to get and free memory.
+- [Build a native library](../libraries/build-a-native-library.html): if your library gives a block to its caller, also
+  give the caller a function that frees it. The block must go back to where it came from.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+The struct and its use are in `samples/Core.cs`. `NativeMemory` is in
+`zerocore/System/Runtime/InteropServices/NativeMemory.cs`, built on `calloc`, which is why `Alloc` returns zeroed
+memory.

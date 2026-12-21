@@ -5,35 +5,99 @@ index: 4
 
 # Keep a string
 
-The quiz asks for an answer, reads `17`, then reads `42` for the next
-question. At the end it should show the first answer in a list of mistakes.
-Why might it show `42` instead?
+A program often reads text into a **buffer**, a fixed piece of memory that it uses again for every line. That
+saves memory, but each line overwrites the one before. If you want to use a line later, you have to copy it out of
+the buffer first.
 
-The quiz reuses a **buffer**, a piece of memory big enough to hold the next
-line of text. A **span** describes which characters to read in that memory.
-Saving a view of the first two characters leaves you looking at those same
-two places when the next answer arrives.
+This page shows how to make that copy, and how to choose where it lives, so that it stays as long as you need it
+and no longer.
+
+## Why the text changes
+
+A quiz reads the answer `17` into its buffer, and then reads `42` for the next question. In between it keeps a
+**span** of the first answer. A span is a view: it says "two characters, starting here", but the characters
+themselves are still in the buffer. So after the second read, the span shows `42`:
 
 ```text
-                         input buffer       separate copy
-First answer             [1][7]             [1][7]
-Next answer              [4][2]             [1][7]
+                         buffer                 span of the first answer
+after the first read     [1][7]                 shows 17
+after the second read    [4][2]                 shows 42
 ```
 
-If you only need to check an answer now, read it straight from the buffer.
-If you need the original text later, copy it while it is still there. A quiz
-with 100 answers and three mistakes needs to keep just three strings.
+If you only want to check an answer, that is no problem: use the span at once and forget it. If you want to list
+the wrong answers at the end, copy each wrong answer while it is still in the buffer.
 
-The [quiz tutorial](../../tutorial/keep-the-mistakes.html) saves numbers and
-formats them later. If you need one finished string from a temporary
-calculation, start with [Keep a receipt](temporary-scopes.html#keep-a-receipt).
-This guide uses the repository's alternative quiz implementation, which
-stores formatted lines and controls where those strings live.
+## Copy it to a string
 
-## Decide where the string will live
+The simplest copy is the one you know from .NET. `ToString()` on a span makes a new string:
 
-Create an arena for the lifetime of what you keep. The quiz keeps its mistakes until the end of the
-run, so it creates one arena for them, and the list that holds them lives there too:
+```csharp no-sample
+Span<char> buffer = stackalloc char[32];
+int length = In.ReadLine(buffer);
+if (length < 0 || length > buffer.Length)
+    return;   // no more input, or a line that didn't fit
+string answer = buffer.Slice(0, length).ToString();
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let buffer: char[] = Array.zeroCreate 32
+let length = In.ReadLine(Span<char>(buffer))
+if length >= 0 && length <= buffer.Length then
+    let answer = String(buffer, 0, length)
+    printfn "%s" answer
+```
+
+`In.ReadLine` puts the line into the buffer and returns its length. The length is negative at the end of the input.
+It is larger than the buffer if the line didn't fit.
+
+The new string is on the heap, and in a native Zero program nothing frees it until the program ends. If you keep a
+few strings, for example the three wrong answers of a quiz, this is all you need.
+
+If you keep strings again and again, for example some for every request of a server, they pile up. Then put them in
+an arena.
+
+## Copy it into an arena
+
+An **arena** is a block of memory that you create, and that you can empty in one step. Strings in it are ordinary
+strings, but you decide when they go. `Str.ToArenaString` makes the copy:
+
+```csharp no-sample
+Arena keep = Arena.Create(4096);
+var answer = Str.ToArenaString(keep, buffer.Slice(0, length));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let keep = Arena.Create(4096un)
+let answer = Str.ToArenaString(keep, ReadOnlySpan<char>(buffer, 0, length))
+```
+
+Now the next read can overwrite the buffer, and `answer` still says `17`:
+
+```text
+                         buffer                 keep
+after the first read     [1][7]                 "17"
+after the second read    [4][2]                 "17"
+```
+
+The result is null if the arena can't get more memory. On a desktop that is rare. On a small machine, or when the
+arena has a limit, check for it. If you make the arena with `throwOnOutOfMemory: true`, it throws an
+`OutOfMemoryException` instead, and you don't need to check.
+
+You can pass a string instead of a span. That is how you move a string to another arena, before you empty the one it
+is in.
+
+When you no longer need the strings, empty the arena with `Reset()`, or give its memory back with `Destroy()`. Both
+free every string in it at once, so make sure that nobody still uses one.
+
+## Keep many strings in a list
+
+.NET's `List<string>` works for this. If you want the list itself in the arena too, use `RefList<string>`. It is one
+of Zero's [arena collections](choose-a-collection.html#when-to-use-an-arena-collection-instead). Here is how a quiz
+keeps its mistakes, in three parts. First it makes the arena and the list:
 
 <!-- sample: samples/Quiz.cs keep -->
 ```csharp
@@ -47,30 +111,23 @@ if (!mistakes.IsCreated)
 }
 ```
 
-`RefList<string>.Create` returns a not-created list if the arena couldn't be created or is full, which
-`IsCreated` tells you.
+<div class="fs-alt"></div>
 
-## Copy a span: `Str.ToArenaString`
-
-A line from `In.ReadLine` is a slice of your buffer and is overwritten by the next read.
-`Str.ToArenaString(arena, span)` copies it into a new string in the arena:
-
-```csharp no-sample
-var kept = Str.ToArenaString(keep, buffer.Slice(0, length));
+<!-- sample: samples/Quiz.fs keep -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Lives until the end: the mistakes are kept here, the list and its strings.
+let keep = Arena.Create(4096un)
+let mistakes = RefList<string>.Create(keep)
+if not mistakes.IsCreated then
+    printfn "Arena.Create failed"
+    exit 1
 ```
 
-Here `length` is the number of characters read into `buffer`. If the
-arena runs out of space, `kept` is null. Check it before saving the
-answer. Once the copy succeeds, reading `42` into the buffer leaves
-the saved `17` intact.
+`IsCreated` is false if there was no memory for the list.
 
-Any `ReadOnlySpan<char>` works, and a `string` converts to one implicitly, so the same call copies a
-string out of an arena that is about to be reset.
-
-## Format straight into the long-lived arena: `Str.Format`
-
-When the string you keep is formatted anyway, format it in the arena it will live in. No copy is
-needed:
+For each wrong answer, it adds a line of text. It doesn't need the buffer for that, because the numbers are already
+in variables. `Str.Format(arena, $"...")` builds the text directly in the arena, so there is no second string to
+copy. In F#, `arena.Sprintf` does the same with a `printf` format:
 
 <!-- sample: samples/Quiz.cs record -->
 ```csharp
@@ -83,14 +140,58 @@ else
 }
 ```
 
-`Str.Format(arena, $"...")` builds the string in that arena and returns it. The holes are formatted
-straight into arena memory (see [Format text](../text/format-text.html)).
+<div class="fs-alt"></div>
 
-## Build in scratch, keep only the result: `ToArenaString`
+<!-- sample: samples/Quiz.fs record -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Kept until the end, so the line is made in `keep`, not on the heap for
+// good (sprintf's) or in the buffer the next answer overwrites.
+let remember a b (answer: int64) =
+    let line = keep.Sprintf "  %d + %d = %d, not %d" a b (a + b) answer
+    mistakes.Add(line) |> ignore
+```
 
-Text that grows as it is built leaves its old buffers behind until its memory is freed. Build it in
-`Arena.Scratch`, which frees everything when the callback returns, and copy only the finished text
-into the arena that keeps it:
+At the end it prints them:
+
+<!-- sample: samples/Quiz.cs report -->
+```csharp
+Console.WriteLine($"{right} of {asked} right");
+if (mistakes.Count > 0)
+{
+    Console.WriteLine("Mistakes:");
+    foreach (string mistake in mistakes)
+        Console.WriteLine(mistake);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Quiz.fs report -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+printfn "%d of %d right" right asked
+if mistakes.Count > 0 then
+    printfn "Mistakes:"
+    for mistake in mistakes do
+        printfn "%s" mistake
+```
+
+With one wrong answer, `7` for the question 5 + 0, the end of the output is:
+
+```text
+3 of 5 right
+Mistakes:
+  5 + 0 = 5, not 7
+```
+
+Remember that a list holds references to strings and not the characters. If you put a string from another arena into
+the list, and then empty that arena, the list refers to freed memory. So copy the string into an arena that lives
+as long as the list.
+
+## Build a long text and keep only the result
+
+When you build a text piece by piece, it outgrows its memory several times, and each time the old memory is left
+behind. To keep that out of your arena, build the text in [scratch memory](use-scratch-memory.html), which is
+freed when the function you pass to `Arena.Scratch` returns. Then copy only the finished text:
 
 <!-- sample: samples/Strings.cs scratch -->
 ```csharp
@@ -106,46 +207,45 @@ string? kept = Arena.Scratch(ref s_arena,
     });
 ```
 
-The compiler makes sure the draft isn't used after the callback, so there is nothing to reset and no
-`unsafe`. A `StrBuilder` of yours has the same `ToArenaString(keep)`, for text built in an arena you
-reset yourself; without an argument it copies into the builder's own arena. Each returns null if the
-target arena is out of memory.
+<div class="fs-alt"></div>
 
-## Copy out of an object scope: `Str.ToArenaString` or `Arena.CopyOut`
-
-Code run in an [object scope](run-dotnet-code-in-an-arena.html) makes its strings in the scope's
-arena, and they die with it. Copy the one you keep before the scope ends: `Str.ToArenaString(keep,
-s)` for a string. For a string that is part of something bigger, a `List<string>` or an object of
-yours, `Arena.CopyOut` copies the whole value and the strings it reaches;
-[Keep a result](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout) shows it.
-
-## Collect the strings
-
-`ArenaList<T>` takes only unmanaged types, so strings go in a `RefList<string>` (or .NET's
-`List<string>`, see [Choose a collection](choose-a-collection.html)), and `foreach` gives them back:
-
-<!-- sample: samples/Quiz.cs report -->
-```csharp
-Console.WriteLine($"{right} of {asked} right");
-if (mistakes.Count > 0)
-{
-    Console.WriteLine("Mistakes:");
-    foreach (string mistake in mistakes)
-        Console.WriteLine(mistake);
-}
+<!-- sample: samples/Strings.fs scratch -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Build in scratch memory and copy only the result out: the draft goes
+// when the callback returns, the copy stays in `arena`.
+let numbersInto =
+    ScratchFuncIn<Arena, string>(fun scratch keep ->
+        let draft = scratch.Text()
+        for i in 0 .. 49 do
+            draft.Append(i)
+            draft.Append(' ')
+        draft.ToArenaString(keep))
+let kept = Arena.Scratch(arena, numbersInto)
 ```
 
-A `RefList` stores references, not copies. The list can live in one arena and the strings in another,
-but every string must outlive the list's use of it. A string built in a scratch arena dangles once
-that arena is reset, even if the list lives elsewhere. `RefDict<TKey, string>` follows the same rule
-for its values.
+`draft.ToArenaString(keep)` makes the copy. `kept` is a string with the numbers from 0 to 49. A
+[`StrBuilder`](../../reference/strbuilder.html), the library's string builder for an arena of your own, has the same
+method.
 
-### Keys are copied, values aren't
+## Keep a string from a scope
 
-`StrDict<TValue>` looks up keys by their text and takes them as `ReadOnlySpan<char>`. A new key is
-copied into the map's own arena, so a key read into a buffer that is then overwritten is safe. In
-`samples/Collections.cs`, `counts` is a `StrDict<int>` and every word is copied into the same
-8-character `wordBuffer` before it is counted:
+If the text is made inside a scope, which frees its objects when it closes, copy it before that. How you do it
+depends on the scope:
+
+| Scope | How to keep a string |
+|---|---|
+| `Temporary.Run` in C#, `temporary { }` in F# | Return the string. It is copied for you ([Keep a receipt](temporary-scopes.html#keep-a-receipt)). |
+| `OpenObjectScope()` | `scope.CopyOut(text)`, or in F# `return text` from `arena { }` ([an example](run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round)). |
+| Either kind of object scope, into an arena you choose | `Str.ToArenaString(keep, text)` |
+| A list or an object with strings in it | `arena.CopyOut(value)` copies all of it ([Keep a result](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout)). |
+
+<a id="keys-are-copied-values-arent"></a>
+
+## Count words without making strings
+
+Sometimes the text is a key in a dictionary, for example when you count words. `StrDict<TValue>` is a dictionary for
+that. You look things up with a span, and it copies the key into its own arena only when the key is new. So you can
+read every word into the same buffer:
 
 <!-- sample: samples/Collections.cs word-counts -->
 ```csharp
@@ -161,12 +261,20 @@ foreach (Range r in sentence.AsSpan().Split(' ')) // no allocation
 }
 ```
 
-The same holds for keys built in scratch memory: the sample formats 500 keys, one after another, into
-the same `ScratchText` inside `Arena.Scratch`, sets each in the map, and later removes and finds them
-by text with keys made the same way.
+<div class="fs-alt"></div>
 
-Values are stored as they are. A `StrDict<string>` holds references to its value strings, exactly like
-`RefList`, so a value string must live as long as the map uses it:
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let countWord (counts: StrDict<int>) (word: ReadOnlySpan<char>) =
+    let mutable n = 0
+    counts.TryGet(word, &n) |> ignore
+    counts.Set(word, n + 1) |> ignore
+```
+
+In C#, `counts` is a `StrDict<int>`, and `wordBuffer` has room for 8 characters. The sentence has 8 words, 5 of them
+different, and `counts` holds one copy of each: `the` has the count 3, `and` 2, and the others 1.
+
+**The values are not copied.** If the values are strings too, the dictionary only refers to them, as a list does.
+Put them in an arena that lives as long as the dictionary, for example in the same one:
 
 <!-- sample: samples/Collections.cs labels -->
 ```csharp
@@ -175,30 +283,33 @@ labels.Set("ok", "fine");
 labels.Set("ok", Str.Format(arena, $"fine x{2}")!);
 ```
 
-Here the formatted value lives in the same arena as the map, so they go together. The literal `"fine"`
-isn't in any arena, and the sample stores it directly.
+The word `"fine"` is written in the program, so it is always there. The second value is made in the same arena as the
+dictionary, and both go together.
 
-`Clone(target)` on a `StrDict` copies the keys into the target arena too; values, again, are copied as
-they are.
+When you remove a key, its copy stays in the arena until you reset the arena.
 
-## Watch out for
+## Mistakes to avoid
 
-- **Check for null when memory can run out.** `Str.ToArenaString`, `Str.Format` and `Str.Concat` return
-  null if the arena isn't created or is full. An arena created with `throwOnOutOfMemory: true` throws
-  `OutOfMemoryException` instead, so nothing needs checking (see
-  [Catch arena mistakes](catch-arena-mistakes.html)).
-- **`a + b` never frees.** `+` on strings allocates with calloc, and nothing is ever freed (unless
-  it runs inside an [object scope](run-dotnet-code-in-an-arena.html)).
-  That is fine once; in a loop, use `Str.Concat(arena, a, b)`.
-- **Freeing the arena frees the strings.** `Restore`, `Reset` and `Destroy` free the strings in an
-  arena along with everything else. Under `Arena.DebugChecks` a stale string's memory reads `0xDD`
-  bytes, but only collections check themselves; `PageProtection.UseAfterFree` stops the program at the first
-  use of a stale string (see [Catch arena mistakes](catch-arena-mistakes.html#use-after-free)).
-- **A removed key's copy stays.** `StrDict.Remove` leaves the copied key in the arena until the arena
-  is reset.
+**Adding strings with `+` in a loop.** Each `+` makes a new string on the heap, and nothing frees it, unless a scope is
+open. In a loop, use `Str.Concat(arena, a, b)`, or build the text in scratch memory as above.
 
-See also: [Strings without a GC](../../concepts/strings.html),
-[Memory without a GC](../../concepts/memory.html), the [`Str`](../../reference/str.html),
-[`StrBuilder`](../../reference/strbuilder.html), [`RefList`](../../reference/reflist.html) and
-[`StrDict`](../../reference/strdict.html) reference, and the tutorial's
-[Keep the mistakes](../../tutorial/keep-the-mistakes.html).
+**Using a string after its arena was emptied.** The memory of the string is used for something else, so the text is
+suddenly different. A Debug build on a desktop stops at the first use of such a string:
+[Catch arena mistakes](catch-arena-mistakes.html#use-after-free). A Release build doesn't check, and may simply print
+the wrong text.
+
+## See also
+
+- [Strings without a GC](../../concepts/strings.html): when text needs memory at all.
+- [Format text](../text/format-text.html): what you can write in `$"..."` and with `Str.Format`.
+- [Keep the mistakes](../../tutorial/keep-the-mistakes.html): the quiz of the tutorial, which saves three numbers per
+  mistake and needs no strings.
+- The reference pages [`Str`](../../reference/str.html), [`StrBuilder`](../../reference/strbuilder.html),
+  [`RefList`](../../reference/reflist.html) and [`StrDict`](../../reference/strdict.html).
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+The quiz is `samples/Quiz.cs` and `samples/Quiz.fs`. The other examples come from `samples/Strings.cs`,
+`samples/Strings.fs` and `samples/Collections.cs`.

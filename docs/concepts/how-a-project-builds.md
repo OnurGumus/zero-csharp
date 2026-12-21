@@ -5,46 +5,58 @@ index: 9
 
 # How a project builds
 
-[Your first program](../get-started/install-with-dotnet.html) ran `dotnet new zero` and
-`dotnet run` and got a native program. This page explains what happened in between: what the
-project holds, the compilers `dotnet build` runs, the difference between Debug and Release
-builds, and which editors work. It ends with where the SDK is tested and what changed between
-its versions. Read it when something about the build surprises you.
+You ran `dotnet build` and got a native program, which is machine code that starts without .NET.
+This page explains what happened: which files a project has, what the build does with them, and
+how a Debug build differs from a Release build. Read it when something about the build surprises
+you. You don't need it to write programs.
+
+If you have no project yet, [Your first program](../get-started/install-with-dotnet.html) makes
+one.
 
 ## What the project holds
 
+After `dotnet new zero -o Hello` and a build, the folder looks like this:
+
 ```text
 Hello/
-  Hello.csproj        names the SDK (Hello.fsproj for F#)
+  Hello.csproj        the project file (Hello.fsproj for F#)
   Program.cs          the program (Program.fs for F#)
   .vscode/            settings for debugging it in VS Code
   bin/Debug/zero03/
     Hello             the native program (Hello.exe on Windows)
-    ...               by-products of the build, such as Hello.dll and Hello.map
+    ...               other files the build makes, such as Hello.dll and Hello.map
 ```
 
-The project file's `<Project Sdk="ZeroCSharp.Sdk/...">` element names
-[the SDK](glossary.html#the-sdk): the NuGet package that makes `dotnet build` produce a native
-program.
+`Hello` is the file you run and give to other people. The files next to it are for the build and
+for debugging.
 
-On the first build, the SDK downloads the compiler for your machine,
-[bflat](glossary.html#bflat), in a second package, `ZeroCSharp.Bflat.<machine>` (`linux-x64`,
-`linux-arm64`, `win-x64` or `osx-arm64`). It brings its own linker too, which is why nothing
-else needs installing to build for your own machine. Some other targets download more tools
-the first time
-([Targets that download tools](../how-to/platforms/build-for-another-target.html#targets-that-download-tools)).
+**The first line of the project file** names [the SDK](glossary.html#the-sdk):
 
-`zero03` in the output path is the project's target framework, which the SDK sets. It keeps
-ordinary .NET packages out of the project: they need .NET's libraries, which a zero-mode
-program doesn't have ([zero03](glossary.html#zero03)). A project that sets any other
-`TargetFramework` gets error `ZERO001`. For zero mode and .NET together, use `ZeroTargets`
-with `dotnet`, or `TargetFrameworks` with `zero03` and `net11.0` (or newer); both need the
-.NET 11 SDK
-([Build for several targets](../how-to/platforms/build-for-several-targets.html)).
+```xml
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+```
+
+The SDK is a NuGet package. It is what makes `dotnet build` produce a native program instead of a
+.NET one.
+
+**The first build downloads a compiler.** It is called [bflat](glossary.html#bflat), and it comes
+in a second NuGet package, `ZeroCSharp.Bflat.<machine>`, where the machine is `linux-x64`,
+`linux-arm64`, `win-x64` or `osx-arm64`. The package also has a linker, the tool that joins
+compiled code into one file. So you need to install nothing else to build for your own machine. A
+few other targets, such as WebAssembly, download more tools the first time you build for them
+([Targets that download
+tools](../how-to/platforms/build-for-another-target.html#targets-that-download-tools)).
+
+**`zero03` is the target framework**, where a .NET project has `net10.0`. The SDK sets it, so
+your project file doesn't. NuGet reads it to refuse packages made for .NET, which need .NET's
+libraries. If you set another `TargetFramework`, the build stops with error `ZERO001`. To build
+one project both as a native program and for .NET, see [Build for several
+targets](../how-to/platforms/build-for-several-targets.html).
 
 ## What dotnet build does
 
-For a C# program for Linux, Windows, Android or UEFI, it compiles your code twice:
+For a C# program for Linux, Windows, Android or UEFI, the build compiles your code twice. The
+first compile finds your mistakes, and the second makes the program:
 
 ```text
  your .cs files ──▶ C# compiler ──▶ Hello.dll    the errors you see
@@ -52,109 +64,117 @@ For a C# program for Linux, Windows, Android or UEFI, it compiles your code twic
         └─────────▶ bflat ────────▶ Hello         the native program
 ```
 
-1. The C# compiler compiles your code against zero mode's own libraries
-   ([zerocore and lib](glossary.html#zerocore-and-lib)) into an IL `.dll`, the bytecode an
-   ordinary .NET program would run. C# errors come from here. Reflection
-   (`GetType().GetMethods()`, `MethodInfo`), or any other .NET API that zero mode doesn't
-   have, is an error here.
-2. bflat compiles the same sources again, not the `.dll`, into the native program, with
-   those libraries and any [zero libraries](../how-to/libraries/create-a-library.html) the
-   project references.
+1. **The C# compiler** checks your code against the libraries of [zero mode](zero-mode.html),
+   which replace .NET's. C# errors come from this step. Using something that isn't in these
+   libraries, such as reflection, is an ordinary C# error here. The result, `Hello.dll`, holds
+   IL, the intermediate code that a .NET program is made of.
+2. **bflat** compiles the same source files again, straight to machine code. It adds the parts of
+   the libraries that your program uses, and any [zero
+   library](../how-to/libraries/create-a-library.html) that the project references.
 
-In a C# project, both compile with the project's language settings (`LangVersion`,
-`Features` and `DefineConstants`). bflat runs again only when a source, a referenced library
-or a setting changed.
+Both steps use the language settings of your project (`LangVersion`, `Features` and
+`DefineConstants`). The second step runs again only when a source file, a referenced library or a
+setting has changed.
 
-- **The C# compiler is pinned** to the one bflat uses (Roslyn, the C# compiler, version
-  5.12). So C# 15's
-  [unions](what-works.html#unions) and the [memory safety rules](safety-rules.html) work in
-  `dotnet build` whichever compiler your .NET SDK (10.0.400 or newer) bundles.
-- **The SDK brings source generators of its own**, code that writes code at build time: its
-  own versions of .NET's `[LibraryImport]` and JSON generators, and one that writes the XML
-  serializer .NET would build by reflection when the program runs. A generator of your own
-  runs the same way, from a project or a NuGet package
-  ([Generate code at build time](../how-to/libraries/generate-code-at-build-time.html)).
-  bflat runs no generators itself: it gets the files they wrote. Among them:
+### In an F# project
 
-| You write | The SDK's generator | Page |
+The F# compiler makes `Hello.dll`, and bflat then compiles that file instead of your sources. A
+small C# file that the build generates starts the program. For `wasm`, another compiler,
+NativeAOT-LLVM, reads the `.dll` directly. The parts of this page about C# settings and the C#
+compiler's version don't apply to F#.
+
+### On macOS and the iOS simulator
+
+bflat writes an object file, which is compiled code that isn't a program yet. The linker in the
+same package turns it into the program in one more step.
+
+### For WebAssembly, the C64, the X16 and microcontrollers
+
+bflat can't make machine code for these. It writes only IL, and a second compiler,
+[NativeAOT-LLVM](glossary.html#nativeaot-llvm-and-the-bitcode-targets), turns the IL into a form
+called LLVM bitcode. A C compiler for that machine then makes the program from the bitcode. These
+are the extra tools that the first build downloads.
+
+### For .NET
+
+With `ZeroTarget=dotnet` neither bflat nor the linker runs. The result is an ordinary .NET
+program.
+
+## Code the build writes for you
+
+Some code is written during the build, by **source generators**: parts of the C# compiler that
+add source files to your project. The SDK brings its own, which take the place of work that .NET
+does with reflection while a program runs:
+
+| You write | The SDK's generator writes | Page |
 |---|---|---|
-| `[LibraryImport]` | makes the call into C | [Call C libraries](../how-to/platforms/call-c-libraries.html) |
-| a `[JsonSerializable]` context for `JsonSerializer` | writes the serializer; a member it can't serialize yet is error `ZERO019` | [Turn objects into JSON and back](../how-to/text/serialize-json.html) |
-| `new XmlSerializer(typeof(T))` | writes the serializer; a type or member it can't serialize is error `ZERO020` | [Turn objects into XML and back](../how-to/text/serialize-xml.html) |
+| `[LibraryImport]` | the call into C | [Call C libraries](../how-to/platforms/call-c-libraries.html) |
+| a `[JsonSerializable]` context for `JsonSerializer` | the code that reads and writes the JSON. A member it can't handle yet is error `ZERO019` | [Turn objects into JSON and back](../how-to/text/serialize-json.html) |
+| `new XmlSerializer(typeof(T))` | the code that reads and writes the XML. A type or member it can't handle is error `ZERO020` | [Turn objects into XML and back](../how-to/text/serialize-xml.html) |
 
-The other cases differ from the picture:
-
-- **F#.** The F# compiler makes the `.dll`, and bflat compiles that `.dll` (with a small
-  generated C# entry point) instead of your sources; on `wasm`, NativeAOT-LLVM reads the F#
-  `.dll` itself. The compiler pin, the C# language
-  settings bflat gets and the SDK's C# generators don't apply; your own generators also run
-  in F#
-  ([In an F# project](../how-to/libraries/generate-code-at-build-time.html#in-an-f-project)).
-- **macOS and the iOS simulator.** bflat writes an object file, and the linker in the bflat
-  package links the program in one more step.
-- **`wasm`, `c64`, `cx16`, `pico2` and `r4`.** bflat writes only IL.
-  [NativeAOT-LLVM](glossary.html#nativeaot-llvm-and-the-bitcode-targets) turns it into LLVM
-  bitcode, and a C toolchain for that machine makes the program
-  ([Targets that download tools](../how-to/platforms/build-for-another-target.html#targets-that-download-tools)).
-- **`dotnet`.** bflat doesn't run at all: the program is an ordinary .NET one.
+A generator of your own, in a project or a NuGet package, works in the same way, in C# and in F#
+([Generate code at build time](../how-to/libraries/generate-code-at-build-time.html)). bflat
+doesn't run generators. It compiles the files that they wrote in the first step.
 
 ## Debug and Release
 
-`dotnet build` and `dotnet run` make a Debug build. `-c Release` makes a Release build.
+`dotnet build` and `dotnet run` make a **Debug** build, which is for finding mistakes.
+`dotnet build -c Release` makes a **Release** build, which is smaller and faster. Measure the
+speed of a Release build, and give that one to other people.
 
 | | Debug | Release |
 |---|---|---|
-| Optimized | no, so a debugger can stop on any line and show the variables; `wasm`, `c64`, `cx16`, `pico2` and `r4` are optimized either way | yes |
-| Memory checks | on Linux, macOS, Windows, the iOS simulator, Android and .NET (see below) | off |
-| Use it to | write and debug | time and ship |
+| Speed | Not optimized, so that a debugger can stop on any line and show every variable. (`wasm`, `c64`, `cx16`, `pico2` and `r4` are optimized in both) | Optimized |
+| Memory checks | On, for the targets below | Off |
 
-Zero-mode programs can group allocations in an [arena](glossary.html#arena) and free them all
-at once. Debug builds check arenas for misuse on Linux, macOS, Windows, the iOS simulator,
-Android and .NET. On Linux, macOS, Windows and the iOS simulator (programs, not native
-libraries), page protection also makes freed
-arena memory inaccessible, so a use after free stops the program instead of reading stale
-data. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows these checks.
+A Debug build checks for three kinds of memory mistakes. They are about
+[arenas](glossary.html#arena), which are blocks of memory that you free all at once:
 
-On arm64 Linux, macOS, the iOS simulator and Android, a Debug build also lists, when `Main`
-returns, the arenas never destroyed, object scopes never disposed and `NativeMemory` blocks
-never freed that the same place made more than once:
-[Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report) shows how to read
-it.
+| Check | What it finds | Targets where it is on |
+|---|---|---|
+| Debug checks | An arena or a collection used in a wrong way, for example after it was freed | Linux, macOS, Windows, the iOS simulator, Android, .NET |
+| Page protection | Reading memory that was freed. The program stops there, instead of going on with old data | Linux, macOS, Windows, the iOS simulator. Not in a native library |
+| Leak report | Arenas, object scopes and `NativeMemory` blocks that were never freed, when the same line made more than one. It is printed when `Main` returns | arm64 Linux, macOS, the iOS simulator, Android |
 
-`dotnet publish` builds Release and copies the program to the publish folder. A program
-needs nothing next to it, unless a C library it links with has a file for run time, like
-SDL's `SDL3.dll` on Windows: that's copied too.
+[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows the messages of the
+first two, and [Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report) how to
+read the third.
 
-[SDK properties](sdk-properties.html) lists the SDK's properties, with their defaults in Debug
-and Release.
+**`dotnet publish`** makes a Release build and copies the program to the publish folder. That one
+file is all you need to give away. The exception is a C library that has to be there when the
+program runs, such as `SDL3.dll` on Windows, which is copied next to it.
+
+[SDK properties](sdk-properties.html) lists the settings that change any of this.
 
 <a id="editors-and-the-compiler-version"></a>
 
 ## Editors
 
-VS Code has been checked on a Mac with C# projects: the C# extension for editing, and
-CodeLLDB, the debugger the templates' `.vscode` sets up for macOS and Linux
-([Debug a program](../how-to/errors/debug-a-program.html), which also covers what is known on
-Windows). Other editors, F# editing, and VS Code on Linux haven't been checked yet.
+VS Code has been tried on a Mac with C# projects. Use the C# extension for editing, and CodeLLDB
+for debugging, which the project's `.vscode` folder sets up for macOS and Linux ([Debug a
+program](../how-to/errors/debug-a-program.html), which also says what is known on Windows). Other
+editors, editing F#, and VS Code on Linux haven't been tried yet.
 
-If your editor and `dotnet build` disagree about a C# error, `dotnet build` is right. Most
-editors check code with the C# compiler they bundle, not the pinned one. An editor whose compiler is
-older than Roslyn 5.12 can mark C# 15 features as errors that `dotnet build` accepts, and a
-newer one may treat preview features a little differently.
+**If the editor shows an error that `dotnet build` doesn't, trust `dotnet build`.** The SDK
+always uses the C# compiler that bflat uses, version 5.12 of Roslyn, whichever .NET SDK you have
+(it must be 10.0.400 or newer). That is why C# 15's [unions](what-works.html#unions) and [memory
+safety rules](safety-rules.html) work in every build. Most editors check your code with a
+compiler of their own. An older one marks C# 15 features as errors, and a newer one may treat
+preview features a little differently.
 
 ## Where it is tested
 
-The packages are tested on GitHub's Windows x64 and macOS runners and its Ubuntu 24.04
-runners (x64 and arm64), on one Ubuntu leg with the newest .NET 11 SDK, and in Ubuntu 22.04,
-Debian 12 and Fedora 41 containers that have only the .NET SDK and the tools the test script
-uses. On Windows arm64, programs built on a Mac are run.
+The packages are tested on GitHub's Windows x64, macOS and Ubuntu 24.04 machines (x64 and arm64).
+One of the Ubuntu runs uses the newest .NET 11 SDK. They are also tested in containers with
+Ubuntu 22.04, Debian 12 and Fedora 41, which have only the .NET SDK and the tools of the test
+script. On Windows arm64, programs that were built on a Mac are run.
 
 ## Changes between SDK versions
 
-- **`zero03`** means zero mode with the library format of SDK 0.3. Libraries packed with SDK
-  0.1 or 0.2 (target framework `zero01` or `zero02`) need re-packing for 0.3 and later. From 0.3 on,
-  the framework changes only when the library format breaks, not with every release.
-- **`ZeroTarget=wasm`** exists from SDK 0.22.0 on.
-- **`-r` and `RuntimeIdentifier`** were silently ignored when choosing the target by SDK
-  0.22.0 and earlier. Later versions stop with `ZERO030`: pick the target with `ZeroTarget`
-  instead ([Build for another target](../how-to/platforms/build-for-another-target.html)).
+- **Libraries made with SDK 0.1 or 0.2** have the target framework `zero01` or `zero02`. Pack
+  them again to use them with 0.3 or later, which has `zero03`. The name changes only when the
+  format of libraries changes, not with every release.
+- **`ZeroTarget=wasm`** needs SDK 0.22.0 or later.
+- **`-r` and `RuntimeIdentifier`** don't choose the target. SDK 0.22.0 and earlier ignored them
+  silently. Later versions stop with error `ZERO030`. Use `ZeroTarget` ([Build for another
+  target](../how-to/platforms/build-for-another-target.html)).

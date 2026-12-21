@@ -5,120 +5,272 @@ index: 8
 
 # Call C libraries
 
-In .NET, `[DllImport]` and `[LibraryImport]` find a library when the program runs, and a marshaller
-turns strings, `bool`s and arrays into what C expects. A program built with this SDK has neither.
-It is a native program, like one written in C, and every C function it calls is bound when the
-program is linked, at build time. The attributes are the same as in .NET. What crosses the call is
-exactly what C sees.
+Much useful code is written in C: the functions of the operating system, SQLite, image and sound
+libraries. You can call it from C# and F# with `[DllImport]`, the same attribute as in .NET.
+
+Two things differ from .NET, and both have the same cause: your program is a native program, like
+one written in C.
+
+- **The library is connected when you build**, not when the program runs. The step that joins
+  your program with a library is called linking. So the project file has to name every library
+  except C's own.
+- **Nothing is converted on the way.** .NET turns a `string` into the bytes that C expects. That
+  is called marshalling, and there is none here. You pass numbers and addresses, exactly as C
+  sees them.
+
+This page first calls a function of the standard C library, and then a library of your own.
 
 ## Call a function of the C library
 
-Declare the C function with `[DllImport]`, then call it. This program prints with C's `puts`, which
-takes the address of bytes that end in a zero:
+This program prints a line with C's function `puts`:
 
-<!-- sample: samples/Minimal.cs puts -->
-```csharp
-[DllImport("libc")]
-static unsafe extern int puts(byte* s);
+```csharp no-sample
+using System.Runtime.InteropServices;
 
-public static int Main()
+static class Program
 {
-    byte* msg = stackalloc byte[] {
-        (byte)'H', (byte)'e', (byte)'l', (byte)'l', (byte)'o',
-        (byte)' ', (byte)'f', (byte)'r', (byte)'o', (byte)'m',
-        (byte)' ', (byte)'z', (byte)'e', (byte)'r', (byte)'o',
-        (byte)'-', (byte)'m', (byte)'o', (byte)'d', (byte)'e', (byte)'!', 0
-    };
-    unsafe { puts(msg); } // SAFETY: msg is NUL-terminated.
-    return 0;
+    [DllImport("libc")]
+    static unsafe extern int puts(byte* text);
+
+    static void Main()
+    {
+        unsafe
+        {
+            // SAFETY: a u8 literal has a zero byte after its text.
+            fixed (byte* text = "Hello from C!"u8)
+                puts(text);
+        }
+    }
 }
 ```
 
-It prints:
+<div class="fs-alt"></div>
 
-```text
-Hello from zero-mode!
+```fsharp no-sample no-check reason="a zero program: built and run by hand"
+#nowarn "9" // this file gives C the address of some bytes
+
+open System.Runtime.InteropServices
+open Microsoft.FSharp.NativeInterop
+
+[<DllImport("libc")>]
+extern int puts(nativeint text)
+
+let say (text: byte[]) =
+    use bytes = fixed text
+    puts (NativePtr.toNativeInt bytes) |> ignore
+
+// "..."B is the text as bytes, and \000 is the zero byte.
+say "Hello from C!\000"B
 ```
 
-Nothing else is needed: the imports of `libc` and `libm.so.6` (C's math functions) are always
-bound. [Call C directly](../libraries/call-c-directly.html) goes through this program step by step,
-with its F# twin.
+```text
+Hello from C!
+```
+
+`[DllImport("libc")]` says that the function is in the C library. `libc`, and `libm.so.6` with
+C's math functions, are always connected, so you don't name them in the project file.
+
+`puts` takes the address of some text. In C, text is a row of bytes that ends with a byte 0, and
+`puts` reads until it finds that byte.
+
+<div class="lang-text" data-lang="csharp">
+
+`"..."u8` gives you such bytes, with the 0 after them. `fixed` gives their address, as a `byte*`.
+The compiler can't check what C does with an address, so the call has to be inside `unsafe`. That
+is also what `unsafe` in the declaration says. For a function that can't do any harm, such as one
+that takes only numbers, write `safe extern` instead, and call it like any method. You have to
+write one of the two ([the memory safety rules](../../concepts/safety-rules.html)).
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+`"..."B` gives you the bytes, and `\000` adds the 0. `fixed` gives their address, and works only
+inside a function, which is why there is a function `say`. The compiler can't check what C does
+with an address and warns about it. `#nowarn "9"` says that this file does it on purpose.
+
+</div>
+
+### Pass a string that you have in a variable
+
+Turn the string into bytes yourself, and add the 0:
+
+```csharp no-sample
+byte[] bytes = Encoding.UTF8.GetBytes(name + "\0");
+unsafe
+{
+    // SAFETY: bytes ends with a zero byte, and puts only reads it.
+    fixed (byte* text = bytes)
+        puts(text);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a fragment: say is the function above"
+say (System.Text.Encoding.UTF8.GetBytes(name + "\000"))
+```
+
+### If the lines come in the wrong order
+
+C collects its output in a buffer of its own. When the output goes to a file or another program
+instead of a terminal, a line from `puts` can appear after lines that `Console.WriteLine` printed
+later.
 
 <a id="link-a-library"></a>
 
-## Link another library
+## Call a library of your own
 
-A function of any other library needs the library named in the project file. A `ZeroLinkLibrary`
-item does two things: it adds the library to the link, and it binds the `[DllImport]`s of that
-name to it. The SDK's own test of it calls `nl_add` from a C library named `zlink`:
+For any library but C's own, name it in the project file. This example has a library with one
+function. Put it in `native/adder.c`:
+
+```c
+int adder_add(int a, int b) { return a + b; }
+```
+
+Compile it into a library file. The name of the file has to be `lib`, then the name of the
+library, then the ending that your system uses:
+
+```bash
+cc -shared -fPIC -o native/libadder.so native/adder.c     # Linux
+cc -shared -o native/libadder.dylib native/adder.c        # macOS
+```
+
+In the project file, `ZeroLinkLibrary` names the library, without `lib` and the ending.
+`ZeroLibraryPath` says which folder it is in:
+
+```xml
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroLibraryPath>native</ZeroLibraryPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ZeroLinkLibrary Include="adder" />
+  </ItemGroup>
+</Project>
+```
+
+(An F# project also has its `<Compile Include="Program.fs" />` line.) Now the program can use the
+same name in `[DllImport]`. `EntryPoint` is the function's name in C, so that you can give it
+another one here:
 
 ```csharp no-sample
-[DllImport("zlink", EntryPoint = "nl_add")]
-static safe extern int Add(int a, int b);
+using System;
+using System.Runtime.InteropServices;
 
-public static int Main()
+static class Program
 {
-    Console.WriteLine($"add {Add(2, 3)}");   // prints: add 5
-    return 0;
+    [DllImport("adder", EntryPoint = "adder_add")]
+    static safe extern int Add(int a, int b);
+
+    static void Main() => Console.WriteLine($"2 + 3 = {Add(2, 3)}");
 }
 ```
 
-```xml
-<ItemGroup>
-  <ZeroLinkLibrary Include="zlink" />
-</ItemGroup>
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program: built and run by hand"
+open System.Runtime.InteropServices
+
+[<DllImport("adder", EntryPoint = "adder_add")>]
+extern int add(int a, int b)
+
+printfn "2 + 3 = %d" (add(2, 3))
 ```
 
-The name `zlink` stands for the file the target uses: `libzlink.so` on Linux, `libzlink.tbd` or
-`libzlink.dylib` on macOS, `zlink.lib` on Windows. The SDK's packages link this way too: the SQLite
-package names `sqlite3`, and the SDL package `SDL3`.
+```text
+2 + 3 = 5
+```
 
-- **A path instead of a name:** `<ZeroLinkLibrary Include="native/libzlink.so" DllImport="zlink" />`
-  links that file, and `DllImport` says which imports it binds.
-- **Passed on:** programs that use the project, through a `ProjectReference` or a package made with
-  `dotnet pack`, link with the library too.
-- **One target only:** `ZeroTarget="win-x64"` on the item makes it count for that target only.
-  `RuntimeFile` names a file the program needs when it runs, such as the DLL beside a Windows
-  `.lib`; the build copies it next to the program.
-- **Bound but not linked:** the `ZeroDllImports` property (names separated by `;`) binds the
-  imports of a library the system has, without a `ZeroLinkLibrary` item. An import of a library in
-  neither fails the link with `undefined symbol`.
+For a library that is installed on the system, leave out `ZeroLibraryPath`. On Linux and macOS
+the build looks in the [usual folders](#where-the-build-looks-for-a-library) by itself.
 
-[Make a game window](make-a-game-window.html#bindings-for-another-c-library) builds a whole binding
-this way, for SDL 3.
+### The library has to be there when the program starts
 
-### When the program runs
+`libadder` is a shared library, a file of its own that the system loads when it starts your
+program. If the system can't find it, the program doesn't start. On macOS the message is
+`Library not loaded`.
 
-A shared library (`.so`, `.dylib`, `.dll`) is loaded when the program starts, as for a program
-written in C, so the system has to find it then. A library the system installed is found in the
-system's folders. For one of your own, the SDK's tests set `LD_LIBRARY_PATH` (Linux) or
-`DYLD_LIBRARY_PATH` (macOS) to its folder, and on Windows put the DLL next to the program, which
-`RuntimeFile` does for you.
+| The library | What to do |
+|---|---|
+| Is installed on the system | Nothing, but it has to be installed on every machine that runs the program |
+| Is your own, on Linux | Set the environment variable `LD_LIBRARY_PATH` to its folder |
+| Is your own, on macOS | Set `DYLD_LIBRARY_PATH` to its folder |
+| Is your own, on Windows | Put the `.dll` next to the program. `RuntimeFile` [does that for you](#name-a-file-or-only-one-target) |
+
+If you have the C source code, you can avoid this. Add the source file to the project, and it
+becomes part of your program ([Write C and assembly](../libraries/write-c-and-assembly.html)).
 
 ## Where the build looks for a library
 
-The build looks for a name first in the folders of the `ZeroLibraryPath` property (separated by
-`;`). When the program is for the machine that builds it, the system's usual folders follow. A
-library that isn't found stops the build with error `ZERO010`, which lists the folders it looked in.
+The build looks first in the folders of `ZeroLibraryPath`, which you separate with `;`. If the
+program is for the machine that you build on, it then looks in the usual folders of the system:
 
-| Target | File it looks for | Folders, after `ZeroLibraryPath` |
+| Target | File, for `Include="adder"` | Folders after `ZeroLibraryPath` |
 |---|---|---|
-| [Static Linux](build-for-another-target.html#build-a-static-linux-program) (`linux-musl-x64`, `linux-musl-arm64`) | `lib<name>.a` | only `ZeroLibraryPath` |
-| Linux (`linux-x64`, `linux-arm64`), built on Linux | `lib<name>.so` | `/usr/local/lib`, `/usr/lib/<architecture>-linux-gnu`, `/usr/lib64`, `/usr/lib` |
-| macOS (`osx-arm64`), built on a Mac | `lib<name>.tbd`, then `lib<name>.dylib` | `/opt/homebrew/lib`, `/usr/local/lib` |
-| iOS simulator | `lib<name>.tbd`, then `lib<name>.dylib` | none |
-| Windows (`win-x64`, `win-arm64`), UEFI | `<name>.lib` | none |
-| Android, and Linux built on another system | `lib<name>.so` | none |
+| Linux, built on Linux | `libadder.so` | `/usr/local/lib`, `/usr/lib/<architecture>-linux-gnu`, `/usr/lib64`, `/usr/lib` |
+| macOS, built on a Mac | `libadder.tbd` or `libadder.dylib` | `/opt/homebrew/lib` (Homebrew's), `/usr/local/lib` |
+| Windows, UEFI | `adder.lib` | none |
+| [Static Linux](build-a-static-linux-program.html) | `libadder.a` | none |
+| iOS simulator | `libadder.tbd` or `libadder.dylib` | none |
+| Android | `libadder.so` | none |
 
-On WebAssembly, DOS, the C64 and the microcontrollers the build doesn't pass a `ZeroLinkLibrary`
-to the linker: see [On the other targets](#on-the-other-targets).
+A `.tbd` file is Apple's text file that lists the functions of a library. It is enough for
+building.
+
+### Build for another machine
+
+When you build on one system for another, only `ZeroLibraryPath` is searched, because your own
+system's library is of no use there. Copy the library's file from the other system into a folder,
+and name the folder:
+
+```bash
+dotnet build -p:ZeroTarget=linux-x64 -p:ZeroLibraryPath=libs/linux-x64
+```
+
+### Name a file, or only one target
+
+`ZeroLinkLibrary` can take more information:
+
+```xml
+<ItemGroup>
+  <!-- A file instead of a name. DllImport is the name that the C# code uses. -->
+  <ZeroLinkLibrary Include="native/libadder.so" DllImport="adder" />
+
+  <!-- Only for Windows, with a file to copy next to the program. -->
+  <ZeroLinkLibrary Include="native/win-x64/adder.lib" DllImport="adder"
+                   ZeroTarget="win-x64" RuntimeFile="native/win-x64/adder.dll" />
+</ItemGroup>
+```
+
+A project or a NuGet package that uses your project gets these items too, so its programs link
+with the library as well.
 
 <a id="dllimport-and-libraryimport"></a>
 
-## What can cross the call
+## Types that you can pass
 
-Both `[DllImport]` and `[LibraryImport]` work. A `[LibraryImport]` method is `static partial`, as in
-.NET, and the SDK's source generator writes it as a `[DllImport]` of the same function:
+What the method takes and returns is what C sees. These types work:
+
+- numbers, such as `int`, `nuint` and `double`, but not `bool` and `char`;
+- enums;
+- pointers, such as `byte*`;
+- function pointers, `delegate* unmanaged<...>`, for a function that C calls back;
+- structs made of these.
+
+For the others, pass one of these instead:
+
+| Instead of | Pass |
+|---|---|
+| `string` | `byte*`, the address of the text's bytes, with a 0 at the end |
+| `bool` | `byte`, which is 0 or 1, for a C `bool` |
+| an array or a span | its address, and its length as a number |
+| `ref int` | `int*` |
+| C's `long` | [`CLong`](../../concepts/what-works.html#operatingsystem-and-clong), because its size differs between systems |
+
+.NET's newer attribute `[LibraryImport]` works too. As in .NET, the method is `static partial`,
+in a type that is `partial`:
 
 <!-- sample: sdk/test/fixtures/libraryimport/Program.cs imports -->
 ```csharp
@@ -130,32 +282,51 @@ public static partial int Abs(int value);
 internal static safe partial nuint strlen(byte* s);
 ```
 
-There is no marshalling: what the method takes and returns is what C sees. That allows:
+A `[LibraryImport]` method marked neither `safe` nor `unsafe` is safe to call, as in .NET. The
+reason to prefer it is its errors: they say which parameter can't be passed. `[DllImport]` with a
+wrong type fails later, with the message in the next section.
 
-- numbers other than `bool` and `char`;
-- pointers and function pointers (`delegate* unmanaged` for a callback);
-- enums, and structs of these.
+## Errors
 
-So pass text as `byte*` instead of `string`, a C `bool` as `byte`, and an array as a pointer and a
-length. The build refuses the rest:
+**`Expected type 'Internal.Runtime.CompilerHelpers.InteropHelpers' not found in module 'System.Private.CoreLib'`.**
+This message comes from the compiler and doesn't name the cause. There are two:
 
-| What | Error |
-|---|---|
-| a `string`, `bool` or `ref` parameter, `SetLastError`, `[MarshalAs]` | `ZERO013` |
-| a generic method, or one in a type that isn't `partial` | `ZERO012` |
+- A `[DllImport]` names a library that isn't in the project file. Add a `ZeroLinkLibrary` item
+  with exactly the same name.
+- A `[DllImport]` method takes or returns a type that would need a conversion, such as `string`.
+  Use the types above. To find the method, change `[DllImport]` to `[LibraryImport]`, which names
+  it.
 
-A `[LibraryImport]` method marked neither `safe` nor `unsafe` is safe to call, as in .NET. Under
-the [memory safety rules](../../concepts/safety-rules.html), a `[DllImport]` says which it is:
-`safe extern` when calling it can't break memory safety, `unsafe extern` when it can, such as a
-function that writes through a pointer it's given.
+**`undefined symbol: _adder_add`.** The library was found, but it has no function with that name.
+Look for a spelling mistake in the method's name or its `EntryPoint`. (On macOS the message puts
+a `_` before the name.)
 
-## macOS's C library
+**`error ZERO010: The C library 'adder' (ZeroLinkLibrary) wasn't found`.** The file isn't in the
+folders that the message lists. Install the library, or add its folder to `ZeroLibraryPath`.
 
-A macOS program needs no Mac to build: the package's lld links it against a list of macOS's C
-functions that the SDK carries (`libSystem.tbd`). The list has what the library itself uses and the
-functions programs commonly import (stdio, stdlib, string, time, unistd, dlfcn, math, pthreads). A C
-function it lacks fails the link with `undefined symbol: _name`. List it in a `.tbd` of your own, with
-libSystem's name, and add that to the link with a `ZeroNativeInput` item:
+**`error ZERO013`** is about a `[LibraryImport]` method, and says what to pass instead:
+
+```text
+error ZERO013: 'Program.Add(string, int)': parameter 'a' is string:
+pass a byte* (UTF-8) or ushort* (UTF-16)
+```
+
+You get it for `string`, `bool` and `ref`, for `[MarshalAs]`, and for `SetLastError`.
+
+**`error ZERO012`** is about the method itself. It is generic, or the type around it isn't
+`partial`.
+
+**`error CS9389: 'extern' member must be marked 'unsafe' or 'safe'`.** Write one of the two words
+before `extern`.
+
+## Differences between targets
+
+### A macOS function that the build doesn't know
+
+A macOS program can be built on any machine, because the SDK brings a list of macOS's C functions
+(`libSystem.tbd`). The list has the functions that programs commonly use, but not all. For one
+that is missing, the build stops with `undefined symbol: _name`. Write a small list of your own,
+`more-libc.tbd`, with the missing functions after `symbols:`. Each name starts with an extra `_`:
 
 ```yaml
 --- !tapi-tbd
@@ -168,35 +339,37 @@ exports:
 ...
 ```
 
+Then add the file to the project:
+
 ```xml
 <ItemGroup>
   <ZeroNativeInput Include="more-libc.tbd" />
 </ItemGroup>
 ```
 
-Other libraries work the same way, with their own `.tbd` or `.dylib`.
+<a id="on-the-other-targets"></a>
 
-## On the other targets
+### Targets with no operating system
 
-Where there is no system C library, C# can call only the C functions the target's own runtime
-defines: on UEFI, DOS, the C64 and the microcontrollers (where picolibc is there as well). C of your
-own goes into the program with a `ZeroNativeSource` item:
-[Write C and assembly](../libraries/write-c-and-assembly.html).
+UEFI, DOS, the Commodore 64 and the microcontrollers have no C library of their own. There you
+can call only the few C functions that this library brings for them, and on the microcontrollers
+also those of picolibc, a small C library. `ZeroLinkLibrary` has no effect on WebAssembly, DOS,
+the C64 and the microcontrollers. To use C code on any of these, add its source to the project
+([Write C and assembly](../libraries/write-c-and-assembly.html)).
 
-## Related pages
+## More about C
 
-- [Call C directly](../libraries/call-c-directly.html): the `puts` program above, step by step.
-- [Write C and assembly](../libraries/write-c-and-assembly.html): your own C or assembly in the
-  program, for the targets that need it.
-- [Build a native library](../libraries/build-a-native-library.html): the other direction, C
-  calling C#, through `[UnmanagedCallersOnly]` methods.
-- [SDK properties](../../concepts/sdk-properties.html#c-libraries): `ZeroDllImports` and
-  `ZeroLibraryPath`.
+- [Write bindings for a C library](write-bindings.html): wrap a whole library, with its structs
+  and handles, in C# classes, and share it as a package.
+- [Build a native library](../libraries/build-a-native-library.html): the other direction, where
+  C calls your C# code.
+- [SDK properties](../../concepts/sdk-properties.html#c-libraries): the properties for C
+  libraries.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
-The C functions each target's runtime defines are in `efi/` (UEFI), `dos/runtime.c` (DOS),
+The C functions that each target's runtime defines are in `efi/` (UEFI), `dos/runtime.c` (DOS),
 `c64/runtime.c` (the C64, as `cs_<name>`) and `arm/runtime.c` (the microcontrollers). The SDK's
 tests of this page are the `libraryimport` and `linklib-app` fixtures in `sdk/test/fixtures/`.

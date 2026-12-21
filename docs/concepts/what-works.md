@@ -5,15 +5,52 @@ index: 7
 
 # What works as in .NET
 
-Most of the C# language and a good part of .NET's core types work in zero mode as they do in .NET,
-with .NET's names and results. This page shows the ones whose details matter: what they cost here,
-and where they differ. [Limits](limits.html) lists what doesn't work, and
-[What to use instead](../from-dotnet/what-to-use-instead.html) maps .NET's libraries to what replaces
-them.
+Most of the C# language and a good part of .NET's common types work in [zero
+mode](zero-mode.html) as they do in .NET, with the same names and results. This page first lists
+them all. Then it shows the ones where you should know a detail, such as what they cost or where
+they differ.
+
+For the opposite question, [Limits](limits.html) lists what doesn't work. [What to use
+instead](../from-dotnet/what-to-use-instead.html) says what replaces a .NET library.
+
+One difference matters in every section below. Nothing collects garbage, so an object keeps its
+memory until the program ends, unless you free it with a tool such as a [temporary
+scope](glossary.html#temporary-scope). When this page says that something **allocates**, it means
+that it takes such memory. **Boxing** is one way to allocate without writing `new`: it happens
+when a number or a struct is stored in a variable of type `object`.
+
+## The list
+
+| Area | What works |
+|---|---|
+| Language | classes, structs, generics, [records](#records), [unions](#unions), [extension members](#extension-members), delegates and lambdas, `async` and `await`, [indices and ranges](#indices-and-ranges), [casts](#casts-and-variance) |
+| Methods called through a type | virtual methods, interfaces, default interface methods, [static abstract members](#interfaces-and-static-abstract-members) |
+| Static fields | every type of field, and static constructors, which run once even when several threads reach them together |
+| Text | `string`, `StringBuilder`, format strings and parsing, `char`'s Unicode methods, `Encoding`, about 80 cultures with their sorting and upper and lower case ([Strings without a GC](strings.html)) |
+| Numbers | `Math`, `MathF`, `decimal`, `Half`, `BitOperations`, `BitArray` ([Bits and binary formats](bits-and-bytes.html)) |
+| Many numbers at once | `System.Numerics` and `TensorPrimitives` ([Vectors, matrices and tensor math](vectors-and-tensors.html)), `Vector128<T>` ([Use SIMD](../how-to/speed/use-simd.html)), `Tensor<T>` ([Work with tensors and matrices](../how-to/speed/use-tensors.html)) |
+| Bytes | `BinaryPrimitives`, hexadecimal and Base64 text ([Bits and binary formats](bits-and-bytes.html#binary-formats-hex-and-base64)) |
+| Comparing and hashing | `IEquatable<T>`, `IComparable<T>`, `HashCode`, [`EqualityComparer<T>.Default` and `Comparer<T>.Default`](#comparers) |
+| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
+| Dates and times | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `TimeZoneInfo.Local`, `Stopwatch`, and also `Guid` ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
+| The system | files, paths, directories, streams, `Process`, sockets, `SslStream`, `Environment`, [`OperatingSystem` and `CLong`](#operatingsystem-and-clong) |
+| Threads and tasks | `Parallel.For`, `lock`, `Interlocked`, `Volatile`, `[ThreadStatic]`, `Task`, `ValueTask`, `CancellationToken`, `TimeProvider`, the timers |
+| JSON and XML | `Utf8JsonReader`, `Utf8JsonWriter`, `JsonSerializer` with a source-generated context, `XmlReader`, `XmlWriter`, `XmlDocument`, `XDocument`, `XmlSerializer` |
+| Calling C | `[DllImport]`, `[LibraryImport]`, function pointers, `[UnmanagedCallersOnly]`, `NativeMemory` ([Call C libraries](../how-to/platforms/call-c-libraries.html), [Free memory yourself](../how-to/memory/free-memory-yourself.html)) |
+| Finding mistakes | [caller information and `Debug.Assert`](#caller-information-and-debug.assert) |
+
+Files, sockets and threads aren't on every machine you can build for:
+[Targets](targets.html#what-works-where) says where they are.
+
+The examples below come from the project's sample programs. Two small helpers appear in many of
+them. `Check` prints whether a condition is true. `Opaque(5)` returns 5 in a way that the
+compiler can't see through, so it can't calculate the example's result while it builds.
 
 ## Records
 
-Records work as in .NET, including the generated `ToString`:
+A record is a type that the compiler gives an `Equals`, a `ToString` and support for `with`. Both
+kinds work as in .NET, `record` classes and `record struct`s, and one record can derive from
+another:
 
 <!-- sample: samples/Records.cs records -->
 ```csharp
@@ -24,6 +61,8 @@ public record Person(string Name, int Age);
 public record Employee(string Name, int Age, string Team) : Person(Name, Age);
 ```
 
+`with` makes a copy with some values changed, and `ToString` prints the values:
+
 <!-- sample: samples/Records.cs record-use -->
 ```csharp
 var a = new Point(1, 2);
@@ -33,9 +72,13 @@ Console.WriteLine(a.ToString());     // Point { X = 1, Y = 2 }
 Console.WriteLine(moved.ToString()); // Point { X = 1, Y = 5 }
 ```
 
+Inside `Console.WriteLine($"...")`, write `{a.ToString()}` and not `{a}`. Without `ToString()`, a
+record gives the compile error `CS0315`.
+
 ## Extension members
 
-Extension members compile to ordinary static methods, so they cost nothing at run time:
+An extension member adds a method or a property to a type from outside it. C# has two ways to
+write them, and both work: `this` on the first parameter, and the `extension` blocks of C# 14.
 
 <!-- sample: samples/Core.cs extension-members -->
 ```csharp
@@ -76,6 +119,8 @@ public static class VecExtensions
 }
 ```
 
+You call them as if they were members of `Vec`:
+
 <!-- sample: samples/Core.cs extension-calls -->
 ```csharp
 Vec v = Vec.Of(Opaque(3), Opaque(4));
@@ -87,10 +132,18 @@ v.Translate(-3, -4);
 Check("by-reference extension", v.IsZero);
 ```
 
+The compiler turns them into ordinary static methods, so they cost nothing extra when the program
+runs.
+
 ## Unions
 
-C# 15 **unions** work too. A union holds a value of one of the types it lists, and a `switch` on it
-must handle each of them, which makes it the natural way to return an error:
+A union is a type of C# 15 that holds a value of one of the types it lists. A `switch` on it must
+handle every one of them, or the compiler warns you. That makes a union a good way to return
+either a result or an error, which matters here because [`catch` blocks don't
+run](limits.html#catch-blocks-dont-run).
+
+This `ParseResult` holds either the number that was read, or the position of the character that
+isn't a digit:
 
 <!-- sample: samples/Core.cs union-declaration -->
 ```csharp
@@ -101,6 +154,8 @@ public struct BadChar { public int Position; }
 // handle both.
 public union ParseResult(Parsed, BadChar);
 ```
+
+The function returns one or the other, and the caller's `switch` takes them apart:
 
 <!-- sample: samples/Core.cs union-function -->
 ```csharp
@@ -124,30 +179,20 @@ static int ValueOrMinusOne(string text) => ParseNumber(text) switch
 };
 ```
 
-A union keeps its value in a field of type `object`, so a struct value is boxed: each `Parsed` or
-`BadChar` returned above is a heap allocation, about 24 bytes, that is never freed. That is fine for
-an error that happens once, but not for a function called in a loop. There, write the union out by
-hand: a struct marked `[Union]` that keeps its cases in its own fields, with a constructor and a
-`TryGetValue` for each case. The compiler treats it as a union (`return new BadChar { ... }`
-converts to it, and a `switch` takes it apart) without allocating anything.
-[Build for the Commodore 64](../how-to/retro/build-for-c64.html#a-game) has one: a game's `Outcome`, made 50
-times a second.
+**The cost.** A union keeps its value in a field of type `object`, so a struct in it is boxed.
+Each `Parsed` or `BadChar` that this function returns allocates about 24 bytes, which aren't
+freed. That is fine for an error that happens once, but not for a function that a loop calls all
+the time.
+
+For such a function, write the union yourself: a struct marked `[Union]`, with a field, a
+constructor and a `TryGetValue` method for each case. The compiler treats it as a union, so
+`return new BadChar { ... }` and `switch` still work, and nothing is allocated. [Write a
+game for the Commodore 64](../how-to/retro/write-a-c64-game.html#a-union-that-doesnt-allocate)
+shows the code of one, called `Outcome`, which the game makes 50 times a second.
 
 ## Casts and variance
 
-Casts to classes and interfaces work as in .NET, and a failed `(T)x` throws
-`InvalidCastException`, which a [`Catch.Run`](../how-to/errors/recover-from-errors.html) gets back. Arrays are covariant, as in .NET:
-a `string[]` is an `object[]`, and storing into it checks the element type.
-
-You can pass a `List<string>` to a method taking `IEnumerable<object>` and call `Count()` or
-iterate over it. The runtime looks for an exact implementation first, then checks the
-interface's `out` and `in` parameters. This applies to implicit conversions between reference
-types. Runtime casts and type tests that need generic variance can still stop the program.
-
-On the Commodore 64, Commander X16 and Arduino Uno R4 this extra lookup is off by default
-to save space. Set `<ZeroVariantDispatch>true</ZeroVariantDispatch>` in the SDK project
-to include it, or use the exact interface type. On other native targets, set
-`<ZeroVariantDispatch>false</ZeroVariantDispatch>` to omit it when all calls use exact types.
+Casts to classes and interfaces work as in .NET, and so do `is` and `as`:
 
 <!-- sample: samples/Casts.cs interface-checks -->
 ```csharp
@@ -167,95 +212,40 @@ Check("through the base class", square is IShape && square is IScalable);
 Check("through another interface", circle is INamed && square is INamed);
 ```
 
-## Half, BitOperations and BitArray
+When a cast such as `(Circle)x` fails, it throws `InvalidCastException`, which
+[`Catch.Run`](../how-to/errors/recover-from-errors.html) returns to you. An array of strings can
+be used as an array of objects, as in .NET, and storing into it checks the type of the element.
 
-`Half`, `BitOperations` and `BitArray` work as in .NET. A `Half` rounds to the nearest value it can
-hold, does its arithmetic in `float`, and prints the shortest text that reads back as the same value:
+**Passing a `List<string>` as an `IEnumerable<object>`** works too. C# allows this because every
+string is an object; it is called generic variance. The method that gets the list can call
+`Count()` on it or go through it with `foreach`. When the program calls such an interface, it
+first looks for exactly that interface on the object, and then for one that fits by variance.
 
-<!-- sample: samples/Bits.cs half -->
-```csharp
-Half pi = (Half)Opaque(3.14159f);
-Check("float to Half rounds to nearest", (float)pi == 3.140625f);
-Check("shortest text that reads back", pi.ToString() == "3.14");
-Half product = (Half)Opaque(1.5f) * (Half)2.5f;
-Check("arithmetic, rounded to Half", (float)product == 3.75f);
+Two things about it differ from .NET:
+
+- **A test or a cast at run time can stop the program.** If `x` is a `List<string>`, then
+  `x is IEnumerable<object>` ends it with `Casts that need generic variance aren't supported`.
+  Test for the exact type instead.
+- **It is off by default on the Commodore 64, the Commander X16 and the Arduino Uno R4**, because
+  the extra lookup takes space.
+
+You can change the default in the project file. On those three targets, `true` adds the lookup:
+
+```xml
+<ZeroVariantDispatch>true</ZeroVariantDispatch>
 ```
 
-`BitOperations` uses the processor's own instructions where the target has them: clz, rbit and cnt
-on arm64, bsr and bsf on x64, and lzcnt, tzcnt and popcnt with `-m x86-64-v3`. A `BitArray` packs 32
-bits into each `int`; `foreach` over one boxes each `bool`, so index it in a hot loop:
-
-<!-- sample: samples/Bits.cs bitarray -->
-```csharp
-// A sieve of Eratosthenes: bit i says whether i is prime.
-var primes = new BitArray(100, true);
-primes[0] = primes[1] = false;
-for (int i = 2; i * i < 100; i++)
-    if (primes[i])
-        for (int j = i * i; j < 100; j += i)
-            primes[j] = false;
-int count = 0;
-foreach (object? bit in primes)
-    if (bit is true)
-        count++;
-Check("25 primes below 100", count == 25 && primes[97] && !primes[91]);
-
-var odd = new BitArray(100);
-for (int i = 1; i < 100; i += 2)
-    odd[i] = true;
-var oddPrimes = new BitArray(primes).And(odd);
-Check("And", !oddPrimes[2] && oddPrimes[3] && !oddPrimes[9]);
-```
-
-## Binary formats, hex and Base64
-
-`BinaryPrimitives` reads and writes numbers in a byte span in a given byte order, as file formats
-and protocols store them. The span needn't be aligned. Every target is little-endian, so the
-`LittleEndian` methods are a plain load or store; the `BigEndian` ones add a byte swap, one
-instruction where the processor has it:
-
-<!-- sample: samples/Bits.cs binary-primitives -->
-```csharp
-// A BMP file starts with "BM" and its size, little-endian.
-ReadOnlySpan<byte> header = [0x42, 0x4D, 0x36, 0x00, 0x0C, 0x00];
-Check("little-endian",
-    BinaryPrimitives.ReadUInt16LittleEndian(header) == 0x4D42
-    && BinaryPrimitives.ReadUInt32LittleEndian(header[2..]) == 0x000C0036);
-Span<byte> packet = stackalloc byte[8];
-BinaryPrimitives.WriteInt64BigEndian(packet, 0x0102030405060708);
-Check("big-endian", packet[0] == 1 && packet[7] == 8);
-Check("too short: TryRead says so",
-    !BinaryPrimitives.TryReadInt32LittleEndian(header[..3], out _));
-```
-
-`Convert` has .NET's hex and Base64 methods. The ones that return a string or an array allocate it;
-the `Try` ones write into a span you provide and allocate nothing. Text that isn't valid ends the
-program where .NET would throw, or makes a `Try` method return false:
-
-<!-- sample: samples/Bits.cs hex-base64 -->
-```csharp
-byte[] data = { 0xDE, 0xAD, 0xBE, 0xEF };
-Check("hex", Convert.ToHexString(data) == "DEADBEEF"
-    && Convert.ToHexStringLower(data) == "deadbeef");
-Check("from hex",
-    Convert.FromHexString("deadBEEF") is [0xDE, 0xAD, 0xBE, 0xEF]);
-Check("Base64", Convert.ToBase64String(data) == "3q2+7w==");
-// Into a span: nothing allocated; whitespace is skipped.
-Span<byte> decoded = stackalloc byte[16];
-Check("Base64 into a span",
-    Convert.TryFromBase64String("3q2+\n7w==", decoded, out int written)
-    && written == 4 && decoded[3] == 0xEF);
-```
-
-`System.Buffers.Text.Base64` encodes to and decodes from UTF-8 bytes, a piece at a time if the data
-comes in pieces (`isFinalBlock: false`), and says how far it got with an `OperationStatus`.
+On the other native targets, `false` leaves it out, which makes the program smaller. Do that only
+when every call uses the exact interface type.
 
 ## Comparers
 
-`EqualityComparer<T>.Default` and `Comparer<T>.Default` work as in .NET, and the compiler picks
-each `T`'s comparer when it builds the program, so they need no reflection. A struct that implements
-`IEquatable<T>` or `IComparable<T>` is compared by a direct call to its own method, without being
-boxed (which in zero mode would allocate memory that is never freed):
+A `Dictionary` or a sort needs to compare values of type `T`. It uses
+`EqualityComparer<T>.Default` or `Comparer<T>.Default`, which work as in .NET. The compiler
+chooses the comparer for each `T` when it builds the program.
+
+Give a struct that you use as a key an `IEquatable<T>`, as here. The comparer then calls your
+method directly:
 
 <!-- sample: samples/Core.cs equatable-struct -->
 ```csharp
@@ -279,15 +269,19 @@ Check("IEquatable<T> struct, compared without allocating",
     same && !different && GC.GetTotalAllocatedBytes() == before);
 ```
 
-Every primitive and `string` implements `IComparable<T>`; strings compare by character code (see
-[What to use instead](../from-dotnet/what-to-use-instead.html#things-that-compile-but-behave-differently)).
-Enums compare by their value, and `Nullable<T>` puts null first. Spans, `ArenaList<T>` and `RefList<T>`
-sort with these comparers ([Choose a collection](../how-to/memory/choose-a-collection.html#sort-and-iterate)).
+If a struct overrides only `Equals(object)`, every comparison boxes a value first, and that
+memory isn't freed.
+
+Every number type and `string` implements `IComparable<T>`. Strings are compared by character
+code, so `"Banana"` comes before `"apple"`, until you [choose a culture](strings.html#cultures).
+Enums are compared by their number, and `null` comes before every value. [Choose a
+collection](../how-to/memory/choose-a-collection.html#sort-and-iterate) shows how to sort.
 
 ## Caller information and Debug.Assert
 
-The caller-info attributes work as in .NET. The compiler passes constants from the call site, so
-they cost nothing at run time:
+A method can ask the compiler who called it, with attributes such as `[CallerMemberName]` on its
+optional parameters. These work as in .NET. The compiler writes the answers into the call as
+constants, so they cost nothing when the program runs:
 
 <!-- sample: samples/Core.cs caller-info -->
 ```csharp
@@ -301,8 +295,8 @@ Check("CallerFilePath", CallerFile()?.EndsWith("Core.cs") == true);
 Check("CallerArgumentExpression", ArgumentText(first + 1) == "first + 1");
 ```
 
-`Debug.Assert` and `Debug.Fail` are built on them. Where `DEBUG` is defined (the SDK defines it in
-Debug builds), a failed assert ends the program with its condition and where it is:
+`Debug.Assert` uses them to say what failed and where. If the condition is false, the program
+ends:
 
 <!-- sample: samples/Guards.cs debug-assert -->
 ```csharp
@@ -315,20 +309,23 @@ static int DebugAssert(int count)
 
 ```text
 Debug.Assert failed: count > 0: the queue is empty
-  in DebugAssert at Guards.cs:988
+  in DebugAssert at Guards.cs:1037
 ```
 
-Where `DEBUG` isn't defined, as in Release builds, the compiler removes each call along with its
-arguments. That is decided where the call is compiled, so the asserts are only in your own code:
-`lib/` and zerocore come compiled without `DEBUG`, and their own checks are always on (see
-[Memory without a GC](memory.html) for `Arena.DebugChecks`).
+As in .NET, this happens only in Debug builds. In a Release build the compiler removes each call,
+and the calculation of its arguments with it. The library's own checks don't use `Debug.Assert`,
+so they stay in a Release build. [Catch arena
+mistakes](../how-to/memory/catch-arena-mistakes.html) lists the extra ones that a Debug build
+turns on.
 
 ## Indices and ranges
 
-`^1` counts from the end and `a..b` is a range, as in .NET. On a `Span<T>` or `ReadOnlySpan<T>` a
-range is a `Slice`, with nothing copied. On a string or an array it allocates a copy, which in
-zero mode is never freed (see [Memory without a GC](memory.html)), so slice `text.AsSpan()` instead
-where you can:
+`^1` is the last element, and `a..b` is the range from `a` up to but not including `b`, as in
+.NET.
+
+What a range costs depends on what you take it from. From a span, `span[1..3]` is a new view of
+the same elements, and nothing is copied. From a string or an array, `text[1..3]` allocates a
+copy. So write `text.AsSpan()[1..3]` when you only need to read the part:
 
 <!-- sample: samples/Core.cs index-range -->
 ```csharp
@@ -351,19 +348,24 @@ Check("Index and Range print as written",
 Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 ```
 
-`lib/`'s `ArenaList<T>` has no indexer, so `list[^1]` doesn't compile; `list.AsSpan()[^1]` does.
+`ArenaList<T>`, the library's own list, has no indexer, so `list[^1]` doesn't compile. Write
+`list.AsSpan()[^1]`.
 
 ## OperatingSystem and CLong
 
-Code that calls C picks what to do by system and processor, and passes C's `long`, whose size
-changes with the system: 32 bits on Windows, 64 on Linux and macOS. zerocore answers as .NET
-does. `OperatingSystem.IsWindows()`, `IsLinux()`, `IsMacOS()`, `IsAndroid()`, `IsWasi()` and
-`IsOSPlatform("...")` ask the program's runtime, so they cost a call, not a constant.
-`RuntimeInformation.ProcessArchitecture` is a constant on x64 and arm64.
+Code that calls C often has to know two things about the machine: which system it is, and how
+large C's type `long` is. That is 32 bits on Windows, and 64 on Linux and macOS.
 
-`CLong` and `CULong` hold a C `long` and `unsigned long`. Their size is part of a struct's
-layout and of a call's, so it is fixed when the program is built: the SDK compiles Windows and
-UEFI programs against zerocore built with `-d LLP64`, where they are 32 bits.
+**The system.** `OperatingSystem.IsWindows()`, `IsLinux()`, `IsMacOS()`, `IsAndroid()`,
+`IsWasi()` and `IsOSPlatform("...")` answer as in .NET. The iOS simulator answers as macOS. On
+UEFI, DOS, the microcontrollers, the C64 and the X16, which .NET doesn't run on, every one of
+them returns `false`. There are no `*VersionAtLeast` methods.
+
+**The processor.** `RuntimeInformation.ProcessArchitecture` answers as in .NET. On the C64 and
+the X16 it is `Architecture.Mos6502`, a value that .NET doesn't have.
+
+**C's long.** Use `CLong` for a C `long` and `CULong` for an `unsigned long`. They have the right
+size for the target you build for:
 
 <!-- sample: samples/Platform.cs clong -->
 ```csharp
@@ -373,19 +375,23 @@ UEFI programs against zerocore built with `-d LLP64`, where they are 32 bits.
 static safe extern CLong labs(CLong value);
 ```
 
-On UEFI, DOS, the microcontrollers, the C64 and the X16, which aren't .NET's systems, every `Is`
-method returns false, and the 6502's processor is `Architecture.Mos6502`, a name zero-csharp adds. The
-iOS simulator answers as macOS. There are no `*VersionAtLeast` methods.
+The size is fixed when the program is built. It is 32 bits for Windows and UEFI.
 
-## Choosing how to dispatch
+The system methods are real calls when the program runs. The processor is a constant on x64 and
+arm64, so there the compiler can remove code that is for another processor.
 
-Interfaces and virtual methods both work, but they don't cost the same. An interface call the compiler
-can't resolve at build time goes through a small cache per call site: a little slower than a virtual
-call, and slower again at a site that sees more than four classes.
+<a id="choosing-how-to-dispatch"></a>
 
-Generics with static abstract members avoid the question. They are resolved at compile time, one
-specialized copy per struct type, with no allocation and no indirect call. That suits hot loops such as
-per-format compute kernels:
+## Interfaces and static abstract members
+
+Interfaces and virtual methods work as in .NET, but a call through them has a cost. The program
+has to find out, while it runs, which class's method to call. An interface call that the compiler
+can't settle when it builds is a little slower than a virtual call. It is slower again at a place
+in the code that meets more than four classes. For most code this doesn't matter.
+
+For a small method in a loop that runs millions of times, you can let the compiler choose the
+method when it builds. Declare the methods as **static abstract** in the interface, and implement
+it with structs:
 
 <!-- sample: samples/VirtualTest.cs static-abstract -->
 ```csharp
@@ -402,6 +408,10 @@ public struct Rect : IArea<Rect>
     public static int Area(in Rect r) => r.W * r.H;
 }
 ```
+
+Then write the code that uses them as a generic method. The compiler makes one copy of
+`PrintArea` for `Rect`, which calls `Rect.Area` directly, and another copy for each other struct
+you use it with. Nothing is allocated, and nothing is looked up when the program runs:
 
 <!-- sample: samples/VirtualTest.cs generic-call -->
 ```csharp

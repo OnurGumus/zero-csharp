@@ -1,99 +1,203 @@
 ---
 title: Use cryptography
-index: 3
+index: 12
 ---
 
 # Use cryptography
 
-A program that stores a password, signs a message, checks a download or talks to a server over the
-internet needs cryptography, and cryptography is the one place where code of your own is the wrong
-answer: a hash or cipher that is almost right gives no warning. .NET's
-`System.Security.Cryptography` has the standard pieces, and `lib/` has the ones a TLS 1.3 connection
-is built from, with the same names, so code written against them compiles here:
+This page shows how to compute a hash, create random keys, encrypt data, and check a signature. The
+classes come from .NET's `System.Security.Cryptography`, with the same names and methods, but not
+all of .NET's classes are here.
 
-- **Hashes:** `SHA256`, `SHA384` and `SHA512`, `HMACSHA256` and its siblings, `HKDF`, and
-  `IncrementalHash` for data that comes in pieces.
-- **Encryption:** `ChaCha20Poly1305` and `AesGcm`, which encrypt and authenticate in one step.
-- **Key agreement:** `X25519`, our own class (.NET has no X25519).
-- **Signatures and certificates:** `RSA` and `ECDsa` (P-256, P-384) to check signatures,
-  `X509Certificate2` to read certificates and `X509Chain` to check one up to a root you trust.
-- **Random bytes:** `RandomNumberGenerator`, from the operating system.
-- **A stream:** `EncryptedStream`, also ours, which encrypts what goes through another stream in TLS
-  1.3's record format.
-
-Coming from .NET, some classes you may reach for aren't here:
-
-| In .NET | Here |
+| You want to | Go to |
 |---|---|
-| `SHA1`, `MD5` | Not here. For a checksum or a content hash, use `SHA256`; to check a file against a published SHA-1 or MD5 sum, there is nothing yet |
-| `Aes` with CBC or ECB, `TripleDES` | Not here. `AesGcm` or `ChaCha20Poly1305` encrypt and authenticate; CBC without a MAC does only the first |
-| `ECDiffieHellman` | `X25519` ([Agree on a key](#agree-on-a-key-then-encrypt-a-connection)); P-256 key agreement is used inside TLS but isn't public |
-| `RSA.SignData`, `ECDsa.SignData`, `RSA.Encrypt` | Not here: `RSA` and `ECDsa` only check signatures (`VerifyData`, `VerifyHash`) |
-| `Rfc2898DeriveBytes` (PBKDF2) for passwords | Not here. `HKDF` derives keys from a secret that is already random, not from a password |
-| `SHA3_256`, `Kmac`, `MLKem` | Not here |
+| detect that a file or text has changed | [Compute a hash](#compute-a-hash) |
+| prove that a message comes from someone who knows a secret | [Protect a message with a secret key](#protect-a-message-with-a-secret-key) |
+| create a key, a token or a password | [Create random keys](#random-bytes) |
+| hide data from others | [Encrypt data](#encrypt-and-authenticate) |
+| check who signed a file | [Check a signature](#check-a-signature) |
+| encrypt a network connection | [Connect with TLS](use-https.html). Use this unless you control both programs |
+| store users' passwords | not possible with this library alone: see [What isn't here](#what-isnt-here) |
 
-It's plain C#, the same code on every target, and it runs in the same time whatever the keys and
-data are: no branches or table lookups on secrets. `samples/Crypto.cs` checks it against the
-standards' own test vectors (FIPS 180-4, RFC 4231, 5869, 7748, 8439, the GCM specification's, and
-RFC 8448's TLS 1.3 handshake, whose client Finished record it decrypts).
-`samples/CryptoErrors.cs` checks that changed data is refused, and `scripts/crypto-fuzz` compares
-it with .NET's own on random input.
+Please don't invent your own encryption. Code that is almost right gives no error, and you find out
+only when somebody has read the data.
 
-`SslStream` builds TLS, and so HTTPS, from these pieces: see [Connect with TLS (HTTPS)](use-https.html).
+<a id="hash-and-authenticate"></a>
 
-On .NET (`ZeroTarget=dotnet`, see [Build for .NET](../platforms/build-for-dotnet.html)) a program gets .NET's own
-cryptography instead, the platform's. Only `X25519` and `EncryptedStream`, which .NET doesn't have,
-stay lib/'s.
+## Compute a hash
 
-The public-key side checks signatures but doesn't make them: it is what a TLS client needs to
-trust a server, not what a server needs to prove itself.
+A hash is a short value computed from data of any size. The same data always gives the same hash,
+and any change gives a completely different one. Nobody can work out the data from the hash.
 
-A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
+```csharp no-sample
+using System;
+using System.Security.Cryptography;
 
-## Hash and authenticate
-
-<!-- sample: samples/Crypto.cs hash -->
-```csharp
 byte[] digest = SHA256.HashData("abc"u8);
-byte[] mac = HMACSHA256.HashData("key"u8, "message"u8);
+Console.WriteLine(Convert.ToHexString(digest));
 ```
 
-Each also has a `HashData(source, destination)` that writes into a span you give, with no
-allocation. For data that comes in pieces, `IncrementalHash.CreateHash` or `CreateHMAC` takes
-`AppendData` calls. `GetCurrentHash` gives the hash so far and lets appending go on, which is what a
-TLS handshake's running transcript needs.
+```text
+BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD
+```
 
-Compare MACs and tags with `CryptographicOperations.FixedTimeEquals`, never with a loop that stops at
-the first difference: how long that takes tells an attacker how much of a forged tag was right.
+A SHA-256 hash has 32 bytes. `SHA384` and `SHA512` give longer ones and work in the same way.
 
-`HKDF.DeriveKey` turns a secret into as many bytes of keys as you need, bound to a label (`info`),
-so one secret can give several independent keys.
+For a large file, read it in pieces and add each piece to an `IncrementalHash`. The program then
+never holds the whole file in memory:
 
-## Encrypt and authenticate
+```csharp no-sample
+using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+using var file = File.OpenRead("download.zip");
+byte[] buffer = new byte[4096];
+int n;
+while ((n = file.Read(buffer)) > 0)
+    hash.AppendData(buffer, 0, n);
+Console.WriteLine(Convert.ToHexString(hash.GetHashAndReset()));
+```
 
-`ChaCha20Poly1305` takes a 32-byte key. Each message needs a 12-byte nonce that is never used twice
-with that key. Count messages, or take 12 random bytes for each:
+`GetCurrentHash` gives the hash of everything so far, and lets you add more afterwards. For an HMAC
+(see the next section) in pieces, use `IncrementalHash.CreateHMAC`.
 
-<!-- sample: samples/Crypto.cs seal -->
+If you compute many hashes, use `SHA256.HashData(source, destination)`. It writes into a buffer of
+yours and creates no array.
+
+## Protect a message with a secret key
+
+A hash alone doesn't stop an attacker: somebody who changes the message can compute a new hash too.
+An HMAC is a hash that also needs a secret key. Only somebody with the key can compute the right
+value:
+
+```csharp no-sample
+byte[] key = RandomNumberGenerator.GetBytes(32);
+
+byte[] sent = HMACSHA256.HashData(key, "pay 10 to Ada"u8);
+byte[] expected = HMACSHA256.HashData(key, "pay 90 to Ada"u8);
+Console.WriteLine(CryptographicOperations.FixedTimeEquals(sent, expected));
+```
+
+```text
+False
+```
+
+The sender computes the HMAC and sends it with the message. The receiver, who has the same key,
+computes it again from the message that arrived and compares the two.
+
+**Compare them with `FixedTimeEquals`**, not with a loop or `SequenceEqual`. An ordinary comparison
+stops at the first difference. An attacker who measures the time can learn from that how much of a
+guess was right.
+
+If you need several keys, make them from one secret with `HKDF`. The last argument is a label. Each
+label gives a different, independent key:
+
+```csharp no-sample
+byte[] encryptKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32,
+    info: "encrypt"u8.ToArray());
+byte[] signKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32,
+    info: "sign"u8.ToArray());
+```
+
+The secret must already be random. Don't use `HKDF` with a password that a person chose.
+
+<a id="random-bytes"></a>
+
+## Create random keys
+
+`RandomNumberGenerator` gets its bytes from the operating system, and nobody can predict them. Use
+it for keys, tokens and passwords. Don't use [`Random`](../system/use-random-numbers.html) for
+these: from a few of its numbers, the rest can be worked out.
+
+```csharp no-sample
+byte[] key = RandomNumberGenerator.GetBytes(32);
+string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+int code = RandomNumberGenerator.GetInt32(100_000, 1_000_000);
+```
+
+`GetInt32(from, to)` gives a number from `from` up to, but not including, `to`. Each one is equally
+likely.
+
+To fill a buffer that you already have, use `Fill`:
+
+<!-- sample: samples/CryptoRandom.cs random-bytes -->
 ```csharp
-// Encrypt: ciphertext as long as the plaintext, and a 16-byte tag
-// over it and the associated data (sent as is, but protected).
+Span<byte> key = stackalloc byte[32];
+RandomNumberGenerator.Fill(key);
+```
+
+Where the random bytes come from:
+
+| Target | Source |
+|---|---|
+| Linux, Android, macOS, iOS | the system function `getentropy` |
+| Windows | `BCryptGenRandom` |
+| WebAssembly | `random_get` of the runtime. In a web page, `crypto.getRandomValues` |
+| UEFI | the firmware, if it has a random number service (`EFI_RNG_PROTOCOL`) |
+| DOS, microcontrollers, C64 | none: these calls throw a `CryptographicException` |
+
+On the last group of machines the library has no source that is safe for a key. An error is better
+than bytes that only look random. Hashes, `ChaCha20Poly1305` and `X25519` still work there, with keys
+that you bring yourself.
+
+## Unique identifiers
+
+A `Guid` is a number of 128 bits that is unique in practice, without asking a server for it:
+
+<!-- sample: samples/CryptoRandom.cs guids -->
+```csharp
+Guid first = Guid.NewGuid();       // 122 random bits
+Guid sorted = Guid.CreateVersion7(); // the time, then 74 random bits
+```
+
+A version 7 Guid begins with the current time. If you sort such Guids, you get the order in which
+they were created, down to the millisecond. That is good for keys in a database, because new rows go
+to the end of the index and not to random places.
+
+`Guid.NewGuid` uses the same random source as `RandomNumberGenerator`, so on DOS, microcontrollers
+and the C64 it throws. Reading, printing and comparing Guids works everywhere, as in .NET.
+
+<a id="encrypt-and-authenticate"></a>
+
+## Encrypt data
+
+`ChaCha20Poly1305` encrypts data with a secret key. It also adds a *tag*, 16 bytes that show whether
+anything was changed. You need the same key to decrypt:
+
+```csharp no-sample
+using System;
+using System.Security.Cryptography;
+using System.Text;
+
+byte[] key = RandomNumberGenerator.GetBytes(32);     // keep it secret
+byte[] nonce = RandomNumberGenerator.GetBytes(12);   // new for each message
+
+byte[] plaintext = Encoding.UTF8.GetBytes("meet at noon");
 byte[] ciphertext = new byte[plaintext.Length];
 byte[] tag = new byte[16];
-using var aead = new ChaCha20Poly1305(key);
-aead.Encrypt(nonce, plaintext, ciphertext, tag, aad);
+
+using var cipher = new ChaCha20Poly1305(key);
+cipher.Encrypt(nonce, plaintext, ciphertext, tag);
+
+byte[] back = new byte[ciphertext.Length];
+cipher.Decrypt(nonce, ciphertext, tag, back);
+Console.WriteLine(Encoding.UTF8.GetString(back));
 ```
 
-The other end opens it with the same key, nonce and associated data:
-
-<!-- sample: samples/Crypto.cs open -->
-```csharp
-byte[] back = new byte[plaintext.Length];
-aead.Decrypt(nonce, ciphertext, tag, back, aad);
+```text
+meet at noon
 ```
 
-If anything was changed, `Decrypt` throws `AuthenticationTagMismatchException` and writes zeros, not
-the forged plaintext. `Catch.Run` gets the exception back:
+Send or store three things: the nonce, the ciphertext and the tag. None of them is secret. Only the
+key is.
+
+**Never use the same nonce twice with the same key.** The nonce is a number that makes each message
+different. If two messages have the same one, an attacker can find out how the two texts differ, and
+can forge messages of their own. Take 12 new random bytes for each message, as here, or count
+upwards.
+
+If anything was changed, `Decrypt` throws an `AuthenticationTagMismatchException` and fills the
+result with zeros. In a native Zero program an exception ends the program unless a
+[`Catch.Run`](../errors/recover-from-errors.html) handles it. `Catch.Run` runs your code and returns
+the exception, or `null`:
 
 <!-- sample: samples/CryptoErrors.cs tag-mismatch -->
 ```csharp
@@ -104,66 +208,66 @@ Exception? error = Catch.Run(
     () => aead.Decrypt(nonce, ciphertext, tag, back, aad));
 ```
 
-A repeated nonce under one key gives away the XOR of the two plaintexts and lets anyone forge tags,
-so that is the one rule never to break.
+The last argument here, `aad`, is optional. These are bytes that you send without encryption but
+still want to protect against changes, for example a message number. Pass the same bytes to
+`Encrypt` and `Decrypt`.
 
-Both `ChaCha20Poly1305` and `AesGcm` support in-place and partially overlapping input and output.
-Associated data is authenticated before ciphertext is written, even if their spans overlap.
-Dispose a cipher when finished: it erases the key, and later encrypt or decrypt calls throw
-`ObjectDisposedException`.
+You can use the same buffer for input and output, and the two may also overlap in part. Dispose the cipher when you have finished, as
+`using` does. That erases the key from memory. Later calls throw an `ObjectDisposedException`.
 
-`AesGcm` works the same way, with a 16-, 24- or 32-byte key and a tag size (12 to 16 bytes) given to
-its constructor, as in .NET. It's the cipher every TLS server offers. AES is normally a table lookup
-per byte, and which entries a program reads shows in the processor's cache, where other code on the
-machine can time it. This one has no tables: it works on the bits of four blocks at once
-("bitsliced"), with the S-box as a circuit of ANDs and XORs. That costs some speed (about 85 MB/s on
-one Apple M2 Max core, against ChaCha20-Poly1305's 106 MB/s), far more than a connection needs. There are
-no AES instructions here: zero mode has no run-time CPU detection to choose them with.
+### AES
 
-## Random bytes
+`AesGcm` works in the same way, with a key of 16, 24 or 32 bytes. Its constructor also takes the
+size of the tag, 12 to 16 bytes, as in .NET. Use it if the other program needs AES. If you can
+choose, take `ChaCha20Poly1305`. It is faster here (about 106 MB/s against 85 MB/s on one core of an
+Apple M2 Max), because the library doesn't use the processor's special AES instructions.
 
-<!-- sample: samples/CryptoRandom.cs random-bytes -->
-```csharp
-Span<byte> key = stackalloc byte[32];
-RandomNumberGenerator.Fill(key);
+## Check a signature
+
+A signature proves that a file comes from the owner of a private key. You need the owner's public
+key, which isn't secret. This program checks a file that was signed with RSA:
+
+```csharp no-sample
+byte[] data = File.ReadAllBytes("data.txt");
+byte[] signature = File.ReadAllBytes("data.sig");
+byte[] publicKey = File.ReadAllBytes("public.der");
+
+using RSA rsa = RSA.Create();
+rsa.ImportSubjectPublicKeyInfo(publicKey, out _);
+bool good = rsa.VerifyData(data, signature,
+    HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 ```
 
-These come from the operating system, unlike `Random`'s, which anyone can predict from a few of
-them. `GetInt32(from, to)` picks a number in a range with every value equally likely.
+`good` is `true` for the original file, and `false` if a single byte of it was changed. To try it,
+create the files with OpenSSL:
 
-| Target | Where the bytes come from |
-|---|---|
-| Linux, Android | `getentropy` (the `getrandom` system call) |
-| macOS, iOS | `getentropy` |
-| Windows | `BCryptGenRandom` |
-| WebAssembly | WASI's `random_get` (the browser page uses `crypto.getRandomValues`) |
-| UEFI | the firmware's `EFI_RNG_PROTOCOL`. QEMU's firmware has one with a `virtio-rng` device or a CPU with RDRAND |
-| DOS, microcontrollers, C64 | nothing: `Fill` throws `CryptographicException` |
-
-The last row isn't an oversight: a PC under DOS has nothing a key could safely come from, so it gets
-an error, not bytes that only look random. The hashes, `ChaCha20Poly1305` and `X25519` with keys you
-give still work there.
-
-## Unique identifiers
-
-<!-- sample: samples/CryptoRandom.cs guids -->
-```csharp
-Guid first = Guid.NewGuid();       // 122 random bits
-Guid sorted = Guid.CreateVersion7(); // the time, then 74 random bits
+```bash
+openssl genrsa -out private.pem 2048
+openssl rsa -in private.pem -pubout -outform DER -out public.der
+openssl dgst -sha256 -sign private.pem -out data.sig data.txt
 ```
 
-`Guid.NewGuid` and `Guid.CreateVersion7` take their random bits from the same place as
-`RandomNumberGenerator`, so on the table's last row they throw `CryptographicException` too.
-A version 7 Guid starts with the Unix time in milliseconds, so sorting them puts them in the order
-they were made, to the millisecond; that keeps a database index on them from scattering new rows.
-Parsing (all five of .NET's formats, from strings and UTF-8), formatting, `ToByteArray` and
-comparing work on every target, with .NET's results and messages.
+`ECDsa` does the same for signatures with the curves P-256 and P-384. These signatures exist in two
+formats. .NET's default puts two numbers side by side. Certificates, TLS and OpenSSL use the other
+one: pass `DSASignatureFormat.Rfc3279DerSequence`.
 
-## Agree on a key, then encrypt a connection
+If the public key is in a certificate, get it with `certificate.GetRSAPublicKey()` or
+`GetECDsaPublicKey()`. To find out whether to trust a certificate, see [Check a
+certificate](check-a-certificate.html).
 
-`X25519` lets two programs agree on a secret over an open connection: each sends a public key, and
-both compute the same 32 bytes, which someone who saw only the public keys can't. Combined with
-`EncryptedStream.FromSharedSecret` that is an encrypted connection:
+These classes only *check* signatures. They can't create them.
+
+<a id="agree-on-a-key-then-encrypt-a-connection"></a>
+
+## Encrypt a connection between two programs of yours
+
+For a connection to a public server, use [TLS](use-https.html). If you wrote both programs, and TLS
+isn't possible because neither side can be a TLS server, `X25519` and `EncryptedStream` are an
+alternative. .NET doesn't have these two classes.
+
+First the two programs need a common key. With `X25519`, each one creates a private key and sends
+the public key that belongs to it. Both can then compute the same 32 secret bytes. Somebody who sees
+only the public keys can't:
 
 <!-- sample: samples/Network.cs encrypted-handshake -->
 ```csharp
@@ -189,9 +293,19 @@ static EncryptedStream Encrypt(NetworkStream stream, bool isInitiator)
 }
 ```
 
-`EncryptedStream` is a `Stream`: `Write` sends records of up to 16 KB, each sealed with
-ChaCha20-Poly1305 under its own nonce, and `Read` opens them. A record that was changed, dropped,
-repeated or reordered makes `Read` throw `IOException`:
+**This doesn't tell you who is on the other side.** Somebody between the two programs could do the
+exchange with each of them and read everything. TLS prevents that with certificates. Use this code
+only where nobody can get in between, or put a secret that both programs already know into
+`FromSharedSecret` instead.
+
+`isInitiator` is `true` in one of the programs and `false` in the other. `FromSharedSecret` lets
+each side send 32 random bytes and mixes them into the keys. So each connection has new keys, even
+if the secret stays the same for years. (There is also a constructor that takes the keys directly.
+It doesn't do this, so give it new keys for every connection.)
+
+After that, use the `EncryptedStream` like any [stream](../system/use-streams.html). It cuts the
+data into blocks of up to 16 KB and encrypts each one with its own nonce. If a block was changed,
+lost, repeated or arrived in the wrong order, `Read` throws an `IOException`:
 
 <!-- sample: samples/CryptoErrors.cs record-refused -->
 ```csharp
@@ -201,102 +315,44 @@ changed[30] ^= 0x80;
 Exception? error = ReadAll(changed, keyB, ivB, keyA, ivA);
 ```
 
-`Dispose` (or `Shutdown`) sends a closing record, and `Read` returns 0 only after one comes. A
-connection that ends without it may have been cut short by someone in the middle, so `Read` throws
-then too.
+Dispose the stream at the end, or call `Shutdown`. This sends a last block that says "finished", and
+the other side's `Read` then returns 0. If the connection ends without it, `Read` throws, because
+somebody may have cut off the end of the data.
 
-`FromSharedSecret` has each end send 32 random bytes first and mixes both into the keys. So every
-connection gets new keys, even when the secret is one both programs keep for a long time. The
-constructor that takes keys and IVs directly doesn't, so give it keys that are new for each
-connection, as a TLS handshake's are.
+<a id="what-isnt-here"></a>
 
-What this doesn't do yet is tell you who is at the other end. Anyone can send a public key, so
-someone in the middle could run one exchange with each side. TLS solves that with certificates.
+## What isn't here
 
-## Check a certificate
-
-A certificate says "this public key belongs to www.example.com", signed by a certificate authority.
-The authority's own certificate is signed by another, up to a root that your system (or you) has
-decided to trust. A server sends its certificate and the ones between it and the root; checking it
-means following those signatures up and checking each certificate on the way:
-
-```
-  www.example.com  ── signed by ──▶  intermediate CA  ── signed by ──▶  root CA
-  (sent by the server)              (sent by the server)               (in your trust store)
-   key, names, dates                 is a CA? may sign?                trusted as it is
-```
-
-Load certificates from PEM text (the `-----BEGIN CERTIFICATE-----` form) or DER bytes:
-
-<!-- sample: samples/Certificates.cs read -->
-```csharp
-X509Certificate2 leaf = X509Certificate2.CreateFromPem(LeafPem);
-string subject = leaf.Subject;   // "CN=www.example.test, O=..."
-string issuer = leaf.Issuer;
-DateTime notAfter = leaf.NotAfter;   // local time; ToUniversalTime() for UTC
-```
-
-`MatchesHostname("www.example.com")` tells whether the certificate is for that host: it checks the
-names in the certificate, wildcards (`*.example.com`, one label only) and IP addresses.
-
-`X509Chain` does the rest. Give it the certificates the server sent as `ExtraStore`, and it builds
-the chain and checks it:
-
-<!-- sample: samples/Certificates.cs chain -->
-```csharp
-using X509Chain chain = new X509Chain();
-chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-chain.ChainPolicy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(RootPem));
-chain.ChainPolicy.ExtraStore.Add(inter);   // what the server sent
-// Only for TLS servers:
-chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
-chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-bool trusted = chain.Build(leaf);
-```
-
-`Build` checks that each signature verifies, each certificate is within its dates, each issuer is a
-CA allowed to sign certificates, and each certificate is meant for the purpose asked (a TLS server
-here). When it returns false, `chain.ChainStatus` says why, with .NET's flags: `NotTimeValid`,
-`UntrustedRoot`, `PartialChain` (an intermediate is missing, or didn't sign the certificate) and so on.
-`VerificationFlags` can overlook some of them, such as `IgnoreNotTimeValid` for a test machine
-whose clock is wrong.
-
-Leave `TrustMode` alone to trust the system's roots instead (see [The system's roots](#the-systems-roots)).
-
-| What | Supported |
+| In .NET | Here |
 |---|---|
-| Signatures | RSA PKCS #1 v1.5 (2048 to 8192 bits in practice) and ECDSA P-256, P-384, with SHA-256, 384 or 512 |
-| Not accepted | SHA-1 (refused, as browsers do), RSA-PSS inside certificates, P-521, Ed25519 |
-| Revocation | not checked: set `RevocationMode` to `NoCheck`. Left at .NET's default (`Online`), `Build` reports `RevocationStatusUnknown` and refuses the chain |
-| Name constraints | checked as .NET on Linux checks them (OpenSSL's rules): DNS names, e-mail addresses, URIs, IP addresses and directory names, on every certificate under a CA that has them, the trusted root included. A subtree with a minimum or maximum, or of another kind, is `HasNotSupportedNameConstraint` |
+| `Rfc2898DeriveBytes` (PBKDF2), for storing passwords | not available. `HKDF` isn't a replacement: it is only for secrets that are already random |
+| `SHA1`, `MD5` | not available. For new hashes use `SHA256`. To compare with a published SHA-1 or MD5 value, there is nothing yet |
+| `Aes` with CBC or ECB, `TripleDES` | not available. `AesGcm` and `ChaCha20Poly1305` also notice changes, which CBC alone doesn't |
+| `ECDiffieHellman` | `X25519`. Key agreement with P-256 exists only inside TLS |
+| `RSA.SignData`, `ECDsa.SignData`, `RSA.Encrypt` | not available: `RSA` and `ECDsa` only check signatures |
+| `SHA3_256`, `Kmac`, `MLKem` | not available |
 
-A certificate that is malformed throws `CryptographicException` when you load it:
+If you build your program for .NET (`ZeroTarget=dotnet`, see [Build for
+.NET](../platforms/build-for-dotnet.html)), it uses .NET's own cryptography. Only `X25519` and
+`EncryptedStream` still come from this library.
 
-<!-- sample: samples/CryptoErrors.cs bad-certificate -->
-```csharp
-// Bytes that aren't a certificate throw CryptographicException.
-byte[] garbage = { 0x30, 0x82, 0x01, 0x00, 0x02, 0x01 };
-Exception? error = Catch.Run(() => new X509Certificate2(garbage));
-```
+## How it works
 
-`Build` itself never throws over what is in the certificates it is given, so checking what a server
-sent can't end the program.
+Everything here is ordinary C#, and the same code runs on every target.
 
-`RSA` and `ECDsa` also work on their own, for signatures that aren't in certificates. Import a public
-key (`ImportSubjectPublicKeyInfo`, `ImportParameters`, or `GetRSAPublicKey()` and
-`GetECDsaPublicKey()` on a certificate) and call `VerifyData`. ECDSA signatures come in two formats:
-.NET's default puts r and s side by side, while certificates and TLS use
-`DSASignatureFormat.Rfc3279DerSequence`.
+Its speed never depends on the secret data. This matters because other programs on the same machine
+can sometimes measure how long an operation takes, or which memory it used. AES is usually written
+with tables, and reading them leaves such traces. The code here has no tables. It computes four
+blocks at once with simple bit operations instead, which costs some speed. It doesn't use the
+processor's AES instructions, because a Zero program doesn't check at run time which instructions
+the processor has.
 
-## The system's roots
+## In the zero-csharp repository
 
-With `TrustMode` left alone, `X509Chain` (and so `SslStream`) trusts the system's roots. They are
-read once, the first time a chain needs them, from the first of these that has any:
+This section is for people working on zero-csharp itself, not for SDK projects.
 
-| Where | Roots |
-|---|---|
-| Any target | the PEM file named by `SSL_CERT_FILE` |
-| Windows | its ROOT certificate store (see [Choosing what to trust](use-https.html#choosing-what-to-trust) for a trap) |
-| Linux, macOS | the PEM bundle the system keeps: `/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem` and the like |
-| Android | `/system/etc/security/cacerts`, one file per root |
-| WebAssembly, DOS, UEFI, microcontrollers | none: give the roots yourself with `CustomRootTrust` |
+- `samples/Crypto.cs` checks the code against the standards' own test vectors: FIPS 180-4, RFC 4231,
+  5869, 7748 and 8439, the GCM specification, and the TLS 1.3 handshake recorded in RFC 8448.
+- `samples/CryptoErrors.cs` checks that changed data is refused.
+- `scripts/crypto-fuzz` compares the results with .NET's on random input.
+- QEMU's UEFI firmware has a random source with a `virtio-rng` device, or a CPU with RDRAND.

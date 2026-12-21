@@ -5,21 +5,37 @@ index: 5
 
 # Network and security
 
-If you type `/hello/Ada` into a browser and expect to see `Hello Ada`,
-there are two programs involved. Which one are you writing?
+These pages show how a program answers web requests, talks to other programs over the network, and
+protects its data.
 
-- **The program asking for the greeting.** [Use HttpClient](../libraries/optional-libraries.html#http-and-https)
-  to send a request and read the response.
-- **The program answering.** [Serve an HTTP API](serve-http.html).
-  One route handles different names. Try changing the address to see
-  when the rule stops matching.
+**To fetch a web page or call a web API**, use `HttpClient`. It is described with the other
+packages, in [HTTP and HTTPS](../libraries/optional-libraries.html#http-and-https).
 
-## Work closer to the connection
+## Write a web server
 
-[Use the network](use-the-network.html) sends 100 bytes to an echo server
-and checks the reply. You'll see why one read can return just part of a message.
-[Connect with TLS](use-https.html) walks through a connection and an HTTP
-request written by hand.
+- [Serve an HTTP API](serve-http.html): answer requests with text or JSON. Start here.
+- [Use cookies and middleware](use-cookies-and-middleware.html): remember something about a visitor,
+  and run code around every request.
+- [Sign users in and protect routes](protect-routes.html): let only some users open a page.
+- [Send server-sent events](send-server-sent-events.html): push updates from the server to a
+  browser.
+- [Use WebSockets](use-websockets.html): exchange messages in both directions, as in a chat.
+- [Stream uploads and responses](stream-http-bodies.html): work through large uploads and answers a
+  piece at a time.
+- [Set limits for the HTTP server](configure-the-http-server.html): serve more clients at once,
+  accept larger requests, and see why a request was refused.
 
-[Use cryptography](use-cryptography.html) covers the library's individual
-operations, including checking a signature and obtaining random bytes.
+## Use a protocol of your own
+
+- [Use network sockets](use-the-network.html): send bytes between two programs with TCP or UDP.
+- [Use sockets with async and await](use-async-sockets.html): the same with `async` methods, for a
+  great number of connections.
+- [Handle network errors](handle-network-errors.html): set timeouts, and keep a server running when
+  a connection breaks.
+- [Connect with TLS](use-https.html): encrypt a connection and check who the server is.
+
+## Protect data
+
+- [Use cryptography](use-cryptography.html): compute hashes, create random keys, encrypt data and
+  check signatures.
+- [Check a certificate](check-a-certificate.html): find out whether you can trust one.

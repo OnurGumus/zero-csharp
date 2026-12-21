@@ -5,114 +5,113 @@ index: 3
 
 # Debug a program
 
-A zero-mode program is native code with debug information, so you debug it with a native debugger.
-On macOS and Linux that's LLDB, from VS Code through the CodeLLDB extension or on the command line.
-On Windows, where the linker writes a PDB next to the program, it's Microsoft's debugger, through
-VS Code's C/C++ extension. The C# debugger that comes with VS Code's C# extension can't attach,
-because there is no .NET runtime in the program for it to talk to.
+You can stop a zero program at a line, look at its variables and go on step by step, as you do with a
+.NET program. Only the debugger is a different one. The C# debugger of VS Code talks to the .NET
+runtime, and a zero program has none: it is a native program, like one written in C. So you use a
+debugger for native programs:
 
-This guide covers projects made with the .NET SDK
-([Your first program](../../get-started/install-with-dotnet.html)). The same project can also be built
-as an ordinary .NET program, `dotnet build -p:ZeroTarget=dotnet`, and debugged with .NET's own
-debugger, with C# names and every .NET tool; [Build for .NET](../platforms/build-for-dotnet.html) says how and
-what differs there. A program on a real Pico 2 is debugged over a Debug Probe, so far from a
-checkout of the repository: [Debug on a Pico 2](../platforms/build-for-microcontrollers.html#debug-on-a-pico-2).
+| Your system | Debugger | In VS Code |
+|---|---|---|
+| macOS, Linux | LLDB | the CodeLLDB extension |
+| Windows | Microsoft's debugger | the C/C++ extension |
 
-## Debug builds aren't optimized
+This page shows how to do that in VS Code and on the command line.
 
-`dotnet build` and `dotnet run` build the Debug configuration, and the SDK compiles Debug without
-optimizations (bflat's `-O0`). The debugger then stops on the line you put a breakpoint on, steps one
-line at a time, and shows every local variable. `-c Release` builds an optimized program:
+<a id="when-a-program-stops"></a>
+<a id="log-where-a-caught-exception-came-from"></a>
 
-```bash
-dotnet build                 # bin/Debug/zero03/: unoptimized, for debugging
-dotnet build -c Release      # bin/Release/zero03/: optimized, for speed and size
-```
-
-`ZeroOptimizeFor` chooses for yourself, whatever the configuration: `None`, `Speed` or `Size`. In an
-optimized program the debugger still works, but breakpoints can land on a nearby line, stepping jumps
-around, and some variables show values that are out of date.
-
-A Release build also leaves out the debug information and the symbol table, so a debugger sees no
-names in it; `ZeroStripSymbols` set to `false` keeps them.
-
-An unoptimized program is bigger and slower. `Minimal` is about 57 KB on Linux in Debug and about
-15 KB in Release; the storyteller from `dotnet new zerollama` takes about twice as long. Time and
-measure Release builds.
-
-## Debug builds check more
-
-A Debug build also turns on checks that stop the program at a mistake, instead of letting it read
-freed memory and go on:
-
-- **`Arena.DebugChecks`** on Linux, macOS, Windows, the iOS simulator, Android and .NET: freed
-  memory reads as `0xDD` bytes, and a collection used after its memory was freed, or by two threads
-  at once, stops the program with a message.
-- **`PageProtection.UseAfterFree`** on Linux, macOS, Windows and the iOS simulator (programs, not native
-  libraries): freed pages are taken away, so any later use of them stops the program.
-- **The leak report** on arm64 Linux, macOS, the iOS simulator and Android: when `Main` returns,
-  stderr lists the arenas never destroyed, object scopes never disposed and `NativeMemory` blocks
-  never freed, with where each was made. It comes with SDK 0.22.0.
-
-None of them is in a Release build, nor on the C64, the X16 or the microcontrollers.
-[Catch arena mistakes](../memory/catch-arena-mistakes.html#sdk-defaults)
-covers the presets and project settings. [Find memory leaks](../memory/find-memory-leaks.html)
-explains the reports. Two more checks are for particular problems:
-`Fiber.WatchdogMilliseconds` stops a fiber that keeps the others waiting
-([Run green threads](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting)),
-and in the repository `ZERO_STACK_CHECK=1` finds a program that nearly ran out of stack on the
-small machines ([Other checks](../memory/catch-arena-mistakes.html#other-checks)).
-Some mistakes the build finds before the program runs at all:
-[Let the build check your code](check-at-build-time.html).
+If your program has already stopped with a line such as `at +0x1487c +0x14b60`, you don't need a
+debugger to find the place:
+[Find where a program stopped](find-where-a-program-stopped.html).
 
 ## In VS Code
 
-Projects made by `dotnet new zero` (C#, or F# with `-lang F#`), `zerollama`, `zerosdl` and
-`zerogpu` come with a `.vscode` folder that sets everything up:
+A project made with `dotnet new zero` already has all the settings, in its `.vscode` folder. For
+macOS and Linux:
+
+1. Open the project's folder in VS Code, the one with the `.csproj` or `.fsproj` file. VS Code only
+   finds the settings if you open this folder and not the one above it.
+2. VS Code offers to install the extension CodeLLDB (`vadimcn.vscode-lldb`). Accept. The first time it
+   starts, it downloads its own copy of LLDB.
+3. Click in the margin to the left of a line in your program. A red dot appears: a *breakpoint*, a
+   place where the program will stop.
+4. Press F5. VS Code builds the program and starts it in the terminal at the bottom, where you can
+   also type its input. At the breakpoint the program stops, and the variables appear on the left.
+
+On Windows:
+
+1. Open the project's folder in the same way.
+2. Install the C/C++ extension (`ms-vscode.cpptools`).
+3. In the Run and Debug view, choose `Debug <project> (Windows)`.
+4. Set a breakpoint and press F5.
+
+CodeLLDB also runs on Windows, and stops on the right line, but it shows no variables there. The
+compiler's debug information for Windows lacks a detail that LLDB needs. Microsoft's debugger doesn't
+need it.
+
+### Pass arguments to the program
+
+Add them to `"args"` in `.vscode/launch.json`:
+
+```json
+"args": ["orders.txt", "--verbose"],
+```
+
+### Add the settings to an existing project
+
+Make a new project with `dotnet new zero`, copy its `.vscode` folder into yours, and change the name
+of the program in `launch.json`. The folder also comes with the templates `zerollama`, `zerosdl` and
+`zerogpu`. It contains:
 
 | File | What it does |
 |---|---|
-| `launch.json` | builds the project, then starts `bin/Debug/zero03/<project>` in the integrated terminal, so the program can read what you type: under CodeLLDB, or under Microsoft's debugger in the configuration named `(Windows)` |
-| `tasks.json` | the `build` task (`dotnet build`), also the default build task (⇧⌘B or Ctrl+Shift+B) |
-| `settings.json` | `debug.allowBreakpointsEverywhere`, which lets you set breakpoints in `.cs` files without the C# debugger |
-| `extensions.json` | recommends CodeLLDB, so VS Code offers to install it |
-| `zero_lldb.py` | shows `string`, `Span<char>` and `ReadOnlySpan<char>` as text in LLDB (see below) |
-| `zero.natvis` | the same for Microsoft's debugger, on Windows |
+| `launch.json` | says how to start the program: one entry for CodeLLDB, and one for Windows |
+| `tasks.json` | runs `dotnet build` before each start, and when you press Ctrl+Shift+B (⇧⌘B on a Mac) |
+| `settings.json` | allows breakpoints in `.cs` files without the C# debugger |
+| `extensions.json` | makes VS Code offer to install CodeLLDB |
+| `zero_lldb.py`, `zero.natvis` | show strings and spans as text, in LLDB and in Microsoft's debugger |
 
-To debug on macOS or Linux:
+### When it doesn't start
 
-1. Open the project's folder in VS Code (the folder with the `.csproj`, so VS Code finds `.vscode`).
-2. Install CodeLLDB (`vadimcn.vscode-lldb`) when VS Code offers it. The first time it starts, it
-   downloads its own LLDB.
-3. Click in the margin next to a line of `Program.cs` to set a breakpoint, and press F5.
-
-If VS Code says `Configured debug type 'lldb' is not supported`, CodeLLDB isn't installed yet. If it
-says to restart before reinstalling CodeLLDB, quit VS Code completely and open it again.
-
-On Windows, install the C/C++ extension (`ms-vscode.cpptools`) instead, choose `Debug <project>
-(Windows)` in the Run and Debug view, and press F5. CodeLLDB on Windows stops on the right line but
-shows no variables: the PDB's functions lack a type record that LLDB needs to read their locals, and
-Microsoft's debugger doesn't.
-
-For a project made before these files existed, copy the `.vscode` folder from a new
-`dotnet new zero` project and change the program's name in `launch.json`. To pass arguments to the
-program, add them to `"args"` in `launch.json`.
+- `Configured debug type 'lldb' is not supported` means that CodeLLDB isn't installed yet.
+- If VS Code asks you to restart before you install CodeLLDB again, quit it completely and open it
+  again.
 
 ## On the command line
 
-The same works with LLDB directly. A breakpoint by file and line, standard input from a file, and the
-locals when it stops:
+LLDB also works in a terminal. This example uses the program that `dotnet new zero` makes. It asks for
+a name and prints a greeting. Put the input in a file, build the program, and start LLDB with it:
 
 ```bash
+echo Ann > input.txt
+dotnet build
 lldb bin/Debug/zero03/Hello
+```
+
+Then type these commands. `(lldb)` is the prompt:
+
+```text
 (lldb) command script import .vscode/zero_lldb.py
 (lldb) b Program.cs:17
 (lldb) process launch -i input.txt
 (lldb) frame variable
+(lldb) bt
 ```
 
-On Windows, `cdb` from the Windows SDK's Debugging Tools reads the PDB. `.nvload` loads the natvis
-file, `bp` with a file and line in backquotes sets the breakpoint, and `dv` lists the locals:
+The first one makes strings readable. `b` sets a breakpoint at line 17. `process launch` starts the
+program with its input from the file. When it stops, `frame variable` shows the variables, among them:
+
+```text
+(S_P_CoreLib_System_Span_1<Char>) buffer = "Ann" + 61 \0 length=64
+(int) length = 3
+(S_P_CoreLib_System_ReadOnlySpan_1<Char>) name = "Ann" length=3
+```
+
+`bt` shows which methods are running. `n` goes to the next line, `c` goes on to the next breakpoint,
+and `q` quits.
+
+On Windows, use `cdb` from the Debugging Tools of the Windows SDK. `bp` sets the breakpoint, `g` starts
+the program, and `dv` shows the variables:
 
 ```text
 cdb -lines bin\Debug\zero03\Hello.exe
@@ -122,135 +121,130 @@ cdb -lines bin\Debug\zero03\Hello.exe
 0:000> dv
 ```
 
-## Strings and spans
+<a id="strings-and-spans"></a>
 
-LLDB doesn't know C#'s types, so a span of characters would show as a pointer and a length.
-`zero_lldb.py` teaches it to show the text instead:
+## Read what the debugger shows
 
-```text
-(S_P_CoreLib_System_ReadOnlySpan_1<Char>) name = "Ann" length=3
-(S_P_CoreLib_System_Span_1<Char>) buffer = "Ann" + 61 \0 length=64
-(String &) greeting = 0x000000010000c788 "Hello, world"
+**Types and methods have longer names.** The debugger shows the names the compiler uses. They contain
+the library and the namespace: `S_P_CoreLib_System_Span_1<Char>` is `Span<char>`. `Main` is
+`Hello_Program___Main__` on Linux and `_zero_native_osx_arm64_Program___Main__` on macOS. So to stop
+in a method, set the breakpoint by file and line.
+
+**Text in a string or a span is shown as text.** This is the work of `zero_lldb.py` and `zero.natvis`.
+A span that isn't filled shows the unused places as a count: `"Ann" + 61 \0` means three letters and 61
+zero characters. Text longer than 1024 characters is cut off with `...`. You can still open a variable
+to see its fields.
+
+**Other spans are shown as two fields:** the address of the first element, and the length.
+
+## Debug and Release builds
+
+`dotnet build` and `dotnet run` make a *Debug* build. `-c Release` makes a *Release* build:
+
+```bash
+dotnet build                 # bin/Debug/zero03/
+dotnet build -c Release      # bin/Release/zero03/
 ```
 
-Characters past the end of the text in a buffer show as a count of `\0`s, quotes and control
-characters are escaped, and text over 1024 characters is cut off with `...`. Expanding a variable
-still shows its fields. Spans of other element types show as LLDB shows any struct: a pointer to
-the first element and a length.
+| | Debug | Release |
+|---|---|---|
+| Speed and size | slower and larger | optimized |
+| In a debugger | stops on the exact line, shows every variable | no names at all |
+| [Checks for memory mistakes](#debug-builds-check-more) | on, on most systems | off |
 
-On Windows, `zero.natvis` does the same for Microsoft's debugger, showing a span as its text and
-length (`"Ann" length=3`) and a string as its text.
+Use Debug builds to find mistakes, and Release builds to measure time and size. The difference is
+large: the program from `dotnet new zerollama` takes about twice as long in Debug, and the
+repository's smallest sample is about 57 KB on Linux in Debug and about 15 KB in Release.
 
-## When a program stops
+Memory can differ too. In a Debug build, comparing two record structs with `==` makes an object each
+time, and in a Release build it doesn't. So if you count allocations, for example with
+`GC.GetTotalAllocatedBytes`, do it in Release.
 
-A program that stops on a mistake prints why on stderr: an exception nothing caught, an index out of
-range, a guard in the library. Without a debugger attached, that message is often all there is, so
-on Linux, macOS, Windows, iOS and Android a Debug build also prints where it was, one line under the
-message:
+Two settings in the project file change this:
 
-```text
-Unhandled exception: the queue is empty
-at +0x1487c +0x14b60 +0x2a0c +0x2002c
+- `ZeroStripSymbols` set to `false` keeps the names in a Release build, so that you can debug it. In an
+  optimized program, a breakpoint may stop at a nearby line, steps jump back and forth, and some
+  variables show old values.
+- `ZeroOptimizeFor` set to `None`, `Speed` or `Size` chooses the optimization yourself, for both kinds
+  of build.
+
+<a id="debug-builds-check-more"></a>
+
+### Debug builds check more
+
+A Debug build also stops the program when it makes certain memory mistakes. Without these checks, the
+program would read memory that was already freed and go on with wrong values.
+
+| Check | What it finds | Where it is on |
+|---|---|---|
+| `Arena.DebugChecks` | a collection used after its memory was freed, or by two threads at once. Freed memory is filled with the byte `0xDD`. | Linux, macOS, Windows, the iOS simulator, Android, .NET |
+| `PageProtection.UseAfterFree` | any use of freed arena memory | Linux, macOS, Windows, the iOS simulator; not in native libraries |
+| the leak report | arenas, object scopes and `NativeMemory` that were never freed. It is printed when `Main` returns. Needs SDK 0.22.0. | Linux, macOS, the iOS simulator and Android, on arm64 |
+
+None of them is on in a Release build, or on WebAssembly, DOS, UEFI, the C64, the X16 and the
+microcontrollers.
+[Catch arena mistakes](../memory/catch-arena-mistakes.html#sdk-defaults) explains the first two and
+their settings, and [Find memory leaks](../memory/find-memory-leaks.html) the last one. The build
+itself finds some mistakes even earlier: [Let the build check your code](check-at-build-time.html).
+
+If a program with [fibers](../../concepts/glossary.html#fiber) seems to hang, one fiber may be keeping
+the others waiting. `Fiber.WatchdogMilliseconds` finds it
+([how](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting)).
+
+## Use .NET's debugger instead
+
+You can build the same project as an ordinary .NET program and debug it with the tools you know, with
+the C# names of everything:
+
+```bash
+dotnet build -p:ZeroTarget=dotnet
 ```
 
-Each number is a call the program was in, innermost first: a return address, as an offset from the
-start of the program, so it is the same however the system placed the program in memory. The first
-ones are inside the code that stopped the program (`FailFast` and the helpers that call it). The
-program has no names to print: with them it would be twice the size.
+This is useful for mistakes in the logic of the program. It doesn't help with memory mistakes, because
+.NET's garbage collector manages the objects there.
+[Build for .NET](../platforms/build-for-dotnet.html) says how to do it and what else differs.
 
-The names are in the linker's map, which the build writes next to the program whenever the trace is
-on (`bin/Debug/zero03/<project>.map`). `dotnet run` reads it: it runs the program as it is, and when
-the program stops with a trace, it prints the methods under it:
-
-```text
-Unhandled exception: the queue is empty
-at +0x1487c +0x14b60 +0x2a0c +0x2002c
-   at Queues_Program__Take +0x24
-   at Queues_Program__Main +0x58
-```
-
-The frames of `FailFast` and the helpers that call it are left out. For a trace you saved, from a run
-without `dotnet run` or from someone else's machine, give the file to the `ZeroNameTrace` target:
-
-```sh
-dotnet build -t:ZeroNameTrace -p:ZeroTrace=crash.txt
-```
-
-It needs the map of the very build that printed the trace: same code, same configuration, same
-target (`-p:ZeroTarget=...` for another one). Keep the map with a program you hand out. On iOS and
-Android, `dotnet run` prints only the line, so name it with `ZeroNameTrace`. In this repository,
-`run.sh` does the same for the samples, with the maps `build.sh` keeps.
-
-`dotnet run` names only the trace of the program it started: a program that one starts, or a native
-library it loads, prints its own line, left as offsets, since the map isn't theirs. On Linux, Android
-and Windows, an output folder whose path below the project has a space gets no map (the linker can't
-be given such a path): the trace keeps its offsets.
-
-Methods the compiler inlined don't have a line of their own: they show as the method they were inlined
-into. On Windows, generic methods whose code came out the same for two types are one function, under
-one of the two names.
-
-The trace costs about 1.4 KB of a Linux program and 600 bytes of a macOS one, so Release builds leave
-it out unless you ask for it: `StackTraceSupport` set to `true`, as in .NET (`false` leaves it out of
-Debug builds too). With it on, a Release build writes its map as well. `ZeroTraceNames` set to `false`
-has `dotnet run` start the program directly, without naming its trace. It isn't printed on
-WebAssembly, DOS, UEFI or the microcontrollers. The Commodore 64 prints its own (`at $0DE4 $1DD9`),
-which the repository's `c64/run.sh` names.
-
-### Log where a caught exception came from
-
-A program that [recovers from an error](recover-from-errors.html) and goes on has no crash trace to
-look at. With tracing on, `Exception.StackTrace` records where a caught exception was last thrown,
-on Linux, macOS, Windows, iOS and Android, as the same line of offsets. Log it along with the
-message:
-
-```text
-at +0x1487c +0x14b60 +0x2a0c +0x2002c
-```
-
-`ZeroNameTrace` names it from the saved log, as above. The trace holds at most 32 return addresses,
-innermost first, including the throw helpers. Each throw records its own, as .NET's `throw error;`
-does: throwing an exception again, from somewhere else, replaces its trace. (C#'s `throw;`, which
-keeps it on .NET, needs a running catch block, and zero mode has none.) The one exception every
-out-of-memory throw shares keeps its first trace, as other threads can throw it at the same time.
-Before a throw, with tracing off, or on a target without a walker, `StackTrace` is null.
-
-The trace's buffer is allocated with the exception, in its arena or on the heap, not in the throw's
-scratch memory. Capturing makes no managed or arena allocation and leaves `errno` (Windows: the last
-error) as it was. Each read of `StackTrace` makes a string in the current object allocator. Where
-tracing is on, every exception is 264 bytes bigger (on 64-bit targets), every `new` of an object at
-least an exception's size checks whether it is one, and each throw walks the stack, some
-microseconds on Linux.
+<a id="find-where-the-time-goes"></a>
 
 ## Find where the time goes
 
-A zero-mode program is a native program, so the system's own profilers read it as they read a C
-program: `perf` on Linux (`perf record ./MyApp`, then `perf report`), Instruments' Time Profiler on
-macOS (`xcrun xctrace record --template 'Time Profiler' --launch -- ./MyApp`), and Windows'
-Performance Recorder or Visual Studio's CPU profiler. Profile a Release build, since a Debug one
-isn't optimized, and keep its names with `ZeroStripSymbols` set to `false`; the functions then show
-with the compiler names described below.
+A *profiler* shows which methods a program spends its time in. A zero program works with the ones of
+the system. Build it in Release, because a Debug build isn't optimized, and keep the names:
 
-.NET's own tools, `dotnet-trace`, `dotnet-counters` and Visual Studio's .NET profilers, need .NET's
-runtime: use them on the same project built with `-p:ZeroTarget=dotnet`
-([Build for .NET](../platforms/build-for-dotnet.html)), where the garbage collector, not arenas,
-manages the objects. For where the memory goes, rather than the time, `ZeroAllocationReport` lists
-the places that allocate the most and never free it
+```bash
+dotnet build -c Release -p:ZeroStripSymbols=false
+```
+
+| System | Profiler |
+|---|---|
+| Linux | `perf record ./MyApp`, then `perf report` |
+| macOS | `xcrun xctrace record --template 'Time Profiler' --launch -- ./MyApp`, which opens in Instruments |
+| Windows | Windows Performance Recorder, or the CPU profiler of Visual Studio |
+
+`dotnet-trace`, `dotnet-counters` and the .NET profilers of Visual Studio need the .NET runtime. Use
+them on a build made with `-p:ZeroTarget=dotnet`.
+
+To see where the *memory* goes, set `ZeroAllocationReport`. It lists the places that make the most
+objects that are never freed
 ([Find where scopes belong](../memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap)).
 
-## What to expect
+## Details for macOS and for hardware
 
-- **Names are compiler names.** In the call stack, `Main` is `Hello_Program___Main__` on Linux and
-  `_zero_native_osx_arm64_Program___Main__` on macOS, and types carry their namespace:
-  `S_P_CoreLib_System_Span_1<Char>` is `Span<char>`. To break in a function, use its file and line
-  rather than its C# name.
-- **On macOS, the debug information stays in `obj/`.** The program refers to the object file the
-  build left in `obj/Debug/zero03/`, and LLDB reads the information from there. Keep `obj/` while you
-  debug, or run `dsymutil bin/Debug/zero03/<project>` to collect it into a `.dSYM` next to the
-  program. (Apple's `dwarfdump` reports that object file as malformed; LLDB reads it correctly.)
-- **A `[DllImport]` of a library that isn't linked fails differently.** Both builds fail, but in
-  Debug bflat stops with `Expected type 'Internal.Runtime.CompilerHelpers.InteropHelpers' not found`
-  instead of naming the function. Either way, add the library to `ZeroDllImports`.
-- **A Debug build can allocate where a Release build doesn't.** Comparing two record structs with
-  `==` boxes them in unoptimized code: an allocation per comparison, which in zero mode is never
-  freed unless it's in an arena. Check allocation counts (`GC.GetTotalAllocatedBytes`) in Release.
+- **Keep the `obj/` folder on macOS.** The program there only refers to its debug information, which
+  stays in `obj/Debug/zero03/`. If you delete that folder, the debugger shows no lines. To collect the
+  information in one place next to the program, run `dsymutil bin/Debug/zero03/<project>`. (Apple's
+  `dwarfdump` calls that file malformed, but LLDB reads it correctly.)
+- **A program on a real Pico 2** is debugged through a Debug Probe, a small device between the computer
+  and the board. So far this needs a copy of the zero-csharp repository
+  ([Debug on a Pico 2](../platforms/build-for-microcontrollers.html#debug-on-a-pico-2)).
+- **A C function whose library isn't linked** gives a confusing error in a Debug build:
+  `Expected type 'Internal.Runtime.CompilerHelpers.InteropHelpers' not found`. A Release build names
+  the function instead. In both cases, add the library to `ZeroDllImports`
+  ([SDK properties](../../concepts/sdk-properties.html)).
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+`ZERO_STACK_CHECK=1` finds a program that nearly ran out of stack on the small machines
+([Other checks](../memory/catch-arena-mistakes.html#other-checks)).

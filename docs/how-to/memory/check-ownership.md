@@ -1,28 +1,29 @@
 ---
 title: Check ownership and borrowing
-index: 10
+index: 107
 ---
 
 # Check ownership and borrowing
 
-Two customers place orders before the cook looks at the screen. The first
-orders soup and bread. The second orders tea. At the end of the shift,
-the till reports **one dish served**. Where did the other two go?
+One part of a program puts a list into a queue. Another part takes it out later and finds it empty, because the first
+part went on using the list and cleared it. This mistake is easy to make in any .NET program, because both parts
+hold a reference to the same list. No compiler error and no exception tells you about it.
 
+In this guide you first make the mistake on purpose, in a small program. Then you add **ownership attributes** to
+three functions. They say who may use a list after it was passed on. A tool called DotNetProve reads them and finds
+the mistake without running the program.
+
+<a id="run-the-till"></a>
 <a id="spot-the-two-mistakes"></a>
-<a id="give-the-next-customer-a-fresh-list"></a>
 
-## Run the till
+## A program that works
 
-Start with a working till, then reproduce the bug by changing one line.
-In a [Zero SDK project](../../get-started/install-with-dotnet.html)
-named `Tickets` (SDK 0.27.0 or later), replace `Program.cs` or
-`Program.fs` with this program and run `dotnet run`.
+The program is for a café. At the **till**, orders are taken and put into a queue. The **cook** takes them out of the
+queue, prints each one, and counts the dishes. An order is a list of dish names.
 
-The till fills a queue with two orders. The cook takes the oldest ticket
-first, adds its dish count to the total and prints the names. Each
-ticket is a list of strings (`List<string>` in C# or `ResizeArray<string>`
-in F#). We'll come back to the words in square brackets.
+In a [Zero project](../../get-started/install-with-dotnet.html) named `Tickets`, with SDK 0.27.0 or later, replace
+`Program.cs` or `Program.fs` with this program. You can ignore the words in square brackets for now. They don't change
+what the program does:
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Tickets.cs file -->
 ```csharp
@@ -101,21 +102,34 @@ while kitchen.Count > 0 do
 printfn "Dishes served: %d" total
 ```
 
+Run it with `dotnet run`:
+
 ```text
 Ticket [Soup, Bread]
 Ticket [Tea]
 Dishes served: 3
 ```
 
-## Where did the soup go?
+<a id="where-did-the-soup-go"></a>
 
-Suppose the till clears the current order to get ready for the next
-customer. Make one edit and run `dotnet run` again.
+## Make the mistake
 
-| Language | Find this line | Insert directly below it |
-|---|---|---|
-| C# | `Send(kitchen, first);` | `first.Clear();` |
-| F# | `send kitchen first` | `first.Clear()` |
+Suppose someone wants to use the list again for the next customer, and clears it after sending it. In `TakeOrders`
+(`takeOrders` in F#), add one line after the first order was sent:
+
+```csharp no-sample
+Send(kitchen, first);
+first.Clear();         // new
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="one line added to the program above"
+send kitchen first
+first.Clear()          // new
+```
+
+Run the program again:
 
 ```text
 Ticket []
@@ -123,133 +137,73 @@ Ticket [Tea]
 Dishes served: 1
 ```
 
-There are still **two tickets**. `Enqueue` stored a reference to the
-first list. Both the till and the kitchen can reach that same list.
+There are still two tickets, but the first one is empty. `Enqueue` didn't copy the list. It put a reference into the
+queue, so the till and the queue both refer to the same list. When the till clears it, the cook finds nothing in it:
 
 ```text
-After Send                           After first.Clear()
+after Send                           after first.Clear()
 
 first ---------+                     first ---------+
                +--> [Soup, Bread]                   +--> []
-queue front ---+                     queue front ---+
+queue ---------+                     queue ---------+
 ```
 
-The cook reads the first list only after the till has cleared it.
-The running total goes from 0 to 0 to 1. This can happen on .NET too,
-even with a single thread.
+<a id="give-the-next-customer-a-fresh-list"></a>
 
-Remove the `Clear` call. The next customer already gets a fresh list
-named `second`. The first ticket now keeps its contents until the cook
-reads them. The total goes from 0 to 2 to 3.
+The fix is simple: **remove the line again.** The next customer gets a new list anyway, `second`. But the program did
+build and run without any complaint. How can we make sure that nobody adds such a line in a year?
 
-## Make the rule checkable
+<a id="make-the-rule-checkable"></a>
 
-How can we catch that one-line change before anyone runs the till?
-The attributes in the program tell [DotNetProve](../../concepts/glossary.html#dotnetprove)
-which uses of a reference are allowed. Look at what the caller does
-after each call.
+## Say who may use the list
 
-| Argument | What the helper may do | What the caller does next |
+When you pass an object to a method, one of two things is meant. Either the method only uses the object for a moment
+and you go on using it. Or the method keeps the object, and you should leave it alone from then on. C# and F# have no
+way to say which. The ownership attributes do:
+
+| Attribute on a parameter | What the method may do | What the caller may do afterwards |
 |---|---|---|
-| `kitchen` in `Send` | `BorrowedMut` gives the helper exclusive access to add a ticket during the call. | The till can send the tea order through the same queue. |
-| `first` in `Send` | `Owned` transfers the list to the helper, which puts it in the queue. | The till must leave that list alone. Even `first.Clear()` is a use after the move. |
-| `ticket` in `CountItems` | `Borrowed` lets the helper read the list during the call. | The cook can still print the dishes. Clearing the list inside the helper would break the borrow. |
+| `[Borrowed]` | read the object during the call | everything, as before |
+| `[BorrowedMut]` | read and change it during the call, while nobody else uses it | everything, as before |
+| `[Owned]` | keep it | nothing. The object now belongs to someone else. |
 
-A **move** changes who may use a value. It doesn't copy the dishes.
-Saving another reference named `onScreen` before the call and clearing
-`onScreen` afterwards has the same effect. The two names refer to the
-same object. The checker follows both names.
+To "own" an object means to be the only one who may use it, and to decide what happens to it. When you pass it to an
+`[Owned]` parameter, you give that right away. This is called a **move**. Nothing is copied, and the object stays where
+it is in memory. Only the right to use it changes hands.
+
+Now look at the program again:
+
+- `CountItems` only reads the list, so its parameter is `[Borrowed]`. The caller prints the same list afterwards.
+- `Send` changes the queue, so `kitchen` is `[BorrowedMut]`. The caller can send another order with it.
+- `Send` puts the order into the queue, where it stays. So `order` is `[Owned]`, and the caller must not touch the list
+  again. `first.Clear()` breaks that rule.
+
+It makes no difference which variable you use. If you write `var onScreen = first;` before the call, and clear
+`onScreen` after it, you still use the list that you gave away. The tool notices that too.
 
 <div class="lang-text" data-lang="fsharp">
 
-The F# helpers use `MethodImplOptions.NoInlining` so their calls and
-ownership attributes remain visible to the checker.
+The F# functions also have `[<MethodImpl(MethodImplOptions.NoInlining)>]`. Without it, the F# compiler may copy the
+body of a small function to the place where it is called. The call would be gone, and the attributes with it, so there
+would be nothing to check.
 
 </div>
 
-The attributes leave the running program unchanged. That's why the
-broken program still built. [Run the ownership checks](#run-the-checks)
-with the extra line in place. DotNetProve reports **possible use after
-move** in `TakeOrders` (`takeOrders` in F#). Remove the line and check
-again. The ownership check passes. Running the program separately
-confirms the dishes and the total.
-
-<a id="follow-one-buffer-through-a-scope"></a>
-<a id="keep-the-count-for-the-evening-report"></a>
-<a id="keep-the-storage-alive"></a>
-<a id="what-if-the-cook-still-needs-the-whole-order"></a>
-
-## When can we free the orders?
-
-The till stops using the first ticket at `Send`. **The cook hasn't
-even seen it yet.** Closing a temporary scope around each send would
-reclaim the list while the queue still needs it. Ownership tells us
-who may use the list. Its lifetime must cover the last use.
-
-```text
-Till                       Kitchen                      Report
-Send soup and bread -----> read and print first  ----+
-Send tea ----------------> read and print second ----+--> 3 dishes
-                           last use of the lists          only an integer
-```
-
-The example runs once and exits. The ordinary heap is enough. If the
-till runs all week, choose storage based on how long the cook needs
-the tickets.
-
-- **Serve an order immediately.** If only the number leaves the call,
-  start with [`Temporary.Open()`](temporary-scopes.html#count-one-order).
-  Count the dishes inside the scope. [Try returning the list](temporary-scopes.html#try-a-mistake)
-  and the native SDK reports `ZERO035` before the program runs.
-- **Queue orders for later, as in this program.** Keep the queue and
-  all its tickets alive through the last print. The current temporary
-  checker can't verify these queue operations. If the kitchen drains
-  the queue by closing time, an [explicit arena for the shift](run-dotnet-code-in-an-arena.html)
-  gives you a point to release everything together. Save the integer
-  total for the evening report.
-- **Leave an order waiting overnight.** A shift would end too early.
-  [Copy the outstanding order](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout)
-  into storage that lasts until pickup. Moving a reference to a new
-  queue leaves the list in its original storage.
-
-<a id="hand-a-buffer-to-a-queue"></a>
-<a id="find-a-use-after-a-move"></a>
-
-## Choose the contract
-
-| What the method needs | What to mark |
-|---|---|
-| Take a reference and keep it | `[Owned]` on the parameter. It assumes exclusive ownership on entry. |
-| Give ownership to the caller | `[return: Owned]` on the method. |
-| Read without taking ownership | `[Borrowed]` on the parameter. A write through this reference is an error. |
-| Write without taking ownership | `[BorrowedMut]` on the parameter. Access is exclusive while the borrow is in use. |
-| Return a view into an input | `[return: BorrowedFrom(nameof(data))]` for a shared view or `[return: BorrowedMutFrom(nameof(data))]` for an exclusive one. Name every possible source. |
-| Check a caller whose signature has no markers | `[CheckOwnership]` on the method. Mark each caller you want checked. |
-| Check a scope for references that outlive it | The native SDK checks `Temporary.Open()` automatically. For a separate DotNetProve lifetime check, mark the method with `[NoEscape]`. |
-
-In F#, use the same names inside `[<...>]`, for example
-`[<return: BorrowedFrom("data")>]`. Keep `MethodImplOptions.NoInlining` on functions with
-ownership contracts, including helpers in other assemblies.
-
-For a queue of independent orders, `[OwnedElements]` promises that no two
-entries share mutable objects. It lets a helper return a removed entry with
-`[return: Owned]`. See the
-[ownership attributes](../../reference/ownership.html) for the full set.
-
+<a id="run-the-checks"></a>
 <a id="check-your-own-library"></a>
 
-## Run the checks
+## Check it with DotNetProve
 
-The example uses the ownership attributes in the Zero SDK. To check
-them separately, install DotNetProve with the .NET SDK. The commands
-below use Bash and DotNetProve 0.1.11.
+The attributes alone do nothing. The normal build doesn't check them. [DotNetProve](../../concepts/glossary.html#dotnetprove)
+does. It is a separate tool that reads the built program and tries to prove that every method keeps to its attributes.
+Install it once:
 
 ```bash
 dotnet tool install --global DotNetProve --version 0.1.11
 ```
 
-In the `Tickets` project directory, build the program and ask the SDK
-where it found Zero's libraries. Pass those same files to the prover.
+Then run these commands in the folder of the project. The first ones build the program and ask the SDK where Zero's
+libraries are, because DotNetProve needs to read them too. (The commands are for Bash, on Linux, macOS or WSL.)
 
 ```bash
 prover="$HOME/.dotnet/tools/dotnet-prove"
@@ -274,28 +228,109 @@ ref=$(dotnet build Tickets.fsproj -c Release -t:Build \
     --ref "$ref/Thoth.Json.dll" --widths 32,64
 ```
 
-Look for `CountItems`, `Send` and `TakeOrders` at both 32 and 64 bits
-(the F# names start with lowercase letters). Each helper has at least
-one marked parameter, so DotNetProve checks it. The output loop has no
-ownership marker and isn't checked. To check a caller with no marked
-parameters, add `[CheckOwnership]` or `[<CheckOwnership>]`.
+`--widths 32,64` checks the program for 32-bit and for 64-bit machines. With the line `first.Clear()` in the program,
+you get this (in F#, the names begin with a small letter, and the numbers can differ):
 
-| Change in the till | Expected verdict |
+```text
+ok   CountItems (nint 32): proved [76 ms]
+ok   CountItems (nint 64): proved [76 ms]
+ok   Send (nint 32): proved [76 ms]
+ok   Send (nint 64): proved [76 ms]
+FAIL TakeOrders (nint 32): [Ownership] possible use after move at Program::TakeOrders IL_0023 [5 ms]
+FAIL TakeOrders (nint 64): [Ownership] possible use after move at Program::TakeOrders IL_0023 [5 ms]
+```
+
+**Possible use after move** means that `TakeOrders` uses the list after giving it away. Remove the line and run the
+commands again:
+
+```text
+ok   CountItems (nint 32): proved [69 ms]
+ok   CountItems (nint 64): proved [69 ms]
+ok   Send (nint 32): proved [69 ms]
+ok   Send (nint 64): proved [69 ms]
+ok   TakeOrders (nint 32): proved [2 ms]
+ok   TakeOrders (nint 64): proved [2 ms]
+```
+
+If one check fails, the command ends with exit code 1, so you can use it in a build script.
+
+### What is checked, and what isn't
+
+- **Only methods with an ownership attribute** on a parameter or on the result are checked. `Main` has none, so nothing
+  is said about its loop. To check such a method, put `[CheckOwnership]` on it.
+- **Each method is checked on its own.** For `Send`, the tool assumes that the caller really owned the list. That is
+  checked where `Send` is called, if that method is checked too.
+- **Only ownership is checked.** The proof doesn't say that the total is right, that no index is out of range, or that two
+  threads don't use the list at once.
+- **A method that is missing, skipped or timed out isn't proved.** Look for its name in the output.
+
+<a id="choose-the-contract"></a>
+<a id="hand-a-buffer-to-a-queue"></a>
+<a id="find-a-use-after-a-move"></a>
+
+## All the attributes
+
+| What the method does | Attribute |
 |---|---|
-| Check the program as printed | All three helpers are proved at both widths. |
-| Add `first.Clear()` just after the first send | The helper that takes orders reports `possible use after move`. |
-| Remove that line | All three helpers are proved again. |
+| Takes an object and keeps it | `[Owned]` on the parameter |
+| Returns an object that then belongs to the caller | `[return: Owned]` on the method |
+| Only reads an object | `[Borrowed]` on the parameter. Changing the object is reported. |
+| Changes an object, but doesn't keep it | `[BorrowedMut]` on the parameter |
+| Returns a view of a part of its input, such as a span | `[return: BorrowedFrom(nameof(data))]`, or `[return: BorrowedMutFrom(nameof(data))]` if the caller may write through it. Name every parameter that the view may come from. |
+| Has no such parameter, but should be checked | `[CheckOwnership]` on the method |
+| Holds objects in a queue or stack that share nothing with each other | `[OwnedElements]` on the queue. A method may then take an object out and return it with `[return: Owned]`. |
+| Makes objects that must not leave it | `[NoEscape]` on the method. This checks how long objects live, and not who uses them. |
 
-A missing, skipped or timed-out check leaves the question open. A proof
-assumes the stated ownership on entry. It doesn't establish the running
-total, bounds, exception behavior or synchronization.
+In F#, write the same names in `[<...>]`, for example `[<return: BorrowedFrom("data")>]`, and keep
+`MethodImplOptions.NoInlining` on each function that has them, in other libraries as well. The
+[ownership reference](../../reference/ownership.html) describes each attribute.
+
+<a id="when-can-we-free-the-orders"></a>
+<a id="follow-one-buffer-through-a-scope"></a>
+<a id="keep-the-count-for-the-evening-report"></a>
+<a id="keep-the-storage-alive"></a>
+<a id="what-if-the-cook-still-needs-the-whole-order"></a>
+
+## How long must the list stay in memory?
+
+Ownership says who may use a list. It doesn't say when the memory of the list is freed. In a native Zero program,
+nothing frees the lists of this program before it ends. For a program that runs once, that is fine.
+
+If the café's program runs all week, you want to free them. Then ask when each list is used for the last time. It isn't
+when the till sends the order, because the cook hasn't read it yet:
+
+```text
+till                 cook                          afterwards
+send soup, bread --> print and count, last use --> only the number 2 is needed
+send tea ----------> print and count, last use --> only the number 1 is needed
+```
+
+What to do depends on how long the order waits:
+
+- **The cook handles each order at once.** Put the whole work for one order into a
+  [temporary scope](temporary-scopes.html#count-one-order), and let only the count leave it. The SDK checks during the
+  build that the list doesn't leave.
+- **Orders wait in the queue, as here.** The list has to stay until the cook is done, so a scope around `Send` would free
+  it too early. Put the queue and all its orders into an [arena for the whole shift](run-dotnet-code-in-an-arena.html),
+  a block of memory that you free when the queue is empty.
+- **One order has to wait longer than the others,** for example until the next day. Copy it with
+  [`CopyOut`](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout) to memory that lives longer. It isn't enough to
+  put it into another queue, because that copies only the reference.
+
+## See also
+
+- [Pass structs by reference](pass-structs-by-ref.html): the same question for structs, which are copied when you pass
+  them.
+- [State and prove contracts](../errors/prove-with-contracts.html): other things that DotNetProve can prove.
+- [Catch arena mistakes](catch-arena-mistakes.html): checks for freed memory while the program runs.
 
 ## In the zero-csharp repository
 
-`sdk/test/run.sh temporary_docs` builds both programs and checks the
-tickets and final total. To run the separate regression cases in
-`scripts/prove/ownership`, use Python 3, the .NET 11 SDK and the .NET 10
-runtime. The host CI job pins DotNetProve 0.1.8 for those cases.
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+`sdk/test/run.sh temporary_docs` builds both programs and checks the tickets and the final total. To run the separate
+regression cases in `scripts/prove/ownership`, use Python 3, the .NET 11 SDK and the .NET 10 runtime. The host CI job
+pins DotNetProve 0.1.8 for those cases.
 
 ```bash
 dotnet tool install DotNetProve --version 0.1.8 --tool-path ./tools/ownership
@@ -303,9 +338,7 @@ DOTNET_PROVE="$PWD/tools/ownership/dotnet-prove" \
     python3 scripts/prove/ownership/check.py
 ```
 
-The runner requires the expected verdict at both widths. For example,
-`ClearAfterSend` must detect a write through a saved reference.
-`LateCount` and `CountBeforeClosing` test explicit arena lifetimes with
-the older prover. Its `NoEscape` checks predate support for temporary
-scopes. Keep the [run-time arena checks](catch-arena-mistakes.html)
+The runner requires the expected verdict at both widths. For example, `ClearAfterSend` must detect a write through a
+saved reference. `LateCount` and `CountBeforeClosing` test explicit arena lifetimes with the older prover. Its
+`NoEscape` checks predate support for temporary scopes. Keep the [run-time arena checks](catch-arena-mistakes.html)
 enabled when testing manual lifetimes.

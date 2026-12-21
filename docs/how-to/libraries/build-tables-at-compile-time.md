@@ -1,43 +1,47 @@
 ---
 title: Build tables at compile time
-index: 5
+index: 30
 ---
 
-# Build tables at compile time
+# Build a table while the program is compiled
 
-A lookup table (a gamma curve, squares, a font) is the same on every run. In .NET you would
-fill it in a static field:
+A lookup table holds answers that you worked out earlier, so that the program can read one instead of
+computing it. Examples are the squares of the first 256 numbers, or the brightness steps of a lamp. The
+values never change, so there is no reason to compute them again each time the program starts.
+
+In .NET you would usually write:
 
 ```csharp no-sample
 static readonly int[] Table = Make();
 ```
 
-`Make` runs once, when the type is first used, and the garbage collector owns the array. That
-works here too, but it costs three things on every start:
+This works in a zero program too. It has three costs, though:
 
-- the time `Make` takes,
-- the array's memory, taken from the heap for good,
-- the code of `Make` itself, which stays in the program file.
+- `Make` runs when the program first uses the type, and takes time then.
+- The array takes memory for as long as the program runs.
+- The code of `Make` stays in the program file.
 
-On a desktop none of this matters. On a Commodore 64, with 50 KB for program, heap and stack, or
-on a microcontroller, each one counts.
+On a desktop you will not notice any of this. On a Commodore 64, where the program and all its data
+share 50 KB, or on a small microcontroller, you will.
 
-In C you would write such a table as `static const` data, part of the program file. C# has two
-ways to get the same result: bytes written out in the source, and a table the compiler computes
-while it builds. For module-level arrays, see [In F#](#in-f).
+This page shows two ways to put the finished numbers into the program file instead. The program then
+starts with the table already there:
 
 ```text
  computed at start-up                     computed while building
 
  program file: | code of Make |           program file: | table data |
- heap:         | table        |           heap:         (nothing)
+ memory:       | table        |           extra memory: none
  at start:     Make runs                  at start:     nothing runs
 ```
 
-## Write the values out
+For F#, read [In F#](#in-f): there you write a normal array, and the build does the rest.
 
-Bytes written out in the source become part of the program file, and a `ReadOnlySpan<byte>` property
-points straight at them. Other primitive types, such as `int` and `float`, work the same way.
+<a id="write-the-values-out"></a>
+
+## Write the values yourself
+
+If you know the values, or the table is short, write them in a property like this:
 
 <!-- sample: samples/Tables.cs span-table -->
 ```csharp
@@ -46,14 +50,16 @@ points straight at them. Other primitive types, such as `int` and `float`, work 
 static ReadOnlySpan<byte> Gamma => [0, 1, 4, 9, 16, 25, 36, 49];
 ```
 
+A `ReadOnlySpan<byte>` is a read-only view of values that are stored somewhere else. Here they are
+stored in the program file, and the span points at them. Nothing is copied and nothing runs at the
+start, although it looks as if a new list is made each time. It works in the same way for other number
+types, such as `int` and `float`.
+
 ## Let the compiler compute it
 
-A table that is easier to compute than to type can be computed by the compiler. When it
-optimizes (a Release build), the native compiler runs a type's static constructor while
-compiling, if it can, and stores the statics it filled in as data. The program then starts with
-the table already in place.
-
-Put `[Comptime]` on the type to be sure that happened:
+A longer table is easier to compute than to type. In a Release build, the compiler tries to run
+the code that fills static fields while it compiles, and stores the result in the program file. You
+write ordinary code. To be sure that it worked, put `[Comptime]` on the class:
 
 <!-- sample: samples/Tables.cs comptime-table -->
 ```csharp
@@ -75,7 +81,7 @@ static class Squares
 }
 ```
 
-The table is used like any other static field:
+You use both tables like any other field or property:
 
 <!-- sample: samples/Tables.cs use-tables -->
 ```csharp
@@ -90,104 +96,120 @@ Console.WriteLine(Squares.Table.Length);
 256
 ```
 
-### See that it worked
+`[Comptime]` doesn't change how the table is made. It is a check. Without it, the compiler says nothing
+when it can't compute the table, and `Make` then runs at the start as before. With it, the build stops.
 
-Build for Release:
+Build for Release to try it:
 
 ```bash
 dotnet build -c Release
 ```
 
-If the build succeeds, every type marked `[Comptime]` is in the program's data and has no code
-left to run at start-up. (Not every build is checked: see
-[Which builds are checked](#which-builds-are-checked).) If the compiler couldn't compute one,
-the build fails with [error ZERO017](../../concepts/glossary.html#zero-warnings) at the type's first static
-initializer. Without `[Comptime]` the compiler says nothing in that case: it compiles the static
-constructor, which then runs the first time the type is used.
+If the build succeeds, the table is in the program file and `Make` is not. In a Debug build the compiler
+doesn't do this work, so the table is computed at the start and nothing is checked. The table
+[Which builds are checked](#which-builds-are-checked) has the exceptions.
 
-## What the compiler can compute
+<a id="what-the-compiler-can-compute"></a>
 
-Loops, calls, arrays of numbers and structs, lambdas and string literals are fine. These stop
-it:
+## When the compiler can't compute it
 
-| What | What to do instead |
-|---|---|
-| the operators `^`, `>>`, `>>>` and `~` | for an unsigned value, divide by a power of two instead of shifting: `x / 8` for `x >> 3` |
-| arrays of references, such as `string[]`, or an object with a reference field that isn't `readonly` | store numbers or structs, or make the reference fields `readonly` |
-| formatting (`ToString`), native calls (`Math.Sqrt`) and pointers | work the values out beforehand and [write them out](#write-the-values-out) |
-| an array element's address: `ref t[i]`, `&t[i]` or `fixed` | index the array, or use a `Span<T>` over it, which works |
-| an array another type's static constructor made: `Other.Table[i]`, `Other.Table.Length` or a span over it | make the other type's data a `ReadOnlySpan<T>` property, which it reads |
-| `try`/`finally` (and so `using`, `lock`, `foreach` over a collection) | leave them out of the initializer; a `for` loop over an array works |
-| methods that call themselves | a loop |
-| more than 100,000 IL instructions, or an array of more than 8,192 elements | see [Size limits](#size-limits) |
-
-The error says what stopped the compiler and what to do, then quotes the compiler's own words
-(ILC is the part of the native compiler that runs static constructors):
+Loops, method calls, arrays of numbers, arrays of structs, lambdas and string literals all work. Some
+other things don't. Suppose the loop above had `table[i] = i >> 3`. Then the Release build stops with
+this error:
 
 ```text
-Program.cs(10,9): error ZERO017: Squares is marked [Comptime], but the native
+Program.cs(8,5): error ZERO017: Eighths is marked [Comptime], but the native
 compiler couldn't work out its statics while compiling, so its static
 constructor runs when the program starts. Its interpreter has no ^, >>, >>>
 or ~; for an unsigned value, x >> n is x / 2^n, which it runs.
-(ILC stopped at: Method 'Squares.Make()', opcode 'shr'.)
+(ILC stopped at: Method 'Eighths.Make()', opcode 'shr'.)
+```
+
+The message tells you what stopped it and what to write instead: here `i / 8`. The part in brackets is
+the compiler's own description. ILC is the name of the part of the compiler that runs the code.
+
+These are the things that stop it:
+
+| What you wrote | What to write instead |
+|---|---|
+| The operators `^`, `>>`, `>>>` and `~` | For a number that is never negative, divide by a power of two: `x / 8` for `x >> 3`. |
+| Turning a number into text with `ToString`, a function of the system such as `Math.Sqrt`, or pointers | Work the values out beforehand and [write them yourself](#write-the-values-out). |
+| An array of references, such as `string[]`, or an object that has a reference field which isn't `readonly` | Store numbers or structs, or make those fields `readonly`. |
+| The address of an array element: `ref t[i]`, `&t[i]` or `fixed` | Use `t[i]`, or make a `Span<T>` of the array. |
+| A table from another class: `Other.Table[i]`, `Other.Table.Length`, or a span of it | In the other class, make the data a `ReadOnlySpan<T>` property, as in the first section. That can be read. |
+| `try`/`finally`. `using`, `lock` and `foreach` over a list or other collection contain one too. | A `for` loop over an array. |
+| A method that calls itself | A loop. |
+| Very long work, or an array of more than 8,192 elements | See [Size limits](#size-limits). |
+
+### Size limits
+
+The compiler stops after 100,000 instructions, and doesn't make an array with more than 8,192 elements.
+An instruction here is a step of the compiled C# code (IL), which is smaller than a C# statement.
+
+- **Classes that read each other count together.** If your class reads a table of another class, that
+  table is computed again as part of yours. Two classes that each stay under the limit can go over it
+  together.
+- **Reading a span is slow here.** Each element takes about 35 instructions in a simple loop, so a few
+  thousand reads use up the whole limit.
+- **Reading an array is cheap.** If your table is computed from a list of input values, return the list
+  from a method and keep it in a local variable, as below. Such an array can also have at most 8,192
+  elements, so split a longer input over several methods. In a Debug build this array is made at the
+  start and takes memory, which a span would not.
+
+```csharp no-sample
+static int[] Ids() => [1, 2, 3];   // call it once: int[] ids = Ids();
 ```
 
 ### Which builds are checked
 
-| Build | Checked |
+| Build | Does `[Comptime]` check it? |
 |---|---|
-| Release, on the targets [bflat](../../concepts/glossary.html#bflat) compiles (Linux, macOS, Windows, Android, iOS, UEFI) | yes |
-| Debug, on those targets | no: the compiler runs nothing while compiling unoptimized code |
-| Debug and Release, on the C64 and the microcontrollers | yes: NativeAOT-LLVM always optimizes for them |
+| Release, for Linux, macOS, Windows, Android, iOS and UEFI | yes |
+| Debug, for those targets | no, because the compiler doesn't compute tables in Debug |
+| Debug and Release, for the C64 and the microcontrollers | yes, because these are always optimized |
 | WebAssembly | not yet |
-| [.NET](../platforms/build-for-dotnet.html) | no: the attribute does nothing there |
-
-On the C64 and the microcontrollers the SDK looks for the static constructors in the linked
-program's symbols, and takes the reason from [NativeAOT-LLVM](../../concepts/glossary.html#nativeaot-llvm-and-the-bitcode-targets)'s
-output.
-
-### Size limits
-
-The compiler runs at most 100,000 IL instructions, and makes no array of more than 8,192
-elements.
-
-- **The count is per type** and includes the static constructors of the types it reads: the
-  compiler runs them again as part of this one, so two types that each fit can fail together.
-- **Reading a span is expensive.** Each element read from a span is a call, about 35
-  instructions in a simple loop, so a few thousand reads of a `ReadOnlySpan<T>`, all passes
-  together, run out.
-- **Reading an array is cheap.** Reading an array a method returns new
-  (`static int[] Ids() => [1, 2, 3];`, called once into a local) costs a few, up to the
-  8,192-element limit; split bigger input over several such methods.
-- **In a Debug build** the initializer runs at startup instead, and that array is allocated
-  then, where a span costs no memory.
+| [.NET](../platforms/build-for-dotnet.html) | no, the attribute does nothing there |
 
 ## In F#
 
-In F#, write the table as an array of numbers in a module, such as
-`let squares = [| 0; 1; 4; 9; 16; 25 |]`. In an optimized build the compiler stores such an
-array as data, as it does in C#. Where the array is decides whether it can:
+In F#, write the numbers as an array in a module:
 
-| Where the array is | Stored as data? |
+```fsharp no-sample no-check reason="one line of a module"
+let squares = [| 0; 1; 4; 9; 16; 25 |]
+```
+
+In an optimized build, the compiler stores such an array in the program file. There is one condition: it
+depends on what else is in the same source file. F# runs all top-level code of a file together, and other
+code in it can prevent this.
+
+| Where the array is | Is it stored in the program file? |
 |---|---|
-| a module, in a file that holds only arrays of numbers written out | yes, whatever the other files do |
-| a module, in a file that also has other code that runs at start-up | sometimes: that code can keep the file's arrays from being stored |
-| a type's `static let` | no: with `[<Comptime>]` on the type the build reports ZERO017 ("Store into other static") |
+| In a module, in a file that has only arrays of written-out numbers | Yes, always |
+| In a module, in a file that also has other code that runs at the start | Sometimes |
+| In a type, as `static let` | No. With `[<Comptime>]` on the type, the build stops with ZERO017 ("Store into other static"). |
 
-- The build warns with ZERO024 when a module's array of 64 or more constant elements wasn't
-  stored as data. The warning includes the compiler's reason when available.
-  Move the array to a file of its own. To check tables in referenced F# libraries
-  as well, set `ZeroCheckReferencedTables=true` in the consuming project.
-- Or put the finished data in a C# library as a `ReadOnlySpan` property, as
-  [above](#write-the-values-out).
-- Wrapping an F# array in a span doesn't help: the array is still allocated at start-up.
+So put your tables in a file of their own. If an array of 64 or more numbers could not be stored, the
+build warns with `ZERO024`, and gives the reason if it knows it. To get this warning for the F#
+libraries you use as well, set `<ZeroCheckReferencedTables>true</ZeroCheckReferencedTables>` in your
+project.
 
-## When the data comes from a file
+A span around the array doesn't help. The array is still made at the start. If you can't use a file of
+its own, put the numbers in a C# library, as a `ReadOnlySpan` property like the one in
+[Write the values yourself](#write-the-values-out).
 
-The compiler can only run code that needs nothing from outside: it can't open a file or call a
-parser. For data in a file (a level map, a puzzle's input, a table of measurements), a source
-generator reads the file while the program builds and writes it out as constants: see
-[Generate code at build time](generate-code-at-build-time.html).
+## When the data is in a file
 
-See also: [an arena in a buffer of your own](../../concepts/memory.html#an-arena-in-a-buffer-of-your-own),
-which keeps a fixed-size buffer in the program's data the same way.
+The compiler can only run code that needs nothing from outside, so it can't open a file. For a level
+map, or a table of measurements in a text file, use a source generator. It reads the file
+during the build and writes the numbers as C# code. [Generate code from a file](generate-code-at-build-time.html)
+shows how.
+
+## See also
+
+[An arena in a buffer of your own](../../concepts/arena-size.html#an-arena-in-a-buffer-of-your-own) keeps a
+fixed amount of working memory in the program's data, in the same way.
+
+On the C64 and the microcontrollers, a different compiler does this work,
+[NativeAOT-LLVM](../../concepts/glossary.html#nativeaot-llvm-and-the-bitcode-targets). There the SDK
+looks at the finished program to see whether the start-up code is still in it, and takes the reason from
+the compiler's output.

@@ -1,143 +1,215 @@
 ---
 title: Glossary
-index: 8
+index: 30
 ---
 
 # Glossary
 
-The words these pages use that .NET doesn't, each in a sentence or two, with a link to the page
-that explains it in full. They are in the order a newcomer meets them, not in alphabetical
-order.
+These are the words this documentation uses that you may not know from .NET, or that mean
+something special here. Each one is explained in plain language, with a link to the page that has
+the full story.
+
+| Looking for | Words |
+|---|---|
+| [The basics](#the-basics) | zero mode, the SDK, the repository, zerocore and lib, bflat, target, ZERO warnings, zero03 |
+| [General words about memory](#general-words-about-memory) | allocate, heap, stack, leak, lifetime, buffer, pointer and reference, boxing, closure |
+| [Memory in zero mode](#memory-in-zero-mode) | temporary scope, arena, Reset and Destroy, mark, scope, object scope, scratch memory, handle, span, unsafe, debug checks, NoAlloc |
+| [Errors and concurrency](#errors-and-concurrency) | Catch.Run, fiber, DotNetProve, Out and In |
+| [Targets and builds](#targets-and-builds) | IL, ZeroTarget=dotnet, NativeAOT-LLVM, shadow stack, WASI, page module, JSPI, semihosting |
+| [In the samples](#in-the-samples) | Opaque() and Check() |
 
 ## The basics
 
 ### zero mode
 
-A C# or F# program built without the .NET runtime, garbage collector or JIT compiler.
-The compiler turns the program and the library code it uses into one native file.
-[Reflection](../how-to/libraries/use-reflection.html) is opt-in and limited to selected types.
-"A zero program" and "a zero project" mean one built this way.
-[Zero mode](zero-mode.html) has the whole picture.
+C# or F# compiled into a program that runs without .NET. The user doesn't need .NET installed,
+and the program doesn't bring it along. So there is no garbage collector, the part of .NET that
+finds objects nobody uses and frees their memory. "A zero program" and "a zero project" mean one
+that is built this way. [Zero mode](zero-mode.html) shows what this changes in your code.
 
 ### the SDK
 
-`ZeroCSharp.Sdk`, the NuGet package a project file names in its first line. With it,
-`dotnet build` and `dotnet run` make and run a zero program.
+The NuGet package `ZeroCSharp.Sdk`. A project names it in the first line of its project file, and
+then `dotnet build` and `dotnet run` make and run a zero program.
 [Your first program](../get-started/install-with-dotnet.html) starts there.
 
 ### the repository
 
-The source of all this, [zero-csharp on GitHub](https://github.com/OnurGumus/zero-csharp).
-Some pages mention its scripts (`./build.sh`, `./run.sh`, `./test.sh`) and folders (`lib/`,
-`zerocore/`, `samples/`, `scripts/`). Those are for people who have cloned it to work on the
-library itself. A project that uses the SDK needs none of them.
+The place where the source code of all this is kept:
+[zero-csharp on GitHub](https://github.com/OnurGumus/zero-csharp). Some pages end with a section
+about its scripts (`./build.sh`, `./run.sh`, `./test.sh`) and folders (`lib/`, `zerocore/`,
+`samples/`). Those sections are for people who work on the library itself. You don't need them to
+use the SDK.
 
 ### zerocore and lib
 
-The two libraries every zero program is built with. **zerocore** is the core: `object`,
-`string`, `int`, `Span<T>`, `List<T>` and the other `System` types. **lib** is what is added
-on top: arenas, the arena collections, files, sockets, fibers, `Catch.Run`. In the repository
-they are the folders `zerocore/` and `lib/`; in a project both come with the SDK.
+The two libraries that every zero program uses. **zerocore** has the types that every C# program
+needs, such as `object`, `string`, `int`, `Span<T>` and `List<T>`. **lib** has what comes on top:
+files, network connections, and tools for memory and errors that .NET doesn't have. Both come
+with [the SDK](#the-sdk).
 
 ### bflat
 
-The compiler that turns C# into a native program for Linux, macOS, Windows, Android, iOS and
-UEFI. The SDK downloads it and runs it. You don't call it yourself.
+The compiler that turns C# into a program for the processor of your machine. It makes the
+programs for Linux, macOS, Windows, Android, the iOS simulator and UEFI (a PC without an
+operating system). The SDK downloads it and runs it, so you never start it yourself.
 
 ### target
 
-Where a program runs: Linux, macOS, Windows, WebAssembly, DOS, a Commodore 64, a
-microcontroller and so on. A project picks one with the `ZeroTarget` property.
-[Targets](targets.html) lists them all.
+The kind of machine a program is built for: Linux, Windows, a web browser, a Commodore 64, a small
+board and so on. A project chooses it with the `ZeroTarget` property. [Targets](targets.html)
+lists them all.
 
 ### ZERO warnings
 
-Messages from the SDK's part of the build start with `ZERO` and a number, such as `ZERO025`.
-Each says what it found and what to do.
-[Let the build check your code](../how-to/errors/check-at-build-time.html) explains the ones
+Messages from the SDK while it builds. They start with `ZERO` and a number, such as `ZERO025`.
+Some are warnings, and some are errors that stop the build. Each says what it found and what to
+do. [Let the build check your code](../how-to/errors/check-at-build-time.html) explains the ones
 about memory and threads.
 
 ### zero03
 
-The target framework of a zero project, where a .NET project has `net10.0`. The SDK sets it;
-you see it in paths such as `bin/Debug/zero03/`. It keeps NuGet from adding an ordinary .NET
-package, which needs the .NET runtime, to a zero program.
+The name that stands where an ordinary project has `net10.0`: the target framework. The SDK sets
+it, and you see it in paths such as `bin/Debug/zero03/`. It tells NuGet that this isn't an
+ordinary .NET project, so NuGet doesn't add packages that need .NET in order to run.
 
-## Memory
+## General words about memory
+
+### allocate
+
+To take a piece of memory for something. `new` allocates memory for an object. So do `a + b` on
+strings and a list that grows. "This method doesn't allocate" means that it uses only memory it
+already has.
+
+### heap
+
+The part of memory where `new` puts objects. In .NET, unused objects there are freed for you. In
+a zero program they stay until the program ends, unless you use one of the tools under
+[Memory in zero mode](#memory-in-zero-mode).
+
+### stack
+
+The part of memory that holds the local variables of the methods that are running now. When a
+method returns, its part is free again at once. The stack is small, so it is only for small
+things. `stackalloc` takes a piece of it.
+
+### leak
+
+Memory that the program doesn't need any more but never gives back. In a program that runs for a
+long time, a leak in a loop uses more and more memory.
+[Find memory leaks](../how-to/memory/find-memory-leaks.html) shows how to find one.
+
+### lifetime
+
+The time from the creation of some data to its last use. Data with the same lifetime can be freed
+together, and that is the idea behind most memory tools in the library.
+
+### buffer
+
+A piece of memory of a fixed size that you fill and use again, for example to read one line after
+another. New data replaces the old, so copy what you want to keep.
+
+### pointer and reference
+
+Both say where something is in memory. A **reference** is what a variable of a class type holds.
+A **pointer**, such as `int*`, is a plain address, as in C, and the compiler checks little about
+it. If what they point at has been freed, they are called **stale** or **dangling**, and you must
+not use them.
+
+### boxing
+
+Putting a number or a struct into a variable of type `object` or of an interface type. The value
+is copied into a new object on the [heap](#heap), so boxing allocates.
+
+### closure
+
+The object that the compiler makes for a lambda that uses local variables from the code around
+it. It holds those variables. A lambda marked `static` can't use them, so it needs no such
+object.
+
+## Memory in zero mode
 
 ### temporary scope
 
-A block in which Zero reclaims new objects together at the end. Use
-`using var scope = Temporary.Open();` in C# or `use scope = Temporary.Open()`
-in F#. The native SDK checks that a temporary reference can't outlive
-the block. [Count a list or keep a string](../how-to/memory/temporary-scopes.html)
-to see which results can leave.
+A block of code whose new objects are all freed when the block ends. You open it with
+`using var scope = Temporary.Open();` in C# or `use scope = Temporary.Open()` in F#. While it
+builds, the SDK checks that nothing from the block is used later.
+[Memory without a GC](memory.html#a-temporary-scope) has a short example, and
+[Reclaim temporary objects in a loop](../how-to/memory/temporary-scopes.html) explains it fully.
 
 ### arena
 
-A block of memory that hands out pieces from front to back and frees all of them at once.
-It takes the place of the garbage collector for data with a known lifetime: one arena per
-request, per frame, per level. [Memory without a GC](memory.html) explains them.
+A piece of memory that you create, fill with data, and then empty with one call. You don't free
+each thing separately. It suits data that ends together, such as everything for one request or
+one level of a game. [Memory without a GC](memory.html#an-arena) introduces it, and
+[Work with an arena](arenas.html) has the details.
 
 ### Reset and Destroy
 
-The two ways to free an arena. `Reset` empties it and keeps the arena for reuse. `Destroy`
-gives its memory back to the system.
+The two ways to free everything in an [arena](#arena). `Reset` empties it and keeps its memory,
+so you can fill it again. `Destroy` gives the memory back to the system, and the arena is
+finished.
 
 ### mark, Save and Restore
 
-`Save()` remembers how full an arena is and returns that as a mark. `Restore(mark)` frees
-everything allocated since. It is how a part of an arena is freed.
+A way to free only the newest part of an [arena](#arena). `Save()` returns a **mark**, which
+remembers how full the arena is now. `Restore(mark)` frees everything that was added after that.
 
 ### scope
 
-`Save` and `Restore` as a `using` block: `arena.OpenScope()` saves, and the end of the block
-restores. Everything allocated in the arena inside the block is freed when the block ends.
+In general, a block of code that frees something at its end. On its own, the word usually means
+`arena.OpenScope()`: when the `using` block ends, everything added to the [arena](#arena) inside
+it is freed. A [temporary scope](#temporary-scope) and an [object scope](#object-scope) do the
+same for ordinary objects.
 
 ### object scope
 
-A block in which ordinary objects, including strings and lists, come from an arena.
-`OpenObjectScope()` frees them when the block ends. `AllocateObjectsHere()` restores
-the previous allocator at the end of the block and leaves the objects in the arena.
-[Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html) shows
-how.
+A block of code whose new objects (strings, lists, your own classes) go into an [arena](#arena)
+of yours. `OpenObjectScope()` frees them when the block ends. `AllocateObjectsHere()` leaves them
+in the arena until you empty it yourself. Unlike with a [temporary scope](#temporary-scope), you
+have to make sure yourself that nothing is used too late.
+[Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html) shows how.
 
 ### scratch memory
 
-Memory for the length of one call. `Arena.Scratch` gives a lambda a temporary arena and frees
-it when the lambda returns. It is what .NET code would use `ArrayPool` or a short-lived
-`List<T>` for. [Use scratch memory](../how-to/memory/use-scratch-memory.html) shows how.
+Working space for one calculation, such as a copy of an array to sort. You give `Arena.Scratch` a
+function, the function asks for the space it needs, and all of it is freed when the function
+returns. In .NET you might use `ArrayPool` or a short-lived array.
+[Use scratch memory](../how-to/memory/use-scratch-memory.html) shows how.
 
 ### handle
 
-A small struct that holds one pointer to something in an arena, such as `Arena`,
-`ArenaList<T>` or `StrBuilder`. Copying a handle doesn't copy the thing: both copies point at
-the same one.
+A small struct that holds only the address of something bigger. `Arena`, `ArenaList<T>` and
+`StrBuilder` are handles. If you copy a handle, you get a second name for the same thing, not a
+second thing.
 
 ### span
 
-`Span<T>` and `ReadOnlySpan<T>`, as in .NET: a view of elements that something else owns.
-These pages use spans far more than .NET code usually does, because reading through one
-allocates nothing.
+`Span<T>` or `ReadOnlySpan<T>`, the same types as in .NET. A span is a view of some items that are
+already in memory, for example five characters in the middle of a string. Making one copies nothing
+and [allocates](#allocate) nothing.
+[Read text without making strings](read-text-with-spans.html) shows what you can do with one.
 
 ### unsafe and SAFETY comments
 
-C# 15's memory safety rules make `unsafe` mean "the compiler can't check this; the caller
-promises it is right". The library marks the calls that can leave a pointer to freed memory,
-such as `arena.Reset()`, so they need an `unsafe` block, and by convention a `// SAFETY:`
-comment says why the call is right. [The memory safety rules](safety-rules.html) explains
-them.
+`unsafe` marks a line where the compiler can't check that memory is used correctly, for example a
+call that frees data something may still point at. A comment that starts with `// SAFETY:` says
+why the line is right all the same. F# uses the attribute `[<Safety "...">]` for this.
+[The memory safety rules](safety-rules.html) explains both.
 
 ### debug checks and page protection
 
-Two checks, on in Debug builds on a desktop, that stop a program when it uses memory an arena
-has freed. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) explains both.
+Two checks that stop a program when it uses memory after it was freed. **Debug checks** are done
+by the library's own collections. With **page protection**, the operating system blocks every
+access to freed memory. Debug builds turn both on for programs on a desktop computer.
+[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) explains them.
 
 ### NoAlloc and NoLock
 
-Two attributes for a method that must not allocate memory (`[NoAlloc]`) or wait for a lock
-(`[NoLock]`). The build follows everything the method calls and warns (ZERO027) when it
-finds an allocation or a wait. Memory from an [arena](#arena) counts as an allocation.
+Two attributes you can put on a method. `[NoAlloc]` says that it must not
+[allocate](#allocate), and `[NoLock]` that it must not wait for a lock. The build looks at
+everything the method calls and gives warning ZERO027 if the promise isn't kept. Memory from an
+[arena](#arena) counts as allocating too.
 [Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html)
 shows both.
 
@@ -145,87 +217,98 @@ shows both.
 
 ### Catch.Run
 
-What takes the place of `try` and `catch`. In a zero program a `catch` block never runs: a
-`throw` ends the program with a message. `Catch.Run` runs a function and returns what it
-threw, as a value. [Recover from errors](../how-to/errors/recover-from-errors.html) shows
-how.
+What you use in place of `try` and `catch`. In a zero program a `catch` block never runs, and an
+exception ends the program with a message. `Catch.Run` runs a function for you and returns the
+exception it threw, so that you can look at it and go on.
+[Recover from errors](../how-to/errors/recover-from-errors.html) shows how.
 
 ### fiber
 
-A thread the program switches itself, without the operating system. Many fibers share one
-real thread; one runs until it waits for something (a socket, a timer, another fiber), and
-then the next one runs. `Task.Run`, `async` and `await` run on fibers here.
-[Use fibers](../how-to/concurrency/use-fibers.html) explains them.
+Something like a very light thread. Many fibers take turns on one real thread. One runs until it
+has to wait, for example for data from the network, and then the next one runs. `Task.Run`,
+`async` and `await` use fibers here, so you may be using them without seeing them.
+[Run green threads](../how-to/concurrency/use-fibers.html) explains them.
 
 ### DotNetProve
 
-A tool that checks a method against its contract (`Contract.Requires`, `Contract.Ensures`)
-for every possible input, without running the program.
+A separate tool that checks a method for every possible input, without running it. You write down
+what must be true before and after the method, with `Contract.Requires` and `Contract.Ensures`, and
+the tool looks for an input that breaks it.
 [State and prove contracts](../how-to/errors/prove-with-contracts.html) shows how.
 
 ### Out and In
 
-The library's own classes for standard output and input. `Out.Line` and `In.ReadLine` do
-what `Console.WriteLine` and `Console.ReadLine` do, without making a string for the line.
-[Read input from the user](../how-to/text/read-input.html) and
+The library's own classes for writing to and reading from the console. `Out.Line` does the work of
+`Console.WriteLine` and `In.ReadLine` that of `Console.ReadLine`, but without making a new string
+for each line. [Read input from the user](../how-to/text/read-input.html) and
 [Format text](../how-to/text/format-text.html) use them.
 
 ## Targets and builds
 
+### IL
+
+The form of a program inside an ordinary .NET `.dll` file. It isn't code for a processor yet.
+.NET translates it while the program runs. In zero mode the translation happens while you build.
+
 ### ZeroTarget=dotnet
 
-The same project built as an ordinary .NET program, with .NET's runtime and garbage
-collector, and the library's API on top. It is for debugging and testing with .NET's tools,
-and for sharing code between a zero program and a .NET one.
+A setting that builds your project as an ordinary .NET program, with .NET's garbage collector and
+working `catch` blocks. The library's own types, such as `Arena`, work there too. Use it to debug
+and test with .NET's tools, or to share code between a zero program and a .NET one.
 [Build for .NET](../how-to/platforms/build-for-dotnet.html) explains it.
 
 ### ZeroDotnetTypes
 
-A choice a project makes when it is built for .NET. `Zero`, the default, keeps the library's
-own `Task`, streams and sockets, so the program behaves as its native build does. `Net` uses
-.NET's own, so the code can work with any other .NET library.
+A setting for a project that is built for .NET. It chooses which `Task`, streams and network
+classes the code uses. `Zero`, the default, means the library's own, so the program behaves as it
+does without .NET. `Net` means .NET's, so you can pass them to any other .NET library.
 
 ### NativeAOT-LLVM and the bitcode targets
 
-bflat can't make programs for WebAssembly, DOS, a Commodore 64 or a microcontroller. For
-those, a second compiler, NativeAOT-LLVM, turns the C# into LLVM bitcode, and the C compiler
-of each machine finishes the job. Pages call these "the bitcode targets" where they share a
-limit. [Targets](targets.html#the-shared-first-step) shows the two roads.
+[bflat](#bflat) can't make programs for WebAssembly, DOS, the Commodore 64 or small boards. For
+those, the SDK uses a second compiler, NativeAOT-LLVM. It writes the program in **bitcode**, a
+form that isn't tied to one processor, and a C compiler for the machine makes the final program
+from that. The pages say "the bitcode targets" when something is true for all of these machines.
+[Targets](targets.html#the-shared-first-step) shows both ways.
 
 ### shadow stack
 
-On the bitcode targets, a second stack in ordinary memory where compiled C# keeps some of
-its local variables. It matters on small machines, where its size is one more thing to fit.
+A second [stack](#stack) that programs for the bitcode targets have. Compiled C# keeps some of its
+local variables there. You notice it only on small machines, where it needs some of the little
+memory there is.
 
 ### WASI
 
-The WebAssembly System Interface: the standard functions (files, the clock, standard output)
-that a WebAssembly program outside a browser can call. Runtimes such as wasmtime provide
-them. [Build for WebAssembly](../how-to/web/build-for-webassembly.html) uses it.
+A standard set of functions that a WebAssembly program can call when it runs outside a browser:
+files, the clock, printing. The program that runs it, such as wasmtime, supplies them.
+[Build for WebAssembly](../how-to/web/build-for-webassembly.html) uses it.
 
 ### page module
 
-A WebAssembly module built for a web page (`ZeroWasmModule=page`) instead of for WASI. It
-stays loaded, and the page calls its functions for as long as it is open.
+A WebAssembly file that is made for a web page (`ZeroWasmModule=page`). It stays loaded while the
+page is open, and the page calls its functions.
 [Make web components](../how-to/web/make-web-components.html) builds one.
 
 ### JSPI
 
-JavaScript Promise Integration, a browser feature. It lets WebAssembly code call something
-slow, such as `fetch`, as if the call blocked, while the page keeps running. A page module
-that makes HTTP requests needs a browser that has it.
+JavaScript Promise Integration, a feature of browsers. With it, WebAssembly code can wait for
+something slow, such as a download, while the page goes on working. A
+[page module](#page-module) that makes HTTP requests needs a browser that has it.
 
 ### semihosting
 
-A way for a program on a microcontroller, or in an emulator of one, to ask the computer it
-is attached to for input and output: print a line, read a file.
+A way for a program on a small board to use the computer that the board is connected to. The
+program can print a line on that computer's screen or read one of its files. It also works when
+the board is only simulated.
 [Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html) uses it.
 
 ## In the samples
 
 ### Opaque() and Check()
 
-Small helpers in the sample programs these pages quote. `Opaque(5)` returns 5 in a way the
-compiler can't see through, so it can't work the answer out at build time and remove the
-code being shown. `Check` prints whether a result is what it should be. Each sample defines
-its own; neither is part of the library.
+Two small functions in the sample programs that these pages quote. They aren't part of the
+library.
+
+`Check` takes a name and a condition, and reports whether the condition is true. `Opaque(5)`
+simply returns 5, but the compiler can't see that. Otherwise it would work out the result while
+it builds, and the code we want to show would disappear from the program.

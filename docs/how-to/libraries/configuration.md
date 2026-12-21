@@ -1,40 +1,38 @@
 ---
-title: Layer application settings
-index: 9
+title: Read settings
+index: 1
 ---
 
-# Layer application settings
+# Read settings from files, variables and arguments
 
-A service needs a default port, a different one on the machine it is deployed to, and a way
-to override both for one run. Writing that by hand means reading a file, then the
-environment, then the arguments, and deciding each time which one wins.
+A server has to know which port to use. The usual port can be in a file that ships with the program.
+On the machine where it runs, someone may want another port without editing that file. And for one
+test run, you may want to type a third port on the command line.
 
-`ZeroCSharp.Configuration` does it with the API of .NET's
-`Microsoft.Extensions.Configuration`. Each source sets only the keys it knows, and a source
-added later wins over the ones before it:
+`ZeroCSharp.Configuration` reads all these places and gives you one set of settings. When two places
+name the same setting, the one you listed last wins. The classes and methods have the names of .NET's
+`Microsoft.Extensions.Configuration`, so if you have used `ConfigurationBuilder` in .NET, this will
+look the same.
 
-```text
- settings.json       local.json      environment variable         argument
- Server:Port=2000    (no file)       ..._Server__Port=3000        --Server:Port=4000
-        │                │                    │                          │
-        └────────────────┴──── later wins ────┴──────────────────────────┘
-                                                              Server:Port is 4000
+## Add the package
+
+You need SDK 0.26.0 or later. Add this to your C# or F# project file, inside `<Project>`:
+
+```xml
+<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
+</ItemGroup>
 ```
 
-<details class="lesson">
-<summary>If you remove the command-line argument, which port wins?</summary>
-
-The environment variable still supplies 3000. Remove that too and the
-service uses 2000 from the file. A value for `Server:Port` changes only
-that setting. `Server:Name` can still come from the original file.
-
-</details>
-
-Use `ZeroCSharp.Configuration` with SDK 0.26.0 or later.
+`$(ZeroSdkVersion)` is the version of the SDK your project uses. The `Condition` leaves the package
+out when you [build the project as a .NET program](../platforms/build-for-dotnet.html). There you
+use Microsoft's own packages, which have the same classes:
+`Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`, `.CommandLine` and `.Binder`. If
+you never build for .NET, the condition does no harm.
 
 ## Read a port from four places
 
-Put a file called `settings.json` in the folder the program runs in:
+Make a file called `settings.json` in the folder where you run the program:
 
 ```json
 {
@@ -42,7 +40,9 @@ Put a file called `settings.json` in the folder the program runs in:
 }
 ```
 
-Then list the sources, least important first. `args` is the array `Main` receives.
+In the program, import `System.IO` and `Microsoft.Extensions.Configuration`. Then list the places to
+read, with the least important first. `args` is the array of command-line arguments that the program
+received.
 
 <!-- sample: sdk/test/fixtures/configuration/Program.cs configuration -->
 ```csharp no-check reason="Built by the configuration SDK test with the NuGet package"
@@ -71,101 +71,132 @@ let settings =
 let port = settings.GetValue<int>("Server:Port", 8080)
 ```
 
-What `port` and the server's name come out as:
+What each line does:
 
-| Besides the file above | Port | Server name |
+- `SetBasePath` says in which folder to look for the files. Here it is the current folder. Without
+  this line, the files are looked for beside the program file, in `bin/Debug/zero03/` while you are
+  developing.
+- `AddJsonFile("settings.json")` reads the file. If it isn't there, the program stops with an error.
+- `AddJsonFile("local.json", optional: true)` reads a second file if there is one, and goes on if
+  there isn't. Use it for settings that belong to one machine.
+- `AddEnvironmentVariables("ZERO_CONFIG_TEST_")` reads the environment variables whose names start
+  with this text. Choose a prefix of your own, such as `MYSHOP_`.
+- `AddCommandLine(args)` reads the arguments.
+- `Build()` reads all of them and returns the settings.
+
+The name of a setting is its path in the JSON, with colons between the parts: `Server:Port` is the
+`Port` inside `Server`. `GetValue<int>` finds it and converts it to a number. The `8080` is the
+answer when no place has a port at all.
+
+Now run the program in three ways. Only the port changes:
+
+| How you run it | Port | Server name |
 |---|---|---|
-| nothing | 2000 | demo |
-| the variable `ZERO_CONFIG_TEST_Server__Port=3000` | 3000 | demo |
-| that variable and the argument `--Server:Port=4000` | 4000 | demo |
+| `dotnet run` | 2000 | demo |
+| with the variable `ZERO_CONFIG_TEST_Server__Port=3000` set | 3000 | demo |
+| with that variable, and `dotnet run -- --Server:Port=4000` | 4000 | demo |
 
-The name is `demo` every time: no later source mentions it, so the file's value stays.
+In the diagram, a later column wins over the ones before it:
 
-## Add the package
-
-Add the reference to a C# or F# project and import `Microsoft.Extensions.Configuration`.
-
-```xml
-<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
-  <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
-</ItemGroup>
+```text
+ settings.json       local.json      environment variable         argument
+ Server:Port=2000    (no file)       ..._Server__Port=3000        --Server:Port=4000
+        │                │                    │                          │
+        └────────────────┴──── later wins ────┴──────────────────────────┘
+                                                              Server:Port is 4000
 ```
 
-The condition matters only if the project is also
-[built as a .NET program](../platforms/build-for-dotnet.html). There, Microsoft's own packages
-do this job: `Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`,
-`.CommandLine` and `.Binder`.
+The server's name is `demo` each time. A later place replaces only the settings it names. Nothing
+after `settings.json` mentions `Server:Name`, so the value from the file stays.
 
-## The sources
+## Choose where settings come from
 
-A key is a path with colons, such as `Server:Port`. Keys ignore case.
+These are the places you can read, and how to write the setting `Server:Port` in each:
 
-| Source | Added with | How a key is written there |
+| Source | Method | How you write the setting there |
 |---|---|---|
-| a JSON file | `AddJsonFile("settings.json")` | nested objects: `{ "Server": { "Port": 2000 } }` |
-| a file that may be missing | `AddJsonFile("local.json", optional: true)` | the same |
-| environment variables | `AddEnvironmentVariables("PREFIX_")` | `PREFIX_Server__Port`: the prefix is removed and `__` becomes `:` |
-| the arguments | `AddCommandLine(args)` | `--Server:Port=4000` |
-| pairs in the program | `AddInMemoryCollection(pairs)` | the key itself |
-| JSON from a stream | `AddJsonStream(stream)` | UTF-8 JSON, as in a file |
+| A JSON file | `AddJsonFile("settings.json")` | `{ "Server": { "Port": 2000 } }` |
+| A JSON file that may be missing | `AddJsonFile("local.json", optional: true)` | the same |
+| Environment variables | `AddEnvironmentVariables("PREFIX_")` | `PREFIX_Server__Port=3000`, with two underscores for each colon |
+| Command-line arguments | `AddCommandLine(args)` | `--Server:Port=4000` |
+| Pairs written in the program | `AddInMemoryCollection(pairs)` | the key `Server:Port` and its value |
+| JSON from a stream | `AddJsonStream(stream)` | the same JSON as in a file, in UTF-8 |
 
-The last two are for a program with no file system. Keep a stream open until `Build()` has
-read it. The builder closes it, also when reading fails.
+The last two are useful in tests, and on a machine without files. If you pass a stream, keep it open
+until `Build()` has read it. `Build()` closes it for you, even when reading fails.
 
-## Read the result
+## Read the values
 
-Keep the builder above and replace the line that reads `port` with these
-three lines. With the file and overrides from the example, both names
-are `"demo"` and the port is `4000`. To see `8080`, remove the port from
-every source, including the JSON file.
+`GetValue` is one way to read a setting. These are the others, on the settings built above:
 
 ```csharp no-sample
 string name = settings["Server:Name"];               // "demo"
 string same = settings.GetSection("server")["name"]; // keys ignore case
-int port = settings.GetValue<int>("Server:Port", 8080);  // 8080 if absent
+int retries = settings.GetValue<int>("Server:Retries", 3);  // 3: not set
 ```
 
-- **`GetValue<T>`** converts the text to strings, booleans, integers, floating-point
-  numbers, decimals, GUIDs and time spans. A key that is missing or null gives the fallback.
-  A value that is there but wrong, such as `eight` for a port, throws
-  `InvalidOperationException`.
-- **`GetSection`** on a section that doesn't exist returns one with a null value and no
-  children. `GetRequiredSection` refuses it instead.
-- **`GetChildren()`** lists the next level down. The children of a JSON array have numeric
-  keys and come in numeric order, so item 2 comes before item 10.
+<div class="fs-alt"></div>
 
-## Where the settings live
+```fsharp no-sample no-check reason="reads the settings built above"
+let name = settings["Server:Name"]                 // "demo"
+let same = settings.GetSection("server")["name"]   // keys ignore case
+let retries = settings.GetValue<int>("Server:Retries", 3) // 3: not set
+```
 
-Build the settings once, at startup. They are ordinary objects, so where they are made
-decides how long they live: build them in an
-[object scope](../../concepts/glossary.html#object-scope) that stays open until the last
-read, or outside any scope if they are needed for the whole run. The result doesn't need the
-builder any more once `Build()` has returned.
+- **Square brackets** return the setting as text, or `null` if there is no such setting.
+- **`GetValue<T>`** converts the text. `T` can be a string, a boolean, an integer, a floating-point
+  number, a `decimal`, a `Guid` or a `TimeSpan`. The second argument is what you get when the setting
+  is missing or null.
+- **`GetSection`** returns one part of the settings, so that you can leave out its name afterwards.
+- **`GetChildren()`** lists what is directly inside a section. The items of a JSON array have the
+  numbers 0, 1, 2 and so on as their names, and they come in that order.
 
-Two details for a program that mixes allocators:
+Upper and lower case don't matter in the name of a setting.
 
-- In-memory pairs and arguments that come from another allocator are copied when they are
-  registered. Otherwise the builder reads them at `Build()`.
-- Writing a setting through the indexer (`settings["key"] = value`) while another allocator
-  is current copies the string into the allocator the settings were built in.
+## What goes wrong, and the message you see
 
-## Limits and differences
+| Mistake | What happens |
+|---|---|
+| A file that isn't optional is missing | `Build()` throws `FileNotFoundException`: `Configuration file not found: ` and the full path. Check the folder in the message against `SetBasePath`. |
+| A value can't be converted, such as `eight` for a port | `GetValue` throws `InvalidOperationException`: `Failed to convert configuration value at 'Server:Port'.` You don't get the second argument, because the setting is there and wrong. |
+| A section doesn't exist | `GetSection` returns an empty section, with a null value and no children. If the section must be there, call `GetRequiredSection`. It throws `Section 'Nope' not found in configuration.` |
+| The JSON in a file is broken | `Build()` fails, also for an optional file. Optional means only that the file may be missing. |
 
-- **No file watching, no automatic reload, no binding to objects.** Read values with
-  `GetValue`.
-- **Malformed JSON fails `Build()`**, also in a file marked optional. Optional only covers a
-  file that isn't there.
-- **On DOS and UEFI** a missing file can't be told from any other failure to open it, so
-  every failed open of an optional file leaves the earlier settings in place.
-- **Environment variables** are read on Linux, macOS, Android and Windows. Elsewhere that
-  source adds no keys.
-- **The spelling of a key in `GetChildren()`** is the one from the most important source
-  that has it. Adding `SERVER:PORT` after `server:port` lists the path as `SERVER:PORT`.
-- **One ordering differs from .NET 11.** With both `-2147483648` and `2147483647` as keys in
-  one section, the negative one comes first here, and .NET 11 can return the opposite order.
-  Array indexes are never negative, so ordinary JSON isn't affected.
-- **On .NET**, passing .NET's own streams to `AddJsonStream` needs the project built with
-  [`ZeroDotnetTypes=Net`](../../concepts/glossary.html#zerodotnettypes).
+In a zero program, an exception that nobody handles ends the program with its message. For a
+command-line tool that is often what you want. To handle it, see
+[Recover from errors](../errors/recover-from-errors.html).
+
+## Keep the settings for as long as you read them
+
+Build the settings once, when the program starts, and keep the result. You don't need the builder
+after `Build()` has returned.
+
+If your program doesn't use arenas or scopes, you can skip the rest of this section. An
+[object scope](../../concepts/glossary.html#object-scope) is a block that frees all the objects made
+inside it when it ends. The settings are ordinary objects, so if you build them inside such a block
+they are gone after it. Build them outside, or in a scope that stays open until the last read.
+
+Values you hand over from inside a scope are safe. The builder copies pairs and arguments that were
+made in another scope when you add them. A value you set later, with `settings["key"] = value`, is
+copied next to the settings too.
+
+## Limits and differences from .NET
+
+- **Changes to a file are not noticed.** The files are read once, in `Build()`. There is no automatic
+  reload.
+- **You can't fill a class of your own with the settings**, as `Get<T>()` or `Bind` do in .NET. Read
+  the values one by one with `GetValue`.
+- **Environment variables** are read on Linux, macOS, Android and Windows. On other targets that line
+  adds nothing.
+- **On DOS and UEFI**, the program can't tell a missing file from a file that failed to open for
+  another reason. There, an optional file that can't be opened is always skipped.
+- **The spelling of a name** in `GetChildren()` comes from the most important place that has it. If
+  you add `server:port` and then `SERVER:PORT`, the list shows `SERVER:PORT`.
+- **One order differs from .NET 11.** If one section has both `-2147483648` and `2147483647` as names,
+  the negative one comes first here, and .NET 11 can return them the other way round. The items of a
+  JSON array never have negative numbers, so this doesn't touch ordinary files.
+- **In a build for .NET**, `AddJsonStream` accepts .NET's own streams only if the project is built
+  with [`ZeroDotnetTypes=Net`](../../concepts/glossary.html#zerodotnettypes).
 
 ## In the zero-csharp repository
 

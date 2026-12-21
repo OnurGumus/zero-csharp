@@ -5,44 +5,65 @@ index: 4
 
 # Fit in 50 KB
 
-Your program file is 48 KB. The Commodore 64 gives you about 50 KB,
-from `$0801` to `$CFFF`. Will the program run?
+A Commodore 64 gives your program about 50 KB of memory, from the address `$0801` to `$CFFF`. The
+code, the data and everything the program allocates while it runs share that space. So a program can
+fail in two ways: it is too big to build, or it builds and then runs out of memory.
 
-The file leaves about 2 KB. The shadow stack alone needs 2 KB, and
-you still need room for other fields, the heap and the stack used by
-ordinary function calls. File size alone can make a program look as if
-it fits when there's no space to run it.
+This page shows how to see how big your program is, which C# features are expensive, and how to make
+the program smaller. [Build for the Commodore 64](build-for-c64.html) shows how to make the first
+build.
 
-We'll measure where the program actually ends in memory, then see which
-features you can trade for more space. For the first build, follow
-[Build for the Commodore 64](build-for-c64.html).
+## See how big your program is
 
-## See how big a program is
+The build makes `Hello.prg`, which holds the program's code and the data it starts with. Its size on
+disk is the first number to look at. Hello world is 8 KB.
 
-The `.prg` file that `dotnet build -c Release -p:ZeroTarget=c64` makes is the program's code and
-the data it starts with. Hello world is 8 KB. In memory it takes about 2 KB more: fields that start
-as zero aren't in the file, and the 2 KB shadow stack is one of them. What is left after that is
-for the heap and the soft stack.
+In memory the program takes about 2 KB more than its file. Fields that start as zero aren't stored in
+the file, but they need room when the program runs. The largest of them is the
+[shadow stack](#the-stacks), 2 KB in which the compiled code keeps references to your objects.
 
-A program that doesn't fit stops the build, with how much too big it is:
+What is left after that is for the **heap**, the memory that `new` takes objects from, and for local
+variables:
+
+```text
+ $0801                                                         $CFFF
+ +--------------------+-----------------+--------------------------+
+ | the .prg file:     | fields that     | what is left: the heap   |
+ | code and data      | start as zero,  | and local variables      |
+ |                    | 2 KB or more    |                          |
+ +--------------------+-----------------+--------------------------+
+```
+
+So a file of 48 KB leaves almost nothing to run in, although it is smaller than 50 KB.
+
+To see exactly where your program ends, look for `__heap_start` in the file `Hello.prg.elf`, which the
+build puts beside `Hello.prg`:
+
+```bash
+llvm-nm -n bin/Release/zero03/c64/Hello.prg.elf
+```
+
+`__heap_start` is the address where the heap begins. For hello world it is `$2F86`, 10 KB after the
+start of the program. The other lines are your methods and where each one starts, so the distance to
+the next line is a method's size. `llvm-nm` came with the build's tools: it is in the `bin` folder of
+`llvm-mos-...` in the [tools cache](../platforms/build-for-another-target.html#targets-that-download-tools).
+
+If the program is too big to build at all, the build stops and says by how much:
 
 ```text
 zero-bitcode: Strings doesn't fit in a C64's memory:
   too big by 99789 bytes
 ```
 
-The build puts the linker's copy of the program, with its symbols, beside it
-(`bin/Release/zero03/c64/Hello.prg.elf`): `llvm-nm -n` on it lists where each method starts. Its
-`__heap_start` is where the program really ends in memory, and the heap begins: `$2F86` for
-Hello world, 10 KB after the program's start at `$0801`.
-
-Much of the space is the library code that each feature brings in: the runtime alone is 7.5 KB.
-The next section has what each feature costs.
-
 ## What each feature costs
 
-What a feature adds to a program, measured as the difference between small programs with and without
-it (the collections and strings on top of an [arena](../../concepts/glossary.html#arena)):
+On a PC, .NET's library is already installed, and nobody asks how big `ToString` is. Here every
+library function your program calls is copied into it. A function you don't call costs nothing.
+
+The table says how much a feature adds. Each number is the difference between two small programs, one
+with the feature and one without it. The collections and strings were measured in a program that
+already had an [arena](../../concepts/glossary.html#arena), a block of memory that is freed all at
+once.
 
 | Feature | Cost |
 |---|---|
@@ -69,189 +90,168 @@ it (the collections and strings on top of an [arena](../../concepts/glossary.htm
 | `Math.Sin`, `Cos` or `Tan`, or `Math.Pow` | 16.5 KB |
 | `MathF.Pow`, `MathF.Sin` (on top of arithmetic on `float`) | 13 KB, 16 KB |
 
-Every kind of collection (each set of type arguments) is compiled separately and costs again.
+Each kind of collection counts separately. `ArenaList<int>` and `ArenaList<byte>` are two pieces of
+code, so using both costs more than using one of them twice.
 
 ## Make it smaller
 
-In order of what they save. The build already favors size everywhere
-([What the build already does](#what-the-build-already-does)), so these are changes to the program.
+The build already optimizes for size everywhere, so what remains is what your program asks for. These
+are the changes that help, the biggest savings first.
 
-### 1. Keep to whole numbers, or to float
+### 1. Use whole numbers, or float
 
-Floating point is the expensive one: the 6502 has none, and the software that stands in for it is
-far larger for `double` than for `float`.
+The 6502 can't calculate with fractions. Software does it instead, and the software for `double` is
+much larger than the one for `float`:
 
-| Use | What it takes |
+| What you use | What it takes |
 |---|---|
 | Arithmetic on `double` | 22 KB |
 | Arithmetic on `float` | 4.5 KB |
-| Printing either | 24.5 KB more: the code that prints a value exactly, with big-number arithmetic |
-| `double.Parse` | 42 KB: it divides big numbers exactly, and leaves room for little else |
+| Printing either | 24.5 KB more, for the code that finds the exact digits |
+| `double.Parse` | 42 KB, which leaves room for little else |
 
-A program that computes with `double` and prints the result doesn't fit. With `float` it does, with
-about 6 KB to spare. So keep to whole numbers where you can, and to `float` where you can't.
+A program that calculates with `double` and prints the result doesn't fit. With `float` it fits, with
+about 6 KB left. So use whole numbers where you can. For example, count cents and not euros.
 
-### 2. Use few Math functions
+### 2. Call few Math functions
 
-`Math`'s functions cost 6.5 to 16.5 KB each, and each function costs its own code. The float
-versions in `MathF` compute in `double` inside, so a program with several of them runs out of room
-quickly. The samples `SmallMath` and `SmallTrig` show how many fit together.
+Each function of `Math` brings its own code, 6.5 to 16.5 KB. The `float` versions in `MathF` calculate
+in `double` inside, so they are no way around it. Two or three of these functions fill the machine. If
+you need sines for a game, a table of numbers calculated in advance is far smaller.
 
-They come from musl's math library, the one UEFI programs use, and give the same bits as on a PC,
-with two exceptions that make them fit:
+The results are the same bits as on a PC, with two exceptions that make the functions fit:
 
-- `Math.Pow` is fdlibm's, without tables, within 1 unit in the last place of the exact answer.
-- `Math.Sin`, `Cos` and `Tan` of arguments past about 1.6 million are reduced by the double nearest
-  2π instead of exactly: the result is in range, but not the true one.
+- `Math.Pow` can differ in the last digit: it is within 1 unit in the last place of the exact answer.
+- `Math.Sin`, `Cos` and `Tan` of a number above about 1.6 million give a value between the right
+  limits, but not the true one.
 
-### 3. Use the ASCII char methods
+### 3. Use the ASCII methods of char
 
-`char.IsLetter`, `IsDigit`, `IsUpper`, `IsLower` and `GetUnicodeCategory` know every Unicode
-character, so they bring a 16.5 KB table. For text typed on a C64, the ASCII ones do the same job
-for free: `char.IsAsciiDigit`, `IsAsciiLetter`, `IsAsciiLetterUpper` and the rest are plain
-comparisons, and so are `IsWhiteSpace` and `IsControl`.
+`char.IsLetter`, `IsDigit`, `IsUpper`, `IsLower` and `GetUnicodeCategory` know every character in
+Unicode, and the table they need is 16.5 KB. For text typed on a C64 you don't need it.
+`char.IsAsciiDigit`, `IsAsciiLetter`, `IsAsciiLetterUpper` and the others with `Ascii` in the name are
+plain comparisons and need no table. `IsWhiteSpace` and `IsControl` don't need it either.
 
-### 4. Parse integers the cheap way
+### 4. Parse numbers with TryParse(s, out v)
 
-`int.TryParse` is cheap. The integer costs in the table are for the default style:
-`TryParse(s, out v)` and `Parse(s)`, from a string or a span.
+`int.TryParse(s, out v)` costs 4 KB, for a string or a span. Two similar calls cost much more, because
+they bring a general parser that understands every number format:
 
-- A `NumberStyles` argument brings the general parser, 10 KB more.
-- So does `int.Parse(span)`, whose style is an optional argument: prefer `TryParse(span, out v)`.
-- A program that makes both kinds of call carries both parsers, about 3.5 KB more than the general
-  one alone.
+- A call with a `NumberStyles` argument adds 10 KB.
+- `int.Parse(span)` has a `NumberStyles` argument too, an optional one that you don't see. Use
+  `TryParse(span, out v)` instead.
 
-### 5. Share collection types
+A program that makes both kinds of call has both parsers, about 3.5 KB more than the general one alone.
 
-Every kind of collection, each set of type arguments, is compiled separately: `ArenaList<T>` for two
-element types is 5.5 KB, `Dict<int, int>` 7.5 KB, `StrDict<int>` 10 KB. Use the same types across
-the program.
+### 5. Use the same collection types everywhere
+
+`Dict<int, int>` costs 7.5 KB, and a `Dict` with other types costs its own. If two parts of the program
+can share one type, the second one is free.
 
 ### 6. Write bytes instead of strings
 
-`Console.Write` of a string or a `char` converts UTF-16 to UTF-8 on the way, about 1 KB of code. A
-program that prints only ASCII and is short of room can write bytes with `Out.WriteUtf8` instead
-([Out](../../concepts/glossary.html#out-and-in)), and call `Out.Flush()` where the text must show at
-once (the [language model](build-for-c64.html#a-language-model) does).
+A C# string holds 16-bit characters. `Console.Write` translates them to UTF-8 on the way out, which
+takes about 1 KB of code. A program that prints only ASCII can avoid that and write bytes:
 
-### 7. Keep arenas small
+```csharp no-sample
+Out.WriteUtf8("Ready\n"u8);
+Out.Flush();
+```
 
-This saves heap, not code. Use 1 KB blocks instead of the default 4 KB. Memory really does run out
-here:
+`Out` is [the library's own class for output](../../concepts/glossary.html#out-and-in). It collects
+the text first, and `Out.Flush()` makes it appear at once.
 
-- `Arena.Create(..., throwOnOutOfMemory: true)` says so when it does (see
-  [Catch arena mistakes](../memory/catch-arena-mistakes.html)).
-- `maxCapacity` caps an arena so it leaves the rest of the heap alone.
-- `Arena.FromBuffer` over a static buffer takes its memory out of the program's data instead, so the
-  arena is sure to have it once the program has loaded (see
-  [An arena in a buffer of your own](../../concepts/memory.html#an-arena-in-a-buffer-of-your-own)).
+### 7. Give arenas small blocks
 
-### 8. Give the heap stack space it doesn't need
+This saves heap, not code. An arena takes memory from the heap in blocks of 4 KB unless you say
+otherwise. On this machine ask for 1 KB:
 
-The shadow stack takes 2 KB, and llvm-mos keeps 1 KB between the heap and the soft stack. A
-program that needs less can give some of it back to the heap: [The stacks](#the-stacks).
+```csharp no-sample
+Arena arena = Arena.Create(1024);
+```
 
-### 9. Use the 8 KB under the KERNAL, or an REU
+<div class="fs-alt"></div>
 
-The RAM under the KERNAL ROM adds 8,065 bytes for data:
-[8 KB more](#kb-more-the-ram-under-the-kernal). For more than that, a RAM Expansion Unit keeps data
-outside the 64 KB and copies it in a piece at a time
-([Memory beyond 64 KB](build-for-c64.html#memory-beyond-64-kb-an-reu)).
+```fsharp no-check reason="a fragment, no-sample holds it"
+let arena = Arena.Create 1024un
+```
+
+Memory really does run out here, so decide what should happen then:
+
+- `Arena.Create(..., throwOnOutOfMemory: true)` makes the arena throw an exception that says so
+  ([Catch arena mistakes](../memory/catch-arena-mistakes.html)).
+- `maxCapacity` sets the most an arena may take, so that it leaves some of the heap to the others.
+- `Arena.FromBuffer` over a static buffer puts the arena's memory among the program's own data. If the
+  program loads, the arena has its memory
+  ([An arena in a buffer of your own](../../concepts/memory.html#an-arena-in-a-buffer-of-your-own)).
+
+### 8. Take memory back from the stacks
+
+The program reserves 2 KB for the shadow stack and 1 KB between the heap and the other stack. Many
+programs need less. [The stacks](#the-stacks) shows how to give the rest to the heap.
+
+### 9. Move data out of the 50 KB
+
+8,065 bytes of data fit in the RAM under the operating system's ROM, and hundreds of KB fit in a memory
+expansion. [Use memory beyond the C64's 50 KB](use-more-c64-memory.html) shows both.
 
 ## The stacks
 
-A program on a C64 has three stacks, and they share the 50 KB with everything else:
+A **stack** is where a program keeps the local variables of the methods that are running, and where it
+finds its way back when a method returns. On a PC there is one, of a megabyte or more, and you rarely
+think about it. A C64 program has three small ones:
+
+| Stack | What is on it | Size |
+|---|---|---|
+| The processor's own stack | the address to return to, for every call | 256 bytes at `$0100`, of which about 245 are usable |
+| The soft stack | the local variables that the compiler couldn't give a fixed address | what the heap leaves free, at the top of memory |
+| The [shadow stack](../../concepts/glossary.html#shadow-stack) | references to objects in local variables | 2 KB, part of the program's size |
+
+The heap grows up from the end of the program, and the soft stack grows down from the top. The heap
+stops 1 KB below where the stack was at the first allocation, and that 1 KB is the reserve:
 
 ```text
-$0100-$01FF  page 1: the processor's own stack, every call's return address
-
 $0801                                                             $CFFF
 +-------+--------------------------+----------->   <1 KB>  <-------------+
-| code  | statics, with the 2 KB   | heap, grows    reserve   soft stack, |
+| code  | fields, with the 2 KB    | heap, grows    reserve   soft stack, |
 |       | shadow stack among them  | up                       grows down  |
 +-------+--------------------------+----------->           <-------------+
 ```
 
-| Stack | What is on it | Size |
-|---|---|---|
-| The [shadow stack](../../concepts/glossary.html#shadow-stack) | The object references in local variables of compiled C# | 2 KB, part of the program's size |
-| The soft stack | What llvm-mos's code can't keep at fixed addresses | Above the heap. The soft stack ends where the heap does: 1 KB below where the stack was at the first allocation |
-| The processor's stack | Every call's return address | Page 1; the stack check counts 245 bytes |
-
-A program that keeps few objects in local variables can take some of the shadow stack's 2 KB back,
-and a program whose calls go deep can have more. llvm-mos also keeps 1 KB between the heap and the
-stack. A project sets both, in bytes, and the heap gets what they give back:
+A program that keeps few objects in local variables, and whose methods don't call each other deeply,
+can make both sizes smaller. The heap gets what they give back. The numbers are bytes, in the project
+file:
 
 ```xml
-<ZeroC64ShadowStack>384</ZeroC64ShadowStack>
-<ZeroC64StackReserve>512</ZeroC64StackReserve>
+<PropertyGroup>
+  <ZeroC64ShadowStack>384</ZeroC64ShadowStack>
+  <ZeroC64StackReserve>512</ZeroC64StackReserve>
+</PropertyGroup>
 ```
 
-The link fails when a program's code and statics end closer to the stack than that reserve. The
-build then says the program "doesn't fit in a C64's memory with room for its soft stack: its code
-and statics end less than the stack reserve (1024 bytes, or --stack-reserve) below the stack".
+A program with very deep calls can make them bigger instead.
 
-Past it, nothing stops a stack running into the memory below it, so measure first: fill the stacks
-with a pattern, run the program, and see how much of the pattern is left. The project's own stack
-check does that; it is in the repository's scripts only
-([In the zero-csharp repository](#in-the-zero-csharp-repository)). What it found:
+**Nothing stops a stack that grows too far.** It runs into the memory beside it, and the program may
+crash, hang or calculate nonsense. So leave a margin. These measurements of the test program
+`SmallStack` give an idea of what is used:
 
-- `SmallStack`, recursing 256 bytes deep, used 447 of 1,180 bytes of soft stack, 104 of 245 of the
-  processor's stack and 60 bytes of shadow stack (of the 1,024 it has in a build with the check,
-  whose code takes the rest of the 2 KB).
-- In deep recursion the processor's stack runs out first: 700 bytes deep takes 225 of its 245.
+| What it does | Soft stack | Processor's stack | Shadow stack |
+|---|---|---|---|
+| calls itself until 256 bytes of data are on the stack | 447 of 1,180 bytes | 104 of 245 | 60 bytes |
+| the same with 700 bytes | | 225 of 245 | |
 
-A program that does run off a stack corrupts memory, and may crash or hang.
+When a method calls itself many times, the processor's stack is the first to run out, and its size is
+fixed. Use a loop for anything that goes deep.
 
-## 8 KB more: the RAM under the KERNAL
+If the program's code and fields end too close to the top, there is no room for the reserve, and the
+build stops. The message says the program "doesn't fit in a C64's memory with room for its soft stack:
+its code and statics end less than the stack reserve (1024 bytes, or --stack-reserve) below the
+stack". Make the program smaller, or the reserve.
 
-Under the KERNAL ROM (the C64's operating system), at `$E000`, there is 8 KB of RAM that a program
-can't normally see. `C64.KernalRom = false` switches the ROM out, and `C64.RamUnderKernal` is that
-RAM, 8,065 bytes, to read and write like any other memory:
+## What fits: the sizes of real programs
 
-<!-- sample: samples/C64RomOut.cs rom-out -->
-```csharp
-C64.KernalRom = false;
-// Now the RAM is there, to read and write like any other memory.
-bool same = true;
-for (int i = 0; i < ram.Length; i++)
-    same &= ram[i] == Pattern(i);
-Console.WriteLine("Printed with the KERNAL ROM out.");
-```
-
-The KERNAL goes on working: printing, `In.ReadLine`, its interrupt (the keyboard, `C64.Ticks`) and
-anything else that calls it. The program's end switches the ROM back in.
-
-- **Writing to that RAM works with the ROM in too.** Reading then gives the ROM's bytes.
-- **Each KERNAL call costs about 100 cycles more** while the ROM is out.
-- **Code of your own that switches memory** with the processor port at `$01` should put back what it
-  found there.
-
-How it works: the RAM at the KERNAL's own jump table and interrupt vectors, which the 6502 reads
-while the ROM is out, sends each call and each interrupt to a few lines in the program that switch
-the ROM in for it and out again. That costs the cycles above, and the RAM above `$FF80`, which is
-why the program gets 8,065 bytes rather than 8,192.
-
-## Faster multiplication
-
-The 6502 can't multiply: each multiplication of two `int`s is a loop of shifts and adds, about 1,100
-processor cycles for two 16-bit numbers. A program that multiplies a lot can trade 1 KB of RAM for a
-table of quarter squares, which takes about 700 (`a * b = f(a + b) - f(a - b)`, with `f(m)` the
-table's `m * m / 4`):
-
-```xml
-<ZeroC64FastMultiply>true</ZeroC64FastMultiply>
-```
-
-It changes every multiplication of 32-bit numbers in the program (C#, F# and the program's own C),
-and gives the same results. A language model in F#, which scales every row of its weights and
-multiplies in its attention, runs 11% faster with it.
-
-## What the samples take
-
-These are the project's own C64 programs and what they leave for heap and stack. The Small samples
-are tests written to fit: each covers a piece of what the larger samples check. They give an idea
-of what fits:
+These are the project's own C64 programs. The ones that start with `Small` are tests, each for one part
+of the library. The size includes the 2 KB shadow stack.
 
 | Sample | Size | What is left for heap and stack |
 |---|---|---|
@@ -272,13 +272,6 @@ of what fits:
 | `SmallGuidParsing`, `SmallMath`, `SmallFormats` | 46 to 46.5 KB | 3.5 to 4 KB |
 | `SmallConsoleError`, `SmallDoubles` | 47.3 to 47.4 KB | 2.6 to 2.7 KB |
 
-The size includes the 2 KB shadow stack.
-
-## What the build already does
-
-The build already favors size everywhere: the C# compiler runs with `--Os`, every function is marked
-to be compiled for size, and llvm-mos optimizes the whole program at link time, which makes it a fifth
-smaller again.
 
 ## In the zero-csharp repository
 
@@ -288,7 +281,11 @@ This section is for people working on zero-csharp itself, with a clone of the re
 master, and fails when one grows by more than 256 bytes (`scripts/sizes.sh`). The Small samples each
 cover a piece of what `Strings`, `Casts`, `Collections` and the other large samples check.
 `tests/c64-libm` checks on llvm-mos's 6502 simulator that `Math`'s functions give the same bits as on
-a PC.
+a PC. They come from musl's math library, the one UEFI programs use; `Math.Pow` is fdlibm's, without
+tables. The samples `SmallMath` and `SmallTrig` show how many of the functions fit together.
+
+To favor size, the C# compiler runs with `--Os`, every function is marked to be compiled for size, and
+llvm-mos optimizes the whole program at link time, which makes it a fifth smaller again.
 
 ### Measure the stacks
 
@@ -313,4 +310,5 @@ It finds a near miss on the inputs the tests give. A program that does run off a
 memory and may crash or hang before it reaches its exit, where the check is made, and a program
 stopped by `Environment.FailFast` isn't checked.
 
-See also: [Build for the Commodore 64](build-for-c64.html) and [Memory without a GC](../../concepts/memory.html).
+See also: [Build for the Commodore 64](build-for-c64.html), [Use memory beyond the C64's 50
+KB](use-more-c64-memory.html) and [Memory without a GC](../../concepts/memory.html).

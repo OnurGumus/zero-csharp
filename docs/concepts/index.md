@@ -5,70 +5,74 @@ index: 0
 
 # Concepts
 
-Picture a word counter. It reads a file, prints a report and exits.
-Tomorrow you want to know how many characters you'd send if you
-personalized that report for a million readers. What changes?
+These pages explain how zero mode works and how it differs from .NET. The
+[how-to guides](../how-to/index.html) solve one task each. These pages give you the background,
+so that you know why the guides do what they do.
 
-## Start with three facts
+## The three things to know first
 
-1. **You can ship a native program.** In [zero mode](zero-mode.html) the
-   compiler builds the code you use into a program for the target machine.
-   The person running the counter doesn't need to install .NET.
-2. **You choose when to reclaim memory.** Keep the report. Give each
-   [personalized copy](../from-dotnet/first-port.html#step-2-free-each-round)
-   its own [temporary scope](../how-to/memory/temporary-scopes.html).
-   Once you know its length, you can add that number to a running total
-   and reclaim the copy.
-3. **You choose which failures the program can survive.** If opening one
-   input file fails, you may still want to process the next file. An
-   ordinary `catch` block won't run in zero mode.
-   [Catch.Run](../how-to/errors/recover-from-errors.html) gives you the
-   error so you can report the failed file and continue.
+If you know .NET, most of your knowledge is still right. Three things are different:
 
-To see the same choices in a working program, [build a quiz](../tutorial/index.html)
-that remembers the mistakes and discards everything else. For a specific
-problem, see the [task guides](../how-to/index.html).
+1. **Your program runs without .NET.** While you build, the compiler turns your code into a
+   program for the processor of the machine. The user doesn't have to install anything. This is
+   called [zero mode](zero-mode.html).
+2. **Nobody frees memory for you.** There is no garbage collector. An object stays in memory until
+   the program ends, unless you create it in a place that you free yourself. For a short program
+   that doesn't matter. For a long one, [Memory without a GC](memory.html) helps you choose the
+   right place.
+3. **`catch` blocks don't run.** An exception ends the program with a message. When you want to go
+   on after a failure, run the code inside
+   [`Catch.Run`](../how-to/errors/recover-from-errors.html), which returns the exception to you.
 
-## The vocabulary
+**If you read only one page, read [Memory without a GC](memory.html).** If you prefer to learn by
+writing a program, the [quiz tutorial](../tutorial/index.html) uses all three in a small game.
 
-These are the words that come up first. The [glossary](glossary.html) has all of them, each
-with a link to the page that explains it.
+## Start here
 
-- **zerocore** is the core library: `object`, `string`, `Span<T>`, allocation, casts and static
-  fields. It is what the compiler requires.
-- **lib** supplies temporary scopes, collections, string support, input and output.
-- A **[temporary scope](glossary.html#temporary-scope)** gives ordinary objects a common
-  end point. Open one per calculation and return only what the caller needs.
-- An **arena** hands out memory by moving a pointer forward and frees everything at once. Each arena
-  stands for one lifetime.
-- A **handle** is a struct holding one pointer, such as `Arena`, `ArenaList<T>` or `StrBuilder`. Copying it
-  shares what it points at.
-- A **mark** remembers an arena's position, and a **scope** frees back to it when a `using` block ends.
-- A **span** is a view of characters or elements that someone else owns. Reading through one allocates
-  nothing.
-- A **target** is where the program runs: Linux, macOS or Windows, Android, the iOS simulator,
-  WebAssembly, UEFI with no operating system, DOS, the Commodore 64 or the Commander X16, a
-  microcontroller (Arm or RISC-V), a GPU, or .NET's own runtime.
+- [Zero mode](zero-mode.html) explains what a program loses without .NET, what still works, and how
+  such a program is built.
+- [Memory without a GC](memory.html) shows the five places your data can live, and how to choose
+  one.
+- [Strings without a GC](strings.html) shows which string operations use new memory, and how to
+  avoid keeping strings you don't need.
+- [The memory safety rules](safety-rules.html) explains which lines need `unsafe`, and what to
+  write in the comment next to them.
 
-## The pages
+## Find out what works
 
-- [Zero mode](zero-mode.html): what a program gives up without the .NET runtime, shown in code,
-  what it keeps, and how it is built.
-- [Memory without a GC](memory.html) shows how temporary scopes work and when you need
-  to control the storage yourself.
-- [Strings without a GC](strings.html): what the core library's `string` can do, how spans and `Console`
-  avoid allocating, and where strings that must be kept come from.
-- [The memory safety rules](safety-rules.html): C# 15's updated memory safety rules, and how `lib/`
-  uses `unsafe` to mark the operations that can leave pointers dangling.
-- [Targets](targets.html): every target in one table, with what it needs and how it is tested, and
-  how one source becomes a program for each.
-- [Limits](limits.html): what doesn't port from .NET, what to use instead, and the known issues.
-- [What works as in .NET](what-works.html): records, unions, casts, comparers, binary formats and the
-  other parts that work as in .NET, with what they cost here.
-- [How a project builds](how-a-project-builds.html): what `dotnet build` runs, Debug and Release,
-  editors, and what changed between SDK versions.
-- [SDK properties](sdk-properties.html): every property a project can set, with its defaults.
+- [Targets](targets.html) lists every machine you can build for, and what works on each.
+- [Limits](limits.html) lists what doesn't work as in .NET, and what to do instead.
+- [What works as in .NET](what-works.html) goes through records, unions, casts and other parts
+  that work as you know them.
+- [Bits and binary formats](bits-and-bytes.html) covers .NET's types for single bits and for the
+  bytes of a file or a message.
+- [Vectors, matrices and tensor math](vectors-and-tensors.html) covers `System.Numerics` and
+  `TensorPrimitives`.
 
-- [Glossary](glossary.html): every word these pages use that .NET doesn't, in a sentence or two.
+## Know the build
 
-Read them in order, or, if you read only one, read [Memory without a GC](memory.html).
+- [How a project builds](how-a-project-builds.html) explains what `dotnet build` does, the
+  difference between Debug and Release, and which editors work.
+- [SDK properties](sdk-properties.html) lists every property you can set in a project file.
+
+## More about arenas
+
+An arena is a piece of memory that you fill and then empty with one call.
+
+- [Work with an arena](arenas.html) shows how to fill one, how to free all of it or only a part,
+  and the mistake to avoid.
+- [Limit an arena's memory](arena-size.html) shows what to do when memory runs out, and how to set
+  a limit.
+
+## More about text
+
+- [Read text without making strings](read-text-with-spans.html) shows how to cut up a line and read
+  numbers from it with spans.
+- [Change case and compare text](compare-text.html) covers upper and lower case, and comparing
+  without looking at case.
+- [Characters and encodings](characters-and-encodings.html) covers letters, digits, emoji and
+  turning text into bytes.
+
+## Look up a word
+
+- [Glossary](glossary.html) explains the words these pages use that .NET doesn't.

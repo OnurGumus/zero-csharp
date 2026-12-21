@@ -1,29 +1,77 @@
 ---
 title: Draw on the VGA screen
-index: 2
+index: 19
 ---
 
 # Draw on the VGA screen
 
-You want to move a shape across the screen. If you erase the old shape
-on the visible screen before drawing the new one, the player can see the
-gap. Draw the entire next picture in memory first, then show it.
+This page shows how a DOS program draws moving pictures in 256 colors, reads the keyboard and makes
+sound. It starts with a small program that slides a square across the screen, and then goes through the
+parts of a real game.
 
-The VGA mode here has 320 columns and 200 rows. Each pixel stores a single
-byte selecting one of 256 colors. That makes a picture 64,000 bytes.
-Allocate that space once and reuse it for every frame.
+DOS programs are built with a clone of the zero-csharp repository. [Build for DOS](build-for-dos.html)
+shows how to set it up and where to put a program of your own.
 
-The examples come from `samples/Vga.cs`. Build a DOS program with
-`./build.sh --dos` so it links the routines from `dos/runtime.c`.
+## A square that moves
 
-The sample calls them through the name `Machine`, which is `Dos` in a DOS build and `Uefi` in a UEFI
-one: `lib/Uefi.cs` has the same members, so the game also runs with no operating system (see
-[Build for UEFI](../platforms/build-for-uefi.html)). In your own DOS program, write `Dos` where the excerpts say
-`Machine`.
+**VGA** is the graphics hardware of a PC of that time. Its simplest mode has 320 by 200 pixels in 256
+colors, and one pixel is one byte. The library's `Dos` class uses this mode:
+
+```csharp no-sample
+using System;
+
+public static class Program
+{
+    public static int Main()
+    {
+        // One byte for each pixel: 64,000 bytes, made once.
+        Span<byte> picture = new byte[Dos.Width * Dos.Height];
+
+        Dos.Graphics();
+        Dos.SetColor(1, 63, 40, 0);         // color 1 is orange
+
+        int x = 0;
+        while (true)
+        {
+            Dos.PollKeys();
+            if (Dos.KeyDown(Dos.Esc))
+                break;
+
+            // Draw the whole picture in memory.
+            Dos.Fill(picture, 0);
+            for (int row = 90; row < 110; row++)
+                Dos.Fill(picture.Slice(row * Dos.Width + x, 20), 1);
+            x = (x + 1) % (Dos.Width - 20);
+
+            // Then show it.
+            Dos.WaitFrame();
+            Dos.Show(picture);
+        }
+
+        Dos.Text();
+        return 0;
+    }
+}
+```
+
+An orange square moves to the right and starts again at the left edge, until you press Esc.
+
+The important idea is that the program never draws on the screen directly. If it erased the old square
+on the screen and then drew the new one, you would sometimes see the moment in between, and the picture
+would flicker. So it draws each picture completely in memory first, in the array `picture`, and then
+copies the finished one to the screen.
+
+The array is made once and used again for every picture. There is no garbage collector, so a new array
+for each picture would soon fill the memory.
+
+The next sections explain each step, with code from a game in which you steer a ship between falling
+rocks:
+[`samples/Vga.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Vga.cs). The game says
+`Machine` where your program says `Dos`. That is only a name for `Dos` in a DOS build. In a build for
+UEFI, where a program runs with no operating system, it stands for `Uefi`, a class with the same
+members ([Build for UEFI](../platforms/build-for-uefi.html)).
 
 ## Switch to graphics mode
-
-Make a buffer for the picture, switch the screen to graphics mode, and set the colors you use:
 
 <!-- sample: samples/Vga.cs setup -->
 ```csharp
@@ -33,18 +81,18 @@ Machine.Graphics();
 SetPalette();
 ```
 
-`Dos.Graphics()` selects 320x200 with 256 colors (mode 0x13). The picture is one byte per pixel, row
-after row: the pixel at `x, y` is `picture[y * Dos.Width + x]`, and its value is a color number. The
-sample allocates the buffer once with `new`, which is never freed, and keeps it for the whole run.
+`Dos.Graphics()` switches the screen to 320 by 200 pixels with 256 colors, which PC programmers know as
+mode 0x13.
 
-For example, the first row occupies positions 0 through 319. The first
-pixel on the second row is at 320, so the pixel at `x = 3, y = 1` is at
-323. Changing that one byte changes one pixel.
+The pixels are in the array row after row. The first row has the positions 0 to 319, and the first
+pixel of the second row is at 320. So the pixel in column `x` and row `y` is
+`picture[y * Dos.Width + x]`. For example, `x = 3, y = 1` is at position 323.
 
 ## Choose the colors
 
-Each of the 256 color numbers gets its color from `Dos.SetColor(index, red, green, blue)`, with each
-component from 0 to 63 (the VGA has 6 bits each):
+A pixel's byte is only a number. Which color it means is set by `Dos.SetColor(index, red, green,
+blue)`, for each number that you use. Red, green and blue go from 0 to 63, not to 255, because the VGA
+has 6 bits for each:
 
 <!-- sample: samples/Vga.cs palette -->
 ```csharp
@@ -55,14 +103,14 @@ Machine.SetColor(Hull, 10, 50, 60);
 Machine.SetColor(Cockpit, 63, 55, 10);
 ```
 
-The sample names its color numbers as `byte` constants (`Black`, `Hull` and so on), so drawing code
-says which thing it draws, not which number.
+The game gives its color numbers names, as `byte` constants such as `Hull`, so that the drawing code
+says what it draws.
 
-## Draw into your own buffer
+## Draw into the picture
 
-Draw the whole frame into the buffer, not onto `Dos.Screen`. Writing the screen while it's being shown
-flickers. `Dos.Fill` sets a span of bytes to one color with the processor's block instructions, so a
-row of a rectangle is one call:
+`Dos.Fill` sets a row of bytes to one color. A filled rectangle is one call for each of its rows. The
+first two lines cut off what is outside the picture; without them, a rock at the edge would be drawn
+into the next row, or outside the array:
 
 <!-- sample: samples/Vga.cs fill-rect -->
 ```csharp
@@ -74,11 +122,12 @@ for (int row = top; row < bottom; row++)
     Machine.Fill(picture.Slice(row * W + left, right - left), color);
 ```
 
-`Dos.Fill(picture, Black)` clears the whole picture the same way.
+`Slice(start, length)` gives the part of `picture` that belongs to this row, without copying it.
+`Dos.Fill(picture, Black)` clears the whole picture in the same way.
 
-## Show it after `WaitFrame`
+<a id="show-it-after-waitframe"></a>
 
-When the frame is finished, wait for the screen refresh and copy the picture to the screen:
+## Show the finished picture
 
 <!-- sample: samples/Vga.cs frame -->
 ```csharp
@@ -87,21 +136,28 @@ Machine.WaitFrame();
 Machine.Show(picture);
 ```
 
-`Dos.WaitFrame()` returns when the monitor's beam starts back to the top, 70 times a second in this
-mode: the moment to change the screen without tearing. `Dos.Show` copies the picture with block
-instructions. At 386DX-33 speed under Bochs, a whole screen takes `Show` or `Fill` a few milliseconds, against
-about a hundred for `Span`'s `CopyTo` and `Fill`. That is the emulator's instruction count, not a
-measurement on hardware.
+The monitor draws the screen from top to bottom, 70 times a second in this mode. If you change the
+picture while it is half drawn, you see the top of the old one above the bottom of the new one, which
+is called tearing. `Dos.WaitFrame()` waits until the monitor has finished and goes back to the top.
+`Dos.Show` then copies your picture to the screen.
 
-Some emulators don't imitate the VGA's timing (QEMU flips the status bit on every read), so a frame
-also never takes less than 13 ms by the clock. On a real VGA, where frames are 14.3 ms apart, that
-wait never happens.
+`Dos.Show` and `Dos.Fill` use the processor's instructions for whole blocks of memory. For a full
+screen they take a few milliseconds. `CopyTo` and `Fill` of a `Span` take about a hundred. (That was
+measured in Bochs at the speed of a 386DX-33. It is the emulator's count of instructions, not a
+measurement on a real machine.)
+
+Some emulators don't imitate the timing of the VGA. In QEMU, `WaitFrame` would return almost at once.
+So it also waits until 13 ms have passed since the last frame. On a real VGA the frames are 14.3 ms
+apart, and that extra wait never happens.
 
 ## Read the keyboard
 
-Call `Dos.PollKeys()` once per frame. It takes in what happened on the keyboard since the last call.
-Then `Dos.KeyDown(scanCode)` says whether a key is held, and `Dos.ReadKey()` returns the presses one
-at a time:
+Call `Dos.PollKeys()` once for each picture. It takes in everything that happened on the keyboard since
+the last call. After it there are two ways to ask:
+
+- `Dos.KeyDown(key)` says whether a key is held down now. Use it for steering.
+- `Dos.ReadKey()` gives the key presses one after another, and 0 when there are no more. Use it for
+  commands. A press is kept until you read it, so a quick tap isn't lost. Up to 32 presses can wait.
 
 <!-- sample: samples/Vga.cs input -->
 ```csharp
@@ -116,17 +172,16 @@ int steer = (Machine.KeyDown(Machine.Right) ? 1 : 0)
             - (Machine.KeyDown(Machine.Left) ? 1 : 0);
 ```
 
-- **Scan codes** identify a key by its position, whatever is printed on it. `Dos` names the common
-  ones: `Esc`, `Enter`, `Space`, `Up`, `Down`, `Left` and `Right`.
-- **`KeyDown`** is for steering: it is true while the key is held.
-- **`ReadKey`** is for commands: a press is kept until you read it, so a quick tap isn't missed. It
-  returns the scan code in the high byte and the character in the low byte (0 for keys without one),
-  or 0 when no press is waiting. Up to 32 presses wait.
+`Dos.Esc`, `Enter`, `Space`, `Up`, `Down`, `Left` and `Right` are **scan codes**. A scan code is the
+position of a key on the keyboard, whatever is printed on it. `ReadKey` returns two things in one
+number: the scan code in the high byte, which is why the code above shifts by 8, and the character in
+the low byte. The character is 0 for a key without one, such as an arrow.
 
-## Leave graphics mode
+## Sound, and back to the text screen
 
-`Dos.Text()` switches back to the 80x25 text screen. The game does that before it prints the best
-score:
+`Dos.Sound(hertz)` starts a tone on the PC's speaker. It goes on until the next call, and
+`Dos.Sound(0)` turns it off. `Dos.Text()` switches back to the text screen with 80 columns and 25 rows.
+The game does both before it prints the best score:
 
 <!-- sample: samples/Vga.cs back-to-text -->
 ```csharp
@@ -138,31 +193,40 @@ if (s_best > bestBefore)
 Console.WriteLine($"Best score: {s_best}");
 ```
 
-`Dos.Sound(0)` turns the speaker off; a tone from `Dos.Sound(hertz)` sounds until the next call.
+If your program ends without `Dos.Text()`, DOS is left in graphics mode.
 
-## Build and run
+## Run the game
 
 ```bash
 ./build.sh --dos Vga
 ./run.sh --dos --window Vga      # arrow keys steer, Esc quits
-./run.sh --dos Vga test          # 300 frames by itself, then a report
 ```
 
-`Vga test` plays by itself, then checks that the screen holds the picture it drew, that the clock
-runs, that the speaker switches on and off, and that a file can be written, appended to, read back and
-deleted. `test.sh --dos` uses it.
+The emulator is faster than a real 386. To see the game at about the speed of a 386DX-33 in Bochs, use:
 
-## Watch out for
+```bash
+DOS_IPS=6000000 ./run.sh --dos --window Vga
+```
 
-- **Move by the clock, not by frames.** A machine too slow to draw 70 frames a second would otherwise
-  slow the game down. `Vga.cs` takes 70 steps a second by `Dos.Ticks` (milliseconds) and draws after
-  them, so a slow machine drops frames instead.
-- **Emulators are faster than a 386.** `DOS_IPS=6000000 ./run.sh --dos --window Vga` is about a
-  386DX-33 under Bochs. There a frame of the game takes 11 ms, inside the 14.3 ms between refreshes.
-- **Start the mouse after `Graphics()`.** `Dos.MouseStart()` returns the number of buttons, or 0
-  without a driver; drivers reset themselves when the screen mode changes. `Dos.Mouse(out x, out y)`
-  returns the buttons held and the position in screen pixels.
-- **File names are DOS names:** at most 8 characters, a dot and 3 more, such as `VGA.DAT`.
+At that speed a frame of the game takes 11 ms, so it still fits in the 14.3 ms between two frames.
 
-See also: the [`Dos` reference](../../reference/dos.html), [Build for DOS](build-for-dos.html), and
+## Things to know for a game
+
+- **Move by the clock, not by pictures.** The square above moves one pixel for each picture, so on a
+  machine that can't draw 70 pictures a second, it is slower. A game shouldn't slow down. `Vga.cs`
+  looks at `Dos.Ticks`, the time in milliseconds, and makes 70 steps a second. A slow machine then
+  makes several steps between two pictures.
+- **Start the mouse after `Dos.Graphics()`,** because a mouse driver resets itself when the screen mode
+  changes. `Dos.MouseStart()` returns the number of buttons, or 0 without a driver.
+  `Dos.Mouse(out x, out y)` gives the position in pixels and returns the buttons that are held.
+- **File names** have at most 8 characters, a dot and 3 more, such as `VGA.DAT`.
+
+## In the zero-csharp repository
+
+`./run.sh --dos Vga test` lets the game play 300 frames by itself. It then checks that the screen shows
+the picture it drew, that the clock runs, that the speaker switches on and off, and that a file can be
+written, appended to, read back and deleted. `test.sh --dos` uses it. The functions behind `Dos` are in
+`dos/runtime.c`.
+
+See also: the [`Dos` reference](../../reference/dos.html), [Build for DOS](build-for-dos.html) and
 [How the targets work](../../concepts/targets.html).

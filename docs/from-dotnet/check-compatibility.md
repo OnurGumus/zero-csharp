@@ -1,38 +1,24 @@
 ---
 title: Check compatibility
-index: 1
+index: 2
 ---
 
 # Check compatibility
 
-Before you move a project to [zero mode](../concepts/zero-mode.html), you want to know how
-much will break and where. `dotnet zero check` tells you without changing the project. Give it
-a regular C# or F# project. It asks MSBuild which files the project compiles, copies that list
-into a temporary zero project and compiles it there. Then it reads the sources for the three
-things zero mode does differently: reflection, `catch` blocks and loops that allocate. The
-original project stays as it is.
+Before you move a project to [zero mode](../concepts/zero-mode.html), you want to know how much work it will be.
+The command `dotnet zero check` reads your .NET project and prints a list: what won't compile, and what will compile
+but needs a closer look, with the file and line of each place. It doesn't change your project.
 
-The result is a report: what doesn't compile, and what compiles but needs a closer look.
-[Port a .NET program](port-a-dotnet-program.html) shows what to do with it, step by step.
+## Check a project
 
-## Install the checker
-
-The checker is a .NET tool on NuGet, `ZeroCSharp.Check`. It needs the .NET SDK 10.0.400 or
-newer, as the zero SDK does.
+The checker is a .NET tool, a small program that you install once with `dotnet`. It needs the .NET SDK 10.0.400 or
+newer:
 
 ```bash
 dotnet tool install --global ZeroCSharp.Check
 ```
 
-To use the bundled skill with Codex or Claude Code, see
-[Follow tool updates](../how-to/write-with-claude-code.html#follow-tool-updates).
-
-The tool's version is the version of `ZeroCSharp.Sdk` it checks against. The first check
-downloads that SDK package and, for C#, the compiler package it uses. NuGet caches them.
-
-## Run it
-
-In your application's directory, give the path to one project:
+Then go to the folder of your project and give the command the project file:
 
 ```bash
 dotnet zero check MyApp.csproj
@@ -44,8 +30,14 @@ dotnet zero check MyApp.csproj
 dotnet zero check MyApp.fsproj
 ```
 
-A project that targets several frameworks has a different file list and references for each.
-The checker then stops and asks you to choose one with `--framework`:
+The first check takes longer, because it downloads the Zero C# SDK, and for C# also its compiler.
+
+The check runs your project's own build settings, and those can start other programs. So check only projects that you
+trust, as with `dotnet build`.
+
+### A project with several target frameworks
+
+If the project has `<TargetFrameworks>` with more than one name in it, the checker stops and asks you to choose one:
 
 ```bash
 dotnet zero check Engine/Engine.csproj --framework net11.0
@@ -57,13 +49,10 @@ dotnet zero check Engine/Engine.csproj --framework net11.0
 dotnet zero check Engine/Engine.fsproj --framework net11.0
 ```
 
-The check runs MSBuild on the project, so run it on projects you trust, as you would any
-MSBuild command.
+## Read the report
 
-## An example run
-
-Here is the C# program the checker's own tests use. It sits in `Program.cs` of a console
-project with `<TargetFramework>net10.0</TargetFramework>`:
+Here is a small program that has a problem of almost every kind. It is the `Program` file of an ordinary console
+project for `net10.0`:
 
 <!-- sample: sdk/test/fixtures/portcheck/cs/Review.txt file -->
 ```csharp
@@ -76,9 +65,21 @@ Console.WriteLine(typeof(int).GetProperties());
 Console.WriteLine(Environment.WorkingSet);
 ```
 
-It has something for most sections of the report: a `catch` (line 4), an array made in a loop
-(line 3), a reflection call (line 6) and a property zero mode doesn't have (line 7). The
-checker of SDK 0.27.0 reports this for it, and exits with code 1:
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="checked by hand with ZeroCSharp.Check 0.27.0"
+open System
+
+for i in 0 .. 9 do
+    try printfn "%d" [| i |].Length
+    with _ -> printfn "failed"
+printfn "%d" (typeof<int>.GetProperties().Length)
+printfn "%d" Environment.WorkingSet
+```
+
+The checker of SDK 0.27.0 prints this report. The long lines are wrapped here:
+
+<div class="lang-text" data-lang="csharp">
 
 ```text
 Zero compatibility report for App.csproj (net10.0)
@@ -111,71 +112,129 @@ Source check only. Build and run on the native target to check behavior and
 memory.
 ```
 
-Each finding is one line, with the file, line and column first. The long lines are wrapped
-here. The two compile errors appear as the compiler prints them, with the project's directory
-taken off the path: zero mode's `Type` has no `GetProperties`, and its `Environment` no
-`WorkingSet`. A "Compiler warnings" section appears after "Other Zero compile errors" when
-there are warnings.
+</div>
 
-In F#, the same kinds of findings have their own messages:
+<div class="lang-text" data-lang="fsharp">
 
 ```text
+Zero compatibility report for App.fsproj (net10.0)
+1 source file checked with ZeroCSharp.Sdk/0.27.0
+
+Missing names or APIs (2)
+  Program.fs(6,27): error FS0039: The type 'Type' does not define a field,
+  constructor, or member named 'GetProperties'.
+  Program.fs(7,26): error FS0039: The type 'Environment' does not define a
+  field, constructor, or member named 'WorkingSet'.
+
+Other Zero compile errors (0)
+
+Dependencies to verify separately (0)
+
+Possible reflection (1)
+  Program.fs(6,27) Check GetProperties for runtime reflection. Consider
+  generated code or explicit cases.
+
 Exception handling differences (1)
-  Review.fs(3,5) Synchronous try/with is skipped. Use Result or Catch.Run.
+  Program.fs(4,5) Synchronous try/with is skipped. Use Result or Catch.Run.
+
+Possible allocations in loops (1)
+  Program.fs(4,22) Possible allocation in a loop. Check the native allocation
+  report.
+
+Source check only. Build and run on the native target to check behavior and
+memory.
 ```
 
-The command exits with one of three codes:
+</div>
+
+Each entry starts with the file, the line and the column. For example, `(6,31)` is line 6, column 31. The report says
+four things about this program:
+
+- **Lines 6 and 7 don't compile.** In zero mode, `Type` has no `GetProperties` and `Environment` has no `WorkingSet`.
+- **Line 6 uses reflection.** This is the same call again. It is listed twice because the checker also looks for
+  names that belong to reflection.
+- **Line 4 catches an exception.** That compiles, but the handler won't run.
+- **A line in the loop creates an array in every pass.** That compiles too, but in zero mode nothing removes those
+  arrays, so they stay in memory until the program ends.
+
+## What to do with each finding
+
+Begin with **Dependencies to verify separately**, if there are any. Your project may use another project or a package.
+The checker leaves those out, so every name that comes from them is reported as missing. Look for a version of the
+package that was made for zero mode, and check your other projects on their own. Do this before you change any code.
+
+Then go through the other sections:
+
+| Section | What it means | What to do |
+|---|---|---|
+| Missing names or APIs | The compiler doesn't know a type, a name or a member (errors CS0117, CS0234, CS0246, CS1061, or FS0039 in F#). | If it isn't from a dependency, check the `using` lines. Then look the name up in [What to use instead](what-to-use-instead.html). |
+| Other Zero compile errors | All other errors of the compiler and the Zero C# SDK. | Look the code up in [Build errors](port-a-dotnet-program.html#build-errors). |
+| Compiler warnings | The warnings of the same build. This section appears only if there are some. | Read them as in any build. |
+| Dependencies to verify separately | The projects, packages, assemblies and frameworks that your project refers to. | See above. |
+| Possible reflection | A call whose name belongs to reflection, such as `GetProperties` or `Activator.CreateInstance`. | Look at the line. The checker compares only names, so it can be a method of your own, or a call of [`Zero.Reflection`](../how-to/libraries/use-reflection.html), which is fine. Otherwise write the code out, or [generate it during the build](../how-to/libraries/generate-code-at-build-time.html). |
+| Exception handling differences | A `catch` or `finally`, or in F# a `try`/`with` or `try`/`finally`. In zero mode, a throw skips them. | For a failure that you expect, return an error, for example with a `Try...` method or a `Result`. Otherwise use [`Catch.Run`](../how-to/errors/recover-from-errors.html), and put cleanup code after it. |
+| Possible allocations in loops | An object, array or collection (in F# also a list or record) that is created inside a loop. | Nothing yet. When the program runs in zero mode, [measure it](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap). If the memory grows, use a [temporary scope](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter) inside the loop. |
+
+In F#, `try/with` directly inside a `task`, `backgroundTask` or `async` block works in zero mode, so the checker doesn't
+report it. It does report a `try/with` in a function or in a condition inside such a block, because there it doesn't
+work.
+
+<details class="lesson">
+<summary>All the names that count as reflection</summary>
+
+`GetProperties`, `GetProperty`, `GetFields`, `GetField`, `GetMethod`, `GetMethods`, `GetCustomAttribute`,
+`GetCustomAttributes`, `GetConstructor`, `GetConstructors`, `GetTypes`, `MakeGenericType`, `MakeGenericMethod`,
+`GetUnionCases`, `GetRecordFields` and `Activator.CreateInstance`.
+
+</details>
+
+<a id="what-still-needs-a-test"></a>
+
+## What the check can't tell you
+
+The checker compiles your code and reads it. It doesn't run it. An empty report means that the code compiles in zero
+mode. It doesn't mean that the program does the same as before.
+
+The checker can also miss things. It doesn't follow calls, so it doesn't see an object that is created in a function
+that your loop calls. And it counts some places twice, like line 6 above, so the number of findings isn't the number of
+changes you have to make.
+
+To be sure, [port one part of the program](port-a-dotnet-program.html) and run both versions with the same input. Include
+input that causes an error, and a loop that runs for a long time. [Your first port](first-port.html) shows what to
+compare in a small program.
+
+## Use the check in a script
+
+The exit code of the command tells a script what happened:
 
 | Exit code | Meaning |
 |---|---|
 | `0` | Nothing to report. |
-| `1` | There are findings to review, including warnings or dependencies to verify. |
-| `2` | The check couldn't run: for example, the SDK wasn't available, the project doesn't exist, or you need to choose a framework. |
+| `1` | There is something to look at. Warnings and dependencies count too. |
+| `2` | The check couldn't run. For example, the project doesn't exist, the SDK can't be downloaded, or you have to choose a framework. |
 
-## What to do with each finding
+The tool has the same version numbers as the Zero C# SDK, and each version checks against the SDK with its own number. To
+check against a newer SDK, update the tool.
 
-Start with the dependencies. A missing type may come from another project or a package that
-the temporary build left out. Check that project on its own before rewriting the code that
-calls it.
+If you port with Codex or Claude Code, the tool also brings instructions for them.
+[Follow tool updates](../how-to/write-with-claude-code.html#follow-tool-updates) shows how to use them.
 
-| Section | What it means | Do this |
-|---|---|---|
-| Missing names or APIs | The compiler couldn't resolve a type, name or member: CS0117, CS0234, CS0246, CS1061 or F# FS0039. | Check dependencies, `using` lines and spelling first. Then look the API up in [What to use instead](what-to-use-instead.html). |
-| Other Zero compile errors | Every other error from the C# or F# compiler and the zero SDK, with its location when the compiler gives one. | Look the code up in [Build errors](port-a-dotnet-program.html#build-errors). |
-| Compiler warnings | The warnings of the same build. Only shown when there are some. | Read them as you would in any build. |
-| Dependencies to verify separately | Project, package, assembly and framework references, which the temporary build leaves out. When there are any, the report adds that missing names above may come from them. | Look for a `zero03` version of each package. For a project of your own, check it separately, or move that component too. |
-| Possible reflection | A call named `GetProperties`, `GetProperty`, `GetFields`, `GetField`, `GetMethod`, `GetMethods`, `GetCustomAttribute`, `GetCustomAttributes`, `GetConstructor`, `GetConstructors`, `GetTypes`, `MakeGenericType`, `MakeGenericMethod`, `GetUnionCases`, `GetRecordFields` or `Activator.CreateInstance`. | Check the receiver first. The checker matches names alone, so even [`Zero.Reflection`](../how-to/libraries/use-reflection.html) calls can appear. For .NET APIs, use explicit code, generated code or a supported `Reflect` query. |
-| Exception handling differences | A C# `catch` or `finally`, or an F# `try`/`with` or `try`/`finally` that isn't inside a `task`, `backgroundTask` or `async` builder. In zero mode a throw skips them. | Return an error (a `Try…` method, a `Result`) for failures you expect, or use [`Catch.Run`](../how-to/errors/recover-from-errors.html). Move cleanup outside `Catch.Run`. |
-| Possible allocations in loops | `new`, an array or a collection expression (in F#, also a list or a record) inside a `for`, `foreach`, `while` or `do` loop. | Nothing yet. Build the program, then measure with the native [allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap). Try `Temporary.Open()` inside a loop that grows ([Step 4 of the port](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter)). |
+## How it works
 
-The F# builders `task`, `backgroundTask` and `async` handle exceptions themselves, which is
-why a handler in the body of one isn't reported. A handler in a local function or a condition
-inside the builder is still reported: the builder doesn't translate those.
+The checker asks MSBuild, the program behind `dotnet build`, which files your project compiles. It makes a temporary zero
+project with the same files and compiles that one. Then it reads your source files and looks for the three things that
+compile but behave differently: reflection, exception handlers, and objects that are created in loops.
 
-## What still needs a test
+The temporary project uses these parts of yours:
 
-The check is a compile and a read of the source. It doesn't link or run anything. A clean
-report means the code compiles in zero mode, not that it behaves the same.
+- the list of source files. For F# this includes `CompileBefore` and `CompileAfter`, in the order that `CompileOrder`
+  gives;
+- the symbols that your project defines for `#if`, plus `ZERO`;
+- for C#, the `using` lines that your project adds to every file, such as `System.IO`, but not the ones for HTTP that
+  .NET's console template adds.
 
-What the temporary build uses:
-
-- The project's evaluated `Compile` items, its constants and the `ZERO` symbol. For F#, also
-  `CompileBefore` and `CompileAfter` files, in the order `CompileOrder` gives.
-- The project's C# `using` imports, such as `System.IO`, but not the console template's
-  implicit HTTP imports.
-- The zero SDK's own source generators.
-
-Custom build steps, files added by build targets and third-party generators can change the
-result of a full build.
-
-The last three sections come from reading the syntax. They can miss indirect calls,
-allocations in helper functions, captured variables and other work the compiler does. One
-expression can also show up in two sections, so adding the counts overstates how much code
-must change.
-
-To check behavior, [port one component](port-a-dotnet-program.html) and run the same inputs,
-failure cases and long loops in both builds. The [word counter](first-port.html) shows what to
-compare.
+It uses the source generators of the Zero C# SDK, but not those of other packages. It also leaves out build steps of your
+own and files that such steps create. A real build of your project can therefore give a different result.
 
 ## In the zero-csharp repository
 

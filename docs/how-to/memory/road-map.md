@@ -5,18 +5,17 @@ index: 10
 
 # Find a route on a changing map
 
-A town closes. Roads from other towns still point to it. How can a route planner
-ignore those roads, even if another town takes the old one's place in memory?
+This page builds a small route planner. It stores towns and roads, finds the shortest way between two towns, and still
+works when a town is taken off the map. You can use the same structure for any data in which items refer to each other
+and can be removed: rooms and doors in a game, or tasks that wait for other tasks.
 
-This example uses [pools and handles](remove-items-one-by-one.html#how-a-pool-and-handles-help).
-A handle identifies a particular use of a slot. The planner checks each destination's
-handle before visiting it. Follow the complete examples in
-[Links.cs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Links.cs)
-or [Collections.fs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Collections.fs).
+It uses two collections of the type `Pool<T>`. A pool stores structs and lets you remove them one at a time. For each item
+it gives you a *handle*, a small value that finds the item again. If the item was removed, its handle finds nothing, even
+if a new item has taken its place. [Remove items one by one](remove-items-one-by-one.html) introduces both.
 
-## Pick a route
+## The map
 
-The map, with distances in km:
+These are the towns, with the distances in km:
 
 ```text
              230          150          150
@@ -27,18 +26,10 @@ The map, with distances in km:
    hill
 ```
 
-**Predict the detour.** How far is it from harbor to lake? Remove ford.
-Which road replaces the two roads through ford, and how much farther is it?
+The shortest way from harbor to lake goes through mill and ford: 230 + 150 + 150 = 530 km. If ford is removed, the direct
+road from mill to lake is left: 230 + 330 = 560 km.
 
-<details class="lesson">
-<summary>Check the distances</summary>
-
-Going through ford takes 230 + 150 + 150 = 530 km. The direct road from mill
-to lake makes it 230 + 330 = 560 km. The detour adds 30 km.
-
-</details>
-
-Building it and asking for the shortest way, before and after `ford` is removed:
+This is what the finished code looks like when you use it:
 
 <!-- sample: samples/Links.cs map-use -->
 ```csharp
@@ -74,10 +65,18 @@ map.RemoveTown(ford)
 let after = distance map harbor lake    // 560, mill to lake
 ```
 
-## Towns and roads
+(`arena` is an [arena](../../concepts/glossary.html#arena), a block of memory from which the pools take their space. One
+made with `Arena.Create(4096)` is enough.)
 
-Towns and roads live in two pools. A town has any number of roads, so it holds a handle to its first
-road, and each road holds a handle to the next. Here are `mill`'s roads; every arrow is a handle:
+Now we write the parts: the towns and roads, `Join`, `RemoveTown` and `Distance`.
+
+## Store towns and roads
+
+A town can have any number of roads. A struct can't contain a list that grows, so we connect the roads to each other. The
+town has the handle of its first road. Each road has the handle of the next road of the same town. The last one has a null
+handle.
+
+These are the roads of mill. Every arrow is a handle:
 
 ```text
   Towns pool         Roads pool
@@ -87,6 +86,8 @@ road, and each road holds a handle to the next. Here are `mill`'s roads; every a
   +-------------+    | Next ------+--> | Next ------+--> | Next: null |
                      +------------+    +------------+    +------------+
 ```
+
+In code, these are two structs:
 
 <!-- sample: samples/Links.cs map -->
 ```csharp
@@ -127,7 +128,9 @@ and [<Struct>] Road =
     new(``to``, km, next) = { To = ``to``; Km = km; Next = next }
 ```
 
-`Map` keeps the two pools. Adding a road puts it in front of its town's list:
+A third struct has the two pools, and the methods that add to them. `Join` makes two roads, one in each direction, so that
+you can go both ways. `OneWay` puts the new road at the front of the town's roads. The road that was first until now becomes
+its `Next`:
 
 <!-- sample: samples/Links.cs map-join -->
 ```csharp
@@ -182,9 +185,12 @@ type RoadMap =
         this.OneWay(b, a, km)
 ```
 
-## Removing a town
+In `OneWay`, `ref Town town` in C# and `let town = &...` in F# refer to the town in the pool. Without that, `town` would be a
+copy, and the new `FirstRoad` would be lost.
 
-`RemoveTown` walks the town's own roads, removes each, then removes the town:
+## Remove a town
+
+`RemoveTown` goes through the town's own roads and removes each one. Then it removes the town:
 
 <!-- sample: samples/Links.cs map-remove -->
 ```csharp
@@ -218,8 +224,10 @@ member this.RemoveTown(town: Handle<Town>) =
     this.Towns.Remove(town) |> ignore
 ```
 
-It doesn't touch the roads *to* the town from other towns. After `RemoveTown(ford)`, `mill` still
-has its road to `ford`:
+The next road is read *before* the current one is removed. Afterwards its handle would no longer work.
+
+There is something we didn't do. The other towns still have their roads to the removed town. After `RemoveTown(ford)`, mill
+still has its road to ford:
 
 ```text
   +-------------+    +------------+    +------------+    +------------+
@@ -228,18 +236,51 @@ has its road to `ford`:
   +-------------+    | Next ------+--> | Next ------+--> | Next: null |
                      +------------+    +------------+    +------------+
                                              |
-                                     a stale handle: ford was removed
+                                     this handle finds nothing now
 ```
 
-That road is harmless. Its `To` is stale, so `Towns.Contains(road.To)` is false, even after a new
-town takes `ford`'s slot. Code that follows roads checks that and skips the road.
+This does no harm. For such a road, `Towns.Contains(road.To)` is `false`, and it stays `false` even if a new town gets
+ford's place. Whoever follows the roads has to ask this question first, and skip the road if the answer is no.
 
-## Finding the shortest way
+<a id="finding-the-shortest-way"></a>
 
-`Distance` does that check. The rest is an ordinary shortest-path search (Dijkstra's, with a scan
-instead of a priority queue), whose tables are [scratch memory](use-scratch-memory.html)
-keyed by handle and gone when it returns. `Trip` is a struct carrying the map and both towns into
-the scratch block:
+## Find the shortest way
+
+`Distance` uses a well-known method, Dijkstra's algorithm. It goes like this:
+
+1. Remember for each town the shortest distance found so far. At the beginning only the start is known, with 0 km.
+2. Take the nearest town that isn't done yet. No shorter way to it can turn up later, so it is done now.
+3. Look at each of its roads. If the way through this town is shorter than what is known for the town at the other end,
+   remember the new distance.
+4. Repeat from 2, until the nearest town is the one we want.
+
+The two tables for this, `best` and `done`, are needed only during the search. So they are in
+[scratch memory](use-scratch-memory.html), which is freed when the search returns. Scratch memory is used inside a lambda. The
+lambda can't use the variables of the method around it, so they are passed in, together in one small struct, `Trip`:
+
+<!-- sample: samples/Links.cs trip -->
+```csharp
+public struct Trip
+{
+    public Map Map;
+    public Handle<Town> From;
+    public Handle<Town> To;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Collections.fs trip -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+[<Struct>]
+type Trip =
+    val Map: RoadMap
+    val From: Handle<Town>
+    val To: Handle<Town>
+    new(map, from, ``to``) = { Map = map; From = from; To = ``to`` }
+```
+
+This is the search. Look for the line with `Towns.Contains`, which skips the roads to removed towns:
 
 <!-- sample: samples/Links.cs distance -->
 ```csharp
@@ -326,25 +367,32 @@ let distance (map: RoadMap) from ``to`` =
     Arena.Scratch(Trip(map, from, ``to``), shortest)
 ```
 
-## Sweeping out dead roads
+To find the nearest town, this code looks through all known towns each time. That keeps the example short, and for a small map
+it is fast enough. For a large map, use a priority queue.
 
-The roads left behind still take slots in the `Roads` pool. Where towns come and go often, sweep
-them out now and then. A dead road is still in its town's list, so the sweep unlinks it before it
-removes it; `link` is a `ref` to the handle that leads to the road, the town's `FirstRoad` or the
-previous road's `Next`:
+<a id="sweeping-out-dead-roads"></a>
+
+## Clean up roads that lead nowhere
+
+The roads to removed towns do no harm, but they still take up places in the `Roads` pool. If towns come and go all the time,
+remove such roads now and then.
+
+You can't just remove the road from the pool, because the road before it would still have its handle, and the next search
+would stop with an error there. First, the road before it has to get the handle of the road after it:
 
 ```text
-  link refers to the Next that leads to the dead road:
-
+  before:
   FirstRoad --> [ To: lake | Next ] --> [ To: ford | Next ] --> [ To: harbor ]
                              ^ link       (dead)
 
-  link = Roads[road].Next makes the chain skip it, then Roads.Remove(road):
-
+  after:
   FirstRoad --> [ To: lake | Next ] ------------------------> [ To: harbor ]
 ```
 
 <div class="lang-text" data-lang="csharp">
+
+In the code, `link` is a `ref` to the handle that leads to the current road. This is either the town's `FirstRoad` or the
+`Next` of the road before. Writing to `link` changes that handle directly:
 
 <!-- sample: samples/Links.cs map-prune -->
 ```csharp
@@ -374,22 +422,57 @@ public int Prune()
 }
 ```
 
+On our map this removes two roads after ford is gone: the one from mill and the one from lake.
+
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-This one has no F# version: it moves a `ref` along the chain (`link = ref Roads[road].Next`), and an F# byref can't be pointed elsewhere once made. In F#, walk the chain with the previous road's handle instead, and set its `Next` (or the town's `FirstRoad`) to skip the road.
+In the code, `previous` is the handle of the last good road before the current one. If there is one, its `Next` is changed.
+If there is none, the dead road was the town's first, so the town's `FirstRoad` is changed:
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let pruneRoads (map: RoadMap) =
+    let mutable removed = 0
+    for town in map.Towns do
+        let mutable previous = Handle<Road>()       // null: no road yet
+        let mutable road = map.Towns[town].FirstRoad
+        while not road.IsNull do
+            let next = map.Roads[road].Next
+            if map.Towns.Contains(map.Roads[road].To) then
+                previous <- road                    // a good road: keep it
+            else
+                if previous.IsNull then
+                    map.Towns[town].FirstRoad <- next
+                else
+                    map.Roads[previous].Next <- next
+                map.Roads.Remove(road) |> ignore
+                removed <- removed + 1
+            road <- next
+    removed
+```
+
+On our map `pruneRoads map` removes two roads after ford is gone: the one from mill and the one from lake.
 
 </div>
 
-Removing the road without unlinking it would leave the list leading to a removed road, and the next
-walk along it would stop the program at `Roads[road]`. Since roads here go both ways, `RemoveTown`
-could instead follow each of its roads to the other end and remove the road back, and no sweep
-would be needed.
+There is another way, because here all roads go in both directions. `RemoveTown` could follow each of its roads to the town at
+the other end, and remove the road back at once. Then there would be nothing to clean up.
 
-## Check the result
+<a id="check-the-result"></a>
 
-In the [repository](../platforms/build-from-the-repository.html), run `./build.sh Links` and
-`./run.sh Links`. Look for `PASS a map`. The sample checks both distances.
-Try tracing the same search after removing mill instead of ford. Harbor can
-still reach hill, but neither has a road to lake that avoids mill.
+## The complete program
+
+The code is part of two larger sample programs, [Links.cs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Links.cs)
+in C# and [Collections.fs](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Collections.fs) in F#. Each is one file,
+so you can copy it into the `Program.cs` or `Program.fs` of a zero project and run it.
+
+Something to try: remove mill in place of ford. There is then no way from harbor to lake, and `Distance` returns -1. The way
+from harbor to hill is still 260 km.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+Run the C# sample with `./build.sh Links` and `./run.sh Links`. The line `PASS a map` says that the distances on this page are
+right.

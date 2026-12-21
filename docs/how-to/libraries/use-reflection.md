@@ -1,26 +1,30 @@
 ---
-title: Use reflection in zero mode
-index: 40
+title: Use reflection
+index: 34
 ---
 
-# Use reflection in zero mode
+# Use reflection in a zero program
 
-Suppose a report names the columns to show. You know the rows are orders when you build
-the program, but you only learn which properties to read when someone opens the report.
-With `Zero.Reflection` you can look up a property by name and read its value. You can also
-call a method or constructor, or create an F# union case.
+Suppose a user types the name of a column, and your program should print that column of an order. You
+know the type `Order` when you write the program, but you don't know which of its properties will be
+asked for. Finding a property by its name while the program runs is called **reflection**.
 
-The SDK finds your calls to `Reflect` at build time and generates code for the types and
-members you ask for. At run time the program chooses among those members. The usual
-.NET calls such as `typeof(Order).GetProperties()` remain unavailable in zero mode.
+A zero program doesn't contain the names of your properties, so .NET's own calls, such as
+`typeof(Order).GetProperties()`, don't work. The SDK has a replacement, `Zero.Reflection`. You turn it on in
+the project file, and the build adds the names and the code for just the types you ask about. You
+can then read and set properties, call methods and constructors, and make the cases of an F# union.
 
-**Experimental.** The [`ZeroCSharp.Reflection` project](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/ZeroCSharp.Reflection)
-ships with SDK 0.27.0 and later. When you enable reflection, the SDK supplies
-`Zero.Reflection.dll`. No separate NuGet package is needed.
+You need SDK 0.27.0 or later. This feature is **experimental**, which means that it may still change.
 
-## Read a property by name
+If you always print or hash the same fields, you don't need reflection.
+[Print or hash an object](walk-a-type-without-reflection.html) is simpler.
 
-In the executable's `.csproj` or `.fsproj`, add this property group inside `Project`.
+<a id="read-a-property-by-name"></a>
+
+## Read a property by its name
+
+Turn reflection on in the program's `.csproj` or `.fsproj`, inside `<Project>`. There is no package to
+add:
 
 ```xml
 <PropertyGroup>
@@ -28,23 +32,53 @@ In the executable's `.csproj` or `.fsproj`, add this property group inside `Proj
 </PropertyGroup>
 ```
 
-Add `using Zero.Reflection;` in C# or `open Zero.Reflection` in F#. Here is the row type.
+This program prints the column that you name on the command line, or `Total` if you name none:
 
-<!-- sample: sdk/test/fixtures/csreflect/Program.cs order -->
-```csharp no-check reason="Built by the SDK reflection test"
+```csharp no-sample
+using System;
+using Zero.Reflection;
+
+var order = new Order(42, "gold");
+string column = args.Length > 0 ? args[0] : "Total";
+foreach (var property in Reflect.GetProperties<Order>())
+    if (property.Name == column)
+        Console.WriteLine(column + " = " + property.GetValue(order));
+
 sealed record Order(int Total, string Tier);
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/fsreflect/Program.fs order -->
-```fsharp no-check reason="Built by the SDK reflection test"
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+module Program
+
+open Zero.Reflection
+
 type Order = { Total: int; Tier: string }
+
+[<EntryPoint>]
+let main args =
+    let order = { Total = 42; Tier = "gold" }
+    let column = if args.Length > 0 then args[0] else "Total"
+    for property in Reflect.GetProperties<Order>() do
+        if property.Name = column then
+            printfn "%s = %O" column (property.GetValue order)
+    0
 ```
 
-Inside the entry point, find the column called `Total`. Each property descriptor tells
-you the name and type before you call its getter. `GetValue` returns an object, so check
-the type before unboxing it.
+```bash
+dotnet run             # Total = 42
+dotnet run -- Tier     # Tier = gold
+dotnet run -- Color    # prints nothing: there is no such property
+```
+
+`Reflect.GetProperties<Order>()` returns one description for each property of `Order`. It has the property's
+name in `Name` and its type in `PropertyType`. `GetValue` reads the property from the object you give it.
+
+## Use the value as its real type
+
+`GetValue` can return a number, a string or anything else, so its result has the type `object`. To compute
+with it, check the type first and then convert it:
 
 <!-- sample: sdk/test/fixtures/csreflect/Program.cs read-total -->
 ```csharp no-check reason="Built by the SDK reflection test"
@@ -67,81 +101,151 @@ for property in fields do
         total <- unbox<int> (property.GetValue order)
 ```
 
-Here `total` ends up as `42`. You can replace `"Total"` with the name from the report.
-If no integer property matches, the loop leaves `total` at its initial value of `0`.
-Track whether you found a match if zero is a valid total.
+`total` is 42 at the end. If there were no `int` property called `Total`, it would still be 0. If 0 can also be
+a real answer in your program, use a second variable that says whether you found the property.
 
-The complete [C# program](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/fixtures/csreflect)
-and [F# program](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/fixtures/fsreflect)
-are SDK tests. See [Run the examples from source](#run-the-examples-from-source)
-to build the local SDK and try both.
+## Set a property, call a method, make an object
 
-## Choose which types to include
+There is one call for each kind of thing you can ask about:
 
-A direct call like `Reflect.GetProperties<Order>()` always describes `Order`. To inspect
-the actual class of a value, call `Reflect.GetProperties(order.GetType())`. The SDK
-needs a set of types to choose from for that call.
+| Call | What it lists | What you can do with an item |
+|---|---|---|
+| `Reflect.GetProperties<T>()` | public properties that can be read | `GetValue(obj)`, and `SetValue(obj, value)` if `CanWrite` is true |
+| `Reflect.GetMethods<T>()` | public methods declared on the type, also static ones | `Invoke(obj, arguments)`, with null as the object for a static method |
+| `Reflect.GetConstructors<T>()` | public constructors of a class that isn't abstract | `Invoke(arguments)` makes an object |
+| `Reflect.GetUnionCases<T>()` | the cases of a public F# union (a class, not a struct), in the order of their tags | `Create(fields)` makes that case; `Name`, `Tag` and the field types describe it |
+| `Reflect.GetTypeInfo<T>()` | one description of the type | read its type, its short name, its base type and its interfaces |
 
-The `ZeroReflection` setting controls that set.
+For example, this makes an order through its constructor:
 
-- **None** (default) leaves out the API and the build step.
-- **Automatic** includes types named in direct calls such as `Reflect.GetProperties<Order>()`
-  or `Reflect.GetProperties(typeof(Order))`, plus types registered with `ReflectAttribute`.
-- **Full** adds eligible non-generic classes and interfaces declared in the executable
-  and closed generic application classes constructed directly in its compiled code.
+```csharp no-sample
+var constructor = Reflect.GetConstructors<Order>()[0];
+var made = (Order)constructor.Invoke(7, "silver");
+Console.WriteLine(made.Total);   // 7
+```
 
-For example, if `Invoice` comes from a library and you only query it through a variable
-of type `Type`, put `[assembly: ReflectAttribute(typeof(Invoice))]` in the C# executable,
-after the imports and before the type declarations. Register each possible derived
-type too. A run-time lookup matches the exact type. A call through a base class or
-interface still uses the receiver's override or implementation.
+<div class="fs-alt"></div>
 
-`Full` can make the program larger. It still generates only the requested kinds of
-members. Register external types and other closed generic types explicitly.
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let constructor = Reflect.GetConstructors<Order>()[0]
+let made = constructor.Invoke(box 7, box "silver") :?> Order
+printfn "%d" made.Total // 7
+```
 
-## Inspect or call a member
+Things to know about these calls:
 
-- `Reflect.GetTypeInfo<T>()` gives the type, simple name, base type and implemented interfaces.
-- `Reflect.GetProperties<T>()` lists public instance getters without index parameters.
-  Check `CanWrite` before `SetValue`. Private and init-only setters are excluded.
-- `Reflect.GetMethods<T>()` lists public instance methods and public static methods
-  declared on the type. Use `Invoke(instance, args)`, passing null for a static method.
-- `Reflect.GetConstructors<T>()` lists public instance constructors of concrete classes.
-  Use `Invoke(args)` to create an instance.
-- `Reflect.GetUnionCases<T>()` lists public F# reference union cases in tag order.
-  Inspect `Name`, `Tag` and the field types, then call `Create(fields)`.
+- **Give the arguments in order and with exactly the right types.** An `int` is not converted to a `long`. A
+  null argument means the default value of the parameter's type.
+- **If a method has several versions,** choose one by its `ParameterCount` and `GetParameterType(i)`.
+- **A method without a result** returns null.
+- **`CanWrite` is false** for a property whose setter is private or `init`. So it is false for the properties
+  of a record.
+- **Properties with an index** (`this[int i]`) are not listed.
 
-The first four queries also accept a `Type`. To select an overload, check `Name`,
-`DeclaringType`, `ParameterCount` and `GetParameterType(i)`. Pass arguments in order
-with the exact types. Zero mode casts and unboxes them without numeric widening.
-A null argument supplies the parameter type's default value. A void method returns null.
+## Ask about a type you only know at run time
 
-Descriptors, argument arrays and boxed values allocate in the current
-[object scope](../../concepts/glossary.html#object-scope). Keep them and the objects
-you call alive while you use them. For a fixed walk over a value, such as hashing
-each field, consider [generated shapes](walk-a-type-without-reflection.html).
+A call such as `Reflect.GetProperties<Order>()` names the type, so the build knows what to add. Sometimes the
+type is known only when the program runs, for example when you have an `object` and want the properties of
+whatever it is:
 
-## When a query fails
+```csharp no-sample
+static void PrintAll(object item)
+{
+    foreach (var property in Reflect.GetProperties(item.GetType()))
+        Console.WriteLine(property.Name + " = " + property.GetValue(item));
+}
+```
 
-- **ZERO034 at build time.** A run-time query may have no candidate types. Register
-  a type or name it in a direct query. Also check for an open type parameter such as
-  `T` in a generic helper, or a property that returns a span. Use a closed reference
-  type such as `Box<int>` and properties whose values can travel as objects.
-- **`NotSupportedException` at run time.** The SDK found some candidates but missed
-  the exact type you passed. Register that type and rebuild. Test on a zero target
-  even if the [.NET 11 build](../platforms/build-for-dotnet.html) passes. It uses
-  .NET reflection and can see additional types.
-- **A method is missing.** Generic methods, methods inherited from `object`, special
-  names, unmanaged-only methods, variable argument lists and signatures involving
-  pointers, by-reference or byref-like values are excluded. For an explicit interface
-  implementation, query the interface itself.
+<div class="fs-alt"></div>
 
-Make the `Reflect` calls in the executable. The SDK can inspect public types from
-referenced zero libraries. Signed assemblies, GPU projects and desktop C# programs
-with named native exports are unsupported. Enabling reflection also disables the
-SDK's native loop specialization pass.
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let printAll (item: obj) =
+    for property in Reflect.GetProperties(item.GetType()) do
+        printfn "%s = %O" property.Name (property.GetValue item)
+```
 
-## Run the examples from source
+Now the build can't know which types to add. The setting in the project file and an attribute decide it:
+
+| `ZeroReflection` | Types that are added |
+|---|---|
+| `None` (the default) | None. `Zero.Reflection` isn't available at all. |
+| `Automatic` | The types you name in a call, as in `GetProperties<Order>()` or `GetProperties(typeof(Order))`, and the types you register with an attribute |
+| `Full` | Those, plus all classes and interfaces in your program that aren't generic, plus the generic classes that the program makes objects of, such as `Box<int>` |
+
+With `Automatic`, register each type that may arrive in `item`. In C#, write this after the `using` lines, once
+for each type:
+
+```csharp no-sample
+[assembly: ReflectAttribute(typeof(Invoice))]
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<assembly: ReflectAttribute(typeof<Invoice>)>]
+do ()
+```
+
+Register derived classes as well. The type of the object must match exactly, and a registered base
+class doesn't count for the classes derived from it. (If you do ask about a base class or an interface and call
+one of its methods, the object's own version of the method runs, as usual.)
+
+`Full` is easier but can make the program larger. It covers only types of your program itself. Types from a
+library still need the attribute. In all cases the build adds only the kinds of members that you ask for: if
+you never call `GetMethods`, no methods are added.
+
+## When it doesn't work
+
+**The build stops with `ZERO034`.** Usually a call with a type known at run time has no registered types:
+
+```text
+reflect : error ZERO034: GetProperties(Type) needs a closed query,
+ReflectAttribute or ZeroReflection=Full
+```
+
+A "closed query" is a call that names a real type, such as `GetProperties<Order>()`. Name a type in a call,
+register one, or use `Full`.
+
+The same error code comes in two other cases. In a generic method, `Reflect.GetProperties<T>()` gives
+`use a direct call to GetProperties with a closed type`, because `T` is not a real type yet. And a property
+that returns a span is refused, because a span can't be put in an `object`.
+
+**The compiler says that a type "must be a reference type" (`CS0452`).** You asked about a struct. Only
+classes and interfaces work.
+
+**The program stops with `Register this type with ReflectAttribute.`** This is a `NotSupportedException`. Some
+types are registered, but not the one you passed. Register it and build again.
+
+**It works in a [.NET build](../platforms/build-for-dotnet.html) but not in the zero program.** The .NET build
+uses .NET's own reflection, which knows all types. Always test the zero program too.
+
+**The build says that the name `Zero` could not be found.** `ZeroReflection` isn't set in the project file.
+
+**A method isn't in the list.** These are left out: generic methods; methods inherited from `object`; methods with
+special names, such as operators; methods that only native code can call; methods with a variable argument list;
+and methods with pointers, `ref` parameters or spans. For a method that implements an interface explicitly, ask
+about the interface.
+
+## Limits
+
+- Make the calls to `Reflect` in the program itself, not in a library. They can ask about public types of the
+  zero libraries that the program uses.
+- Signed assemblies, GPU projects, and C# programs for the desktop that export named native functions can't use
+  it.
+- With reflection on, the SDK leaves out one of its optimizations of loops.
+- The descriptions, the argument arrays and the values returned as `object` are ordinary objects. If you make them
+  inside an [object scope](../../concepts/glossary.html#object-scope), a block that frees its objects at the end,
+  don't use them after it.
+
+<a id="run-the-examples-from-source"></a>
+
+## In the zero-csharp repository
+
+The [C# program](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/fixtures/csreflect) and the
+[F# program](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/fixtures/fsreflect) that test this
+feature are in the repository, and so is the
+[source of `Zero.Reflection`](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/ZeroCSharp.Reflection).
+The rest of this section is for people who want to run these tests.
 
 Follow [Build from the repository](../platforms/build-from-the-repository.html) to build the bflat fork next to
 zero-csharp. Run the commands below from the zero-csharp root. Packing the SDK needs

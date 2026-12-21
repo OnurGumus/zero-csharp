@@ -5,28 +5,23 @@ index: 1
 
 # Read input from the user
 
-Type `Ada`, press Enter, then type `x` and press Enter. A program wants
-the whole name but only the first letter on the next line. Should the
-second read give it `x` or the Enter key after `Ada`?
+You want to ask the user a question and use the answer. `Console.ReadLine` does that as in .NET.
+This page starts there. It then shows how to read many lines without using more memory for each
+one, and how to read input that isn't text.
 
-```text
-Input            A   d   a   [end of line]   x   [end of line]
-ReadLine         |-------- consumed ------|   |
-Read                                          ^
-```
+<a id="parse-numbers"></a>
+<a id="read-keys-one-at-a-time"></a>
 
-A **line ending** is the character or pair of characters that separates
-one line of input from the next. `ReadLine` consumes the ending and leaves
-it out of the returned text. The next read starts at `x`.
+Two related tasks have pages of their own:
 
-We'll use that behavior to greet someone, then read a number. For a long
-session, we'll reuse the same space for each line so the program doesn't
-keep allocating strings.
+- [Turn text into numbers](parse-numbers.html), when the answer should be a number.
+- [Read keys one at a time](read-keys.html), when the program should react to a key without waiting
+  for Enter.
 
 ## Read a line
 
-`Console.ReadLine()` returns the next line without its line ending, and `Console.Read()` the
-next character:
+`Console.ReadLine()` waits for the user to press Enter and returns the line as a string.
+`Console.Read()` returns one character. This example uses both:
 
 <!-- sample: samples/Keys.cs read -->
 ```csharp
@@ -48,399 +43,196 @@ let c = Console.Read()
 printfn "Read: %c" (char c)
 ```
 
-With `Ada`, then `x` on the next line, as input, it prints:
+Give it two lines of input, `Ada` and `x`, from a file. It prints:
 
 ```text
 Your name? Hello, Ada.
 Read: x
 ```
 
-- At the end of the input, `ReadLine` returns null and `Read` returns -1, as in .NET.
-- `Console.Write` shows the prompt at once, before the program waits.
-- Each `ReadLine` makes a new string, and nothing frees it. For a few answers that doesn't
-  matter. A program that reads lines for hours should read them into a buffer instead (see
-  [Read lines without making strings](#read-lines-without-making-strings)).
+The answers aren't in the output because the terminal shows only what somebody types into it, and
+here nobody did.
 
-## Parse numbers
+Every line of input ends with a **line ending**, which is what the Enter key sends. `ReadLine`
+reads the line ending too, but leaves it out of the string. That is why the `Read` after it returns
+the `x` and not the Enter key after `Ada`:
 
-`int.Parse`, `double.TryParse` and the rest work as in .NET. They work on every integer type,
-`double`, `float`, `Half` and `decimal`, with every overload:
-
-- a `string` or a `ReadOnlySpan<char>`, so a piece of a buffer goes straight in;
-- a `NumberStyles`;
-- an `IFormatProvider`.
-
-By default the culture is the invariant one: the decimal point is `.` and the group separator
-`,`. A `NumberFormatInfo` of your own changes them (see
-[Formats of your own](use-cultures-and-sort-text.html#formats-of-your-own)).
-
-In these excerpts, `Check(name, condition)` is the sample's own helper: it reports whether the
-condition holds (see [Check()](../../concepts/glossary.html#opaque-and-check)). Every check
-passes:
-
-<!-- sample: samples/Parsing.cs integers -->
-```csharp
-int answer = int.Parse("42");
-Check("int.Parse", answer == 42);
-Check("whitespace and a sign", int.Parse(" -17 ") == -17);
-Check("thousands", int.Parse("1,234,567", NumberStyles.Number) == 1234567);
-Check("hex", int.Parse("ff", NumberStyles.HexNumber) == 255);
-Check("hex is the bits", sbyte.Parse("FF", NumberStyles.HexNumber) == -1);
-
-Check("TryParse", int.TryParse("12345", out int parsed) && parsed == 12345);
-Check("not a number", !int.TryParse("12a", out parsed) && parsed == 0);
-Check("too large", !int.TryParse("2147483648", out parsed));
-Check("null", !int.TryParse((string?)null, out parsed));
+```text
+Input            A   d   a   [line ending]   x   [line ending]
+ReadLine reads   |-------------------------|
+Read reads                                   ^
 ```
 
-<div class="fs-alt"></div>
+`Console.Write` shows the question at once, although the line isn't finished. The user sees it
+before the program starts to wait.
 
-<!-- sample: samples/Parsing.fs integers -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let answer = Int32.Parse("42")
-check "Int32.Parse" (answer = 42)
-check "whitespace and a sign" (Int32.Parse(" -17 ") = -17)
-check "thousands" (Int32.Parse("1,234,567", NumberStyles.Number) = 1234567)
-check "hex" (Int32.Parse("ff", NumberStyles.HexNumber) = 255)
-check "hex is the bits" (SByte.Parse("FF", NumberStyles.HexNumber) = -1y)
+### When the input ends
 
-// TryParse's out value comes back with the result, as a pair.
-check "TryParse"
-    (match Int32.TryParse("12345") with
-     | true, parsed -> parsed = 12345
-     | false, _ -> false)
-check "not a number" (Int32.TryParse("12a") = (false, 0))
-check "too large" (not (fst (Int32.TryParse("2147483648"))))
-check "null" (not (fst (Int32.TryParse(null: string))))
-```
+Input can end. A file has a last line, and in a terminal the user can press Ctrl-D (on Windows,
+Ctrl-Z and then Enter). `ReadLine` then returns null, and `Read` returns -1, as in .NET. Check for
+that in every loop that reads input, because otherwise the loop never stops.
 
-In F#, `Int32.TryParse("12a")` returns the result and the value as a pair, `(false, 0)`, as it
-does in .NET.
+## Read many lines without using more memory
 
-### Bad input
+Each `Console.ReadLine()` creates a new string. In .NET the garbage collector removes strings you
+no longer use. A program built in [zero mode](../../concepts/glossary.html#zero-mode) has no
+garbage collector, so by default every string stays in memory until the program ends. For a few
+answers that doesn't matter. A program that reads lines for hours should not create a string for
+each one.
 
-| Input | `Parse` | `TryParse` |
-|---|---|---|
-| a number that fits | returns it | returns `true` and sets the value |
-| text that isn't a number | throws `FormatException` | returns `false`, value 0 |
-| a number too large for the type | throws `OverflowException` | returns `false`, value 0 |
+The library's [`In`](../../reference/in.html) class solves this. You make one buffer, which is a
+fixed space for some characters, and `In.ReadLine(buffer)` puts each line into it. The next line is
+written over the one before, so the program needs the same memory for ten lines as for ten million.
 
-A throw ends the program unless a [`Catch.Run`](../../concepts/glossary.html#catch.run) is
-waiting for it (see [Recover from errors](../errors/recover-from-errors.html)). So for input,
-use `TryParse`. Only a `NumberStyles` .NET refuses, such as `AllowHexSpecifier` for a `double`,
-makes `TryParse` throw.
+This program adds up amounts until the input ends:
 
-### Doubles and decimals
+```csharp no-sample
+using System;
 
-`double`, `float` and `Half` are correctly rounded from every digit given, as in .NET, so the
-text `ToString` writes reads back to the same value:
-
-<!-- sample: samples/Parsing.cs doubles -->
-```csharp
-double pi = double.Parse("3.14159");
-Check("double.Parse", pi == 3.14159);
-Check("exponent", double.Parse("6.02e23") == 6.02e23);
-Check("thousands by default", double.Parse("1,000.5") == 1000.5);
-Check("too large is Infinity",
-    double.Parse("1e400") == double.PositiveInfinity);
-Check("too small is 0", double.Parse("1e-400") == 0);
-Check("symbols", double.IsNaN(double.Parse("NaN"))
-    && double.Parse("-Infinity") == double.NegativeInfinity);
-Check("TryParse", double.TryParse("2.5", out double half) && half == 2.5);
-Check("not a number", !double.TryParse("2.5.1", out half));
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Parsing.fs doubles -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let pi = Double.Parse("3.14159")
-check "Double.Parse" (pi = 3.14159)
-check "exponent" (Double.Parse("6.02e23") = 6.02e23)
-check "thousands by default" (Double.Parse("1,000.5") = 1000.5)
-check "too large is Infinity" (Double.Parse("1e400") = infinity)
-check "too small is 0" (Double.Parse("1e-400") = 0.0)
-check "symbols"
-    (Double.IsNaN(Double.Parse("NaN"))
-     && Double.Parse("-Infinity") = -infinity)
-check "TryParse" (Double.TryParse("2.5") = (true, 2.5))
-check "not a number" (not (fst (Double.TryParse("2.5.1"))))
-```
-
-`decimal.Parse` reads money as .NET's does, with `NumberStyles.Number` by default:
-
-- group separators and a trailing sign are fine;
-- an exponent isn't (`NumberStyles.Float` allows one);
-- it keeps every digit given, trailing zeros too;
-- it rounds past the 28th place, half to even.
-
-<!-- sample: samples/Parsing.cs decimals -->
-```csharp
-decimal price = decimal.Parse("1,234.50");
-Check("decimal.Parse", price == 1234.50m);
-Check("keeps the scale", price.ToString() == "1234.50");
-Check("trailing sign", decimal.Parse("5-") == -5m);
-Check("no exponent by default", !decimal.TryParse("1e3", out _));
-Check("exponent with Float",
-    decimal.Parse("1e3", NumberStyles.Float) == 1000m);
-// Past 28 places, rounded half to even.
-Check("rounded", decimal.Parse("0.12345678901234567890123456785")
-    == 0.1234567890123456789012345678m);
-Check("too large", !decimal.TryParse("1e29",
-    NumberStyles.Float, null, out _));
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Parsing.fs decimals -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let price = Decimal.Parse("1,234.50")
-check "Decimal.Parse" (price = 1234.50M)
-check "keeps the scale" (string price = "1234.50")
-check "trailing sign" (Decimal.Parse("5-") = -5M)
-check "no exponent by default" (not (fst (Decimal.TryParse("1e3"))))
-check "exponent with Float"
-    (Decimal.Parse("1e3", NumberStyles.Float) = 1000M)
-// Past 28 places, rounded half to even.
-check "rounded"
-    (Decimal.Parse("0.12345678901234567890123456785") =
-        0.1234567890123456789012345678M)
-check "too large"
-    (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
-```
-
-### A stricter parser: `Str.TryParse`
-
-The library's `Str.TryParse` reads `int`, `long`, `ulong` and `double`, and accepts less than
-`TryParse` does:
-
-- no whitespace around the number, so call `Trim()` first;
-- no thousands separators.
-
-`Str.TryParseHex` reads hex digits, with an optional `0x`. The quiz below uses `Str.TryParse`.
-
-## Read lines without making strings
-
-The library's `In` class (see [Out and In](../../concepts/glossary.html#out-and-in)) reads a
-line into a `Span<char>` you pass. Nothing is allocated per line, which matters when nothing is
-ever freed. The rest of this section builds the answer loop of the tutorial's quiz this way.
-
-### Give the line somewhere to go
-
-A buffer on the stack is enough for short answers:
-
-<!-- sample: samples/QuizStep2.cs buffer -->
-```csharp
-// Each answer is read into this; nothing is allocated per question.
-Span<char> buffer = stackalloc char[32];
-int right = 0, asked = 0;
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/QuizStep2.fs buffer -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Each answer is read into this, made once: nothing is allocated per
-// question. A span can't be a module-level value, so the array is.
-let buffer: char[] = Array.zeroCreate 32
-```
-
-- The buffer's size is the longest line you accept, in UTF-16 characters. The quiz takes
-  numbers, so 32 is plenty.
-- `stackalloc` is safe code under the updated memory safety rules; only dereferencing a pointer
-  needs `unsafe`.
-- In F#, make an array once and pass `Span<char>(buffer)`: a span can't be a module-level
-  value, and F#'s `stackalloc` gives a pointer.
-
-### Prompt, then read
-
-<!-- sample: samples/QuizStep2.cs ask -->
-```csharp
-// Console.Write shows the prompt at once, before the program
-// waits for the answer.
-Console.Write($"Q{i}: {a} + {b} = ");
-int length = In.ReadLine(buffer);
-if (length < 0)
+Span<char> buffer = stackalloc char[16];
+long total = 0;
+while (true)
 {
-    Console.WriteLine();
-    Console.WriteLine("(end of input)");
-    break;
+    Console.Write("Amount? ");
+    int length = In.ReadLine(buffer);
+    if (length < 0)
+        break; // the end of the input
+    if (length > buffer.Length)
+    {
+        Console.WriteLine($"{length} characters is too long.");
+        continue;
+    }
+    ReadOnlySpan<char> line = buffer.Slice(0, length).Trim();
+    if (long.TryParse(line, out long amount))
+        total += amount;
+    else
+        Console.WriteLine($"\"{line}\" isn't a whole number.");
 }
-asked++;
+Console.WriteLine();
+Console.WriteLine($"Total: {total}");
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/QuizStep2.fs ask -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// The answer to one question, or None at the end of the input.
-let ask i a b =
-    // printf shows the prompt at once, before the program waits.
-    printf "Q%d: %d + %d = " i a b
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+let buffer: char[] = Array.zeroCreate 16
+let mutable total = 0L
+
+// Reads one amount. Returns false at the end of the input.
+let readAmount () =
+    Console.Write("Amount? ")
     let length = In.ReadLine(Span<char>(buffer))
     if length < 0 then
-        printfn ""
-        printfn "(end of input)"
-        None
+        false
+    elif length > buffer.Length then
+        printfn "%d characters is too long." length
+        true
     else
-        Some(min length buffer.Length)
+        let line = ReadOnlySpan<char>(buffer, 0, length).Trim()
+        match Int64.TryParse(line) with
+        | true, amount -> total <- total + amount
+        | _ -> printfn "\"%s\" isn't a whole number." (line.ToString())
+        true
+
+while readAmount () do
+    ()
+printfn ""
+printfn "Total: %d" total
 ```
 
-`In.ReadLine(buffer)` returns one of three things:
+Put these four lines in a file, `amounts.txt`:
+
+```text
+12
+abc
+12345678901234567890
+30
+```
+
+Then give the file to the program as its input. On Linux or macOS, in a project called `Amounts`, the command is
+`bin/Debug/zero03/Amounts < amounts.txt`:
+
+```text
+Amount? Amount? "abc" isn't a whole number.
+Amount? 20 characters is too long.
+Amount? Amount? 
+Total: 42
+```
+
+### Make the buffer
+
+<div class="lang-text" data-lang="csharp">
+
+`stackalloc char[16]` makes room for 16 characters that belongs to the running function and
+disappears when the function returns, so nothing has to free it. `Span<char>` is the type you use
+to reach those characters. A [span](../../concepts/glossary.html#span) is a view of memory: it says
+where some characters are and how many there are, without holding a copy.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+The buffer is an array of 16 characters, made once when the program starts. `Span<char>(buffer)`
+gives `In.ReadLine` a view of it. A [span](../../concepts/glossary.html#span) says where some
+characters are and how many there are, without holding a copy. F# doesn't let a module-level value
+be a span, so keep the array and make the span where you need it.
+
+</div>
+
+Choose the size from the longest line you want to accept. A `long` has at most 20 characters with
+its sign, so for real amounts you would use 32.
+
+### Check the length
+
+`In.ReadLine` returns a number, and it can mean three things:
 
 | Return value | Meaning | The buffer holds |
 |---|---|---|
-| `-1` | the end of input: Ctrl-D in a terminal, or the end of a file | nothing new |
+| `-1` | the end of the input | nothing new |
 | `0` to `buffer.Length` | a line of that length | the whole line |
-| more than `buffer.Length` | a line too long for the buffer | its first `buffer.Length` characters |
+| more than `buffer.Length` | a line that is too long for the buffer | its first `buffer.Length` characters |
 
-- A last line without a newline at the end is still returned as a line; the next call returns
-  `-1`.
-- `Console.Write` shows the prompt at once, as in .NET. `Out.Write`, the faster one for output
-  in bulk, keeps text in a buffer until a newline, a full buffer or `Out.Flush()`. `In.ReadLine`
-  writes that out before it reads too, so a prompt is on the screen before the program waits
-  either way.
+Test for the first and the third before you use the line. A line that is too long is read to its
+end, and the part that doesn't fit is dropped. So the next call starts at the next line, and you can
+tell the user how long the line was.
 
-### Handle every case
+If the last line of a file has no line ending, it still counts as a line. The call after it returns
+`-1`.
 
-The quiz's final loop asks again when the answer doesn't fit or isn't a number, and lets an
-empty answer skip the question:
+### Use the line
 
-<!-- sample: samples/QuizStep3.cs loop -->
-```csharp
-while (true)
-{
-    Console.Write($"Q{i}: {a} + {b} = ");
-    int length = In.ReadLine(buffer);
-    if (length < 0)
-    {
-        Console.WriteLine();
-        Console.WriteLine("(end of input)");
-        asked--;
-        goto Done;
-    }
-    // A line longer than the buffer returns its full length; the
-    // buffer holds only its start, so ask again.
-    if (length > buffer.Length)
-    {
-        Console.Write($"that's {length} characters; ");
-        Console.WriteLine($"answers are at most {buffer.Length}");
-        continue;
-    }
+<div class="lang-text" data-lang="csharp">
 
-    ReadOnlySpan<char> answer = buffer.Slice(0, length).Trim();
-    if (answer.Length == 0)
-    {
-        Console.WriteLine("skipped");
-        break;
-    }
-    if (!Str.TryParse(answer, out long value))
-    {
-        Console.WriteLine($"\"{answer}\" isn't a number");
-        continue;
-    }
+`buffer.Slice(0, length)` is the part of the buffer that this line filled. The rest may still hold
+characters from a longer line before it.
 
-    if (value == a + b)
-    {
-        right++;
-        Console.WriteLine("right");
-    }
-    else
-    {
-        Console.WriteLine($"no, it's {a + b}");
-    }
-    break;
-}
-```
+</div>
 
-<div class="fs-alt"></div>
+<div class="lang-text" data-lang="fsharp">
 
-<!-- sample: samples/QuizStep3.fs loop -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-type Outcome =
-    | Right
-    | Wrong
-    | Skipped
-    | EndOfInput
+`ReadOnlySpan<char>(buffer, 0, length)` is the part of the buffer that this line filled. The rest
+may still hold characters from a longer line before it.
 
-// Asks until the answer is a number, empty, or the input ends.
-let rec ask i a b =
-    printf "Q%d: %d + %d = " i a b
-    let length = In.ReadLine(Span<char>(buffer))
-    if length < 0 then
-        printfn ""
-        printfn "(end of input)"
-        EndOfInput
-    // A line longer than the buffer returns its full length; the buffer
-    // holds only its start, so ask again.
-    elif length > buffer.Length then
-        printf "that's %d characters; " length
-        printfn "answers are at most %d" buffer.Length
-        ask i a b
-    else
-        let answer = ReadOnlySpan<char>(buffer, 0, length).Trim()
-        let mutable value = 0L
-        if answer.Length = 0 then
-            printfn "skipped"
-            Skipped
-        elif not (Str.TryParse(answer, &value)) then
-            printfn "\"%s\" isn't a number" (answer.ToString())
-            ask i a b
-        elif value = int64 (a + b) then
-            printfn "right"
-            Right
-        else
-            printfn "no, it's %d" (a + b)
-            Wrong
-```
+</div>
 
-- **Too long:** `In` has already read and dropped the rest of the line, so the next call starts
-  on a fresh line. The return value is the full length, so you can say how long the line was.
-- **The line itself** is `buffer.Slice(0, length)` (`ReadOnlySpan<char>(buffer, 0, length)` in
-  F#). Only slice after checking both `length < 0` and `length > buffer.Length`. The tutorial's
-  step 2 takes `Math.Min(length, buffer.Length)` instead, which accepts the start of a long
-  line.
-- **Whitespace:** `Trim()` on a span returns a span; nothing is copied.
+`Trim()` leaves out spaces at both ends. On a span it copies nothing: it only gives you a shorter
+view. `TryParse` reads the number directly from that view, so no string is created here either.
 
-Fed a file with a word, bad UTF-8, an over-long line, a CRLF line, an empty line and a last line
-without a newline, the finished quiz prints:
+The line is good only until the next `In.ReadLine` into the same buffer. When you want to keep the
+text, copy it. With an [arena](../../concepts/glossary.html#arena), which is a block of memory whose
+contents you free all at once, that is `Str.ToArenaString(arena, line)`. [Keep a string](../memory/keep-a-string.html)
+shows the choices.
 
-```text
-6 questions. An empty answer skips one.
-Q1: 38 + 8 = "abc" isn't a number
-Q1: 38 + 8 = right
-Q2: 5 + 0 = "é😀" isn't a number
-Q2: 5 + 0 = "��(" isn't a number
-Q2: 5 + 0 = no, it's 5
-Q3: 12 + 5 = that's 40 characters; answers are at most 32
-Q3: 12 + 5 = right
-Q4: 2 + 43 = skipped
-Q5: 27 + 8 = right
-Q6: 38 + 36 = 
-(end of input)
-3 of 5 right
-Mistakes:
-  5 + 0 = 5, not 7
-```
-
-The answers from the file aren't echoed, which is why each prompt runs into the reply.
-
-## What reaches the program
-
-- **UTF-8.** Input is decoded as UTF-8. An invalid byte becomes U+FFFD (`�`). A character
-  outside the Basic Multilingual Plane, such as an emoji, takes two `char`s in the buffer, so it
-  counts as 2 towards the length.
-- **Line endings.** Both `\n` and `\r\n` end a line, and neither is stored. A file written on
-  Windows reads the same as one written on Linux.
-- **Input from a file.** Every target passes standard input through. A program built with the
-  SDK reads a file like any other input: `bin/Debug/zero03/Quiz < answers.txt`.
+The tutorial builds a whole quiz on this loop, starting at
+[Read the answers](../../tutorial/read-answers.html).
 
 ## Read bytes instead of lines
 
-For input that isn't text, or that you decode yourself, `In.Read` fills a `Span<byte>` with the
-bytes as they arrived. It returns how many it put there, and 0 at the end of input. It may
-return fewer than the span holds before the end, so loop until it returns 0. This reads standard
-input in pieces of 7 bytes:
+Some input isn't text, for example an image that another program sends. `In.Read` fills a span with
+bytes exactly as they arrive. It returns how many bytes it put there, and 0 at the end of the input.
+This loop reads everything in pieces of 7 bytes. `Take` stands for whatever you do with a byte:
 
 <!-- sample: samples/Pipe.cs read -->
 ```csharp
@@ -465,104 +257,46 @@ while count > 0 do
     count <- In.Read(Span<byte>(chunk))
 ```
 
-`Out.WriteUtf8` writes bytes out the same way, without encoding them as `Console` does, so a
-program can sit in a pipe.
+`In.Read` may return fewer bytes than the span can hold although more are still to come. So don't
+treat a short read as the end. Stop only at 0.
 
-- Nothing is decoded or translated, on any target: a `\r` or a NUL byte arrives as it was sent.
-- The one exception is typing into a Windows console, which hands over `\r\n` at the end of
-  each line and so has its `\r` dropped. A file or a pipe on Windows is passed through
-  untouched.
-- `In.ReadLine` and `In.Read` can be mixed: `Read` starts with whatever `ReadLine` had read
-  ahead of the line it returned.
+`In.ReadLine` and `In.Read` can be used together, for example when a line of text comes before the
+data. `Read` continues right after the line that `ReadLine` returned. To write bytes to the output
+unchanged, use `Out.WriteUtf8`.
 
-## Read keys one at a time
+## What the program receives
 
-`Console.ReadKey` returns a key as soon as it is pressed, without waiting for Enter, as a
-`ConsoleKeyInfo`: its character, its `ConsoleKey` and its modifiers. `ReadKey(intercept: true)`
-doesn't show the key. `Console.KeyAvailable` says whether one waits, without waiting:
+**Text is read as UTF-8.** Bytes that aren't valid UTF-8 become the character `�` (U+FFFD). An
+emoji takes two `char` values, as in every .NET string, so it counts as 2 in the length.
 
-<!-- sample: samples/Keys.cs readkey -->
-```csharp
-while (true)
-{
-    ConsoleKeyInfo key = Console.ReadKey(intercept: true);
-    if (key.KeyChar == 'q')
-        break;
-    Console.WriteLine($"key {(int)key.Key,3} char {(int)key.KeyChar,4} "
-        + $"shift {Has(key, ConsoleModifiers.Shift)} "
-        + $"alt {Has(key, ConsoleModifiers.Alt)} "
-        + $"ctrl {Has(key, ConsoleModifiers.Control)}");
-}
-```
+**Windows and Unix line endings both work.** A line may end with `\n` or with `\r\n`. Neither is
+stored, so a file written on Windows gives the same lines as one written on Linux.
 
-<div class="fs-alt"></div>
+**`In.Read` changes nothing.** Every byte, including `\r` and 0, arrives as it was sent. The one
+exception is typing into a Windows console. It sends `\r\n` for the Enter key, and the `\r` is
+dropped. A file or a pipe on Windows isn't changed.
 
-<!-- sample: samples/Keys.fs readkey -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let rec readKeys () =
-    let key = Console.ReadKey(true)
-    if key.KeyChar <> 'q' then
-        printfn "key %3d char %4d shift %d alt %d ctrl %d"
-            (int key.Key) (int key.KeyChar)
-            (has key ConsoleModifiers.Shift) (has key ConsoleModifiers.Alt)
-            (has key ConsoleModifiers.Control)
-        readKeys ()
-readKeys ()
-```
+**Input from a file works on every target.** Write `program < answers.txt` and the program reads the
+file as if somebody typed it.
 
-`Has` returns 1 when the key has that modifier. Given Shift+Z, then the Up arrow, then F1, the
-loop prints:
+## Read only through `In` and `Console`
 
-```text
-key  90 char   90 shift 1 alt 0 ctrl 0
-key  38 char    0 shift 0 alt 0 ctrl 0
-key 112 char    0 shift 0 alt 0 ctrl 0
-```
+`In` asks the system for 256 bytes at a time and keeps what it hasn't given you yet. If you also call
+the system's own `read()`, for example through a C library, that call misses the bytes `In` has
+already taken. `Console` and `In` share the same store, so you can use both.
 
-- `ReadKey` works on every target; the table at the end of the page says how each one reads.
-- Arrows, Home, End, Page Up and Down, Insert, Delete and F1-F12 come as their `ConsoleKey`,
-  with Shift, Alt and Control where the system reports them.
-- When standard input isn't a terminal (a pipe or a file), a key is the next character of the
-  input. A terminal's escape sequences in it (`ESC [ A`) are keys too, as on .NET for Unix.
-- At the end of that input, `ReadKey` ends the program with `InvalidOperationException`.
-
-## Watch out for
-
-- **The line lives only until the next read.** The next `In.ReadLine` into the same buffer
-  overwrites it. To keep a line, copy it into an [arena](../../concepts/glossary.html#arena):
-  `Str.ToArenaString(arena, line)`. See [Keep a string](../memory/keep-a-string.html).
-- **Read standard input only through `In` or `Console`.** `In` reads it 256 bytes at a time
-  into a buffer of its own, so a direct `read()` call elsewhere would miss the bytes `In` has
-  already taken. For raw bytes, use `In.Read`.
-
-## How each target reads keys
-
-| Target | `ReadKey` reads | Shift, Alt, Control |
-|---|---|---|
-| Linux, macOS, in a terminal | the terminal, put in raw mode for the one read | yes |
-| Windows | the console's key events | yes |
-| DOS | the console's key events; reading from the keyboard is untested (the tests feed it input from a file, which works as on any target) | yes |
-| UEFI | the firmware's keyboard | no |
-| Commodore 64 | the KERNAL's keyboard buffer | no |
-| WebAssembly, microcontrollers | no terminal: always the next character of standard input | as escape sequences in the input |
-| any target, input from a pipe or a file | the next character of the input | as escape sequences in the input |
-
-See also: [`In` reference](../../reference/in.html), [`Str` reference](../../reference/str.html),
-[Strings without a GC](../../concepts/strings.html), [Build for DOS](../retro/build-for-dos.html),
-and the tutorial pages [Read the answers](../../tutorial/read-answers.html) and
-[Handle bad input](../../tutorial/handle-bad-input.html).
+See also: the [`In` reference](../../reference/in.html), [Strings without a GC](../../concepts/strings.html)
+and [Handle bad input](../../tutorial/handle-bad-input.html) in the tutorial.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `In` is `lib/In.cs`. The quiz is `samples/Quiz.cs`, built up in `samples/QuizStep1.cs` to
-  `QuizStep3.cs`; `samples/Keys.cs`, `samples/Parsing.cs` and `samples/Pipe.cs` hold the other
-  excerpts.
-- Run with input from a file: `./run.sh Quiz < answers.txt`, `./run.sh --wasm Quiz < answers.txt`,
-  and on DOS `./run.sh --dos Quiz < answers.txt`.
-- `test.sh` feeds Quiz `tests/input/Quiz.txt`, the file the output above comes from:
-  `./run.sh Quiz < tests/input/Quiz.txt`. Pipe reads `tests/input/Pipe.txt`
-  (`./run.sh Pipe < tests/input/Pipe.txt`), and Keys reads its keys from `tests/input/Keys.txt`.
-- `scripts/parse-check/check-parsing.sh` compares the parsing with .NET's over millions of
-  strings.
+- `In` is `lib/In.cs`. `samples/Keys.cs` and `samples/Pipe.cs` hold the excerpts. The amounts program
+  has no sample.
+- `test.sh` feeds Pipe `tests/input/Pipe.txt` (`./run.sh Pipe < tests/input/Pipe.txt`) and Keys
+  `tests/input/Keys.txt`. The quiz, `samples/Quiz.cs`, reads `tests/input/Quiz.txt`, which has a word,
+  invalid UTF-8, a line that is too long, a `\r\n` line, an empty line and a last line without a line
+  ending.
+- Input from a file works with every target's flag: `./run.sh --wasm Quiz < answers.txt`,
+  `./run.sh --dos Quiz < answers.txt`.

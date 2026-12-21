@@ -1,341 +1,194 @@
 ---
-title: Use the network
-index: 1
+title: Use network sockets
+index: 8
 ---
 
-# Use the network
+# Use network sockets
 
-A client sends 100 bytes. How can you tell that all 100 arrived?
-Build an **echo server**. It sends back the bytes it reads, so each
-client can compare the reply with the original. We'll run both ends
-on one machine.
+This page shows how two programs exchange bytes over the network. You will write a client that sends
+a message, and a server that answers many clients at the same time. You need this for a protocol of
+your own, or for one that has no library here. For web requests, use
+[`HttpClient`](../libraries/optional-libraries.html#http-and-https), and for a web server see
+[Serve an HTTP API](serve-http.html).
 
-A TCP connection delivers a stream of bytes. A read might give you the
-first 40 while the other 60 are still on their way. If the server waits
-for one slow client, what happens to the others?
+The classes are .NET's, from `System.Net` and `System.Net.Sockets`: `TcpClient`, `TcpListener`,
+`NetworkStream`, `UdpClient`, `Socket`, `IPAddress` and `Dns`. Sockets work on Linux, macOS,
+Windows, Android and the iOS simulator.
 
-Give each connection a [fiber](../concurrency/use-fibers.html), a function
-that can pause and resume. `Fiber.Spawn` sets it up. `Fiber.Run` lets
-the fibers take turns on one thread. When a socket read in one fiber
-has to wait, the others get a turn. Outside a fiber the same read can
-block the thread.
-
-The types are .NET's own: `IPAddress`, `IPEndPoint`, `Dns`, `Socket`, `TcpListener`,
-`TcpClient`, `UdpClient` and `NetworkStream`, from `System.Net` and `System.Net.Sockets`. Code
-written against them compiles here. Each waiting call also has its `async` twin, which costs no
-fiber at all (see [Async methods](#async-methods)), and the two ways mix.
-
-Sockets work on Linux, macOS, Windows, Android and the iOS simulator; [Limits](#limits) has the
-rest. This page covers raw TCP and UDP sockets. For an HTTP server, see
-[Serve an HTTP API](serve-http.html); for an HTTP client, see
-[HTTP and HTTPS](../libraries/optional-libraries.html#http-and-https).
-
+<a id="an-echo-server-and-its-clients"></a>
 <a id="a-server"></a>
 
-## An echo server and its clients
+## A server that answers many clients
 
-This program runs a server that sends back whatever each client sends, and a number of
-clients that each send 100 bytes and check what comes back. Everything goes over loopback
-(127.0.0.1), so it needs no network. The server and the clients share one counter object:
+We start with the server, so that the client has something to talk to. This is an *echo server*: it
+sends every byte back to the client that sent it.
 
-<!-- sample: samples/Network.cs echo-state -->
-```csharp
-public sealed class Echo
+```csharp no-sample
+using System;
+using System.Net;
+using System.Net.Sockets;
+
+var listener = new TcpListener(IPAddress.Loopback, 7007);
+listener.Start();
+Console.WriteLine("Listening on port 7007");
+
+Fiber.Spawn(listener, static l =>
 {
-    public required TcpListener Listener;
-    public int Port;
-    public int Clients;     // how many connections the server takes
-    public int Served;
-    public int Correct;     // clients whose echo came back right
-}
-```
-
-Each connection's fiber runs `Serve`. It reads what the client sends and writes it back
-through a `NetworkStream`, a `Stream` like any other (see
-[Use streams](../system/use-streams.html)):
-
-<!-- sample: samples/Network.cs serve -->
-```csharp
-// Each connection gets a fiber: it reads what the client sends and
-// writes it back, until the client shuts its sending down.
-static void Serve(TcpClient client)
-{
-    using NetworkStream stream = client.GetStream();
-    Span<byte> buffer = stackalloc byte[512];
-    int n;
-    while ((n = stream.Read(buffer)) > 0)
-        stream.Write(buffer.Slice(0, n));
-}
-```
-
-`Read` returns 0 when the other end has shut its sending down
-(`Shutdown(SocketShutdown.Send)`) or closed the connection. That ends the loop.
-
-The main program starts one fiber that accepts connections, one fiber per client, and then
-`Fiber.Run`. In it, `small` is true on machines with small fiber stacks, where the sample
-starts 3 clients instead of 20, and `Same` compares two byte spans:
-
-<!-- sample: samples/Network.cs echo -->
-```csharp
-// A server fiber accepts connections and gives each a fiber; client
-// fibers connect, send, and read the echo. Every call that waits
-// lets the other fibers run.
-var echo = new Echo
-{
-    Listener = new TcpListener(IPAddress.Loopback, 0), // any free port
-    Clients = small ? 3 : 20,
-};
-echo.Listener.Start();
-echo.Port = ((IPEndPoint)echo.Listener.LocalEndpoint).Port;
-Fiber.Spawn(echo, static e =>
-{
-    while (e.Served < e.Clients)
+    while (true)
     {
-        // A failure (too many sockets open, say) waits and tries
-        // again, rather than ending the program.
-        if (!e.Listener.TryAcceptTcpClient(out TcpClient? client, out _))
-        {
-            Fiber.Sleep(10);
-            continue;
-        }
-        e.Served++;
-        Fiber.Spawn(client, static c => Serve(c));
+        if (l.TryAcceptTcpClient(out TcpClient? client, out _))
+            Fiber.Spawn(client, static c => Serve(c));
+        else
+            Fiber.Sleep(10);   // too many connections: try again soon
     }
 });
-for (int id = 0; id < echo.Clients; id++)
-    Fiber.Spawn((echo, id), static s =>
-    {
-        using var client = new TcpClient();
-        client.Connect(IPAddress.Loopback, s.echo.Port);
-        NetworkStream stream = client.GetStream();
-        Span<byte> message = stackalloc byte[100];
-        message.Fill((byte)s.id);
-        stream.Write(message);
-        client.Client!.Shutdown(SocketShutdown.Send);
-        Span<byte> back = stackalloc byte[100];
-        stream.ReadExactly(back);
-        if (Same(back, message) && stream.Read(back) == 0)
-            s.echo.Correct++;
-    });
 Fiber.Run();
-echo.Listener.Stop();
+
+static void Serve(TcpClient client)
+{
+    Exception? error = Catch.Run(() => Echo(client));
+    client.Dispose();
+    if (error != null)
+        Console.WriteLine($"A connection failed: {error.Message}");
+}
+
+static void Echo(TcpClient client)
+{
+    NetworkStream stream = client.GetStream();
+    byte[] buffer = new byte[512];
+    int n;
+    while ((n = stream.Read(buffer)) > 0)
+        stream.Write(buffer.AsSpan(0, n));
+}
 ```
 
-When `Fiber.Run` returns, every fiber has ended: `echo.Served` and `echo.Correct` both equal
-`echo.Clients`, so every client got its own 100 bytes back. The sample checks both. All of it
-ran on one thread:
+`IPAddress.Loopback` is 127.0.0.1, the address of your own computer. Other machines can't connect to
+it. Use `IPAddress.Any` to accept connections from everywhere.
+
+### Why the server uses fibers
+
+`Read` waits until the client sends something. If the server waited for one slow client, all the
+others would have to wait too. So each connection gets its own **fiber**: a small thread that the
+program switches itself, without the operating system. When one fiber waits for its socket, another
+one runs:
 
 ```text
              time ->
- accepting   Accept ... waits ... Accept ... waits ... Accept
- client 0        Connect Write Shutdown ReadExactly ... waits ... done
- serving 0                  Read Write Read ... waits ... Read = 0, done
- client 1            Connect Write ... (and so on)
-
- whenever one fiber waits for its socket, the next one in line runs
+ accepting   Accept ... waits ... Accept ... waits ...
+ client 1        Read ... waits ...             Read  Write
+ client 2                  Read  Write ... waits ...
 ```
 
-Things to know about this example:
+- `Fiber.Spawn(value, function)` creates a fiber that will call the function with this value.
+- `Fiber.Run()` runs all fibers, and returns when every one of them has finished. This server never
+  finishes, because its first fiber accepts connections forever.
+- `static` in front of a lambda means that it uses only its parameter and no variables from outside.
+  That is why `Spawn` takes the value separately.
 
-- **Port 0** lets the system choose a free port; `LocalEndpoint` says which one it chose.
-- **`Spawn` takes the fiber's state** (here `echo`, `client` or the tuple `(echo, id)`) and a
-  `static` lambda, so the lambda captures nothing.
-- **A big `Write` waits too.** A `Write` bigger than the system's buffers waits for the other
-  end to read, and the other fibers run meanwhile. The sample also sends 2 MB from one fiber
-  while another reads the echo on the same connection.
+All fibers here share one thread, so you need no locks. [Run green
+threads](../concurrency/use-fibers.html) tells you more about them.
 
-## Timeouts
+### Why the server uses Catch.Run
 
-A peer that goes silent would keep its reader waiting for ever. `ReadTimeout` and
-`WriteTimeout` on a `NetworkStream` set how long, in milliseconds, a call waits.
-`ReceiveTimeout` and `SendTimeout` do the same on a `Socket` or `TcpClient`.
+In a native Zero program an exception that nothing handles ends the whole program, with all its
+connections. A `catch` block doesn't help, because it never runs.
+[`Catch.Run`](../errors/recover-from-errors.html) takes its place: it runs your code and returns the
+exception, or `null`. With one `Catch.Run` in each connection's fiber, a mistake in one connection
+ends only that connection.
 
-<!-- sample: samples/Network.cs timeouts -->
-```csharp
-// A read that waits longer than ReadTimeout returns 0, with Error
-// TimedOut. The connection stays open, and the next read goes on.
-var timed = new TcpListener(IPAddress.Loopback, 0);
-timed.Start();
-using var silent = new TcpClient();
-silent.Connect(IPAddress.Loopback, ((IPEndPoint)timed.LocalEndpoint).Port);
-using TcpClient other = timed.AcceptTcpClient();
-NetworkStream patient = silent.GetStream();
-patient.ReadTimeout = 50; // milliseconds
-Span<byte> one = stackalloc byte[1];
-int got = patient.Read(one);
-// got is 0, and patient.Error is SocketError.TimedOut
+`TryAcceptTcpClient` returns `false` instead of throwing, for example when the system has no room
+for another connection. [Handle network errors](handle-network-errors.html) shows both in more
+detail.
+
+## A client
+
+Leave the server running, and start this program in a second project:
+
+```csharp no-sample
+using System;
+using System.Net.Sockets;
+using System.Text;
+
+using var client = new TcpClient("127.0.0.1", 7007);
+NetworkStream stream = client.GetStream();
+stream.Write("hello"u8);
+
+byte[] reply = new byte[5];
+stream.ReadExactly(reply);
+Console.WriteLine(Encoding.UTF8.GetString(reply));
 ```
-
-A timed-out `Read` returns 0 and sets `Error`, and leaves the connection as it was: the next
-`Read` waits again. In a fiber the other fibers run during the wait; outside one the thread
-waits.
-
-| Call that times out | What you get |
-|---|---|
-| `NetworkStream.Read` | 0, and `Error` is `TimedOut`. The stream stays usable. |
-| `NetworkStream.Write` | `Error` is `TimedOut`, and the stream drops every later write (see below). .NET's `Write` throws an `IOException`. |
-| `Socket.Receive` / `Send` with `out SocketError` | `TimedOut` in the `out` value. `Send` returns how many bytes went before it gave up. |
-| `Socket.Receive` / `Send` without it | a `SocketException`, as in .NET |
-| connecting | no timeout of its own, as in .NET: give `ConnectAsync` a `CancellationToken` |
-
-A `Write` that times out part way has sent part of its bytes. The other end couldn't tell
-where the next write's bytes begin, so the stream sends nothing more and keeps `Error` at
-`TimedOut`.
-
-## When something goes wrong
-
-In a zero program a `throw` ends the program unless a
-[`Catch.Run`](../../concepts/glossary.html#catch.run), this library's replacement for
-`try`/`catch`, is waiting for it. A server can't let one client's reset end every other
-connection. So failures that are part of normal network life come back as values, and nothing
-a client does can end a server.
-
-### A broken connection ends only its own stream
-
-When the other end resets the connection, or the socket is closed under it,
-`NetworkStream.Read` returns 0, as at the end of the stream, and `Write` drops what it's
-given. `NetworkStream.Error` says what happened. The connection's fiber finishes its loop, and
-the others carry on. A client that closes rudely looks like this:
-
-<!-- sample: samples/Network.cs reset -->
-```csharp
-// Closing with LingerOption(true, 0), or with data still unread,
-// resets the connection: the other end's Read returns 0, with
-// Error ConnectionReset.
-var rude = new TcpClient();
-rude.Connect(IPAddress.Loopback, f.Port);
-rude.GetStream().Write("x"u8);
-Span<byte> peek = stackalloc byte[1];
-rude.Client!.Receive(peek, SocketFlags.Peek); // the greeting: left unread
-rude.Client!.LingerState = new LingerOption(true, 0);
-rude.Dispose();
-```
-
-| `NetworkStream.Error` | Meaning |
-|---|---|
-| `Success` | the other end finished normally |
-| `ConnectionReset`, `ConnectionAborted` | the connection broke |
-| `OperationAborted` | the socket was closed while in use |
-| `TimedOut` | a timeout ran out (see [Timeouts](#timeouts)) |
-
-### Methods that return the reason
-
-`TryAcceptTcpClient`, `TryAccept`, `TryConnect` and `Dns.TryGetHostAddresses` return the
-reason in place of ending the program. A server that runs out of sockets
-(`TooManyOpenSockets`) can wait and try again, as the echo server above does. Here a connect
-fails because nothing listens on the port:
-
-<!-- sample: samples/Network.cs refused -->
-```csharp
-// Outside a fiber a call simply waits. TryConnect says why it
-// couldn't connect, rather than ending the program.
-var probe = new TcpListener(IPAddress.Loopback, 0);
-probe.Start();
-int closedPort = ((IPEndPoint)probe.LocalEndpoint).Port;
-probe.Stop(); // nothing listens there now
-using var socket = new Socket(AddressFamily.InterNetwork,
-    SocketType.Stream, ProtocolType.Tcp);
-bool connected = socket.TryConnect(
-    new IPEndPoint(IPAddress.Loopback, closedPort),
-    out SocketError error);
-// connected is false, and error is SocketError.ConnectionRefused
-```
-
-`Receive` and `Send` with `out SocketError` do the same on a bare `Socket`. A failed `Send`
-also returns how many bytes went out before the failure.
-
-### Methods that throw
-
-The methods without a `Try` or `out SocketError` form throw on failure, a `SocketException` as
-in .NET. That covers `Connect`, `AcceptTcpClient`, `Dns.GetHostAddresses` and
-`IPAddress.Parse`. Use them where a failure is a bug rather than a network event, or inside a
-`Catch.Run`. There the throw comes back as a value, and a socket the callback opened and left
-open is closed:
-
-<!-- sample: samples/Network.cs catch -->
-```csharp
-// Connect throws a SocketException where TryConnect returns false.
-// Catch.Run gets it back, and closes the socket the callback opened
-// and left open.
-Socket? attempt = null;
-Exception? thrown = Catch.Run(() =>
-{
-    attempt = new Socket(AddressFamily.InterNetwork,
-        SocketType.Stream, ProtocolType.Tcp);
-    attempt.Connect(new IPEndPoint(IPAddress.Loopback, closedPort));
-});
-// thrown is a SocketException, and attempt.Handle is -1
-```
-
-### One Catch.Run per connection
-
-Your own code that serves a connection may throw too, on a request it can't make sense of.
-Every fiber has a stack of its own, and a `throw` comes back only to a `Catch.Run` on the same
-stack. A `Catch.Run` around `Fiber.Run()` is on the main stack, so it catches nothing thrown
-inside the fibers:
 
 ```text
- Catch.Run(() => Fiber.Run())         Catch.Run inside each fiber
-
- main stack     fiber's stack         main stack     fiber's stack
- Catch.Run                            Fiber.Run      Catch.Run   <-+
- Fiber.Run      Serve                                Serve         |
-                throw  -> nothing                    throw  -------+
-                          here: the                  this connection
-                          program ends               ends, the rest go on
+hello
 ```
 
-So give each connection's fiber a `Catch.Run` of its own:
+`"hello"u8` is the text as UTF-8 bytes. The constructor also accepts a name, such as
+`"example.com"`: it looks up the addresses and tries them one after the other. A client doesn't need
+a fiber. Without one, a call that waits simply stops the program until it can go on.
 
-<!-- sample: samples/Network.cs serve-catch -->
-```csharp
-// The same with a Catch.Run of its own, which every fiber that should
-// survive a throw needs: a throw while serving (here, for a message
-// that starts with '!') ends this connection, not the program.
-static bool ServeGuarded(TcpClient client)
+If the server isn't running, the program ends with `SocketException: connection refused`.
+
+### Why ReadExactly, and not Read?
+
+TCP delivers bytes in the right order, but it doesn't keep your messages together. If one side
+writes 100 bytes, the other side may get 40 of them in the first `Read` and the other 60 in the
+second. `Read` returns what has arrived, so always look at the number it returns.
+
+`ReadExactly` keeps reading until it has filled the buffer. The client knows that the answer has 5
+bytes, so this is the simplest way. When you design a protocol, decide how the receiver knows where
+a message ends. For example, send its length first.
+
+`Read` returns 0 when nothing more will come: the other side has closed the connection, or has
+finished sending with `client.Client.Shutdown(SocketShutdown.Send)`.
+
+## Try both sides in one program
+
+For a test, let the server and the client run as two fibers of one program. Port 0 asks the system
+for any free port, and `LocalEndpoint` tells you which one it chose:
+
+```csharp no-sample
+var listener = new TcpListener(IPAddress.Loopback, 0);
+listener.Start();
+int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+Fiber.Spawn(listener, static l =>
 {
-    Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
-    {
-        using NetworkStream stream = c.GetStream();
-        Span<byte> buffer = stackalloc byte[512];
-        int n;
-        while ((n = stream.Read(buffer)) > 0)
-        {
-            if (buffer[0] == (byte)'!')
-                throw new IOException("a bad request");
-            stream.Write(buffer.Slice(0, n));
-        }
-    });
-    client.Dispose(); // runs either way: Catch.Run always returns
-    return error == null;
-}
+    using TcpClient connection = l.AcceptTcpClient();
+    NetworkStream stream = connection.GetStream();
+    byte[] buffer = new byte[512];
+    int n;
+    while ((n = stream.Read(buffer)) > 0)
+        stream.Write(buffer.AsSpan(0, n));
+});
+
+Fiber.Spawn(port, static p =>
+{
+    using var client = new TcpClient();
+    client.Connect(IPAddress.Loopback, p);
+    NetworkStream stream = client.GetStream();
+    stream.Write("hello"u8);
+    byte[] reply = new byte[5];
+    stream.ReadExactly(reply);
+    Console.WriteLine(Encoding.UTF8.GetString(reply));
+});
+
+Fiber.Run();
+listener.Stop();
 ```
 
-In the sample, three clients connect to a server that runs `ServeGuarded` for each. The one
-that sends `!` sees its connection closed with nothing echoed, and the other two get their
-echo. [Recover from errors](../errors/recover-from-errors.html) explains `Catch.Run` in full.
+It prints `hello`. This works only with fibers. Without them, `AcceptTcpClient` would wait for a
+client that never gets its turn.
 
-### Closing a socket to give up on it
+`Write` can wait as well. If you send more than the system can store, `Write` waits until the other
+side reads, and the other fibers run in the meantime.
 
-Closing a socket from another fiber, or another thread, wakes the call waiting on it. That call
-fails with `OperationAborted`, or its stream's `Read` returns 0. The waiter never sees another
-connection's data, even when the system gives the closed socket's number to a new socket.
+<a id="udp"></a>
 
-### What still ends the program
+## Send single messages with UDP
 
-- A `throw` outside any `Catch.Run`, which ends every fiber with it.
-- A bug such as an index out of range.
-
-To survive those, run the program under something that restarts it, such as systemd or a
-container's restart policy.
-
-Writing to a connection the other end has closed returns an error. On Unix it doesn't raise
-the SIGPIPE signal, which would otherwise end the program.
-
-## UDP
-
-`UdpClient` sends and receives datagrams. `Receive` into a span allocates nothing and says
-where the datagram came from. Here one fiber sends `ping` and another sends it back:
+UDP sends separate messages, called *datagrams*, without a connection. Each one arrives complete or
+not at all. It can get lost, and datagrams can arrive in a different order, so use UDP only where
+that is acceptable. Here one fiber sends `ping` and the other sends it back:
 
 <!-- sample: samples/Network.cs udp -->
 ```csharp
@@ -362,15 +215,20 @@ Fiber.Spawn(udp, static u =>
 Fiber.Run();
 ```
 
-`Datagrams` holds the two clients, the server's port and whether the reply came back.
+`Datagrams` is a small class in the sample that holds the two `UdpClient`s, the port and the result.
+`Same` compares two pieces of bytes.
 
-- `Receive(ref IPEndPoint)` returns a new array, as in .NET; the span form doesn't allocate.
-- A datagram bigger than the buffer is cut to fit.
+There are two forms of `Receive`. The one with a buffer writes into it and returns the number of
+bytes. The one with only `ref from` returns a new array each time, as in .NET. In a program that
+receives many datagrams, use the first. If the datagram is larger than the buffer, the rest of it is
+lost.
 
-## Addresses
+<a id="addresses"></a>
+<a id="names"></a>
 
-`IPAddress` parses and prints IPv4 and IPv6 addresses, and `IPEndPoint` pairs an address with
-a port:
+## Addresses and names
+
+`IPAddress` reads and prints IPv4 and IPv6 addresses. `IPEndPoint` is an address with a port:
 
 <!-- sample: samples/Network.cs addresses -->
 ```csharp
@@ -382,133 +240,36 @@ var endpoint = new IPEndPoint(IPAddress.IPv6Loopback, 8080);
 // v6 prints as 2001:db8::1, endpoint as [::1]:8080
 ```
 
-- IPv6 prints in its shortest form (RFC 5952), as .NET's does.
-- `Parse` takes four decimal numbers for IPv4. For IPv6 it takes hexadecimal groups, `::`, a
-  trailing IPv4 part and a numeric `%scope`.
-- Text that isn't an address makes `Parse` end the program, as a `FormatException` would. Use
-  `TryParse` on input.
-- `IPAddress.Any` and `IPAddress.Loopback` have IPv6 twins (`IPv6Any`, `IPv6Loopback`).
-  `MapToIPv6` and `MapToIPv4` convert between the two.
+`Parse` throws if the text isn't an address. Use `IPAddress.TryParse` for text that a user typed.
+`Parse` accepts four decimal numbers for IPv4. For IPv6 it accepts groups of hexadecimal digits,
+`::`, an IPv4 address at the end, and a numeric `%scope`.
 
-## Names
+For IPv6, use `IPAddress.IPv6Any` and `IPAddress.IPv6Loopback`. `MapToIPv6` and `MapToIPv4` convert
+between the two kinds.
 
-`Dns.GetHostAddresses("example.com")` asks the system's resolver (`getaddrinfo`) for a host's
-addresses. `TryGetHostAddresses` returns the reason (`HostNotFound`, `TryAgain`, `NoData`) in
-place of ending the program. `Socket.Connect(host, port)` and `new TcpClient(host, port)` look
-the name up and try each address in turn.
+`Dns.GetHostAddresses` finds the addresses that belong to a name:
 
-A lookup can take seconds, and the system's resolver can't let fibers run by itself. So in a
-fiber the lookup runs on a thread of its own, and the fiber sleeps a millisecond at a time,
-letting the others run, until the answer comes. Outside a fiber it's a plain call.
-
-## Async methods
-
-Every waiting call has its .NET async twin:
-
-| Type | Async methods |
-|---|---|
-| `NetworkStream` | `ReadAsync`, `WriteAsync` |
-| `Socket` | `ReceiveAsync`, `SendAsync`, `AcceptAsync`, `ConnectAsync`, `ReceiveFromAsync`, `SendToAsync` |
-| `TcpListener` | `AcceptTcpClientAsync` |
-| `TcpClient` | `ConnectAsync` |
-| `UdpClient` | `ReceiveAsync`, `SendAsync` |
-| `Dns` | `GetHostAddressesAsync` |
-
-They take `Memory<byte>` where the blocking calls take a span, because an async method can't
-keep a span across an `await`. An array converts to one, and `AsMemory` takes a piece of it.
-Here is the echo server's `Serve` again, as an async method per connection in place of a
-fiber:
-
-<!-- sample: samples/Network.cs async-serve -->
-```csharp
-// The async way: each connection is an async method rather than a
-// fiber. A wait costs no fiber, so thousands of connections can wait
-// at once.
-static async Task ServeAsync(TcpClient client)
-{
-    using NetworkStream stream = client.GetStream();
-    byte[] buffer = new byte[512];
-    int n;
-    while ((n = await stream.ReadAsync(buffer)) > 0)
-        await stream.WriteAsync(buffer.AsMemory(0, n));
-}
+```csharp no-sample
+foreach (IPAddress address in Dns.GetHostAddresses("example.com"))
+    Console.WriteLine(address);
 ```
 
-The sample runs 50 clients against an accept loop that starts a `ServeAsync` for each, and
-every echo comes back.
+If the name doesn't exist, it throws. `Dns.TryGetHostAddresses` returns `false` with the reason:
+`HostNotFound`, `NoData`, or `TryAgain` for a temporary problem.
 
-What it costs:
+A lookup can take seconds. In a fiber, the lookup runs on another thread, so the other fibers go on.
 
-- A call that can finish at once does, with no task made.
-- A call that has to wait costs no fiber. A waiting connection costs only its async method's
-  state, a few hundred bytes, where a fiber costs a whole stack.
-- Each socket reuses one task for its receives and one for its sends. Once a loop of
-  `ReadAsync` and `WriteAsync` is going, it allocates nothing; the sample checks that.
-- As in .NET, await each `ValueTask` once.
+<a id="async-methods"></a>
+<a id="timeouts"></a>
+<a id="when-something-goes-wrong"></a>
 
-### Cancel and time out
+## Where to go next
 
-A `CancellationToken` cancels the wait. On a `Socket`, `TcpListener` or `TcpClient`,
-canceling cancels the task, as in .NET, and awaiting a canceled task ends the program (see
-[Use async and await](../concurrency/use-async-and-await.html)). A server can't afford that
-per connection. So `NetworkStream` treats a cancel the way it treats a timeout: `ReadAsync`
-returns 0 and `Error` says why. Its `ReadTimeout` and `WriteTimeout` apply to the async calls
-too, which .NET's don't:
-
-<!-- sample: samples/Network.cs cancel -->
-```csharp
-// Canceled or timed out, NetworkStream's ReadAsync returns 0, and
-// Error says why; the stream stays usable. So a timeout doesn't
-// need an await of a canceled task, which would end the program.
-byte[] buffer = new byte[16];
-using (var cts = new CancellationTokenSource(30))
-{
-    int n = await a.ReadAsync(buffer, cts.Token);
-    // n is 0, and a.Error is SocketError.OperationAborted
-    Check("canceled read", n == 0 && a.Error == SocketError.OperationAborted);
-}
-a.ReadTimeout = 30; // milliseconds, for ReadAsync too
-int timedOut = await a.ReadAsync(buffer);
-// timedOut is 0, and a.Error is SocketError.TimedOut
-```
-
-Here `a` is the `NetworkStream` of a connected `TcpClient`, and `Check` records that the
-condition holds.
-
-### Stop an accept loop
-
-Closing a socket wakes what waits on it:
-
-| Waiting on | What happens when the socket is closed |
-|---|---|
-| a `NetworkStream` call | it returns 0, with `Error` `OperationAborted` |
-| a `Socket`, `TcpListener` or `UdpClient` task | the task faults with a `SocketException` (`OperationAborted`), as in .NET |
-
-To stop an accept loop without a throw, stop the listener (or cancel its token), and await
-the accept as a plain `Task` with `SuppressThrowing`:
-
-<!-- sample: samples/Network.cs stop -->
-```csharp
-// Stopping the listener faults the accept that waits on it. Awaited
-// as a plain Task with SuppressThrowing, it doesn't throw: the loop
-// looks at IsCompletedSuccessfully instead.
-Task<TcpClient> next = pair.AcceptTcpClientAsync();
-pair.Stop();
-await ((Task)next).ConfigureAwait(
-    ConfigureAwaitOptions.SuppressThrowing);
-bool stopped = !next.IsCompletedSuccessfully; // true
-```
-
-`pair` is a started `TcpListener`.
-
-### Async differences from .NET
-
-| | Here | .NET |
-|---|---|---|
-| A second `ReceiveAsync` while one waits | ends the program: a socket takes one receive and one send at a time | queues it |
-| A failure on a `Socket` | faults the task with a `SocketException`; awaiting it throws, which ends the program unless a `Catch.RunAsync` around the await is waiting for it | the same, with `try`/`catch` |
-| A failure on a `NetworkStream` | `ReadAsync` returns 0 and sets `Error`, as `Read` does | throws an `IOException` |
-| A canceled `Dns.GetHostAddressesAsync` | the task is canceled, and the lookup itself carries on in the background on its own thread | |
+- [Handle network errors](handle-network-errors.html): set timeouts, and survive broken
+  connections.
+- [Use sockets with async and await](use-async-sockets.html): the same work with `async` methods.
+  A waiting connection then needs much less memory.
+- [Connect with TLS](use-https.html): encrypt a connection and check who the server is.
 
 <a id="what-isnt-here"></a>
 
@@ -517,42 +278,35 @@ bool stopped = !next.IsCompletedSuccessfully; // true
 | System | Sockets |
 |---|---|
 | Linux, macOS, Windows, Android, the iOS simulator | yes |
-| WebAssembly | no: WASI preview 1 can't open sockets |
+| WebAssembly | no. The system interface it uses (WASI preview 1) can't open sockets |
 | DOS, UEFI, microcontrollers | no |
 
-A program that uses sockets on a system without them fails to link.
+If you build a program that uses sockets for a system without them, the build fails when it links
+the program.
 
-`Select` and `SocketAsyncEventArgs` aren't here: fibers and the async methods take their
-place.
-
-HTTP and TLS are on pages of their own: [Serve an HTTP API](serve-http.html) for a server,
-[HTTP and HTTPS](../libraries/optional-libraries.html#http-and-https) for a client, and
-[Use HTTPS](use-https.html) for TLS over a `NetworkStream`.
+`Socket.Select` and `SocketAsyncEventArgs` aren't available. Use fibers or the async methods.
 
 ## How it works
 
-Every socket is non-blocking underneath. When a call would wait, the socket and what it waits
-for (to read, or to write) go on the fiber, and the fiber parks. An async operation goes on
-the same list, in place of a fiber. When no fiber is ready to run, `Fiber.Run` asks the system
-(`poll`) to wait until a socket is ready, the earliest sleeping fiber's time comes, or a
-timeout runs out. While fibers are busy, it also checks the sockets every 64 switches, without
-waiting. When an async operation's socket is ready, `Fiber.Run` finishes the operation and
-completes its task.
+No socket call ever blocks the thread while fibers are running. If a call would have to wait, the
+library writes down which socket the fiber is waiting for and switches to the next fiber. When no
+fiber can run, `Fiber.Run` asks the system (with `poll`) to wake it up when one of the sockets is
+ready, a sleeping fiber's time has come, or a timeout has run out. While fibers are busy, it checks
+the sockets after every 64 switches.
 
-## Where to go next
+An async call goes on the same list. When its socket is ready, `Fiber.Run` finishes the call and
+completes the task.
 
-- [Run green threads](../concurrency/use-fibers.html) explains fibers.
-- [Serve an HTTP API](serve-http.html) shows the HTTP server library.
-- The [`Socket`](../../reference/socket.html) and
-  [`IPAddress`](../../reference/ipaddress.html) reference list every member.
+See also the [`Socket`](../../reference/socket.html) and
+[`IPAddress`](../../reference/ipaddress.html) references.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - The types live in `lib/Net.cs`, `lib/Sockets.cs` and `lib/SocketsAsync.cs`.
-- `samples/Network.cs` runs every example on this page over loopback; run it with
-  `./run.sh Network`.
+- `samples/Network.cs` tests all of this over loopback, with 20 clients at once and 2 MB on one
+  connection. Run it with `./run.sh Network`.
 - The library calls the C library's socket functions with Linux's numbers and struct layouts.
   macOS's differ, and `lib/Sockets.cs` knows both. On Windows, `win/runtime.c` answers the
   same calls through Winsock.

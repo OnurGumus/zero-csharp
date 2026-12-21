@@ -5,144 +5,126 @@ index: 12
 
 # Test memory usage
 
-A native Zero program keeps default heap allocations until exit.
-For a loop that needs short-lived objects, start with
-[one temporary scope per iteration](temporary-scopes.html).
-Then measure the whole loop. An allocation just before the scope opens
-can still add up even when the scope works perfectly.
+A loop that allocates a little memory on every pass and doesn't free it looks fine at first. The
+answers are right and nothing fails. After some hours the program has used up a lot of memory. For
+example, one forgotten 32-byte object per frame, at 60 frames a second:
 
 ```text
- a game loop that makes one 32-byte object per frame, 60 frames a second
-
  after 1 minute        115 KB
  after 1 hour          6.9 MB
  after 1 day           166 MB, and still growing
 ```
 
-Nothing fails and every frame looks the same, so nobody notices until the program has run
-for a day. The same goes for an arena that ends each pass a little fuller than it began.
+You can find this in a test that takes less than a second. Run one pass of the loop inside a check, and
+the check stops the program if that pass left any memory behind. This page shows two such checks.
 
-Which test would catch it? Picture a frame that borrows space for 100
-points and gives it all back before drawing the next frame. That frame
-can pass a **no growth** test even though it allocated memory. If it leaves
-one point behind in the arena every frame, a test that watches only the
-heap will miss it. Put the check around the entire frame, including cleanup.
+## Test one pass of a loop
 
-| What must hold? | Use |
-|---|---|
-| Nothing in this block may go to the heap | [`Arena.GuardHeapAllocations()`](#catch-an-accidental-heap-allocation) |
-| The arena must end the block no fuller and no bigger than it began, and nothing may go to the heap | [`arena.AssertNoGrowth()`](#check-a-repeated-operation) |
-| Every arena created in this test must be destroyed | [`Arena.LeakChecks` and `Arena.AssertNoLeaks()`](find-memory-leaks.html#find-a-missing-destroy) |
-| A request must fit a fixed budget | [`maxCapacity`](#stop-at-a-budget) |
+This is the work of one frame in a game. It needs space for 100 points, but only until the frame is
+drawn. So it takes them from an [arena](../../concepts/glossary.html#arena), inside a
+[scope](../../concepts/glossary.html#scope). When the scope ends, their memory is free again:
 
-These checks don't depend on the [arena checks](catch-arena-mistakes.html) and work with
-them off.
+```csharp no-sample
+struct Point { public int X, Y; }
 
-Both checks see only the paths a test takes. The zero-mode build can also
-[check an inner loop](check-a-method-never-allocates.html#arenas-scopes-and-collections)
-before the program runs.
-
-| The code | What to check |
-|---|---|
-| A loop that works on a span, a stack buffer or an array or `List<T>` by index | Mark the method `[NoAlloc]`. The SDK warns about possible allocations. |
-| A frame that opens a scope or uses scratch memory | Check the warmed-up frame at run time. Put the guard outside the scope so the scope closes first. |
-| A [query](query-data.html) with a `static` lambda | Measure after warm-up. The build can warn about the delegate created on the first call. |
-
-## Warm up first
-
-Run the operation once or twice before you check it. The first passes often allocate for
-good reasons that don't repeat: a list grows to the size it needs, a cache is filled. A
-check around the very first pass would report those. Put the check around a pass that
-should allocate nothing new, once the operation is in its steady state.
-
-## Catch an accidental heap allocation
-
-Wrap the warmed-up code in `using (Arena.GuardHeapAllocations())`. The first object that
-would go to the heap inside the block stops the program.
-
-In this example the array is the mistake. `Opaque` and `Boxed` are small helpers of the
-sample: `Opaque(4)` returns 4 in a way the compiler can't see through, and `Boxed` takes
-the array as an object. Together they keep the compiler from removing the allocation.
-
-<!-- sample: samples/Guards.cs heap-allocation -->
-```csharp
-using (Arena.GuardHeapAllocations())
-    Boxed(new int[Opaque(4)]);
+static void DrawFrame(Arena frame)
+{
+    unsafe  // SAFETY: the points aren't used after the scope.
+    {
+        using (frame.OpenScope())
+        {
+            Span<Point> points = frame.AllocSpan<Point>(100);
+            points[0].X = 1;    // ... compute and draw the points
+        }
+    }
+}
 ```
 
-```text
-Arena.GuardHeapAllocations: an object would be allocated on the heap
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Struct>]
+type Point = { mutable X: int; mutable Y: int }
+
+[<Safety "the points aren't used after the scope">]
+let drawFrame (frame: Arena) =
+    use _ = frame.OpenScope()
+    let points = frame.AllocSpan<Point>(100)
+    points[0].X <- 1            // ... compute and draw the points
 ```
 
-The program stops at the `new`, so a debugger shows the line that allocated.
+The test runs it twice without a check, and then once inside `AssertNoGrowth`:
 
-What the guard allows and what it counts:
-
-- **Allocations from an arena are allowed.** So are objects made inside an
-  [object scope](../../concepts/glossary.html#object-scope), which take their memory from an
-  arena.
-- **What doesn't fit in F#'s `printf` buffer counts.** F#'s `printf` puts the objects it
-  makes in a small buffer of the thread's (`Arena.OpenFormatScope()`). An object too big for
-  that buffer goes to the heap, and the guard stops there.
-- **Each thread and each [fiber](../../concepts/glossary.html#fiber) has its own guard.** A
-  guard opened on one doesn't see allocations made on another.
-- **Nested guards must close in order.** A `using` block does that for you.
-
-## Check a repeated operation
-
-Wrap one warmed-up pass in `using (arena.AssertNoGrowth())`. When the block ends, the check
-compares the arena with how it was when the block began. It stops the program if any of these
-grew:
-
-| What grew | Message |
-|---|---|
-| bytes in use in the arena | `Arena.AssertNoGrowth: more arena bytes in use` |
-| the arena's capacity, even if the bytes in use went back down | `Arena.AssertNoGrowth: arena capacity grew` |
-| allocations on the heap, even if their memory has been freed since | `Arena.AssertNoGrowth: the object heap received allocations` |
-
-A pass that frees what it allocated passes. Here the pass does its work in a
-[scope](../../concepts/glossary.html#scope), and the scope frees the eight `int`s before the
-check runs:
-
-<!-- sample: samples/Arena.cs steady-loop -->
-```csharp
+```csharp no-sample
+Arena frame = Arena.Create(4096, "frame");
+for (int i = 0; i < 2; i++)
+    DrawFrame(frame);               // warm up
 using (frame.AssertNoGrowth())
-{
-    using var temp = frame.OpenScope();
-    frame.AllocArray<int>(8);
-}
+    DrawFrame(frame);               // checked
+Console.WriteLine("no growth");
 ```
 
-`OpenScope` needs an `unsafe` block, because everything allocated in the scope is freed at its
-end; the sample's loop is already inside one. Keep every pointer to that memory inside the
-scope.
+<div class="fs-alt"></div>
 
-Now a pass that keeps something. With `heap` false it leaves an `int` in the arena; with
-`heap` true it makes an array on the heap:
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let checkFrame (frame: Arena) =
+    use _ = frame.AssertNoGrowth()
+    drawFrame frame                 // checked
 
-<!-- sample: samples/Guards.cs growth -->
-```csharp
-Arena arena = Arena.Create(256, "loop");
-using (arena.AssertNoGrowth())
-{
-    if (heap)
-        Boxed(new int[Opaque(4)]);
-    else
-        arena.Alloc<int>();
-}
+let frame = Arena.Create(4096un, "frame")
+for _ in 1 .. 2 do
+    drawFrame frame                 // warm up
+checkFrame frame
+printfn "no growth"
 ```
+
+It prints `no growth`. The frame does allocate, but it frees everything again, and that is what the
+check asks for.
+
+Why the first two frames? The first passes of a loop often allocate for good reasons, and only once: a
+list grows to the size it needs, or a cache is filled. Those would fail the check. After one or two
+passes everything has its final size, and from then on a pass should add nothing.
+
+### What a failure looks like
+
+Suppose somebody adds a line at the end of `DrawFrame`, after the scope:
+
+```csharp no-sample
+    frame.Alloc<Point>();   // a mistake: after the scope, kept
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+    frame.Alloc<Point>() |> ignore   // a mistake: after the scope, kept
+```
+
+Nothing frees this point, so the arena has 8 bytes more in use after every frame. The program stops
+where the check ends:
 
 ```text
-Arena "loop":
+Arena "frame":
 Arena.AssertNoGrowth: more arena bytes in use
 ```
 
-With `heap` true the second line is `Arena.AssertNoGrowth: the object heap received
-allocations`. The first line names the arena, if it has a name.
+The first line is the name you gave to `Arena.Create`.
 
-A pass can also leave the bytes in use where they were and still grow the arena. Here one
-allocation doesn't fit the first block, so the arena gets a second one. `Reset` empties the
-arena but, with `keepCapacity: true`, keeps both blocks:
+<a id="check-a-repeated-operation"></a>
+
+## What `AssertNoGrowth` compares
+
+When the `using` block ends, the check compares the arena with how it was at the beginning. It stops
+the program if one of these numbers went up:
+
+| What went up | Message | What it usually means |
+|---|---|---|
+| the bytes in use in the arena | `Arena.AssertNoGrowth: more arena bytes in use` | something was allocated outside the scope |
+| the size of the arena | `Arena.AssertNoGrowth: arena capacity grew` | one pass needed more memory than the passes before it |
+| the number of allocations on the heap | `Arena.AssertNoGrowth: the object heap received allocations` | an ordinary `new`, or a string that was put together, outside an object scope |
+
+The second one needs an example. An arena gets its memory from the system in blocks. If something
+doesn't fit in the first block, the arena adds another one. A `Reset` can empty the arena and keep both
+blocks. The bytes in use are then the same as before, but the arena is bigger:
 
 <!-- sample: samples/Guards.cs capacity-growth -->
 ```csharp
@@ -160,128 +142,132 @@ Arena "loop":
 Arena.AssertNoGrowth: arena capacity grew
 ```
 
-Keep the arena alive until the block closes: the check reads it at the end.
+The third one also fails if the memory on the heap was freed again in the meantime, because it counts
+allocations and not bytes.
 
-When a check fails, [find where the allocation comes from](find-memory-leaks.html) before you
-decide where to open a scope.
+Don't destroy the arena inside the block. The check reads it at the end.
 
-### Limits of both checks
+When a check fails and you don't see why, [find where the allocation comes from](find-memory-leaks.html).
 
-- **`AssertNoGrowth` counts the heap of the whole program** in zero mode, not one thread.
-  Keep other workers idle while the check runs, or their allocations count too.
-  `GuardHeapAllocations` is the other way round: it sees only its own thread or fiber, so
-  it doesn't catch what a worker thread allocates.
-- **Memory taken directly from the system isn't counted,** such as `NativeMemory.Alloc`.
-  The checks see only arenas and the heap that `new` uses.
+<a id="catch-an-accidental-heap-allocation"></a>
 
-### On .NET
+## Stop at the first heap allocation
 
-Built with [`ZeroTarget=dotnet`](../platforms/build-for-dotnet.html), the same
-calls work with .NET's runtime underneath, with these differences:
+`AssertNoGrowth` tells you that something was allocated on the heap, but only at the end of the block.
+To see *where*, use `Arena.GuardHeapAllocations()`. It stops the program at the first object that
+would go to the heap. It needs no arena.
+
+`DrawScore` looks harmless, but the `+` makes new strings:
+
+```csharp no-sample
+static int DrawScore(int score)
+{
+    string label = "Score: " + score;
+    return label.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let drawScore (score: int) =
+    let label = "Score: " + string score
+    label.Length
+```
+
+```csharp no-sample
+using (Arena.GuardHeapAllocations())
+    DrawScore(5);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let guarded () =
+    use _ = Arena.GuardHeapAllocations()
+    drawScore 5 |> ignore
+```
+
+With `dotnet run`, the message is followed by the calls that led to the allocation, innermost first.
+These are some of them:
+
+```text
+Arena.GuardHeapAllocations: an object would be allocated on the heap
+   ...
+   at Int32__ToString +0x24
+   at zero_native_osx_arm64_Program__DrawScore +0x38
+   at zero_native_osx_arm64_Program__Main +0x9c
+```
+
+So `DrawScore` made a string from an `int`. In a debugger, the program stops on that line.
+
+The guard allows everything that doesn't use the heap:
+
+- **Memory from an arena is allowed.** This includes objects made with `new` inside an
+  [object scope](../../concepts/glossary.html#object-scope), because they are in an arena.
+- **F#'s `printf` is usually allowed.** The objects it makes go into a small buffer that belongs to
+  the thread. Only an object too big for that buffer goes to the heap, and then the guard stops the
+  program. (In C# you can use the same buffer with `Arena.OpenFormatScope()`.)
+
+If you open one guard inside another, close the inner one first. A `using` block does that for you.
+
+## Which check to use
+
+| What must be true | Use |
+|---|---|
+| A pass leaves the arena as it found it, and puts nothing on the heap | `arena.AssertNoGrowth()` |
+| A piece of code puts nothing on the heap, and the arena may grow | `Arena.GuardHeapAllocations()` |
+| A test destroys every arena it creates | [`Arena.AssertNoLeaks()`](find-memory-leaks.html#find-a-missing-destroy) |
+| An arena never gets bigger than a fixed size | [`maxCapacity`](limit-an-arena.html) |
+| A method allocates nothing at all, not even in an arena | [`[NoAlloc]`](check-a-method-never-allocates.html), which the build checks |
+
+If a [query](query-data.html) with a `static` lambda is in the loop, the warm-up passes are needed
+too, because the lambda's object is made the first time it runs.
+
+These checks work in every configuration, and also when the
+[arena checks](catch-arena-mistakes.html) are off.
+
+## What the checks don't see
+
+- **Code that didn't run.** A check only sees what the pass inside it did. Test the passes that do
+  different work.
+- **Memory taken directly from the system,** for example with `NativeMemory.Alloc`. The checks look only
+  at arenas and at the heap that `new` uses.
+- **Other threads, with `GuardHeapAllocations`.** The guard belongs to the thread, or the
+  [fiber](../../concepts/glossary.html#fiber), that opened it. An allocation on another one isn't
+  noticed.
+
+`AssertNoGrowth` has the opposite property: it counts the heap allocations of the whole program. If
+other threads allocate while the check runs, it fails because of them. Let them finish first.
+
+## On .NET
+
+If you build with [`ZeroTarget=dotnet`](../platforms/build-for-dotnet.html), the program runs on .NET's
+own runtime. The same calls work, but .NET's garbage collector owns the objects, so some things are
+different:
 
 | | Zero mode | .NET |
 |---|---|---|
 | `GuardHeapAllocations` stops | at the first allocation, on its line | when the block ends |
 | its message | `...an object would be allocated on the heap` | `...an object was allocated on the heap` |
-| objects made in an object scope | allowed | counted, like any managed allocation |
-| heap count of `AssertNoGrowth` | the whole program | the current thread |
-| `AssertNoGrowth` also checks | | .NET handles the arena holds: `Arena.AssertNoGrowth: more GC handles outstanding` |
+| objects made in an object scope | allowed | counted, like any other object |
+| heap allocations that `AssertNoGrowth` counts | those of the whole program | those of the current thread |
+| `AssertNoGrowth` also checks | | the .NET handles the arena holds: `Arena.AssertNoGrowth: more GC handles outstanding` |
 
-## When an arena runs out of memory
+<a id="throw-instead-of-checking-for-null"></a>
+<a id="stop-at-a-budget"></a>
+<a id="when-an-arena-runs-out-of-memory"></a>
+<a id="see-where-the-memory-goes"></a>
 
-The checks above find memory that grows. This section is about what happens when there is
-no more memory to give.
+## Limit the size, or see how full an arena is
 
-### Throw instead of checking for null
-
-By default a failed allocation returns null, and `Add` or `Set` on a collection returns false.
-An arena created with `throwOnOutOfMemory: true` throws an `OutOfMemoryException` instead, so
-nothing built on it has to check. With no [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory)
-waiting to catch it, that ends the program with a message:
-
-<!-- sample: samples/Guards.cs out-of-memory -->
-```csharp
-Arena arena = Arena.Create(256, "small", throwOnOutOfMemory: true);
-// Half the address space: no system has that much to give.
-arena.Alloc(~(nuint)0 / 2);
-```
-
-```text
-Arena "small":
-Arena: out of memory
-```
-
-Use it wherever the code couldn't carry on anyway. It matters most on DOS and WebAssembly,
-where memory really does run out. Requests that are wrong in themselves, such as a bad
-alignment or a negative count, still return null.
-
-### Stop at a budget
-
-On Linux and macOS, memory almost never runs out the way `throwOnOutOfMemory` can see: malloc
-says yes, and a runaway loop grows the arena until the system kills the program, with no
-message. Give the arena a `maxCapacity` and it stops there instead, saying which arena and
-why:
-
-<!-- sample: samples/Guards.cs arena-limit -->
-```csharp
-Arena arena = Arena.Create(256, "budget", throwOnOutOfMemory: true,
-    maxCapacity: 1024);
-arena.Alloc(600);  // fits
-arena.Alloc(600);  // 1200 bytes in all: past the limit
-```
-
-```text
-Arena "budget":
-Arena: out of memory (it reached its maxCapacity)
-```
-
-Inside `Catch.Run` it throws an `OutOfMemoryException` instead, which you can
-[recover from](../errors/recover-from-errors.html#out-of-memory). An arena from `FromBuffer`
-stops the same way when its buffer is full, with `Arena: out of memory (its buffer is full)`.
-See [Running out of memory](../../concepts/memory.html#running-out-of-memory).
-
-[Scratch memory](../../concepts/glossary.html#scratch-memory) (`Arena.Scratch`) always throws
-when it runs out, which ends the program unless a `Catch.Run` is waiting.
-`Arena.ScratchMaxCapacity` gives it a budget too:
-
-<!-- sample: samples/Guards.cs scratch-limit -->
-```csharp
-// First thing in Main, before anything calls Arena.Scratch:
-Arena.ScratchSize = 1024;         // a scratch arena's first block,
-Arena.ScratchMaxCapacity = 1024;  // and the most it may grow to
-
-Arena.Scratch(static (scoped ScratchScope scratch) =>
-{
-    scratch.AllocSpan<byte>(600);  // fits
-    scratch.AllocSpan<byte>(600);  // past the limit
-});
-```
-
-```text
-Arena "scratch":
-Arena: out of memory (it reached its maxCapacity)
-```
-
-## See where the memory goes
-
-`arena.Dump()` prints the arena's name, how full it is, and its blocks:
-
-```text
-Arena "frame": 920 of 1152 bytes used (peak 920 of 1152), 3 blocks
-  block 1: 128 bytes
-  block 2: 256 bytes
-  block 3: 768 bytes, 88 free (current)
-```
-
-Many small blocks mean the first block is too small for the work. `arena.PeakUsed` is the
-most the arena ever held at once: run the work, read it, and pass that as the first block's
-size so the arena never has to grow.
+A test tells you that memory doesn't grow. To stop an arena at a fixed size while the program runs, or
+to print how full it is, see [Limit how much memory an arena uses](limit-an-arena.html).
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-The failing examples on this page are cases of `samples/Guards.cs`, and
-`tests/expected/Guards.fail` holds the message each must print. Run one with
-`./run.sh Guards <case>`: `heap-allocation`, `format-overflow`, `arena-growth`,
-`heap-growth`, `capacity-growth`, `out-of-memory`, `arena-limit` or `scratch-limit`.
+`samples/Guards.cs` has a case for each of these messages, and `tests/expected/Guards.fail` holds the
+text each must print. Run one with `./run.sh Guards <case>`: `heap-allocation`, `format-overflow`,
+`arena-growth`, `heap-growth` or `capacity-growth`.

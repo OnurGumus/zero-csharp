@@ -1,31 +1,32 @@
 ---
 title: Work with tensors and matrices
-index: 2
+index: 5
 ---
 
 # Work with tensors and matrices
 
-Two shops each receive a delivery of 10 apples, 20 pears and 30 plums.
-Here are their stock counts before and after the delivery.
+You have a table of numbers, and want to add a row to each of its rows, multiply it with another table, or take one
+column out of it. You could write the loops yourself. .NET has a type for this, `Tensor<T>`, in
+`System.Numerics.Tensors`, and it is part of the library here, with the same names.
+
+This page starts with a small table, and then goes through rows and columns, matrix products, sums, and how to avoid
+that memory grows. The math works with `float`. The examples run on every target except the C64 and the Uno R4.
+
+## A table of numbers
+
+Two shops sell apples, pears and plums. This is what each has in stock:
 
 ```text
-              apples   pears   plums                apples   pears   plums
-Shop A           1       2       3       ->           11      22      33
-Shop B           4       5       6       ->           14      25      36
+              apples   pears   plums
+ shop A          1       2       3
+ shop B          4       5       6
 ```
 
-A **tensor** stores numbers with a shape. Here the shape `[2, 3]` means
-two rows of three numbers. Each row is a shop. A single row `[10, 20, 30]`
-describes the delivery. Adding that row to both shops is called
-**broadcasting**. You write one addition and the library lines up the
-columns for each row.
+A **tensor** is a block of numbers together with a shape. This one has two rows with three numbers each, so its shape is `[2, 3]`.
+A list of numbers is a tensor with a shape such as `[3]`. A table, or matrix, has two dimensions. A tensor can have more, for example a list
+of tables.
 
-The examples use `System.Numerics.Tensors`. Zero mode includes `Tensor<T>`
-for shaped data and `TensorPrimitives` for operations on spans. The math
-uses `float`. See [differences from .NET](#what-differs-from.net).
-
-First build the stock table. Indices start at zero, so `a[1, 2]` is
-shop B's starting count of plums. What number do you expect?
+`Tensor.Create` takes the numbers in an array, row after row, and the shape:
 
 <!-- sample: samples/TensorTypes.cs create -->
 ```csharp
@@ -34,8 +35,32 @@ Console.WriteLine(a.ToString([2, 3]));
 Console.WriteLine("a[1, 2] = " + a[1, 2].ToString());
 ```
 
-The answer is `6`. Now add the delivery. The last two lines also halve
-the original stock counts to show what happens with a single multiplier.
+```text
+System.Numerics.Tensors.Tensor<Single>[2, 3] {
+  [1, 2, 3],
+  [4, 5, 6]
+}
+a[1, 2] = 6
+```
+
+You read one number with one index per dimension, and indexes start at 0. So `a[1, 2]` is the second row and the third column: shop B's plums.
+
+The array isn't copied. The tensor only knows how to find a row and a column in it:
+
+```text
+ the array:   1  2  3  4  5  6
+              \_____/  \_____/
+               row 0    row 1       a[1, 2] is at place 1 * 3 + 2 = 5
+```
+
+The argument of `ToString` says how many numbers to print in each dimension. To start with zeros, use
+`Tensor.CreateFromShape<float>([2, 3])`.
+
+<a id="broadcast"></a>
+
+## Add a row to every row
+
+Each shop gets the same delivery: 10 apples, 20 pears and 30 plums. The delivery is one row, with the shape `[3]`. You can add it to the whole table:
 
 <!-- sample: samples/TensorTypes.cs broadcast -->
 ```csharp
@@ -48,11 +73,6 @@ Console.WriteLine(scaled.ToString([2, 3]));
 
 ```text
 System.Numerics.Tensors.Tensor<Single>[2, 3] {
-  [1, 2, 3],
-  [4, 5, 6]
-}
-a[1, 2] = 6
-System.Numerics.Tensors.Tensor<Single>[2, 3] {
   [11, 22, 33],
   [14, 25, 36]
 }
@@ -62,47 +82,35 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 }
 ```
 
-The examples on this page run on every target but the C64 and the Uno R4: Linux, macOS,
-Windows, Android, iOS, WebAssembly, DOS, UEFI and the Pico 2.
-
-## Make a tensor
-
-`Tensor.Create` wraps an array in the lengths you give it, without copying it. The last
-index moves fastest (row-major), and the indexer takes one index per dimension: `a[1, 2]` is
-row 1, column 2. A matrix is a tensor of rank 2.
+The shapes are different, and it still works. The library repeats the smaller one until it fits. This is called **broadcasting**:
 
 ```text
- the array:  1 2 3 4 5 6
-             \___/ \___/
- a, [2, 3]:  row 0 row 1      a[1, 2] = 6
+ a  [2, 3]        row  [3]                sum  [2, 3]
+ 1  2  3     +    10 20 30           =    11 22 33
+ 4  5  6          10 20 30 (again)        14 25 36
 ```
 
-`ToString` takes the most elements to print per dimension.
-`Tensor.CreateFromShape<float>([2, 3])` makes a tensor of zeros instead.
+The rule compares the shapes from the right. Two lengths fit when they are equal, or when one of them is 1 or missing. So `[2, 3]` and `[3]` fit, and so do
+`[2, 3]` and `[2, 1]`, which adds a different number to each row. If the shapes don't fit, the program stops with `Lengths are not compatible with each other`.
 
-## Broadcast
+`+`, `-`, `*` and `/` work between two tensors, or a tensor and a `float`. They go number by number. `*` is not the matrix product, which comes
+[below](#multiply-matrices). Each operator has a method too, as `Tensor.Multiply` here.
 
-Element-wise operations line up the two shapes from the last dimension. A dimension of
-length 1, or a missing one, repeats to match the other. That is how the row of 3 above was
-added to both rows of the 2×3 matrix:
+<a id="make-a-tensor"></a>
+<a id="take-views"></a>
+
+## Take out a column or turn the table around
+
+Taking a column out of a table doesn't have to copy it. The library can give you a **view**: a tensor that looks at the same numbers in another way. A column of our table is every third number
+of the array:
 
 ```text
- a      [2, 3]     1  2  3        row [3]  10 20 30
-                   4  5  6                 10 20 30   (repeated)
- a + row           11 22 33
-                   14 25 36
+ the array:   1  2  3  4  5  6
+                 ^        ^
+                 column 1: start at place 1, then go 3 places further
 ```
 
-The operators `+`, `-`, `*` and `/` (and `+=` and the others) work on `Tensor<float>` and
-`TensorSpan<float>`, with a tensor or a `float` on either side.
-
-## Take views
-
-A view is a tensor that uses another tensor's memory, with other lengths and strides (how
-far to step in memory for each index). Writing through it changes the original.
-
-`Slice` takes an `NRange` per dimension (`1..2`, or `NRange.All`) and returns a view.
-`Transpose` and `PermuteDimensions` are views too, and so is `Reshape` of a dense tensor:
+The distance between two neighbours, here 3, is called the **stride**. Because a view has no numbers of its own, writing to it changes the original:
 
 <!-- sample: samples/TensorTypes.cs views -->
 ```csharp
@@ -134,35 +142,28 @@ System.Numerics.Tensors.Tensor<Single>[6] {
 }
 ```
 
-Filling the column with zeros changed `a`, and the transpose and the reshape show the zeros
-too, since all of them are the same six floats.
+- **`Slice`** takes one range per dimension. `NRange.All` means all rows, and `1..2` means column 1 only. The pears are 2 + 5 = 7.
+  `NRange` is in the namespace `System.Buffers`.
+- **`Fill(0)`** writes zeros to the column. You see them in `a`, because it is the same memory.
+- **`Transpose`** swaps rows and columns, and **`Reshape`** gives the same numbers another shape. Both are views, so they show the zeros too.
 
-- A view whose elements aren't one block of memory has `IsDense` false. Every operation
-  takes such tensors: it works on each contiguous run (a row, say) at once and steps through
-  the strides between them.
-- `Reshape` refuses a slice whose rows aren't next to each other.
+From here on, `a` has these zeros, and the later examples on this page use it like that.
+
+Not every view can be reshaped. If you slice the first two columns out of the table, there is a gap after each pair of numbers, and `Reshape` stops with
+`Reshape only works with contigous and dense memory`. The property `IsDense` is `false` for such a view. The other operations work with gaps.
 
 ## Multiply matrices
 
-.NET's tensor API has no matrix product. But `Tensor.Dot` of a row and a column is one
-element of it, and rows and columns are views:
-
-<!-- sample: samples/TensorTypes.cs matmul -->
-```csharp
-// A matrix product from rows and columns:
-// c[i, j] = Dot(row i of x, column j of y).
-Tensor<float> x = Tensor.Create(new float[] { 1, 2, 3, 4, 5, 6 }, [2, 3]);
-Tensor<float> y = Tensor.Create(new float[] { 1, 0, 0, 1, 2, 2 }, [3, 2]);
-Tensor<float> c = MatMul(x, y);
-Console.WriteLine(c.ToString([2, 2]));
-```
+In a matrix product, each number of the result comes from a row of the first matrix and a column of the second. You multiply them number by number and add up the results, which is called a **dot product**:
 
 ```text
-System.Numerics.Tensors.Tensor<Single>[2, 2] {
-  [7, 8],
-  [16, 17]
-}
+ x [2, 3]        y [3, 2]         result [2, 2]
+ 1  2  3         1  0
+ 4  5  6         0  1             row 0, column 0:
+                 2  2             1*1 + 2*0 + 3*2 = 7
 ```
+
+.NET's tensors have no matrix product, and neither do these. But they have `Tensor.Dot`, and rows and columns are views, so you can write it in a few lines:
 
 <!-- sample: samples/TensorTypes.cs matmul-function -->
 ```csharp
@@ -189,11 +190,32 @@ static Tensor<float> MatMul(Tensor<float> x, Tensor<float> y)
 }
 ```
 
-For large matrices, multiply on the GPU instead. `GpuBuffer<T>.AsTensorSpan` makes a GPU
-buffer a tensor, so the same code fills and checks the matrices the GPU multiplies
-([Run code on the GPU](run-code-on-the-gpu.html#matrices-as-tensors)).
+`Slice` gives row `i` as a table with one row, and `Reshape` turns it into a plain list, which `Dot` needs. Use it like this:
 
-## Combine and reduce
+<!-- sample: samples/TensorTypes.cs matmul -->
+```csharp
+// A matrix product from rows and columns:
+// c[i, j] = Dot(row i of x, column j of y).
+Tensor<float> x = Tensor.Create(new float[] { 1, 2, 3, 4, 5, 6 }, [2, 3]);
+Tensor<float> y = Tensor.Create(new float[] { 1, 0, 0, 1, 2, 2 }, [3, 2]);
+Tensor<float> c = MatMul(x, y);
+Console.WriteLine(c.ToString([2, 2]));
+```
+
+```text
+System.Numerics.Tensors.Tensor<Single>[2, 2] {
+  [7, 8],
+  [16, 17]
+}
+```
+
+This is fine for small matrices. For large ones, on an Apple Silicon Mac, [use the GPU](gpu-threads-together.html#2d-grids-a-tiled-matrix-multiply). A tensor can look directly at the GPU's memory.
+
+<a id="combine-and-reduce"></a>
+
+## Join tensors and calculate totals
+
+`Tensor.Stack` puts tensors on top of each other as new rows, and `Tensor.Concatenate` appends one table to another. `Max`, `IndexOfMax`, `Average`, `Sum` and others turn a whole tensor into one number:
 
 <!-- sample: samples/TensorTypes.cs stack -->
 ```csharp
@@ -222,30 +244,24 @@ System.Numerics.Tensors.Tensor<Single>[4, 3] {
 max 30 at 8, mean 11.166667
 ```
 
-The reductions (`Sum`, `Average`, `Max`, `IndexOfMax`, `Norm`, `StdDev`, `Dot`, ...) take the
-whole tensor. To reduce along one dimension, loop over `GetDimensionSpan`, as the SoftMax
-example below does.
+`IndexOfMax` counts through the whole table, row after row. Place 8 is the third number of the third row.
 
-## Where a tensor's memory lives
+These functions have no argument for "per row". To get a result for each row, go through the rows with `GetDimensionSpan`. The next example does that.
 
-A `Tensor<T>` is an object holding an array. Zero mode has no garbage collector: an object
-made with `new` stays until the program ends
-([Memory without a GC](../../concepts/memory.html)). That is fine for tensors made once, such
-as a model's weights. For tensors made over and over, such as each step's intermediate
-results, there are two ways to keep memory from growing:
+<a id="where-a-tensors-memory-lives"></a>
 
-| Way | Allocates |
-|---|---|
-| Write into a destination you already have | nothing |
-| Make tensors inside an [object scope](../../concepts/glossary.html#object-scope) | in an arena, freed at the end of each block |
+## Keep memory from growing
+
+Each `Tensor.Create` and each `a + b` makes a new tensor. A [zero program](../../concepts/glossary.html#zero-mode) has no garbage collector, so a tensor stays in memory until the program ends. For
+tensors that you make once, that is what you want. In a loop that runs for long, it isn't. There are two ways to avoid it.
 
 <a id="work-in-place"></a>
 
-### Write into a destination
+### Write into a tensor you already have
 
-Each operation has a form that returns a new tensor and one that writes to a destination
-`TensorSpan<T>`. The destination may be the input, and that form allocates nothing. Here
-each row of scores becomes probabilities, written over the row:
+Every operation has a second form that writes its result to a tensor you give it. It makes nothing new. The destination may even be the input.
+
+This example turns each row of scores into probabilities with `SoftMax`, which makes them positive with a sum of 1:
 
 <!-- sample: samples/TensorTypes.cs softmax -->
 ```csharp
@@ -259,15 +275,18 @@ for (int i = 0; i < rows.Length; i++)
 }
 ```
 
-Printed with four digits, the rows are:
+With four digits, the rows are now:
 
 ```text
 row 0: 0.0900 0.2447 0.6652
 row 1: 0.3333 0.3333 0.3333
 ```
 
-`FilteredUpdate` writes a value wherever a mask (a `Tensor<bool>` from `LessThan`,
-`GreaterThan` and the like) is true:
+`rows[i]` is a view of row `i`. `Tensor.SoftMax(r, r)` reads the row and writes the result over it.
+
+`TensorSpan<float>` is a tensor that owns no memory. You can put one over memory you have, such as an array or a span: `new TensorSpan<float>(span, [rows, columns])`.
+
+To change only some numbers, use `FilteredUpdate`. It takes a table of `true` and `false`, and writes a value where it is `true`. Here everything below 0 becomes 0:
 
 <!-- sample: samples/TensorTypes.cs relu -->
 ```csharp
@@ -285,18 +304,13 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 }
 ```
 
-A `TensorSpan<T>` can also cover memory you already have, such as a span from `stackalloc`
-or from an arena: `new TensorSpan<float>(span, [rows, columns])`.
+`Tensor.LessThan` makes the table of `true` and `false`, which is a new tensor.
 
 <a id="free-the-temporaries"></a>
 
-### Make them in an object scope
+### Free the tensors of each round
 
-The input tensor `a` and the broadcast `row` survive all 1,000 steps.
-Each step needs two new tensors only until it adds their sum to `total`.
-The temporary checker can't verify these tensor operators. An explicit
-object scope gives both results the lifetime of one step. Keep the inputs
-and the running total outside it.
+Often it is easier to write `(a + row) * 0.5f` and let the operators make tensors. Then free them at the end of each round. An [arena](../../concepts/glossary.html#arena) is a block of memory that can be emptied in one step. `OpenObjectScope` sends every new object there until the end of the `using` block, and then frees them all:
 
 <!-- sample: samples/TensorTypes.cs arena -->
 ```csharp
@@ -325,16 +339,18 @@ Console.WriteLine("1000 steps: total " + total.ToString()
 1000 steps: total 67000, heap bytes 0
 ```
 
-`GC.GetTotalAllocatedBytes()` counts what was allocated on the ordinary heap, so 0 means
-every tensor went into the arena. A tensor made in the scope must not be used after the
-block: [Run .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) says how to
-keep a result.
+Each round makes two tensors. After a thousand rounds, nothing has been added to the ordinary memory, which is what `GC.GetTotalAllocatedBytes()` counts.
 
-## Math on plain spans: TensorPrimitives
+Opening the scope is an `unsafe` call because the compiler can't check the rule that comes with it: nothing made inside may be used after the block. Here only the number `total` leaves it. `a` and `row` were made before the loop, so they stay.
+[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) shows how to keep a result.
 
-When the data is already in an array or a span and has no shape, `TensorPrimitives` does the
-same math without a tensor. It works on whole spans of `float`, and the destination can be
-an input:
+(The simpler `Temporary.Open()` doesn't work here, because its build check doesn't know the tensor operators.)
+
+<a id="math-on-plain-spans-tensorprimitives"></a>
+
+## Calculate with plain arrays: TensorPrimitives
+
+If your numbers are in an ordinary array and have no rows and columns, you don't need a tensor. `TensorPrimitives` has the same math for whole arrays and [spans](../../concepts/glossary.html#span). The last argument is where the result goes, and it may be the input:
 
 <!-- sample: samples/Tensors.cs inplace -->
 ```csharp
@@ -344,67 +360,52 @@ TensorPrimitives.Multiply(v, 10, v);
 Check("in place", v[0] == 10 && v[4] == 50);
 ```
 
-`Check` is the sample's own test helper; afterwards `v` is `{ 10, 20, 30, 40, 50 }`. The
-destination can't overlap an input partly. `TensorPrimitives` allocates nothing.
+Afterwards `v` is `{ 10, 20, 30, 40, 50 }`. (`Check` is a helper of the sample. It prints whether the condition is true.)
 
-It has element-wise arithmetic, the math functions, reductions, `SoftMax`,
-`CosineSimilarity` and conversions to and from `Half`. Element-wise arithmetic, the sums,
-`Exp`, `Sigmoid`, `Tanh` and `SoftMax` use SIMD (several values at once) where the target
-has it. [TensorPrimitives](../../concepts/limits.html#tensorprimitives) lists the targets,
-the speed against .NET, and how to turn on AVX on x64.
+`TensorPrimitives` never makes objects. It has arithmetic, the usual math functions, sums and other totals, `SoftMax`, `CosineSimilarity`, and conversions from and to `Half`. Two rules: the destination must be long enough, and it may be the same as an input, but not overlap it only partly.
 
-To check an inner loop at build time, create the tensors in the caller and pass spans
-of `float` to the loop. A method marked
-[`[NoAlloc]`](../memory/check-a-method-never-allocates.html#other-library-calls)
-can call `TensorPrimitives.Multiply`, `Sum`, `Dot` and `SoftMax` on those spans without a
-warning. Creating a temporary tensor still counts as an allocation inside an object scope.
+Arithmetic, sums, `Exp`, `Sigmoid`, `Tanh` and `SoftMax` use [SIMD](use-simd.html), so they calculate several numbers at once on processors that can.
+[TensorPrimitives](../../concepts/vectors-and-tensors.html#tensorprimitives) lists the targets and compares the speed with .NET's.
+
+A method marked [`[NoAlloc]`](../memory/noalloc-library-calls.html), which the build checks for allocations, may call `TensorPrimitives.Multiply`, `Sum`, `Dot` and `SoftMax`. If you make a tensor in such a method, you get a warning, even inside an object scope. So make the tensors
+outside, and pass spans.
 
 ## What differs from .NET
 
-| | Here | .NET's package |
+The biggest difference: **the math is only for `float`**. You can store any type in a tensor, and slice, reshape, transpose, stack or resize it. But `Tensor.Sum` of a `Tensor<double>` doesn't compile:
+
+```text
+error CS0315: The type 'double' cannot be used as type parameter 'T' in the
+generic type or method 'Tensor.Sum<T>(scoped in ReadOnlyTensorSpan<T>)'. There
+is no boxing conversion from 'double' to
+'System.Numerics.Tensors.IFloatTensorElement'.
+```
+
+`IFloatTensorElement` is an interface that only `float` has. Convert the numbers to `float` first.
+
+These parts are missing:
+
+| Missing | Use instead |
+|---|---|
+| Integer operations (`BitwiseAnd`, `ShiftLeft`, `PopCount`, ...) | a loop |
+| Conversions (`ConvertChecked` and the others) | a loop |
+| `FillGaussianNormalDistribution`, `FillUniformDistribution` | fill the array with `Random`'s `NextSingle` |
+| `Round` with a number of digits or a `MidpointRounding` | |
+| Constructors from arrays with several dimensions | an ordinary array and a shape |
+| `GetPinnedHandle` | not needed: nothing moves in memory |
+
+These behave a little differently:
+
+| | Here | In .NET's package |
 |---|---|---|
-| Element types for `Tensor<T>`, `TensorSpan<T>` and the shape operations | any `T` | any `T` |
-| Element types for the math | `float` only | `float`, `double`, the integers and more |
-| `Tensor.Sum(t)` without `<float>` | compiles | needs the type argument |
-| Integer operations (`BitwiseAnd`, `ShiftLeft`, `PopCount`, ...) | not there | there |
-| Conversions (`ConvertChecked` and the others) | not there | there |
-| `FillGaussianNormalDistribution`, `FillUniformDistribution` | not there | there |
-| `Round` with digits or a `MidpointRounding` | not there | there |
-| Constructors from multi-dimensional arrays | not there | there |
-| `GetPinnedHandle` | not there; nothing moves, so every tensor is effectively pinned | there |
-| `Sin`, `Log`, `CosPi` and the other functions | what `MathF` and `float.SinPi` give | vectorized code, up to a few ulps off |
-| `ExpM1`, `Exp2M1`, `Exp10M1` | computed in `double` | `Exp(x) - 1`, which loses digits near 0 |
-| `ToString`'s element type name | for the primitive types only (`Tensor<Single>`); other types show `T` | every type |
-| An error | .NET's exception and message, which ends the program | .NET's exception and message |
-
-Details:
-
-- **The shape operations take any `T`**: `Slice`, `Reshape`, `Transpose`,
-  `PermuteDimensions`, `Broadcast`, `Concatenate`, `Stack`, `Split`, `Squeeze`, `Unsqueeze`,
-  `Reverse`, `Resize`, `SetSlice`, `FilteredUpdate`, `SequenceEqual`.
-- **The math is written for `float`**, as the library's `TensorPrimitives` is: `Add`, `Exp`,
-  `Sum`, the comparisons, the operators. Each has a generic form with .NET's signature, so
-  `Tensor.Sum<float>(t)` compiles. Any other `T` is refused when the program is built (error
-  CS0315: no conversion from `double` to `IFloatTensorElement`, an interface only `float`
-  has), as are the operators on a `Tensor<double>`.
-- **`Tensor.Sum(t)` works without `<float>`** because the library's float methods take the
-  conversion from `Tensor<T>` to `ReadOnlyTensorSpan<T>` directly. In .NET, C# can't infer
-  `T` through that conversion.
-- **The random fills aren't there yet.** Fill the tensor's array yourself, with `Random`'s
-  `NextSingle`.
-- **`Exp`, `Sigmoid`, `Tanh` and `SoftMax` are vectorized**, as in
-  [TensorPrimitives](../../concepts/limits.html#tensorprimitives). The other functions give
-  `float`'s own results.
-- **`ToString` names only primitive types** because the library's `Type` has no names.
-- **An error throws .NET's exception, with its message.** That ends the program unless a
-  [`Catch.Run`](../../concepts/glossary.html#catch.run) catches it, as with every `throw` in
-  zero mode ([Recover from errors](../errors/recover-from-errors.html)).
+| `Tensor.Sum(t)` without `<float>` | Compiles | Needs the type argument |
+| `Sin`, `Log`, `CosPi` and most other functions | Give what `MathF` gives for a single number | Can differ in the last digits |
+| `ExpM1`, `Exp2M1`, `Exp10M1` | Calculated in `double` | `Exp(x) - 1`, which loses digits near 0 |
+| The type's name in `ToString` | Only for simple types such as `Single`. Others show `T` | For every type |
+| An error, such as shapes that don't fit | The same exception and message. It ends the program unless [`Catch.Run`](../../concepts/glossary.html#catch.run) catches it | An exception |
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
-The examples come from `samples/TensorTypes.cs`, and the `TensorPrimitives` one from
-`samples/Tensors.cs`. The types are in zerocore. `scripts/tensor-type-fuzz` runs zerocore's
-tensors and .NET's package side by side on random tensors (dense, sliced, permuted,
-broadcast) and compares every result and every error.
+The examples come from `samples/TensorTypes.cs`, and the `TensorPrimitives` one from `samples/Tensors.cs`. The types are in zerocore. `scripts/tensor-type-fuzz` runs zerocore's tensors and .NET's package side by side on random tensors, and compares every result and every error.

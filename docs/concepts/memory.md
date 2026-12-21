@@ -5,248 +5,221 @@ index: 2
 
 # Memory without a GC
 
-Suppose a café takes 500 orders every lunch. The cook needs each list of
-dishes until the order is served. By closing time the café needs just one
-number for its records, the total dishes sold.
+In .NET you create objects and forget about them. The garbage collector (the GC) finds the ones
+your program can no longer reach, and reuses their memory. In
+[zero mode](glossary.html#zero-mode) there is no garbage collector. An object you create with
+`new` keeps its memory until the program ends, unless you say when it may go.
 
-In an ordinary .NET program, the garbage collector eventually reclaims lists
-the program can no longer reach. In [zero mode](glossary.html#zero-mode),
-dropping the last reference to a list on the heap leaves its memory allocated.
-Repeat that for a week and 3,500 lists are taking up space.
+This page shows the five places a program can put its data, with a small example of each. At the
+end you will be able to [choose one](#which-to-use) for each piece of your own code.
 
-**When do you last need the data?** That question tells you where to put it.
+## What happens if you change nothing
 
-| Data | Last use | Where it can live |
-|---|---|---|
-| Menu loaded once | When the till shuts down | Ordinary objects on the heap |
-| Orders for this lunch | When the last dish is served | A scope that stays open until the last dish is served |
-| A copy to sort for the report | When the calculation returns | Scratch memory |
-| The total | When you close the books | An integer independent of the lists |
+Ordinary .NET code compiles and runs, with .NET's results: classes, interfaces, `List<T>`,
+`Dictionary`, `string` with `+`, lambdas. Here a café counts the dishes in an order. For the
+example, every order is the same, and there are 1,000 of them:
 
-Compare two jobs at the same till. A sales report reads completed
-orders and adds up the dishes. The kitchen needs the actual dish names.
+```csharp no-sample
+using System;
+using System.Collections.Generic;
 
-```text
-Completed orders        Read the list       Keep after counting
-Soup, bread             2 dishes            total = 2
-Tea                     1 dish             total = 3
+static int CountDishes()
+{
+    var order = new List<string> { "Soup", "Bread" };
+    return order.Count;
+}
 
-Orders still waiting    After the till sends both tickets
-Front of queue          Soup, bread         cook still needs both names
-Back of queue           Tea                 cook still needs this name too
-```
+int total = 0;
+for (int i = 0; i < 1000; i++)
+    total += CountDishes();
 
-For the report, start with [one temporary scope per order](../how-to/memory/temporary-scopes.html).
-Call `Temporary.Open()` before creating each list. The native SDK checks
-the lifetime at build time. When the scope closes, Zero can reuse the
-list's memory and the caller can still add the count to the total.
-
-For the kitchen, the same scope would end too early. [Run the till](../how-to/memory/check-ownership.html#run-the-till)
-to see why. Keep both tickets available until the cook has read them.
-If you control when a whole batch can be released, see
-[ordinary objects in an arena](#ordinary-objects-in-an-arena).
-
-If counting one order involves a wait, a
-[temporary async handler](../how-to/memory/temporary-async.html)
-keeps the order's arena alive across the wait. Each registered child uses
-a separate arena. The order finishes only after all its children finish.
-
-## Plain code works, and leaks
-
-Write the code as you would for .NET. Classes, virtual methods, interfaces, `List<T>`,
-`Dictionary`, `string` with `+` and `$"..."`, lambdas: all of it compiles and runs with .NET's
-results. Each allocation stays for the rest of the run:
-
-<!-- sample: samples/VirtualTest.cs new-leaks -->
-```csharp
-Console.WriteLine("--- 3. Virtual methods on classes (each `new` leaks) ---");
-Animal dog = new Dog();
-Animal cat = new Cat();
-Console.WriteLine(dog.Sound());
-Console.WriteLine(cat.Sound());
+Console.WriteLine(total);
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Memory.fs new-leaks -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-[<AbstractClass>]
-type Animal() =
-    abstract Sound: unit -> string
+```fsharp no-check reason="a no-sample fragment"
+open System
 
-type Dog() =
-    inherit Animal()
-    override _.Sound() = "Woof"
+let countDishes () =
+    let order = ResizeArray<string>()
+    order.Add("Soup")
+    order.Add("Bread")
+    order.Count
 
-type Cat() =
-    inherit Animal()
-    override _.Sound() = "Meow"
+let mutable total = 0
+for i in 1 .. 1000 do
+    total <- total + countDishes ()
 
-// Each object is on the heap for good: fine for the few that live as long
-// as the program.
-let dog: Animal = Dog()
-let cat: Animal = Cat()
-printfn "%s %s" (dog.Sound()) (cat.Sound())
+Console.WriteLine(total)
 ```
 
-It prints `Woof` and `Meow`, as on .NET.
-
-Two objects allocated once are not a problem: they live as long as the program anyway. The same two
-allocated per request, per frame or per line of input are a problem: the program grows until memory
-runs out. The same goes for a `List<T>` made in a loop, for boxing, and for `a + b` on strings.
-
-So a program that runs and ends (a tool, a test, most of a tutorial) needs nothing more. A program
-that runs for long needs memory with a lifetime, at the places where it keeps allocating. You don't
-have to guess those places: the [leak report and allocation
-report](../how-to/memory/find-memory-leaks.html#read-the-exit-report) list them.
-
-## Ordinary objects in an arena
-
-If you need to supply your own arena, put the loop's body in an
-**object scope** with `OpenObjectScope()`. Here you check the lifetime yourself. While the scope is open, ordinary objects on
-this thread come from an [arena](glossary.html#arena). Closing the scope frees the memory
-taken from that arena since the scope opened.
+It prints `2000`, which is right. But `CountDishes` made a new list each time, and nothing gave
+the memory of the old lists back:
 
 ```text
- before a round:     | kept |                  free                    |
-                            ^ the scope opens here
+ memory while the loop runs
 
- inside the scope:   | kept | cells | text |          free             |
-                            new int[16] and the new string go here
-
- after the scope:    | kept |                  free                    |
-                            the round's objects are gone; kept stays
+ | list 1 | list 2 | list 3 | list 4 | ...   grows until the program ends
 ```
 
-The [arena example](../how-to/memory/run-dotnet-code-in-an-arena.html#wrap-the-code-in-an-object-scope)
-stores the number `42` in the arena before the loop starts. Each round
-adds an array and a string, then closes the scope. After 1,000 rounds,
-the original number is still there and the arena still has one block.
+At the end, 112,000 bytes are still in use: 1,000 lists, and the 1,000 arrays the lists keep
+their items in. (We measured this on a Mac with SDK 0.27.0, using the
+[allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap).)
 
-If you only need the length of a string each round, you can skip the
-manual arena. [Check the width of a label](strings.html#use-a-string-for-one-iteration)
-with `Temporary.Open()`. The SDK checks that the string stays inside the
-scope.
+Memory that a program no longer needs but never gives back is called a **leak**. Whether this
+one matters depends on the program:
 
-If you need the objects in your arena to live longer, [`AllocateObjectsHere()`](../how-to/memory/run-dotnet-code-in-an-arena.html#or-reset-the-arena-yourself)
-also redirects allocations, but closing that scope only restores the previous allocator.
-You decide when to reset the arena.
+- **A program that does its work and ends**, such as a command-line tool, can ignore it. The
+  system takes all the memory back when the program exits. The same is true for objects you
+  create once and use all the time, such as a menu loaded at the start.
+- **A program that keeps running**, such as a server or a game, can't ignore it. If every
+  request or frame leaves some objects behind, the program grows until there is no memory left.
 
-What to know about object scopes:
+<a id="find-where-scopes-belong"></a>
 
-- **What they catch.** Arrays, strings, `List<T>`, `Dictionary` and the other .NET collections,
-  `StringBuilder`, boxed values, lambdas, objects of your own classes, and what the library makes
-  for you (`string.Split`'s array, `ToString()`).
-- **Why `unsafe`.** `OpenObjectScope()` frees the objects at the end of the block. The compiler can't see a
-  reference that outlives it. The `unsafe` block and its `SAFETY` comment are your promise that none
-  does ([unsafe and SAFETY comments](glossary.html#unsafe-and-safety-comments)).
-- **Keeping a result.** Copy it out before the scope ends with `Arena.CopyOut`.
-- **Ownership.** Sending a list to the kitchen leaves the list in the same
-  arena. [Why did the cook get an empty ticket?](../how-to/memory/check-ownership.html)
-  shows how to catch the till clearing the list too soon, and how to keep the
-  count after the scope closes.
-- **One thread.** A scope applies only to the thread that opens it.
-- **Mistakes are caught in Debug builds.** A static field or queued async work left pointing into
-  the scope stops the program. Use of an object after its scope is caught where page protection
-  is on ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).
+So you don't have to change all your code. You only have to look at the places that create
+objects again and again. The
+[leak report and the allocation report](../how-to/memory/find-memory-leaks.html#read-the-exit-report)
+list those places for you.
 
-[Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html) has a
-longer example with `Dictionary`, `List<string>` and `CopyOut`, and lists what must not outlive the
-scope.
+## The five places
 
-<a id="three-ways-to-free"></a>
+The question to ask about any piece of data is: **when is it used for the last time?** Each
+place below gives memory back at a different moment.
 
-## Arenas free by lifetime
+| Place | In plain words | When the memory comes back |
+|---|---|---|
+| [The heap](#the-heap) | Where `new` puts objects if you do nothing | When the program ends |
+| [A temporary scope](#a-temporary-scope) | A block of code; what you create inside it goes away together | At the end of the block |
+| [Scratch memory](#scratch-memory) | Working space for one calculation, such as a copy to sort | When the calculation returns |
+| [An arena](#an-arena) | A piece of memory that you create, fill and empty yourself | When you call `Reset` or `Destroy` |
+| [An object scope](#an-object-scope) | A block of code whose objects go into an arena of yours | At the end of the block |
 
-An object scope uses an arena for you. You can also allocate from an arena directly, and use the
-library's arena collections (`ArenaList`, `Dict`, `StrBuilder`), which keep their contents in the
-arena you give them. That suits data that lives a while: a level, a parsed file, a request's
-results.
+A program often uses several of them. The café below uses the heap for its menu, and a
+temporary scope for each order.
 
-An arena hands out memory by moving a pointer forward, and frees everything it handed out at once.
-Freeing all at once is what makes it work without a GC: you don't track each object, you track how
-long a group of objects lives.
+## The heap
 
-So the rule is **one arena per lifetime**. A program typically has one arena that lives as long as
-the program, one that is reset after every frame or request, and one for temporary work. You create
-each one and pass it to whatever allocates. Arenas are independent of each other:
+The **heap** is the part of memory where `new` puts objects. To **allocate** means to take a
+piece of memory for something, so "`new` allocates on the heap" says both things at once.
 
-<!-- sample: samples/Arena.cs second-arena -->
+`new` isn't the only thing that allocates. These do too, just as in .NET:
+
+- adding strings with `a + b`, or storing `$"..."` in a string variable,
+- a `List<T>` or `Dictionary` that grows,
+- a lambda that uses a local variable from the method around it,
+- storing an `int` or a struct in a variable of type `object` (called **boxing**).
+
+Use the heap for things that live as long as the program, and for everything in a program that
+runs for a short time.
+
+## A temporary scope
+
+Use this first when a loop creates objects it needs only for one round. It is one extra line.
+Here is the café again, now complete and without the leak:
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs file -->
 ```csharp
-// Arenas are independent: one per lifetime. Here a second arena holds a
-// list for a while and is dropped without touching the first.
-Arena frame = Arena.Create(256);
-ArenaList<int> numbers = ArenaList<int>.Create(frame);
-for (int i = 0; i < 100; i++)
-    numbers.Add(i);
+using System;
+using System.Collections.Generic;
+
+static int CountDishes()
+{
+    using var scope = Temporary.Open();
+    var order = new List<string> { "Soup", "Bread" };
+    return order.Count;
+}
+
+int total = 0;
+for (int i = 0; i < 1000; i++)
+    total += CountDishes();
+
+Console.WriteLine(total);
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Memory.fs second-arena -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Arenas are independent: one per lifetime. Here a second arena holds a
-// list for a while and is dropped without touching the first.
-let frame = Arena.Create(256un)
-let numbers = ArenaList<int>.Create(frame)
-for i in 0 .. 99 do
-    numbers.Add(i) |> ignore
+<!-- sample: sdk/test/fixtures/temporarydocs/Orders.fs file -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+open System
+
+let countDishes () =
+    use scope = Temporary.Open()
+    let order = ResizeArray<string>()
+    order.Add("Soup")
+    order.Add("Bread")
+    order.Count
+
+let mutable total = 0
+for i in 1 .. 1000 do
+    total <- total + countDishes ()
+
+Console.WriteLine(total)
 ```
 
-The sample then destroys `frame` and checks that its first arena didn't change:
+It still prints `2000`. `Temporary.Open()` starts a **temporary scope**. From that line on, the
+objects this function creates, including the array inside the list, go into memory set aside for
+the scope. When the function returns, `using` (`use` in F#) closes the scope, and the next order
+uses the same memory again:
 
 ```text
-Second arena: list of 100 ints, 928 bytes used
-First arena untouched: True
+ order 1   | list 1 |        count it, then the scope closes
+ order 2   | list 2 |        the same memory again
+ order 3   | list 3 |        and again
 ```
 
-### Reset and Destroy
-
-An arena is freed in one of two ways:
-
-| Call | What it frees | Memory afterwards |
-|---|---|---|
-| `Reset()` | every allocation | kept for reuse, merged into one block, so a loop that resets each round stops calling `malloc` after the first |
-| `Destroy()` | every allocation | given back to the system |
-
-Both are marked `unsafe`, because calling them is what turns other pointers into the arena into
-dangling ones. [The memory safety rules](safety-rules.html) explains what that marking means.
-
-The [quiz tutorial](../tutorial/another-round.html) shows three lifetimes side by side. A single
-answer, the list of mistakes and the scores need to last for different amounts of time:
+The count can leave the function, because it is a plain number. The list can't, because its
+memory is gone when the scope closes. If you try to return it, the build stops:
 
 ```text
-                     first player                  second player
-input buffer       [ 0 ] [ 5 ]                   [ 46 ] [ 5 ]
-mistakes           [ 1 used slot ] -> print      [ 0 used slots ]
-scores             [             1             ,      2       ]
+error ZERO035: ... 'order' may be used after disposal. Use it before closing the scope.
 ```
 
-Each read overwrites the previous answer. The quiz reuses the same array of
-mistakes and starts each round with zero used slots. Both scores survive the
-reports. A final temporary scope holds the table used to count perfect scores.
-[Try the two rounds yourself](../tutorial/another-round.html).
+This check is the reason to try a temporary scope first: the SDK finds the mistake while it
+builds, and you don't have to look for it yourself. It works with SDK 0.27.0 or later.
 
-### What an arena is like
+The check has a limit. It must understand everything the scope does, and it understands only simple
+code: steps that run one after the other. It refuses a loop or an `if` inside the scope, and most
+lambdas, with error `ZERO036`, even if the code is right. That is why the loop here is outside
+`CountDishes`. When your code needs them inside, use [an object scope](#an-object-scope), further
+down.
 
-- **An `Arena` is a [handle](glossary.html#handle)**, one pointer. Passing or storing it costs
-  nothing, and copies refer to the same arena. `default(Arena)` is "not created": every allocation
-  from it returns null, and so does everything built on it.
-- **Allocation returns null on failure**, and leaves the arena as it was. `ArenaList.Add` and the
-  like return false. [Running out of memory](#running-out-of-memory) has the other choice.
-- **It grows as needed**, block by block ([Details](#details)).
-- **It isn't thread-safe.** Use one arena per thread. With `Arena.DebugChecks` on, an arena that
-  two threads use at the same moment stops the program with a message
-  ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).
-- **Copies are explicit.** `var b = a` on an `ArenaList`, `Dict` or `StrBuilder` shares the
-  contents. `list.Clone(arena)` and `dict.Clone(arena)` copy them.
+<div class="lang-text" data-lang="fsharp">
+
+In F# you will meet this limit sooner, because a list such as `[ 1; 2; 3 ]` and functions such as
+`List.map` are refused too. For most F# code, `arena { ... }` in the section on object scopes is the
+better start.
+
+</div>
+
+[Reclaim temporary objects in a loop](../how-to/memory/temporary-scopes.html) goes on from here:
+how to return a finished string, what the check accepts, and both error messages. If the work
+contains an `await`, a [temporary async handler](../how-to/memory/temporary-async.html) keeps
+the objects alive until the work is done.
 
 ## Scratch memory
 
-Some memory is needed only inside one call: a copy to sort, a buffer, a list built and thrown
-away. .NET code would rent it from `ArrayPool` or make a short-lived `List<T>`. Here,
-`Arena.Scratch` runs a lambda with a temporary arena, `scratch`, and frees it when the lambda
-returns:
+Sometimes a calculation needs working space and no objects at all. To find the middle one of
+four scores, you sort them, but the original order must stay as it is. So you sort a copy, and
+the copy is useless one line later.
+
+In .NET you might make a new array for that copy, or borrow one from `ArrayPool`. Here you call
+`Arena.Scratch` and give it a function. The function gets a parameter, `scratch`, that hands out
+memory, and all of that memory is taken back when the function returns:
+
+<div class="lang-text" data-lang="csharp">
+
+<!-- sample: samples/Scratch.cs state -->
+```csharp
+// What Arena.Scratch passes to its callback by ref: the data going in.
+public ref struct Job
+{
+    public ReadOnlySpan<int> Input;
+}
+```
+
+</div>
 
 <!-- sample: samples/Scratch.cs scratch -->
 ```csharp
@@ -281,334 +254,272 @@ let scores = [| 5; 3; 8; 1 |]
 let median = Arena.Scratch(ReadOnlySpan<int>(scores), medianOf)
 ```
 
-Scratch memory is separate from your own arenas, and needs no `unsafe`: the compiler refuses
-code that would keep a span from it after the lambda returns.
-[Use scratch memory](../how-to/memory/use-scratch-memory.html) shows how to pass data in and out,
-and the lists, dictionaries and strings it can build.
+`median` is 5, and `scores` still has its old order. (With four scores there are two in the
+middle, 3 and 5. This code takes the second.)
 
-## Which to use
-
-Pick per piece of code, not per program: one program often uses several of these.
-
-| | Use it for | Who makes sure nothing is used after it's freed |
-|---|---|---|
-| Plain `new`, `List<T>`, `string` + | Whatever lives as long as the program, and programs that run and end | Nothing is freed, so there is nothing to check |
-| [Checked temporary scope](../how-to/memory/temporary-scopes.html) | One synchronous calculation, order or frame | The native SDK checks supported operations and refuses unknown effects. |
-| An [explicit object scope](../how-to/memory/run-dotnet-code-in-an-arena.html), with `Arena.CopyOut` for what to keep | A batch with a release point you control, or operations the temporary checker cannot verify | You: nothing made inside may outlive the scope. Debug builds catch statics and queued async work that do, and page protection catches the rest when it runs |
-| [`Arena.Scratch`](../how-to/memory/use-scratch-memory.html) | Temporary work inside one call: buffers, lists, dictionaries, building a string | The compiler, plus a check when the program runs for one nesting case |
-| An arena of yours with [arena collections](../how-to/memory/choose-a-collection.html) (`ArenaList`, `Dict`, `StrBuilder`, `Pool`) | Data that lives for a while, with memory you size and bound; small machines | You, when you call `Reset` or `Restore`, which are `unsafe`; `Arena.DebugChecks` catches mistakes while testing |
-| [`NativeMemory`](../how-to/memory/free-memory-yourself.html) | One block with a lifetime of its own, or code shared with .NET that already uses it | You, entirely: nothing checks |
-
-Interfaces alone don't need classes. A generic method constrained to the interface
-(`where T : IShape`) calls a struct's methods directly, without boxing it. Classes are for when the
-values really differ in type, like a list holding circles and squares, and for code you didn't
-write.
-
-## Coming from .NET
-
-Start by identifying the last use of the objects your loop creates.
-The same C# and F# collection types work in a Zero project. What changes
-is when Zero can reclaim their storage.
-
-| In a .NET program | In a native Zero SDK build |
-|---|---|
-| Let the GC collect each order's list | [Open a temporary scope](../how-to/memory/temporary-scopes.html) inside the loop and finish using the list there. |
-| Return a string to the caller | [Copy the result out](../how-to/memory/temporary-scopes.html#keep-a-receipt) with `Temporary.Run` in C# or `temporary { ... }` in F#. |
-| Keep an object across an `await` | First see if all uses can come after the wait. For the supported subset, use a [temporary async handler](../how-to/memory/temporary-async.html). |
-| Inspect `GC.GetTotalAllocatedBytes()` | It counts ordinary heap allocations. [Measure the loop](../from-dotnet/first-port.html#step-2-free-each-round) on the native target. |
-
-## Advanced
-
-The rest of the page is for code that frees part of an arena, has to handle running out of memory,
-or brings its own memory.
-
-### Free part of an arena: Save, Restore and OpenScope
-
-`Save()` returns a mark, and `Restore(mark)` frees only what was allocated since the mark. They are
-for temporary work in an arena that also holds data to keep:
-
-<!-- sample: samples/Strings.cs restore -->
-```csharp
-// Temporary strings: free them with Restore and keep the rest.
-nuint usedBefore = s_arena.Used;
-Arena.Mark mark = s_arena.Save();
-bool temporaryOk;
-{   // temporary can't be named after this block, so not after the Restore
-    var temporary = Str.Format(s_arena, $"{name} has {name.Length} letters");
-    temporaryOk = temporary?.EndsWith("3 letters") == true;
-}
-unsafe { s_arena.Restore(mark); } // SAFETY: nothing from the block was kept.
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Memory.fs restore -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Temporary strings: free them with Restore and keep the rest.
-[<Safety "nothing made after the mark is kept: only a bool leaves">]
-let endsRight (arena: Arena) =
-    let mark = arena.Save()
-    let temporary = arena.Sprintf "%s has %d letters" name name.Length
-    let ok = temporary.EndsWith("3 letters")
-    arena.Restore(mark)
-    ok
-```
-
-Marks must be restored newest first. **`OpenScope()`** is the preferred form because it keeps that
-order for you. It is `Save()` and `Restore()` as a `using` block: leaving the block, by any path
-including an early return, frees what was allocated inside it.
-
-```csharp no-sample
-Arena.Scope temp;
-// SAFETY: nothing allocated inside the block is used after it.
-unsafe { temp = arena.OpenScope(); }
-using (temp)
-{
-    // temporary allocations
-}
-```
-
-`Restore` and `OpenScope` are `unsafe`, as `Reset` and `Destroy` are.
-
-The arena stops the program with a message when a `Restore` is wrong:
-
-- a mark from another arena,
-- a mark from before a `Reset()`,
-- a mark that restoring an older one already ended. This one can slip through once enough has
-  been allocated since to cover the mark's position, which is the reason to prefer `OpenScope`.
-
-### The Restore hazard
-
-One mistake none of the above prevents. An `ArenaList`, `Dict` or `StrBuilder` created before the
-mark may grow after it. Its new memory is then allocated after the mark, so `Restore` frees it while
-the collection still points at it. Later allocations overwrite it, and nothing reports that:
-
-```csharp no-sample
-ArenaList<int> numbers = ArenaList<int>.Create(arena, 4); // before the mark
-Arena.Mark mark = arena.Save();
-for (int i = 0; i < 100; i++)
-    numbers.Add(i);  // grows: the new buffer comes after the mark
-unsafe { arena.Restore(mark); } // frees that buffer; numbers still uses it
-```
-
-```text
- after Save()         | numbers: 4 slots |  free ...
-                                         ^ mark
-
- after 100 Adds       | numbers ...  its buffer now reaches past the mark |
-                                         ^ mark
-
- after Restore(mark)  |                  |  free: the next allocation
-                                         ^  lands here, over numbers
-```
-
-The same goes for a .NET `List<T>` or `Dictionary` made in that arena before the mark. One made on
-the heap, or in another arena, is safe: .NET's collections always grow where they were made. An
-object scope on the same arena has the same hazard, since it is a mark too.
-
-The rule: between `Save()` and `Restore()`, only add to collections created after the mark. When
-temporary work has to add to long-lived collections, do it in
-[`Arena.Scratch`](../how-to/memory/use-scratch-memory.html), whose memory is separate from your
-arenas, or in a separate arena of your own. Then copy the result out before that memory is freed:
-
-| What | How to copy it into `target` |
-|---|---|
-| a `StrBuilder` | `sb.ToArenaString(target)` |
-| a string | `Str.ToArenaString(target, s)` |
-| an `ArenaList` or `Dict` | `list.Clone(target)`, `dict.Clone(target)` |
-
-[Keep a string](../how-to/memory/keep-a-string.html) shows the pattern. With debug checks on,
-using such a collection after the `Restore` stops the program
-([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).
-
-### Running out of memory
-
-By default, out of memory is a value you check: null from an allocation, false from `Add`. Where
-the code couldn't carry on anyway, create the arena with `throwOnOutOfMemory: true`. It then throws
-an `OutOfMemoryException` instead, so nothing built on that arena has to check.
-[`Catch.Run`](glossary.html#catch.run) can get the exception back
-([Out of memory](../how-to/errors/recover-from-errors.html#out-of-memory)), and with none waiting
-the program ends with a message. That matters most on DOS and WebAssembly, where memory really
-does run out.
-
-On Linux and macOS it rarely does: malloc promises memory the system doesn't have, and a runaway
-loop eats RAM until the system kills the program. Give an arena a budget with `maxCapacity`, and it
-fails at that size instead, the same way it fails when memory runs out:
-
-<!-- sample: samples/Arena.cs max-capacity -->
-```csharp
-// A budget: past 64 KB of blocks, allocations fail as if memory had
-// run out, even on systems where malloc never says no.
-Arena request = Arena.Create(4096, "request", maxCapacity: 64 * 1024);
-int* small = request.AllocArray<int>(1000);      // fine
-int* huge = request.AllocArray<int>(100_000);    // null: over budget
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Memory.fs max-capacity -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A budget: past 64 KB of blocks, allocations fail as if memory had run
-// out, even on systems where malloc never says no.
-let request = Arena.Create(4096un, "request", maxCapacity = 65536un)
-let small = request.AllocArray<int>(1000)       // fine
-let huge = request.AllocArray<int>(100_000)     // null: over budget
-```
-
-```text
-maxCapacity 65536: 4000 bytes allocated, 400000 bytes refused, capacity 4096
-```
-
-Use a budget for an arena that holds what input you don't control turns into (a parsed request, a
-decoded file), and to give each part of a small machine its share. How the cap counts:
-
-- It counts the bytes of all blocks together.
-- When the next block would cross it, the block shrinks to what is left, so an allocation fails
-  only when it can't fit at all.
-
-### An arena in a buffer of your own
-
-`Arena.FromBuffer` puts the arena in memory you hand it. For a short-lived arena, the buffer can be
-on the stack:
-
-<!-- sample: samples/Arena.cs from-buffer -->
-```csharp
-// An arena in memory you provide: here 1 KB of stack. It never calls
-// malloc and never grows; when the buffer is full, allocations fail.
-Span<byte> memory = stackalloc byte[1024];
-Arena local;
-// SAFETY: local isn't used after this method returns.
-unsafe { local = Arena.FromBuffer(memory, "local"); }
-Point* p = local.Alloc<Point>();
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Memory.fs from-buffer -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// An arena in memory you provide: here an array made once. It never calls
-// malloc and never grows; when the buffer is full, allocations fail.
-let memory: byte[] = Array.zeroCreate 1024
-
-[<Safety "the arena is used only inside this function">]
-let fitsInBuffer () =
-    let local = Arena.FromBuffer(Span<byte>(memory), "local")
-    let point = local.Alloc<Particle>()
-    let tooBig = local.AllocArray<byte>(2048)
-    not (NativePtr.isNullPtr point) && NativePtr.isNullPtr tooBig
-```
-
-Such an arena:
-
-- never calls malloc or free;
-- keeps its bookkeeping at the start of the buffer, about 150 bytes on 64-bit targets and less on
-  32-bit ones;
-- can't grow, so a full buffer fails like running out of memory;
-- is only ended by `Destroy()`, which leaves the memory alone, because it is yours.
-
-`FromBuffer` is unsafe because the arena can't check that the memory outlives it: an arena on the
-stack must not be used after the method that made it returns.
-
-For an arena that lives as long as the program, or one too big for the stack, use a static buffer:
-a struct with a `fixed` array, kept in a static field. It is part of the program's data, like a
-global array in C, so it costs neither heap nor stack, in every build.
+- `scratch.AllocSpan<int>(n)` gives you space for `n` numbers. You get it as a `Span<int>`. A
+  [span](glossary.html#span) is a view of some items in memory. You use it like an array.
+- The result, `copy[...]`, is one `int`. It is copied out, so you can keep it.
 
 <div class="lang-text" data-lang="csharp">
 
-<!-- sample: samples/SmallArena.cs static-buffer -->
-```csharp
-// 512 bytes in the program's data, like a global array in C: not on
-// the heap, not on the stack.
-struct Pool
-{
-    public fixed byte Bytes[512];
-}
-
-static Pool s_pool;
-```
-
-</div>
-
-<div class="lang-text" data-lang="csharp">
-
-<!-- sample: samples/SmallArena.cs from-static-buffer -->
-```csharp
-Arena arena;
-unsafe
-{
-    // SAFETY: s_pool is static, so it outlives the arena, and
-    // nothing else uses it.
-    fixed (byte* memory = s_pool.Bytes)
-        arena = Arena.FromBuffer(memory, 512, "pool");
-}
-```
-
-</div>
-
-<div class="lang-text" data-lang="csharp">
-
-Details of static buffers:
-
-- The struct's array can start filled in: a static constructor that writes it in a loop is
-  worked out while compiling, like a table.
-- A `static readonly byte[]` made with `new byte[512]` usually ends up in the program's data too,
-  but only in an optimized build. In Debug it comes from the heap when the program starts (see
-  [Build tables at compile time](../how-to/libraries/build-tables-at-compile-time.html)).
+- `Job` carries the input into the function. The lambda is marked `static`, which means it can't
+  use the local variables around it. That is on purpose: a lambda that uses them needs a new
+  object each time, and a `static` one doesn't.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-F# structs have no fixed-size buffers, so there is no F# version of this: an array made once, as above, or memory from `NativeMemory.Alloc` does the same job from the heap. (F# static values always come from the heap, even in Release: see [Build tables at compile time](../how-to/libraries/build-tables-at-compile-time.html).)
+- The input is the second argument of the function, `input`. The function is made once, outside
+  any other function, so a call to it creates no object.
 
 </div>
 
-## Checking and measuring
+The compiler stops you from keeping the span after the function returns, so this place needs no
+care from you. It can also hand out lists, dictionaries and text.
+[Use scratch memory](../how-to/memory/use-scratch-memory.html) shows them.
 
-After `Reset()`, an old pointer into the arena still reads memory that looks valid, and an object
-kept past its object scope still looks like an object. Debug builds made with the SDK turn on the
-standard arena checks on Linux, macOS, Windows and the iOS simulator, which catch most such
-mistakes where they happen. [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)
-covers those checks. See also [Find memory leaks](../how-to/memory/find-memory-leaks.html) and
-[Test memory usage](../how-to/memory/test-memory-usage.html).
+Scratch memory holds only what you ask `scratch` for. An object you create with `new` inside the
+function still goes to the heap.
 
-A frame can finish with zero heap growth even if it allocated hundreds of objects in a
-scope. To check that the frame also gives back its arena space, wrap the warmed-up frame
-in [`arena.AssertNoGrowth()`](../how-to/memory/test-memory-usage.html#check-a-repeated-operation).
-Open the scope inside that check so it closes first.
+<a id="arenas-free-by-lifetime"></a>
+<a id="three-ways-to-free"></a>
 
-For a loop that should work entirely on existing memory, pass it a span and mark the
-method `[NoAlloc]` in C# or `[<NoAlloc>]` in F#. The SDK warns about possible allocations,
-including those from an arena. [Arenas, scopes and collections](../how-to/memory/check-a-method-never-allocates.html#arenas-scopes-and-collections)
-shows both checks on the same frame.
+## An arena
 
-## Details
+A temporary scope and scratch memory both end where a block of code ends. Some data doesn't fit
+that. The scores of a game level are filled in over many calls, and they are all useless at the
+same moment, when the level is over.
 
-- **Block sizes.** Normal blocks grow in a Fibonacci sequence from the first block's size (for
-  `Create(128)`: 128, 128, 256, 384, 640 and so on). An allocation too big for the next block gets
-  a block of its own.
-- **Alignment.** Every allocation picks its alignment.
+An **arena** is a piece of memory for such a group. You create it, put things in it for as long
+as you like, and then empty it with one call. You don't free each thing separately. This program
+plays three rounds, and each round fills a list with 100 scores:
+
+```csharp no-sample
+Arena level = Arena.Create(4096);
+for (int round = 0; round < 3; round++)
+{
+    var scores = ArenaList<int>.Create(level);
+    for (int i = 0; i < 100; i++)
+        scores.Add(i);
+    Console.WriteLine($"{scores.Count} scores, {level.Used} bytes");
+    unsafe { level.Reset(); } // SAFETY: scores isn't used after this.
+}
+unsafe { level.Destroy(); } // SAFETY: nothing uses the arena now.
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-check reason="a no-sample fragment"
+let level = Arena.Create(4096un)
+
+[<Safety "the list is used only inside this function">]
+let playRound () =
+    let scores = ArenaList<int>.Create(level)
+    for i in 0 .. 99 do
+        scores.Add(i) |> ignore
+    printfn "%d scores, %d bytes" scores.Count level.Used
+    level.Reset()
+
+for _ in 1 .. 3 do
+    playRound ()
+```
+
+```text
+100 scores, 544 bytes
+100 scores, 544 bytes
+100 scores, 544 bytes
+```
+
+- `Arena.Create(4096)` makes an arena that starts with 4,096 bytes. It gets more by itself if
+  that isn't enough.
+- `ArenaList<int>` is a list that keeps its items in the arena you give it. A normal `List<int>`
+  has no such parameter. The library has a few such types, for example `Dict` (a dictionary)
+  and `StrBuilder` (for building text).
+- `Reset()` empties the arena but keeps its memory for the next round. That is why the number of
+  bytes is the same every time.
+- `Destroy()` gives the memory back to the system.
+
+`Reset` and `Destroy` are marked `unsafe`, because the arena can't know whether some variable
+still points at what it just freed. You have to know that, and the `SAFETY` comment
+(`[<Safety>]` in F#) is where you write down why it is right.
+[The memory safety rules](safety-rules.html) explains this in full.
+
+Use **one arena for each group of data that ends together**. A game might have one that lives as
+long as the program, one for the level and one for the current frame. Emptying one doesn't touch
+the others.
+
+<a id="the-restore-hazard"></a>
+<a id="running-out-of-memory"></a>
+<a id="an-arena-in-a-buffer-of-your-own"></a>
+
+[Work with an arena](arenas.html) covers the rest: how to free only part of an arena, and the
+mistake to avoid when you do. [Limit an arena's memory](arena-size.html) shows how to
+handle running out of memory.
+
+<a id="ordinary-objects-in-an-arena"></a>
+
+## An object scope
+
+An arena on its own is for the library's arena types. An **object scope** makes ordinary code
+use an arena: while the scope is open, everything you create with `new` on this thread goes into
+the arena, and closing the scope frees it.
+
+It looks much like a temporary scope. The difference is who checks it. With a temporary scope,
+the SDK does, and it refuses code it can't follow. With an object scope, you do, so it accepts
+any code. Here each order is a dictionary with the number of portions. There is a loop over it
+inside the scope, which a temporary scope would refuse:
+
+```csharp no-sample
+Arena batch = Arena.Create(4096);
+int total = 0;
+for (int i = 0; i < 1000; i++)
+{
+    Arena.ObjectScope objects;
+    // SAFETY: only the number in total is used after the block.
+    unsafe { objects = batch.OpenObjectScope(); }
+    using (objects)
+    {
+        var order = new Dictionary<string, int>();
+        order["Soup"] = 1;
+        order["Bread"] = 2;
+        foreach (var dish in order)
+            total += dish.Value;
+    }   // order is freed here
+}
+Console.WriteLine(total);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-check reason="a no-sample fragment"
+let batch = Arena.Create(4096un)
+
+[<Safety "only a number leaves the arena block">]
+let countOrder () =
+    arena batch {
+        let order = Dictionary<string, int>()
+        order["Soup"] <- 1
+        order["Bread"] <- 2
+        let mutable count = 0
+        for dish in order do
+            count <- count + dish.Value
+        return count
+    }
+
+let mutable total = 0
+for _ in 1 .. 1000 do
+    total <- total + countOrder ()
+printfn "%d" total
+```
+
+It prints `3000`. The arena may also hold older data. Closing the scope frees only what was
+created after it opened:
+
+```text
+ before a round:     | older data |               free                 |
+                                  ^ the scope opens here
+
+ inside the scope:   | older data | dictionary and its arrays |  free  |
+
+ after the scope:    | older data |               free                 |
+```
+
+Before you use an object scope, know these four things:
+
+- **Nothing created inside may be used after the scope closes.** In a Debug build on Linux,
+  macOS, Windows or the iOS simulator, most such mistakes stop the program with a message
+  ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).
+- **To keep a result, copy it out** with `Arena.CopyOut` before the scope closes. In F#, a string
+  returned from `arena batch { ... }` is copied for you.
+- **Putting an object in a queue or another list doesn't copy it.** Only a reference is stored,
+  and the object is still freed with the scope.
+  [Check ownership and borrowing](../how-to/memory/check-ownership.html) shows this mistake.
+- **A scope works only for the thread that opened it.**
+
+[Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html) has a
+longer example, and shows `CopyOut`.
+
+## Which to use
+
+Go through these questions in order, for one piece of code, and stop at the first "yes".
+
+1. **Does the program end soon, or is the data needed until it ends?** Do nothing special. Use
+   the heap.
+2. **Do you only need space for numbers or text during one calculation?** Use scratch memory.
+3. **Do you create lists, strings or other objects that are finished when a block of code
+   ends?** Use a temporary scope. If the build refuses it with `ZERO036`, use an object scope.
+4. **Does a group of data live longer than one block, and end all at once?** Use an arena of
+   your own, with the library's arena types or, for ordinary objects,
+   [with your own `Reset`](../how-to/memory/run-dotnet-code-in-an-arena.html#or-reset-the-arena-yourself).
+5. **Is it one block of memory, for example for a C library, that ends at a time of its own?**
+   Use [`NativeMemory`](../how-to/memory/free-memory-yourself.html), which works as in .NET. You
+   allocate the block and free it yourself.
+
+Here are the questions answered for some common cases:
+
+| Your data | Use |
+|---|---|
+| The menu, loaded once at the start | The heap |
+| Everything in a command-line tool that runs for a second | The heap |
+| An order that you count, print and forget | A temporary scope |
+| A string you build, and need after the calculation | [`Temporary.Run` or `temporary { }`](../how-to/memory/temporary-scopes.html#keep-a-receipt), which copies it out |
+| A copy to sort, or a buffer | Scratch memory |
+| Orders waiting for the cook, until lunch is over | An arena, or an object scope around the whole lunch |
+| One request of a server, with dictionaries and loops | An object scope for each request |
+| A parsed file, or a game level | An arena |
+| Anything on a machine with a few kilobytes, such as a Commodore 64 | An arena [of a fixed size](arena-size.html#an-arena-in-a-buffer-of-your-own) |
+
+### Who checks that nothing is used too late
+
+| Place | Who checks |
+|---|---|
+| The heap | Nobody has to. Nothing is freed. |
+| Temporary scope | The SDK, during the build |
+| Scratch memory | The compiler. One case, [a call inside a call](../how-to/memory/use-scratch-memory.html#nested-calls), is checked while the program runs. |
+| Object scope | You. Debug builds catch most mistakes. |
+| Arena | You, when you call `Reset`, `Restore` or `Destroy`. Debug builds catch most mistakes. |
+| `NativeMemory` | You. Nothing else checks. |
+
+## Do you need an object at all?
+
+Sometimes the best place is none. A struct in a local variable takes no heap memory. If you use
+interfaces only to write one method for several types, a generic method with a constraint
+(`where T : IShape`) calls the struct's own methods and creates no object. You need classes when
+the types really are mixed at run time, such as one list with both circles and squares in it.
+
+Printing doesn't need an object either. `Console.WriteLine($"...")` in C# makes no string. In F#,
+`Console.Write` with one value at a time does the same. (`printfn` leaves a small object behind on
+each call, which matters only in a long loop.) [Strings without a GC](strings.html) shows when text needs memory.
+
+## Check your program
+
+- [Find memory leaks](../how-to/memory/find-memory-leaks.html) lists the places that keep taking
+  memory.
+- [Test memory usage](../how-to/memory/test-memory-usage.html) checks in a test that a repeated
+  operation doesn't grow, on the heap or in an arena.
+- [Check that a method never allocates](../how-to/memory/check-a-method-never-allocates.html)
+  makes the build warn you when a method marked `[NoAlloc]` may allocate, in an arena too.
+
+`GC.GetTotalAllocatedBytes()` also works. In zero mode it counts the bytes allocated on the heap.
+Memory from an arena isn't counted.
 
 ## Where to go next
 
-- [Reclaim temporary objects in a loop](../how-to/memory/temporary-scopes.html)
-  with an SDK-checked scope.
-- [Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html): object
-  scopes, `Arena.CopyOut`, and caches filled on first use.
-- [Use scratch memory](../how-to/memory/use-scratch-memory.html): `Arena.Scratch`, the temporary
-  memory the compiler checks.
-- [Choose a collection](../how-to/memory/choose-a-collection.html): .NET's collections or the arena
-  ones.
-- [Keep a string](../how-to/memory/keep-a-string.html): copying text into an arena that lives long
+- [Reclaim temporary objects in a loop](../how-to/memory/temporary-scopes.html): start here if
+  you have a loop to fix.
+- [Work with an arena](arenas.html): everything about arenas.
+- [Choose a collection](../how-to/memory/choose-a-collection.html): .NET's collections or the
+  arena ones.
+- [Keep a string](../how-to/memory/keep-a-string.html): copy text to a place where it lives long
   enough.
-- [Strings without a GC](strings.html) and [the memory safety rules](safety-rules.html).
 - The [glossary](glossary.html) explains the words these pages use.
-- The [Arena reference](../reference/arena.html) lists every member.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-`Arena` is in `lib/Arena.cs`. The examples on this page come from `samples/Arena.cs`,
-`samples/Memory.fs`, `samples/VirtualTest.cs`, `samples/Scratch.cs`, `samples/Strings.cs` and
-`samples/SmallArena.cs`; the output shown is in `tests/expected/`.
+The order-counting program is `sdk/test/fixtures/temporarydocs/Orders.cs` with its F# twin, and
+the scratch example is in `samples/Scratch.cs` and `samples/Memory.fs`. `Arena` is in
+`lib/Arena.cs`.
