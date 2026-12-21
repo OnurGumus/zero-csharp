@@ -35,7 +35,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         // on whether another file happens to call ToString.
         var uses = context.SyntaxProvider.CreateSyntaxProvider(
             static (n, _) => n is EventFieldDeclarationSyntax or InterpolationSyntax or RecordDeclarationSyntax or
-                BaseTypeSyntax or ExpressionSyntax and not (LiteralExpressionSyntax or PredefinedTypeSyntax),
+                BaseTypeSyntax or PatternSyntax or ForEachStatementSyntax or
+                ExpressionSyntax and not (LiteralExpressionSyntax or PredefinedTypeSyntax),
             static (c, _) => Targets(c)).Where(static a => a.Length > 0);
         context.RegisterSourceOutput(uses.Collect(), static (spc, lists) =>
         {
@@ -99,16 +100,30 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             if (e != null) Add(model.GetTypeInfo(e).Type, TypeKind.Enum, certain);
         }
-        // As an object, a value can be formatted anywhere.
-        void Boxed(ExpressionSyntax e)
+        // What a union's Value can be. The compiler's own unions box a case
+        // where no code shows it.
+        void Cases(ITypeSymbol? type)
         {
-            bool certain = e.Parent switch
+            if (type is not INamedTypeSymbol t || !Union(t)) return;
+            foreach (var constructor in t.InstanceConstructors)
+                if (constructor.Parameters.Length == 1) Add(constructor.Parameters[0].Type, TypeKind.Enum, certain: false);
+        }
+        // As an object, a value can be formatted anywhere, and as a Delegate,
+        // a delegate can be combined.
+        void Converted(SyntaxNode node)
+        {
+            bool certain = node.Parent switch
             {
                 ArgumentSyntax argument => Prints(model, argument),
                 BinaryExpressionSyntax sum => sum.IsKind(SyntaxKind.AddExpression),
                 _ => false
             };
-            if (BoxedType(model, e) is { } type) Add(type, TypeKind.Enum, certain);
+            if (BoxedType(model, node) is { } type)
+            {
+                Add(type, TypeKind.Enum, certain);
+                Cases(type);
+            }
+            if (CombinedType(model, node) is { } handler) Add(handler, TypeKind.Delegate, certain: false);
         }
         // Generic code of the program's own can format or combine its T.
         void Generic(ISymbol code, ImmutableArray<ITypeSymbol> arguments)
@@ -136,6 +151,9 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             case InterpolationSyntax hole:
                 Text(hole.Expression);
                 break;
+            case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Value" } read:
+                Cases(model.GetTypeInfo(read.Expression).Type);
+                break;
             case BaseTypeSyntax parent when model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol type:
                 Generic(type, type.TypeArguments);
                 break;
@@ -158,7 +176,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 else if (method.ContainingType.SpecialType == SpecialType.System_Delegate)
                 {
                     foreach (var arg in call.ArgumentList.Arguments)
-                        Add(model.GetTypeInfo(arg.Expression).Type, TypeKind.Delegate);
+                        Add(Element(model.GetTypeInfo(arg.Expression).Type), TypeKind.Delegate);
                 }
                 else
                 {
@@ -170,7 +188,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 Generic(type, type.TypeArguments);
                 break;
         }
-        if (context.Node is ExpressionSyntax value) Boxed(value);
+        Converted(context.Node);
         return targets.ToArray();
     }
 
@@ -252,38 +270,74 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                         return true;
                     if (method.ContainingType.SpecialType == SpecialType.System_Enum &&
                         method.TypeArguments.Any(a => Mentions(a, parameter))) return true;
-                    if (method.ContainingType.SpecialType == SpecialType.System_Delegate &&
-                        call.ArgumentList.Arguments.Any(a => Mentions(model.GetTypeInfo(a.Expression).Type, parameter)))
-                        return true;
                     if (Any(method, method.TypeArguments) ||
                         method.IsStatic && Any(method.ContainingType, method.ContainingType.TypeArguments)) return true;
                 }
                 if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
                     Any(above, above.TypeArguments)) return true;
-                if (node is ExpressionSyntax value && Mentions(BoxedType(model, value), parameter)) return true;
+                if (Mentions(BoxedType(model, node), parameter) || Mentions(CombinedType(model, node), parameter))
+                    return true;
             }
         }
         return false;
     }
 
-    // The value type an expression has before the compiler makes an object
-    // of it, wherever it stands: an argument, a lambda's body, a yield, an arm
-    // of a switch. Null if it isn't boxed.
-    static ITypeSymbol? BoxedType(SemanticModel model, ExpressionSyntax e)
+    // The value type a node has before the compiler makes an object of it,
+    // wherever it stands: an argument, a lambda's body, a yield, an arm of a
+    // switch. Null if it isn't boxed.
+    static ITypeSymbol? BoxedType(SemanticModel model, SyntaxNode node) =>
+        // Every union has a Value that boxes. It counts where it's read.
+        node.FirstAncestorOrSelf<PropertyDeclarationSyntax>() is { Identifier.ValueText: "Value" } property &&
+            model.GetDeclaredSymbol(property) is { } value && Union(value.ContainingType) ? null :
+        Widened(model, node, static t => t.TypeKind == TypeKind.Interface || t.SpecialType is
+            SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum)
+            is { IsReferenceType: false } type ? type : null;
+
+    static bool Union(ITypeSymbol type) => type.IsValueType &&
+        type.AllInterfaces.Any(i => i.ToDisplayString() == "System.Runtime.CompilerServices.IUnion");
+
+    // The delegate type, or the type parameter, of a node that becomes a
+    // plain Delegate. Delegate.Combine takes only those.
+    static ITypeSymbol? CombinedType(SemanticModel model, SyntaxNode node) =>
+        Element(Widened(model, node, static t => Element(t)!.SpecialType is
+            SpecialType.System_Delegate or SpecialType.System_MulticastDelegate));
+
+    // Delegate.Combine also takes an array or a span of them.
+    static ITypeSymbol? Element(ITypeSymbol? type) => type switch
     {
-        static bool Object(ITypeSymbol? t) => t is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter };
-        static ITypeSymbol? Value(ITypeSymbol? t) => t is { IsReferenceType: false } ? t : null;
-        var info = model.GetTypeInfo(e);
-        if (Object(info.ConvertedType) && Value(info.Type) is { } type) return type;
-        if (!Object(info.Type)) return null;
-        // The operand of (object)x and of x ?? "none" keeps its own type.
-        return e switch
+        IArrayTypeSymbol array => array.ElementType,
+        INamedTypeSymbol { IsValueType: true, Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } span =>
+            span.TypeArguments[0],
+        _ => type
+    };
+
+    // The type a node has before it's converted to one of the wide types.
+    static ITypeSymbol? Widened(SemanticModel model, SyntaxNode node, Func<ITypeSymbol, bool> wide)
+    {
+        ITypeSymbol? Narrow(ITypeSymbol? from, ITypeSymbol? to) =>
+            from != null && to != null && wide(to) && !wide(from) ? from : null;
+        switch (node)
         {
-            CastExpressionSyntax cast => Value(model.GetTypeInfo(cast.Expression).Type),
-            BinaryExpressionSyntax either when either.IsKind(SyntaxKind.CoalesceExpression) =>
-                Value(model.GetTypeInfo(either.Left).Type),
-            _ => null
-        };
+            case ForEachStatementSyntax loop:
+                return Narrow(model.GetForEachStatementInfo(loop).ElementType, model.GetDeclaredSymbol(loop)?.Type);
+            // Its type is what it's given, and its converted type what it matches.
+            case DeclarationPatternSyntax or RecursivePatternSyntax { Designation: not null }:
+                var pattern = model.GetTypeInfo(node);
+                return Narrow(pattern.Type, pattern.ConvertedType);
+            case ExpressionSyntax e:
+                var info = model.GetTypeInfo(e);
+                // The operand of (object)x, x as object and x ?? "none" keeps
+                // its own type.
+                return Narrow(info.Type, info.ConvertedType) ?? Narrow(e switch
+                {
+                    CastExpressionSyntax cast => model.GetTypeInfo(cast.Expression).Type,
+                    BinaryExpressionSyntax two when two.IsKind(SyntaxKind.CoalesceExpression) ||
+                        two.IsKind(SyntaxKind.AsExpression) => model.GetTypeInfo(two.Left).Type,
+                    _ => null
+                }, info.Type);
+            default:
+                return null;
+        }
     }
 
     static bool FileLocal(INamedTypeSymbol type) =>

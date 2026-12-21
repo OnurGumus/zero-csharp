@@ -100,9 +100,16 @@ public static class Program
     public enum Chosen { Value = 1 }
     public enum Coalesced { Value = 1 }
     public enum Inherited { Value = 1 }
+    public enum As { Value = 1 }
+    public enum Matched { Value = 1 }
+    public enum Looped { Value = 1 }
+    public enum Case { Value = 1 }
+    union Either(Case, int);
     class Red() : Holder<Inherited>(Inherited.Value);
 
     static IEnumerable<object> Yields() { yield return Yielded.Value; }
+
+    static string Match<T>(T value) => value is IFormattable f ? f.ToString(null, null) : "";
 
     // Places where a value becomes an object without a cast to see.
     static bool Objects(bool yes)
@@ -113,7 +120,11 @@ public static class Program
         Coalesced? some = yes ? Coalesced.Value : null;
         object coalesced = some ?? (object)"none";
         foreach (object item in Yields()) if (item.ToString() != "Value") return false;
-        return lambda().ToString() == "Value" && arm.ToString() == "Value" && chosen.ToString() == "Value" &&
+        object? converted = Coalesced.Value == some ? As.Value as object : null;
+        foreach (object item in new[] { Looped.Value }) if (item.ToString() != "Value") return false;
+        return converted?.ToString() == "Value" && Match(Matched.Value) == "Value" &&
+            new Either(Case.Value).Value!.ToString() == "Value" &&
+            lambda().ToString() == "Value" && arm.ToString() == "Value" && chosen.ToString() == "Value" &&
             coalesced.ToString() == "Value" && new Red().ToString() == "<Value>";
     }
 
@@ -148,11 +159,29 @@ public static class Program
         Fails<Suit>("1,2", "Requested value '1,2' was not found.") &&
         Fails<Suit>(" ", "Must specify valid information for parsing in the string. (Parameter 'value')");
 
+    public delegate void Casts(string text);
+    public delegate void Locals(string text);
+    public delegate void Items(string text);
+    public delegate void Arrays(string text);
+
+    static T JoinCasts<T>(T a, T b) where T : Delegate => (T)Delegate.Combine((Delegate)a, (Delegate)b)!;
+    static T JoinItems<T>(T a, T b) where T : Delegate => (T)Delegate.Combine(new Delegate[] { a, b })!;
+    static T JoinLocals<T>(T a, T b) where T : Delegate
+    {
+        Delegate all = a, next = b;
+        return (T)Delegate.Combine(all, next)!;
+    }
+
     static bool GenericCombine()
     {
         string log = "";
         Join<Note>(s => log += s, s => log += "-" + s)("a");
-        return log == "a-a";
+        JoinCasts<Casts>(s => log += s, s => log += "-" + s)("b");
+        JoinItems<Items>(s => log += s, s => log += "-" + s)("c");
+        JoinLocals<Locals>(s => log += s, s => log += "-" + s)("d");
+        var handlers = new Arrays[] { s => log += s, s => log += "-" + s };
+        ((Arrays)Delegate.Combine(handlers)!)("e");
+        return log == "a-ab-bc-cd-de-e";
     }
 
     public static int Main()
