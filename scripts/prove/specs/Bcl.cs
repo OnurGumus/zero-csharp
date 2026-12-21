@@ -78,6 +78,15 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool UriParentDepth(int count, bool drive)
+    {
+        Prove.Assume(count >= 0);
+        int next = UriComponentRules.ParentDepth(count, drive);
+        return next >= 0 && next <= count &&
+            (count == 0 || (drive && count == 1) ? next == count : next == count - 1);
+    }
+
+    [Prove, NoAlloc]
     static bool UriComponentPort(int mask, int port, bool isDefault)
     {
         int selected = UriComponentRules.SelectPort((UriComponents)mask, port, isDefault);

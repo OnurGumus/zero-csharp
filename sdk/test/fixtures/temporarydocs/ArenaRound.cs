@@ -33,6 +33,17 @@ static class Program
     }
     // docs:end
 
+    static int LocalPathLength(Arena arena, string text)
+    {
+        using var round = Temporary.Open(arena);
+        var uri = new Uri(text);
+        if (!uri.IsFile || uri.IsUnc) return -1;
+#if LOCAL_PATH_LEAK
+        saved = uri.LocalPath;
+#endif
+        return uri.LocalPath.Length;
+    }
+
     static bool CheckNumbers(int factor)
     {
         using var round = Temporary.Open();
@@ -43,7 +54,9 @@ static class Program
             m.ToByteArray().Length > 8 && m.Sign == 1;
     }
 
-#if BIGINT_LEAK
+#if LOCAL_PATH_LEAK
+    static string saved;
+#elif BIGINT_LEAK
     static BigInteger saved;
     static void Leak(BigInteger a, BigInteger b)
     {
@@ -112,6 +125,8 @@ static class Program
 #if !ZERO_DOTNET
         if (arena.PeakUsed == before) result = -1;
 #endif
+        if (LocalPathLength(arena, "file:///a%20b") != 4 || arena.Used != before)
+            result = -1;
         if (FactorialDigits(arena, 100) != 158 || arena.Used != before ||
             FactorialDigits(arena, 20) != 19 || arena.Used != before || !CheckNumbers(3))
             result = -1;

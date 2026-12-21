@@ -13,13 +13,16 @@ public class UriFormatException : FormatException
     public UriFormatException(string message) : base(message) { }
 }
 
-/// <summary>Hierarchical network URIs and relative references.</summary>
+/// <summary>Network and file URIs, opaque schemes and relative references.</summary>
 public partial class Uri : IEquatable<Uri>
 {
     public const string UriSchemeHttp = "http", UriSchemeHttps = "https", UriSchemeWs = "ws",
-        UriSchemeWss = "wss", UriSchemeFtp = "ftp";
+        UriSchemeWss = "wss", UriSchemeFtp = "ftp", UriSchemeFile = "file",
+        UriSchemeMailto = "mailto", UriSchemeNews = "news";
     [ScopeSafe("Parse only fills a fresh URI before it leaves its construction scope.", nameof(Parse))]
-    private string _scheme = "", _host = "", _scope = "", _path = "", _query = "", _fragment = "", _user = "";
+    private string _scheme = "", _path = "", _query = "", _fragment = "";
+    [ScopeSafe("Only called by Parse while constructing a fresh URI.", nameof(ParseAuthority))]
+    private string _host = "", _scope = "", _user = "";
     private int _port = -1;
     public string OriginalString { get; }
     public bool IsAbsoluteUri => _scheme.Length != 0;
@@ -46,12 +49,26 @@ public partial class Uri : IEquatable<Uri>
     public int Port { get { Absolute(); return _port; } }
     public bool IsDefaultPort => Port == DefaultPort(Scheme);
     public string Authority => IsDefaultPort ? Host : Host + ":" + Port.ToString();
-    public string AbsolutePath { get { Absolute(); return _path; } }
+    // _path keeps the leading slash for serialization, including /C:/...
+    private bool _hasAuthority, _drive, _implicitFile, _bareShare;
+    public bool IsFile => Scheme == UriSchemeFile;
+    public bool IsUnc => IsFile && _host.Length != 0;
+    public string AbsolutePath { get { Absolute(); return _drive ? _path.Substring(1) : _path; } }
+    public string LocalPath
+    {
+        get
+        {
+            string path = UnescapeDataString(AbsolutePath);
+            if (IsUnc) path = @"\\" + _host + (_bareShare ? "" : path);
+            return _drive || IsUnc ? path.Replace('/', '\\') : path;
+        }
+    }
     public string Query { get { Absolute(); return _query; } }
     public string Fragment { get { Absolute(); return _fragment; } }
     public string PathAndQuery => AbsolutePath + Query;
-    private string Origin => Scheme + "://" + (_hasUser ? UserInfo + "@" : "") + Authority;
-    public string AbsoluteUri => Origin + PathAndQuery + Fragment;
+    private string Delimiter => _hasAuthority ? "://" : ":";
+    private string Origin => Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + Authority;
+    public string AbsoluteUri => Origin + _path + Query + Fragment;
     public override string ToString() => IsAbsoluteUri ? Unescape(AbsoluteUri, EscapeMode.Display) : OriginalString;
 
     public Uri(string uriString) : this(uriString, UriKind.Absolute) { }
@@ -84,7 +101,7 @@ public partial class Uri : IEquatable<Uri>
 
     private static int DefaultPort(string scheme) => scheme switch
     {
-        "http" or "ws" => 80, "https" or "wss" => 443, "ftp" => 21, _ => -1
+        "http" or "ws" => 80, "https" or "wss" => 443, "ftp" => 21, "mailto" => 25, _ => -1
     };
     public static bool CheckSchemeName(string? schemeName)
     {
@@ -101,17 +118,29 @@ public partial class Uri : IEquatable<Uri>
     internal static bool HasAuthority(string text, int colon) =>
         colon >= 0 && colon <= text.Length - 3 && text[colon + 1] == '/' && text[colon + 2] == '/';
 
+    internal static bool RequiresAuthority(string scheme) => scheme is
+        "http" or "https" or "ws" or "wss" or "ftp" or "gopher" or "telnet" or
+        "ldap" or "nntp" or "net.tcp" or "net.pipe";
+
+    private static bool Separator(char c) => c == '/' || c == '\\';
+    private static bool DrivePrefix(string text, int start) =>
+        start <= text.Length - 2 && char.IsAsciiLetter(text[start]) && text[start + 1] is ':' or '|';
+
     private static string Resolve(Uri baseUri, string relative)
     {
         ArgumentNullException.ThrowIfNull(baseUri);
         baseUri.Absolute();
         relative = relative.Trim();
+        if (relative.Length == 0) return baseUri.AbsoluteUri;
+        if (relative.StartsWith(@"\\", StringComparison.Ordinal) ||
+            (DrivePrefix(relative, 0) && relative.Length > 2 && Separator(relative[2])))
+            return relative;
         int colon = SchemeEnd(relative);
         if (colon >= 0)
         {
             // With the same scheme but no authority, .NET resolves the
             // remainder against the base directory, even for a bare query.
-            if (HasAuthority(relative, colon) ||
+            if (HasAuthority(relative, colon) || !baseUri._hasAuthority ||
                 !relative.Substring(0, colon).Equals(baseUri.Scheme, StringComparison.OrdinalIgnoreCase))
                 return relative;
             relative = relative.Substring(colon + 1);
@@ -119,12 +148,24 @@ public partial class Uri : IEquatable<Uri>
         else
         {
             if (relative.StartsWith("//", StringComparison.Ordinal)) return baseUri.Scheme + ":" + relative;
-            if (relative.StartsWith("?", StringComparison.Ordinal)) return baseUri.Origin + baseUri.AbsolutePath + relative;
-            if (relative.StartsWith("#", StringComparison.Ordinal)) return baseUri.Origin + baseUri.PathAndQuery + relative;
+            if (baseUri._implicitFile)
+                relative = relative.Replace("%", "%25").Replace("?", "%3F").Replace("#", "%23");
+            else if (relative[0] == '?') return baseUri.Origin + baseUri._path + relative;
+            else if (relative[0] == '#') return baseUri.Origin + baseUri._path + baseUri.Query + relative;
         }
         if (relative.Length == 0) return baseUri.AbsoluteUri;
-        if (relative[0] == '/' || relative[0] == '\\') return baseUri.Origin + "/" + relative.Substring(1);
-        string path = baseUri.AbsolutePath;
+        string path = baseUri._path;
+        if (Separator(relative[0]))
+        {
+            // A rooted reference starts at the volume or share root.
+            int root = baseUri._drive ? 3 : 0;
+            if (baseUri.IsUnc)
+            {
+                root = path.IndexOf('/', 1);
+                if (root < 0) root = path.Length;
+            }
+            return baseUri.Origin + path.Substring(0, root) + "/" + relative.Substring(1);
+        }
         return baseUri.Origin + path.Substring(0, path.LastIndexOf('/') + 1) + relative;
     }
 
@@ -133,17 +174,85 @@ public partial class Uri : IEquatable<Uri>
         if ((uint)kind > 2) throw new ArgumentException("Invalid URI kind.");
         string text = OriginalString.Trim();
         int colon = SchemeEnd(text);
-        if (colon < 0) return kind != UriKind.Absolute;
-        if (kind == UriKind.Relative || !HasAuthority(text, colon)) return false;
-        _scheme = text.Substring(0, colon).ToLowerInvariant();
+        bool drive = DrivePrefix(text, 0);
+        bool unc = text.StartsWith(@"\\", StringComparison.Ordinal);
+        bool unix = !OperatingSystem.IsWindows() && text.StartsWith("/", StringComparison.Ordinal);
+        if (drive && text.Length > 2 && !Separator(text[2])) return false;
+        _implicitFile = (drive && text.Length > 2) || unc || (unix && kind == UriKind.Absolute);
+        if (!_implicitFile && colon <= 1) return kind != UriKind.Absolute;
+        if (_implicitFile && kind == UriKind.Relative) return true;
+
+        string scheme = _implicitFile ? UriSchemeFile : text.Substring(0, colon).ToLowerInvariant();
+        bool file = scheme == UriSchemeFile;
+        bool mail = scheme == UriSchemeMailto;
+        _hasAuthority = file || (!mail && scheme != UriSchemeNews && HasAuthority(text, colon));
+        if (!_hasAuthority && RequiresAuthority(scheme)) return kind != UriKind.Absolute;
+        int start = _implicitFile ? 0 : colon + 1;
+        if (file)
+        {
+            int first = start;
+            while (first < text.Length && Separator(text[first])) first++;
+            int separators = first - start;
+            _drive = DrivePrefix(text, first) && (!unix || !_implicitFile);
+            if (_drive)
+            {
+                if (first + 2 >= text.Length || !Separator(text[first + 2])) return false;
+                text = "/" + text[first] + ":" + text.Substring(first + 2);
+                start = 0;
+            }
+            else if (_implicitFile)
+            {
+                if (separators >= 2 && first == text.Length) return false;
+                start = separators >= 2 ? first : 0;
+            }
+            else
+            {
+                if (separators < 2) return kind != UriKind.Absolute;
+                start = separators >= 4 && first < text.Length ? first : start + 2;
+            }
+        }
+        else if (_hasAuthority) start += 2;
+        if (kind == UriKind.Relative) return false;
+        _scheme = scheme;
         EscapeMode mode = CanonicalMode(text);
-        int start = colon + 3, end = start;
-        while (end < text.Length && text[end] != '/' && text[end] != '?' && text[end] != '#') end++;
-        string authority = text.Substring(start, end - start);
+        int end = start;
+        if (_hasAuthority || mail)
+        {
+            while (end < text.Length && text[end] != '/' && text[end] != '?' && text[end] != '#' &&
+                   !(file && text[end] == '\\')) end++;
+            if (!ParseAuthority(text.Substring(start, end - start), mode)) return false;
+        }
+        else _canonicalHost = true;
+
+        // For a path supplied without file:, all three characters %, ? and #
+        // are file name data. Only explicit URIs have a query and fragment.
+        int fragment = _implicitFile ? -1 : text.IndexOf('#', end);
+        if (fragment < 0) fragment = text.Length;
+        else _fragment = "#" + Escape(Unescape(text.Substring(fragment + 1), mode), ":@/?#[]");
+        int query = _implicitFile || scheme == UriSchemeNews ? -1 : text.IndexOf('?', end, fragment - end);
+        if (query < 0) query = fragment;
+        else _query = "?" + Escape(Unescape(text.Substring(query + 1, fragment - query - 1), mode, query: true), ":@/?[]");
+        string path = text.Substring(end, query - end);
+        _bareShare = file && _host.Length != 0 && path.Length == 0;
+        if (_implicitFile) path = path.Replace("%", "%25");
+        _path = _hasAuthority ? NormalizePath(path, mode) : Escape(Unescape(path, mode), ":@/[]");
+        return true;
+    }
+
+    private bool ParseAuthority(string authority, EscapeMode mode)
+    {
+        _port = DefaultPort(_scheme);
+        if (authority.Length == 0)
+        {
+            if (RequiresAuthority(_scheme)) return false;
+            _hostType = UriHostNameType.Basic;
+            _loopback = _canonicalHost = true;
+            return true;
+        }
         int at = authority.LastIndexOf('@');
         if (at >= 0)
         {
-            if (authority.IndexOf('@') != at) return false;
+            if (IsFile || authority.IndexOf('@') != at) return false;
             _hasUser = true;
             _user = Escape(Unescape(authority.Substring(0, at), mode), ":[]");
             authority = authority.Substring(at + 1);
@@ -156,9 +265,9 @@ public partial class Uri : IEquatable<Uri>
             if (port < close) port = -1;
         }
         else if (authority.IndexOf(':') != port) return false;
-        _port = DefaultPort(_scheme);
         if (port >= 0)
         {
+            if (IsFile) return false;
             if (port + 1 < authority.Length)
             {
                 _port = 0;
@@ -194,22 +303,21 @@ public partial class Uri : IEquatable<Uri>
                 break;
         }
         _canonicalHost = authority == _host;
-        int fragment = text.IndexOf('#', end);
-        if (fragment < 0) fragment = text.Length;
-        else _fragment = "#" + Escape(Unescape(text.Substring(fragment + 1), mode), ":@/?#[]");
-        int query = text.IndexOf('?', end, fragment - end);
-        if (query < 0) query = fragment;
-        else _query = "?" + Escape(Unescape(text.Substring(query + 1, fragment - query - 1), mode, query: true), ":@/?[]");
-        _path = NormalizePath(text.Substring(end, query - end), mode);
         return true;
     }
 
-    private static string NormalizePath(string path, EscapeMode mode)
+    private string NormalizePath(string path, EscapeMode mode)
     {
         if (path.Length == 0) return "/";
-        // Decode unreserved escapes before removing dot segments. An escaped
-        // slash is data and must never separate two segments.
-        path = Unescape(path, mode).Replace('\\', '/');
+        // Only file URIs treat encoded separators as directory boundaries.
+        path = Unescape(path, mode);
+        if (IsFile)
+        {
+            path = path.Replace("%2F", "/").Replace("%2f", "/");
+            if (_drive) path = path.Replace("%5C", "/").Replace("%5c", "/");
+        }
+        if (!IsFile || _drive || IsUnc || OperatingSystem.IsWindows())
+            path = path.Replace('\\', '/');
         var parts = path.Split('/');
         int count = 0;
         for (int i = 1; i < parts.Length; i++)
@@ -217,7 +325,7 @@ public partial class Uri : IEquatable<Uri>
             string part = parts[i];
             if (part == ".." || part == ".")
             {
-                if (part == ".." && count > 0) count--;
+                if (part == "..") count = UriComponentRules.ParentDepth(count, _drive);
                 if (i == parts.Length - 1) parts[count++] = "";
             }
             else parts[count++] = part;
@@ -356,9 +464,8 @@ public class UriBuilder : IHasCollectionHome
     {
         ArgumentNullException.ThrowIfNull(uri);
         uri = uri.Trim();
-        // A URL embedded in the path, query or fragment is not the scheme.
-        bool absolute = Uri.HasAuthority(uri, Uri.SchemeEnd(uri));
-        Load(new Uri(absolute ? uri : "http://" + uri));
+        var parsed = new Uri(uri, UriKind.RelativeOrAbsolute);
+        Load(parsed.IsAbsoluteUri ? parsed : new Uri("http://" + uri));
     }
     public UriBuilder(Uri uri)
     {
@@ -522,8 +629,10 @@ public class UriBuilder : IHasCollectionHome
         if (UserName.Length == 0 && Password.Length != 0) throw new UriFormatException();
         string user = UserName.Length == 0 ? "" : EscapeUser(UserName) +
             (Password.Length == 0 ? "" : ":" + EscapeUser(Password)) + "@";
-        return (Scheme.Length == 0 ? "" : Scheme + "://") + user + Host +
+        bool authority = Uri.RequiresAuthority(Scheme) || Scheme == Uri.UriSchemeFile ||
+            (Host.Length > 0 && Scheme != Uri.UriSchemeMailto && Scheme != Uri.UriSchemeNews);
+        return (Scheme.Length == 0 ? "" : Scheme + (authority ? "://" : ":")) + user + Host +
             (Port < 0 || Host.Length == 0 ? "" : ":" + Port.ToString()) +
-            (Host.Length == 0 || Path[0] == '/' ? "" : "/") + Path + Query + Fragment;
+            (Host.Length == 0 || Path.Length == 0 || Path[0] == '/' ? "" : "/") + Path + Query + Fragment;
     }
 }

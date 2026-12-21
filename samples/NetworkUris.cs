@@ -33,10 +33,18 @@ public static class Program
             if (!ok) return 11;
             using (scratch.OpenObjectScope()) ok = Components();
             if (!ok) return 12;
+            using (scratch.OpenObjectScope()) ok = SameScheme();
+            if (!ok) return 18;
             using (scratch.OpenObjectScope()) ok = RelativePaths();
             if (!ok) return 13;
             using (scratch.OpenObjectScope()) ok = Identity();
             if (!ok) return 14;
+            using (scratch.OpenObjectScope()) ok = Files();
+            if (!ok) return 15;
+            using (scratch.OpenObjectScope()) ok = Drives();
+            if (!ok) return 16;
+            using (scratch.OpenObjectScope()) ok = Opaque();
+            if (!ok) return 17;
             return 0;
         }
     }
@@ -89,7 +97,7 @@ public static class Program
                 (UriFormat)4)) is ArgumentOutOfRangeException;
     }
 
-    static bool RelativePaths()
+    static bool SameScheme()
     {
         var origin = new Uri("https://h/a/b/file?q#old");
         if (!Uri.TryCreate(origin, "https:next", out var next) ||
@@ -100,6 +108,12 @@ public static class Program
             new Uri(origin, "https:").AbsoluteUri != origin.AbsoluteUri ||
             new Uri(origin, "https://other").Host != "other" ||
             Uri.TryCreate(origin, "http:next", out _)) return false;
+        return true;
+    }
+
+    static bool RelativePaths()
+    {
+        var origin = new Uri("https://h/a/b/file?q#old");
         var target = new Uri("https://h/a/c%2Fd x?z#f");
         var path = origin.MakeRelativeUri(target);
         if (path.IsAbsoluteUri || path.OriginalString != "../c%2Fd%20x?z#f" ||
@@ -150,6 +164,62 @@ public static class Program
             !Uri.TryCreate("http://[1::2::3]", UriKind.Absolute, out _) &&
             !Uri.TryCreate("http://[::ffff:10.0.0.256]", UriKind.Absolute, out _) &&
             !Uri.TryCreate("http://[1:2:3:4:5:6:7:8::]", UriKind.Absolute, out _);
+    }
+
+    static bool Files()
+    {
+        var file = new Uri("file:///tmp/a%2Fb/../c%20d?x#section");
+        if (!file.IsFile || file.IsUnc || !file.IsLoopback ||
+            file.HostNameType != UriHostNameType.Basic || file.LocalPath != "/tmp/a/c d" ||
+            file.AbsoluteUri != "file:///tmp/a/c%20d?x#section" ||
+            file.GetComponents(UriComponents.NormalizedHost, UriFormat.UriEscaped) != "" ||
+            new Uri(file, "../next").AbsoluteUri != "file:///tmp/next") return false;
+        if (!OperatingSystem.IsWindows())
+        {
+            var raw = new Uri("/tmp/a%20b?#");
+            if (raw.AbsoluteUri != "file:///tmp/a%2520b%3F%23" ||
+                raw.LocalPath != raw.OriginalString || raw.Query != "" ||
+                new Uri("/tmp/a", UriKind.RelativeOrAbsolute).IsAbsoluteUri) return false;
+        }
+        return !Uri.TryCreate("file:relative", UriKind.Absolute, out _) &&
+            !Uri.TryCreate("file://user@server/share", UriKind.Absolute, out _) &&
+            !Uri.TryCreate("file://server:8080/share", UriKind.Absolute, out _) &&
+            !Uri.TryCreate("https:missing", UriKind.Absolute, out _);
+    }
+
+    static bool Drives()
+    {
+        var drive = new Uri(@"C:\dir\a b");
+        var copy = new Uri("file:///c:/DIR/a%20B");
+        if (drive.AbsolutePath != "C:/dir/a%20b" || drive.LocalPath != drive.OriginalString ||
+            drive != copy || drive.GetHashCode() != copy.GetHashCode() ||
+            new Uri(drive, "../../../root").AbsoluteUri != "file:///C:/root" ||
+            new Uri(drive, "/next").AbsoluteUri != "file:///C:/next" ||
+            new UriBuilder(drive).Uri != drive) return false;
+        var share = new Uri(@"\\SERVER\Share\dir\file.txt");
+        return share.IsUnc && share.Host == "server" &&
+            share.AbsoluteUri == "file://server/Share/dir/file.txt" &&
+            share.LocalPath == @"\\server\Share\dir\file.txt" &&
+            new Uri(share, "/next").LocalPath == @"\\server\Share\next";
+    }
+
+    static bool Opaque()
+    {
+        var data = new Uri("data:text/plain,a b/../c?x#part");
+        if (data.IsFile || data.IsUnc || data.Host != "" || data.Port != -1 ||
+            data.AbsoluteUri != "data:text/plain,a%20b/../c?x#part" ||
+            data.GetComponents(UriComponents.Path, UriFormat.Unescaped) !=
+                "text/plain,a b/../c" || new UriBuilder(data).Uri != data) return false;
+        var urn = new Uri("urn:example:id");
+        if (urn.AbsolutePath != "example:id" || new Uri(urn, "#ref").AbsoluteUri !=
+            "urn:example:id#ref" || new Uri("tel:+123").AbsoluteUri != "tel:+123")
+            return false;
+        var mail = new Uri("mailto:Jane@EXAMPLE.org?subject=Hello%20World");
+        return mail.UserInfo == "Jane" && mail.Host == "example.org" &&
+            mail.Port == 25 && mail.IsDefaultPort && mail.AbsolutePath == "" &&
+            mail != new Uri("mailto:Joe@example.org?subject=Hello%20World") &&
+            new UriBuilder(mail).Uri.AbsoluteUri ==
+                "mailto:Jane@example.org?subject=Hello%20World";
     }
 
     static bool Builder()

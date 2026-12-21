@@ -26,6 +26,17 @@ let factorialDigits (arena: Arena) (n: int) =
     product.ToString().Length
 // docs:end
 
+#if LOCAL_PATH_LEAK
+let mutable saved = ""
+#endif
+let localPathLength (arena: Arena) (text: string) =
+    use round = Temporary.Open(arena)
+    let uri = Uri(text)
+#if LOCAL_PATH_LEAK
+    saved <- uri.LocalPath
+#endif
+    if uri.IsFile && not uri.IsUnc then uri.LocalPath.Length else -1
+
 let checkNumbers (factor: int) =
     use round = Temporary.Open()
     let n = 12345678901234567890123I
@@ -95,11 +106,12 @@ let worker () =
 #else
     let used = arena.PeakUsed > before
 #endif
+    let path = localPathLength arena "file:///a%20b" = 4 && arena.Used = before
     let numbers =
         factorialDigits arena 100 = 158 && arena.Used = before &&
         factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3
     arena.Destroy()
-    if restored && used && numbers then result else -1
+    if restored && used && path && numbers then result else -1
 
 [<EntryPoint>]
 let main _ =

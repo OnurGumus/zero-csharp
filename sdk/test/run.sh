@@ -4374,10 +4374,10 @@ test_temporary_arena() {
                ! run_limited 30 "$dir/result" "$(exe "$dir/bin/Debug/$TFM/$project")"; then
                 fail "$name" "$lang failed with Optimize=$opt"; return
             fi
-            for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD \
+            for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD LOCAL_PATH_LEAK \
                          BIGINT_LEAK BIGINT_ARRAY BIGINT_RETURN BIGINT_TEXT BIGINT_PROVIDER; do
                 case "$guard" in
-                    ARENA_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
+                    ARENA_LEAK|LOCAL_PATH_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
                     BIGINT_ARRAY) expect='ZERO035: .*array element' ;;
                     BIGINT_RETURN) expect='ZERO035: .*after disposal' ;;
                     BIGINT_PROVIDER) expect='ZERO036: .*BigInteger.Parse' ;;

@@ -63,12 +63,12 @@ public partial class Uri
         switch (parts)
         {
             case UriComponents.UserInfo: return FormatPart(_user, format);
-            case UriComponents.Path: return FormatPart(_path.Substring(1), format);
+            case UriComponents.Path: return FormatPart(_hasAuthority ? _path.Substring(1) : _path, format);
             case UriComponents.Query: return FormatPart(_query.Length == 0 ? "" : _query.Substring(1), format, query: true);
             case UriComponents.Fragment: return FormatPart(_fragment.Length == 0 ? "" : _fragment.Substring(1), format);
         }
         var result = new StringBuilder();
-        if ((parts & UriComponents.Scheme) != 0) result.Append(_scheme).Append("://");
+        if ((parts & UriComponents.Scheme) != 0) result.Append(_scheme).Append(Delimiter);
         if ((parts & UriComponents.UserInfo) != 0 && _hasUser)
             result.Append(FormatPart(_user, format)).Append('@');
         if ((parts & UriComponents.NormalizedHost) != 0)
@@ -121,13 +121,21 @@ public partial class Uri
         uri.Absolute();
         if (!SameServer(uri)) return uri;
 
+        if (uri._drive && (!_drive || char.ToUpperInvariant(_path[1]) != char.ToUpperInvariant(uri._path[1])))
+            return new Uri(uri.PathAndQuery + uri.Fragment, UriKind.Relative);
+
         string target = uri._path;
         var result = new StringBuilder();
-        if (_path != target)
+        bool ignoreCase = _drive || IsUnc;
+        if (!_path.Equals(target, ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         {
             int start = 0;
-            for (int i = 0; i < _path.Length && i < target.Length && _path[i] == target[i]; i++)
+            for (int i = 0; i < _path.Length && i < target.Length; i++)
+            {
+                if (_path[i] != target[i] && (!ignoreCase ||
+                    char.ToUpperInvariant(_path[i]) != char.ToUpperInvariant(target[i]))) break;
                 if (target[i] == '/') start = i + 1;
+            }
             for (int i = start; i < _path.Length; i++)
                 if (_path[i] == '/') result.Append("../");
 
@@ -146,7 +154,8 @@ public partial class Uri
     }
 
     private bool SameServer(Uri other) =>
-        _scheme == other._scheme && _host == other._host && _port == other._port;
+        _scheme == other._scheme && _host == other._host && _port == other._port &&
+        _hasAuthority == other._hasAuthority;
 
     public static bool operator ==(Uri? left, Uri? right) =>
         ReferenceEquals(left, right) || (left is not null && left.Equals(right));
@@ -166,12 +175,24 @@ public partial class Uri
         if (ReferenceEquals(this, other)) return true;
         if (other is null || IsAbsoluteUri != other.IsAbsoluteUri) return false;
         if (!IsAbsoluteUri) return OriginalString == other.OriginalString;
-        return SameServer(other) && SamePart(_path, other._path) && SamePart(_query, other._query);
+        if (!SameServer(other) || _drive != other._drive) return false;
+        if (_scheme == UriSchemeMailto && !SamePart(_user, other._user)) return false;
+        if (_drive || IsUnc)
+            return _path.Equals(other._path, StringComparison.OrdinalIgnoreCase) &&
+                _query.Equals(other._query, StringComparison.OrdinalIgnoreCase);
+        return SamePart(_path, other._path) && SamePart(_query, other._query);
     }
 
-    public override int GetHashCode() => IsAbsoluteUri
-        ? HashCode.Combine(_scheme, _host, _port, HashCode.Combine(PartHash(_path), PartHash(_query)))
-        : OriginalString.GetHashCode();
+    public override int GetHashCode()
+    {
+        if (!IsAbsoluteUri) return OriginalString.GetHashCode();
+        int parts = _drive || IsUnc
+            ? HashCode.Combine(_path.GetHashCode(StringComparison.OrdinalIgnoreCase),
+                _query.GetHashCode(StringComparison.OrdinalIgnoreCase))
+            : HashCode.Combine(PartHash(_path), PartHash(_query));
+        if (_scheme == UriSchemeMailto) parts = HashCode.Combine(PartHash(_user), parts);
+        return HashCode.Combine(_scheme, _host, _port, parts);
+    }
 
     // Canonical paths and queries already normalize unreserved and Unicode
     // escapes. Compare the remaining display-safe escapes without allocating

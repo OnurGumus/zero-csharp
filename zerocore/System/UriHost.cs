@@ -126,7 +126,7 @@ internal static class UriHost
     // identity unchanged, even when individual labels decode successfully.
     internal static string Normalized(string host)
     {
-        if (host[0] == '[') return host;
+        if (host.Length == 0 || host[0] == '[') return host;
         host = host.Replace('。', '.').Replace('．', '.').Replace('｡', '.');
         if (host[host.Length - 1] == '.') host = host.Substring(0, host.Length - 1);
         if (host.IndexOf("xn--", StringComparison.Ordinal) < 0) return host;

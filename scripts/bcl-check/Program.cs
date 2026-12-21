@@ -78,6 +78,57 @@ foreach (string text in new[] { "http://h", "foo://host", "https://@example.org:
     "a%2Fb c%25λ?q#frag", "a%41%ZZ", "a\\b", "x?foo=%0A#f", "" })
     CompareComponents(text);
 
+foreach (string text in new[] {
+    "/", "/tmp/a b?x#y%20", "//server/share/a", @"C:\dir with space\a%20b?c#d", "d:/../a",
+    @"\\SERVER\Share\a b", "C:relative", "file:", "file:/tmp/a", "file:relative",
+    "file:///tmp/a%2Fb/./c%20d?k=v#f", "file:///tmp/%2E%2e/x", "file://", "file://host/",
+    "file://host", "file://localhost/share/x", "file://server:88/x", "file://a@server/share",
+    "file:C:/test", "file:///C:/a/../../b", "file://d:/a%5Cb", "file:///C:/a%2520b",
+    "data:text/plain,hi there?x#f", "data:;base64,a+/=", "data:,a%2Fb/../xx+?q#f",
+    "urn:isbn:9780000000000", "urn:example:a/../b", "tel:+123", "news:group?x#f",
+    "custom:", "custom:/a/../b", "mailto:", "mailto:user@EXAMPLE.org?subject=Hello%20World",
+    "mailto:user@host:28", "mailto:?subject=Hello", "mailto:user@", "http:bad", "https:/x" })
+{
+    foreach (var kind in new[] { UriKind.Relative, UriKind.RelativeOrAbsolute, UriKind.Absolute })
+    {
+        bool valid = Uri.TryCreate(text, kind, out var a);
+        bool parsed = ZeroTest.Uri.TryCreate(text, (ZeroTest.UriKind)kind, out var b);
+        Check(valid == parsed && a?.IsAbsoluteUri == b?.IsAbsoluteUri, $"URI kind {kind} {text}");
+        if (a is not { IsAbsoluteUri: true } || b == null) continue;
+        Check(a.AbsoluteUri == b.AbsoluteUri && a.AbsolutePath == b.AbsolutePath &&
+            a.PathAndQuery == b.PathAndQuery && a.LocalPath == b.LocalPath &&
+            a.IsFile == b.IsFile && a.IsUnc == b.IsUnc && a.IsLoopback == b.IsLoopback &&
+            a.UserInfo == b.UserInfo && a.Authority == b.Authority && a.Port == b.Port &&
+            (int)a.HostNameType == (int)b.HostNameType && a.ToString() == b.ToString(),
+            $"URI {text}: {a.AbsoluteUri} [{a.LocalPath}] vs {b.AbsoluteUri} [{b.LocalPath}]");
+        if (kind != UriKind.RelativeOrAbsolute) continue;
+        var expected = new UriBuilder(text);
+        var actual = new ZeroTest.UriBuilder(text);
+        Check(expected.ToString() == actual.ToString() && expected.Uri.AbsoluteUri == actual.Uri.AbsoluteUri,
+            $"builder {text}: {expected} vs {actual}");
+    }
+}
+foreach (string text in new[] { "file:///tmp/a%20b?q#f", "file:///C:/a", "file://host/share/a",
+    "data:text/plain,a%20b?x#f", "urn:example:id", "mailto:user@example.org?subject=Hello" })
+    CompareComponents(text);
+
+foreach (string source in new[] { "file:///C:/dir/a", "file:///tmp/a", "file://host/share/dir/a",
+    "urn:example:id", "data:text/plain,hello", "mailto:user@example.org" })
+foreach (string path in new[] { "next", "/top", "?q=2", "#new", "D:/docs/a", "urn:other:id" })
+{
+    var expected = new Uri(new Uri(source), path);
+    var actual = new ZeroTest.Uri(new ZeroTest.Uri(source), path);
+    Check(expected.AbsoluteUri == actual.AbsoluteUri,
+        $"Resolve {source} + {path}: {expected.AbsoluteUri} vs {actual.AbsoluteUri}");
+}
+
+CompareUriPair("file:///C:/dir/a", "file:///c:/DIR/A");
+CompareUriPair("file:///C:/dir/a", "file:///D:/other");
+CompareUriPair("file://host/share/a", "file://host/SHARE/b");
+CompareUriPair("file:///tmp/a", "file:///tmp/A");
+CompareUriPair("urn:example:a", "urn:example:b");
+CompareUriPair("mailto:a@host", "mailto:b@host");
+
 void CompareUriPair(string source, string target)
 {
     var a = new Uri(source, UriKind.RelativeOrAbsolute);

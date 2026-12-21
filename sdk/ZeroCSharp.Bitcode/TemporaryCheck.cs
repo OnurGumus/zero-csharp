@@ -632,7 +632,8 @@ static partial class TemporaryCheck
         call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&
         call.DeclaringType.FullName == "System.Uri" && call.HasThis &&
         (call.Parameters.Count == 0 && call.Name is
-            "get_OriginalString" or "get_IsAbsoluteUri" or "get_Scheme" or "get_Host" or
+            "get_OriginalString" or "get_IsAbsoluteUri" or "get_IsFile" or "get_IsUnc" or
+            "get_LocalPath" or "get_Scheme" or "get_Host" or
             "get_HostNameType" or "get_IsLoopback" or "get_DnsSafeHost" or "get_UserInfo" or
             "get_Port" or "get_IsDefaultPort" or "get_Authority" or "get_AbsolutePath" or
             "get_Query" or "get_Fragment" or "get_PathAndQuery" or "get_AbsoluteUri" ||
