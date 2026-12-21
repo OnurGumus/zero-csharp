@@ -293,3 +293,24 @@ let addOrUpdate n =
 let first = addOrUpdate 1
 let second = addOrUpdate 2
 printfn "Concurrent %d %d %d %b %b %d %d %d" taken batch.[0] batch.[1] added found item first second
+
+// Look up a slice without making a substring for each probe.
+let checkAlternateKeys () =
+    let map = System.Collections.Generic.Dictionary<string, int>()
+    let set = System.Collections.Generic.HashSet<string>()
+    let shared = ConcurrentDictionary<string, int>()
+    let keys = map.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let names = set.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let counts = shared.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let chars = [| '#'; 'i'; 'd' |]
+    let key = System.ReadOnlySpan<char>(chars, 1, 2)
+    map.Add("id", 7)
+    set.Add("id") |> ignore
+    shared.TryAdd("id", 3) |> ignore
+    let mutable total = 0
+    let before = System.GC.GetTotalAllocatedBytes(true)
+    for i = 1 to 1000 do
+        if names.Contains(key) then total <- total + keys.[key] + counts.[key]
+    total = 10000 && System.GC.GetTotalAllocatedBytes(true) = before
+
+printfn "Alternate lookups %b" (checkAlternateKeys ())

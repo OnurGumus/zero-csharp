@@ -18,6 +18,7 @@
 // memory back (their entries are reused); TrimExcess does.
 
 #nullable enable annotations
+using System.Diagnostics.CodeAnalysis;
 namespace System.Collections.Generic
 {
     /// <summary>A map from keys to values, by hash.</summary>
@@ -243,16 +244,8 @@ namespace System.Collections.Generic
                     ref Entry entry = ref entries[i];
                     if (entry.hashCode == hashCode && _comparer.Equals(entry.key, key))
                     {
-                        if (last < 0)
-                            bucket = entry.next + 1;
-                        else
-                            entries[last].next = entry.next;
                         value = entry.value;
-                        entry.next = StartOfFreeList - _freeList;
-                        entry.key = default!;
-                        entry.value = default!;
-                        _freeList = i;
-                        _freeCount++;
+                        Unlink(entries, i, last, ref bucket);
                         Release(entries, buckets, outer);
                         return true;
                     }
@@ -424,7 +417,6 @@ namespace System.Collections.Generic
             Entry[]? held = entries;
             int[]? heldBuckets = _buckets;
             Entry[]? outer = Hold(held);
-            bool holding = true;
             uint hashCode = (uint)_comparer.GetHashCode(key);
             ref int bucket = ref Buckets[hashCode % (uint)Buckets.Length];
             int i = bucket - 1;
@@ -443,6 +435,15 @@ namespace System.Collections.Generic
                 i = entries[i].next;
             }
 
+            at = InsertNew(key, value, hashCode, ref bucket, entries, heldBuckets, outer);
+            return true;
+        }
+
+        private int InsertNew(TKey key, TValue value, uint hashCode, ref int bucket,
+            Entry[] entries, int[]? heldBuckets, Entry[]? outer)
+        {
+            Entry[] held = entries;
+            bool holding = true;
             int index;
             if (_freeCount > 0)
             {
@@ -477,8 +478,148 @@ namespace System.Collections.Generic
             if (holding)
                 Release(held, heldBuckets, outer); // the bucket may be in held's
             _version++;
-            at = index;
-            return true;
+            return index;
+        }
+
+        private void Unlink(Entry[] entries, int i, int last, ref int bucket)
+        {
+            ref Entry entry = ref entries[i];
+            if (last < 0)
+                bucket = entry.next + 1;
+            else
+                entries[last].next = entry.next;
+            entry.next = StartOfFreeList - _freeList;
+            entry.key = default!;
+            entry.value = default!;
+            _freeList = i;
+            _freeCount++;
+        }
+
+        public AlternateLookup<TAlternateKey> GetAlternateLookup<TAlternateKey>()
+            where TAlternateKey : allows ref struct =>
+            TryGetAlternateLookup<TAlternateKey>(out var lookup) ? lookup :
+                throw new InvalidOperationException("The collection's comparer does not support the requested operation.");
+
+        public bool TryGetAlternateLookup<TAlternateKey>(out AlternateLookup<TAlternateKey> lookup)
+            where TAlternateKey : allows ref struct
+        {
+            var comparer = System.Runtime.TypeCast.AsInterface<IAlternateEqualityComparer<TAlternateKey, TKey>>(_comparer);
+            if (comparer != null)
+            {
+                lookup = new(this, comparer);
+                return true;
+            }
+            lookup = default;
+            return false;
+        }
+
+        public readonly struct AlternateLookup<TAlternateKey> where TAlternateKey : allows ref struct
+        {
+            public Dictionary<TKey, TValue> Dictionary { get; }
+            private readonly IAlternateEqualityComparer<TAlternateKey, TKey> _comparer;
+
+            internal AlternateLookup(Dictionary<TKey, TValue> owner, IAlternateEqualityComparer<TAlternateKey, TKey> comparer)
+            {
+                Dictionary = owner;
+                _comparer = comparer;
+            }
+
+            // Keep only the owner and comparer between calls. A resize may
+            // have replaced both arrays since this lookup was obtained.
+            private int Find(TAlternateKey key, out uint hash, out int previous)
+            {
+                var owner = Dictionary;
+                previous = -1;
+                hash = 0;
+                if (owner._buckets == null) return -1;
+                hash = (uint)_comparer.GetHashCode(key);
+                int[] buckets = owner.Buckets;
+                Entry[] entries = owner.Entries;
+                int version = owner._version, count = owner.Count;
+                int i = buckets[hash % (uint)buckets.Length] - 1;
+                uint collisions = 0;
+                while ((uint)i < (uint)entries.Length)
+                {
+                    if (entries[i].hashCode == hash)
+                    {
+                        bool equal = _comparer.Equals(key, entries[i].key);
+                        // The callback received a copy. Check for reentrancy
+                        // before touching storage it could have replaced.
+                        if (entries != owner._entries || version != owner._version || count != owner.Count)
+                            throw new InvalidOperationException();
+                        if (equal) return i;
+                    }
+                    previous = i;
+                    i = entries[i].next;
+                    if (++collisions > (uint)entries.Length) throw new InvalidOperationException();
+                }
+                return -1;
+            }
+
+            public TValue this[TAlternateKey key]
+            {
+                get
+                {
+                    if (TryGetValue(key, out var value)) return value;
+                    throw new KeyNotFoundException("The given key '" + Show(_comparer.Create(key)) +
+                        "' was not present in the dictionary.");
+                }
+                set => Insert(key, value, true);
+            }
+
+            public bool ContainsKey(TAlternateKey key) => Find(key, out _, out _) >= 0;
+            public bool TryGetValue(TAlternateKey key, [MaybeNullWhen(false)] out TValue value) =>
+                TryGetValue(key, out _, out value);
+
+            public bool TryGetValue(TAlternateKey key, [MaybeNullWhen(false)] out TKey actualKey,
+                [MaybeNullWhen(false)] out TValue value)
+            {
+                int i = Find(key, out _, out _);
+                if (i < 0) { actualKey = default; value = default; return false; }
+                ref Entry entry = ref Dictionary.Entries[i];
+                actualKey = entry.key;
+                value = entry.value;
+                return true;
+            }
+
+            public bool Remove(TAlternateKey key) => Remove(key, out _, out _);
+            public bool Remove(TAlternateKey key, [MaybeNullWhen(false)] out TKey actualKey,
+                [MaybeNullWhen(false)] out TValue value)
+            {
+                int i = Find(key, out uint hash, out int previous);
+                if (i < 0) { actualKey = default; value = default; return false; }
+                var owner = Dictionary;
+                actualKey = owner.Entries[i].key;
+                value = owner.Entries[i].value;
+                owner.Unlink(owner.Entries, i, previous, ref owner.Buckets[hash % (uint)owner.Buckets.Length]);
+                return true;
+            }
+
+            public bool TryAdd(TAlternateKey key, TValue value) => Insert(key, value, false);
+
+            private bool Insert(TAlternateKey key, TValue value, bool overwrite)
+            {
+                var owner = Dictionary;
+                if (owner._buckets == null) owner.Initialize(0);
+                int i = Find(key, out uint hash, out _);
+                if (i >= 0)
+                {
+                    if (overwrite) owner.Entries[i].value = value;
+                    return false;
+                }
+                // Only a new key needs storage. It must live as long as
+                // the collection even if the caller is in a shorter scope.
+                int version = owner._version;
+                TKey created;
+                using (owner._home.Enter()) created = _comparer.Create(key);
+                if (created == null) throw new ArgumentNullException(nameof(key));
+                if (version != owner._version) throw new InvalidOperationException();
+                Entry[] entries = owner.Entries;
+                int[] buckets = owner.Buckets;
+                owner.InsertNew(created, value, hash, ref buckets[hash % (uint)buckets.Length],
+                    entries, buckets, owner.Hold(entries));
+                return true;
+            }
         }
 
         private void Resize(int newSize)

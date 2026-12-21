@@ -185,6 +185,80 @@ public class ConcurrentDictionary<TKey, TValue> : IDictionary<TKey, TValue>,
     }
 
     public IEqualityComparer<TKey> Comparer => _items.Comparer;
+
+    public AlternateLookup<TAlternateKey> GetAlternateLookup<TAlternateKey>()
+        where TAlternateKey : allows ref struct =>
+        new(this, _items.GetAlternateLookup<TAlternateKey>());
+
+    public bool TryGetAlternateLookup<TAlternateKey>(out AlternateLookup<TAlternateKey> lookup)
+        where TAlternateKey : allows ref struct
+    {
+        if (_items.TryGetAlternateLookup<TAlternateKey>(out var inner))
+        {
+            lookup = new(this, inner);
+            return true;
+        }
+        lookup = default;
+        return false;
+    }
+
+    // The comparer is fixed at construction. Lock each operation on the
+    // underlying table with the same gate as an ordinary key operation.
+    public readonly struct AlternateLookup<TAlternateKey> where TAlternateKey : allows ref struct
+    {
+        public ConcurrentDictionary<TKey, TValue> Dictionary { get; }
+        private readonly Dictionary<TKey, TValue>.AlternateLookup<TAlternateKey> _inner;
+
+        internal AlternateLookup(ConcurrentDictionary<TKey, TValue> owner,
+            Dictionary<TKey, TValue>.AlternateLookup<TAlternateKey> inner)
+        {
+            Dictionary = owner;
+            _inner = inner;
+        }
+
+        public TValue this[TAlternateKey key]
+        {
+            get => TryGetValue(key, out var value) ? value : throw new KeyNotFoundException();
+            set
+            {
+                if (key is null) throw new ArgumentNullException(nameof(key));
+                lock (Dictionary._gate)
+                {
+                    var inner = _inner;
+                    inner[key] = value;
+                }
+            }
+        }
+
+        public bool ContainsKey(TAlternateKey key) => TryGetValue(key, out _);
+
+        public bool TryAdd(TAlternateKey key, TValue value)
+        {
+            if (key is null) throw new ArgumentNullException(nameof(key));
+            lock (Dictionary._gate) return _inner.TryAdd(key, value);
+        }
+
+        public bool TryGetValue(TAlternateKey key, [MaybeNullWhen(false)] out TValue value) =>
+            TryGetValue(key, out _, out value);
+
+        public bool TryGetValue(TAlternateKey key, [MaybeNullWhen(false)] out TKey actualKey,
+            [MaybeNullWhen(false)] out TValue value)
+        {
+            if (key is null) throw new ArgumentNullException(nameof(key));
+            lock (Dictionary._gate) return _inner.TryGetValue(key, out actualKey, out value);
+        }
+
+        public bool TryRemove(TAlternateKey key, [MaybeNullWhen(false)] out TValue value) =>
+            TryRemove(key, out _, out value);
+
+        public bool TryRemove(TAlternateKey key, [MaybeNullWhen(false)] out TKey actualKey,
+            [MaybeNullWhen(false)] out TValue value)
+        {
+            if (key is null) throw new ArgumentNullException(nameof(key));
+            lock (Dictionary._gate) return _inner.Remove(key, out actualKey, out value);
+        }
+    }
+
     public int Count { get { lock (_gate) return _items.Count; } }
     public bool IsEmpty => Count == 0;
     public ICollection<TKey> Keys { get { lock (_gate) return new Snapshot<TKey>(_items.Keys); } }

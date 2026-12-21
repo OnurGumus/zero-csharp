@@ -27,6 +27,14 @@ for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelp
 done
 # CollectionMemory without zerocore's allocator: arrays come from .NET's heap.
 cat > "$work/CollectionMemory.cs" <<'EOT'
+namespace System.Runtime
+{
+    internal static class TypeCast
+    {
+        internal static T AsInterface<T>(object value) where T : class => value as T;
+    }
+}
+
 namespace ZeroCollections
 {
     internal readonly struct CollectionHome

@@ -183,6 +183,7 @@ ALL_SAMPLES=(
     ScratchQueries
     Threads
     ConcurrentCollections
+    AlternateLookups
     Fibers
     Timers
     Tasks
@@ -302,6 +303,7 @@ DOS_SAMPLES=(
     ScratchQueries
     Threads
     ConcurrentCollections
+    AlternateLookups
     Records
     Equality
     Shapes
@@ -491,6 +493,7 @@ ARM_SAMPLES=(
     ScratchQueries
     Threads
     ConcurrentCollections
+    AlternateLookups
     Fibers
     Timers
     Tasks

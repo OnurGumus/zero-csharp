@@ -38,8 +38,72 @@ static class Program
             Run("Queue<int>", new Queue<int>(), new ZeroCollections.Queue<int>(), QueueOp, Int);
             Run("Stack<string>", new Stack<string>(), new ZeroCollections.Stack<string>(), StackOp, Str);
         }
+        AlternateKeys(iterations, EqualityComparer<string>.Default);
+        AlternateKeys(iterations, StringComparer.OrdinalIgnoreCase);
+        AlternateKeys(iterations, StringComparer.InvariantCulture);
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    // Keep the same views across growth, deletion and slot reuse.
+    static void AlternateKeys(int iterations, IEqualityComparer<string> comparer)
+    {
+        var map = new Dictionary<string, int>(comparer);
+        var copy = new ZeroCollections.Dictionary<string, int>(comparer);
+        var set = new HashSet<string>(comparer);
+        var other = new ZeroCollections.HashSet<string>(comparer);
+        var keys = map.GetAlternateLookup<ReadOnlySpan<char>>();
+        var alt = copy.GetAlternateLookup<ReadOnlySpan<char>>();
+        var names = set.GetAlternateLookup<ReadOnlySpan<char>>();
+        var items = other.GetAlternateLookup<ReadOnlySpan<char>>();
+        for (int i = 0; i < iterations; i++)
+        {
+            int n = s_random.Next(64);
+            string key = n == 0 ? "" : (s_random.Next(2) == 0 ? "Å" : "å") + n;
+            var token = ("#" + key).AsSpan(1);
+            bool ok = true;
+            switch (s_random.Next(8))
+            {
+                case 0:
+                    map[key] = copy[key] = i;
+                    ok = set.Add(key) == other.Add(key);
+                    break;
+                case 1:
+                    keys[token] = alt[token] = i;
+                    ok = names.Add(token) == items.Add(token);
+                    break;
+                case 2:
+                    ok = keys.TryAdd(token, i) == alt.TryAdd(token, i) &&
+                        names.Add(token) == items.Add(token);
+                    break;
+                case 3:
+                    ok = keys.Remove(token, out var a, out int b) == alt.Remove(token, out var c, out int d) &&
+                        a == c && b == d && names.Remove(token) == items.Remove(token);
+                    break;
+                case 4:
+                    ok = map.Remove(key) == copy.Remove(key) && set.Remove(key) == other.Remove(key);
+                    break;
+                case 5:
+                    map.TrimExcess(); copy.TrimExcess(); set.TrimExcess(); other.TrimExcess();
+                    break;
+                case 6:
+                    ok = keys.ContainsKey(token) == alt.ContainsKey(token) && names.Contains(token) == items.Contains(token);
+                    break;
+                case 7:
+                    ok = keys.Remove(token) == alt.Remove(token);
+                    break;
+            }
+            s_checks++;
+            if (!ok || map.Count != copy.Count || set.Count != other.Count ||
+                keys.TryGetValue(token, out var k, out var v) != alt.TryGetValue(token, out var x, out var y) ||
+                k != x || v != y ||
+                names.TryGetValue(token, out var s) != items.TryGetValue(token, out var t) || s != t ||
+                map.ContainsKey(key) != copy.ContainsKey(key) || set.Contains(key) != other.Contains(key))
+            {
+                Fail($"Alternate key '{key}' with {comparer} at step {i}");
+                return;
+            }
+        }
     }
 
     // A struct that sorts by Key alone, so Sort's order of equal keys shows.
