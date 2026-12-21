@@ -138,6 +138,8 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 |---|---|
 | Linux | `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` |
 | Windows and macOS | `win-x64`, `win-arm64`, `osx-arm64` |
+| [Apple GPU (Metal)](https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html) | `osx-arm64` with `ZeroGpu=Metal` |
+| [NVIDIA GPU (experimental CUDA)](https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html#nvidia-gpus-cuda) | `linux-x64` or `linux-arm64` with `ZeroGpu=Cuda` |
 | Android and iOS simulator (command line) | `android-arm64`, `iossimulator-arm64` |
 | WebAssembly (WASI or browser) | `wasm` |
 | UEFI firmware | `uefi-x64`, `uefi-arm64` |

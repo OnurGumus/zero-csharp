@@ -1,236 +1,181 @@
-# TodoMVC with Lit, C# WebAssembly and SQLite
+# TodoMVC
 
-Run a single local list in a browser. The native executable serves the page
-and API on the same loopback port. It uses ZeroCSharp.HttpServer and
-ZeroCSharp.Data.Sqlite. The alternative .NET 11 host compiles the same
-handlers against ASP.NET Core and Microsoft.Data.Sqlite.
+**One set of rules runs in the browser and on the server.** Lit draws the list,
+WebAssembly handles edits, and a native server saves them in SQLite.
+Choose C# or F# for both halves.
 
-The [F# version](FSharp/README.md) has its own WASM client, shared rules,
-native server and .NET host. Both versions use the same Lit component
-and browser tests. Run `dotnet run --project FSharp` from this folder
-for the F# version. It stores its list separately in `FSharp/todos.db`.
+[Run it](#run-it) · [Follow an edit](#follow-an-edit) · [Debug](#debug-in-vs-code) · [Tests and proofs](#tests-and-proofs)
 
-For a standalone project, install the [matching template and SDK packages](../../docs/how-to/web/todomvc.md).
-Run `dotnet new zerotodo -o Shopping` for C# or
-`dotnet new zerotodo -lang 'F#' -o Errands` for F#.
+<p align="center">
+  <img src="../../docs/img/todomvc.png" width="520" alt="TodoMVC after a reload. Buy oat milk and Pick up coffee beans are active. Return library books is complete.">
+</p>
 
-## Try it
+## Run it
 
-Use .NET SDK 11, Node 24 with npm, and the ZeroCSharp.Sdk prerequisites
-(Docker Desktop on Apple Silicon). The native server also needs SQLite
-3.37 or newer. Install Homebrew sqlite on macOS or libsqlite3-dev on Linux.
-For another library location set ZeroLibraryPath. The first build downloads
-the SDK, its WASM tools and npm dependencies. Lit is bundled locally.
-Use a browser with WebAssembly JavaScript Promise Integration (JSPI) and
-standard exception handling (`try_table`), such as the Chrome used by
-the VS Code profile.
+From the repository root, pick one command and open **[127.0.0.1:5080](http://127.0.0.1:5080)**.
 
-In the `web/TodoMvc` folder, run the native server with the following command.
-
-```sh
-dotnet run
-```
-
-Open [the list](http://127.0.0.1:5080). The server project builds the
-WASM page and bundles Lit automatically. Use `dotnet run -- 5081` for
-another port or `./run.sh --reference 5081` for the .NET 11 host.
-
-Press Enter to add a task. Double-click its title or use the pencil to edit.
-Enter or moving focus saves, Shift+Enter inserts a line break, Escape
-cancels, and an empty edit deletes. If browser history hides the task,
-the draft follows its ID even when you add or remove other tasks. After a
-failed edit, Refresh reloads the list and discards the draft on success
-without retrying the write.
-Filters are bookmarkable. Complete all and Clear completed act on the whole
-list, even when a filter hides some rows.
-
-Both hosts use `web/TodoMvc/todos.db`. Stop one with Ctrl-C before switching
-to the other to see the same data. This is a local experiment with one shared
-list and no accounts or live synchronization. Refresh to see another tab's
-changes. The list holds 1,000 tasks with titles up to 200 UTF-16 code units.
-
-## Debug the server in VS Code
-
-Open `web/TodoMvc` as the workspace folder. In [Server/Program.cs](Server/Program.cs),
-set a breakpoint on `title = body.Trim();` in `Apply`. In Run and Debug,
-choose **TodoMVC Server (native)** and press F5. Add or rename a task at
-[the debug address](http://127.0.0.1:5081). Inspect `body` in Variables,
-step over with F10 to see `title`, then press F5 to finish the request.
-
-The native profile uses CodeLLDB on macOS or Linux. Expand `request` in
-Variables or add `request.Method` and `request.Path` to Watch. The formatter
-shows auto-properties without calling getters. Expand `[raw]` for the original
-compiler field names.
-
-Choose **TodoMVC Server
-(.NET 11)** to use the C# debugger with the same source on ASP.NET Core.
-Both profiles build the browser page first and share the same database.
-Stop one with Shift+F5 before starting the other.
-
-## Debug the browser C# in VS Code
-
-Use Chrome, CodeLLDB and Microsoft's WebAssembly DWARF Debugging extension
-(`ms-vscode.wasm-dwarf-debugging`). Start Docker Desktop on Apple Silicon.
-
-1. In [Client/TodoViewModel.cs](Client/TodoViewModel.cs), set a breakpoint
-   on `switch (Rules.Title(title.Length, editing))` in `Change`.
-2. Select **TodoMVC Client (WASM + native server)** and press F5.
-   VS Code starts the native host and launches Chrome on port 5082.
-   The breakpoint binds once Chrome loads the module.
-3. Type a task and press Enter. Inspect `title` and `editing` under
-   Locals. F10 steps to the next C# line. F5 continues the request.
-   Edit an existing task to see `editing` change from false to true.
-4. Stop the native host in the debug toolbar to end both sessions.
-
-The browser debugger reads C# span and array names from DWARF. For the
-contents, use the [Zero C# WASM Previews extension](../../sdk/vscode-wasm/README.md).
-This workspace enables it. At the breakpoint, **WASM Values** shows both
-the original `input` and the trimmed `title`. Expand either to see its
-UTF-16 code units.
-
-For the HTTP response, break on `if (!reply.IsSuccessStatusCode)` in
-`Send`. Expand `reply` or add `reply.StatusCode` to Watch. WASM debug
-symbols use auto-property names such as `StatusCode` and `Headers`.
-Computed properties still require stepping through their code.
-
-Both clients and servers use the compiler tool from this worktree so
-the temporary scope check matches the imported SDK targets. Both client
-configurations also use the local WASM runtime because ZeroCSharp.Sdk
-0.25.0 predates `ZeroWasmDebug` and WASM support for `Catch.Run`. The regular `dotnet run` command and both
-server-only profiles serve the optimized Release page.
-
-## Follow a change
-
-1. [Lit](Client/app.js) sends a title to [Page.cs](Client/Page.cs) in a
-   reusable UTF-16 buffer. [TodoViewModel](Client/TodoViewModel.cs)
-   checks the edit against the last confirmed title and uses
-   [Rules.cs](Rules.cs) to choose whether to save, delete or reject it.
-2. C# sends the same-origin request using `ZeroCSharp.Http` and the
-   `X-Todo: 1` header. The SDK's `zero-http.js` bridges to browser Fetch.
-   The page stays responsive while the WASM call is suspended.
-   [Program.cs](Server/Program.cs) opens a SQLite write transaction before
-   checking capacity or applying a change. Both hosts use the same C# rules
-   to decide which rows to keep, change or remove. Bulk operations reuse
-   one prepared statement for the changed rows. The server commits before
-   returning the ordered list as JSON. Reads use `GET /api/todos`.
-   POST creates a task, PUT renames one, PATCH sets completion to 0 or 1,
-   and DELETE removes a task. Append `/{id}` for one task. Without an ID,
-   PATCH sets all tasks and DELETE clears completed tasks.
-3. [SnapshotReader](Client/SnapshotReader.cs) runs `JsonDocument.Parse`
-   and string decoding inside `Catch.Run` so a malformed response leaves
-   the WASM instance usable. It accepts exactly one each
-   of `id`, `title` and `done` in any order. The client validates the
-   complete response before copying IDs, completion flags and titles into
-   persistent arrays. A request arena releases the temporary objects after
-   each call. A failed request leaves the previous list available and
-   reports an error to Lit.
-4. C# writes the selected rows and counts into a separate render arena.
-   Lit decodes the UTF-8 bytes before the next view resets the arena and
-   reuses its memory. Lit renders rows keyed by SQLite ID and handles
-   focus, the URL hash and transitions. Filtering is local.
-
-## Verify
-
-Run these commands from the repository root.
-
-```sh
-./build.sh --wasm TodoMvc
-./test.sh --wasm TodoMvc
-web/TodoMvc/prove.sh
-web/TodoMvc/prove.sh --fsharp
-```
-
-The build stages the pages in `bin/wasm/TodoMvc/` and `bin/wasm/TodoMvc-FSharp/`.
-The test command runs both languages against both hosts, installing Playwright Chromium's
-headless shell if needed. Set `CHROMIUM` to use an existing executable.
-The full `./test.sh --wasm` suite includes these tests. If tools are missing,
-a local run of the full suite can skip TodoMVC. CI and explicit TodoMVC
-runs treat missing tools as a failure.
-
-[The tests](test.mjs) run both hosts on ephemeral ports in temporary
-directories with separate databases. They cover the WASM exports, API,
-browser interactions, failed writes, a restart, a full list and switching
-hosts on the same database.
-
-The tests also compare write responses to fresh database reads and race
-two adds for the final slot. One must succeed and the other must return 409.
-
-## Server contracts
-
-Run `web/TodoMvc/prove.sh --server` from the repository root. This builds
-[Program.cs](Server/Program.cs) and [Rules.cs](Rules.cs) as a separate
-library with `CONTRACTS_FULL` and checks both 32-bit and 64-bit native
-integers. Start with `Target` to see why `DELETE /api/todos/0` must fail
-even though the server uses zero internally for collection requests.
-
-| Method | What DotNetProve checks |
+| Language | Native server and browser page |
 |---|---|
-| `Target` | Only a route without an ID selects the collection. An invalid item ID yields −1. |
-| `TitleWrite` | Given the trimmed length and NUL check, a valid title adds or renames. Only an empty edit deletes. |
-| `Patch` | Exactly one character, `0` or `1`, sets completion for the item or the whole list. |
-| `WriteKey` | Unchanged rows skip SQL. Updates and deletions use the original row ID. |
-| `UpdatedCount` | A missing item yields −1 for a 404. Bulk operations succeed even on an empty list. |
+| C# | `dotnet run --project web/TodoMvc` |
+| [F#](FSharp/README.md) | `dotnet run --project web/TodoMvc/FSharp` |
 
-These proofs cover the decisions under their stated preconditions.
-Debug assertions check the row counts during compaction and before commit.
-The integration tests exercise routing, parsing, trimming and SQLite on both
-hosts. They read back the list after rejected writes and use a SQLite trigger
-to catch redundant updates on retries.
+You'll need .NET SDK 11, Node.js 24+ with npm, SQLite 3.37+ and a browser
+with WebAssembly JSPI and exception handling, such as Chrome.
 
-## ViewModel contracts
+<details>
+<summary>Mac and Linux setup, ports and standalone projects</summary>
 
-Run `web/TodoMvc/prove.sh --client` from the repository root to check the
-32-bit WASM client. The script compiles [TodoViewModel.cs](Client/TodoViewModel.cs)
-and [Rules.cs](Rules.cs) as a separate library with `CONTRACTS_FULL`.
-For an example, see how `Begin` uses `Valid` and preserves the previous
-selection when asked to edit a missing row.
+- **Apple Silicon** — Start Docker Desktop for the WebAssembly build and run `brew install sqlite`.
+- **Linux** — Install the SQLite development files (`libsqlite3-dev` on Debian or Ubuntu).
+- Set `ZeroLibraryPath` if SQLite is in another library directory.
+- The first build downloads the SDK and WebAssembly tools and bundles Lit locally.
+  To use another port, append `-- 5081` to the run command.
+- [Create a standalone project](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#start-your-own-project)
+  with `dotnet new zerotodo -o Shopping` or `dotnet new zerotodo -lang 'F#' -o Errands`.
 
-| Methods | What DotNetProve checks |
+</details>
+
+**Try it.** Add *Buy milk* with Enter. Double-click the title, change it to
+*Buy oat milk* and press Enter. Reload the page. The new title stays.
+
+<details>
+<summary>Reopen your list on ASP.NET Core</summary>
+
+Stop the native server with Ctrl+C and run the command for the same language.
+Both hosts open `todos.db` in the project folder, `web/TodoMvc` for C#
+or `web/TodoMvc/FSharp` for F#.
+
+| Language | .NET 11 server |
 |---|---|
-| `Valid`, `Begin`, `Cancel`, `CanChange` | Row bounds, edit selection, cancellation, and which row may be saved |
-| `ValidCount`, `ValidTask` | List size, strictly increasing positive IDs and title lengths |
-| `TitleOffset`, `IncludeTitle` | Title slots fit the fixed array and each step of the view size calculation stays within its bound |
-| `Confirm`, `Reject` | Confirmation publishes the count and chosen editor row (or -1) and clears the error. Recording an error preserves the count, editor, load state and view capacity. |
+| C# | `web/TodoMvc/run.sh --reference` |
+| F# | `web/TodoMvc/run.sh --fsharp --reference` |
 
-The proofs cover these methods under their stated preconditions. Debug
-assertions check request indices, parsed row counts and displayed counts.
-The browser tests exercise HTTP and JSON, including invalid snapshots that
-must leave the confirmed list and selection intact. DotNetProve 0.1.3
-cannot verify the nested disposals in `Send` with `[NoEscape]`.
+</details>
 
-## Business rules checked by DotNetProve
+<details>
+<summary>Editing, filters and limits</summary>
 
-Open [Rules.cs](Rules.cs) and start with `AppendCount`. Its
-`Contract.Requires` gives the allowed starting count. Its `Contract.Ensures`
-clauses specify exactly when an add changes that count and guarantee it
-stays within capacity. In `Apply`, the three postconditions describe what
-happens to a task's ID, title and completion flag.
+| Action | Result |
+|---|---|
+| Double-click a title or click the pencil | Start editing |
+| Enter or move focus | Save the edit. An empty title deletes the task. |
+| Shift+Enter or Escape | Insert a line break or cancel the edit |
+| All, Active or Completed | Filter locally. Each filter has a bookmarkable URL. |
+| Complete all or Clear completed | Apply to the whole list, including hidden tasks |
 
-[The proof assembly](../../scripts/prove/specs/TodoMvc.cs) builds this same
-file with `CONTRACTS_FULL`. DotNetProve checks each method against its own
-contract and checks the ten properties below using those contracts. The
-normal client and server builds omit the precondition and postcondition
-calls. HTTP input validation still runs in both servers.
+Each server listens on loopback and shares one list across tabs without accounts.
+Reload to see another tab's changes. Each list holds 1,000 tasks with titles
+up to 200 UTF-16 code units.
 
-`prove.sh` checks the host
-with 32-bit and 64-bit native integers and the WASM variant with 32-bit
-native integers. To run one check from the repository root, use
+A draft follows the task ID even if a filter hides it or another row changes.
+After a failed edit, **Refresh** discards the draft only after a successful reload.
+It does not repeat the write.
+
+</details>
+
+## Follow an edit
+
+When you rename *Buy milk*, the task keeps its ID and completion status.
+
+| Step | C# | F# |
+|---|---|---|
+| [Lit](Client/app.js) passes the text to WebAssembly | [Page](Client/Page.cs) | [Page](FSharp/Client/Page.fs) |
+| The shared rule picks rename, delete or reject | [Rules](Rules.cs) | [Rules](FSharp/Rules.fs) |
+| The browser sends a `PUT` for that ID | [Send](Client/TodoViewModel.cs) | [send](FSharp/Client/TodoViewModel.fs) |
+| The server checks the edit and commits it to SQLite | [Apply](Server/Program.cs) | [handle](FSharp/Server/Program.fs) |
+| The client validates the JSON before replacing the list | [TryRead](Client/SnapshotReader.cs) | [tryRead](FSharp/Client/SnapshotReader.fs) |
+
+[Walk through the code](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#follow-one-edit) ·
+[Explore the HTTP API](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#save-the-change-in-sqlite) ·
+[See when memory is reclaimed](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#where-the-memory-lives)
+
+## Debug in VS Code
+
+Open `web/TodoMvc` or `web/TodoMvc/FSharp`, select a profile and press F5.
+Rename a task to hit the breakpoint. Stop with Shift+F5 before switching profiles.
+
+| Profile | Port | Breakpoint |
+|---|---|---|
+| TodoMVC Server (native) | 5081 | `Apply` in C# or `handle` in F# |
+| TodoMVC Server (.NET 11) | 5081 | Same handler on ASP.NET Core |
+| TodoMVC Client (WASM + native server) | 5082 | `Change` in the browser's `TodoViewModel` |
+
+<details>
+<summary>Debugger setup and what to inspect</summary>
+
+- **Native server** — Use CodeLLDB on macOS or Linux. In C#, break on
+  `title = body.Trim();` and step with F10 to compare `body` and `title`.
+  Watch `request.Method` and `request.Path`. Expand `[raw]` for compiler field names.
+- **.NET 11** — Use the C# debugger. Both server profiles build the optimized
+  Release page and use the same database for the selected language.
+- **Browser** — Use Chrome, CodeLLDB and Microsoft's WebAssembly DWARF Debugging
+  extension (`ms-vscode.wasm-dwarf-debugging`). The breakpoint binds after the
+  module loads. In C#, compare `editing` for an add and a rename. Use
+  [WASM Values](../../sdk/vscode-wasm/README.md) to inspect `input` and `title`.
+  In `Send`, watch `reply.StatusCode`. Stop the native host to end both sessions.
+
+[Worktree.targets](Worktree.targets) builds the local compiler tool and stages
+the WASM runtime for both clients. This supplies the temporary scope checks,
+debug symbols and WASM exception support missing from the pinned 0.25.0 SDK.
+
+</details>
+
+## Tests and proofs
+
+Run from the repository root. The [browser tests](test.mjs) use temporary databases.
+
+| Command | Coverage |
+|---|---|
+| `./build.sh --wasm TodoMvc` | Stage both pages under `bin/wasm/` |
+| `./test.sh --wasm TodoMvc` | Both languages and both hosts, including restarts, malformed replies and concurrent writes |
+| `web/TodoMvc/prove.sh` | C# client, server and ten shared rule properties |
+| `web/TodoMvc/prove.sh --fsharp` | F# client, server and shared rules |
+
+Set `CHROMIUM` to an existing executable or let Playwright install its headless shell.
+When two tabs race to add the 1,000th task, the tests expect one success
+and one `409 List full`.
+
+<details>
+<summary>Which contracts does DotNetProve check?</summary>
+
+The scripts build separate libraries with `CONTRACTS_FULL`. The normal builds omit
+the contract calls and still validate HTTP input. Use `--client` or `--server`
+to narrow a proof run. The client uses 32-bit native integers and the server uses both widths.
+
+**Server** — Try `DELETE /api/todos/0`. Zero is the internal key for a collection
+operation, so an invalid item ID must never become zero.
+
+| Method | Contract |
+|---|---|
+| `Target` | Only a route without an ID selects the collection. Invalid IDs yield −1. |
+| `TitleWrite` | Only an empty edit deletes. Overlong titles and embedded NULs fail validation. |
+| `Patch` | Only a single `0` or `1` sets completion. |
+| `WriteKey` | Skip unchanged rows and preserve the original ID for updates and deletions. |
+| `UpdatedCount` | A missing item yields −1 for a 404. Bulk operations accept an empty list. |
+
+**Client** — Starting an edit on a missing row must preserve the current selection.
+
+| Methods | Contract |
+|---|---|
+| `Valid`, `Begin`, `Cancel`, `CanChange` | Row bounds and edit selection |
+| `ValidCount`, `ValidTask` | Capacity, increasing positive IDs and title lengths |
+| `TitleOffset`, `IncludeTitle` | Fixed array slots and view size bounds |
+| `Confirm`, `Reject` | Publish a confirmed edit or preserve the previous state on failure |
+
+**Shared C# rules** — [TodoMvc.cs](../../scripts/prove/specs/TodoMvc.cs)
+checks the properties below against [Rules.cs](Rules.cs). To isolate a rename, run
 `PROVE_VARIANTS="host wasm" scripts/prove/check.sh TodoRename`.
 
-| Proof | What it checks |
+| Properties | What must hold |
 |---|---|
-| TodoTitle | A trimmed title of 1 to 200 UTF-16 units is accepted. An empty edit deletes the task. An empty add or an overlong title is rejected. |
-| TodoAdd | A valid add increases the count by one, up to 1,000. The task starts active with the supplied ID and title. |
-| TodoRename | Only the target title changes. ID and completion survive. |
-| TodoDelete | Only the target row is removed. |
-| TodoToggle | Setting completion affects only the target. Retrying is safe and setting the old value restores the row. |
-| TodoToggleAll | Every row takes the requested completion value and retains its ID and title. |
-| TodoClearCompleted | Only active rows survive. The number kept equals the number read minus the number completed. |
-| TodoRejected | A completion value outside 0 and 1 is rejected and leaves the row unchanged. |
-| TodoProjection | Each filter selects the correct rows and counts active tasks even when hidden. |
-| TodoFilterPartition | Each task appears in exactly one of Active and Completed. |
+| `TodoTitle`, `TodoAdd` | Accept lengths 1–200, handle empty edits and respect capacity |
+| `TodoRename`, `TodoDelete` | Only the chosen task changes |
+| `TodoToggle`, `TodoToggleAll`, `TodoRejected` | Repeating a completion value is safe. Reject invalid values. |
+| `TodoClearCompleted` | Keep active rows and account for every removed row |
+| `TodoProjection`, `TodoFilterPartition` | Active and Completed partition the list and counts include hidden rows |
 
-The row checks use an arbitrary positive task ID. The counting checks prove
-one step given valid counts for the rows already processed, starting from
-zero. SQLite supplies unique IDs. The integration tests exercise persistence,
-HTTP routing, input trimming, transactions and the browser.
+The proofs assume valid starting counts and positive task IDs. SQLite provides
+unique IDs. Browser tests cover the actual HTTP requests, transactions and
+restarts. The pinned prover cannot check nested disposals in `Send` with `[NoEscape]`.
+
+</details>
