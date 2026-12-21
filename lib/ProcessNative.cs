@@ -64,9 +64,6 @@ static class ProcessNative
     {
         unsafe { return OperatingSystem.IsLinux() ? LinuxFcntl(fd, command, argument) : NativeFcntl(fd, command, argument); } // SAFETY: plain numbers
     }
-    static int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError) => -1;
-    static int ZeroExitCode(int exitFd, int* code) => -1;
-    static int ZeroTerminate(int exitFd, int code) => -1;
 #else
     [DllImport("libc")] static unsafe extern int fork();
     [DllImport("libc")] static unsafe extern int execve(byte* path, byte** argv, byte** envp);
@@ -80,11 +77,12 @@ static class ProcessNative
     // The environment, as execve takes it: Linux's environ, macOS's
     // _NSGetEnviron(), win/runtime.c's UTF-8 copy of Windows'.
     [DllImport("*")] static unsafe extern byte** ZeroEnviron();
-    // Windows only (win/runtime.c); elsewhere they fail (the assembly files).
+#endif
+    // Windows only (win/runtime.c); elsewhere they fail (the assembly files),
+    // or on .NET aren't there: only called where Windows is true.
     [DllImport("*")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError);
     [DllImport("*")] static unsafe extern int ZeroExitCode(int exitFd, int* code);
     [DllImport("*")] static unsafe extern int ZeroTerminate(int exitFd, int code);
-#endif
 
     internal const short POLLIN = 1, POLLOUT = 4;
 

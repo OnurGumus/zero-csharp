@@ -40,13 +40,15 @@ namespace ZeroCSharp.ThreadStatics
     public sealed class ThreadStaticsGenerator : IIncrementalGenerator
     {
         // Each fiber's own (dotnet/ZeroCompat's turn and wait state, and
-        // Catch.Run's marks): not carried. Named with their types, so a
+        // Catch.Run's marks), and what Fibers.cs carries itself (the pthread
+        // keys' values, on Windows in t_keyValues): not carried. Named with their types, so a
         // program's own field of the same name is still carried.
         static readonly string[] PerFiber =
         {
             "Fiber.t_turn", "Fiber.t_waitingForTurn", "Fiber.t_plainWait", "Fiber.t_slice",
             "System.Runtime.CatchFrames.t_innermost",
             "System.Runtime.ObjectAllocator.t_allocate", "System.Runtime.ObjectAllocator.t_context",
+            "System.Runtime.Platform.t_keyValues",
         };
 
         const string MethodName = "__ZeroCarryThreadStatics";

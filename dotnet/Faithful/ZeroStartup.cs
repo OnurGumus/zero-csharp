@@ -5,6 +5,7 @@ static class ZeroStartup
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Start()
     {
+        NativeResolver.UseUtf8Console();
         StartInvariant();
         StressGC();
     }

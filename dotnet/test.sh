@@ -21,6 +21,10 @@
 #   "Sample|(sample)|reason" is a sample that doesn't run on .NET at all,
 #   "(sample:macos)" one that doesn't on macOS, and "@macos <check>" a check
 #   that fails on macOS only (.NET's cryptography is each system's own).
+#   The same with linux and windows.
+#
+# On Windows it runs in Git Bash, with dotnet/out/win-*/zerocompat.dll there
+# already (dotnet/native/build.sh), on x64 or arm64.
 #
 # Exit code: the number of samples that didn't do as the lists say.
 #
@@ -90,14 +94,23 @@ compare_known() {
     ' "$1"
 }
 # The checks the list expects to fail for sample $1.
-# ("@macos <check>" or "@linux <check>": on that system only.)
+# ("@macos <check>", "@linux <check>", "@windows <check>": on that system only.)
 known_checks() {
     awk -F'|' -v s="$1" -v here="@$SYSTEM " '
         $1 != s || $2 ~ /^\(sample/ { next }
         $2 ~ /^@/ { if (index($2, here) == 1) print substr($2, length(here) + 1); next }
         { print $2 }' "$KNOWN" | sort -u
 }
-case "$(uname)" in Darwin) SYSTEM=macos ;; *) SYSTEM=linux ;; esac
+case "$(uname)" in Darwin) SYSTEM=macos ;; MINGW* | MSYS* | CYGWIN*) SYSTEM=windows ;; *) SYSTEM=linux ;; esac
+# run_limited command...: stops it after $TIMEOUT seconds (exit code 142).
+# Git Bash's perl can't time a Windows program it became; its timeout can.
+run_limited() {
+    if [ "$SYSTEM" != windows ]; then perl -e 'alarm shift; exec @ARGV' "$TIMEOUT" "$@"; return; fi
+    local status=0
+    timeout -k 5 "$TIMEOUT" "$@" || status=$?
+    if [ "$status" = 124 ] || [ "$status" = 137 ]; then status=142; fi
+    return "$status"
+}
 TIMEOUT=${ZERO_TEST_TIMEOUT:-120}
 OUT=dotnet/out
 mkdir -p "$OUT"
@@ -157,7 +170,9 @@ judge() {
         return 2
     fi
     input=tests/input/$name.txt; [ -f "$input" ] || input=/dev/null
-    out=$(perl -e 'alarm shift; exec @ARGV' "$TIMEOUT" dotnet "$BIN/$name/Release/net11.0/$name.dll" < "$input" 2>&1) || status=$?
+    out=$(run_limited dotnet "$BIN/$name/Release/net11.0/$name.dll" < "$input" 2>&1) || status=$?
+    # .NET's own Console ends lines with "\r\n" on Windows.
+    [ "$SYSTEM" != windows ] || out=${out//$'\r'/}
     echo "$out" > "$OUT/$name.out.txt"
     expected=tests/expected/$name.txt
     known=$(known_checks "$name")

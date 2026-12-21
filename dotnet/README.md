@@ -71,7 +71,8 @@ opt into running continuations on their own thread at startup.
 | `throw` jumps back to `Catch.Run` | `Catch.Run`'s mark is a try/catch (`ZeroCompat/Shims.cs`) |
 | Fibers of a thread share its thread-local state | That state travels from thread to thread with the turn |
 | zerocore's internals (`ObjectAllocator`, exit hooks) | Stand-ins in `ZeroCompat/Shims.cs` |
-| glibc's functions, linked in | Linux: glibc itself. macOS: `native/` (glibc's names over macOS's) |
+| glibc's functions, linked in | Linux: glibc itself. macOS: `native/` (glibc's names over macOS's). Windows: `native/` too, `win/runtime.c` as `zerocompat.dll` |
+| Thread-local keys whose destructors free a thread's scratch arena | The same on Linux and macOS. Windows runs none for .NET's threads: there a finalizer does, after the thread has ended (`ZeroCompat/Shims.cs`) |
 
 Changes inside `lib/` for .NET are behind `#if ZERO_DOTNET`.
 
@@ -79,8 +80,9 @@ Changes inside `lib/` for .NET are behind `#if ZERO_DOTNET`.
 
 `known-differences.txt` names every check of the samples that fails on .NET, with the reason,
 and the samples that don't run there at all. `dotnet/test.sh` fails when a sample does anything
-else: a check that isn't listed fails, or a listed one passes. CI runs it on Linux (the `dotnet`
-job of `.github/workflows/test.yml`), with a stress run of the samples that wait and do input
+else: a check that isn't listed fails, or a listed one passes. CI runs it on Windows x64 and arm64
+(the `dotnet-windows` job of `.github/workflows/test.yml`; `./build.sh --dotnet-compat` makes the
+`zerocompat.dll` it needs) and on Linux (the `dotnet` job), there with a stress run of the samples that wait and do input
 and output, and the TLS cases. In short:
 
 - **Objects are the garbage collector's.** `Arena.AllocateObjectsHere` has no effect, so nothing
@@ -189,8 +191,6 @@ program with `Net` that uses the F# library and a C# zero library.
 
 ## Not yet
 
-- Windows (the functions `win/runtime.c` gives a zero-mode program would have to be a library
-  for .NET to load).
 - C# libraries, and C# projects that reference zero libraries, with `lib/`'s own types
   (SDK: ZERO016): there a C# program has `lib/` compiled in, so a library's `lib/` types would be
   other types. With `ZeroDotnetTypes=Net` they work.

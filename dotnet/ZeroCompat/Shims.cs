@@ -370,6 +370,37 @@ namespace System.Runtime
         static readonly nuint[] s_keys = new nuint[MaxKeys];
         static int s_keyCount;
 
+        // Windows calls a key's destructor for no thread .NET makes: its
+        // thread-local slots have none, and win/runtime.c's keys run theirs
+        // only on threads its own pthread_create made. So there the values
+        // are in an object of the thread's: once the thread has ended, the
+        // collector finds it unused, and its finalizer calls the destructors.
+        // (Not when the program ends, as no system does.)
+        sealed class KeyValues
+        {
+            internal readonly nint[] Values = new nint[MaxKeys];
+
+            ~KeyValues()
+            {
+                for (int i = 0; i < Values.Length; i++)
+                {
+                    nint value = Values[i];
+                    Values[i] = 0;
+                    unsafe
+                    {
+                        // SAFETY: the key's own destructor, given its value
+                        // once; the thread it belonged to has ended.
+                        if (value != 0 && s_destructors[i] != 0)
+                            ((delegate* unmanaged<void*, void>)s_destructors[i])((void*)value);
+                    }
+                }
+            }
+        }
+        static readonly nint[] s_destructors = new nint[MaxKeys];
+        // Each thread's own: Fibers.cs moves the values, not this object
+        // (sdk/ZeroCSharp.ThreadStatics leaves it out).
+        [ThreadStatic] static KeyValues? t_keyValues;
+
         internal static int KeyCount => System.Threading.Volatile.Read(ref s_keyCount);
         internal static nuint Key(int index) => s_keys[index];
 
@@ -378,6 +409,18 @@ namespace System.Runtime
             unsafe
             {
                 // SAFETY: the caller's arguments, passed on; key is written on success.
+                if (OperatingSystem.IsWindows())
+                {
+                    lock (s_keys)
+                    {
+                        if (s_keyCount == MaxKeys)
+                            Environment.FailFast("ZeroCompat: more pthread keys than Platform.MaxKeys");
+                        s_destructors[s_keyCount] = (nint)destructor;
+                        s_keys[s_keyCount] = *key = (nuint)s_keyCount;
+                        System.Threading.Volatile.Write(ref s_keyCount, s_keyCount + 1);
+                    }
+                    return 0;
+                }
                 int result = KeyCreate(key, destructor);
                 if (result == 0)
                 {
@@ -394,9 +437,35 @@ namespace System.Runtime
         }
 
         [DllImport("libc", EntryPoint = "pthread_key_create")] static unsafe extern int KeyCreate(nuint* key, void* destructor);
-        [DllImport("libc")] internal static unsafe extern void* pthread_getspecific(nuint key);
+        [DllImport("libc", EntryPoint = "pthread_getspecific")] static unsafe extern void* KeyGet(nuint key);
+        [DllImport("libc", EntryPoint = "pthread_setspecific")] static unsafe extern int KeySet(nuint key, void* value);
         [DllImport("libc")] internal static unsafe extern nint write(int fd, void* buffer, nuint count);
-        [DllImport("libc")] internal static unsafe extern int pthread_setspecific(nuint key, void* value);
+
+        internal static unsafe void* pthread_getspecific(nuint key)
+        {
+            unsafe
+            {
+                // SAFETY: a key pthread_key_create made.
+                if (OperatingSystem.IsWindows())
+                    return t_keyValues is { } values ? (void*)values.Values[(int)key] : null;
+                return KeyGet(key);
+            }
+        }
+
+        internal static unsafe int pthread_setspecific(nuint key, void* value)
+        {
+            unsafe
+            {
+                // SAFETY: a key pthread_key_create made.
+                if (OperatingSystem.IsWindows())
+                {
+                    if (value != null || t_keyValues != null)
+                        (t_keyValues ??= new KeyValues()).Values[(int)key] = (nint)value;
+                    return 0;
+                }
+                return KeySet(key, value);
+            }
+        }
     }
 }
 
@@ -418,8 +487,24 @@ namespace System.Runtime.Intrinsics.Mos
 // - macOS has other names and layouts for some of glibc's functions: there
 //   they go to libzerocompat (dotnet/native: mac/runtime.c, as a zero-mode
 //   macOS program links), which passes the rest on to the system's library.
+// - Windows has few of them: they go to zerocompat.dll (dotnet/native:
+//   win/runtime.c, as a zero-mode Windows program links), which passes the
+//   C library's own functions on to Windows'.
 public static class NativeResolver
 {
+    [DllImport("kernel32.dll", ExactSpelling = true)] static safe extern int SetConsoleOutputCP(uint codePage);
+
+    /// <summary>
+    /// For programs' startup (ZeroStartup), before .NET's Console asks for
+    /// the code page: Out writes UTF-8, which a Windows console shows in the
+    /// OEM code page unless told, as win/start.c tells it before Main.
+    /// </summary>
+    public static void UseUtf8Console()
+    {
+        if (OperatingSystem.IsWindows())
+            SetConsoleOutputCP(65001);
+    }
+
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Register() => Register(typeof(NativeResolver).Assembly);
 
@@ -473,8 +558,29 @@ public static class NativeResolver
             }
             if (OperatingSystem.IsLinux())
                 return NativeLibrary.Load(name == "libm.so.6" ? "libm.so.6" : "libc.so.6");
-            throw new PlatformNotSupportedException("Zero C# programs run on .NET on macOS and Linux for now.");
+            if (OperatingSystem.IsWindows())
+                return LoadForWindows(assembly);
+            throw new PlatformNotSupportedException("Zero C# programs run on .NET on macOS, Linux and Windows.");
         });
+    }
+
+    // Next to the program when it was built for one architecture, in
+    // runtimes/ (NuGet's layout) when it runs on either, or a package's
+    // native asset, as on macOS.
+    static nint LoadForWindows(System.Reflection.Assembly assembly)
+    {
+        string? architecture = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "win-x64",
+            Architecture.Arm64 => "win-arm64",
+            _ => null,
+        };
+        if (architecture == null)
+            throw new PlatformNotSupportedException("Zero C# programs run on .NET on Windows as x64 or arm64 processes only.");
+        if (NativeLibrary.TryLoad(AppContext.BaseDirectory + "zerocompat.dll", out nint local)
+            || NativeLibrary.TryLoad(AppContext.BaseDirectory + "runtimes\\" + architecture + "\\native\\zerocompat.dll", out local))
+            return local;
+        return NativeLibrary.Load("zerocompat", assembly, null);
     }
 }
 
