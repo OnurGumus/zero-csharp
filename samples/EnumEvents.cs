@@ -66,8 +66,77 @@ public static class Program
         }
     }
 
+    public enum Suit : byte { Clubs = 1, Hearts }
+    public record Card(Suit Suit, int Rank);
+
+    static string Name<T>(T value) where T : struct, Enum => value.ToString();
+    static T Join<T>(T a, T b) where T : Delegate => (T)Delegate.Combine(a, b)!;
+
+    // One enum for each way to make text. Sharing one would hide a way
+    // that registers no names.
+    public enum Hole { Value = 1 }
+    public enum Sum { Value = 1 }
+    public enum Box { Value = 1 }
+    public enum Format { Value = 1 }
+    public enum Maybe { Value = 1 }
+    public enum Generic { Value = 1 }
+    public enum Pair { Value = 1 }
+    public enum Printed { Value = 1 }
+    public enum Boxed { Value = 1 }
+    public enum Nested { Value = 1 }
+    public enum Item { Value = 1 }
+    public enum Side { Left = 1 }
+    public record struct Move(Side? Side);
+    public delegate void Note(string text);
+
+    static string Show<T>(T value) => "" + value;
+    static string Outer<T>(T value) => Show((value, 1));
+    class Holder<T>(T value) { public override string ToString() => $"<{value}>"; }
+
+    static bool Text()
+    {
+        Maybe? some = Maybe.Value, none = null;
+        object box = Box.Value;
+        string hole = $"{Hole.Value}{Hole.Value,6}{(Hole)7:D}";
+        return hole == "Value Value7" && "+" + Sum.Value == "+Value" &&
+            box.ToString() == "Value" && string.Format("{0}", Format.Value) == "Value" &&
+            some?.ToString() == "Value" && some.ToString() == "Value" &&
+            none?.ToString() == null && Name(Generic.Value) == "Value" &&
+            Show(Boxed.Value) == "Value" && Outer(Nested.Value) == "(Value, 1)" &&
+            new Holder<Item>(Item.Value).ToString() == "<Value>" &&
+            new Move(Side.Left).ToString() == "Move { Side = Left }" &&
+            (Pair.Value, 2).ToString() == "(Value, 2)" &&
+            new Card(Suit.Hearts, 3).ToString() == "Card { Suit = Hearts, Rank = 3 }";
+    }
+
+    static bool Fails<T>(string text, string message, bool overflow = false) where T : struct, Enum
+    {
+        var error = Catch.Run(() => Enum.Parse<T>(text));
+        return !Enum.TryParse(text, out T _) && error != null &&
+            error is OverflowException == overflow && error.Message == message;
+    }
+
+    static bool ParseErrors() =>
+        Fails<Suit>("256", "Value was either too large or too small for an unsigned byte.", true) &&
+        Fails<Suit>(" -1 ", "Value was either too large or too small for an unsigned byte.", true) &&
+        Fails<Access>("99999999999999999999", "Value was either too large or too small for an Int16.", true) &&
+        Fails<Suit>("Spades", "Requested value 'Spades' was not found.") &&
+        Fails<Suit>("1,2", "Requested value '1,2' was not found.") &&
+        Fails<Suit>(" ", "Must specify valid information for parsing in the string. (Parameter 'value')");
+
+    static bool GenericCombine()
+    {
+        string log = "";
+        Join<Note>(s => log += s, s => log += "-" + s)("a");
+        return log == "a-a";
+    }
+
     public static int Main()
     {
+        if (!Text()) return 9;
+        if (!ParseErrors()) return 10;
+        if (!GenericCombine()) return 11;
+        Console.WriteLine($"{Printed.Value}");
         var mask = Enum.Parse<Access>("read, Write", true);
         if (!mask.HasFlag(Access.Read) || mask.ToString() != "Read, Write" ||
             mask.ToString("X") != "0003" || Enum.IsDefined(mask)) return 1;

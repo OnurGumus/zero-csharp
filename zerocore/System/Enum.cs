@@ -4,7 +4,7 @@ using Internal.Runtime;
 
 namespace System;
 
-public abstract unsafe partial class Enum
+public abstract unsafe partial class Enum : ISpanFormattable
 {
     // The SDK supplies the enum tables used by the program. The indirect
     // call keeps name and flags formatting out of numeric-only programs.
@@ -103,6 +103,18 @@ public abstract unsafe partial class Enum
         throw new FormatException("Invalid enum format.");
     }
 
+    string IFormattable.ToString(string? format, IFormatProvider? provider) => ToString(format);
+    bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format,
+        IFormatProvider? provider)
+    {
+        string text = format.IsEmpty ? ToString() : ToString(new string(format));
+        charsWritten = 0;
+        if (text.Length > destination.Length) return false;
+        for (int i = 0; i < text.Length; i++) destination[i] = text[i];
+        charsWritten = text.Length;
+        return true;
+    }
+
     public static string[] GetNames<TEnum>() where TEnum : struct, Enum =>
         new ReadOnlySpan<string>(Table<TEnum>().Names).ToArray();
     public static TEnum[] GetValues<TEnum>() where TEnum : struct, Enum
@@ -145,7 +157,24 @@ public abstract unsafe partial class Enum
     public static TEnum Parse<TEnum>(ReadOnlySpan<char> value, bool ignoreCase = false) where TEnum : struct, Enum
     {
         if (TryParse(value, ignoreCase, out TEnum result)) return result;
-        throw new ArgumentException("Requested value was not found.", nameof(value));
+        while (!value.IsEmpty && char.IsWhiteSpace(value[0])) value = value.Slice(1);
+        while (!value.IsEmpty && char.IsWhiteSpace(value[value.Length - 1])) value = value.Slice(0, value.Length - 1);
+        if (value.IsEmpty)
+            throw new ArgumentException("Must specify valid information for parsing in the string.", nameof(value));
+        // Only an out-of-range number gets here with digits alone.
+        ReadOnlySpan<char> digits = value[0] is '-' or '+' ? value.Slice(1) : value;
+        int i = 0;
+        while (i < digits.Length && char.IsAsciiDigit(digits[i])) i++;
+        if (i == 0 || i < digits.Length)
+            throw new ArgumentException("Requested value '" + new string(value) + "' was not found.");
+        bool signed = EnumValue.IsSigned<TEnum>();
+        throw new OverflowException("Value was either too large or too small for " + (Unsafe.SizeOf<TEnum>() switch
+        {
+            1 => signed ? "a signed byte." : "an unsigned byte.",
+            2 => signed ? "an Int16." : "a UInt16.",
+            4 => signed ? "an Int32." : "a UInt32.",
+            _ => signed ? "an Int64." : "a UInt64."
+        }));
     }
 
     public static bool TryParse<TEnum>(string? value, out TEnum result) where TEnum : struct, Enum =>

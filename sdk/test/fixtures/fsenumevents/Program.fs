@@ -54,6 +54,16 @@ let editText () =
     once.Invoke(&text, &suffix)
     text = "aaaab"
 
+type Boxed =
+    | Value = 1
+
+type Formatted =
+    | Value = 1
+
+let texts () =
+    let box = box Boxed.Value
+    box.ToString() = "Value" && String.Format("{0}", Formatted.Value) = "Value"
+
 [<EntryPoint>]
 let main _ =
     let mask = Enum.Parse<Access>("read, Write", true)
@@ -87,6 +97,8 @@ let main _ =
         if calls <> 46450 then 10
         elif not (byReference ()) then 11
         elif not (editText ()) then 12
+        elif not (texts ()) then 13
         else
+            Console.WriteLine(string Boxed.Value)
             Console.WriteLine("PASS enums and events")
             0

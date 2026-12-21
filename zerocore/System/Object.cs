@@ -411,7 +411,7 @@ namespace System
     {
     }
 
-    // With no names to look up, an enum prints its number.
+    // With no names registered (Enum.cs), an enum prints its number.
     public abstract unsafe partial class Enum : ValueType
     {
         public override string ToString() => s_format == null ? DecimalText() : s_format(this);

@@ -409,6 +409,7 @@ build and some warn; each message names what to change. The page that explains e
 | ZERO035 | possible temporary escape or use after disposal | [Checked temporary scopes](#checked-temporary-scopes) |
 | ZERO036 | unable to verify a temporary scope | [Checked temporary scopes](#checked-temporary-scopes) |
 | ZERO037 | an F# request loop can retain continuations | [Checked temporary scopes](#checked-temporary-scopes) |
+| ZERO038 | a private or file-local enum or delegate the build can't name: the enum prints its number, and combining two handlers throws | make the type `internal` |
 
 A few numbers name more than one message: ZERO019 is also a `volatile` field on a target where
 it doesn't work yet, and ZERO022 also comes from naming a crash trace without the files it needs.

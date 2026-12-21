@@ -199,7 +199,7 @@ Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
 7 Bob 5 0
 ```
 
-(`Status` is printed as its number: zero mode's enums print that, where .NET's print the name.) The
+(The cast prints `Status` as its number. Without it, the name is printed, as on .NET.) The
 names must match exactly, namespace included: `<order>` without `urn:shop` is
 another element. `CanDeserialize` says whether an `XmlReader` is on the start of the root.
 `Deserialize` reads from a `TextReader`, a `Stream` or an `XmlReader`, and leaves an `XmlReader` on

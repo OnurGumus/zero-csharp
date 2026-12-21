@@ -58,7 +58,6 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
         {
             var body = method.Body.Instructions;
-            bool formats = body.Any(i => i.Operand is MethodReference { Name: "ToString" });
             bool combines = body.Any(i => i.Operand is MethodReference call && Multicast(call));
             if (combines)
             {
@@ -70,8 +69,9 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
                 if (op.Operand is GenericInstanceMethod generic && generic.DeclaringType.FullName == EnumType)
                     foreach (var argument in generic.GenericArguments) Consider(argument, true);
                 // 'string value' boxes, checks for null and then calls
-                // Object.ToString. Direct calls use constrained. instead.
-                if (formats && op.Operand is TypeReference receiver &&
+                // Object.ToString. Other code can format the box later.
+                // Direct calls use constrained. instead.
+                if (op.Operand is TypeReference receiver &&
                     (op.OpCode.Code == Code.Box || (op.OpCode.Code == Code.Constrained &&
                         op.Next?.Operand is MethodReference { Name: "ToString" })))
                     Consider(receiver, true);

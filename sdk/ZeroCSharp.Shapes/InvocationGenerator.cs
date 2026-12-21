@@ -1,7 +1,10 @@
 // The trimmed core has no runtime reflection or multicast thunks. Generate
 // the tables and call sites for closed types actually used by C# code.
+// An enum without a table prints its number, so a place this misses is a
+// silent difference from .NET.
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -13,28 +16,46 @@ namespace ZeroCSharp.Shapes;
 [Generator(LanguageNames.CSharp)]
 public sealed class InvocationGenerator : IIncrementalGenerator
 {
+    static readonly DiagnosticDescriptor Hidden = new(
+        "ZERO038", "Type can't be registered",
+        "'{0}' is private or file-local, so the generated table can't name it: {1}. Make it internal.",
+        "ZeroCSharp", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    // A type to register, or one that can't be, with the place that needs it.
+    readonly struct Use(INamedTypeSymbol type, Location? hidden)
+    {
+        internal readonly INamedTypeSymbol Type = type;
+        internal readonly Location? Hidden = hidden;
+    }
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        // Look at every place that can turn an enum into text, whatever the
+        // spelling. Generated code has no say in it, so names must not depend
+        // on whether another file happens to call ToString.
         var uses = context.SyntaxProvider.CreateSyntaxProvider(
-            static (n, _) => n is EventFieldDeclarationSyntax ||
-                n is AssignmentExpressionSyntax a && (a.IsKind(SyntaxKind.AddAssignmentExpression) ||
-                    a.IsKind(SyntaxKind.SubtractAssignmentExpression)) ||
-                n is BinaryExpressionSyntax b && (b.IsKind(SyntaxKind.AddExpression) ||
-                    b.IsKind(SyntaxKind.SubtractExpression)) ||
-                n is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax m } &&
-                    (m.Expression.ToString() is "Enum" or "System.Enum" or "Delegate" or "System.Delegate" ||
-                     m.Name.Identifier.ValueText == "ToString"),
+            static (n, _) => n is EventFieldDeclarationSyntax or AssignmentExpressionSyntax or
+                BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression or (int)SyntaxKind.SubtractExpression } or
+                InvocationExpressionSyntax or InterpolationSyntax or ArgumentSyntax or CastExpressionSyntax or
+                EqualsValueClauseSyntax or ReturnStatementSyntax or ArrowExpressionClauseSyntax or
+                InitializerExpressionSyntax or ExpressionElementSyntax or RecordDeclarationSyntax or
+                BaseObjectCreationExpressionSyntax,
             static (c, _) => Targets(c)).Where(static a => a.Length > 0);
         context.RegisterSourceOutput(uses.Collect(), static (spc, lists) =>
         {
             var classes = new StringBuilder();
             var init = new StringBuilder();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var type in lists.SelectMany(a => a))
+            foreach (var use in lists.SelectMany(a => a))
             {
+                var type = use.Type;
                 string name = Display(type);
                 if (!seen.Add(name)) continue;
-                if (type.TypeKind == TypeKind.Enum) EnumTable(init, type, name);
+                if (use.Hidden != null)
+                    spc.ReportDiagnostic(Diagnostic.Create(Hidden, use.Hidden, type.ToDisplayString(),
+                        type.TypeKind == TypeKind.Enum ? "its values print as numbers, and Enum.Parse and GetNames fail"
+                            : "combining two handlers fails"));
+                else if (type.TypeKind == TypeKind.Enum) EnumTable(init, type, name);
                 else Invoker(classes, init, type, name, "Calls" + seen.Count);
             }
             if (init.Length == 0) return;
@@ -51,20 +72,54 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         type is INamedTypeSymbol named && !named.IsUnboundGenericType && named.TypeArguments.All(Closed) &&
         (named.ContainingType == null || Closed(named.ContainingType));
 
-    static INamedTypeSymbol[] Targets(GeneratorSyntaxContext context)
+    static bool FromLibrary(SyntaxTree tree) =>
+        tree.FilePath.StartsWith("zerocore/", StringComparison.Ordinal) ||
+        tree.FilePath.StartsWith("lib/", StringComparison.Ordinal);
+
+    static bool FromProgram(ISymbol symbol) =>
+        symbol.DeclaringSyntaxReferences.Any(r => !FromLibrary(r.SyntaxTree));
+
+    static Use[] Targets(GeneratorSyntaxContext context)
     {
         var model = context.SemanticModel;
         // Skip the real BCL and the library trees passed to zero-generate.
         if (model.Compilation.GetSpecialType(SpecialType.System_Enum).GetMembers("RegisterNames").Length == 0 ||
-            context.Node.SyntaxTree.FilePath.StartsWith("zerocore/", StringComparison.Ordinal) ||
-            context.Node.SyntaxTree.FilePath.StartsWith("lib/", StringComparison.Ordinal))
-            return Array.Empty<INamedTypeSymbol>();
-        var targets = new List<INamedTypeSymbol>();
-        void Add(ITypeSymbol? type, TypeKind kind)
+            FromLibrary(context.Node.SyntaxTree))
+            return Array.Empty<Use>();
+        var targets = new List<Use>();
+        void Add(ITypeSymbol? type, TypeKind kind, bool certain = true)
         {
-            if (type is INamedTypeSymbol t && t.TypeKind == kind && Closed(t) &&
-                model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly))
-                targets.Add(t);
+            var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+            foreach (var t in found)
+                if (t.TypeKind != kind || !Closed(t)) continue;
+                else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && !FileLocal(t))
+                    targets.Add(new Use(t, null));
+                else if (certain)
+                    targets.Add(new Use(t, context.Node.GetLocation()));
+        }
+        void Text(ExpressionSyntax? e, bool certain = true)
+        {
+            if (e != null) Add(model.GetTypeInfo(e).Type, TypeKind.Enum, certain);
+        }
+        // As an object, a value can be formatted anywhere.
+        void Boxed(ExpressionSyntax? e, bool certain = false)
+        {
+            if (e == null) return;
+            var info = model.GetTypeInfo(e);
+            if (info.Type is { IsValueType: true } && info.ConvertedType is { IsReferenceType: true })
+                Add(info.Type, TypeKind.Enum, certain);
+        }
+        // Generic code of the program's own can format or combine its T.
+        void Generic(ISymbol code, ImmutableArray<ITypeSymbol> arguments)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                if (!NeedsTable(arguments[i]) || !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
+                    continue;
+                Add(arguments[i], TypeKind.Enum, certain: false);
+                Add(arguments[i], TypeKind.Delegate, certain: false);
+            }
         }
         switch (context.Node)
         {
@@ -72,26 +127,177 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 Add(model.GetTypeInfo(e.Declaration.Type).Type, TypeKind.Delegate);
                 break;
             case AssignmentExpressionSyntax a:
-                Add(model.GetTypeInfo(a.Left).Type, TypeKind.Delegate);
+                if (a.IsKind(SyntaxKind.AddAssignmentExpression) || a.IsKind(SyntaxKind.SubtractAssignmentExpression))
+                    Add(model.GetTypeInfo(a.Left).Type, TypeKind.Delegate);
+                Boxed(a.Right);
                 break;
             case BinaryExpressionSyntax b:
                 Add(model.GetTypeInfo(b).Type, TypeKind.Delegate);
+                Boxed(b.Left, certain: true);
+                Boxed(b.Right, certain: true);
                 break;
-            case InvocationExpressionSyntax call when call.Expression is MemberAccessExpressionSyntax m:
-                if (m.Name.Identifier.ValueText == "ToString")
-                    Add(model.GetTypeInfo(m.Expression).Type, TypeKind.Enum);
-                else if (model.GetSymbolInfo(call).Symbol is IMethodSymbol method)
+            case InterpolationSyntax hole:
+                Text(hole.Expression);
+                break;
+            case ArgumentSyntax argument:
+                Boxed(argument.Expression, certain: Prints(model, argument));
+                break;
+            case CastExpressionSyntax cast:
+                if (model.GetTypeInfo(cast).Type is { IsReferenceType: true }) Text(cast.Expression, certain: false);
+                break;
+            case EqualsValueClauseSyntax value:
+                Boxed(value.Value);
+                break;
+            case ReturnStatementSyntax result:
+                Boxed(result.Expression);
+                break;
+            case ArrowExpressionClauseSyntax arrow:
+                Boxed(arrow.Expression);
+                break;
+            case ExpressionElementSyntax element:
+                Boxed(element.Expression);
+                break;
+            case InitializerExpressionSyntax items:
+                foreach (var item in items.Expressions) Boxed(item);
+                break;
+            // The compiler's own ToString is virtual in a class, so any use of
+            // the record can reach it. A record struct counts where it's printed.
+            case RecordDeclarationSyntax record when
+                model.GetDeclaredSymbol(record) is INamedTypeSymbol { IsValueType: false } type:
+                foreach (var member in PrintedMembers(type)) Add(member, TypeKind.Enum, certain: false);
+                break;
+            case InvocationExpressionSyntax call when model.GetSymbolInfo(call).Symbol is IMethodSymbol method:
+                if (method.Name == "ToString")
+                    Text(call.Expression switch
+                    {
+                        MemberAccessExpressionSyntax m => m.Expression,
+                        MemberBindingExpressionSyntax => call.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>()?.Expression,
+                        _ => null
+                    });
+                if (method.ContainingType.SpecialType == SpecialType.System_Enum)
+                    foreach (var arg in method.TypeArguments) Add(arg, TypeKind.Enum);
+                else if (method.ContainingType.SpecialType == SpecialType.System_Delegate)
                 {
-                    if (method.ContainingType.SpecialType == SpecialType.System_Enum)
-                        foreach (var arg in method.TypeArguments) Add(arg, TypeKind.Enum);
-                    if (method.ContainingType.SpecialType == SpecialType.System_Delegate)
-                        foreach (var arg in call.ArgumentList.Arguments)
-                            Add(model.GetTypeInfo(arg.Expression).Type, TypeKind.Delegate);
+                    foreach (var arg in call.ArgumentList.Arguments)
+                        Add(model.GetTypeInfo(arg.Expression).Type, TypeKind.Delegate);
                 }
+                else
+                {
+                    Generic(method, method.TypeArguments);
+                    if (method.IsStatic) Generic(method.ContainingType, method.ContainingType.TypeArguments);
+                }
+                break;
+            case BaseObjectCreationExpressionSyntax made when model.GetTypeInfo(made).Type is INamedTypeSymbol type:
+                Generic(type, type.TypeArguments);
                 break;
         }
         return targets.ToArray();
     }
+
+    // What a record's own ToString prints.
+    static IEnumerable<ITypeSymbol> PrintedMembers(INamedTypeSymbol record) => record.GetMembers()
+        .Where(m => m is { IsStatic: false, DeclaredAccessibility: Accessibility.Public })
+        .Select(m => m switch { IPropertySymbol { IsIndexer: false } p => p.Type, IFieldSymbol f => f.Type, _ => null })
+        .OfType<ITypeSymbol>();
+
+    // The enums and delegates in a value's text: its own type, an enum?'s
+    // value, and the items of a tuple, a pair or a record struct.
+    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen)
+    {
+        if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
+        if (t.TypeKind is TypeKind.Enum or TypeKind.Delegate) found.Add(t);
+        else if (t.IsValueType)
+        {
+            foreach (var argument in t.TypeArguments) Printed(argument, found, seen);
+            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen);
+        }
+    }
+
+    static bool NeedsTable(ITypeSymbol type)
+    {
+        var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        return found.Count > 0;
+    }
+
+    static bool Mentions(ITypeSymbol? type, ITypeSymbol parameter) => type != null &&
+        (SymbolEqualityComparer.Default.Equals(type.WithNullableAnnotation(NullableAnnotation.None), parameter) ||
+         type is INamedTypeSymbol { IsValueType: true } t && t.TypeArguments.Any(a => Mentions(a, parameter)));
+
+    // Whether a generic method or type can turn a value of its type parameter
+    // into text, or combine two, itself or through other generic code. A
+    // method that only passes values on (T Same<T>(T x) => x) needs no names,
+    // and they take several KB of a C64 program.
+    static bool UsesText(Compilation compilation, ISymbol code, int index, HashSet<ISymbol> seen)
+    {
+        if (code is IMethodSymbol { ReducedFrom: { } extension }) code = extension;
+        code = code.OriginalDefinition;
+        if (code is IMethodSymbol printer && Prints(printer)) return true;
+        if (!FromProgram(code)) return false;
+        var parameters = code is IMethodSymbol m ? m.TypeParameters : ((INamedTypeSymbol)code).TypeParameters;
+        if (index >= parameters.Length || !seen.Add(parameters[index])) return false;
+        var parameter = parameters[index];
+        // The compiler's own ToString has no syntax to find.
+        if (code is INamedTypeSymbol { IsRecord: true, IsValueType: false } record &&
+            PrintedMembers(record).Any(t => Mentions(t, parameter)))
+            return true;
+        bool Any(ISymbol inner, ImmutableArray<ITypeSymbol> arguments)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+                if (Mentions(arguments[i], parameter) && UsesText(compilation, inner, i, seen)) return true;
+            return false;
+        }
+        foreach (var reference in code.DeclaringSyntaxReferences)
+        {
+            if (FromLibrary(reference.SyntaxTree)) continue;
+#pragma warning disable RS1030 // the generic code can be in another file
+            var model = compilation.GetSemanticModel(reference.SyntaxTree);
+#pragma warning restore RS1030
+            foreach (var node in reference.GetSyntax().DescendantNodes())
+            {
+                if (node is InterpolationSyntax hole && Mentions(model.GetTypeInfo(hole.Expression).Type, parameter))
+                    return true;
+                if (node is BaseObjectCreationExpressionSyntax made && model.GetTypeInfo(made).Type is INamedTypeSymbol type &&
+                    Any(type, type.TypeArguments)) return true;
+                if (node is InvocationExpressionSyntax call && model.GetSymbolInfo(call).Symbol is IMethodSymbol method)
+                {
+                    var receiver = call.Expression switch
+                    {
+                        MemberAccessExpressionSyntax access => access.Expression,
+                        MemberBindingExpressionSyntax =>
+                            call.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>()?.Expression,
+                        _ => null
+                    };
+                    if (method.Name == "ToString" && receiver != null && Mentions(model.GetTypeInfo(receiver).Type, parameter))
+                        return true;
+                    if (method.ContainingType.SpecialType == SpecialType.System_Enum &&
+                        method.TypeArguments.Any(a => Mentions(a, parameter))) return true;
+                    if (Any(method, method.TypeArguments) ||
+                        method.IsStatic && Any(method.ContainingType, method.ContainingType.TypeArguments)) return true;
+                }
+                // Boxed, or a T converted to Delegate to combine it.
+                if (node is ExpressionSyntax value)
+                {
+                    var info = model.GetTypeInfo(value);
+                    if (info.ConvertedType is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter } &&
+                        Mentions(info.Type, parameter)) return true;
+                    if (node is CastExpressionSyntax cast && info.Type is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter } &&
+                        Mentions(model.GetTypeInfo(cast.Expression).Type, parameter)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static bool FileLocal(INamedTypeSymbol type) =>
+        type.IsFileLocal || (type.ContainingType != null && FileLocal(type.ContainingType));
+
+    static bool Prints(IMethodSymbol method) =>
+        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out";
+
+    static bool Prints(SemanticModel model, ArgumentSyntax argument) =>
+        argument.Parent?.Parent is InvocationExpressionSyntax call &&
+        model.GetSymbolInfo(call).Symbol is IMethodSymbol method && Prints(method);
 
     static void EnumTable(StringBuilder init, INamedTypeSymbol type, string name)
     {
