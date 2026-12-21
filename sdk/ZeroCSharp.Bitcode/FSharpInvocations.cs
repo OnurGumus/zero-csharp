@@ -15,7 +15,13 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
     static bool Multicast(MethodReference call) =>
         call.DeclaringType.FullName == DelegateType && call.Name is "Combine" or "Remove" or "RemoveAll";
 
-    static bool Indirect(TypeReference t) => t.IsByReference || t.IsPointer || t.IsFunctionPointer;
+    static bool Supported(TypeReference type, bool parameter) => type switch
+    {
+        IModifierType modifier => Supported(modifier.ElementType, parameter),
+        ByReferenceType reference => parameter && Supported(reference.ElementType, false),
+        PointerType or FunctionPointerType => false,
+        _ => true
+    };
 
     internal static bool Needed(MethodReference call) => Multicast(call) ||
         call.DeclaringType.FullName == EnumType || call.Name == "ToString";
@@ -43,7 +49,8 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
             else
             {
                 var invoke = definition.Methods.Single(m => m.Name == "Invoke");
-                if (Indirect(invoke.ReturnType) || invoke.Parameters.Any(p => Indirect(p.ParameterType))) return;
+                if (!Supported(invoke.ReturnType, false) ||
+                    invoke.Parameters.Any(p => !Supported(p.ParameterType, true))) return;
             }
             types.Add(key, t);
         }
@@ -174,10 +181,22 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         il.Emit(OpCodes.Call, module.ImportReference(parent.Methods.Single(m => m.IsConstructor)));
         il.Emit(OpCodes.Ret);
 
-        TypeReference Closed(TypeReference arg) => module.ImportReference(Reflection.Close(arg, t));
+        // Close the element of T& without losing the managed reference or
+        // the InAttribute modifier that fsc places around an inref<T>.
+        TypeReference Closed(TypeReference arg) => arg switch
+        {
+            ByReferenceType r => new ByReferenceType(Closed(r.ElementType)),
+            RequiredModifierType m => new RequiredModifierType(module.ImportReference(m.ModifierType),
+                Closed(m.ElementType)),
+            OptionalModifierType m => new OptionalModifierType(module.ImportReference(m.ModifierType),
+                Closed(m.ElementType)),
+            _ => module.ImportReference(Reflection.Close(arg, t))
+        };
         var run = new MethodDefinition("Invoke", MethodAttributes.Public, Closed(invoke.ReturnType));
         wrapper.Methods.Add(run);
-        foreach (var p in invoke.Parameters) run.Parameters.Add(new ParameterDefinition(Closed(p.ParameterType)));
+        foreach (var p in invoke.Parameters)
+            run.Parameters.Add(new ParameterDefinition(p.Name,
+                p.Attributes & (ParameterAttributes.In | ParameterAttributes.Out), Closed(p.ParameterType)));
         il = run.Body.GetILProcessor();
         var field = module.ImportReference(parent.Fields.Single(f => f.Name == "Items"));
         var index = new VariableDefinition(module.TypeSystem.Int32);
@@ -192,6 +211,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         il.Emit(OpCodes.Ldloc, index);
         il.Emit(OpCodes.Ldelem_Ref);
         il.Emit(OpCodes.Castclass, t);
+        // ldarg forwards the caller's address unchanged to every handler.
         foreach (var p in run.Parameters) il.Emit(OpCodes.Ldarg, p);
         il.Emit(OpCodes.Callvirt, Reflection.Bind(module, invoke, t));
         il.Emit(OpCodes.Ldloc, index);

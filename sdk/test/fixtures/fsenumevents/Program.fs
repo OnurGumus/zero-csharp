@@ -19,6 +19,41 @@ type Label =
 
 type Change = delegate of int * int -> int
 
+type Update<'T> =
+    delegate of value: byref<'T> * previous: outref<'T> * step: inref<'T> -> int
+
+let byReference () =
+    let add = Update<int>(fun value previous step ->
+        previous <- value
+        value <- value + step
+        -1)
+    let scale = Update<int>(fun value previous step ->
+        previous <- value
+        value <- value * step
+        value + 1)
+    let both = Delegate.Combine(add, scale) :?> Update<int>
+    let mutable value = 4
+    let mutable previous = 0
+    let step = 3
+    let result = both.Invoke(&value, &previous, &step)
+    let separate = result = 22 && value = 21 && previous = 7 && step = 3
+    value <- 3
+    let aliased = both.Invoke(&value, &previous, &value)
+    separate && aliased = 37 && previous = 6 && value = 36 &&
+        Object.ReferenceEquals(Delegate.Remove(both, scale), add)
+
+type Edit = delegate of text: byref<string> * suffix: inref<string> -> unit
+
+let editText () =
+    let append = Edit(fun text suffix -> text <- text + suffix)
+    let twice = Delegate.Combine(append, append) :?> Edit
+    let mutable text = "a"
+    twice.Invoke(&text, &text)
+    let once = Delegate.Remove(twice, append) :?> Edit
+    let suffix = "b"
+    once.Invoke(&text, &suffix)
+    text = "aaaab"
+
 [<EntryPoint>]
 let main _ =
     let mask = Enum.Parse<Access>("read, Write", true)
@@ -50,6 +85,8 @@ let main _ =
     else
         actions.Invoke 2
         if calls <> 46450 then 10
+        elif not (byReference ()) then 11
+        elif not (editText ()) then 12
         else
             Console.WriteLine("PASS enums and events")
             0

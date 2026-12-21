@@ -104,14 +104,32 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             .Append("}, ").Append(flags ? "true" : "false").AppendLine(");");
     }
 
+    static string Modifier(RefKind kind, bool declaration) => kind switch
+    {
+        RefKind.Ref => "ref ",
+        RefKind.Out => "out ",
+        RefKind.In => "in ",
+        RefKind.RefReadOnlyParameter => declaration ? "ref readonly " : "in ",
+        _ => ""
+    };
+
+    static string Parameter(IParameterSymbol p, int index)
+    {
+        string scope = p.ScopedKind != ScopedKind.None && p.RefKind != RefKind.Out ? "scoped " : "";
+        return scope + Modifier(p.RefKind, declaration: true) + Display(p.Type) + " p" + index;
+    }
+
     static void Invoker(StringBuilder classes, StringBuilder init, INamedTypeSymbol type, string name, string id)
     {
         var method = type.DelegateInvokeMethod;
         if (method == null || method.ReturnsByRef || method.ReturnsByRefReadonly ||
-            method.Parameters.Any(p => p.RefKind != RefKind.None || p.Type.TypeKind == TypeKind.Pointer) ||
-            method.ReturnType.TypeKind == TypeKind.Pointer) return;
-        string parameters = string.Join(", ", method.Parameters.Select((p, i) => Display(p.Type) + " p" + i));
-        string args = string.Join(", ", method.Parameters.Select((_, i) => "p" + i));
+            method.Parameters.Any(p => p.Type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer) ||
+            method.ReturnType.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer) return;
+        string parameters = string.Join(", ", method.Parameters.Select(Parameter));
+        // An explicit 'in' keeps the original address, even when it aliases a
+        // writable parameter. The final call also assigns every out parameter.
+        string args = string.Join(", ", method.Parameters.Select((p, i) =>
+            Modifier(p.RefKind, declaration: false) + "p" + i));
         classes.Append("private sealed class ").Append(id).AppendLine(" : global::System.Delegate.Invocation {")
             .Append("internal ").Append(id).AppendLine("(global::System.Delegate[] items) : base(items) {}")
             .Append("internal ").Append(Display(method.ReturnType)).Append(" Invoke(").Append(parameters)

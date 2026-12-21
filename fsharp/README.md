@@ -65,14 +65,18 @@ or `value.ToString()` with a concrete enum. To run two handlers in order,
 use `Delegate.Combine(first, last) :?> Action<int>` and invoke the result.
 `Delegate.Remove` removes the last matching handler or group of handlers.
 The [F# example](../sdk/test/fixtures/fsenumevents/Program.fs) also checks
-flags, unsigned ordering of signed constants, and the result of the last
-handler in a delegate that returns a value.
+flags and unsigned ordering of signed constants.
+
+Handlers can take `byref<'T>`, `outref<'T>` and `inref<'T>` parameters.
+Each handler receives the same storage. A change made through `byref` is
+visible to the next handler, even through an `inref` to the same variable.
+The last handler supplies the return value and the final `outref` value.
 
 The native SDK reads the compiled F# entry assembly and registers enum
 names and typed invokers at module initialization. Keep the concrete
 delegate type visible in the method that combines or removes handlers,
 for example by casting the result. Calls only in a referenced library,
-open generic types and by-reference or pointer signatures are outside
+open generic types, by-reference returns and pointer signatures are outside
 this pass. The C64, Commander X16 and microcontroller builds omit module
 initializers. On .NET the same source uses the runtime's own APIs.
 
