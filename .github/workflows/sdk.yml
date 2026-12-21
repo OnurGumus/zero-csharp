@@ -26,6 +26,7 @@ on:
       - '**'
       - '!scripts/**'
       - 'scripts/llama-model-cs.sh'
+      - 'scripts/doc-programs.py'
       - '!tests/must-not-compile/**'
       - '!test.sh'
       - '!*.md'

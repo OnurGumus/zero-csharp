@@ -46,17 +46,20 @@ Split the method, and **mark each part** with `NoInlining`, so that the compiler
 ```csharp no-sample
 using System.Runtime.CompilerServices;
 
-[MethodImpl(MethodImplOptions.NoInlining)]
-static void LoadLevel() { /* ... */ }
-
-[MethodImpl(MethodImplOptions.NoInlining)]
-static void DrawLevel() { /* ... */ }
-
-public static int Main()
+static class Program
 {
-    LoadLevel();
-    DrawLevel();
-    return 0;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void LoadLevel() { /* ... */ }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void DrawLevel() { /* ... */ }
+
+    public static int Main()
+    {
+        LoadLevel();
+        DrawLevel();
+        return 0;
+    }
 }
 ```
 
