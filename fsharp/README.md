@@ -53,10 +53,10 @@ select unsigned big-endian bytes in both directions. Negative values
 cannot be written unsigned. `TryWriteBytes` leaves a short destination
 unchanged and reports zero bytes written.
 
-Arithmetic allocates digit arrays. Create long-lived integers before
-opening an explicit arena scope. Consume any results allocated inside
-that scope before it closes. The temporary scope checker cannot yet
-verify these operations.
+Arithmetic allocates digit arrays. Use `use round = Temporary.Open()` or
+`use round = Temporary.Open(arena)` for [local calculations](../docs/how-to/memory/temporary-scopes.md#count-the-digits-of-a-large-number).
+Keep the `bigint` results inside the round. A comparison or a digit count
+can leave it. Create long-lived integers before opening the scope.
 
 ## Enums and multicast delegates
 

@@ -256,6 +256,53 @@ For operations the SDK cannot verify, [`OpenObjectScope()`](run-dotnet-code-in-a
 lets you manage the lifetime yourself. On .NET the GC owns the objects
 in both forms of `Temporary.Open`.
 
+## Count the digits of a large number
+
+The factorial of 100 has 158 decimal digits. To count them, multiply the
+integers from 2 through 100 and measure the length of the decimal string.
+Only the count needs to survive the call.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs factorial -->
+```csharp
+static int FactorialDigits(Arena arena, int n)
+{
+    using var round = Temporary.Open(arena);
+    BigInteger product = BigInteger.One;
+    for (int i = 2; i <= n; i++)
+        product *= i;
+    return product.ToString().Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs factorial -->
+```fsharp no-check reason="The temporary_arena SDK test runs both factorial examples"
+let factorialDigits (arena: Arena) (n: int) =
+    use round = Temporary.Open(arena)
+    let mutable product = 1I
+    for i = 2 to n do
+        product <- product * bigint i
+    product.ToString().Length
+```
+
+In C#, import `System.Numerics` for `BigInteger`. F# calls the same type
+`bigint`. Although it is a value type, copying it can share its digit array.
+Returning `product` or saving it in an older array would leave a reference
+to reclaimed storage. The native SDK rejects either with `ZERO035`.
+
+The scope surrounds the whole multiplication loop because each step needs
+the preceding product. Its intermediate arrays and the final string are
+reclaimed together. If you have no arena to reuse, `Temporary.Open()`
+works here too.
+
+You can also use comparisons, powers, shifts, decimal string parsing
+with the default provider, and parameterless `ToString()` and
+`ToByteArray()`. Keep the resulting strings and byte arrays in the scope.
+A custom format provider can run user code, so the checker rejects
+parsing with one. It also rejects calls with output parameters such as
+`TryParse` and `DivRem`.
+
 ## Build a query and keep its length
 
 Suppose a request needs a count in its query string. Build the dictionary,

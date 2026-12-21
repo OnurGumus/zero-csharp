@@ -366,7 +366,8 @@ static partial class TemporaryCheck
                             throw new Refusal(method, read, "ZERO035",
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
-                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i)))
+                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) &&
+                            BigIntegerRead(i, region, targets) == null))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
                 }
@@ -421,7 +422,18 @@ static partial class TemporaryCheck
                 case Code.Stloc_2: case Code.Stloc_3:
                     Assign(Pop());
                     break;
+                case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
+                    if (BigIntegerRead(op, region, targets) is { } read)
+                    {
+                        if (local >= 0 && canReopen && !frame.Locals[local].Written)
+                            readBeforeWrite.TryAdd(local, op);
+                        // Even a lasting input can produce temporary text or bytes.
+                        stack.Add(Fresh().Read(CollectionScalar(((MethodReference)read.Operand).ReturnType)));
+                        Follow(read.Next, frame);
+                        continue;
+                    }
+                    if (local < 0) throw Unknown(method, op, "an argument address");
                     if (DictionaryOutput(op))
                     {
                         Pop(); // key
@@ -468,6 +480,8 @@ static partial class TemporaryCheck
                     var receiver = CollectionConstructor(ctor);
                     if (receiver != TemporaryReceiver.Unknown)
                         init[0] = init[0] with { Receiver = receiver };
+                    else if (BigIntegerConstructor(ctor))
+                        init[0] = init[0].Read();
                     else if (!KnownConstructor(ctor))
                     {
                         if (ctor is not MethodDefinition localCtor || !localCtor.HasBody ||
@@ -490,6 +504,7 @@ static partial class TemporaryCheck
                 case Code.Castclass: case Code.Isinst: break;
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
                 case Code.And: case Code.Or: case Code.Xor:
+                case Code.Shl: case Code.Shr: case Code.Shr_Un:
                 case Code.Rem: case Code.Rem_Un: case Code.Div_Un:
                     var right = Pop();
                     var left = Pop();
@@ -540,6 +555,9 @@ static partial class TemporaryCheck
                     else if (call.HasThis && inputs[0].IsAllocation && call.FullName == "System.Void System.Object::.ctor()" &&
                         call.DeclaringType.Scope.Name is "System.Private.CoreLib" or "System.Runtime")
                         result = default;
+                    else if (BigIntegerOperation(call, op.Previous?.OpCode.Code == Code.Ldnull &&
+                             region.Contains(op.Previous) && !targets.Contains(op)))
+                        result = Fresh().Read(CollectionScalar(call.ReturnType));
                     else if (IsUriRead(call))
                         result = call.ReturnType.MetadataType == MetadataType.String ? Fresh().Read() : default;
                     else if (IsList(call) && call.Name == "get_Count") result = default;

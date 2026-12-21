@@ -16,6 +16,52 @@ let countDistinct (arena: Arena) (input: byte[]) =
     count
 // docs:end
 
+[<NoEscape>]
+// docs:factorial
+let factorialDigits (arena: Arena) (n: int) =
+    use round = Temporary.Open(arena)
+    let mutable product = 1I
+    for i = 2 to n do
+        product <- product * bigint i
+    product.ToString().Length
+// docs:end
+
+let checkNumbers (factor: int) =
+    use round = Temporary.Open()
+    let n = 12345678901234567890123I
+    let m = n * bigint factor + 1I
+    m > n && m.IsEven && int (m % 10I) = 0 &&
+        pown 2I 100 = (1I <<< 100) &&
+        m.ToByteArray().Length > 8 && m.Sign = 1
+
+#if BIGINT_LEAK
+let mutable saved = 0I
+let leak (a: bigint) (b: bigint) =
+    use round = Temporary.Open()
+    saved <- a + b
+#endif
+#if BIGINT_ARRAY
+let leak (output: bigint[]) =
+    use round = Temporary.Open()
+    output.[0] <- 42I
+#endif
+#if BIGINT_RETURN
+let leak (a: bigint) =
+    use round = Temporary.Open()
+    -a
+#endif
+#if BIGINT_TEXT
+let mutable saved = ""
+let leak (n: bigint) =
+    use round = Temporary.Open()
+    let copy = n
+    saved <- copy.ToString()
+#endif
+#if BIGINT_PROVIDER
+let parse (provider: IFormatProvider) =
+    use round = Temporary.Open()
+    bigint.Parse("42", provider) |> ignore
+#endif
 #if ARENA_LEAK
 let mutable saved: int[] = [||]
 let leak (arena: Arena) =
@@ -38,7 +84,7 @@ let suspend (arena: Arena) =
     Fiber.Yield()
 #endif
 
-[<Safety "Both calls returned only numbers and closed their rounds.">]
+[<Safety "The calls returned only scalars and closed their rounds.">]
 let worker () =
     let arena = Arena.Create(4096un)
     let before = arena.Used
@@ -49,8 +95,11 @@ let worker () =
 #else
     let used = arena.PeakUsed > before
 #endif
+    let numbers =
+        factorialDigits arena 100 = 158 && arena.Used = before &&
+        factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3
     arena.Destroy()
-    if restored && used then result else -1
+    if restored && used && numbers then result else -1
 
 [<EntryPoint>]
 let main _ =

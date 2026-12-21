@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Threading.Tasks;
 
 static class Program
@@ -20,7 +21,62 @@ static class Program
     }
     // docs:end
 
-#if ARENA_LEAK
+    [NoEscape]
+    // docs:factorial
+    static int FactorialDigits(Arena arena, int n)
+    {
+        using var round = Temporary.Open(arena);
+        BigInteger product = BigInteger.One;
+        for (int i = 2; i <= n; i++)
+            product *= i;
+        return product.ToString().Length;
+    }
+    // docs:end
+
+    static bool CheckNumbers(int factor)
+    {
+        using var round = Temporary.Open();
+        var n = BigInteger.Parse("12345678901234567890123");
+        var m = n * new BigInteger(factor) + 1;
+        return m > n && m.IsEven && (int)(m % 10) == 0 &&
+            BigInteger.Pow(2, 100) == (BigInteger.One << 100) &&
+            m.ToByteArray().Length > 8 && m.Sign == 1;
+    }
+
+#if BIGINT_LEAK
+    static BigInteger saved;
+    static void Leak(BigInteger a, BigInteger b)
+    {
+        using var round = Temporary.Open();
+        saved = a + b;
+    }
+#elif BIGINT_ARRAY
+    static void Leak(BigInteger[] output)
+    {
+        using var round = Temporary.Open();
+        output[0] = new BigInteger(42);
+    }
+#elif BIGINT_RETURN
+    static BigInteger Leak(BigInteger a)
+    {
+        using var round = Temporary.Open();
+        return -a;
+    }
+#elif BIGINT_TEXT
+    static string saved;
+    static void Leak(BigInteger n)
+    {
+        using var round = Temporary.Open();
+        var copy = n;
+        saved = copy.ToString();
+    }
+#elif BIGINT_PROVIDER
+    static void Parse(IFormatProvider provider)
+    {
+        using var round = Temporary.Open();
+        _ = BigInteger.Parse("42", provider);
+    }
+#elif ARENA_LEAK
     static int[] saved;
     static void Leak(Arena arena)
     {
@@ -56,7 +112,10 @@ static class Program
 #if !ZERO_DOTNET
         if (arena.PeakUsed == before) result = -1;
 #endif
-        // SAFETY: both calls returned only numbers and closed their rounds.
+        if (FactorialDigits(arena, 100) != 158 || arena.Used != before ||
+            FactorialDigits(arena, 20) != 19 || arena.Used != before || !CheckNumbers(3))
+            result = -1;
+        // SAFETY: the calls returned only scalars and closed their rounds.
         unsafe { arena.Destroy(); }
         return result;
     }
