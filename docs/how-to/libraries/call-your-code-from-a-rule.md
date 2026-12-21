@@ -1,6 +1,6 @@
 ---
 title: Give a rule access to your data
-index: 41
+index: 17
 ---
 
 # Give a ZeroScript rule access to your data

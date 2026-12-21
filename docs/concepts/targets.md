@@ -137,7 +137,7 @@ library (glibc). These are the reference builds for the other targets.
 [Your first program](../get-started/install-with-dotnet.html) builds one.
 
 - **Static linking.** For Alpine or a system without a C library,
-  [build a static Linux program](../how-to/platforms/build-for-another-target.html#build-a-static-linux-program).
+  [build a static Linux program](../how-to/platforms/build-a-static-linux-program.html).
   The SDK links musl into the executable. On x64 this leaves crash traces without frames.
 - **Instruction sets come only from the build.** The program doesn't ask the processor what it
   supports, so `Avx2.IsSupported` is `false` unless the project names that instruction set in

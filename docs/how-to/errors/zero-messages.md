@@ -1,6 +1,6 @@
 ---
 title: Look up a ZERO message
-index: 106
+index: 10
 ---
 
 # Look up a ZERO message
@@ -18,7 +18,7 @@ shows how to change that.
 | Code | What is wrong, and what to do | More |
 |---|---|---|
 | ZERO006 (error) | An F# function given to `Arena.Scratch` gets a `ref struct` by reference, so memory that is about to be freed could be stored in it. Pass the struct by value. | [Use scratch memory](../memory/use-scratch-memory.html#the-smallest-example) |
-| ZERO007 (warning) | An F# function calls a member that is marked `unsafe`. Read the rules of that member, then put `[<Safety "why this is right">]` on the function. | [Say why an unsafe call is safe](../fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe) |
+| ZERO007 (warning) | An F# function calls a member that is marked `unsafe`. Read the rules of that member, then put `[<Safety "why this is right">]` on the function. | [Say why an unsafe call is safe](../fsharp/fsharp-safety.html#say-why-an-unsafe-call-is-safe) |
 | ZERO025 (warning) | A method stores something in a static field, and it may be freed while the field still refers to it. Make the value at startup, or inside `ObjectAllocator.Lasting()`. | [One warning from start to finish](check-at-build-time.html#a-static-filled-on-first-use-zero025) |
 | ZERO027 (warning) | An interrupt handler, or a method marked `[NoAlloc]` or `[NoLock]`, makes an object or may wait for a lock. Do that work outside it. | [Check interrupt and signal handlers](check-interrupt-handlers.html) |
 | ZERO028 (warning) | Two threads may use the same arena or collection at once. Give each thread its own, or wait for the thread first. | [Check memory shared by threads](check-memory-shared-by-threads.html) |
@@ -43,26 +43,26 @@ shows how to change that.
 | Code | What is wrong, and what to do | More |
 |---|---|---|
 | ZERO003 | The program has no entry point. Put top-level code in the last file, or an `[<EntryPoint>]` function. | [Write F#](../fsharp/write-fsharp.html) |
-| ZERO005 | A native library can't export this function. It must be public, and take and return only numbers, pointers and structs of them. | [Build a native library](../fsharp/write-fsharp.html#build-a-native-library) |
-| ZERO015 | The F# compiler made code that can't be compiled further. Typical causes are a call of `ToString`, `Equals` or `GetHashCode` on a span, and `stackalloc` inside a `with` or `finally` part. | [What's missing](../fsharp/write-fsharp.html#whats-missing) |
+| ZERO005 | A native library can't export this function. It must be public, and take and return only numbers, pointers and structs of them. | [Build a native library](../fsharp/fsharp-native-code.html#build-a-native-library) |
+| ZERO015 | The F# compiler made code that can't be compiled further. Typical causes are a call of `ToString`, `Equals` or `GetHashCode` on a span, and `stackalloc` inside a `with` or `finally` part. | [What's missing](../fsharp/fsharp-features.html#whats-missing) |
 | ZERO024 (warning) | A table of constants is built when the program starts, not by the compiler. Move it to a file of its own that holds only such tables. (On the .NET target the number is about `[ThreadStatic]` fields, see [below](#numbers-with-two-meanings).) | [In F#](../libraries/build-tables-at-compile-time.html#in-f) |
 | ZERO026 (warning) | A package contains C# source generators, which the F# compiler doesn't run. Add `OutputItemType="Analyzer"` to its `PackageReference`. | [In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project) |
-| ZERO031 (warning) | F# may copy the code of a feature switch into its callers too early. Put `[<NoCompilerInlining>]` on its getter. | [Call a native source](../fsharp/write-fsharp.html#call-a-native-source) |
+| ZERO031 (warning) | F# may copy the code of a feature switch into its callers too early. Put `[<NoCompilerInlining>]` on its getter. | [Call a native source](../fsharp/fsharp-native-code.html#call-a-native-source) |
 
 ## C libraries and native code
 
 | Code | What is wrong, and what to do | More |
 |---|---|---|
 | ZERO008 (warning) | A function that a native library exports uses a type the .NET bindings can't show, such as a struct from another assembly. It is left out of the bindings. | [Call it from .NET](../libraries/build-a-native-library.html#call-it-from.net) |
-| ZERO010 | A C library named in `ZeroLinkLibrary` wasn't found. Install it, add its folder to `ZeroLibraryPath`, or give the path of the file. | [Where a library is found](../platforms/make-a-game-window.html#where-a-library-is-found) |
-| ZERO011 (error or warning) | A `ZeroLinkLibrary` file is outside the project's folder, so it can't be packed with the project. Move it into the folder. | [Linking: ZeroLinkLibrary](../platforms/make-a-game-window.html#linking-zerolinklibrary) |
+| ZERO010 | A C library named in `ZeroLinkLibrary` wasn't found. Install it, add its folder to `ZeroLibraryPath`, or give the path of the file. | [Where a library is found](../platforms/call-c-libraries.html#where-the-build-looks-for-a-library) |
+| ZERO011 (error or warning) | A `ZeroLinkLibrary` file is outside the project's folder, so it can't be packed with the project. Move it into the folder. | [Linking: ZeroLinkLibrary](../platforms/write-bindings.html#linking-zerolinklibrary) |
 | ZERO012 | The body of a `[LibraryImport]` method can't be written. The message gives the reason. | [DllImport and LibraryImport](../platforms/call-c-libraries.html#dllimport-and-libraryimport) |
 | ZERO013 | A `[LibraryImport]` method needs its values converted for C, which zero mode doesn't do. | [DllImport and LibraryImport](../platforms/call-c-libraries.html#dllimport-and-libraryimport) |
 | ZERO021 | A `ZeroNativeSource` names a target that doesn't exist, or a file that doesn't. | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
-| ZERO022 | The compiler for this target can't use the layout of a struct marked `[ExtendedLayout]`. (The number is also used by `ZeroNameTrace`, see [below](#numbers-with-two-meanings).) | [The imports](../platforms/make-a-game-window.html#the-imports) |
+| ZERO022 | The compiler for this target can't use the layout of a struct marked `[ExtendedLayout]`. (The number is also used by `ZeroNameTrace`, see [below](#numbers-with-two-meanings).) | [The imports](../platforms/write-bindings.html#the-imports) |
 | ZERO029 | The `Feature` of a `ZeroNativeSource` isn't the name of a feature switch, so nothing would call that source. | [Write C and assembly](../libraries/write-c-and-assembly.html#how-it-works-a-switch-decided-at-build-time) |
 | ZERO032 | A C function for the C64 or the X16 takes or returns `nint` or `nuint`, which is passed there as a 32-bit integer. Use a typed pointer such as `byte*`, or `int` or `uint`. | [The function's name](../libraries/write-c-and-assembly.html#the-functions-name) |
-| ZERO033 | `Marshal.SizeOf` or `Marshal.OffsetOf` is used on a type for which zero mode can't answer. | [The imports](../platforms/make-a-game-window.html#the-imports) |
+| ZERO033 | `Marshal.SizeOf` or `Marshal.OffsetOf` is used on a type for which zero mode can't answer. | [The imports](../platforms/write-bindings.html#the-imports) |
 
 ## Generated code, tables and reflection
 

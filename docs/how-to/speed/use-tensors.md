@@ -1,6 +1,6 @@
 ---
 title: Work with tensors and matrices
-index: 5
+index: 1
 ---
 
 # Work with tensors and matrices

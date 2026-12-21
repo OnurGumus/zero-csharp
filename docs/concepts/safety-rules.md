@@ -162,7 +162,7 @@ have to think through the whole program.
 
 If one reason covers several `unsafe` blocks, one comment is enough. In F#, a function that can't
 give a reason itself can pass the question on to its callers with `[<RequiresUnsafe>]`
-([Say why an unsafe call is safe](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
+([Say why an unsafe call is safe](../how-to/fsharp/fsharp-safety.html#say-why-an-unsafe-call-is-safe)).
 
 ## Errors from classic unsafe code
 

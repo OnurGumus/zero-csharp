@@ -1,6 +1,6 @@
 ---
 title: Match text with regular expressions
-index: 8
+index: 4
 ---
 
 # Match text with regular expressions

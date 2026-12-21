@@ -104,7 +104,7 @@ if (C64.Reu.Size == 0)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the C64 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the C64 hardware"
 if C64.Reu.Size = 0 then
     Out.Line "This program needs an REU."
 else

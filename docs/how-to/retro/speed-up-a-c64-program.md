@@ -61,7 +61,7 @@ C64.KernalInterrupt = false;
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the C64 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the C64 hardware"
 C64.KernalInterrupt <- false
 ```
 

@@ -1,6 +1,6 @@
 ---
 title: Catch null references and faults
-index: 2
+index: 6
 ---
 
 # Catch null references and faults

@@ -1,6 +1,6 @@
 ---
 title: Choose a collection
-index: 2
+index: 12
 ---
 
 # Choose a collection
@@ -196,7 +196,7 @@ array or an object of a class, isn't unmanaged. There are separate collections f
 | numbers, structs | smallest priority first | `ArenaPriorityQueue<TElement, TPriority>` | `Enqueue`, `TryDequeue` |
 | structs that point to each other | following a pointer | `Ptr<T>` from `arena.New` | [linked lists and trees](link-items-to-each-other.html) |
 | structs that you remove one by one | a handle you got when you added it | `Pool<T>` with `Handle<T>` | [reuses the places of removed items](remove-items-one-by-one.html) |
-| numbers, structs in an order you change | a handle | `ArenaLinkedList<T>` | [`AddFirst`, `AddLast`, `AddAfter`, `AddBefore`, `Remove`, `Find`](remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
+| numbers, structs in an order you change | a handle | `ArenaLinkedList<T>` | [`AddFirst`, `AddLast`, `AddAfter`, `AddBefore`, `Remove`, `Find`](use-a-linked-list.html) |
 
 <a id="queues-stacks-and-priorities"></a>
 <a id="sort-and-iterate"></a>

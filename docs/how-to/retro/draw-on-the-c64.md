@@ -31,7 +31,7 @@ C64.Print(column, 7, 42, C64.White);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the C64 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the C64 hardware"
 C64.Clear C64.Black
 C64.Border C64.Black
 
@@ -269,7 +269,7 @@ C64.Poke(0xD404, 0x11);     // note on
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the C64 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the C64 hardware"
 C64.Poke(0xD418, 15) // full volume
 C64.Poke(0xD405, 8) // voice 1: the note fades out by itself
 C64.Poke(0xD406, 0)

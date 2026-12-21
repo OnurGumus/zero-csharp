@@ -1,6 +1,6 @@
 ---
 title: Format text
-index: 4
+index: 5
 ---
 
 # Format text
@@ -223,7 +223,7 @@ Check("TryFormat that doesn't fit writes nothing",
 `written` tells you how many characters it used. If the text doesn't fit, `TryFormat` returns false
 and writes nothing.
 
-If you mark a method with [`[NoAlloc]`](../memory/check-a-method-never-allocates.html#other-library-calls),
+If you mark a method with [`[NoAlloc]`](../memory/noalloc-library-calls.html#other-library-calls),
 the build checks that it never allocates memory. It can give warning ZERO027 for a call to
 `int.TryFormat`, although the call allocates nothing. The reason is that the check can't follow the
 step that looks up the culture.

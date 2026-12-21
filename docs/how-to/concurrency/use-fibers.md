@@ -1,6 +1,6 @@
 ---
 title: Use fibers
-index: 9
+index: 2
 ---
 
 # Use fibers
@@ -61,7 +61,7 @@ static void Cook((string name, int milliseconds) dish)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let cook (name: string, milliseconds: int) =
     printfn "%s: started" name
     Fiber.Sleep(int64 milliseconds)
@@ -112,7 +112,7 @@ static void Busy(int milliseconds)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let busy (milliseconds: int) =
     let finish = Clock.Monotonic + int64 milliseconds * 1_000_000L
     while Clock.Monotonic < finish do ()
@@ -131,7 +131,7 @@ static void Cook((string name, int milliseconds) dish)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let cook (name: string, milliseconds: int) =
     printfn "%s: started" name
     busy milliseconds
@@ -254,7 +254,7 @@ Fiber.Run();
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 Fiber.WatchdogMilliseconds <- 50
 Fiber.Spawn(200, busy) |> ignore   // never yields for 200 ms
 Fiber.Spawn(10, fun ms -> Fiber.Sleep(int64 ms)) |> ignore

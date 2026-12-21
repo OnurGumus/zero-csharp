@@ -22,7 +22,7 @@ Fiber.Spawn(("tea", 30), Cook, stackSize: 32 * 1024);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 Fiber.Spawn(("tea", 30), cook, stackSize = 32 * 1024) |> ignore
 ```
 

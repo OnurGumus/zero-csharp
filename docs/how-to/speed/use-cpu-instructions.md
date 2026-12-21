@@ -1,6 +1,6 @@
 ---
 title: Use CPU-specific instructions
-index: 2
+index: 4
 ---
 
 # Use CPU-specific instructions

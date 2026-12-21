@@ -47,7 +47,7 @@ CX16.Clear(CX16.Blue);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the X16 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the X16 hardware"
 CX16.Clear CX16.Black
 // 64 by 64 tiles of 8x8 pixels, 4 bits a pixel
 CX16.Tiles.Enable(64, 64, 8, 4) |> ignore

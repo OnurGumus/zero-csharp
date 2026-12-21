@@ -1,6 +1,6 @@
 ---
 title: Let the build check your code
-index: 4
+index: 9
 ---
 
 # Let the build check your code
@@ -194,7 +194,7 @@ longer stores to the field, so the mark can't become outdated without you notici
   is no warning for it. In a Debug build, a check finds this mistake while the program runs
   ([Catch arena mistakes](../memory/catch-arena-mistakes.html)).
 
-[Caches filled on first use](../memory/run-dotnet-code-in-an-arena.html#caches-filled-on-first-use)
+[Caches filled on first use](../memory/fix-objects-that-outlive-a-scope.html#caches-filled-on-first-use)
 has more about such fields.
 
 <a id="the-warnings"></a>
@@ -253,7 +253,7 @@ page:
 [<Safety "nothing made while serving is used after the Reset">]
 ```
 
-[Say why an unsafe call is safe](../fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe) has the
+[Say why an unsafe call is safe](../fsharp/fsharp-safety.html#say-why-an-unsafe-call-is-safe) has the
 details.
 
 ## Checked temporary scopes

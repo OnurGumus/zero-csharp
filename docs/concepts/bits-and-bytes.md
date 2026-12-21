@@ -1,6 +1,6 @@
 ---
 title: Bits and binary formats
-index: 12
+index: 8
 ---
 
 # Bits and binary formats

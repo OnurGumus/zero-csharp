@@ -1,6 +1,6 @@
 ---
 title: Protect shared data
-index: 7
+index: 5
 ---
 
 # Protect shared data
@@ -47,7 +47,7 @@ static async Task AddOne()
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let mutable shared = 0
 
 let addOne () =
@@ -145,7 +145,7 @@ Parallel.For(0, 100000, counter,
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let hits = [| 0 |]
 Parallel.For(0, 100_000, fun _ ->
     Interlocked.Increment(&hits[0]) |> ignore) |> ignore
@@ -209,7 +209,7 @@ threads could read the same `Added` and write to the same place.
 
 F# has a function for it, `lock`, which takes the object and the code to run:
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let gate = obj ()
 let items = ResizeArray<int>()
 Parallel.For(0, 20_000, fun i ->

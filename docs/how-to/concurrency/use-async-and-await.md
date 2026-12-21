@@ -47,7 +47,7 @@ static async Task<string> Load(string name, int milliseconds)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.Threading.Tasks
 
 let load (name: string) (milliseconds: int) =
@@ -128,7 +128,7 @@ Console.WriteLine($"{pages[0]}, {pages[1]}");
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let! (pages: string[]) =
     Task.WhenAll(load "news" 30, load "weather" 10)
 printfn "%s, %s" pages[0] pages[1]
@@ -186,7 +186,7 @@ static async Task Fetch()
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.IO
 open System.Threading.Tasks
 
@@ -249,7 +249,7 @@ Console.WriteLine(answer);     // 42
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let! answer = Task.Run(fun () -> 6 * 7)
 printfn "%d" answer     // 42
 ```
@@ -268,7 +268,7 @@ Console.WriteLine(Load("news", 10).Result);     // news page
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 printfn "%s" (load "news" 10).Result     // news page
 ```
 

@@ -1,6 +1,6 @@
 ---
 title: Check ownership and borrowing
-index: 107
+index: 26
 ---
 
 # Check ownership and borrowing

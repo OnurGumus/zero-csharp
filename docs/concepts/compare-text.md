@@ -1,6 +1,6 @@
 ---
 title: Change case and compare text
-index: 24
+index: 13
 ---
 
 # Change case and compare text

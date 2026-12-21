@@ -38,7 +38,7 @@ Console.WriteLine(total);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 open System
 
 let countDishes () =
@@ -65,7 +65,7 @@ the memory of the old lists back:
 
 At the end, 112,000 bytes are still in use: 1,000 lists, and the 1,000 arrays the lists keep
 their items in. (We measured this on a Mac with SDK 0.27.0, using the
-[allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap).)
+[allocation report](../how-to/memory/find-heap-allocations.html).)
 
 Memory that a program no longer needs but never gives back is called a **leak**. Whether this
 one matters depends on the program:
@@ -311,7 +311,7 @@ unsafe { level.Destroy(); } // SAFETY: nothing uses the arena now.
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 let level = Arena.Create(4096un)
 
 [<Safety "the list is used only inside this function">]
@@ -354,9 +354,9 @@ the others.
 <a id="running-out-of-memory"></a>
 <a id="an-arena-in-a-buffer-of-your-own"></a>
 
-[Work with an arena](arenas.html) covers the rest: how to free only part of an arena, and the
-mistake to avoid when you do. [Limit an arena's memory](arena-size.html) shows how to
-handle running out of memory.
+[Work with an arena](../how-to/memory/work-with-an-arena.html) covers the rest: how to free only part of an arena, and the
+mistake to avoid when you do. [Limit how much memory an arena uses](../how-to/memory/limit-an-arena.html)
+shows how to handle running out of memory.
 
 <a id="ordinary-objects-in-an-arena"></a>
 
@@ -393,7 +393,7 @@ Console.WriteLine(total);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 let batch = Arena.Create(4096un)
 
 [<Safety "only a number leaves the arena block">]
@@ -469,7 +469,7 @@ Here are the questions answered for some common cases:
 | Orders waiting for the cook, until lunch is over | An arena, or an object scope around the whole lunch |
 | One request of a server, with dictionaries and loops | An object scope for each request |
 | A parsed file, or a game level | An arena |
-| Anything on a machine with a few kilobytes, such as a Commodore 64 | An arena [of a fixed size](arena-size.html#an-arena-in-a-buffer-of-your-own) |
+| Anything on a machine with a few kilobytes, such as a Commodore 64 | An arena [of a fixed size](../how-to/memory/put-an-arena-in-a-buffer.html#an-arena-in-a-buffer-of-your-own) |
 
 ### Who checks that nothing is used too late
 
@@ -509,7 +509,7 @@ Memory from an arena isn't counted.
 
 - [Reclaim temporary objects in a loop](../how-to/memory/temporary-scopes.html): start here if
   you have a loop to fix.
-- [Work with an arena](arenas.html): everything about arenas.
+- [Work with an arena](../how-to/memory/work-with-an-arena.html): everything about arenas.
 - [Choose a collection](../how-to/memory/choose-a-collection.html): .NET's collections or the
   arena ones.
 - [Keep a string](../how-to/memory/keep-a-string.html): copy text to a place where it lives long

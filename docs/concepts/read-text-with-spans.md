@@ -1,6 +1,6 @@
 ---
 title: Read text without making strings
-index: 23
+index: 12
 ---
 
 # Read text without making strings
@@ -46,7 +46,7 @@ Console.WriteLine($"{quantity} of {fruit}");
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 open System
 
 let readLine (text: string) =
@@ -111,7 +111,7 @@ Console.WriteLine($"{count} parts, the last is {csv[ranges[count - 1]]}");
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 let places: Range[] = Array.zeroCreate 8
 
 let printFields (text: string) =

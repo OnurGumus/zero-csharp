@@ -45,7 +45,7 @@ while (await timer.WaitForNextTickAsync())
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 use timer = new PeriodicTimer(TimeSpan.FromSeconds(1.0))
 let mutable running = true
 while running do

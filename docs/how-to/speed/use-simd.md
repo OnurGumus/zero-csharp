@@ -1,6 +1,6 @@
 ---
 title: Use SIMD
-index: 1
+index: 3
 ---
 
 # Use SIMD

@@ -1,6 +1,6 @@
 ---
 title: Fit a program into a board's memory
-index: 102
+index: 13
 ---
 
 # Fit a program into a board's memory
@@ -96,7 +96,7 @@ unsafe
 ```
 
 When such an arena is full, `arena.Alloc` returns `null` instead of taking more memory. [An
-arena in a buffer of your own](../../concepts/arena-size.html#an-arena-in-a-buffer-of-your-own)
+arena in a buffer of your own](../memory/put-an-arena-in-a-buffer.html#an-arena-in-a-buffer-of-your-own)
 has more about both.
 
 A static buffer costs the same amount in flash, because static fields are stored there and

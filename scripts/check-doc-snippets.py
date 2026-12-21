@@ -16,6 +16,7 @@ and a page quotes it by putting a marker on the line before a fence:
 
 The region `file` is the whole file without its region markers. Every `csharp` and `fsharp` fence
 needs a marker, except one opened as ```csharp no-sample (a signature or fragment no sample can hold).
+In F#, `no-sample` comes first: ```fsharp no-sample no-check reason="why it isn't type-checked".
 F# sources mark regions with the same `// docs:` comments.
 
 Usage:  scripts/check-doc-snippets.py [--update] [page.md ...]   (every page if none given)

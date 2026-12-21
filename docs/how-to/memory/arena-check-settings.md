@@ -1,6 +1,6 @@
 ---
 title: Choose which arena checks run
-index: 150
+index: 32
 ---
 
 # Choose which arena checks run

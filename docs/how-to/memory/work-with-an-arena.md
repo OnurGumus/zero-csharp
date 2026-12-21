@@ -1,6 +1,6 @@
 ---
 title: Work with an arena
-index: 108
+index: 6
 ---
 
 # Work with an arena
@@ -97,7 +97,7 @@ unsafe { frame.Reset(); } // SAFETY: numbers isn't used after this.
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 [<Safety "numbers isn't used after this">]
 let endFrame () = frame.Reset()
 ```
@@ -123,7 +123,7 @@ unsafe
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 #nowarn "9"
 open Microsoft.FSharp.NativeInterop
 
@@ -166,7 +166,7 @@ using (temp)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 [<Safety "nothing allocated inside the scope is used after it">]
 let sumDraft () =
     use _ = arena.OpenScope()
@@ -235,7 +235,7 @@ unsafe { arena.Restore(mark); } // frees it; numbers still uses it
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 let numbers = ArenaList<int>.Create(arena, 4)   // before the mark
 let mark = arena.Save()
 for i in 0 .. 99 do

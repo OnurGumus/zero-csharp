@@ -1,6 +1,6 @@
 ---
 title: Cancel work and set timeouts
-index: 2
+index: 7
 ---
 
 # Cancel work and set timeouts
@@ -93,7 +93,7 @@ static async Task<string> Load(string name, int milliseconds)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.Threading
 open System.Threading.Tasks
 
@@ -139,7 +139,7 @@ Console.WriteLine(first == page ? page.Result : "gave up");
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let page = load "news" 5000
 let! first = Task.WhenAny(page, Task.Delay(20))
 if obj.ReferenceEquals(first, page) then printfn "%s" page.Result
@@ -193,7 +193,7 @@ Console.WriteLine($"{steps} steps");
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 use stop = new CancellationTokenSource(30)
 let! steps = work stop.Token
 printfn "%d steps" steps

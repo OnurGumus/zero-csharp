@@ -1,6 +1,6 @@
 ---
 title: How a project builds
-index: 9
+index: 10
 ---
 
 # How a project builds

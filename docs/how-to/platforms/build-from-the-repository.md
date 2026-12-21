@@ -1,6 +1,6 @@
 ---
 title: Build from the repository
-index: 12
+index: 17
 ---
 
 # Build from the repository

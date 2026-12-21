@@ -1,6 +1,6 @@
 ---
 title: Connect sensors and displays
-index: 103
+index: 11
 ---
 
 # Connect sensors and displays

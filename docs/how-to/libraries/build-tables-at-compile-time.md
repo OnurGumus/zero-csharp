@@ -1,6 +1,6 @@
 ---
 title: Build tables at compile time
-index: 30
+index: 11
 ---
 
 # Build a table while the program is compiled
@@ -206,7 +206,7 @@ shows how.
 
 ## See also
 
-[An arena in a buffer of your own](../../concepts/arena-size.html#an-arena-in-a-buffer-of-your-own) keeps a
+[An arena in a buffer of your own](../memory/put-an-arena-in-a-buffer.html#an-arena-in-a-buffer-of-your-own) keeps a
 fixed amount of working memory in the program's data, in the same way.
 
 On the C64 and the microcontrollers, a different compiler does this work,

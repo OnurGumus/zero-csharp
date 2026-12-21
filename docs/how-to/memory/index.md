@@ -29,6 +29,16 @@ build. Go on to the others when it doesn't fit.
 | Keep one object that changes all the time, such as the state of a game, without keeping its old versions | [Keep a value that changes for the whole run](keep-a-value-that-changes.html) |
 | Find what still points at an object after its memory was freed | [Fix objects that outlive their scope](fix-objects-that-outlive-a-scope.html) |
 
+## Use an arena yourself
+
+An arena is a piece of memory that you create, fill for as long as you like, and then empty with one call.
+
+| What you want to do | Guide |
+|---|---|
+| Fill an arena, free all of it or only the newest part, and avoid the usual mistake | [Work with an arena](work-with-an-arena.html) |
+| Stop an arena from using more than a fixed amount of memory | [Limit how much memory an arena uses](limit-an-arena.html) |
+| Put an arena in memory that you already have, for example on a very small machine | [Put an arena in your own buffer](put-an-arena-in-a-buffer.html) |
+
 ## Get memory for one calculation
 
 | What you want to do | Guide |
@@ -45,9 +55,12 @@ build. Go on to the others when it doesn't fit.
 | Sort, compare keys, or copy a collection that lives in an arena | [Use the arena collections](use-arena-collections.html) |
 | Build a linked list or a tree out of structs | [Link items to each other](link-items-to-each-other.html) |
 | Keep a line of text after the next one is read | [Keep a string](keep-a-string.html) |
+| Take items out of the middle of a list and keep the others in order | [Use a linked list](use-a-linked-list.html) |
 | Remove single items and use their places again | [Remove items one by one](remove-items-one-by-one.html) |
 | Build a map of towns and roads, and find the shortest way | [Find a route on a changing map](road-map.html) |
 | Filter and add up data without making lists on the way | [Query data without allocating](query-data.html) |
+| Sort, group or join data in such a query | [Sort and group a query](sort-and-group-a-query.html) |
+| Make a query over a lot of data faster | [Speed up a query](speed-up-a-query.html) |
 | Let a method change your struct instead of a copy of it | [Pass structs by reference](pass-structs-by-ref.html) |
 | Give a C library a block of memory, and free it later | [Free memory yourself](free-memory-yourself.html) |
 
@@ -60,7 +73,6 @@ build. Go on to the others when it doesn't fit.
 | One part of the program changes a list that another part still needs | [Check ownership and borrowing](check-ownership.html) |
 | The answers are right, but memory keeps growing | [Find memory leaks](find-memory-leaks.html) |
 | You want a list of the places in the program that make objects | [Find what fills the heap](find-heap-allocations.html) |
-| An arena must not use more than a fixed amount of memory | [Limit how much memory an arena uses](limit-an-arena.html) |
 | A round of your loop must give back everything it takes | [Test memory usage](test-memory-usage.html) |
 | A method must never allocate at all | [Check that a method never allocates or waits](check-a-method-never-allocates.html) |
 | The build warns about a library call in such a method | [Use library calls in a method that never allocates](noalloc-library-calls.html) |

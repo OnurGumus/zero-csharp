@@ -1,6 +1,6 @@
 ---
 title: Pass values between tasks or fibers
-index: 4
+index: 6
 ---
 
 # Pass values between tasks or fibers
@@ -88,7 +88,7 @@ Console.WriteLine($"sum {sum}");
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let channel = Channel.CreateBounded<int>(2)
 let writing = produce channel
 let! sum = consume channel
@@ -297,7 +297,7 @@ Fiber.Run();
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System
 
 let arena = Arena.Create(4096un)

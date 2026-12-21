@@ -1,6 +1,6 @@
 ---
 title: Build for several targets
-index: 1
+index: 2
 ---
 
 # Build for several targets

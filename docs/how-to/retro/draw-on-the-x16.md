@@ -134,7 +134,7 @@ CX16.MouseOff();
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the X16 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the X16 hardware"
 CX16.MouseOn()
 while CX16.ReadKey() = 0 do
     CX16.WaitFrame()

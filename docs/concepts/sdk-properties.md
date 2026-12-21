@@ -1,6 +1,6 @@
 ---
 title: SDK properties
-index: 10
+index: 11
 ---
 
 # SDK properties
@@ -122,7 +122,7 @@ free all at once. All of these properties are `true` or `false`.
 | `ZeroDebugChecks` | Stops the program when it uses an arena or a collection in a wrong way, such as after it was freed ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)). It sets `Arena.DebugChecks` before the first arena is made | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET |
 | `ZeroGuardPages` | Stops the program when it reads arena memory that was freed. It sets `Arena.PageProtection` to `UseAfterFree` before the first arena is made | `true` in Debug for Linux, macOS, Windows and the iOS simulator, but not in a native library |
 | `ZeroLeakReport` | When `Main` returns, lists the arenas, object scopes and `NativeMemory` blocks that weren't freed, if the same place made more than one ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)) | `true` in Debug for arm64 Linux, macOS, the iOS simulator and Android |
-| `ZeroAllocationReport` | When the program ends, lists the places whose objects were never freed, the largest first ([Objects that pile up](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap)) | `false` |
+| `ZeroAllocationReport` | When the program ends, lists the places whose objects were never freed, the largest first ([Objects that pile up](../how-to/memory/find-heap-allocations.html)) | `false` |
 | `StackTraceSupport` | When the program stops on a mistake, prints where it was, as a line of addresses. The build keeps a map next to the program that turns them into method names ([Debug a program](../how-to/errors/debug-a-program.html)). It adds about 1.4 KB on Linux and 600 bytes on macOS | `true` in Debug |
 | `ZeroTraceNames` | `dotnet run` turns those addresses into method names. With `false`, it starts the program directly | `true` |
 

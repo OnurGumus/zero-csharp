@@ -1,6 +1,6 @@
 ---
 title: Run ordinary .NET code in an arena
-index: 100
+index: 3
 ---
 
 # Run ordinary .NET code in an arena

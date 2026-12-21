@@ -1,6 +1,6 @@
 ---
 title: Catch arena mistakes
-index: 9
+index: 24
 ---
 
 # Catch arena mistakes

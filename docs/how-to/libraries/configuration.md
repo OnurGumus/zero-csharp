@@ -1,6 +1,6 @@
 ---
 title: Read settings
-index: 1
+index: 2
 ---
 
 # Read settings from files, variables and arguments

@@ -79,7 +79,7 @@ for (int i = 0; i < 1_000_000; i++)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 for i in 0 .. 999_999 do
     let line = "n=" + string i   // a new string each time, never freed
     Console.WriteLine(line)

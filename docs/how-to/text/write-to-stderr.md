@@ -1,6 +1,6 @@
 ---
 title: Write errors to stderr
-index: 7
+index: 8
 ---
 
 # Write errors to stderr

@@ -27,6 +27,7 @@ In a native program nothing collects garbage, so you decide when memory is freed
   the first tool to try in a loop or a server.
 - [Choose a collection](memory/choose-a-collection.html): a list, a dictionary, a queue and
   others.
+- [Work with an arena](memory/work-with-an-arena.html), when the end of a block isn't the right moment.
 - [Find leaks](memory/find-memory-leaks.html): see which line of the program keeps taking memory.
 
 ## [Text and data formats](text/index.html)
@@ -46,13 +47,14 @@ In a native program nothing collects garbage, so you decide when memory is freed
 
 - [Serve an HTTP API](network/serve-http.html).
 - [Send requests with HttpClient](libraries/optional-libraries.html#http-and-https).
-- [Use the network](network/use-the-network.html): sockets for other protocols.
+- [Let users sign in](network/protect-routes.html), and protect the routes that need it.
+- [Use network sockets](network/use-the-network.html) for other protocols.
 
 ## [Concurrency](concurrency/index.html)
 
 - [Use async and await](concurrency/use-async-and-await.html) when the program waits for several
   things.
-- [Run in parallel](concurrency/run-in-parallel.html) when a long calculation should use all
+- [Run a loop on every processor](concurrency/run-in-parallel.html) when a long calculation should use all
   processor cores.
 
 ## [Errors and checks](errors/index.html)
@@ -101,6 +103,7 @@ Most other guides show their examples in both languages. Choose C# or F# above t
 ## [Retro machines](retro/index.html)
 
 - [Build for the Commodore 64](retro/build-for-c64.html).
+- [Build for the Commander X16](retro/build-for-cx16.html).
 - [Build for DOS](retro/build-for-dos.html).
 
 ## Use an AI assistant

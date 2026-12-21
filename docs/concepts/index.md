@@ -59,10 +59,10 @@ writing a program, the [quiz tutorial](../tutorial/index.html) uses all three in
 
 An arena is a piece of memory that you fill and then empty with one call.
 
-- [Work with an arena](arenas.html) shows how to fill one, how to free all of it or only a part,
-  and the mistake to avoid.
-- [Limit an arena's memory](arena-size.html) shows what to do when memory runs out, and how to set
-  a limit.
+- [Work with an arena](../how-to/memory/work-with-an-arena.html) shows how to fill one, how to free
+  all of it or only a part, and the mistake to avoid.
+- [Limit how much memory an arena uses](../how-to/memory/limit-an-arena.html) shows how to set a limit,
+  and what to do when memory runs out.
 
 ## More about text
 

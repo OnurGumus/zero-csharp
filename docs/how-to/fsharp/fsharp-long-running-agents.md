@@ -1,6 +1,6 @@
 ---
 title: Keep an agent's memory from growing
-index: 6
+index: 5
 ---
 
 # Keep an agent's memory from growing

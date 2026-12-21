@@ -113,7 +113,7 @@ once, help here:
   catch it ([Catch arena mistakes](../memory/catch-arena-mistakes.html)).
 - `maxCapacity` sets the most it may take. Use it for an arena that grows with its input, so that it
   leaves memory for the others
-  ([Running out of memory](../../concepts/memory.html#running-out-of-memory)).
+  ([Running out of memory](../memory/limit-an-arena.html#what-happens-when-the-memory-runs-out)).
 
 **A stack that grows too far corrupts memory** without any message on DOS. A method that calls itself
 thousands of times can do that. [The last section](#in-the-zero-csharp-repository) has a check for it.

@@ -1,6 +1,6 @@
 ---
 title: Build for UEFI
-index: 4
+index: 6
 ---
 
 # Build for UEFI

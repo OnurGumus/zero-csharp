@@ -1,6 +1,6 @@
 ---
 title: Catch errors in async code, fibers and threads
-index: 103
+index: 3
 ---
 
 # Catch errors in async code, fibers and threads

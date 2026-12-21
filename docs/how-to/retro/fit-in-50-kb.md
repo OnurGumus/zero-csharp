@@ -172,7 +172,7 @@ Arena arena = Arena.Create(1024);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a fragment, no-sample holds it"
+```fsharp no-sample no-check reason="a fragment"
 let arena = Arena.Create 1024un
 ```
 
@@ -183,7 +183,7 @@ Memory really does run out here, so decide what should happen then:
 - `maxCapacity` sets the most an arena may take, so that it leaves some of the heap to the others.
 - `Arena.FromBuffer` over a static buffer puts the arena's memory among the program's own data. If the
   program loads, the arena has its memory
-  ([An arena in a buffer of your own](../../concepts/memory.html#an-arena-in-a-buffer-of-your-own)).
+  ([An arena in a buffer of your own](../memory/put-an-arena-in-a-buffer.html)).
 
 ### 8. Take memory back from the stacks
 

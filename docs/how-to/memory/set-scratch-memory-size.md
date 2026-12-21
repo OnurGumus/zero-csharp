@@ -1,6 +1,6 @@
 ---
 title: Set the size of scratch memory
-index: 103
+index: 10
 ---
 
 # Set the size of scratch memory
@@ -71,7 +71,7 @@ Arena.Scratch(twice)
 ```
 
 The second request goes over the limit and throws an `OutOfMemoryException`. If you called the function
-through [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory), you get the exception back from it.
+through [`Catch.Run`](../errors/handle-out-of-memory.html), you get the exception back from it.
 Otherwise the program ends with this message:
 
 ```text

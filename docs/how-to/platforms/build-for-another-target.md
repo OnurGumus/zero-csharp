@@ -1,6 +1,6 @@
 ---
 title: Build for another target
-index: 0
+index: 1
 ---
 
 # Build for another target

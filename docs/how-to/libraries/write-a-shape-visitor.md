@@ -1,6 +1,6 @@
 ---
 title: Write your own visitor
-index: 33
+index: 14
 ---
 
 # Write code that visits every field of an object

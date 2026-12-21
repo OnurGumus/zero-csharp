@@ -1,6 +1,6 @@
 ---
 title: Use scratch memory
-index: 3
+index: 9
 ---
 
 # Use scratch memory
@@ -273,7 +273,7 @@ There is also a form that passes your variable itself, by reference, so that the
 can use it for a struct or a record of ordinary values. It can't use it for a `ref struct`, such as a span,
 because F# doesn't check that the function doesn't store scratch memory in there. The build refuses that
 with error [ZERO006](../../concepts/glossary.html#zero-warnings).
-[Write F#](../fsharp/write-fsharp.html#temporary-memory-f-checks) has an example of both.
+[Write F#](../fsharp/fsharp-scratch-memory.html) has an example of both.
 
 </div>
 

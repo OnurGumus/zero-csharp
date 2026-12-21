@@ -1,6 +1,6 @@
 ---
 title: Vectorize a loop over a few objects
-index: 4
+index: 5
 ---
 
 # Vectorize a loop over a few objects

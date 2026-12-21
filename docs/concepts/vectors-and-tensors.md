@@ -1,6 +1,6 @@
 ---
 title: Vectors, matrices and tensor math
-index: 11
+index: 9
 ---
 
 # Vectors, matrices and tensor math

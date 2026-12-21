@@ -5,24 +5,43 @@ index: 7
 
 # Errors and checks
 
-A program fails on the third file in a folder. Start by asking whether
-the program should be able to carry on.
+These pages help with three things: a program that has to go on after something fails, a program that
+does something wrong, and mistakes that you want to find before the program runs.
 
-- **The file disappeared.** [Recover from errors](recover-from-errors.html)
-  shows how to report one failed copy and continue with the next file.
-- **The program used an invalid reference.** [Debug a program](debug-a-program.html)
-  shows where it stopped. If you host other people's code, check
-  [which faults can be caught](catch-null-references.html) on your target.
-- **The third file contains data from the first.** Check whether one part
-  of the program [reused a list that another part still needed](../memory/check-ownership.html).
-  If it used freed memory, turn on [arena checks](../memory/catch-arena-mistakes.html).
+If you come from .NET, read [Recover from errors](recover-from-errors.html) first. In a native Zero
+program a `catch` block compiles but never runs, so error handling is written in another way.
 
-## Catch the mistake earlier
+## Go on after a failure
 
-[Let the build check your code](check-at-build-time.html) explains why a cache
-can work at startup and fail when it first runs during a request. The SDK
-can warn about the assignment that makes this possible.
+- [Recover from errors](recover-from-errors.html): report a missing file or a dropped connection, and
+  continue. Start here.
+- [Clean up after an error](clean-up-after-an-error.html): close files and connections and release locks
+  when the code between was cut short.
+- [Catch errors in async code](catch-errors-in-async-code.html): do the same in `async` methods, fibers,
+  other threads and interrupt handlers.
+- [Free memory after an error](free-memory-after-an-error.html): try again and again without using more
+  memory each time.
+- [Survive running out of memory](handle-out-of-memory.html): refuse one request that is too big and
+  serve the next.
+- [Catch null references](catch-null-references.html): go on after a mistake in somebody else's code, on
+  the targets where that is possible.
 
-[State and prove contracts](prove-with-contracts.html) shows how to find an
-input your tests missed. A deposit of 50 works on an empty account. Should
-it still work when there's only room for 20?
+## Find out what went wrong
+
+- [Debug a program](debug-a-program.html): stop on a line in VS Code and look at the variables.
+- [Find where a program stopped](find-where-a-program-stopped.html): turn the numbers that a crash prints
+  into the names of methods.
+- [Catch arena mistakes](../memory/catch-arena-mistakes.html): find code that uses memory after it was
+  freed. A value that changes by itself is a typical sign.
+
+## Find mistakes while you build
+
+- [Let the build check your code](check-at-build-time.html): what the SDK warns about, and how to hide a
+  warning or make it an error.
+- [Look up a ZERO message](zero-messages.html): find the meaning of a number such as `ZERO025`.
+- [Check interrupt handlers](check-interrupt-handlers.html): find code that must not run in a handler
+  (`ZERO027`).
+- [Check memory shared by threads](check-memory-shared-by-threads.html): find a list or an arena that two
+  threads use at once (`ZERO028`).
+- [State and prove contracts](prove-with-contracts.html): write down what a method promises, and let a
+  tool look for an input that breaks the promise.

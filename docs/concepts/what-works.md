@@ -273,9 +273,9 @@ If a struct overrides only `Equals(object)`, every comparison boxes a value firs
 memory isn't freed.
 
 Every number type and `string` implements `IComparable<T>`. Strings are compared by character
-code, so `"Banana"` comes before `"apple"`, until you [choose a culture](strings.html#cultures).
+code, so `"Banana"` comes before `"apple"`, until you [choose a culture](compare-text.html#set-the-culture).
 Enums are compared by their number, and `null` comes before every value. [Choose a
-collection](../how-to/memory/choose-a-collection.html#sort-and-iterate) shows how to sort.
+collection](../how-to/memory/use-arena-collections.html#sort) shows how to sort.
 
 ## Caller information and Debug.Assert
 

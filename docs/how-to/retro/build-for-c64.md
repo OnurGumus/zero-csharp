@@ -97,7 +97,7 @@ C64.Clear(C64.Blue);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the C64 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the C64 hardware"
 C64.Clear C64.Black
 C64.Border C64.DarkGray
 C64.Print(4, 2, "Hello from F#", C64.Yellow) |> ignore

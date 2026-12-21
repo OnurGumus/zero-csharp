@@ -1,6 +1,6 @@
 ---
 title: Use a linked list
-index: 157
+index: 16
 ---
 
 # Use a linked list

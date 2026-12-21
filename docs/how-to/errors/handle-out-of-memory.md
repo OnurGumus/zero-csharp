@@ -1,6 +1,6 @@
 ---
 title: Survive running out of memory
-index: 102
+index: 5
 ---
 
 # Survive running out of memory
@@ -161,7 +161,7 @@ inside [are released](clean-up-after-an-error.html#locks).
 | What the program does | When it throws |
 |---|---|
 | makes an object with `new` | the arena of the open `AllocateObjectsHere` block has reached its `maxCapacity`, or the end of the buffer it was made from; or the system has no more memory |
-| takes memory directly from an arena created with `throwOnOutOfMemory: true` | the arena is full. Without that setting the call returns null instead ([Throw instead of checking for null](../memory/test-memory-usage.html#throw-instead-of-checking-for-null)) |
+| takes memory directly from an arena created with `throwOnOutOfMemory: true` | the arena is full. Without that setting the call returns null instead ([Throw instead of checking for null](../memory/limit-an-arena.html#throw-instead-of-checking-for-null)) |
 | uses [scratch memory](../../concepts/glossary.html#scratch-memory) with `Arena.Scratch` | it needs more than `Arena.ScratchMaxCapacity`, or than its buffer holds |
 | makes an array or string longer than any can be, such as `new byte[int.MaxValue]` or `"x".PadLeft(int.MaxValue)` | always, as .NET does on x64. (.NET 11 on arm64 throws `OverflowException` for the string.) A negative array length throws `OverflowException`, as in .NET. |
 | calls `NativeMemory.Alloc` or `Realloc` | the size is too large to compute, or the system has no memory to give |

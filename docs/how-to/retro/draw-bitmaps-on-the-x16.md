@@ -35,7 +35,7 @@ CX16.SetMode(CX16.Text80x60);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the X16 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the X16 hardware"
 CX16.Bitmap.Enable() |> ignore
 CX16.Bitmap.Clear 0
 

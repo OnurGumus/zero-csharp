@@ -1,6 +1,6 @@
 ---
 title: Run code on a timer
-index: 3
+index: 8
 ---
 
 # Run code on a timer
@@ -147,7 +147,7 @@ Fiber.Run();
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.Threading
 
 let once =

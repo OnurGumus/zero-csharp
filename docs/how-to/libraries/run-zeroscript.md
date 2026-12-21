@@ -1,6 +1,6 @@
 ---
 title: Let a script change your program's rules
-index: 40
+index: 16
 ---
 
 # Let a script change your program's rules

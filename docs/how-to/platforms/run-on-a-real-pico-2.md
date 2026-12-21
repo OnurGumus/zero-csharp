@@ -1,6 +1,6 @@
 ---
 title: Run on a real Pico 2
-index: 100
+index: 8
 ---
 
 # Run on a real Pico 2

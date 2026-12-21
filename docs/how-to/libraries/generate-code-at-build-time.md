@@ -1,6 +1,6 @@
 ---
 title: Generate code from a file
-index: 31
+index: 12
 ---
 
 # Generate code from a file at build time
@@ -295,7 +295,7 @@ You don't have to do anything for this. It helps to know a few consequences:
 
 - **Generators that need C# code don't work.** The library is built before your F# code, so a generator
   sees the files you list, but not your F# types. The generators for JSON and XML serialization start
-  from C# code, for example. In F#, use [Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json)
+  from C# code, for example. In F#, use [Thoth.Json](../fsharp/fsharp-json.html)
   for JSON.
 - **An editor may show errors at first.** The library is written by the first restore or build. Until
   then, the editor of a freshly cloned project may not know the generated names.

@@ -1,6 +1,6 @@
 ---
 title: Keep a value per request or per thread
-index: 8
+index: 9
 ---
 
 # Keep a value per request or per thread
@@ -52,7 +52,7 @@ static class Program
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.Threading
 open System.Threading.Tasks
 

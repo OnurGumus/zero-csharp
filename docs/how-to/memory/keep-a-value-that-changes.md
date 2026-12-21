@@ -1,6 +1,6 @@
 ---
 title: Keep a value that changes for the whole run
-index: 101
+index: 4
 ---
 
 # Keep a value that changes for the whole run

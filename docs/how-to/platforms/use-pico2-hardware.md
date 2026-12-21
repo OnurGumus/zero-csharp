@@ -1,6 +1,6 @@
 ---
 title: Use a Pico 2's pins
-index: 6
+index: 9
 ---
 
 # Use a Pico 2's pins

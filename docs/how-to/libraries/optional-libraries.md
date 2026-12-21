@@ -1,6 +1,6 @@
 ---
 title: Optional libraries
-index: 6
+index: 1
 ---
 
 # Optional libraries
@@ -40,8 +40,8 @@ compression and HTTP types and reference `Microsoft.Extensions.Caching.Memory` f
 | `ZeroCSharp.MemoryCache` | an in-process cache with expiration and size limits (`Microsoft.Extensions.Caching.Memory`) | SDK 0.23.0 or later | [below](#cache-values) |
 | `ZeroCSharp.Http` | `HttpClient`, a server-sent events reader, `ClientWebSocket` | SDK 0.23.0 or later, with the cookie jar, events reader and WebSocket client from 0.26.0 | [below](#http-and-https) |
 | `ZeroCSharp.HttpServer` | an HTTP server in the style of ASP.NET Core Minimal APIs | SDK 0.24.0 or later, with cookies and middleware from 0.26.0 | [Serve an HTTP API](../network/serve-http.html) |
-| `ZeroCSharp.Authentication` | cookie sessions, bearer token validation callbacks and route policies | SDK 0.26.0 or later | [Protect a route](../network/serve-http.html#protect-a-route) |
-| `ZeroCSharp.Pipelines` | a subset of `System.IO.Pipelines`; both HTTP packages bring it in | the server package brings it in from SDK 0.25.0 | [Stream an upload and response](../network/serve-http.html#stream-an-upload-and-response) |
+| `ZeroCSharp.Authentication` | cookie sessions, bearer token validation callbacks and route policies | SDK 0.26.0 or later | [Protect a route](../network/protect-routes.html) |
+| `ZeroCSharp.Pipelines` | a subset of `System.IO.Pipelines`; both HTTP packages bring it in | the server package brings it in from SDK 0.25.0 | [Stream an upload and response](../network/stream-http-bodies.html) |
 | `ZeroCSharp.Data.Sqlite` | SQLite through ADO.NET (`Microsoft.Data.Sqlite`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
 | `ZeroCSharp.Data.PostgreSql` | PostgreSQL through ADO.NET (`Npgsql`) | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
 | `ZeroCSharp.Data` | the common `System.Data` types; each database package brings it in | SDK 0.25.0 or later | [SQLite and PostgreSQL](databases.html) |
@@ -259,7 +259,7 @@ before connecting. Browser Fetch uses the browser's cookie policy.
 For a cross-site embed, set `HttpRequestMessage.TopLevelSite` or
 `ClientWebSocketOptions.TopLevelSite` to the embedding site's absolute
 HTTP(S) URL. Use the same site when storing and sending a
-[partitioned cookie](../network/serve-http.html#cookies-and-middleware).
+[partitioned cookie](../network/use-cookies-and-middleware.html).
 Omitting the site means a first-party request. The native client compares
 scheme and exact host, ignoring path and port. It has no public suffix
 database. Subdomains stay separate and parent-domain cookies are ignored.
@@ -373,7 +373,7 @@ needs SDK 0.26.0 or later.
 
 Pass an absolute escaped URL such as `ws://127.0.0.1:5080/ws` as `url` in C# or `endpoint` in
 F#. This example talks to the
-[echo route](../network/serve-http.html#exchange-websocket-messages). It collects at most 128
+[echo route](../network/use-websockets.html). It collects at most 128
 bytes before decoding the text so a UTF-8 character can span reads. Import `System.Text` for
 `Encoding` in C#.
 

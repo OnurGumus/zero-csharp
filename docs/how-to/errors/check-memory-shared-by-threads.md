@@ -1,6 +1,6 @@
 ---
 title: Check memory shared by threads
-index: 105
+index: 12
 ---
 
 # Check memory shared by threads

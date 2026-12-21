@@ -1,6 +1,6 @@
 ---
 title: Link items to each other
-index: 106
+index: 14
 ---
 
 # Link items to each other

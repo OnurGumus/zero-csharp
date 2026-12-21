@@ -1,6 +1,6 @@
 ---
 title: Free memory yourself
-index: 8
+index: 23
 ---
 
 # Free memory yourself
@@ -208,7 +208,7 @@ allocated more than once and never freed.
 - **`Alloc` gives you zeroed memory, and so does `AlignedAlloc`.** On .NET, those bytes can have any value. If your code also runs on
   .NET, use `AllocZeroed` when you need zeros. `Realloc` doesn't zero the part it adds, here and on .NET.
 - **When there is no memory left**, `Alloc` and `Realloc` throw an `OutOfMemoryException`, as on .NET. In a native Zero
-  program, you can catch it only with [`Catch.Run`](../errors/recover-from-errors.html#out-of-memory). Otherwise the
+  program, you can catch it only with [`Catch.Run`](../errors/handle-out-of-memory.html). Otherwise the
   program ends with `NativeMemory: out of memory`.
 - **There may be little memory.** On the C64, one block can't be larger than 65,520 bytes. An Arduino Uno R4 has 32 KB
   of RAM for everything ([Build for microcontrollers](../platforms/build-for-microcontrollers.html)).

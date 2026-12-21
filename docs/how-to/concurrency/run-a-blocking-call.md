@@ -1,6 +1,6 @@
 ---
 title: Run a blocking call on another thread
-index: 6
+index: 4
 ---
 
 # Run a blocking call on another thread
@@ -50,7 +50,7 @@ static int CountPrimes(int limit)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.Threading.Tasks
 
 let isPrime n =
@@ -105,7 +105,7 @@ Task<int> primes = Task.Run(() => CountPrimes(3_000_000));
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let primes = Task.Run(fun () -> countPrimes 3_000_000)
 ```
 
@@ -149,7 +149,7 @@ Console.WriteLine(answer);     // 42
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let source = ThreadCompletionSource<int>()
 Task.RunOnThread(fun () -> source.SetResult(42)) |> ignore
 

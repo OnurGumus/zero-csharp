@@ -1,6 +1,6 @@
 ---
 title: Glossary
-index: 30
+index: 15
 ---
 
 # Glossary
@@ -142,7 +142,7 @@ builds, the SDK checks that nothing from the block is used later.
 A piece of memory that you create, fill with data, and then empty with one call. You don't free
 each thing separately. It suits data that ends together, such as everything for one request or
 one level of a game. [Memory without a GC](memory.html#an-arena) introduces it, and
-[Work with an arena](arenas.html) has the details.
+[Work with an arena](../how-to/memory/work-with-an-arena.html) has the details.
 
 ### Reset and Destroy
 

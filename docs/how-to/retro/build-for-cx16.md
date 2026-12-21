@@ -91,7 +91,7 @@ CX16.Clear(CX16.Blue);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="calls the X16 hardware, no-sample holds it"
+```fsharp no-sample no-check reason="calls the X16 hardware"
 CX16.Clear CX16.Black
 CX16.Border CX16.DarkGray
 CX16.Print(4, 2, "Hello from F#", CX16.Yellow) |> ignore

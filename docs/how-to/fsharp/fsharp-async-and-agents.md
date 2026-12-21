@@ -1,6 +1,6 @@
 ---
 title: F# async, tasks and agents
-index: 5
+index: 7
 ---
 
 # F# async, tasks and agents

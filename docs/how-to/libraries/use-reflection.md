@@ -1,6 +1,6 @@
 ---
 title: Use reflection
-index: 34
+index: 15
 ---
 
 # Use reflection in a zero program

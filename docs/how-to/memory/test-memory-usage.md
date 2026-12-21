@@ -1,6 +1,6 @@
 ---
 title: Test memory usage
-index: 12
+index: 29
 ---
 
 # Test memory usage

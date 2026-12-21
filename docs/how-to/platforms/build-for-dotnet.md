@@ -1,6 +1,6 @@
 ---
 title: Build for .NET
-index: 2
+index: 4
 ---
 
 # Build for .NET
@@ -173,7 +173,7 @@ The rows in more detail:
 - **A budget doesn't limit objects.** An arena's `maxCapacity` caps what is allocated in the arena
   itself, and past it an arena made with `throwOnOutOfMemory` throws `OutOfMemoryException` as in zero
   mode. But the objects a request makes go to the garbage collector whatever their scope, so a request
-  that builds a huge list never [runs out of its budget](../errors/recover-from-errors.html#out-of-memory).
+  that builds a huge list never [runs out of its budget](../errors/handle-out-of-memory.html).
   .NET has no limit for one piece of code's objects; `GCHeapHardLimit` caps the whole process.
 - **`Arena.PageProtection` stays at `None`.** Its fault handler would take page faults away from .NET's
   runtime, so on .NET setting it does nothing, as on a system without page protection.

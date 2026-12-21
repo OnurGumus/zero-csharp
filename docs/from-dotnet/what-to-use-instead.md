@@ -35,8 +35,8 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 | `int.Parse`, `double.TryParse` | The same | [Parse numbers](../how-to/text/parse-numbers.html) |
 | `$"..."`, `string.Format` | The same. In C#, `Console.WriteLine($"...")` prints without creating a string | [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
 | `StringBuilder` | The same. Use one builder again instead of making new ones | [Build a string](../how-to/text/build-strings.html) |
-| `char.IsLetter`, `Encoding.UTF8` | The same | [Characters and encodings](../concepts/strings.html#characters-and-encodings) |
-| `CultureInfo`, `string.Compare` | The same, with about 80 cultures. The program starts with the invariant culture, not the system's | [Cultures](../concepts/strings.html#cultures) |
+| `char.IsLetter`, `Encoding.UTF8` | The same | [Characters and encodings](../concepts/characters-and-encodings.html) |
+| `CultureInfo`, `string.Compare` | The same, with about 80 cultures. The program starts with the invariant culture, not the system's | [Cultures](../concepts/compare-text.html#set-the-culture) |
 | `decimal`, `Math.Round` | The same | [Round a value](../how-to/text/round-numbers.html) |
 | `new Regex(...)` | `Regex.Create(arena, ...)`, with .NET's pattern syntax but no backreferences or lookaround | [Match patterns](../how-to/text/match-patterns.html) |
 | `Utf8JsonReader`, `Utf8JsonWriter`, `JsonDocument`, `JsonNode` | The same | [Read and write JSON](../how-to/text/read-and-write-json.html) |
@@ -50,11 +50,11 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 |---|---|---|
 | The garbage collector | Nothing, for a program that runs once and ends. A [temporary scope](../how-to/memory/temporary-scopes.html) for work that repeats | [Memory without a GC](../concepts/memory.html) |
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same. In a loop, use one collection again, or make it inside a temporary scope | [Choose a collection](../how-to/memory/choose-a-collection.html) |
-| `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
-| `LinkedList<T>` | `ArenaLinkedList` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
+| `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/use-arena-collections.html#take-items-from-a-queue-a-stack-or-a-priority-queue) |
+| `LinkedList<T>` | `ArenaLinkedList` | [A linked list](../how-to/memory/use-a-linked-list.html) |
 | LINQ (`System.Linq`) | The same, from SDK 0.22.0 on. It creates objects, so in a loop that runs often, start the query with `AsQuery()`, which creates none | [Query data](../how-to/memory/query-data.html) |
 | `GC.GetTotalAllocatedBytes` | The same call. It counts the bytes of ordinary objects, not those in a temporary scope | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
-| A memory profiler | A report at the end of the program, turned on with `-p:ZeroAllocationReport=true` | [Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) |
+| A memory profiler | A report at the end of the program, turned on with `-p:ZeroAllocationReport=true` | [Objects that pile up on the heap](../how-to/memory/find-heap-allocations.html) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
 | A test that a method creates no objects | The attribute `[NoAlloc]` on the method. The build warns with `ZERO027` if it does | [Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html) |

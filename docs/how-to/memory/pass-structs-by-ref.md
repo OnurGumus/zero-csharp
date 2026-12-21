@@ -1,6 +1,6 @@
 ---
 title: Pass structs by reference
-index: 7
+index: 22
 ---
 
 # Pass structs by reference

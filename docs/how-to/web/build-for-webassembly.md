@@ -286,7 +286,7 @@ after another. The compiler can't make vector instructions for WebAssembly from 
 `Sse2.IsSupported` and `AdvSimd.IsSupported` are false.
 
 `TensorPrimitives` and the library's [ready-made
-kernels](../speed/use-simd.html#use-the-ready-made-kernels) do use the vector instructions
+kernels](../speed/use-math-kernels.html) do use the vector instructions
 (simd128), because they call code written in C. In this build, `PackedSimd.IsSupported` is
 true. Every current engine has these instructions: Chrome 91, Firefox 89, Safari 16.4, Node
 16.4, and wasmtime.

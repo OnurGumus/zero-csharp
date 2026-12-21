@@ -1,6 +1,6 @@
 ---
 title: Build a string
-index: 6
+index: 7
 ---
 
 # Build a string

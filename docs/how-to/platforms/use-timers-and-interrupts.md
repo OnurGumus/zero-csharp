@@ -1,6 +1,6 @@
 ---
 title: Run code on a timer
-index: 101
+index: 10
 ---
 
 # Run code on a timer

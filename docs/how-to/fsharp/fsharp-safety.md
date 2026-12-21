@@ -1,6 +1,6 @@
 ---
 title: Mark unsafe calls in F#
-index: 7
+index: 6
 ---
 
 # Mark unsafe calls in F#
@@ -127,7 +127,7 @@ Two more marks make a promise that the build does check. `[<NoAlloc>]` says that
 memory, and `[<NoLock>]` that it never waits for a lock. The build follows everything the function calls and
 shows warning ZERO027 when it finds an allocation or a wait. They are meant for handlers of interrupts and
 signals, which may run in the middle of other code.
-[Code that runs in an interrupt or a signal](../errors/check-at-build-time.html#code-that-runs-in-an-interrupt-or-a-signal-zero027)
+[Code that runs in an interrupt or a signal](../errors/check-interrupt-handlers.html#code-that-runs-in-an-interrupt-or-a-signal-zero027)
 shows them in F#.
 
 ## In the zero-csharp repository

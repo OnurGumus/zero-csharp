@@ -1,6 +1,6 @@
 ---
 title: Read arguments, environment variables and exit
-index: 5
+index: 4
 ---
 
 # Read arguments, environment variables and exit

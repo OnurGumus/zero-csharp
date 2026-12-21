@@ -1,6 +1,6 @@
 ---
 title: Free memory after an error
-index: 101
+index: 4
 ---
 
 # Free memory after an error

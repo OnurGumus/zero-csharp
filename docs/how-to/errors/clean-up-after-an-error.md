@@ -1,6 +1,6 @@
 ---
 title: Clean up after an error
-index: 100
+index: 2
 ---
 
 # Clean up after an error

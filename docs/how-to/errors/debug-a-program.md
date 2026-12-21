@@ -1,6 +1,6 @@
 ---
 title: Debug a program
-index: 3
+index: 7
 ---
 
 # Debug a program
@@ -226,7 +226,7 @@ them on a build made with `-p:ZeroTarget=dotnet`.
 
 To see where the *memory* goes, set `ZeroAllocationReport`. It lists the places that make the most
 objects that are never freed
-([Find where scopes belong](../memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap)).
+([Find where scopes belong](../memory/find-heap-allocations.html)).
 
 ## Details for macOS and for hardware
 

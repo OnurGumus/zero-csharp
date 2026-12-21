@@ -1,6 +1,6 @@
 ---
 title: Check interrupt and signal handlers
-index: 104
+index: 11
 ---
 
 # Check interrupt and signal handlers

@@ -1,6 +1,6 @@
 ---
 title: Run a loop on every processor
-index: 5
+index: 3
 ---
 
 # Run a loop on every processor
@@ -54,7 +54,7 @@ static int CountPrimes(int from, int to)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 open System.Threading.Tasks
 
 let isPrime n =
@@ -120,7 +120,7 @@ Console.WriteLine(count);
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 // A lambda can't change a "let mutable", so use an array of one.
 let count = [| 0 |]
 Parallel.For(0, 1_000_000, fun _ ->
@@ -142,7 +142,7 @@ Console.WriteLine(count);     // 1000000
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a zero program, built and run by hand with SDK 0.27.0" no-sample
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let count = [| 0 |]
 Parallel.For(0, 1_000_000, fun _ ->
     Interlocked.Increment(&count[0]) |> ignore) |> ignore
@@ -240,7 +240,7 @@ long threes = many.AsQuery().AsParallel()
 
 It adds up the squares of all numbers that can be divided by 3. The functions in the query run on
 several threads, so they follow the same rule: they must not change anything that another thread
-uses. [Use every processor](../memory/query-data.html#use-every-processor) says which collections
+uses. [Use every processor](../memory/speed-up-a-query.html#use-every-processor) says which collections
 it accepts and when it is worth it.
 
 ## Mistakes to avoid

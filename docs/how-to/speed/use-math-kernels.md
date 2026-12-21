@@ -1,6 +1,6 @@
 ---
 title: Use the math kernels
-index: 3
+index: 2
 ---
 
 # Use the math kernels

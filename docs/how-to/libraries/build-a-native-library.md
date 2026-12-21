@@ -1,6 +1,6 @@
 ---
 title: Build a native library
-index: 13
+index: 8
 ---
 
 # Build a native library for .NET or C programs

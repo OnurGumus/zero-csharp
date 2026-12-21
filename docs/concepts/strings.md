@@ -22,7 +22,7 @@ for (int i = 0; i < 1_000_000; i++)
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 for i in 0 .. 999_999 do
     let line = "n=" + string i   // a new string each time, never freed
     Console.WriteLine(line)
@@ -69,7 +69,7 @@ F#'s `printfn` makes no string either, but each call with a value leaves a small
 heap (88 bytes for `printfn "n=%d" i`, measured on a Mac with SDK 0.27.0). That is fine for a
 report like the one below. In a loop that runs for a long time, use `Console.Write` for each piece
 instead, which leaves nothing. [What printf leaves
-behind](../how-to/fsharp/write-fsharp.html#what-printf-leaves-behind) has the details.
+behind](../how-to/fsharp/fsharp-memory.html#what-printf-leaves-behind) has the details.
 
 <!-- sample: samples/Strings.cs table -->
 ```csharp
@@ -268,7 +268,7 @@ unsafe { batch.Reset(); } // SAFETY: no label is used after this.
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 let batch = Arena.Create(4096un)
 
 [<Safety "no label is used after the Reset">]
@@ -316,7 +316,7 @@ Console.WriteLine(row.AsSpan());   // 1 2 - 4 5
 
 <div class="fs-alt"></div>
 
-```fsharp no-check reason="a no-sample fragment"
+```fsharp no-sample no-check reason="a fragment, not a whole program"
 let row = StrBuilder.Create(batch)
 for seat in 1 .. 5 do
     row.Append(seat) |> ignore
@@ -376,7 +376,7 @@ It warns even if a call allocates only sometimes. `string.Trim()` gets a warning
 a new string when there is something to remove. `s.StartsWith("ab")` gets one too, because it
 follows the current culture, and the check can't see through that. `s.AsSpan().Trim()` and
 `s.AsSpan().StartsWith("ab")` pass.
-[Check a method at build time](../how-to/memory/check-a-method-never-allocates.html#other-library-calls)
+[Check a method at build time](../how-to/memory/noalloc-library-calls.html#other-library-calls)
 shows how to use it.
 
 ## Limits
