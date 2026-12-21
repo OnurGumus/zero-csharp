@@ -7,7 +7,7 @@ public enum UriHostNameType { Unknown, Basic, Dns, IPv4, IPv6 }
 internal static class UriHost
 {
     internal static UriHostNameType Classify(string name,
-        Span<ushort> groups, out uint address, out int scope)
+        Span<ushort> groups, bool dotted, out uint address, out int scope)
     {
         ReadOnlySpan<char> host = Number.AsSpan(name);
         address = 0;
@@ -32,7 +32,7 @@ internal static class UriHost
             return IpLiteral.TryParseV6(host, groups, strict: true)
                 ? UriHostNameType.IPv6 : UriHostNameType.Unknown;
         }
-        if (char.IsAsciiDigit(host[0]) && TryIPv4(host, out address))
+        if (char.IsAsciiDigit(host[0]) && TryIPv4(host, out address) && (!dotted || IsDotted(host, address)))
             return UriHostNameType.IPv4;
 
         // A label starting with '_' or '-' can be part of a network
@@ -98,6 +98,15 @@ internal static class UriHost
             index++;
         }
         return false;
+    }
+
+    private static bool IsDotted(ReadOnlySpan<char> host, uint address)
+    {
+        Span<char> text = stackalloc char[15];
+        int length = IpLiteral.WriteV4(text, 0, address);
+        if (length != host.Length) return false;
+        for (int i = 0; i < length; i++) if (text[i] != host[i]) return false;
+        return true;
     }
 
     internal static string FormatIPv4(uint address)

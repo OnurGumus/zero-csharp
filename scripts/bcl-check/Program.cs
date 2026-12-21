@@ -122,6 +122,45 @@ foreach (string path in new[] { "next", "/top", "?q=2", "#new", "D:/docs/a", "ur
         $"Resolve {source} + {path}: {expected.AbsoluteUri} vs {actual.AbsoluteUri}");
 }
 
+// Each scheme has its own rules for queries, backslashes, dot segments and
+// numeric hosts.
+static string Parts(Func<string> get)
+{
+    try { return get(); }
+    catch (Exception e) { return e.GetType().Name; }
+}
+string[] schemes = { "http", "https", "ws", "wss", "ftp", "file", "gopher", "telnet", "nntp", "news", "ldap",
+    "net.tcp", "net.pipe", "mailto", "custom", "ssh", "urn" };
+foreach (string scheme in schemes)
+    foreach (string host in new[] { "h", "12345", "0x7f.1", "127.1", "010.0.0.1", "1.2.3.4", "1.2.3.04", "1.2.3.256",
+        "0.0.0.0", "1.2.3", "1.2.3.4.", "[::1]", "a_b", "H.X" })
+        foreach (string path in new[] { "", "/", "/a?b", "/a\\b", "/a%5Cb", "/a%2Fb", "/a?x\\y", "/a#x?y", "/a?x#y",
+            "/../a", "/a/../b\\..\\c", "\\a", "?q", "#f", "/a%3Fb" })
+        {
+            string text = scheme + "://" + host + path;
+            // .NET leaves the dots in AbsolutePath here, but not in LocalPath.
+            if (scheme == "file" && path == "/a/../b\\..\\c") continue;
+            string expected = Parts(() => { var u = new Uri(text); return
+                $"{u.AbsoluteUri} {u.Host} {u.HostNameType} {u.AbsolutePath} {u.Query} {u.Fragment} {u.LocalPath}"; });
+            string actual = Parts(() => { var u = new ZeroTest.Uri(text); return
+                $"{u.AbsoluteUri} {u.Host} {u.HostNameType} {u.AbsolutePath} {u.Query} {u.Fragment} {u.LocalPath}"; });
+            Check(expected == actual, $"URI {text}: [{expected}] vs [{actual}]");
+        }
+foreach (string start in new[] { "http://h/a/b?q", "https://h/a/b", "ftp://h/a/b", "gopher://h/a/b", "ldap://h/a/b",
+    "net.tcp://h/a/b", "custom://h/a/b", "custom:a/b", "custom:/a/b", "urn:e:f", "urn:e/f", "file:///t/a",
+    "file://h/s/a", "file:///C:/d/a", "mailto:u@h.t", "news:a.b", "\\\\h\\s\\a" })
+    foreach (string path in new[] { "x", "x\\y", "..\\x", "../x", "?z", "#z", "x?y", "x#y", "/x\\y", "\\x", "//g/x", "/",
+        "./x", "a:b", "x y", "%5C", "..", "mailto:q@r", "../../../x", "a/./b/../c", "..\\..\\x?q#f", "../x?a/../b",
+        "%2e%2e/x" })
+    {
+        // .NET escapes a leading backslash after a UNC share, without a
+        // separator, and unescapes dots in a file name given without file:.
+        if ((start == "file://h/s/a" && path == "\\x") || (start[0] == '\\' && path == "%2e%2e/x")) continue;
+        string expected = Parts(() => new Uri(new Uri(start), path).AbsoluteUri);
+        string actual = Parts(() => new ZeroTest.Uri(new ZeroTest.Uri(start), path).AbsoluteUri);
+        Check(expected == actual, $"Resolve {start} + {path}: [{expected}] vs [{actual}]");
+    }
+
 CompareUriPair("file:///C:/dir/a", "file:///c:/DIR/A");
 CompareUriPair("file:///C:/dir/a", "file:///D:/other");
 CompareUriPair("file://host/share/a", "file://host/SHARE/b");

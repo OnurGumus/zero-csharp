@@ -42,7 +42,7 @@ public partial class Uri : IEquatable<Uri>
     {
         if (string.IsNullOrEmpty(name)) return UriHostNameType.Unknown;
         Span<ushort> groups = stackalloc ushort[8];
-        var type = UriHost.Classify(name, groups, out _, out _);
+        var type = UriHost.Classify(name, groups, false, out _, out _);
         return type == UriHostNameType.Basic ? UriHostNameType.Unknown : type;
     }
     public string UserInfo { get { Absolute(); return _user; } }
@@ -122,6 +122,12 @@ public partial class Uri : IEquatable<Uri>
         "http" or "https" or "ws" or "wss" or "ftp" or "gopher" or "telnet" or
         "ldap" or "nntp" or "net.tcp" or "net.pipe";
 
+    // These schemes have no query: a '?' is part of the path.
+    private static bool HasQuery(string scheme) => scheme is not
+        ("ftp" or "gopher" or "telnet" or "nntp" or "news");
+    // These paths stay as written, with their backslashes and dot segments.
+    private static bool RawPath(string scheme) => scheme is "gopher" or "telnet" or "nntp" or "ldap";
+
     private static bool Separator(char c) => c == '/' || c == '\\';
     private static bool DrivePrefix(string text, int start) =>
         start <= text.Length - 2 && char.IsAsciiLetter(text[start]) && text[start + 1] is ':' or '|';
@@ -149,13 +155,17 @@ public partial class Uri : IEquatable<Uri>
         {
             if (relative.StartsWith("//", StringComparison.Ordinal)) return baseUri.Scheme + ":" + relative;
             if (baseUri._implicitFile)
+            {
                 relative = relative.Replace("%", "%25").Replace("?", "%3F").Replace("#", "%23");
-            else if (relative[0] == '?') return baseUri.Origin + baseUri._path + relative;
+                if (baseUri.IsUnc) relative = relative.Replace('\\', '/');
+            }
+            else if (relative[0] == '?' && HasQuery(baseUri._scheme)) return baseUri.Origin + baseUri._path + relative;
             else if (relative[0] == '#') return baseUri.Origin + baseUri._path + baseUri.Query + relative;
         }
         if (relative.Length == 0) return baseUri.AbsoluteUri;
         string path = baseUri._path;
-        if (Separator(relative[0]))
+        bool raw = RawPath(baseUri._scheme) || baseUri._scheme is UriSchemeNews or UriSchemeMailto;
+        if (relative[0] == '/' || (relative[0] == '\\' && !raw))
         {
             // A rooted reference starts at the volume or share root.
             int root = baseUri._drive ? 3 : 0;
@@ -166,7 +176,20 @@ public partial class Uri : IEquatable<Uri>
             }
             return baseUri.Origin + path.Substring(0, root) + "/" + relative.Substring(1);
         }
-        return baseUri.Origin + path.Substring(0, path.LastIndexOf('/') + 1) + relative;
+        path = path.Substring(0, path.LastIndexOf('/') + 1);
+        // Parse resolves the dot segments of the other schemes itself.
+        if (baseUri._hasAuthority && !raw)
+            return baseUri.Origin + path + relative;
+        int end = relative.IndexOf('#');
+        if (end < 0) end = relative.Length;
+        int query = HasQuery(baseUri._scheme) ? relative.IndexOf('?', 0, end) : -1;
+        if (query >= 0) end = query;
+        path += relative.Substring(0, end);
+        if (!raw) path = path.Replace('\\', '/');
+        // An opaque path keeps its first segment, as in urn:a/b.
+        int first = path.IndexOf('/');
+        if (first >= 0) path = path.Substring(0, first) + RemoveDots(path.Substring(first), false);
+        return baseUri.Origin + path + relative.Substring(end);
     }
 
     private bool Parse(UriKind kind)
@@ -229,7 +252,7 @@ public partial class Uri : IEquatable<Uri>
         int fragment = _implicitFile ? -1 : text.IndexOf('#', end);
         if (fragment < 0) fragment = text.Length;
         else _fragment = "#" + Escape(Unescape(text.Substring(fragment + 1), mode), ":@/?#[]");
-        int query = _implicitFile || scheme == UriSchemeNews ? -1 : text.IndexOf('?', end, fragment - end);
+        int query = _implicitFile || !HasQuery(scheme) ? -1 : text.IndexOf('?', end, fragment - end);
         if (query < 0) query = fragment;
         else _query = "?" + Escape(Unescape(text.Substring(query + 1, fragment - query - 1), mode, query: true), ":@/?[]");
         string path = text.Substring(end, query - end);
@@ -281,7 +304,10 @@ public partial class Uri : IEquatable<Uri>
             authority = authority.Substring(0, port);
         }
         Span<ushort> groups = stackalloc ushort[8];
-        _hostType = UriHost.Classify(authority, groups, out uint address, out int scope);
+        // An unknown scheme's host can be any name, such as an app's record
+        // number. Only a full dotted address is IPv4 there.
+        bool dotted = !IsFile && !RequiresAuthority(_scheme);
+        _hostType = UriHost.Classify(authority, groups, dotted, out uint address, out int scope);
         switch (_hostType)
         {
             case UriHostNameType.Unknown:
@@ -309,15 +335,26 @@ public partial class Uri : IEquatable<Uri>
     private string NormalizePath(string path, EscapeMode mode)
     {
         if (path.Length == 0) return "/";
-        // Only file URIs treat encoded separators as directory boundaries.
+        // A '?' can follow the host directly in a scheme without queries,
+        // and a backslash in a file URI.
+        if (path[0] != '/') path = "/" + (path[0] == '\\' ? path.Substring(1) : path);
+        // File and net.* URIs treat encoded separators as directory boundaries.
         path = Unescape(path, mode);
-        if (IsFile)
+        bool net = _scheme is "net.tcp" or "net.pipe";
+        if (IsFile || net)
         {
             path = path.Replace("%2F", "/").Replace("%2f", "/");
-            if (_drive) path = path.Replace("%5C", "/").Replace("%5c", "/");
+            if (_drive || net) path = path.Replace("%5C", "/").Replace("%5c", "/");
         }
-        if (!IsFile || _drive || IsUnc || OperatingSystem.IsWindows())
+        if (RawPath(_scheme)) return Escape(path, ":@/[]");
+        if (!IsFile || _drive || _implicitFile && IsUnc || OperatingSystem.IsWindows())
             path = path.Replace('\\', '/');
+        return Escape(RemoveDots(path, _drive), ":@/[]");
+    }
+
+    // The path starts with a slash.
+    private static string RemoveDots(string path, bool drive)
+    {
         var parts = path.Split('/');
         int count = 0;
         for (int i = 1; i < parts.Length; i++)
@@ -325,12 +362,12 @@ public partial class Uri : IEquatable<Uri>
             string part = parts[i];
             if (part == ".." || part == ".")
             {
-                if (part == "..") count = UriComponentRules.ParentDepth(count, _drive);
+                if (part == "..") count = UriComponentRules.ParentDepth(count, drive);
                 if (i == parts.Length - 1) parts[count++] = "";
             }
             else parts[count++] = part;
         }
-        return "/" + Escape(string.Join("/", parts, 0, count), ":@/[]");
+        return "/" + string.Join("/", parts, 0, count);
     }
 
     private static bool Unreserved(char c) => char.IsAsciiLetterOrDigit(c) || "-_.~".IndexOf(c) >= 0;
