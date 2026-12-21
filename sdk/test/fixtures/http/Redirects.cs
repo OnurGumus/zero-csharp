@@ -58,6 +58,16 @@ static partial class Program
         await server;
     }
 
+    static async Task RedirectPath(HttpClient client, NetworkStream wire, string url,
+        string location, string expected)
+    {
+        var pending = client.GetAsync(url + "/a/b/start");
+        Respond(wire, "GET /a/b/start", Move(302, location));
+        Respond(wire, "GET " + expected, Ok);
+        using var response = await pending;
+        Check(response.IsSuccessStatusCode, "redirect path " + location);
+    }
+
     static async Task Redirects(TcpListener listener, string url)
     {
         await RedirectMethods(listener, url);
@@ -79,6 +89,14 @@ static partial class Program
             Check(Catch.Run(() => settings.AllowAutoRedirect = false) is InvalidOperationException &&
                 Catch.Run(() => settings.MaxAutomaticRedirections = 2) is InvalidOperationException,
                 "redirect settings freeze on first use");
+            await RedirectPath(client, wire, url, "%2e%2e/file", "/a/file");
+            await RedirectPath(client, wire, url, "x/%2E/target", "/a/b/x/target");
+            await RedirectPath(client, wire, url, ".%2e/file", "/a/file");
+            await RedirectPath(client, wire, url, "%2E./file", "/a/file");
+            await RedirectPath(client, wire, url, "/abc/%2e%2E", "/");
+            await RedirectPath(client, wire, url, "%2e/a%2Fb?q=/%2e%2e#frag", "/a/b/a%2Fb?q=/%2e%2e");
+            const string ordinary = "%2efile/%2e%2e%2Ffile/%252e/%2e%2E.";
+            await RedirectPath(client, wire, url, ordinary, "/a/b/" + ordinary);
             foreach (string location in new[] { "", "file:///outside", "http://user@host/",
                 "http://bad:65536/", "invalid path", "/one\r\nLocation: /two" })
             {

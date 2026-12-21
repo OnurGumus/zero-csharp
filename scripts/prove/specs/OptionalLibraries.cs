@@ -361,6 +361,17 @@ static class OptionalLibraries
     }
 
     [Prove, NoAlloc]
+    static bool RedirectDots(System.ReadOnlySpan<char> part)
+    {
+        int dots = RedirectPolicy.DotCount(part);
+        if (part is ['.'] or ['%', '2', 'e' or 'E']) return dots == 1;
+        if (part is ['.', '.'] or ['.', '%', '2', 'e' or 'E'] or
+            ['%', '2', 'e' or 'E', '.'] or ['%', '2', 'e' or 'E', '%', '2', 'e' or 'E'])
+            return dots == 2;
+        return dots == 0;
+    }
+
+    [Prove, NoAlloc]
     static bool RedirectHops(int code, int remaining, bool post, bool getOrHead)
     {
         bool follow = RedirectPolicy.Follow(code, remaining);

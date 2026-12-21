@@ -66,7 +66,7 @@ internal sealed partial class Endpoint
     // segments, escaped separators and the complete query string intact.
     static string RemoveDotSegments(string target)
     {
-        if (!target.Contains("/.")) return target;
+        if (!target.Contains("/.") && !target.Contains("/%2")) return target;
         int end = target.IndexOf('?');
         if (end < 0) end = target.Length;
         var path = new StringBuilder();
@@ -75,9 +75,10 @@ internal sealed partial class Endpoint
             int stop = target.IndexOf('/', start, end - start);
             if (stop < 0) stop = end;
             var part = target.AsSpan(start, stop - start);
-            if (part.SequenceEqual("..".AsSpan()) || part.SequenceEqual(".".AsSpan()))
+            int dots = RedirectPolicy.DotCount(part);
+            if (dots != 0)
             {
-                if (part.Length == 2)
+                if (dots == 2)
                 {
                     int n = path.Length;
                     while (n > 0 && path[--n] != '/') { }

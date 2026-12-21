@@ -4,6 +4,25 @@ namespace System.Net.Http;
 
 internal static class RedirectPolicy
 {
+    // Match only whole dot segments. Decoding the path first would also
+    // turn escaped slashes into separators and change ordinary filenames.
+    [Pure, NoAlloc, NoLock]
+    internal static int DotCount(ReadOnlySpan<char> part)
+    {
+        if (part.Length == 0) return 0;
+        int first = DotWidth(part, 0);
+        if (first == 0) return 0;
+        if (first == part.Length) return 1;
+        return first + DotWidth(part, first) == part.Length ? 2 : 0;
+    }
+
+    static int DotWidth(ReadOnlySpan<char> part, int start)
+    {
+        if (part[start] == '.') return 1;
+        return part.Length - start >= 3 && part[start] == '%' &&
+            part[start + 1] == '2' && part[start + 2] is 'e' or 'E' ? 3 : 0;
+    }
+
     [Pure, NoAlloc, NoLock]
     internal static bool Follow(int status, int remaining)
     {
